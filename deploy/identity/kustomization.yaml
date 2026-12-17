@@ -16,6 +16,11 @@ resources:
   - auth-api.yaml
   - domain-mapping.yaml
 
+# Kustomize can't rewrite hashed names inside Knative Services, so keep them
+# plain; a change to either file still rolls a new revision via Argo CD's diff.
+generatorOptions:
+  disableNameSuffixHash: true
+
 configMapGenerator:
   - name: keycloak-realm
     files:
