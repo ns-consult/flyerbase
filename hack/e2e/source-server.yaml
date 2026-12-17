@@ -1,0 +1,37 @@
+# Serves the e2e function sources (ConfigMap e2e-source) as .tar.gz archives.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: source
+  namespace: fb-demo-dev
+spec:
+  selector:
+    matchLabels: {app: source}
+  template:
+    metadata:
+      labels: {app: source}
+    spec:
+      containers:
+        - name: httpd
+          image: busybox:1.37
+          command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: source
+              mountPath: /www
+      volumes:
+        - name: source
+          configMap:
+            name: e2e-source
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: source
+  namespace: fb-demo-dev
+spec:
+  selector: {app: source}
+  ports:
+    - port: 80
+      targetPort: 8080

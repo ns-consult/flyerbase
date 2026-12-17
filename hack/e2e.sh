@@ -26,8 +26,7 @@ for svc in "${SERVICES[@]}"; do
   (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/$svc" "./cmd/$svc")
   docker build -q --build-arg CMD=$svc -t flyerbase-e2e/$svc:e2e "$OUT" >/dev/null
 done
-docker build -q -t dev.local/flyerbase-e2e/function-go:e2e "$ROOT/templates/functions/go" >/dev/null
-IMAGES=(dev.local/flyerbase-e2e/function-go:e2e)
+IMAGES=()
 for svc in "${SERVICES[@]}"; do IMAGES+=("flyerbase-e2e/$svc:e2e"); done
 kind load docker-image --name "$CLUSTER" "${IMAGES[@]}" >/dev/null
 
@@ -36,7 +35,11 @@ kubectl apply -f "$ROOT/hack/e2e/jaeger.yaml" >/dev/null
 
 log "function controller"
 kubectl apply --server-side -k "$ROOT/deploy/functions" >/dev/null
-kubectl -n flyerbase-system set image deploy/flyerbase-functions controller=flyerbase-e2e/flyerbase-functions:e2e >/dev/null
+# Builds from source go to the local registry that make dev-up runs.
+kubectl -n flyerbase-system patch deploy/flyerbase-functions --type=json -p '[
+  {"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "flyerbase-e2e/flyerbase-functions:e2e"},
+  {"op": "replace", "path": "/spec/template/spec/containers/0/args",
+   "value": ["-leader-elect", "-registry=kind-registry:5000/functions", "-insecure-registry"]}]' >/dev/null
 
 log "project env $NS"
 kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -51,9 +54,27 @@ helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
 kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=5m
 kubectl -n observability rollout status deploy/jaeger --timeout=5m
 
-log "function"
+log "functions from source"
+# Serve the sources as archives, as an upload would be.
+SRC=$(mktemp -d)
+tar -czf "$SRC/go.tar.gz" -C "$ROOT/templates/functions/go" .
+tar -czf "$SRC/publisher.tar.gz" --exclude=node_modules --exclude=dist -C "$ROOT/examples/flyer-triage/functions/publisher" .
+kubectl -n $NS create configmap e2e-source --from-file="$SRC" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl apply -f "$ROOT/hack/e2e/source-server.yaml" >/dev/null
+kubectl -n $NS rollout status deploy/source --timeout=5m
 kubectl apply -f "$ROOT/hack/e2e/function.yaml" >/dev/null
-kubectl -n $NS wait function/echo --for=condition=Ready --timeout=5m
+START=$(date +%s)
+for fn in echo publisher; do
+  if ! kubectl -n $NS wait function/$fn --for=condition=Ready --timeout=20m; then
+    kubectl -n $NS get function $fn -o yaml || true
+    kubectl -n $NS logs -l flyerbase.dev/build-of=$fn --all-containers --tail=100 || true
+    fail "function $fn not ready"
+  fi
+done
+echo "both built and ready in $(( $(date +%s) - START ))s"
+kubectl -n $NS get jobs -l flyerbase.dev/build-of \
+  -o custom-columns=JOB:.metadata.name,START:.status.startTime,DONE:.status.completionTime
+kubectl -n $NS get function -o custom-columns=NAME:.metadata.name,IMAGE:.status.image
 
 PIDS=()
 trap 'kill "${PIDS[@]}" 2>/dev/null || true' EXIT

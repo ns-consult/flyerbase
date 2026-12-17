@@ -12,10 +12,15 @@ on:
       - deploy/crds/**
       - hack/e2e*
       - hack/e2e/**
+      - hack/dev-up.sh
+      - internal/functions/**
+      - cmd/flyerbase-functions/**
+      - templates/functions/**
+      - examples/flyer-triage/functions/**
       - .github/workflows/e2e.yml
   push:
     branches: [main]
-    paths: ["cmd/**", "internal/**", "api/**", "deploy/**", "hack/**", "templates/functions/go/**", "go.mod", "go.sum"]
+    paths: ["cmd/**", "internal/**", "api/**", "deploy/**", "hack/**", "templates/functions/**", "examples/flyer-triage/functions/**", "go.mod", "go.sum"]
   workflow_dispatch:
 
 permissions:
