@@ -120,6 +120,11 @@ func (q Query) Normalize() (Query, error) {
 	if q.StartAt != "" && q.StartAfter != "" {
 		return q, fmt.Errorf("%w: use startAt or startAfter, not both", ErrInvalid)
 	}
+	if tok := q.StartAt + q.StartAfter; tok != "" {
+		if _, err := DecodeCursor(tok); err != nil {
+			return q, err
+		}
+	}
 	ordered := map[string]bool{}
 	q.OrderBy = slices.Clone(q.OrderBy)
 	for i, o := range q.OrderBy {

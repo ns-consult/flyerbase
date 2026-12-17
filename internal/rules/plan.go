@@ -12,6 +12,7 @@ import (
 	"github.com/cedar-policy/cedar-go/types"
 	xast "github.com/cedar-policy/cedar-go/x/exp/ast"
 	"github.com/cedar-policy/cedar-go/x/exp/eval"
+	"github.com/cedar-policy/cedar-go/x/exp/schema/resolved"
 )
 
 // PlanRequest asks which resources of a type the subject may act on, for a
@@ -21,6 +22,10 @@ type PlanRequest struct {
 	Action       string         `json:"action"`
 	ResourceType string         `json:"resourceType"`
 	Context      map[string]any `json:"context,omitempty"`
+	// Parents are the entities every candidate resource is a direct member
+	// of, such as Collection::"posts" for a query on that collection. With
+	// them, `resource in X` scopes are decided now instead of left residual.
+	Parents []Ref `json:"parents,omitempty"`
 }
 
 // PlanOutcome is the overall answer of a plan.
@@ -36,12 +41,16 @@ const (
 )
 
 // Residual is a policy whose outcome depends on the unknown resource.
-// Cedar holds the residual in Cedar syntax for display and debugging;
-// translating it into a query predicate is the Data API's job.
+// Cedar holds the residual in Cedar syntax for display and debugging.
+// Filter is the same condition over document fields, for a query engine to
+// apply; when the residual cannot be expressed that way (a cross-document
+// lookup, a datetime comparison), Filter is nil and Untranslatable says why.
 type Residual struct {
-	PolicyID string `json:"policyId"`
-	Effect   string `json:"effect"`
-	Cedar    string `json:"cedar"`
+	PolicyID       string  `json:"policyId"`
+	Effect         string  `json:"effect"`
+	Cedar          string  `json:"cedar"`
+	Filter         *Filter `json:"filter,omitempty"`
+	Untranslatable string  `json:"untranslatable,omitempty"`
 }
 
 // Plan is the result of partial evaluation.
@@ -93,6 +102,10 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 		Resource:  eval.Variable("resource"),
 		Context:   cctx,
 	}
+	var shape resolved.RecordType
+	if def, ok := rs.Schema.Entities[types.EntityType(r.ResourceType)]; ok {
+		shape = def.Shape
+	}
 	unconditionalPermit, unconditionalForbid := false, false
 	for id, pol := range rs.Policies.All() {
 		residual, keep := eval.PartialPolicy(env, (*xast.Policy)(pol.AST()))
@@ -100,6 +113,9 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 			continue
 		}
 		residual = pinResourceType(residual, r.ResourceType)
+		if residual != nil && len(r.Parents) > 0 {
+			residual = pinParents(residual, r.Parents)
+		}
 		if residual == nil {
 			continue
 		}
@@ -114,6 +130,11 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 		default:
 			text := strings.TrimSpace(string(cedar.NewPolicyFromAST((*cast.Policy)(residual)).MarshalCedar()))
 			res := Residual{PolicyID: string(id), Effect: map[bool]string{true: "forbid", false: "permit"}[forbid], Cedar: text}
+			if f, err := filterOf(residual, shape); err != nil {
+				res.Untranslatable = err.Error()
+			} else {
+				res.Filter = &f
+			}
 			if forbid {
 				p.Forbids = append(p.Forbids, res)
 			} else {
@@ -140,6 +161,24 @@ func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
 		p = Plan{Outcome: PlanDenyAll, Revision: rs.Revision}
 	}
 	return p, nil
+}
+
+// pinParents decides a `resource in X` scope when X is one of the known
+// direct parents: the policy then applies to every candidate. Any other
+// `in` scope is left as it is (and will not translate to a filter).
+func pinParents(p *xast.Policy, parents []Ref) *xast.Policy {
+	in, ok := p.Resource.(xast.ScopeTypeIn)
+	if !ok {
+		return p
+	}
+	for _, par := range parents {
+		if par.uid() == in.Entity {
+			cp := *p
+			cp.Resource = xast.ScopeTypeAll{}
+			return &cp
+		}
+	}
+	return p
 }
 
 func isAllScope(p *xast.Policy) bool {

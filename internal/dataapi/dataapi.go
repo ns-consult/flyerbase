@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"path"
@@ -66,6 +67,10 @@ type API struct {
 	// that is missing is rejected, unless AllowUnindexed is set.
 	Indexes        []query.Index
 	AllowUnindexed bool
+	// TrustQueryFilters skips the per-document list check on query results
+	// when the rules filter was applied. Off by default: the check is
+	// defense in depth against a translation that is wider than the rule.
+	TrustQueryFilters bool
 	// Verifier and TrustPayloadHeader configure caller.Authenticator.
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
@@ -371,12 +376,18 @@ type QueryResult struct {
 	// ReadAt is the log sequence the results are consistent with.
 	ReadAt     uint64 `json:"readAt"`
 	NextCursor string `json:"nextCursor,omitempty"`
+	// OmittedRules lists permit rules that could not be turned into a
+	// filter. Documents that only those rules would allow are missing.
+	OmittedRules []string `json:"omittedRules,omitempty"`
 }
 
-// Query runs a structured query over a collection. Every returned document
-// must pass the `list` rule; as in Firestore, a query that would return a
-// document the caller may not list is rejected rather than silently
-// filtered, so the caller should filter by what the rules require.
+// Query runs a structured query over a collection.
+//
+// When the rules engine can plan (see Planner), the query is intersected
+// with what the rules allow, so callers do not restate the rules. Each
+// result is still checked against the `list` rule unless TrustQueryFilters
+// is set. Without a planner, as in Firestore, a query that would return a
+// document the caller may not list is rejected.
 func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryResult, err error) {
 	ctx, span := tracer.Start(ctx, "dataapi.query", trace.WithAttributes(attribute.String("flyerbase.collection", r.Collection)))
 	defer func() { endSpan(span, err) }()
@@ -394,19 +405,36 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			return QueryResult{}, err
 		}
 	}
-	res, err := a.Store.Query(ctx, q, nil)
+	var rf rulesFilter
+	pl, filtered := a.Rules.(Planner)
+	if filtered {
+		if rf, err = a.planFilter(ctx, pl, p, q.Collection, q.Limit); err != nil {
+			return QueryResult{}, err
+		}
+	}
+	res, err := a.Store.Query(ctx, q, rf.pred)
 	if err != nil {
 		return QueryResult{}, err
 	}
+	out := QueryResult{Documents: make([]Doc, 0, len(res.Docs)), ReadAt: res.ReadAt, NextCursor: res.Next, OmittedRules: rf.omitted}
 	// Rules see the page size as context.limit, like request.query.limit.
 	rctx := map[string]any{"limit": q.Limit}
-	out := QueryResult{Documents: make([]Doc, 0, len(res.Docs)), ReadAt: res.ReadAt, NextCursor: res.Next}
 	for _, d := range res.Docs {
+		if filtered && a.TrustQueryFilters {
+			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: d.Seq})
+			continue
+		}
 		if err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx); err != nil {
-			if errors.Is(err, ErrDenied) {
+			if !errors.Is(err, ErrDenied) {
+				return QueryResult{}, err
+			}
+			if !filtered {
 				return QueryResult{}, fmt.Errorf("%w: the query can return %s, which the rules do not let you list; add filters that match the rules", ErrDenied, d.Path)
 			}
-			return QueryResult{}, err
+			// The filter let through a document the rules deny: the
+			// translation is wider than the rule. Drop it and say so.
+			slog.WarnContext(ctx, "query: rules filter returned a denied document", "path", d.Path)
+			continue
 		}
 		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: d.Seq})
 	}

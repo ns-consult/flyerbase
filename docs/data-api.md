@@ -103,11 +103,29 @@ writes are not blocked. Indexes are only added that way; removing one or
 changing a layout is a new generation. `-allow-unindexed` turns the check off
 for local development.
 
-**Authorization.** Every returned document must pass the `list` rule, with the
-page size in `context.limit` (Firebase's `request.query.limit`). As in Firestore,
-a query that would return a document the caller may not list is rejected with
-403 rather than silently filtered, so filter by what the rules require (for
-example `owner == me`). Rewriting the query from the rules is #63.
+**Authorization.** The query is intersected with what the rules allow, so a
+caller does not restate the rules. The Data API asks the rules engine's plan
+endpoint ([rules](rules.md#plans-rules-as-query-filters)) which documents of the
+collection the caller may `list`, with the page size in `context.limit`
+(Firebase's `request.query.limit`), and adds the answer to the SQL:
+
+```text
+client filters AND (permit1 OR permit2 ...) AND NOT (forbid1 OR forbid2 ...)
+```
+
+With the sample rules, alice listing `posts` gets her own posts and published
+ones, without asking for either. Firestore rejects such a query instead.
+
+- If the rules allow nothing (for example a page over the cap), the query is 403.
+- A `permit` that cannot be turned into a filter (a cross-document lookup, a
+  datetime comparison) is left out and named in `omittedRules`; documents only it
+  would allow are missing. If no permit translates, the query is 403 with the
+  reasons. A `forbid` that cannot be turned into a filter makes the query 403.
+- Each result is still evaluated against the `list` rule as defense in depth.
+  A result that fails is dropped and logged as a translation bug. Set
+  `TrustQueryFilters` to skip this check.
+- A rules service without the plan endpoint gets Firestore's behaviour: a query
+  that could return a document the caller may not list is rejected with 403.
 
 ## Write path
 
