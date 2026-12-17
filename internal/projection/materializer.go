@@ -3,6 +3,7 @@ package projection
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -43,6 +45,11 @@ type Materializer struct {
 	// through the log instead of at the beginning.
 	StartSeq  uint64
 	StartTime *time.Time
+	// Archive, if set, is where the log's older events are (see package
+	// archive). A new generation of a stream whose retention has dropped its
+	// first events replays them from the archive before reading the stream.
+	Archive       archive.Store
+	ArchivePrefix string
 	// OnApplied, if set, is called after each committed batch with the
 	// highest sequence applied. Used for lag metrics and tests.
 	OnApplied func(seq uint64, n int)
@@ -57,23 +64,9 @@ func (m *Materializer) Run(ctx context.Context) error {
 	if log == nil {
 		log = slog.Default()
 	}
-	cfg := jetstream.ConsumerConfig{
-		Durable:       Durable(m.Gen),
-		AckPolicy:     jetstream.AckAllPolicy,
-		DeliverPolicy: jetstream.DeliverAllPolicy,
-		FilterSubject: m.Scope.Prefix() + ".>",
-		MaxAckPending: 20000,
-		AckWait:       30 * time.Second,
-	}
-	switch {
-	case m.StartSeq > 0:
-		cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, m.StartSeq
-	case m.StartTime != nil:
-		cfg.DeliverPolicy, cfg.OptStartTime = jetstream.DeliverByStartTimePolicy, m.StartTime
-	}
-	cons, err := m.JS.CreateOrUpdateConsumer(ctx, m.Scope.Stream(), cfg)
+	cons, err := m.consumer(ctx, log)
 	if err != nil {
-		return fmt.Errorf("consumer: %w", err)
+		return err
 	}
 
 	applied, _ := meter.Int64Gauge("flyerbase.projection.applied_sequence",
@@ -89,16 +82,6 @@ func (m *Materializer) Run(ctx context.Context) error {
 		return fmt.Errorf("consume: %w", err)
 	}
 	defer cc.Stop()
-
-	upsert := fmt.Sprintf(`
-		INSERT INTO %[1]s (path, collection, data, seq, deleted)
-		SELECT DISTINCT ON (path) path, collection, data, seq, deleted
-		FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::bigint[], $5::bool[])
-		     AS t(path, collection, data, seq, deleted)
-		ORDER BY path, seq DESC
-		ON CONFLICT (path) DO UPDATE
-		SET data = excluded.data, seq = excluded.seq, deleted = excluded.deleted, updated_at = now()
-		WHERE %[1]s.seq < excluded.seq`, Table(m.Gen))
 
 	for {
 		var msgs []jetstream.Msg
@@ -145,15 +128,7 @@ func (m *Materializer) Run(ctx context.Context) error {
 				log.Error("projection: skipping event", "seq", md.Sequence.Stream, "subject", msg.Subject(), "err", err)
 			}
 		}
-		err := pgx.BeginFunc(ctx, m.Store.Pool, func(tx pgx.Tx) error {
-			if len(b.paths) > 0 {
-				if _, err := tx.Exec(ctx, upsert, b.paths, b.colls, b.datas, b.seqs, b.dels); err != nil {
-					return err
-				}
-			}
-			_, err := tx.Exec(ctx, `UPDATE projection_generations SET applied = GREATEST(applied, $2) WHERE gen = $1`, m.Gen, int64(last))
-			return err
-		})
+		err := m.apply(ctx, &b, last)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -206,6 +181,148 @@ func txRemaining(msgs []jetstream.Msg) int {
 		n++
 	}
 	return max(size-n, 0)
+}
+
+func upsertSQL(gen int) string {
+	return fmt.Sprintf(`
+		INSERT INTO %[1]s (path, collection, data, seq, deleted)
+		SELECT DISTINCT ON (path) path, collection, data, seq, deleted
+		FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::bigint[], $5::bool[])
+		     AS t(path, collection, data, seq, deleted)
+		ORDER BY path, seq DESC
+		ON CONFLICT (path) DO UPDATE
+		SET data = excluded.data, seq = excluded.seq, deleted = excluded.deleted, updated_at = now()
+		WHERE %[1]s.seq < excluded.seq`, Table(gen))
+}
+
+// apply writes a batch and the applied sequence in one transaction.
+func (m *Materializer) apply(ctx context.Context, b *batch, last uint64) error {
+	return pgx.BeginFunc(ctx, m.Store.Pool, func(tx pgx.Tx) error {
+		if len(b.paths) > 0 {
+			if _, err := tx.Exec(ctx, upsertSQL(m.Gen), b.paths, b.colls, b.datas, b.seqs, b.dels); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `UPDATE projection_generations SET applied = GREATEST(applied, $2) WHERE gen = $1`, m.Gen, int64(last))
+		return err
+	})
+}
+
+// consumer returns the generation's durable consumer, creating it on the
+// first run. An existing consumer is used as it is, so a restart continues
+// where the generation left off whatever it was started from.
+func (m *Materializer) consumer(ctx context.Context, log *slog.Logger) (jetstream.Consumer, error) {
+	stream := m.Scope.Stream()
+	cons, err := m.JS.Consumer(ctx, stream, Durable(m.Gen))
+	if err == nil {
+		return cons, nil
+	}
+	if !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		return nil, fmt.Errorf("consumer: %w", err)
+	}
+	cfg := jetstream.ConsumerConfig{
+		Durable:       Durable(m.Gen),
+		AckPolicy:     jetstream.AckAllPolicy,
+		DeliverPolicy: jetstream.DeliverAllPolicy,
+		FilterSubject: m.Scope.Prefix() + ".>",
+		MaxAckPending: 20000,
+		AckWait:       30 * time.Second,
+	}
+	switch {
+	case m.StartSeq > 0:
+		cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, m.StartSeq
+	case m.StartTime != nil:
+		cfg.DeliverPolicy, cfg.OptStartTime = jetstream.DeliverByStartTimePolicy, m.StartTime
+	case m.Archive != nil:
+		s, err := m.JS.Stream(ctx, stream)
+		if err != nil {
+			return nil, err
+		}
+		info, err := s.Info(ctx)
+		if err != nil {
+			return nil, err
+		}
+		applied, err := m.Store.Applied(ctx, m.Gen)
+		if err != nil {
+			return nil, err
+		}
+		if first := info.State.FirstSeq; applied+1 < first {
+			log.Info("projection: replaying archived events", "generation", m.Gen, "from", applied+1, "to", first-1)
+			last, err := m.Backfill(ctx, m.Archive, m.ArchivePrefix, first-1)
+			if err != nil {
+				return nil, fmt.Errorf("backfill from archive: %w", err)
+			}
+			if last < first-1 {
+				return nil, fmt.Errorf("the archive ends at %d but the stream starts at %d; archive the gap first", last, first)
+			}
+			cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, last+1
+		}
+	}
+	cons, err = m.JS.CreateConsumer(ctx, stream, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("consumer: %w", err)
+	}
+	return cons, nil
+}
+
+// Backfill applies archived events after the generation's applied
+// sequence, up to and including upTo, in batches that never split an
+// atomic batch. It returns the last sequence applied.
+func (m *Materializer) Backfill(ctx context.Context, st archive.Store, prefix string, upTo uint64) (uint64, error) {
+	if m.MaxBatch == 0 {
+		m.MaxBatch = 2000
+	}
+	applied, err := m.Store.Applied(ctx, m.Gen)
+	if err != nil {
+		return 0, err
+	}
+	var b batch
+	var last uint64
+	n, txLeft := 0, 0
+	flush := func() error {
+		if n == 0 {
+			return nil
+		}
+		if err := m.apply(ctx, &b, last); err != nil {
+			return err
+		}
+		b, n = batch{}, 0
+		return nil
+	}
+	err = archive.ReadFrom(ctx, st, prefix, m.Scope.Stream(), applied+1, func(r archive.Record) error {
+		seq := uint64(r.Seq)
+		if seq > upTo {
+			return archive.ErrStop
+		}
+		if err := b.add(r.Subject, []byte(r.Event), seq); err != nil {
+			slog.Error("projection: skipping archived event", "seq", seq, "err", err)
+		}
+		last, n = seq, n+1
+		if r.TransactionID != "" {
+			if txLeft == 0 {
+				var head struct {
+					Size int `json:"transactionsize"`
+				}
+				_ = json.Unmarshal([]byte(r.Event), &head)
+				txLeft = head.Size
+			}
+			txLeft--
+		}
+		if n >= m.MaxBatch && txLeft <= 0 {
+			return flush()
+		}
+		return nil
+	})
+	if err != nil {
+		return last, err
+	}
+	if err := flush(); err != nil {
+		return last, err
+	}
+	if last == 0 {
+		last = applied
+	}
+	return last, nil
 }
 
 type batch struct {

@@ -19,12 +19,14 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -53,6 +55,11 @@ func run() error {
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	indexFile := flag.String("indexes", "", "composite indexes in firestore.indexes.json format")
 	allowUnindexed := flag.Bool("allow-unindexed", false, "run queries that need a composite index that is not declared (development only)")
+	archiveOn := flag.Bool("archive", false, "copy the commit log to object storage and replay it into new generations (run in one replica, with -materialize)")
+	s3Endpoint := flag.String("s3-endpoint", "http://seaweedfs-s3:8333", "S3-compatible endpoint of the log archive")
+	s3Bucket := flag.String("s3-bucket", "", "archive bucket (default fb-{project}-{env}-log)")
+	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
+	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
@@ -116,6 +123,24 @@ func run() error {
 		// `flyerbase projection rebuild` is picked up here, and the previous
 		// generation keeps running for rollback until it is dropped.
 		sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes}
+		if *archiveOn {
+			bucket := *s3Bucket
+			if bucket == "" {
+				bucket = fmt.Sprintf("fb-%s-%s-log", *project, *env)
+			}
+			s3 := storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
+				AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
+			sup.Archive, sup.ArchivePrefix = s3, *archivePrefix
+			arc := &archive.Archiver{JS: js, Scope: scope, Store: s3, Prefix: *archivePrefix}
+			go func() {
+				for ctx.Err() == nil {
+					if err := arc.Run(ctx); err != nil {
+						slog.Error("archiver stopped; restarting", "err", err)
+						time.Sleep(5 * time.Second)
+					}
+				}
+			}()
+		}
 		go func() {
 			if err := sup.Run(ctx); err != nil {
 				slog.Error("projection supervisor stopped", "err", err)
