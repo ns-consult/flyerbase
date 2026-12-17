@@ -1,0 +1,51 @@
+name: e2e
+
+# The walking skeleton on kind (#20): make dev-up, then hack/e2e.sh installs
+# the Function controller and the flyerbase-env chart and checks sign-in, a
+# write and read, a trigger, and a trace. Slow, so pull requests run it only
+# when the install changes; every push to main runs it.
+on:
+  pull_request:
+    paths:
+      - deploy/charts/**
+      - deploy/functions/**
+      - deploy/crds/**
+      - hack/e2e*
+      - hack/e2e/**
+      - .github/workflows/e2e.yml
+  push:
+    branches: [main]
+    paths: ["cmd/**", "internal/**", "api/**", "deploy/**", "hack/**", "templates/functions/go/**", "go.mod", "go.sum"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Raise inotify limits for a four-node cluster
+        run: sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+      - run: make dev-up
+      - run: make e2e
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
+          kubectl get pods -A -o wide || true
+          kubectl -n fb-demo-dev get function,ksvc,cluster.postgresql.cnpg.io -o wide || true
+          kubectl -n fb-demo-dev describe pods || true
+          for d in flyerbase-auth flyerbase-data flyerbase-rules flyerbase-storage flyerbase-dispatcher; do
+            echo "--- $d"; kubectl -n fb-demo-dev logs deploy/$d --tail=80 || true
+          done
+          kubectl -n flyerbase-system logs deploy/flyerbase-functions --tail=80 || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+      - run: make dev-down
+        if: always()

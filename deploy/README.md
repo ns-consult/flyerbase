@@ -9,4 +9,4 @@ Everything that installs Flyerbase onto a cluster.
 - `gateway/` the edge: Envoy Gateway routes and token checks ([guide](../docs/edge.md)).
 - `argocd/` the app-of-apps that Argo CD syncs once `flyerbase-infra` has
   bootstrapped a cluster (issue #20).
-- `charts/` Helm charts for Flyerbase services (issue #20).
+- `charts/flyerbase-env` the Helm chart for one project env: Data API, rules, storage, dispatcher, Postgres ([README](charts/flyerbase-env/README.md)).

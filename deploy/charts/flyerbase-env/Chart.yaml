@@ -1,0 +1,12 @@
+apiVersion: v2
+name: flyerbase-env
+description: >-
+  One Flyerbase project environment (for example demo/dev): the Data API,
+  rules engine, Storage API, trigger dispatcher and its Postgres projection.
+  Install one release per project env, into namespace fb-{project}-{env}.
+type: application
+version: 0.1.0
+appVersion: "main"
+home: https://flyer-base.com
+sources:
+  - https://github.com/ns-consult/flyerbase

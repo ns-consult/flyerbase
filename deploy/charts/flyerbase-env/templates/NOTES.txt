@@ -1,0 +1,7 @@
+Flyerbase {{ .Values.project }}/{{ .Values.env }} is installed in namespace {{ .Release.Namespace }}.
+
+Label the namespace so the Function controller knows which project env it is:
+
+  kubectl label namespace {{ .Release.Namespace }} flyerbase.dev/project={{ .Values.project }} flyerbase.dev/env={{ .Values.env }}
+
+Data API: http://flyerbase-data.{{ .Release.Namespace }}.svc:8080

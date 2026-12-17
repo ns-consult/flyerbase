@@ -1,0 +1,83 @@
+{{- $root := . -}}
+{{- $ctx := dict "root" . "name" "flyerbase-rules" -}}
+{{- $cm := .Values.rules.existingConfigMap | default (printf "%s-rules" .Release.Name) -}}
+{{- if not .Values.rules.existingConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $cm }}
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+data:
+  {{- if not .Values.rules.files }}
+  {{- fail "set rules.files or rules.existingConfigMap: with no policies every request is denied" }}
+  {{- end }}
+  {{- range $name, $body := .Values.rules.files }}
+  {{ $name }}: |
+    {{- $body | nindent 4 }}
+  {{- end }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-rules
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8181
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-rules
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.rules.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: rules
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -rules=/etc/flyerbase/rules
+            - -nats={{ .Values.nats.url }}
+            - -decision-subject=fb.system.{{ .Values.env }}.decisions
+            {{- with .Values.rules.rolloutsBucket }}
+            - -rollouts-bucket={{ . }}
+            {{- end }}
+            - -ruleset-name={{ .Values.rules.rulesetName }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-rules") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8181
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: rules
+              mountPath: /etc/flyerbase/rules
+              readOnly: true
+      volumes:
+        - name: rules
+          configMap:
+            name: {{ $cm }}

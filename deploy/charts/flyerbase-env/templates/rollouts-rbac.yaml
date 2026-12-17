@@ -1,0 +1,18 @@
+{{- if .Values.rollouts.bindRole }}
+# Lets the rollouts service shift traffic between revisions of the functions
+# in this namespace, and nowhere else (deploy/rollouts/rbac.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-rollouts
+  labels:
+    {{- include "fb.labels" (dict "root" . "name" "flyerbase-rollouts") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flyerbase-rollouts-knative
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.rollouts.serviceAccount }}
+    namespace: {{ .Values.rollouts.namespace }}
+{{- end }}

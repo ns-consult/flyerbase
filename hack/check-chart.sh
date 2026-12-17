@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Lint the flyerbase-env Helm chart and validate what it renders with
+# kubeconform: the defaults plus a production-like and the e2e values.
+# CloudNativePG's Cluster has no schema here and is skipped.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+KUBECONFORM_VERSION=v0.7.0
+CHART="$ROOT/deploy/charts/flyerbase-env"
+WORK="${CHART_CHECK_DIR:-$ROOT/.dev/chart-check}"
+mkdir -p "$WORK"
+if [ ! -x "$WORK/kubeconform" ]; then
+  curl -fsSL --retry 3 "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" | tar xz -C "$WORK" kubeconform
+fi
+
+render() { helm template demo-dev "$CHART" -n fb-demo-dev "$@"; }
+check() { "$WORK/kubeconform" -strict -summary -skip Cluster -kubernetes-version 1.36.0 -; }
+
+helm lint --strict "$CHART" --set rules.files.a=b --set storage.bucket=b
+echo "-- production-like"
+render --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/schema.cedarschema' \
+  --set storage.bucket=flyers --set data.types.events=Event --set data.approvals=approvals \
+  --set-file data.indexes=<(echo '{"indexes": []}') | check
+echo "-- e2e"
+render -f "$ROOT/hack/e2e/values.yaml" | check
+echo "-- missing rules must fail"
+if render --set storage.bucket=b >/dev/null 2>&1; then echo "rendered without rules" >&2; exit 1; fi

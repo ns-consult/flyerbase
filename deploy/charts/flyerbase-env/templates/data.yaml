@@ -1,0 +1,95 @@
+{{- $ctx := dict "root" . "name" "flyerbase-data" -}}
+{{- if .Values.data.indexes }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-indexes
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+data:
+  indexes.json: |
+    {{- .Values.data.indexes | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-data
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-data
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.data.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: data
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -database={{ .Values.database }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            - -rules=http://flyerbase-rules:8181
+            - -pg=$(PG_URI)
+            {{- with .Values.data.types }}
+            - -types={{ range $i, $k := keys . | sortAlpha }}{{ if $i }},{{ end }}{{ $k }}={{ index $.Values.data.types $k }}{{ end }}
+            {{- end }}
+            {{- with .Values.data.approvals }}
+            - -approvals={{ . }}
+            {{- end }}
+            {{- if .Values.data.indexes }}
+            - -indexes=/etc/flyerbase/indexes/indexes.json
+            {{- end }}
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+          env:
+            - name: PG_URI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fb.pgSecret" . }}
+                  key: uri
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-data") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          {{- if .Values.data.indexes }}
+          volumeMounts:
+            - name: indexes
+              mountPath: /etc/flyerbase/indexes
+              readOnly: true
+          {{- end }}
+      {{- if .Values.data.indexes }}
+      volumes:
+        - name: indexes
+          configMap:
+            name: {{ .Release.Name }}-indexes
+      {{- end }}

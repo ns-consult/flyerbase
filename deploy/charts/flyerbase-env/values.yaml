@@ -1,0 +1,106 @@
+# Project and env this release serves. The namespace should be
+# fb-{project}-{env}; the chart labels it for the Function controller.
+project: demo
+env: dev
+# Database name inside the project env.
+database: default
+
+images:
+  # Built by .github/workflows/images.yml with Cloud Native Buildpacks.
+  repository: us-east1-docker.pkg.dev/flyer-base/flyerbase
+  # Default tag for every service; a digest per service wins over it.
+  tag: main
+  pullPolicy: IfNotPresent
+  digests: {}
+  #  flyerbase-data: sha256:...
+
+nats:
+  url: nats://nats.nats.svc:4222
+  # JetStream replicas for the streams the services create.
+  replicas: 3
+
+auth:
+  # The Auth API's issuer. Tokens must carry it as iss.
+  issuer: https://auth.flyer-base.com
+  # Where to fetch its keys in cluster. Empty means {issuer}/.well-known/jwks.json.
+  jwks: http://auth-api.identity.svc/.well-known/jwks.json
+  # Empty means fb-{project}-{env}.
+  audience: ""
+  # Read claims from an unverified X-Jwt-Payload header. Tests only.
+  trustPayloadHeader: false
+  # Run the Auth API in this release. Production runs it from deploy/identity
+  # behind Keycloak; tests and small installs can run it here.
+  deploy: false
+  # Secret of P-256 *.pem signing keys. Empty generates an in-memory key,
+  # which only works with one replica and is lost on restart: tests only.
+  keysSecret: ""
+  # docs/auth-api.md#config as JSON: upstreams, agents, workloads, hooks.
+  config: ""
+
+# OTLP/HTTP endpoint for traces, such as an OpenTelemetry Collector
+# (deploy/observability). Empty creates spans but exports nothing.
+otlpEndpoint: ""
+
+postgres:
+  # Create a CloudNativePG Cluster for the projection. The CNPG operator
+  # must be installed (deploy/argocd/cloudnative-pg.yaml).
+  create: true
+  instances: 2
+  storage: 5Gi
+  # Otherwise, a Secret with the connection URI under key "uri".
+  existingSecret: ""
+
+rules:
+  replicas: 2
+  # Policies and the .cedarschema, as file name -> content:
+  #   helm install ... --set-file rules.files.schema\\.cedarschema=rules/schema.cedarschema
+  files: {}
+  # Or a ConfigMap you manage that holds them.
+  existingConfigMap: ""
+  # Release pointers for rule canaries (ADR-0011). Empty disables them.
+  rolloutsBucket: ""
+  rulesetName: default
+
+data:
+  replicas: 2
+  # Collection -> Cedar entity type. A collection with no type is closed.
+  types: {}
+  #  events: Event
+  # Collection whose new documents become approval.v1.* events.
+  approvals: ""
+  # Composite indexes file content (docs/data-api.md#indexes), optional.
+  indexes: ""
+
+storage:
+  enabled: true
+  replicas: 2
+  bucket: ""
+  s3:
+    endpoint: https://storage.googleapis.com
+    # Endpoint browsers use for signed URLs, if it differs.
+    publicEndpoint: ""
+    region: auto
+    # Secret with S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.
+    credentialsSecret: flyerbase-storage-s3
+  createBucket: false
+
+dispatcher:
+  enabled: true
+  replicas: 2
+  # Release pointers for function canaries (ADR-0011). Empty means
+  # FB_{PROJECT}_{ENV}_ROLLOUTS; "-" disables them.
+  rolloutsBucket: ""
+
+rollouts:
+  # Let the rollouts service (deploy/rollouts) shift traffic between
+  # function revisions in this namespace.
+  bindRole: true
+  serviceAccount: rollouts
+  namespace: rollouts
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

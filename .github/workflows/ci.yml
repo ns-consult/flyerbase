@@ -100,6 +100,21 @@ jobs:
       - name: Run spike rule cases
         run: python spikes/cedar-rules/run.py
 
+  chart:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Helm
+        run: |
+          source deploy/dev/versions.env
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz" | tar -xzO linux-amd64/helm > "$RUNNER_TEMP/bin/helm"
+          chmod +x "$RUNNER_TEMP/bin/helm" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Lint and validate deploy/charts
+        run: hack/check-chart.sh
+
   edge:
     name: Edge manifests
     runs-on: ubuntu-latest

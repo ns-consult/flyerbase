@@ -1,0 +1,61 @@
+# flyerbase-env
+
+Helm chart for one Flyerbase project environment, such as `demo/dev`. Install
+one release per project env, into namespace `fb-{project}-{env}`.
+
+| Component | What it runs | Toggle |
+|---|---|---|
+| `flyerbase-data` | The [Data API](../../../docs/data-api.md) and its Postgres projection | always |
+| `flyerbase-rules` | The [rules engine](../../../docs/rules.md), with policies from a ConfigMap | always |
+| `flyerbase-storage` | The [Storage API](../../../docs/storage.md) over an S3 API (Cloud Storage, SeaweedFS) | `storage.enabled` |
+| `flyerbase-dispatcher` | The [trigger dispatcher](../../../docs/functions.md) for this env's functions | `dispatcher.enabled` |
+| `flyerbase-auth` | The [Auth API](../../../docs/auth-api.md), for tests and small installs | `auth.deploy` |
+| Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |
+| RoleBinding | Lets the [rollouts service](../../../docs/rollouts.md) shift traffic between function revisions | `rollouts.bindRole` |
+
+Cluster-wide pieces are installed once, outside this chart, by the Argo CD
+app of apps in [`deploy/argocd`](../../argocd): NATS, CloudNativePG, Knative
+Serving, the identity stack, the rollouts service, and the Function
+controller ([`deploy/functions`](../../functions)).
+
+## Install
+
+```sh
+kubectl create namespace fb-demo-dev
+kubectl label namespace fb-demo-dev flyerbase.dev/project=demo flyerbase.dev/env=dev
+kubectl -n fb-demo-dev create secret generic flyerbase-storage-s3 \
+  --from-literal=S3_ACCESS_KEY_ID=... --from-literal=S3_SECRET_ACCESS_KEY=...
+helm install demo-dev deploy/charts/flyerbase-env -n fb-demo-dev \
+  --set storage.bucket=flyers \
+  --set data.types.events=Event --set data.types.approvals=Approval \
+  --set data.approvals=approvals \
+  --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/schema.cedarschema' \
+  --set-file 'rules.files.01-users\.cedar=examples/flyer-triage/rules/01-users.cedar'
+```
+
+Rules can also come from a ConfigMap you manage (`rules.existingConfigMap`),
+which is easier for a directory of policies:
+
+```sh
+kubectl -n fb-demo-dev create configmap demo-rules --from-file=examples/flyer-triage/rules
+```
+
+The namespace labels tell the Function controller which project env a
+Function belongs to. See [`values.yaml`](values.yaml) for every setting.
+
+## Images
+
+Images come from `images.repository`, one per service (`flyerbase-data`,
+`flyerbase-rules`, ...), at `images.tag`. Pin a service with
+`images.digests.<service>: sha256:...`. The
+[images workflow](../../../.github/workflows/images.yml) builds them with
+Cloud Native Buildpacks.
+
+## Tests
+
+`hack/check-chart.sh` lints the chart and validates what it renders with
+kubeconform. `make dev-up && make e2e` installs it on the local kind cluster
+and checks the walking skeleton end to end: an anonymous sign-in, a write and
+read through the Data API, a function's trigger firing, and a trace in
+Jaeger. The [e2e workflow](../../../.github/workflows/e2e.yml) runs the same on
+every push to `main`.
