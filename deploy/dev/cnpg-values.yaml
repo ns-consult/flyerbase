@@ -1,0 +1,3 @@
+# CloudNativePG operator for the local cluster. Database clusters are created
+# by Flyerbase itself (issue #13), not here.
+replicaCount: 1

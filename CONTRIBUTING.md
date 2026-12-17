@@ -21,7 +21,10 @@ Docker, and `make`.
 
 ```sh
 make build test lint     # what CI runs for Go
+make dev-up              # local kind cluster with the platform installed
 ```
+
+See [`docs/dev.md`](docs/dev.md) for the local cluster.
 
 ## Pull requests
 

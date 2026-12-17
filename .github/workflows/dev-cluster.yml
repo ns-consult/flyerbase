@@ -1,0 +1,63 @@
+name: dev-cluster
+
+# Proves `make dev-up` works on a clean Linux machine whenever the local
+# cluster setup changes. Slow (several minutes), so it runs only on those paths.
+on:
+  pull_request:
+    paths:
+      - deploy/dev/**
+      - deploy/kind/**
+      - hack/dev-*.sh
+      - .github/workflows/dev-cluster.yml
+  push:
+    branches: [main]
+    paths:
+      - deploy/dev/**
+      - deploy/kind/**
+      - hack/dev-*.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dev-up:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Raise inotify limits for a four-node cluster
+        run: sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+      - run: make dev-up
+      - name: Smoke test
+        run: |
+          export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
+          kubectl get nodes
+          kubectl -n nats exec deploy/nats-box -- nats stream add SMOKE --subjects 'smoke.>' --replicas 3 --defaults
+          kubectl -n nats exec deploy/nats-box -- nats pub smoke.one hi
+          kubectl -n nats exec deploy/nats-box -- nats stream info SMOKE
+          cat <<'YAML' | kubectl apply -f -
+          apiVersion: serving.knative.dev/v1
+          kind: Service
+          metadata:
+            name: hello
+            namespace: default
+          spec:
+            template:
+              spec:
+                containers:
+                  - image: ghcr.io/knative/helloworld-go:latest
+                    env:
+                      - name: TARGET
+                        value: flyerbase
+          YAML
+          kubectl wait ksvc/hello --for=condition=Ready --timeout=300s
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors http://hello.default.127.0.0.1.sslip.io:8080
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
+          kubectl get pods -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
+      - run: make dev-down
+        if: always()
