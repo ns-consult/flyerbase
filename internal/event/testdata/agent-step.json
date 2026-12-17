@@ -1,0 +1,20 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB7A1QW3E5R7T9Y1V3K5N7P",
+  "type": "dev.flyerbase.document.v1.created",
+  "source": "//flyerbase/projects/acme/envs/dev/databases/default",
+  "subject": "documents/events/e42",
+  "time": "2026-12-17T12:00:00Z",
+  "datacontenttype": "application/json",
+  "authtype": "agent",
+  "authid": "flyer-extractor",
+  "onbehalfof": "alice",
+  "agentrevision": "flyer-extractor-r3",
+  "purpose": "extract-event",
+  "taint": "untrusted-image",
+  "correlationid": "01JFB79ZZZ8M4V0N3Q7R5T1W9A",
+  "causationid": "01JFB79ZZZ8M4V0N3Q7R5T1W9A",
+  "hops": 1,
+  "sensitivity": "internal",
+  "data": { "new": { "title": "Jazz night", "venue": "The Lantern", "start": "2027-01-09T20:00:00Z" } }
+}
