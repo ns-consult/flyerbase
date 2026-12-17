@@ -1,12 +1,21 @@
 {{ define "main" }}
 {{ $d := hugo.Data.home }}
-<section class="fb-hero">
+{{/* Every animated widget carries data-anim="<name>"; assets/js/fb-anim.js
+     starts it when it scrolls into view, pauses it off screen, and shows a
+     still final frame when the visitor prefers reduced motion. */}}
+
+<section class="fb-hero" data-anim="hero">
   <div class="fb-hero__grid" aria-hidden="true"></div>
   <div class="container position-relative">
     <div class="row align-items-center g-5">
-      <div class="col-lg-7">
+      <div class="col-lg-6">
         <span class="fb-pill"><i class="fa-solid fa-flask"></i> Open source · Apache 2.0 · Early development</span>
         <h1 class="fb-hero__title">The Firebase developer experience, <span class="fb-grad">rebuilt on events.</span></h1>
+        <p class="fb-hero__tagline" aria-label="Event-driven backend. Open source. Kubernetes native.">
+          <span class="fb-tw">Event-driven backend.</span>
+          <span class="fb-tw">Open source.</span>
+          <span class="fb-tw">Kubernetes native.</span>
+        </p>
         <p class="fb-hero__lead">
           Documents, functions, rules and agents on your own Kubernetes. Every
           write is a replayable event, every rule ships like code, and every
@@ -18,16 +27,40 @@
           <a class="btn btn-lg fb-btn-ghost" href="{{ site.Params.github_repo }}" target="_blank" rel="noopener"><i class="fa-brands fa-github me-1"></i> GitHub</a>
         </div>
       </div>
-      <div class="col-lg-5 text-center">
-        <img class="fb-hero__logo" src="{{ "images/brand/logo.png" | relURL }}" alt="Flyerbase logo: a paper plane leaving a hexagon" width="360" height="360">
+      <div class="col-lg-6">
+        {{/* 1. Paper plane flight path */}}
+        <svg class="fb-flight" viewBox="0 0 480 400" role="img" aria-label="The Flyerbase paper plane flies in, leaving a trail of event lines">
+          <defs>
+            <linearGradient id="fbg" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0" stop-color="#5b3df5"/><stop offset=".55" stop-color="#3b82f6"/><stop offset="1" stop-color="#00c2ff"/>
+            </linearGradient>
+            <path id="fb-flightpath" d="M -20 370 C 90 350, 150 250, 240 215 S 360 140, 400 92"/>
+          </defs>
+          <g class="fb-flight__trails" fill="none" stroke="url(#fbg)" stroke-linecap="round">
+            <use href="#fb-flightpath" class="fb-trail fb-trail--0" stroke-width="3"/>
+            <use href="#fb-flightpath" class="fb-trail fb-trail--1" stroke-width="1.5" transform="translate(-10 18)"/>
+            <use href="#fb-flightpath" class="fb-trail fb-trail--2" stroke-width="1.5" transform="translate(-22 34)"/>
+          </g>
+          {{/* Events riding the trail once the plane has landed. */}}
+          <g class="fb-flight__events">
+            {{ range $i, $b := slice "0s" "0.9s" "1.8s" }}
+            <circle r="4" fill="#00c2ff">
+              <animateMotion dur="2.7s" begin="{{ $b }}" repeatCount="indefinite"><mpath href="#fb-flightpath"/></animateMotion>
+            </circle>
+            {{ end }}
+          </g>
+          <polygon class="fb-flight__hex" points="330,190 360,165 420,165 450,190 420,215 360,215" fill="none" stroke="url(#fbg)" stroke-width="3"/>
+          <g class="fb-flight__plane" id="fb-plane">
+            <g transform="translate(-96 -30)">
+              <polygon points="0,8 100,30 40,62" fill="rgba(11,19,40,.9)" stroke="url(#fbg)" stroke-width="4" stroke-linejoin="round"/>
+              <polyline points="0,8 34,36 40,62" fill="none" stroke="url(#fbg)" stroke-width="3" stroke-linejoin="round"/>
+              <polyline points="34,36 100,30 52,44" fill="none" stroke="url(#fbg)" stroke-width="3" stroke-linejoin="round"/>
+            </g>
+            <animateMotion id="fb-plane-flight" dur="2.4s" begin="indefinite" fill="freeze" rotate="auto" keySplines=".25 .1 .25 1" keyTimes="0;1" calcMode="spline"><mpath href="#fb-flightpath"/></animateMotion>
+          </g>
+        </svg>
       </div>
     </div>
-  </div>
-</section>
-
-<section class="fb-sponsor-strip" aria-label="Top sponsor">
-  <div class="container">
-    {{ partial "top-sponsor.html" (dict "large" false) }}
   </div>
 </section>
 
@@ -49,41 +82,301 @@
   </div>
 </section>
 
+{{/* 2. One write, many consumers, and 3. the live log ticker */}}
 <section class="fb-section fb-section--alt">
   <div class="container">
     <h2 class="fb-section__title">One write, one log, many consumers</h2>
-    <p class="fb-section__lead">A write is checked by the rules engine, committed to JetStream, and only then fanned out. Every store downstream can be rebuilt by replaying the log.</p>
-    <div class="fb-flow">
-      <div class="fb-flow__line">
-        {{ range $i, $s := $d.flow }}
-          {{ if $i }}<div class="fb-flow__arrow" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></div>{{ end }}
-          <div class="fb-node {{ if .highlight }}fb-node--hl{{ end }}"><i class="{{ .icon }}"></i><strong>{{ .name }}</strong><span>{{ .sub }}</span></div>
-        {{ end }}
+    <p class="fb-section__lead">A write is checked by the rules engine, committed to JetStream, and only then fanned out. The log is the source of truth: every store downstream can be rebuilt from it.</p>
+    <div class="row g-4 align-items-stretch">
+      <div class="col-lg-8">
+        <div class="fb-panel" data-anim="fanout">
+          <svg class="fb-fanout" viewBox="0 0 760 330" role="img" aria-label="A write goes from the client through the edge and the Data API into the event log, then fans out to projections, functions, agents and realtime listeners">
+            <g fill="none" stroke="#c9d3ea" stroke-width="2">
+              <path id="fo-main" d="M 110 165 L 440 165"/>
+              {{ range $i, $y := slice 38 121 209 292 }}
+              <path id="fo-out-{{ $i }}" d="M 560 165 C 600 165, 595 {{ $y }}, 630 {{ $y }}"/>
+              {{ end }}
+            </g>
+            <circle r="7" fill="#3b82f6" opacity="0">
+              <animateMotion dur="3.2s" repeatCount="indefinite" keyTimes="0;0.38;1" keyPoints="0;1;1" calcMode="linear"><mpath href="#fo-main"/></animateMotion>
+              <animate attributeName="opacity" dur="3.2s" repeatCount="indefinite" keyTimes="0;0.02;0.36;0.38;1" values="0;1;1;0;0"/>
+            </circle>
+            {{ range $i, $c := slice "#13a36b" "#f59e0b" "#7c5cff" "#00a6db" }}
+            <circle r="6" fill="{{ $c }}" opacity="0">
+              <animateMotion dur="3.2s" repeatCount="indefinite" keyTimes="0;0.48;0.78;1" keyPoints="0;0;1;1" calcMode="linear"><mpath href="#fo-out-{{ $i }}"/></animateMotion>
+              <animate attributeName="opacity" dur="3.2s" repeatCount="indefinite" keyTimes="0;0.47;0.49;0.77;0.8;1" values="0;0;1;1;0;0"/>
+            </circle>
+            {{ end }}
+            {{ range $i, $n := slice (dict "x" 10 "t" "Client" "s" "SDK or curl") (dict "x" 160 "t" "Edge" "s" "Envoy Gateway") (dict "x" 310 "t" "Data API" "s" "Cedar check") }}
+            <g class="fo-node" transform="translate({{ $n.x }} 138)">
+              <rect width="100" height="54" rx="10"/>
+              <text x="50" y="24" class="fo-t">{{ $n.t }}</text><text x="50" y="41" class="fo-s">{{ $n.s }}</text>
+            </g>
+            {{ end }}
+            <g class="fo-node fo-node--log" transform="translate(440 120)">
+              <rect width="120" height="90" rx="12"/>
+              <rect class="fo-flash" width="120" height="90" rx="12" opacity="0">
+                <animate attributeName="opacity" dur="3.2s" repeatCount="indefinite" keyTimes="0;0.36;0.4;0.55;1" values="0;0;1;0;0"/>
+              </rect>
+              <text x="60" y="40" class="fo-t">Event log</text><text x="60" y="58" class="fo-s">NATS JetStream</text>
+            </g>
+            {{ range $i, $n := slice (dict "t" "Projection" "s" "Postgres") (dict "t" "Function" "s" "Knative") (dict "t" "Agent" "s" "Delegated identity") (dict "t" "Realtime" "s" "Listeners") }}
+            {{ $y := index (slice 14 97 185 268) $i }}
+            <g class="fo-node fo-out" transform="translate(630 {{ $y }})">
+              <rect width="124" height="48" rx="10"/>
+              <rect class="fo-flash" width="124" height="48" rx="10" opacity="0">
+                <animate attributeName="opacity" dur="3.2s" repeatCount="indefinite" keyTimes="0;0.76;0.8;0.95;1" values="0;0;.9;0;0"/>
+              </rect>
+              <text x="62" y="21" class="fo-t">{{ $n.t }}</text><text x="62" y="37" class="fo-s">{{ $n.s }}</text>
+            </g>
+            {{ end }}
+          </svg>
+        </div>
       </div>
-      <div class="fb-flow__fan"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i> every committed event fans out to</div>
-      <div class="fb-flow__out">
-        {{ range $d.fanout }}
-          <div class="fb-node"><i class="{{ .icon }}"></i><strong>{{ .name }}</strong><span>{{ .sub }}</span></div>
-        {{ end }}
+      <div class="col-lg-4">
+        <div class="fb-ticker" data-anim="ticker" aria-label="A stream of CloudEvents on the log">
+          <div class="fb-ticker__head"><span class="fb-live"></span> flyerbase.events <span class="fb-ticker__seq">seq <b>1041</b></span></div>
+          <ol class="fb-ticker__list" aria-live="off"></ol>
+        </div>
       </div>
     </div>
   </div>
 </section>
 
+{{/* 4. Flyer triage demo */}}
 <section class="fb-section">
   <div class="container">
     <div class="row g-5 align-items-center">
-      <div class="col-lg-6">
+      <div class="col-lg-5">
         <h2 class="fb-section__title text-start">The demo: flyer triage</h2>
         <p>The first end-to-end app shows every idea at once. Upload a photo of an event flyer and watch it flow:</p>
         <ol class="fb-steps">
           <li><strong>Storage event.</strong> The upload commits an <code>object.v1.finalized</code> event to the log.</li>
           <li><strong>Extractor agent.</strong> Reads the flyer and writes a structured event document.</li>
           <li><strong>Checker agent.</strong> Flags clashes with your calendar, with narrower authority than the agent before it.</li>
-          <li><strong>Publisher function.</strong> Written in another language, deployed from source with Buildpacks.</li>
           <li><strong>A Cedar rule</strong> holds anything flagged until a human approves it.</li>
+          <li><strong>Publisher function.</strong> Written in another language, deployed from source with Buildpacks.</li>
         </ol>
       </div>
+      <div class="col-lg-7">
+        <div class="fb-triage" data-anim="triage" data-step="0">
+          <div class="fb-flyer" aria-hidden="true">
+            <div class="fb-flyer__scan"></div>
+            <div class="fb-flyer__kicker">Riverside</div>
+            <div class="fb-flyer__title">Night Market</div>
+            <div class="fb-flyer__meta">Sat 14 June · 6 pm</div>
+            <div class="fb-flyer__meta">Riverside Park</div>
+            <div class="fb-flyer__deco"></div>
+          </div>
+          <div class="fb-triage__out">
+            <div class="fb-triage__agent"><i class="fa-solid fa-robot"></i> extractor <span class="fb-triage__status"></span></div>
+            <dl class="fb-fields">
+              <dt>title</dt><dd data-v="Night Market"></dd>
+              <dt>date</dt><dd data-v="2027-06-14"></dd>
+              <dt>time</dt><dd data-v="18:00"></dd>
+              <dt>place</dt><dd data-v="Riverside Park"></dd>
+            </dl>
+            <div class="fb-triage__agent fb-triage__agent--2"><i class="fa-solid fa-calendar-check"></i> checker</div>
+            <div class="fb-flag"><i class="fa-solid fa-triangle-exclamation"></i> Clashes with <b>Team dinner, 18:30</b></div>
+            <div class="fb-approve">
+              <span><i class="fa-solid fa-shield-halved"></i> Rule: flagged events need approval</span>
+              <button type="button" class="fb-approve__btn" tabindex="-1">Approve?</button>
+            </div>
+            <div class="fb-published"><i class="fa-solid fa-circle-check"></i> Approved and published</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* 5. Rules gate */}}
+<section class="fb-section fb-section--alt">
+  <div class="container">
+    <h2 class="fb-section__title">Rules that guard every request</h2>
+    <p class="fb-section__lead">Every read and write is checked against Cedar policies by a separate decision service. Rules are versioned, tested and rolled out like code, never buried in your handlers.</p>
+    <div class="fb-gate" data-anim="gate">
+      <div class="fb-gate__lane" aria-hidden="true">
+        <div class="fb-gate__shield"><i class="fa-solid fa-shield-halved"></i><span>Cedar</span></div>
+        <div class="fb-gate__verdicts"><span class="ok">allow <b>0</b></span><span class="no">deny <b>0</b></span></div>
+      </div>
+      <pre class="fb-gate__policy" aria-label="Example Cedar policies"><code><span data-rule="1"><i>permit</i> (principal, action == Action::"read", resource)
+  <i>when</i> { resource.public };</span>
+<span data-rule="2"><i>permit</i> (principal, action == Action::"write", resource)
+  <i>when</i> { resource.owner == principal };</span>
+<span data-rule="3"><i>forbid</i> (principal is Agent,
+        action == Action::"publish", resource)
+  <i>when</i> { resource.flagged } <i>unless</i> { resource.approved };</span>
+<span data-rule="4"><i>forbid</i> (principal, action, resource)
+  <i>when</i> { !principal.verified };</span></code></pre>
+    </div>
+  </div>
+</section>
+
+{{/* 6. Canary slider */}}
+<section class="fb-section">
+  <div class="container">
+    <div class="row g-5 align-items-center">
+      <div class="col-lg-5">
+        <h2 class="fb-section__title text-start">Blue-green for everything</h2>
+        <p>Functions, rules, sites and agents roll out as revisions. Traffic moves in steps, metrics are checked at each one, and a bad revision rolls itself back before most users ever see it. Every step is an event on the log.</p>
+        <a class="fb-link" href="{{ relref . "/docs/adr/0011-rollout-engine" }}">How the rollout engine works <i class="fa-solid fa-arrow-right"></i></a>
+      </div>
+      <div class="col-lg-7">
+        <div class="fb-panel fb-canary" data-anim="canary">
+          <div class="fb-canary__head">
+            <span class="fb-rev fb-rev--stable">publisher <b>r12</b> stable</span>
+            <span class="fb-rev fb-rev--cand">publisher <b>r13</b> canary</span>
+          </div>
+          <div class="fb-canary__bar"><div class="fb-canary__stable"></div><div class="fb-canary__cand"><span>0%</span></div></div>
+          <div class="fb-canary__steps"><span data-w="5">5%</span><span data-w="25">25%</span><span data-w="50">50%</span><span data-w="100">100%</span></div>
+          <svg class="fb-canary__chart" viewBox="0 0 400 90" preserveAspectRatio="none" aria-hidden="true">
+            <line x1="0" x2="400" y1="30" y2="30" class="thr"/>
+            <text x="6" y="24" class="thr-l">error budget 1%</text>
+            <polyline class="err" points="0,80"/>
+          </svg>
+          <div class="fb-canary__log" aria-live="off">rollout.v1.progressed</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* 7. Storage and compute split */}}
+<section class="fb-section fb-section--alt">
+  <div class="container">
+    <div class="row g-5 align-items-center flex-lg-row-reverse">
+      <div class="col-lg-5">
+        <h2 class="fb-section__title text-start">State stays. Compute comes and goes.</h2>
+        <p>Durable state lives only in the log and in object storage. Functions, APIs and agents are stateless, so they scale to zero when idle and spring back the moment an event arrives.</p>
+      </div>
+      <div class="col-lg-7">
+        <div class="fb-panel fb-split" data-anim="split" data-phase="up">
+          <div class="fb-split__col">
+            <div class="fb-split__label">Compute <span class="fb-split__count"><b>4</b> pods</span></div>
+            <div class="fb-split__pods" data-zero="scaled to zero">
+              {{ range slice "data-api" "publisher" "extractor" "checker" }}<div class="fb-pod"><i class="fa-solid fa-cube"></i><span>{{ . }}</span></div>{{ end }}
+            </div>
+          </div>
+          <div class="fb-split__divider"><span class="fb-split__evt"></span></div>
+          <div class="fb-split__col">
+            <div class="fb-split__label">State <span class="fb-split__count">always on</span></div>
+            <div class="fb-split__stores">
+              <div class="fb-store"><i class="fa-solid fa-stream"></i><span>JetStream log</span></div>
+              <div class="fb-store"><i class="fa-solid fa-box-archive"></i><span>Object storage</span></div>
+              <div class="fb-store fb-store--proj"><i class="fa-solid fa-table"></i><span>Projections (rebuildable)</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* 8. Agent authority funnel */}}
+<section class="fb-section">
+  <div class="container">
+    <div class="row g-5 align-items-center">
+      <div class="col-lg-5">
+        <h2 class="fb-section__title text-start">Agent authority only narrows</h2>
+        <p>An agent acts for someone, with a subset of their access. When it hands work to another agent, that agent gets a subset again. No hop can widen what the person allowed, and every hop is in the audit log.</p>
+      </div>
+      <div class="col-lg-7">
+        <div class="fb-funnel" data-anim="funnel">
+          <svg viewBox="0 0 300 300" class="fb-funnel__rings" aria-hidden="true">
+            <circle cx="150" cy="150" r="140" class="r r0"/>
+            <circle cx="150" cy="150" r="98" class="r r1"/>
+            <circle cx="150" cy="150" r="56" class="r r2"/>
+            <circle cx="150" cy="150" r="8" class="core"/>
+          </svg>
+          <ul class="fb-funnel__scopes">
+            <li class="s0"><b>Nick</b> <span>read and write flyers · calendar · publish</span></li>
+            <li class="s1"><b>extractor agent</b> <span>read flyers · write events</span></li>
+            <li class="s2"><b>checker agent</b> <span>read events · read calendar · flag</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* 9. Replay rewind */}}
+<section class="fb-section fb-section--alt">
+  <div class="container">
+    <h2 class="fb-section__title">Rewind, replay, rebuild</h2>
+    <p class="fb-section__lead">Projections are disposable. Change an index, fix a bug or add a new store, then replay the log and the view rebuilds itself, event by event.</p>
+    <div class="fb-panel fb-replay" data-anim="replay">
+      <div class="fb-replay__top">
+        <table class="fb-replay__table">
+          <thead><tr><th>id</th><th>title</th><th>status</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="fb-replay__mode"><i class="fa-solid fa-backward"></i> <span>projection up to date</span></div>
+      </div>
+      <div class="fb-replay__timeline">
+        <div class="fb-replay__events"></div>
+        <div class="fb-replay__head"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* 10. CNCF constellation */}}
+<section class="fb-section fb-section--dark">
+  <div class="container">
+    <h2 class="fb-section__title">Assembled from CNCF projects</h2>
+    <p class="fb-section__lead">Open protocols at every seam. Flyerbase writes the glue, not another database.</p>
+    <svg class="fb-constellation" data-anim="constellation" viewBox="0 0 900 380" role="img" aria-label="The CNCF projects Flyerbase is built on, connected as an architecture">
+      {{ $stars := dict
+        "envoy" (dict "x" 90 "y" 190 "t" "Envoy Gateway")
+        "keycloak" (dict "x" 230 "y" 70 "t" "Keycloak")
+        "cedar" (dict "x" 300 "y" 300 "t" "Cedar")
+        "openfga" (dict "x" 160 "y" 320 "t" "OpenFGA")
+        "nats" (dict "x" 450 "y" 190 "t" "NATS JetStream")
+        "cnpg" (dict "x" 620 "y" 70 "t" "CloudNativePG")
+        "knative" (dict "x" 660 "y" 250 "t" "Knative")
+        "keda" (dict "x" 560 "y" 330 "t" "KEDA")
+        "otel" (dict "x" 820 "y" 120 "t" "OpenTelemetry")
+        "argo" (dict "x" 820 "y" 300 "t" "Argo CD")
+        "ce" (dict "x" 410 "y" 50 "t" "CloudEvents")
+      }}
+      {{ $edges := slice
+        (slice "envoy" "keycloak") (slice "envoy" "cedar") (slice "cedar" "openfga") (slice "envoy" "nats")
+        (slice "cedar" "nats") (slice "ce" "nats") (slice "nats" "cnpg") (slice "nats" "knative") (slice "keda" "knative")
+        (slice "nats" "keda") (slice "knative" "otel") (slice "cnpg" "otel") (slice "knative" "argo") (slice "keycloak" "ce")
+      }}
+      <g class="fb-constellation__edges">
+        {{ range $i, $e := $edges }}
+        {{ $a := index $stars (index $e 0) }}{{ $b := index $stars (index $e 1) }}
+        <line x1="{{ $a.x }}" y1="{{ $a.y }}" x2="{{ $b.x }}" y2="{{ $b.y }}" pathLength="1" style="--i:{{ $i }}"/>
+        {{ end }}
+      </g>
+      <g class="fb-constellation__stars">
+        {{ $i := 0 }}
+        {{ range $k, $s := $stars }}
+        <g class="star" transform="translate({{ $s.x }} {{ $s.y }})" style="--i:{{ $i }}">
+          <circle r="16" class="halo"/><circle r="6" class="dot"/>
+          <text y="34">{{ $s.t }}</text>
+        </g>
+        {{ $i = add $i 1 }}
+        {{ end }}
+      </g>
+    </svg>
+    <div class="fb-stack mt-4">
+      {{ range $d.stack }}
+      <div class="fb-stack__item">
+        <span class="fb-stack__concern">{{ .concern }}</span>
+        <strong>{{ .project }}</strong>
+        <span class="fb-badge fb-badge--{{ lower .status }}">{{ .status }}</span>
+      </div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="fb-section">
+  <div class="container">
+    <div class="row g-5">
       <div class="col-lg-6">
         <h2 class="fb-section__title text-start">Run it locally</h2>
         <p>One command builds a kind cluster with NATS JetStream, Knative, CloudNativePG and cert-manager, all pinned.</p>
@@ -98,50 +391,32 @@ make build test</code></pre>
         </div>
         <a class="fb-link" href="{{ relref . "/docs/getting-started" }}">Full getting started guide <i class="fa-solid fa-arrow-right"></i></a>
       </div>
-    </div>
-  </div>
-</section>
-
-<section class="fb-section fb-section--alt">
-  <div class="container">
-    <h2 class="fb-section__title">Assembled from CNCF projects</h2>
-    <p class="fb-section__lead">Open protocols at every seam. Flyerbase writes the glue, not another database.</p>
-    <div class="fb-stack">
-      {{ range $d.stack }}
-      <div class="fb-stack__item">
-        <span class="fb-stack__concern">{{ .concern }}</span>
-        <strong>{{ .project }}</strong>
-        <span class="fb-badge fb-badge--{{ lower .status }}">{{ .status }}</span>
-      </div>
-      {{ end }}
-    </div>
-  </div>
-</section>
-
-<section class="fb-section">
-  <div class="container">
-    <h2 class="fb-section__title">Roadmap</h2>
-    <p class="fb-section__lead">Built in the open, one small pull request at a time.</p>
-    <div class="fb-roadmap">
-      {{ range $d.roadmap }}
-      <div class="fb-phase fb-phase--{{ .status }}">
-        <div class="fb-phase__num">{{ .phase }}</div>
-        <div>
-          <h3>{{ .name }} {{ if eq .status "done" }}<span class="fb-badge fb-badge--graduated">Done</span>{{ else if eq .status "now" }}<span class="fb-badge fb-badge--incubating">In progress</span>{{ end }}</h3>
-          <p>{{ .text }}</p>
+      <div class="col-lg-6">
+        <h2 class="fb-section__title text-start">Roadmap</h2>
+        <div class="fb-roadmap">
+          {{ range $d.roadmap }}
+          <div class="fb-phase fb-phase--{{ .status }}">
+            <div class="fb-phase__num">{{ .phase }}</div>
+            <div>
+              <h3>{{ .name }} {{ if eq .status "done" }}<span class="fb-badge fb-badge--graduated">Done</span>{{ else if eq .status "now" }}<span class="fb-badge fb-badge--incubating">In progress</span>{{ end }}</h3>
+              <p>{{ .text }}</p>
+            </div>
+          </div>
+          {{ end }}
         </div>
       </div>
-      {{ end }}
     </div>
   </div>
 </section>
 
-<section class="fb-section fb-section--sponsors" id="sponsors">
+<section class="fb-thanks" id="sponsors">
   <div class="container">
-    <h2 class="fb-section__title">Sponsors</h2>
-    <p class="fb-section__lead">Flyerbase is free and open source. These sponsors make it possible.</p>
-    {{ partial "top-sponsor.html" (dict "large" true) }}
-    <p class="fb-become">Want your logo here? <a href="{{ relref . "/sponsors" }}">Become a sponsor</a>.</p>
+    {{ partial "top-sponsor.html" (dict "large" false) }}
   </div>
 </section>
+
+{{ with resources.Get "js/fb-anim.js" }}
+  {{ $js := . | js.Build (dict "minify" true "target" "es2019") | fingerprint }}
+  <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" defer></script>
+{{ end }}
 {{ end }}
