@@ -1,0 +1,33 @@
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: ClusterDomainClaim
+metadata:
+  name: id.flyer-base.com
+spec:
+  namespace: identity
+---
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: ClusterDomainClaim
+metadata:
+  name: auth.flyer-base.com
+spec:
+  namespace: identity
+---
+apiVersion: serving.knative.dev/v1beta1
+kind: DomainMapping
+metadata:
+  name: id.flyer-base.com
+spec:
+  ref:
+    apiVersion: serving.knative.dev/v1
+    kind: Service
+    name: keycloak
+---
+apiVersion: serving.knative.dev/v1beta1
+kind: DomainMapping
+metadata:
+  name: auth.flyer-base.com
+spec:
+  ref:
+    apiVersion: serving.knative.dev/v1
+    kind: Service
+    name: auth-api

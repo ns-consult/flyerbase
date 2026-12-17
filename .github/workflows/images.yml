@@ -1,0 +1,80 @@
+name: images
+
+# Builds the platform's Go services into images with Cloud Native Buildpacks
+# (Paketo Go, no Dockerfile, ADR-0008), pushes them to Artifact Registry over
+# GitHub OIDC, and pins each new digest in its deploy/ kustomization so Argo CD
+# rolls out a new Knative revision.
+on:
+  push:
+    branches: [main]
+    paths: ["cmd/**", "internal/**", "go.mod", "go.sum", ".github/workflows/images.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # commit new digests
+  id-token: write # GitHub OIDC to Google Cloud
+
+concurrency:
+  group: images
+  cancel-in-progress: false
+
+env:
+  PACK_VERSION: 0.41.0
+  BUILDER: paketobuildpacks/builder-jammy-base
+
+jobs:
+  image:
+    if: vars.GCP_IMAGE_REPOSITORY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      max-parallel: 1 # each job commits to main
+      matrix:
+        include:
+          - name: flyerbase-auth
+            kustomization: deploy/identity/kustomization.yaml
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSL "https://github.com/buildpacks/pack/releases/download/v${PACK_VERSION}/pack-v${PACK_VERSION}-linux.tgz" | tar -xz -C "$RUNNER_TEMP/bin" pack
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Build and push with Cloud Native Buildpacks
+        id: image
+        env:
+          REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
+          REGION: ${{ vars.GCP_REGION }}
+          NAME: ${{ matrix.name }}
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          image="$REPO/$NAME"
+          pack build "$image:$GITHUB_SHA" \
+            --builder "$BUILDER" \
+            --env BP_GO_TARGETS="./cmd/$NAME" \
+            --tag "$image:main" \
+            --publish
+          digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" --format='value(image_summary.digest)')
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pin the digest
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          FILE: ${{ matrix.kustomization }}
+          NAME: ${{ matrix.name }}
+        run: |
+          # The images: entry for this name: newName on the next line, digest after.
+          sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s|^(    digest: ).*|\1${DIGEST}|;}" "$FILE"
+          if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -am "${NAME}: roll out ${DIGEST:7:12}"
+          git pull --rebase origin main
+          git push origin HEAD:main

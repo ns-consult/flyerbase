@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -42,6 +43,7 @@ func run() error {
 	refreshTTL := flag.Duration("refresh-ttl", 30*24*time.Hour, "refresh token lifetime")
 	hookTimeout := flag.Duration("hook-timeout", 2*time.Second, "blocking hook timeout")
 	replicas := flag.Int("replicas", 1, "identity stream replicas")
+	corsOrigins := flag.String("cors-origins", "", "comma-separated browser origins allowed to call the API, such as https://app.example")
 	flag.Parse()
 
 	cfg := &auth.Config{}
@@ -95,7 +97,7 @@ func run() error {
 		Config:   cfg,
 	}
 
-	srv := &http.Server{Addr: *addr, Handler: svc.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: auth.CORS(splitList(*corsOrigins), svc.Handler()), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -107,4 +109,14 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }

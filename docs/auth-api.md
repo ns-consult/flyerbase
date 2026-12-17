@@ -147,4 +147,5 @@ cluster's JWKS endpoint needs the Auth API to be allowed to read it (the
 
 Flags: `-addr`, `-nats`, `-project`, `-env`, `-issuer`, `-keys` (a directory of
 P-256 PEM keys; without it an in-memory key is generated, for development only),
-`-config`, `-ttl`, `-refresh-ttl`, `-hook-timeout`, `-replicas`.
+`-config`, `-ttl`, `-refresh-ttl`, `-hook-timeout`, `-replicas`, `-cors-origins` (comma-separated
+browser origins allowed to call the API directly, such as a web app's origin).
