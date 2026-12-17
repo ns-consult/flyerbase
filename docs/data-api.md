@@ -103,7 +103,7 @@ also serves the fully reversed order. Equality fields may come in any order.
 `arrayConfig` entries are accepted and skipped. On startup the Data API builds
 missing indexes on the live generation with `CREATE INDEX CONCURRENTLY`, so
 writes are not blocked. Indexes are only added that way; removing one or
-changing a layout is a new generation. `-allow-unindexed` turns the check off
+changing a layout is a new generation ([projections](projections.md)). `-allow-unindexed` turns the check off
 for local development.
 
 **Authorization.** The query is intersected with what the rules allow, so a

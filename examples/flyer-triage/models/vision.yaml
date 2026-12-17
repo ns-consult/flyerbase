@@ -1,0 +1,11 @@
+# The model the demo's agents use. Agents name this, never a provider, so
+# moving to another model or provider is a new Model revision.
+apiVersion: flyerbase.dev/v1alpha1
+kind: Model
+metadata:
+  name: vision
+spec:
+  provider: anthropic
+  model: claude-opus-5-5
+  maxTokens: 4000
+  effort: medium

@@ -59,7 +59,8 @@ func dataStack(t *testing.T) stack {
 	eng := rules.New(rs)
 	eng.Loader = projection.RulesLoader{Store: st, Collections: Collections}
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: Types,
-		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true}
+		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true,
+		Domain: map[string]dataapi.DomainEvents{"approvals": dataapi.ApprovalEvents}}
 	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)
 	return stack{srv: srv, log: l}

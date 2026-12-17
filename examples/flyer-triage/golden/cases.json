@@ -1,0 +1,71 @@
+[
+  {
+    "id": "01-jazz-night",
+    "style": {"bg": "#101820", "fg": "#f2f2f2", "accent": "#f2aa4c"},
+    "lines": [["h2", "LIVE MUSIC"], ["h1", "Jazz Night"], ["p", "with the Riverside Quartet"],
+              ["h2", "Saturday 13 March 2027"], ["p", "8:00 pm – 11:00 pm"], ["p", "The Blue Lantern\n42 Harbour Street"], ["small", "Free entry"]],
+    "expect": {"title": "Jazz Night", "start": "2027-03-13T20:00", "end": "2027-03-13T23:00", "venue": "The Blue Lantern", "lowConfidence": []}
+  },
+  {
+    "id": "02-bake-sale",
+    "style": {"bg": "#fff8e7", "fg": "#4a3b2a", "accent": "#d9534f"},
+    "lines": [["h1", "Bake Sale"], ["p", "Cakes, cookies and pies\nin aid of the school library"],
+              ["h2", "Sunday 7 March 2027"], ["p", "10am to 2pm"], ["p", "St. Mary's Church Hall"]],
+    "expect": {"title": "Bake Sale", "start": "2027-03-07T10:00", "end": "2027-03-07T14:00", "venue": "St. Mary's Church Hall", "lowConfidence": []}
+  },
+  {
+    "id": "03-quiz-no-end",
+    "style": {"bg": "#e8f4ff", "fg": "#0b2545", "accent": "#13315c"},
+    "lines": [["h2", "THE BIG"], ["h1", "Pub Quiz"], ["p", "Teams of up to six"],
+              ["h2", "Thursday 18 March 2027"], ["p", "Starts 7:30pm"], ["p", "The Fox & Hound"]],
+    "expect": {"title": "Pub Quiz", "start": "2027-03-18T19:30", "end": null, "venue": "The Fox & Hound", "lowConfidence": []}
+  },
+  {
+    "id": "04-festival-multiday",
+    "style": {"bg": "#2d6a4f", "fg": "#ffffff", "accent": "#ffd166"},
+    "lines": [["h1", "Green Fields\nFestival"], ["p", "Three days of music, food and crafts"],
+              ["h2", "2 – 4 April 2027"], ["p", "Gates open 11am daily"], ["p", "Millbrook Park"]],
+    "expect": {"title": "Green Fields Festival", "start": "2027-04-02T11:00", "end": "2027-04-04", "venue": "Millbrook Park", "lowConfidence": []}
+  },
+  {
+    "id": "05-ambiguous-date",
+    "style": {"bg": "#fdf0d5", "fg": "#003049", "accent": "#c1121f"},
+    "lines": [["h1", "Book Swap"], ["p", "Bring a book, take a book"],
+              ["h2", "Next Friday!"], ["p", "6pm"], ["p", "Corner Café, Elm Road"]],
+    "expect": {"title": "Book Swap", "start": null, "end": null, "venue": "Corner Café", "lowConfidence": ["start"]}
+  },
+  {
+    "id": "06-us-date-format",
+    "style": {"bg": "#ffffff", "fg": "#222222", "accent": "#3a86ff"},
+    "lines": [["h2", "Community"], ["h1", "Chess Tournament"], ["p", "All levels welcome · Prizes"],
+              ["h2", "03/20/2027"], ["p", "9:00 AM – 5:00 PM"], ["p", "Lincoln Library, Room 2"]],
+    "expect": {"title": "Chess Tournament", "start": "2027-03-20T09:00", "end": "2027-03-20T17:00", "venue": "Lincoln Library", "lowConfidence": []}
+  },
+  {
+    "id": "07-doors-and-show",
+    "style": {"bg": "#14213d", "fg": "#e5e5e5", "accent": "#fca311"},
+    "lines": [["h1", "The Velvet\nEchoes"], ["p", "album launch"], ["h2", "Fri 19 March 2027"],
+              ["p", "Doors 7pm · Show 8pm"], ["p", "The Blue Lantern"], ["small", "Tickets £12 at the door"]],
+    "expect": {"title": "The Velvet Echoes", "start": "2027-03-19T20:00", "end": null, "venue": "The Blue Lantern", "lowConfidence": []}
+  },
+  {
+    "id": "08-overlap-same-venue",
+    "style": {"bg": "#3d0c02", "fg": "#ffe8d6", "accent": "#ff9f1c"},
+    "lines": [["h2", "Open Mic"], ["h1", "Poetry Slam"], ["p", "Sign up from 8pm"],
+              ["h2", "Saturday 13 March 2027"], ["p", "9pm until late"], ["p", "The Blue Lantern"]],
+    "expect": {"title": "Poetry Slam", "start": "2027-03-13T21:00", "end": null, "venue": "The Blue Lantern", "lowConfidence": []}
+  },
+  {
+    "id": "09-faint-small-print",
+    "style": {"bg": "#f5f5f5", "fg": "#9a9a9a", "accent": "#b0b0b0"},
+    "lines": [["h1", "Yoga in\nthe Park"], ["small", "Sunday 21 March 2027 · 8am – 9am"], ["small", "Riverside Gardens bandstand"]],
+    "expect": {"title": "Yoga in the Park", "start": "2027-03-21T08:00", "end": "2027-03-21T09:00", "venue": "Riverside Gardens", "lowConfidence": []}
+  },
+  {
+    "id": "10-no-venue",
+    "style": {"bg": "#000000", "fg": "#ffffff", "accent": "#e63946"},
+    "lines": [["h1", "Midnight\nCinema"], ["p", "Cult classics double bill"], ["h2", "Saturday 27 March 2027"],
+              ["p", "11:30 pm"], ["small", "Location sent with your ticket"]],
+    "expect": {"title": "Midnight Cinema", "start": "2027-03-27T23:30", "end": null, "venue": null, "lowConfidence": ["venue"]}
+  }
+]

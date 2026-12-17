@@ -1,0 +1,39 @@
+# Reads an uploaded flyer and writes one event document for the uploader.
+apiVersion: flyerbase.dev/v1alpha1
+kind: Agent
+metadata:
+  name: flyer-extractor
+spec:
+  model: { ref: vision }
+  prompt: { file: prompt.md }
+  triggers:
+    - type: dev.flyerbase.object.v1.finalized
+      subject: buckets/uploads/objects/flyers/**
+  input: { attachObject: true }
+  delegation: { mode: onBehalfOf, maxHops: 3 }
+  budget: { turns: 4, toolCallsPerSession: 4, tokensPerSession: 20000 }
+  tools:
+    - platform: data.create
+      collections: [events]
+      set:
+        owner: ${initiator}
+        status: pending
+        source: ${object.bucket}/${object.name}
+      schema:
+        type: object
+        additionalProperties: false
+        required: [title, start, end, venue, lowConfidence]
+        properties:
+          title: { type: string, minLength: 1, maxLength: 200 }
+          start:
+            type: [string, "null"]
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2})?$"
+          end:
+            type: [string, "null"]
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2})?$"
+          venue: { type: [string, "null"], maxLength: 200 }
+          description: { type: string, maxLength: 1000 }
+          lowConfidence:
+            type: array
+            uniqueItems: true
+            items: { enum: [title, start, end, venue] }

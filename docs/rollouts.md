@@ -79,6 +79,14 @@ The rules engine follows pointers with `-rollouts-bucket` and
 `-candidate-rules`. The dispatcher follows function pointers with
 `-rollouts-bucket`.
 
+On GKE it runs from [`deploy/rollouts`](../deploy/rollouts) as one replica
+(the loop is not leader-elected), synced by the `rollouts` Argo CD
+application. To let it move a function's traffic, bind the
+`flyerbase-rollouts-knative` ClusterRole in that function's namespace (the
+example is in `rbac.yaml`). Checks are skipped until it gets `-prometheus`.
+Reach the API from inside the cluster, for example with
+`kubectl -n rollouts port-forward svc/rollouts 8282:80`.
+
 ### API and CLI
 
 ```sh

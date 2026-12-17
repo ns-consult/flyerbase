@@ -46,6 +46,7 @@ func run() error {
 	db := flag.String("database", "default", "database")
 	replicas := flag.Int("replicas", 1, "commit log stream replicas")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post,events=Event")
+	approvals := flag.String("approvals", "", "collection whose new documents are approvals (approval.v1.granted / denied events), e.g. approvals")
 	materialize := flag.Bool("materialize", true, "run the projection materializer in this process")
 	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer); bearer tokens are verified against its JWKS")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
@@ -110,26 +111,25 @@ func run() error {
 			return err
 		}
 	}
-	gen, err := store.Live(ctx)
-	if err != nil {
-		return err
-	}
-	// New indexes build in the background on the live generation; queries
-	// that need them are accepted once the declaration is loaded and are
-	// just slower until the build finishes.
-	go func() {
-		if err := store.EnsureIndexes(ctx, gen, indexes, true); err != nil {
-			slog.Error("indexes", "err", err)
-		}
-	}()
 	if *materialize {
+		// One materializer per active generation, so a rebuild started with
+		// `flyerbase projection rebuild` is picked up here, and the previous
+		// generation keeps running for rollback until it is dropped.
+		sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes}
 		go func() {
-			m := &projection.Materializer{JS: js, Scope: scope, Store: store, Gen: gen}
-			if err := m.Run(ctx); err != nil {
-				slog.Error("materializer stopped", "err", err)
+			if err := sup.Run(ctx); err != nil {
+				slog.Error("projection supervisor stopped", "err", err)
 				stop()
 			}
 		}()
+	} else {
+		gen, err := store.Live(ctx)
+		if err != nil {
+			return err
+		}
+		if err := store.EnsureIndexes(ctx, gen, indexes, true); err != nil {
+			slog.Error("indexes", "err", err)
+		}
 	}
 
 	api := &dataapi.API{
@@ -137,6 +137,9 @@ func run() error {
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
+	}
+	if *approvals != "" {
+		api.Domain = map[string]dataapi.DomainEvents{*approvals: dataapi.ApprovalEvents}
 	}
 	if *issuer != "" {
 		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
