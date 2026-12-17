@@ -152,3 +152,31 @@ func isWrongSeq(err error) bool {
 
 // FormatSeq renders a sequence for the envelope's sequence attribute.
 func FormatSeq(seq uint64) string { return strconv.FormatUint(seq, 10) }
+
+// Current returns the latest event for a document straight from the log,
+// with its version. found is false if the document was never written or its
+// latest event is a delete. Writes read through here rather than the
+// projection, so a lagging projection never causes a stale read-modify-write.
+func (l *Log) Current(ctx context.Context, path string) (ev *event.Event, version uint64, found bool, err error) {
+	subj, err := l.Scope.Document(path)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	s, err := l.JS.Stream(ctx, l.Scope.Stream())
+	if err != nil {
+		return nil, 0, false, err
+	}
+	m, err := s.GetLastMsgForSubject(ctx, subj)
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, err
+	}
+	var e event.Event
+	if err := json.Unmarshal(m.Data, &e); err != nil {
+		return nil, 0, false, err
+	}
+	e.Sequence = FormatSeq(m.Sequence)
+	return &e, m.Sequence, e.Type != event.DocumentDeleted, nil
+}
