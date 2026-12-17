@@ -61,6 +61,11 @@ type API struct {
 	Types map[string]string
 	// Source is the CloudEvents source of events this API writes.
 	Source string
+	// Domain gives creates in a collection a domain event type instead of
+	// document.v1.created, chosen by a field of the new document. The
+	// event still carries the document, so projections are unaffected.
+	// See ApprovalEvents.
+	Domain map[string]DomainEvents
 	// ReadWait bounds how long a read waits for minVersion. Default 2 s.
 	ReadWait time.Duration
 	// Indexes are the declared composite indexes. A query that needs one
@@ -281,6 +286,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	ev.PartitionKey = docPath
 	if err := applyCause(ctx, p, ev); err != nil {
 		return prepared{}, err
+	}
+	if typ == event.DocumentCreated {
+		a.domain(ev, docPath, next)
 	}
 	return prepared{path: docPath, ev: ev, version: version, revision: dec.Revision}, nil
 }

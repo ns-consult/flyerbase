@@ -85,6 +85,15 @@ type ToolGrant struct {
 	Fields []string `json:"fields,omitempty"`
 	// Risk "high" marks a tool that needs a recorded human approval.
 	Risk string `json:"risk,omitempty"`
+	// Schema is a JSON Schema for what a data tool writes (data.create's
+	// data, data.update's fields). The model is shown it, and a write that
+	// does not match is refused before it reaches the Data API.
+	Schema json.RawMessage `json:"schema,omitempty"`
+	// Set fixes fields the model does not choose, applied after the
+	// schema check. Values may use ${initiator} (who caused the trigger),
+	// ${trigger.id}, ${trigger.subject}, ${object.bucket}, ${object.name}
+	// and ${now}.
+	Set map[string]string `json:"set,omitempty"`
 }
 
 // Delegation modes.
