@@ -173,6 +173,11 @@ type CompiledTrigger struct {
 	Filter string `json:"filter"`
 	// +optional
 	Types []string `json:"types,omitempty"`
+	// Since is when this trigger was first compiled. The dispatcher
+	// delivers events from then on, so writes made while the Function's
+	// service was starting are not missed.
+	// +optional
+	Since *metav1.Time `json:"since,omitempty"`
 }
 
 // FunctionList is a list of Functions.

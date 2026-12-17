@@ -418,6 +418,13 @@ spec:
                 properties:
                   filter:
                     type: string
+                  since:
+                    description: |-
+                      Since is when this trigger was first compiled. The dispatcher
+                      delivers events from then on, so writes made while the Function's
+                      service was starting are not missed.
+                    format: date-time
+                    type: string
                   stream:
                     type: string
                   types:

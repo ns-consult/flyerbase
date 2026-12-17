@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -133,6 +134,15 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	if err != nil {
 		st.Trigger = nil
 		return notReady(st, fn, "InvalidTrigger", err.Error())
+	}
+	if ct != nil {
+		if prev := st.Trigger; prev != nil && prev.Since != nil && prev.Stream == ct.Stream &&
+			prev.Filter == ct.Filter && slices.Equal(prev.Types, ct.Types) {
+			ct.Since = prev.Since
+		} else {
+			now := metav1.NewTime(time.Now().UTC().Truncate(time.Second))
+			ct.Since = &now
+		}
 	}
 	st.Trigger = ct
 
@@ -308,6 +318,10 @@ func FileTrigger(f *v1alpha1.Function) dispatch.FileTrigger {
 	}
 	if d.Timeout != nil {
 		ft.Timeout = d.Timeout.Duration.String()
+	}
+	if s := f.Status.Trigger.Since; s != nil {
+		t := s.Time
+		ft.StartAt = &t
 	}
 	return ft
 }
