@@ -1,4 +1,4 @@
-# Token checks at the edge for the Data API route.
+# Token checks at the edge for the Data API and Storage API routes.
 #
 # A request with no token passes through as unauthenticated, because the
 # rules decide what unauthenticated callers may do (as Firebase security
@@ -8,16 +8,19 @@
 # {issuer}#refresh, never pass) and has not expired.
 #
 # Envoy Gateway forwards the verified Authorization header unchanged; the
-# Data API verifies it again against the same JWKS.
+# services verify it again against the same JWKS.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
 metadata:
-  name: data-jwt
+  name: api-jwt
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       name: data
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: storage
   jwt:
     optional: true
     providers:

@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "flyerbase-dev",
+      "credentials": [{"accessKey": "fbtest", "secretKey": "fbtestsecret"}],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

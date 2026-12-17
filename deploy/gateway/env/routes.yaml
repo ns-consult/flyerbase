@@ -26,6 +26,31 @@ spec:
         - name: flyerbase-data
           port: 8080
 ---
+# Storage API: JWT verified by the SecurityPolicy in security.yaml.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: storage
+spec:
+  parentRefs:
+    - name: edge
+      namespace: flyerbase-edge
+  hostnames:
+    - demo-dev.flyerbase.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/buckets/
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Jwt-Payload
+      backendRefs:
+        - name: flyerbase-storage
+          port: 8080
+---
 # Auth API: public, it issues the tokens. /auth/... is served as /... so the
 # issuer http://demo-dev.flyerbase.localhost/auth has its JWKS and discovery
 # documents under /auth/.well-known/.

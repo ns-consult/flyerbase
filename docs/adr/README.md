@@ -26,3 +26,4 @@ our minds. Spikes and production data are checked against it.
 | [0004](0004-project-basics.md) | Go, Apache 2.0, API group `flyerbase.dev` | Accepted |
 | [0005](0005-keycloak-behind-auth-api.md) | Keycloak behind a provider-neutral Auth API | Accepted |
 | [0006](0006-trigger-dispatcher.md) | Triggers run on a thin JetStream dispatcher, functions on Knative Serving | Accepted |
+| [0007](0007-object-store.md) | SeaweedFS locally, Cloud Storage on GKE, one S3 client | Accepted |

@@ -18,6 +18,7 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 |---|---|---|---|
 | `auth` | `/auth/...`, served as `/...` | `flyerbase-auth:8080` | none, it issues them |
 | `data` | `/v1/documents/...` | `flyerbase-data:8080` | verified when present |
+| `storage` | `/v1/buckets/...` | `flyerbase-storage:8080` | verified when present |
 
 Functions are routed here once issue #18 lands.
 
@@ -29,7 +30,7 @@ URL of the `auth` route, `http://{host}/auth`, so its JWKS is at
 `http://flyerbase-auth.{namespace}.svc.cluster.local:8080/.well-known/jwks.json`
 inside the cluster.
 
-The `data-jwt` SecurityPolicy checks, at the edge:
+The `api-jwt` SecurityPolicy checks, at the edge, on the `data` and `storage` routes:
 
 - the signature, against the JWKS (cached for five minutes);
 - `iss` equals the issuer;
@@ -45,9 +46,10 @@ do. A request with a bad token gets 401.
 
 Envoy Gateway forwards the verified `Authorization` header unchanged. It has no
 setting to forward the whole payload as a header, and it can only copy scalar
-claims, so `roles` (a list) could not travel that way. The Data API therefore
-verifies the same token itself with `internal/authn`, which costs one ECDSA
-verification per request and a cached JWKS. Nothing behind the gateway trusts
+claims, so `roles` (a list) could not travel that way. The Data API and the
+Storage API therefore verify the same token themselves with `internal/authn`
+(through `internal/caller`), which costs one ECDSA verification per request
+and a cached JWKS. Nothing behind the gateway trusts
 a header that a caller could set, and a pod reached from inside the cluster
 without the gateway is no easier to fool.
 
@@ -64,6 +66,8 @@ runs.
   the request never reached the service (connect failure or refused stream),
   so a write is never sent twice. Limits per caller need Envoy's global rate
   limit service and arrive with quotas.
+- `BackendTrafficPolicy storage-limits`: 100 requests per second and a 120 s
+  timeout on the Storage API route, with the same retry rule.
 
 ## Local cluster
 

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -60,47 +61,13 @@ type API struct {
 	Source string
 	// ReadWait bounds how long a read waits for minVersion. Default 2 s.
 	ReadWait time.Duration
-	// Verifier checks Authorization: Bearer tokens. The gateway verifies
-	// them first; the API verifies again so nothing trusts a header a caller
-	// could set. Requests without a token are unauthenticated.
-	Verifier TokenVerifier
-	// TrustPayloadHeader reads claims from X-Jwt-Payload without a
-	// signature check. Only for tests and local development, and ignored
-	// when Verifier is set.
+	// Verifier and TrustPayloadHeader configure caller.Authenticator.
+	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
 }
 
-// TokenVerifier verifies a bearer token and returns its JSON payload.
-type TokenVerifier interface {
-	Verify(ctx context.Context, token string) (json.RawMessage, error)
-}
-
-// Principal is the caller, as the gateway verified it.
-type Principal struct {
-	AuthType   event.AuthType
-	ID         string
-	Roles      []string
-	OnBehalfOf string
-	AgentRev   string
-}
-
-func (p Principal) ref() rules.Ref {
-	switch p.AuthType {
-	case event.AuthUser, event.AuthAnonymous:
-		roles := make([]any, len(p.Roles))
-		for i, r := range p.Roles {
-			roles[i] = r
-		}
-		return rules.Ref{Type: "User", ID: p.ID, Properties: map[string]any{
-			"roles": roles, "emailVerified": p.AuthType == event.AuthUser,
-		}}
-	case event.AuthAgent:
-		return rules.Ref{Type: "Agent", ID: p.ID}
-	case event.AuthWorkload:
-		return rules.Ref{Type: "Workload", ID: p.ID}
-	}
-	return rules.Ref{Type: "Guest", ID: "anonymous", Properties: map[string]any{}}
-}
+// Principal is the caller, as verified at the edge and again here.
+type Principal = caller.Principal
 
 // Errors the HTTP layer maps to status codes.
 var (
@@ -109,7 +76,7 @@ var (
 	ErrConflict        = commitlog.ErrConflict
 	ErrBadInput        = errors.New("bad request")
 	ErrNotLatest       = projection.ErrNotCaughtUp
-	ErrUnauthenticated = errors.New("unauthenticated")
+	ErrUnauthenticated = caller.ErrUnauthenticated
 )
 
 // Doc is a document as the API returns it.
@@ -300,7 +267,7 @@ func (a *API) decide(ctx context.Context, p Principal, action, docPath string, d
 		doc = map[string]any{}
 	}
 	d, err := a.Rules.Evaluate(ctx, rules.Request{
-		Subject:  p.ref(),
+		Subject:  p.Ref(),
 		Action:   action,
 		Resource: rules.Ref{Type: typ, ID: path.Base(docPath), Properties: doc, Parents: []rules.Ref{{Type: "Collection", ID: coll}}},
 		Context:  rctx,
