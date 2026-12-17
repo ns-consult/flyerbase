@@ -1,0 +1,37 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: website
+  labels:
+    app.kubernetes.io/name: website
+    app.kubernetes.io/part-of: flyerbase
+spec:
+  template:
+    metadata:
+      annotations:
+        # One warm pod so the site never cold starts; up to five under load.
+        autoscaling.knative.dev/min-scale: "1"
+        autoscaling.knative.dev/max-scale: "5"
+    spec:
+      containerConcurrency: 0
+      containers:
+        - name: website
+          image: website
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault

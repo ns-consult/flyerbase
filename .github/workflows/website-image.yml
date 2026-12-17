@@ -1,0 +1,101 @@
+name: website-image
+
+# Builds the website (Hugo + Docsy, in website/) for https://flyer-base.com/,
+# packs the static output into an nginx image with Cloud Native Buildpacks (no
+# Dockerfile, ADR-0008), pushes it to Artifact Registry, and pins its digest in
+# deploy/website. Argo CD then rolls out a new Knative revision.
+#
+# Authenticates to Google Cloud with GitHub OIDC. The workload identity provider
+# only accepts tokens from this repo's main branch (flyerbase-infra bootstrap).
+on:
+  push:
+    branches: [main]
+    paths: ["website/**", "docs/**", ".github/workflows/website-image.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # commit the new digest
+  id-token: write # GitHub OIDC to Google Cloud
+
+concurrency:
+  group: website-image
+  cancel-in-progress: false
+
+env:
+  BASE_URL: https://flyer-base.com/
+  # Keep in step with website.yml and the Makefile's site targets.
+  HUGO_VERSION: 0.172.3
+  DART_SASS_VERSION: 1.106.1
+  PACK_VERSION: 0.41.0
+  BUILDER: paketobuildpacks/builder-jammy-base
+
+jobs:
+  image:
+    if: vars.GCP_IMAGE_REPOSITORY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: website/go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install Hugo, Dart Sass and pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSL "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin" hugo
+          curl -sSL "https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          curl -sSL "https://github.com/buildpacks/pack/releases/download/v${PACK_VERSION}/pack-v${PACK_VERSION}-linux.tgz" | tar -xz -C "$RUNNER_TEMP/bin" pack
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/dart-sass" >> "$GITHUB_PATH"
+      - name: Build the site
+        working-directory: website
+        run: |
+          npm ci
+          hugo --gc --minify --baseURL "$BASE_URL"
+          # Pack only the static output, so no Node or Go buildpack detects.
+          mkdir -p "$RUNNER_TEMP/site"
+          cp -r public "$RUNNER_TEMP/site/public"
+
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Build and push the image with Cloud Native Buildpacks
+        id: image
+        env:
+          REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
+          REGION: ${{ vars.GCP_REGION }}
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          image="$REPO/website"
+          pack build "$image:$GITHUB_SHA" \
+            --builder "$BUILDER" \
+            --path "$RUNNER_TEMP/site" \
+            --env BP_WEB_SERVER=nginx \
+            --env BP_WEB_SERVER_ROOT=public \
+            --tag "$image:main" \
+            --publish
+          digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" --format='value(image_summary.digest)')
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pin the digest in deploy/website
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          f=deploy/website/kustomization.yaml
+          sed -i -E "s|^(    newName: ).*|\1${IMAGE}|; s|^(    digest: ).*|\1${DIGEST}|" "$f"
+          if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -am "website: roll out ${DIGEST:7:12}"
+          git pull --rebase origin main
+          git push origin HEAD:main

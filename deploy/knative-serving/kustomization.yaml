@@ -1,0 +1,19 @@
+# Knative Serving with Kourier, as on the local cluster (hack/dev-up.sh), plus
+# TLS for public domains. Versions match deploy/dev/versions.env.
+#
+# Services are cluster-local by default (config-domain below): nothing is public
+# until a DomainMapping names a domain for it. Mapped domains get Let's Encrypt
+# certificates through cert-manager, which Knative drives with HTTP-01 challenges
+# answered by Kourier.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - https://github.com/knative/serving/releases/download/knative-v1.24.2/serving-core.yaml
+  - https://github.com/knative-extensions/net-kourier/releases/download/knative-v1.24.2/kourier.yaml
+  - cluster-issuer.yaml
+
+patches:
+  - path: config-network.yaml
+  - path: config-domain.yaml
+  - path: config-certmanager.yaml

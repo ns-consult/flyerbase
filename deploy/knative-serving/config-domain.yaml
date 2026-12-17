@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-domain
+  namespace: knative-serving
+data:
+  # Every Knative Service is cluster-local unless a DomainMapping exposes it.
+  svc.cluster.local: ""
