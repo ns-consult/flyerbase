@@ -41,14 +41,29 @@ const widgets = {
       return {};
     }
     let started = false;
+    let gl = null;
     return {
       show() {
+        if (gl) gl.play();
         if (started) return;
         started = true;
         el.classList.add("is-playing");
         flight.beginElement();
         setTimeout(() => el.classList.add("is-done"), 2300);
+        // Upgrade to the WebGL scene when the device can take it.
+        const src = el.dataset["3dSrc"];
+        const saveData = navigator.connection && navigator.connection.saveData;
+        if (!src || saveData || !canWebGL()) return;
+        const s = document.createElement("script");
+        s.src = src;
+        s.async = true;
+        s.onload = () => {
+          try { gl = window.fb3d && window.fb3d.start(el); } catch (err) { console.warn("fb-3d", err); gl = null; }
+          if (gl && !document.hidden) gl.play();
+        };
+        document.head.appendChild(s);
       },
+      hide() { if (gl) gl.pause(); },
     };
   },
 
@@ -320,14 +335,103 @@ const widgets = {
     return {};
   },
 
-  // 10. CNCF constellation: lines draw in on scroll (CSS), stars twinkle.
+  // 10. CNCF constellation: lines draw in on scroll (CSS), stars twinkle, and
+  //     the whole graph turns slowly in 3D, projected back onto the SVG.
   constellation(el) {
     if (reduce) { el.classList.add("is-on"); return {}; }
-    return { show: () => el.classList.add("is-on") };
+    const stars = {};
+    $$(el, ".star").forEach((g, i) => {
+      // Depth: the backbone sits in the middle, the rest spread front to back.
+      const z = g.dataset.k === "nats" ? 0 : (((i * 73) % 11) / 10 - 0.5) * 220;
+      stars[g.dataset.k] = { g, x: +g.dataset.x - 450, y: +g.dataset.y - 190, z, px: 0, py: 0 };
+    });
+    const lines = $$(el, "line").map((l) => ({ l, a: stars[l.dataset.a], b: stars[l.dataset.b] }));
+    let mx = 0, my = 0, ex = 0, ey = 0, raf = 0, t0 = performance.now();
+    el.addEventListener("pointermove", (e) => {
+      const r = el.getBoundingClientRect();
+      mx = (e.clientX - r.left) / r.width - 0.5; my = (e.clientY - r.top) / r.height - 0.5;
+    }, { passive: true });
+    el.addEventListener("pointerleave", () => { mx = 0; my = 0; });
+    const F = 900;
+    const tick = (now) => {
+      raf = requestAnimationFrame(tick);
+      const t = (now - t0) / 1000;
+      ex += (mx - ex) * 0.06; ey += (my - ey) * 0.06;
+      const ry = Math.sin(t * 0.3) * 0.3 + ex * 0.7, rx = Math.sin(t * 0.21) * 0.08 - ey * 0.5;
+      const cy = Math.cos(ry), sy = Math.sin(ry), cx = Math.cos(rx), sx = Math.sin(rx);
+      for (const k in stars) {
+        const s = stars[k];
+        const x1 = s.x * cy + s.z * sy, z1 = -s.x * sy + s.z * cy;
+        const y2 = s.y * cx - z1 * sx, z2 = s.y * sx + z1 * cx;
+        const sc = F / (F + z2);
+        s.px = 450 + x1 * sc; s.py = 190 + y2 * sc;
+        s.g.setAttribute("transform", `translate(${s.px.toFixed(1)} ${s.py.toFixed(1)}) scale(${sc.toFixed(3)})`);
+        s.g.style.opacity = Math.max(0.35, Math.min(1, 1.15 - z2 / 420)).toFixed(2);
+      }
+      for (const { l, a, b } of lines) {
+        l.setAttribute("x1", a.px.toFixed(1)); l.setAttribute("y1", a.py.toFixed(1));
+        l.setAttribute("x2", b.px.toFixed(1)); l.setAttribute("y2", b.py.toFixed(1));
+      }
+    };
+    return {
+      show() { el.classList.add("is-on", "is-3d"); cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); },
+      hide() { cancelAnimationFrame(raf); },
+    };
   },
 };
 
+function canWebGL() {
+  try {
+    const c = document.createElement("canvas");
+    return !!(window.WebGLRenderingContext && (c.getContext("webgl2") || c.getContext("webgl")));
+  } catch (e) { return false; }
+}
+
+// Depth for the page itself: panels rise into place in perspective as they
+// scroll in, and tilt toward the pointer with a moving glare.
+function depth() {
+  if (reduce) return;
+  const rise = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
+    entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("is-in"); rise.unobserve(e.target); } });
+  }, { threshold: 0.12, rootMargin: "0px 0px -6% 0px" }) : null;
+  const fine = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const sel = ".fb-card, .fb-panel, .fb-ticker, .fb-triage, .fb-gate__lane, .fb-gate__policy, .fb-terminal, .fb-demo-meter, .fb-stack__item, .fb-sponsor";
+  document.querySelectorAll(sel).forEach((el, i) => {
+    el.classList.add("fb-3d");
+    if (rise) {
+      el.classList.add("fb-rise");
+      el.style.setProperty("--d", `${(i % 3) * 70}ms`);
+      rise.observe(el);
+    }
+    if (!fine) return;
+    const glare = document.createElement("span");
+    glare.className = "fb-glare";
+    glare.setAttribute("aria-hidden", "true");
+    el.appendChild(glare);
+    const max = el.offsetWidth > 500 ? 3.5 : 7;
+    let raf = 0;
+    el.addEventListener("pointermove", (e) => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const r = el.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+        el.style.setProperty("--ry", `${((x - 0.5) * 2 * max).toFixed(2)}deg`);
+        el.style.setProperty("--rx", `${((0.5 - y) * 2 * max).toFixed(2)}deg`);
+        el.style.setProperty("--gx", `${(x * 100).toFixed(1)}%`);
+        el.style.setProperty("--gy", `${(y * 100).toFixed(1)}%`);
+        el.classList.add("is-tilting");
+      });
+    }, { passive: true });
+    el.addEventListener("pointerleave", () => {
+      cancelAnimationFrame(raf);
+      el.classList.remove("is-tilting");
+      el.style.setProperty("--rx", "0deg"); el.style.setProperty("--ry", "0deg");
+    });
+  });
+}
+
 function init() {
+  depth();
   const io = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
     entries.forEach((e) => {
       const w = e.target._fb;

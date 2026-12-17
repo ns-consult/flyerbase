@@ -1,0 +1,45 @@
+# "Latest progress" on the home page, newest first. Add an entry when a track
+# lands something a visitor would notice. `link` is a site path (a docs page)
+# or empty; GitHub links stay out while the repository is private.
+updated: 2026-12-17
+demo:
+  title: Flyer triage demo
+  done: 8
+  total: 9
+  note: Extractor and checker agents, human approval, and a TypeScript publisher are in. The end-to-end walkthrough is next.
+items:
+  - date: 2026-12-17
+    area: Functions
+    title: Functions in Go, Python and TypeScript
+    text: Function templates for all three languages, a Function resource and controller, and the flyer triage publisher in TypeScript.
+    link: /docs/guides/functions/
+  - date: 2026-12-17
+    area: Database
+    title: Realtime over WebSockets, tested to 5,000 listeners
+    text: Snapshot, resume and rules filtering on every listener, in-band token refresh, and 175 ms p99 at 5,000 listeners.
+    link: /docs/guides/realtime/
+  - date: 2026-12-17
+    area: Database
+    title: Transactions that only conflict when they should
+    text: Atomic batches on the log, with per-document read checks instead of locking the whole stream.
+    link: /docs/guides/data-api/
+  - date: 2026-12-17
+    area: Database
+    title: Log archive in an Iceberg-ready layout
+    text: The commit log is copied to object storage as Parquet, so projections can be rebuilt from the first event.
+    link: /docs/guides/archive/
+  - date: 2026-12-17
+    area: Agents
+    title: Flyer triage agents and prompt canary
+    text: The extractor reads flyers, the checker flags calendar clashes, a Cedar rule holds flagged events for approval, and prompt changes roll out as canaries.
+    link: /docs/guides/agents/
+  - date: 2026-12-17
+    area: Safe change
+    title: Releases, rules diffs and rollouts on GKE
+    text: Several revisions roll out together, every rules change gets a replay diff on its pull request, and the rollouts service runs on the live cluster.
+    link: /docs/guides/rollouts/
+  - date: 2026-12-17
+    area: Identity
+    title: Sign in with Google, live
+    text: Keycloak behind the Flyerbase Auth API on GKE. Try it and inspect the tokens on the demo page.
+    link: /demo/
