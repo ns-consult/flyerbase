@@ -1,0 +1,19 @@
+# The rollouts service (docs/rollouts.md, ADR-0011) for project "demo", env
+# "dev". State and release pointers live in the FB_DEMO_DEV_ROLLOUTS JetStream
+# KV bucket, so a restart resumes every rollout. The API is cluster-internal
+# only: it trusts its caller.
+#
+# .github/workflows/images.yml builds cmd/flyerbase-rollouts and pins the
+# digest below on main; Argo CD then rolls the Deployment.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rollouts
+
+resources:
+  - rbac.yaml
+  - rollouts.yaml
+
+images:
+  - name: flyerbase-rollouts
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-rollouts
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
