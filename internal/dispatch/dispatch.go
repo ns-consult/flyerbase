@@ -125,6 +125,9 @@ type Dispatcher struct {
 	mu      sync.Mutex
 	running map[string]*runner
 	metrics *metrics
+
+	splitMu sync.RWMutex
+	splits  map[string]*Split
 }
 
 type runner struct {
@@ -326,14 +329,28 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	sctx, span := tracer.Start(parent, "dispatch.deliver", trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(attribute.String("flyerbase.trigger", w.t.Name), attribute.String("flyerbase.event_id", ev.ID),
 			attribute.String("flyerbase.event_type", ev.Type), attribute.Int64("flyerbase.attempt", int64(md.NumDelivered))))
+	key := ev.PartitionKey
+	if key == "" {
+		key = ev.Subject
+	}
+	if key == "" {
+		key = ev.ID
+	}
+	u, target, split := w.route(key)
+	span.SetAttributes(attribute.String("flyerbase.target", target))
 	start := time.Now()
-	res, status, ra := w.deliver(sctx, m.Data(), md)
+	res, status, ra := w.deliver(sctx, u, m.Data(), md, false)
 	span.SetAttributes(attribute.Int("http.response.status_code", status), attribute.String("flyerbase.outcome", res.String()))
 	if res != delivered {
 		span.SetStatus(codes.Error, res.String())
 	}
 	span.End()
-	w.d.metrics.record(ctx, w.t.Name, res, time.Since(start))
+	w.d.metrics.record(ctx, w.t.Name, target, res, time.Since(start))
+	// Mirror once per event, on its first attempt, so retries of the real
+	// delivery do not multiply shadow deliveries.
+	if split != nil && split.Traffic.Mirror && target == targetStable && md.NumDelivered == 1 {
+		w.mirror(sctx, split, m.Data(), md)
+	}
 
 	switch res {
 	case delivered:
@@ -355,12 +372,15 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 }
 
 // deliver POSTs the event as a binary-mode CloudEvent.
-func (w *worker) deliver(ctx context.Context, raw []byte, md *jetstream.MsgMetadata) (outcome, int, time.Duration) {
+func (w *worker) deliver(ctx context.Context, url string, raw []byte, md *jetstream.MsgMetadata, dryRun bool) (outcome, int, time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, w.t.Timeout)
 	defer cancel()
-	req, err := BinaryRequest(ctx, w.t.URL, raw)
+	req, err := BinaryRequest(ctx, url, raw)
 	if err != nil {
 		return permanent, 0, 0
+	}
+	if dryRun {
+		req.Header.Set(DryRunHeader, "true")
 	}
 	if tp := telemetry.TraceParent(ctx); tp != "" {
 		req.Header.Set("traceparent", tp) // this delivery's span, child of the writer's
@@ -481,8 +501,11 @@ func newMetrics() *metrics {
 	return &metrics{deliveries: d, latency: l, deadLetters: dl}
 }
 
-func (m *metrics) record(ctx context.Context, trigger string, o outcome, d time.Duration) {
-	attrs := metric.WithAttributes(attribute.String("trigger", trigger), attribute.String("outcome", o.String()))
+// record counts one delivery attempt. target is default, or stable,
+// candidate or shadow during a rollout, so checks can compare revisions.
+func (m *metrics) record(ctx context.Context, trigger, target string, o outcome, d time.Duration) {
+	attrs := metric.WithAttributes(attribute.String("trigger", trigger), attribute.String("target", target),
+		attribute.String("outcome", o.String()))
 	m.deliveries.Add(ctx, 1, attrs)
 	m.latency.Record(ctx, d.Seconds(), attrs)
 }

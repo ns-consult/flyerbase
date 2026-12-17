@@ -73,9 +73,33 @@ Promotion pins the candidate at 100 percent.
 Because revisions are pinned, a new build never takes traffic on its own: the
 deploy step creates the revision, and a rollout moves traffic to it. Knative
 cannot mirror requests, so a mirrored step only keeps the preview tag; event
-functions get mirrored deliveries from the dispatcher (#76). Knative's
+functions get mirrored deliveries from the dispatcher (below). Knative's
 request metrics are moving from OpenCensus to OpenTelemetry names, so check
 the metric and label names of your Knative version when writing checks.
+
+### Event functions in the dispatcher
+
+An event function needs both routers, so use
+`rollout.Chain(knative.Router{...}, dispatch.Router{...})`.
+`dispatch.Router` installs a split on every trigger that delivers to the
+function (`dispatch.KnativeResolver` finds them by URL host):
+
+- Each event goes to the revision its partition key picks (the document path
+  for documents, `bucket/name` for objects), so one document's events never
+  straddle two revisions. This is the ordering caveat in spec section 12.
+- With mirror, events delivered to stable are also sent to the candidate's
+  tagged URL with the `ce-flyerbasedryrun: true` header, once per event. The
+  function SDK must stub side effects when it sees it. Shadow failures never
+  retry or dead-letter.
+- Promotion or rollback removes the split; the trigger's own URL serves again.
+
+`flyerbase_dispatch_deliveries_total{trigger, target, outcome}` has `target`
+`stable`, `candidate` or `shadow` during a rollout, for error-rate checks:
+
+```promql
+sum(rate(flyerbase_dispatch_deliveries_total{target=~"candidate|shadow",outcome!="delivered"}[5m]))
+  / sum(rate(flyerbase_dispatch_deliveries_total{target=~"candidate|shadow"}[5m]))
+```
 
 ## Events
 
