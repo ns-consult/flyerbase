@@ -1,6 +1,14 @@
 # The publisher, as two Functions sharing one source: one woken when an event
 # document changes, one when an approval is recorded. A Function has one
-# trigger, and the handler tells the two apart by event type.
+# trigger, and the handler tells the two apart by event type. Both run as
+# the publisher service account, which the Auth API maps to the workload
+# with role "publisher".
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publisher
+  namespace: fb-demo-dev
+---
 apiVersion: flyerbase.dev/v1alpha1
 kind: Function
 metadata:

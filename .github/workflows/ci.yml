@@ -138,3 +138,6 @@ jobs:
       - name: TypeScript
         working-directory: templates/functions/typescript
         run: npm ci && npm test
+      - name: Flyer publisher
+        working-directory: examples/flyer-triage/functions/publisher
+        run: npm ci && npm test
