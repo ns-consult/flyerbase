@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft for review |
+| Status | Accepted baseline. Decisions 1 to 3 in section 16 were confirmed by Nick on 2026-12-17. |
 | Date | 2026-12-17 |
 | Scope | Whole-platform architecture. No code exists yet. |
 
@@ -51,8 +51,10 @@ fact, it is marked "unverified".
 | Observability | OpenTelemetry end to end, Prometheus | Graduated | none |
 
 The three decisions that most change the shape of the system are the authorization
-language, log-first versus store-first, and NATS versus Kafka. They are discussed in
-[section 16](#16-open-decisions) with what would settle each.
+language, log-first versus store-first, and NATS versus Kafka. All three are now
+decided as recommended: Cedar with OpenFGA, the event log as the source of truth,
+and NATS JetStream. [Section 16](#16-decisions) records the alternatives and the
+spikes that should still validate each choice.
 
 ---
 
@@ -652,7 +654,7 @@ answers them from tuples, and its list operations answer "which documents can th
 user see" for queries. Relationship tuples are themselves written through the
 event log so they stay consistent with data.
 
-Alternatives are in open decision 1.
+Alternatives are in decision 1 in section 16.
 
 ### Query authorization
 
@@ -860,11 +862,17 @@ engine, Knative) is useful on its own, and everything else is additive.
 
 ---
 
-## 16. Open decisions
+## 16. Decisions
 
 Ordered by how much they change the build.
 
-**1. Authorization language.** Recommended: Cedar plus OpenFGA.
+### Decided on 2026-12-17
+
+Decisions 1 to 3 are confirmed as recommended. The alternatives stay on record,
+and the spikes still run in phase 0, now as validation with a stated condition for
+reopening the decision rather than as a choice between options.
+
+**1. Authorization language.** Decided: Cedar plus OpenFGA.
 - Alternative A: OPA with Rego. Graduated, the most mature, partial evaluation is
   long established. Rego is harder for application developers than Firebase rules.
   Its creators moved from Styra to Apple in August 2025 with governance and
@@ -872,23 +880,26 @@ Ordered by how much they change the build.
 - Alternative B: a CEL-native engine with Firebase-like syntax. Closest to the
   Firebase experience and CEL is already the expression language of Kubernetes
   admission policy. It means owning a language and its tooling.
-- Settle by: writing the same ten representative rules (owner-only, role claim,
+- Validate by: writing ten representative rules (owner-only, role claim,
   shared-with, cross-document lookup, field-level write limits, public read,
   storage path rule, query constraint, app-attested action, time-boxed access) in
-  all three and comparing readability, filter generation and diff quality.
+  Cedar. Reopen if cross-document rules or query filters cannot be expressed
+  without contortions.
 
-**2. Log-first or store-first.** Recommended: log-first.
+**2. Log-first or store-first.** Decided: log-first.
 - Alternative: commit to Postgres and derive events from its write-ahead log with
   an outbox. Simpler transactions and queries, weaker replay and decoupling.
-- Settle by: a spike of the commit path measuring commit latency, read-your-writes
-  latency and behaviour under committer failover. If p99 commit to readable
-  exceeds roughly 50 ms on modest hardware, reconsider.
+- Validate by: a spike of the commit path measuring commit latency, read-your-writes
+  latency and behaviour under committer failover. Reopen if p99 commit to readable
+  exceeds roughly 50 ms on modest hardware.
 
-**3. NATS or Kafka.** Recommended: NATS JetStream.
+**3. NATS or Kafka.** Decided: NATS JetStream.
 - Alternative: Kafka through Strimzi, with tiered storage today and diskless
   topics when they ship.
-- Settle by: the same spike as decision 2, plus whether long retention in the hot
-  tier matters more than operational weight.
+- Validate by: the same spike as decision 2. Reopen if long retention in the hot
+  tier turns out to matter more than operational weight.
+
+### Still open
 
 **4. Knative Eventing or a thin dispatcher for triggers.** Recommended: start with
 Knative Eventing and keep the dispatcher as the fallback behind the `Function`
