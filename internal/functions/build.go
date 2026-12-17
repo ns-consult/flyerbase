@@ -46,6 +46,8 @@ type Builder struct {
 const (
 	DefaultBuilderImage = "paketobuildpacks/builder-jammy-base:latest"
 	DefaultFetchImage   = "alpine/git:latest"
+	// PlatformAPI is the Buildpacks platform API version for the lifecycle.
+	PlatformAPI = "0.12"
 	// buildLabel marks build Jobs with their Function.
 	buildLabel = "flyerbase.dev/build-of"
 )
@@ -196,7 +198,9 @@ func (b *Builder) job(fn *v1alpha1.Function, name, key string) *batchv1.Job {
 		volumes = append(volumes, corev1.Volume{Name: m.Name, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 	}
 	creatorMounts := mounts
-	var creatorEnv []corev1.EnvVar
+	// The platform API this controller speaks to the lifecycle (pack sets
+	// it the same way); lifecycles from 0.17 on support it.
+	creatorEnv := []corev1.EnvVar{{Name: "CNB_PLATFORM_API", Value: PlatformAPI}}
 	if b.PushSecret != "" {
 		volumes = append(volumes, corev1.Volume{Name: "push", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 			SecretName: b.PushSecret, Items: []corev1.KeyToPath{{Key: corev1.DockerConfigJsonKey, Path: "config.json"}},

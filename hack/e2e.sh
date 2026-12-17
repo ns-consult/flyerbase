@@ -65,11 +65,18 @@ kubectl -n $NS rollout status deploy/source --timeout=5m
 kubectl apply -f "$ROOT/hack/e2e/function.yaml" >/dev/null
 START=$(date +%s)
 for fn in echo publisher; do
-  if ! kubectl -n $NS wait function/$fn --for=condition=Ready --timeout=20m; then
-    kubectl -n $NS get function $fn -o yaml || true
-    kubectl -n $NS logs -l flyerbase.dev/build-of=$fn --all-containers --tail=100 || true
-    fail "function $fn not ready"
-  fi
+  for _ in $(seq 1 240); do
+    ready=$(kubectl -n $NS get function $fn -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+    built=$(kubectl -n $NS get function $fn -o jsonpath='{.status.conditions[?(@.type=="Built")].reason}')
+    [ "$ready" = True ] && break
+    if [ "$built" = BuildFailed ]; then
+      kubectl -n $NS get function $fn -o yaml || true
+      kubectl -n $NS logs -l flyerbase.dev/build-of=$fn --all-containers --tail=100 || true
+      fail "function $fn: build failed"
+    fi
+    sleep 5
+  done
+  [ "$ready" = True ] || { kubectl -n $NS get function $fn -o yaml; fail "function $fn not ready"; }
 done
 echo "both built and ready in $(( $(date +%s) - START ))s"
 kubectl -n $NS get jobs -l flyerbase.dev/build-of \
