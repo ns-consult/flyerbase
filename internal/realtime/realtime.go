@@ -83,6 +83,13 @@ type Change struct {
 	Version       uint64         `json:"version"`
 	EventID       string         `json:"eventId"`
 	TransactionID string         `json:"transactionId,omitempty"`
+	// NewIndex is the document's position in the view after the change,
+	// -1 for a removal. To apply one event's changes, take every changed
+	// document out of the view, then insert the rest at NewIndex in order.
+	NewIndex int `json:"newIndex"`
+	// More is set on every change of an event but the last, so a client
+	// can apply the event's changes together.
+	More bool `json:"more,omitempty"`
 }
 
 // Snapshot is the initial state of a listener.
@@ -259,6 +266,13 @@ func (g *Gateway) Close() {
 	}
 }
 
+func sendChanges(out sink, pos uint64, changes []Change) {
+	for i, c := range changes {
+		c.More = i < len(changes)-1
+		out.send("change", pos, c)
+	}
+}
+
 // sink is where a listener's events go: an SSE stream, or one target on a
 // WebSocket connection.
 type sink interface {
@@ -343,9 +357,7 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos uint64,
 				}
 				return
 			}
-			for _, c := range changes {
-				out.send("change", pos, c)
-			}
+			sendChanges(out, pos, changes)
 		case m := <-msgs:
 			pos = m.seq
 			changes, err := l.apply(ctx, m)
@@ -358,9 +370,7 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos uint64,
 				out.send("reset", pos, map[string]any{"reason": err.Error()})
 				return
 			}
-			for _, c := range changes {
-				out.send("change", pos, c)
-			}
+			sendChanges(out, pos, changes)
 		}
 	}
 }
