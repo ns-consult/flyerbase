@@ -30,3 +30,4 @@ our minds. Spikes and production data are checked against it.
 | [0008](0008-functions-from-source.md) | Functions from source with Cloud Native Buildpacks, run on Knative Serving | Accepted |
 | [0009](0009-projection-store-postgres-jsonb.md) | The primary projection is PostgreSQL JSONB | Accepted |
 | [0010](0010-sync-protocol.md) | Build a thin sync protocol over the commit log | Accepted |
+| [0011](0011-rollout-engine.md) | One Flyerbase rollout engine with routers per artifact kind | Accepted |

@@ -958,13 +958,18 @@ gateway, with the log sequence as the resume token. Electric follows Postgres
 replication, which would tie cursors to a projection generation. Reopen if a sync
 engine can follow a JetStream stream as its change source.
 
+**9. Rollout controller for Knative services.** Decided on 2026-12-17 (#72,
+[ADR-0011](../adr/0011-rollout-engine.md)): one small Flyerbase rollout engine
+with a router per artifact kind (rulesets, Knative functions, dispatcher, agent
+sessions) and PromQL checks. Flagger's Knative provider splits only per HTTP
+request and cannot route rulesets or pin agent sessions. Argo Rollouts stays the
+choice for platform Deployments. Reopen if Flagger or Argo Rollouts gains
+pluggable keyed routing for non-HTTP targets.
+
 ### Still open
 
 **7. Default in-cluster object store** for the quick-start: SeaweedFS or Garage.
 Needs a licence check (Garage is AGPL, unverified here) and a soak test.
-
-**9. Rollout controller for Knative services.** Knative native gradual rollout,
-Flagger, or a small custom controller.
 
 **10. Realtime Database compatibility.** A separate tree-shaped database kind, or
 just presence and disconnect hooks on the document model.
