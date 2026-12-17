@@ -1,0 +1,88 @@
+# Storage API
+
+Uploads and downloads of files, authorized by the same rules as documents,
+with an event on the log for every upload. Code in
+[`internal/storage`](../internal/storage), served by
+[`cmd/flyerbase-storage`](../cmd/flyerbase-storage), routed at the edge under
+`/v1/buckets/` ([edge](edge.md)). The object store is SeaweedFS locally and
+Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)).
+
+## Endpoints
+
+| Call | Does |
+|---|---|
+| `PUT /v1/buckets/{bucket}/objects/{name}` | Upload. `Content-Length` and `Content-Type` are required. Returns 201 with size, content type, `md5Hash`, the event id and its sequence. |
+| `GET /v1/buckets/{bucket}/objects/{name}` | 307 to a signed URL valid for 15 minutes. |
+| `GET /v1/buckets/{bucket}/objects/{name}?alt=url` | The signed URL and its expiry as JSON. |
+
+| Status | When |
+|---|---|
+| 400 | Bad object name (empty segment, `.` or `..`, control characters, over 1024 bytes), bad bucket name, missing `Content-Length`, or a body shorter than it |
+| 401 | The bearer token is invalid |
+| 403 | The rules deny it. Reading a missing object you could not read anyway is also 403, so existence does not leak |
+| 404 | The object does not exist and you may read that path |
+| 413 | Over the hard cap (`-max-size`, 32 MiB by default), checked before the rules |
+
+## Rules
+
+Each object is a `StorageObject` whose id is its path, with `path`, `size` and
+`contentType` attributes, inside a chain of `Folder` entities, one per prefix:
+`users/alice/flyers/jazz.png` is in `Folder::"users/alice/flyers"`, which is in
+`Folder::"users/alice"`, which is in `Folder::"users"`. A path under an owner
+folder (`users/{uid}/...`) also has `owner = User::{uid}`. So the Firebase rule
+
+```text
+match /users/{uid}/{allPaths=**} {
+  allow write: if request.auth.uid == uid
+    && request.resource.size < 5 * 1024 * 1024
+    && request.resource.contentType.matches('image/.*');
+}
+```
+
+becomes
+
+```cedar
+permit (principal is User, action == Action::"writeObject", resource in Folder::"users")
+when {
+  resource has owner && resource.owner == principal &&
+  resource.size < 5242880 && resource.contentType like "image/*"
+};
+```
+
+Uploads check `writeObject` against the declared size and type before any
+bytes are read; downloads check `readObject` against the stored object.
+Rules apply to every bucket alike for now.
+
+## Events
+
+After the bytes are stored, the API appends `dev.flyerbase.object.v1.finalized`
+to the stream `FB_{P}_{E}_STORAGE` on subject
+`fb.{project}.{env}.bucket.{bucket}.obj.{path tokens}`, one token per path
+segment, so a trigger can filter on a prefix such as
+`fb.demo.dev.bucket.uploads.obj.users.*.flyers.>`. The CloudEvents `subject` is
+`buckets/{bucket}/objects/{name}`, and the data is:
+
+```json
+{"bucket": "uploads", "name": "users/alice/flyers/jazz.png", "size": 48213,
+ "contentType": "image/png", "md5Hash": "gaC+jQbpismomaQC0bjoDQ==",
+ "generation": "01MA26QH58CQ8NBNTF9KGEM51Z"}
+```
+
+The envelope carries the uploader (`authtype`, `authid`, and for agents
+`onbehalfof` and `agentrevision`), the ruleset revision that allowed it, and
+the trace context. A consumer fetches the bytes with a signed URL from the
+`GET` endpoint, using its own token.
+
+## Configuration
+
+| Flag | Default | |
+|---|---|---|
+| `-s3-endpoint` | `http://seaweedfs-s3:8333` | S3 API of the store |
+| `-s3-public-endpoint` | the endpoint | host used in signed URLs, when callers reach the store elsewhere |
+| `-s3-bucket` | `fb-{project}-{env}` | physical bucket; logical buckets are prefixes |
+| `-create-bucket` | false | create it on start (local only) |
+| `-issuer`, `-audience`, `-jwks`, `-trust-payload-header` | | as for the [Data API](data-api.md#configuration) |
+
+Keys come from `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Locally they are
+`fbtest` / `fbtestsecret` (`deploy/dev/seaweedfs.yaml`); CI runs the same
+SeaweedFS version and sets `FLYERBASE_TEST_S3` so the S3 test runs against it.

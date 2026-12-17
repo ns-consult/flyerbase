@@ -1,8 +1,8 @@
 package dataapi
 
 import (
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -10,79 +10,31 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	"github.com/ns-consult/flyerbase/internal/authn"
-	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
-// PayloadHeader carries token claims as base64url JSON. It is read only
-// when API.TrustPayloadHeader is set (tests, local development); the
-// gateway strips it from every inbound request.
-const PayloadHeader = "X-Jwt-Payload"
+// PayloadHeader carries unverified claims; see caller.PayloadHeader.
+const PayloadHeader = caller.PayloadHeader
 
-// Claims are the token claims the Data API understands.
-type Claims struct {
-	Sub         string   `json:"sub"`
-	Anonymous   bool     `json:"anonymous,omitempty"`
-	Roles       []string `json:"roles,omitempty"`
-	AgentRev    string   `json:"agent_revision,omitempty"`
-	ActOnBehalf string   `json:"obo,omitempty"`
-	Kind        string   `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
-}
-
-var unauthenticated = Principal{AuthType: event.AuthUnauthenticated}
-
-// principal reads the caller from the request. A request with no
-// credentials is an unauthenticated caller; a bad token is an error.
-func (a *API) principal(r *http.Request) (Principal, error) {
-	if a.Verifier != nil {
-		tok, ok := authn.BearerToken(r)
-		if !ok {
-			return unauthenticated, nil
-		}
-		raw, err := a.Verifier.Verify(r.Context(), tok)
-		if err != nil {
-			return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
-		}
-		return principalFromClaims(raw)
-	}
-	if a.TrustPayloadHeader {
-		return PrincipalFrom(r)
-	}
-	return unauthenticated, nil
-}
+// Claims are the token claims the APIs understand.
+type Claims = caller.Claims
 
 // PrincipalFrom reads the caller from X-Jwt-Payload without verifying it.
-// No header means an unauthenticated caller.
 func PrincipalFrom(r *http.Request) (Principal, error) {
-	h := r.Header.Get(PayloadHeader)
-	if h == "" {
-		return unauthenticated, nil
+	p, err := caller.PrincipalFrom(r)
+	if errors.Is(err, caller.ErrBadClaims) {
+		return p, ErrBadInput
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(h, "="))
-	if err != nil {
-		return Principal{}, ErrBadInput
-	}
-	return principalFromClaims(raw)
+	return p, err
 }
 
-func principalFromClaims(raw []byte) (Principal, error) {
-	var c Claims
-	if err := json.Unmarshal(raw, &c); err != nil || c.Sub == "" {
-		return Principal{}, ErrBadInput
+func (a *API) principal(r *http.Request) (Principal, error) {
+	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader}.Principal(r)
+	if errors.Is(err, caller.ErrBadClaims) {
+		return p, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	p := Principal{ID: c.Sub, Roles: c.Roles}
-	switch {
-	case c.Kind == "agent":
-		p.AuthType, p.OnBehalfOf, p.AgentRev = event.AuthAgent, c.ActOnBehalf, c.AgentRev
-	case c.Kind == "workload":
-		p.AuthType = event.AuthWorkload
-	case c.Anonymous:
-		p.AuthType = event.AuthAnonymous
-	default:
-		p.AuthType = event.AuthUser
-	}
-	return p, nil
+	return p, err
 }
 
 // Handler serves the API under /v1/documents/{path...}.

@@ -102,3 +102,18 @@ func OpenFGA(t testing.TB) string {
 	}
 	return url
 }
+
+// S3 returns an S3-compatible endpoint and credentials, or skips. CI runs
+// SeaweedFS with the access key fbtest and secret fbtestsecret.
+func S3(t testing.TB) (endpoint, key, secret string) {
+	t.Helper()
+	endpoint = os.Getenv("FLYERBASE_TEST_S3")
+	if endpoint == "" {
+		t.Skip("FLYERBASE_TEST_S3 not set")
+	}
+	key, secret = os.Getenv("FLYERBASE_TEST_S3_KEY"), os.Getenv("FLYERBASE_TEST_S3_SECRET")
+	if key == "" {
+		key, secret = "fbtest", "fbtestsecret"
+	}
+	return endpoint, key, secret
+}

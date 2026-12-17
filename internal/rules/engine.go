@@ -193,7 +193,9 @@ func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.
 		if r.Type == "" {
 			continue
 		}
-		if r.Properties == nil {
+		// A ref with neither properties nor parents is only a reference, to
+		// be loaded. (Over HTTP an empty properties map arrives as nil.)
+		if r.Properties == nil && len(r.Parents) == 0 {
 			frontier = append(frontier, r.uid())
 			continue
 		}

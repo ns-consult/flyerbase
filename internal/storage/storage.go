@@ -1,0 +1,292 @@
+// Package storage is the Storage API: authorized uploads to an
+// S3-compatible store, an object.v1.finalized event on the log for each one,
+// and signed download URLs.
+//
+// Rules see each object as a StorageObject whose id is its path, inside a
+// chain of Folder entities, one per path prefix. Paths under an owner folder
+// (users/{uid}/... by default) carry owner = User::{uid}, which is how the
+// Firebase pattern match /users/{uid}/{allPaths=**} becomes Cedar.
+package storage
+
+import (
+	"context"
+	"crypto/md5" //nolint:gosec // GCS-style md5Hash for integrity, not security
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
+)
+
+var tracer = otel.Tracer("github.com/ns-consult/flyerbase/internal/storage")
+
+// Errors the HTTP layer maps to status codes.
+var (
+	ErrNotFound = errors.New("not found")
+	ErrDenied   = errors.New("permission denied")
+	ErrBadInput = errors.New("bad request")
+	ErrTooLarge = errors.New("object too large")
+)
+
+// Authorizer is the rules engine, in process or over HTTP.
+type Authorizer interface {
+	Evaluate(ctx context.Context, r rules.Request) (rules.Decision, error)
+}
+
+// API serves objects for one project env.
+type API struct {
+	Blobs   Blobs
+	Rules   Authorizer
+	Auth    caller.Authenticator
+	JS      jetstream.JetStream
+	Project string
+	Env     string
+	// Source is the CloudEvents source of events this API writes.
+	Source string
+	// MaxSize is a hard cap before rules run. Default 32 MiB.
+	MaxSize int64
+	// OwnerFolders are top-level folders whose second segment is the owning
+	// user's id. Default ["users"].
+	OwnerFolders []string
+	// URLTTL is how long signed URLs live. Default 15 minutes.
+	URLTTL time.Duration
+}
+
+// Object describes a stored object.
+type Object struct {
+	Bucket      string `json:"bucket"`
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	ContentType string `json:"contentType"`
+	MD5Hash     string `json:"md5Hash,omitempty"`
+	EventID     string `json:"eventId,omitempty"`
+	Sequence    uint64 `json:"sequence,omitempty"`
+	Revision    string `json:"rulesetRevision,omitempty"`
+}
+
+// StreamConfig is the stream for storage events in one project env.
+func StreamConfig(project, env string, replicas int) jetstream.StreamConfig {
+	return jetstream.StreamConfig{
+		Name:       subject.EnvStream(project, env, "STORAGE"),
+		Subjects:   []string{fmt.Sprintf("%s.%s.%s.bucket.>", subject.Root, project, env)},
+		Storage:    jetstream.FileStorage,
+		Replicas:   replicas,
+		Duplicates: 2 * time.Minute,
+	}
+}
+
+// Ensure creates or updates the storage event stream.
+func (a *API) Ensure(ctx context.Context, replicas int) error {
+	_, err := a.JS.CreateOrUpdateStream(ctx, StreamConfig(a.Project, a.Env, replicas))
+	return err
+}
+
+// Upload authorizes, stores, and announces one object. The event is appended
+// only after the bytes are stored, so a consumer can always read what an
+// event names.
+func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name string, body io.Reader, size int64, contentType string) (_ Object, err error) {
+	ctx, span := tracer.Start(ctx, "storage.upload")
+	span.SetAttributes(attribute.String("flyerbase.bucket", bucket), attribute.String("flyerbase.object", name),
+		attribute.Int64("flyerbase.size", size))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
+
+	natsSubj, err := a.check(bucket, name)
+	if err != nil {
+		return Object{}, err
+	}
+	if size < 0 {
+		return Object{}, fmt.Errorf("%w: Content-Length is required", ErrBadInput)
+	}
+	if size > a.maxSize() {
+		return Object{}, fmt.Errorf("%w: %d bytes, limit %d", ErrTooLarge, size, a.maxSize())
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	dec, err := a.authorize(ctx, p, "writeObject", name, size, contentType)
+	if err != nil {
+		return Object{}, err
+	}
+
+	h := md5.New() //nolint:gosec // see import
+	counted := &countingReader{r: io.TeeReader(io.LimitReader(body, size), h)}
+	if err := a.Blobs.Put(ctx, key(bucket, name), counted, size, contentType); err != nil {
+		return Object{}, fmt.Errorf("store: %w", err)
+	}
+	if counted.n != size {
+		return Object{}, fmt.Errorf("%w: body was %d bytes, Content-Length %d", ErrBadInput, counted.n, size)
+	}
+
+	obj := Object{Bucket: bucket, Name: name, Size: size, ContentType: contentType,
+		MD5Hash: base64.StdEncoding.EncodeToString(h.Sum(nil)), Revision: dec.Revision}
+	ev, err := event.New(event.ObjectFinalized, "buckets/"+bucket+"/objects/"+name, event.Origin{
+		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: telemetry.TraceParent(ctx),
+		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
+	}, event.ObjectData{Bucket: bucket, Name: name, Size: size, ContentType: contentType, MD5Hash: obj.MD5Hash})
+	if err != nil {
+		return Object{}, err
+	}
+	ev.RulesetRevision = dec.Revision
+	ev.PartitionKey = bucket + "/" + name
+	ev.Data, _ = json.Marshal(event.ObjectData{Bucket: bucket, Name: name, Size: size,
+		ContentType: contentType, MD5Hash: obj.MD5Hash, Generation: ev.ID})
+	if err := ev.Validate(); err != nil {
+		return Object{}, err
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return Object{}, err
+	}
+	ack, err := a.JS.Publish(ctx, natsSubj, raw, jetstream.WithMsgID(ev.ID))
+	if err != nil {
+		return Object{}, fmt.Errorf("append: %w", err)
+	}
+	obj.EventID, obj.Sequence = ev.ID, ack.Sequence
+	return obj, nil
+}
+
+// SignedURL authorizes a read and returns a URL to GET the object.
+func (a *API) SignedURL(ctx context.Context, p caller.Principal, bucket, name string) (string, time.Time, error) {
+	if _, err := a.check(bucket, name); err != nil {
+		return "", time.Time{}, err
+	}
+	size, ctype, err := a.Blobs.Head(ctx, key(bucket, name))
+	if errors.Is(err, ErrNotFound) {
+		// Answer as a denial would for callers who may not read it.
+		if _, derr := a.authorize(ctx, p, "readObject", name, 0, "application/octet-stream"); derr != nil {
+			return "", time.Time{}, derr
+		}
+		return "", time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if _, err := a.authorize(ctx, p, "readObject", name, size, ctype); err != nil {
+		return "", time.Time{}, err
+	}
+	ttl := a.URLTTL
+	if ttl == 0 {
+		ttl = 15 * time.Minute
+	}
+	u, err := a.Blobs.SignGet(ctx, key(bucket, name), ttl)
+	return u, time.Now().Add(ttl), err
+}
+
+func (a *API) authorize(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string) (rules.Decision, error) {
+	res, folders := a.entities(name, size, ctype)
+	d, err := a.Rules.Evaluate(ctx, rules.Request{Subject: p.Ref(), Action: action, Resource: res, Entities: folders})
+	if err != nil {
+		if rules.IsBadInput(err) {
+			return d, fmt.Errorf("%w: %w", ErrDenied, err)
+		}
+		return d, err
+	}
+	if !d.Allow {
+		return d, ErrDenied
+	}
+	return d, nil
+}
+
+// entities returns the StorageObject and its Folder chain:
+// users/alice/a.png is in Folder::"users/alice", which is in Folder::"users".
+func (a *API) entities(name string, size int64, ctype string) (rules.Ref, []rules.Ref) {
+	segs := strings.Split(name, "/")
+	var folders []rules.Ref
+	for i := 1; i < len(segs); i++ {
+		f := rules.Ref{Type: "Folder", ID: strings.Join(segs[:i], "/"), Properties: map[string]any{}}
+		if i > 1 {
+			f.Parents = []rules.Ref{{Type: "Folder", ID: strings.Join(segs[:i-1], "/")}}
+		}
+		folders = append(folders, f)
+	}
+	props := map[string]any{"path": name, "size": size, "contentType": ctype}
+	owners := a.OwnerFolders
+	if owners == nil {
+		owners = []string{"users"}
+	}
+	if len(segs) >= 3 && slices.Contains(owners, segs[0]) {
+		props["owner"] = segs[1]
+	}
+	res := rules.Ref{Type: "StorageObject", ID: name, Properties: props}
+	if len(folders) > 0 {
+		res.Parents = []rules.Ref{{Type: "Folder", ID: folders[len(folders)-1].ID}}
+	}
+	return res, folders
+}
+
+// check validates bucket and name and returns the event subject.
+func (a *API) check(bucket, name string) (string, error) {
+	if len(name) == 0 || len(name) > 1024 || !utf8.ValidString(name) || strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") {
+		return "", fmt.Errorf("%w: object name %q", ErrBadInput, name)
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "." || seg == ".." || strings.ContainsFunc(seg, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return "", fmt.Errorf("%w: object name %q", ErrBadInput, name)
+		}
+	}
+	s, err := subject.Object(a.Project, a.Env, bucket, name)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	return s, nil
+}
+
+func (a *API) maxSize() int64 {
+	if a.MaxSize > 0 {
+		return a.MaxSize
+	}
+	return 32 << 20
+}
+
+// key is where an object lives in the physical bucket.
+func key(bucket, name string) string { return bucket + "/" + name }
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// Status maps an error to an HTTP status.
+func Status(err error) int {
+	switch {
+	case errors.Is(err, caller.ErrUnauthenticated):
+		return http.StatusUnauthorized
+	case errors.Is(err, ErrBadInput), errors.Is(err, caller.ErrBadClaims):
+		return http.StatusBadRequest
+	case errors.Is(err, ErrDenied):
+		return http.StatusForbidden
+	case errors.Is(err, ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, ErrTooLarge):
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusInternalServerError
+}

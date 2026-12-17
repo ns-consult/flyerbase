@@ -50,7 +50,7 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
             json.dump(s, open(f"schemas/{kind}_{v['name']}.json", "w"))
 PY
 
-mapfile -t files < <(find "$ROOT/deploy/gateway" "$ROOT/deploy/dev/envoyproxy.yaml" -name '*.yaml' ! -name kustomization.yaml | sort)
+mapfile -t files < <(find "$ROOT/deploy/gateway" "$ROOT/deploy/dev/envoyproxy.yaml" "$ROOT/deploy/dev/seaweedfs.yaml" -name '*.yaml' ! -name kustomization.yaml | sort)
 ./kubeconform -strict -summary -schema-location default \
   -schema-location 'schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' "${files[@]}"
 
@@ -74,7 +74,7 @@ for d in docs:
     if d["kind"] == "Gateway":
         for l in d["spec"]["listeners"]:
             l["allowedRoutes"]["namespaces"] = {"from": "All"}
-for name in ["flyerbase-data", "flyerbase-auth"]:
+for name in ["flyerbase-data", "flyerbase-storage", "flyerbase-auth"]:
     docs.append({"apiVersion": "v1", "kind": "Service",
                  "metadata": {"name": name, "namespace": envns},
                  "spec": {"clusterIP": "10.0.0.10", "ports": [{"name": "http", "port": 8080}]}})

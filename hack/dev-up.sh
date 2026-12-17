@@ -117,6 +117,12 @@ install_cnpg() {
     -f "$ROOT/deploy/dev/cnpg-values.yaml" --wait --timeout "$TIMEOUT"
 }
 
+install_seaweedfs() {
+  log "SeaweedFS $SEAWEEDFS_VERSION (S3 API for the Storage API)"
+  sed "s/\${SEAWEEDFS_VERSION}/$SEAWEEDFS_VERSION/" "$ROOT/deploy/dev/seaweedfs.yaml" | kubectl apply -f - >/dev/null
+  wait_deployments storage
+}
+
 install_envoy_gateway() {
   log "Envoy Gateway $ENVOY_GATEWAY_VERSION (Gateway API CRDs included)"
   helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
@@ -136,6 +142,7 @@ install_cert_manager
 install_knative
 install_nats
 install_cnpg
+install_seaweedfs
 install_envoy_gateway
 
 log "ready"
@@ -147,5 +154,6 @@ Knative services answer on http://<name>.<namespace>.127.0.0.1.sslip.io:8080
 Edge: kubectl -n envoy-gateway-system port-forward \
         svc/\$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=edge -o name | cut -d/ -f2) 8000:80
       then curl -H 'Host: demo-dev.flyerbase.localhost' localhost:8000/v1/documents/...
+S3 (SeaweedFS): http://seaweedfs-s3.storage.svc:8333, keys fbtest / fbtestsecret
 NATS: kubectl -n nats exec -it deploy/nats-box -- nats stream ls
 MSG

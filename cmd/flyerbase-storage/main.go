@@ -1,0 +1,119 @@
+// Command flyerbase-storage serves the Storage API for one project env. See
+// docs/storage.md.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/storage"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("flyerbase-storage", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	addr := flag.String("addr", ":8080", "listen address")
+	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
+	rulesURL := flag.String("rules", "http://flyerbase-rules:8181", "rules engine base URL")
+	project := flag.String("project", "demo", "project")
+	env := flag.String("env", "dev", "environment")
+	replicas := flag.Int("replicas", 1, "storage event stream replicas")
+	maxSize := flag.Int64("max-size", 32<<20, "largest upload in bytes, before rules run")
+	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer)")
+	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
+	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
+	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
+	s3Endpoint := flag.String("s3-endpoint", "http://seaweedfs-s3:8333", "S3-compatible endpoint")
+	s3Public := flag.String("s3-public-endpoint", "", "endpoint used in signed URLs, if callers reach the store at another address")
+	s3Bucket := flag.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
+	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
+	createBucket := flag.Bool("create-bucket", false, "create the physical bucket if it is missing (local development)")
+	flag.Parse()
+
+	if *issuer == "" && !*trustHeader {
+		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	if *audience == "" {
+		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
+	}
+	if *s3Bucket == "" {
+		*s3Bucket = fmt.Sprintf("fb-%s-%s", *project, *env)
+	}
+	key, secret := os.Getenv("S3_ACCESS_KEY_ID"), os.Getenv("S3_SECRET_ACCESS_KEY")
+	if key == "" || secret == "" {
+		return errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	shutdown, err := telemetry.Setup(ctx, "flyerbase-storage")
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() { _ = shutdown(context.Background()) }()
+
+	nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
+	if err != nil {
+		return fmt.Errorf("nats: %w", err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return err
+	}
+
+	blobs := storage.NewS3(storage.S3Config{
+		Endpoint: *s3Endpoint, PublicEndpoint: *s3Public, Region: *s3Region, Bucket: *s3Bucket,
+		AccessKey: key, SecretKey: secret,
+	})
+	if *createBucket {
+		if err := blobs.EnsureBucket(ctx); err != nil {
+			return fmt.Errorf("bucket: %w", err)
+		}
+	}
+	auth := caller.Authenticator{TrustPayloadHeader: *trustHeader}
+	if *issuer != "" {
+		auth.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
+	}
+	api := &storage.API{
+		Blobs: blobs, Rules: &rules.Client{BaseURL: *rulesURL}, Auth: auth, JS: js,
+		Project: *project, Env: *env, MaxSize: *maxSize,
+		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/storage", *project, *env),
+	}
+	if err := api.Ensure(ctx, *replicas); err != nil {
+		return fmt.Errorf("stream: %w", err)
+	}
+
+	srv := &http.Server{Addr: *addr, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	slog.Info("listening", "addr", *addr, "bucket", *s3Bucket)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
