@@ -1,0 +1,159 @@
+package auth
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	"github.com/ns-consult/flyerbase/internal/telemetry"
+)
+
+// OAuth grant and token type URNs used by POST /v1/token.
+const (
+	GrantTokenExchange = "urn:ietf:params:oauth:grant-type:token-exchange"
+	GrantRefresh       = "refresh_token"
+	TokenTypeIDToken   = "urn:ietf:params:oauth:token-type:id_token"
+	TokenTypeJWT       = tokenTypeJWT
+)
+
+// Handler serves the Auth API.
+//
+//	GET  /.well-known/openid-configuration
+//	GET  /.well-known/jwks.json
+//	POST /v1/accounts:signInAnonymously
+//	POST /v1/accounts:link          Authorization: Bearer <Flyerbase token>, {"idToken": "..."}
+//	POST /v1/token                  OAuth token endpoint (form encoded), see docs/auth-api.md
+func (s *Service) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", s.discovery)
+	mux.HandleFunc("GET /.well-known/jwks.json", s.jwks)
+	mux.HandleFunc("POST /v1/accounts:signInAnonymously", func(w http.ResponseWriter, r *http.Request) {
+		t, err := s.SignInAnonymously(r.Context())
+		s.write(w, t, err)
+	})
+	mux.HandleFunc("POST /v1/accounts:link", s.link)
+	mux.HandleFunc("POST /v1/token", s.token)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	return otelhttp.NewHandler(mux, "auth")
+}
+
+func (s *Service) discovery(w http.ResponseWriter, _ *http.Request) {
+	base := strings.TrimSuffix(s.Issuer.URL, "/")
+	reply(w, http.StatusOK, map[string]any{
+		"issuer":                                s.Issuer.URL,
+		"jwks_uri":                              base + "/.well-known/jwks.json",
+		"token_endpoint":                        base + "/v1/token",
+		"grant_types_supported":                 []string{GrantTokenExchange, GrantRefresh},
+		"id_token_signing_alg_values_supported": []string{string(Alg)},
+		"subject_types_supported":               []string{"public"},
+		"response_types_supported":              []string{"id_token"},
+		"claims_supported": []string{"sub", "kind", "anonymous", "roles", "obo", "obo_roles",
+			"agent_revision", "scope", "hops", "act", "claims"},
+	})
+}
+
+func (s *Service) jwks(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	reply(w, http.StatusOK, s.Issuer.Keys.Public())
+}
+
+func (s *Service) link(w http.ResponseWriter, r *http.Request) {
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		s.write(w, nil, ErrInvalidToken)
+		return
+	}
+	caller, err := s.Issuer.Verify(bearer)
+	if err != nil {
+		s.write(w, nil, err)
+		return
+	}
+	var body struct {
+		IDToken string `json:"idToken"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || body.IDToken == "" {
+		s.write(w, nil, ErrBadRequest)
+		return
+	}
+	t, err := s.Link(r.Context(), caller, body.IDToken)
+	s.write(w, t, err)
+}
+
+// token is the OAuth token endpoint.
+//
+//   - grant_type=refresh_token, refresh_token=...
+//   - token exchange, subject_token_type=id_token: sign in with an IdP token
+//   - token exchange, subject_token_type=jwt, no actor: service account token
+//     for the workload's or agent's own token
+//   - token exchange with actor_token: on-behalf-of token for an agent
+func (s *Service) token(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		s.write(w, nil, ErrBadRequest)
+		return
+	}
+	f := r.PostForm
+	ctx := r.Context()
+	var (
+		t   *Token
+		err error
+	)
+	switch f.Get("grant_type") {
+	case GrantRefresh:
+		t, err = s.Refresh(ctx, f.Get("refresh_token"))
+	case GrantTokenExchange:
+		st := f.Get("subject_token")
+		switch {
+		case st == "":
+			err = ErrBadRequest
+		case f.Get("actor_token") != "":
+			t, err = s.Delegate(ctx, st, f.Get("actor_token"), strings.Fields(f.Get("scope")))
+		case f.Get("subject_token_type") == TokenTypeIDToken:
+			t, err = s.SignIn(ctx, st)
+		case f.Get("subject_token_type") == TokenTypeJWT:
+			t, err = s.WorkloadToken(ctx, st)
+		default:
+			err = ErrBadRequest
+		}
+	default:
+		err = ErrBadRequest
+	}
+	s.write(w, t, err)
+}
+
+// write answers with the token, or with an RFC 6749 error body.
+func (s *Service) write(w http.ResponseWriter, t *Token, err error) {
+	if err == nil {
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, http.StatusOK, t)
+		return
+	}
+	status, code := http.StatusInternalServerError, "server_error"
+	switch {
+	case errors.Is(err, ErrBadRequest):
+		status, code = http.StatusBadRequest, "invalid_request"
+	case errors.Is(err, ErrInvalidToken), errors.Is(err, ErrNotFound):
+		status, code = http.StatusUnauthorized, "invalid_grant"
+	case errors.Is(err, ErrAlreadyInUse):
+		status, code = http.StatusConflict, "credential_already_in_use"
+	case errors.Is(err, ErrHookDenied), errors.Is(err, ErrForbidden):
+		status, code = http.StatusForbidden, "access_denied"
+	}
+	msg := err.Error()
+	if status == http.StatusInternalServerError {
+		slog.Error("auth", "err", err)
+		msg = "internal error"
+	}
+	reply(w, status, map[string]string{"error": code, "error_description": msg})
+}
+
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

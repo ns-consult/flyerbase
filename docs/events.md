@@ -61,7 +61,7 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 |---|---|
 | Documents | `document.v1.created`, `.updated`, `.deleted` |
 | Storage | `object.v1.finalized`, `.deleted` |
-| Identity | `auth.v1.userCreated`, `.userDeleted` |
+| Identity | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted`, `.identityLinked` |
 | Relationships | `relationship.v1.written`, `.deleted` |
 | Rules | `decision.v1.diverged` |
 | Agents | `agent.v1.step`, `.shadowStep`, `tool.v1.called`, `.returned` |

@@ -4,6 +4,7 @@
 //	fb.{project}.{env}.db.{database}.doc.{collection}.{docId}[.{collection}.{docId}...]
 //	fb.{project}.{env}.bucket.{bucket}.obj.{segment}[.{segment}...]
 //	fb.{project}.{env}.auth.user.{uid}
+//	fb.{project}.{env}.auth.link.{issuer}.{sub}
 //	fb.{project}.{env}.topic.{name}
 //
 // Because paths become subject tokens, wildcard subscriptions express path
@@ -179,6 +180,17 @@ func Object(project, env, bucket, name string) (string, error) {
 // AuthUser returns the subject for identity events about one user.
 func AuthUser(project, env, uid string) string {
 	return fmt.Sprintf("%s.%s.%s.auth.user.%s", Root, project, env, Escape(uid))
+}
+
+// AuthLink returns the subject that records which user an upstream identity
+// (issuer and subject of an identity provider or workload token) belongs to.
+func AuthLink(project, env, issuer, sub string) string {
+	return fmt.Sprintf("%s.%s.%s.auth.link.%s.%s", Root, project, env, Escape(issuer), Escape(sub))
+}
+
+// AuthFilter matches every identity subject in an environment.
+func AuthFilter(project, env string) string {
+	return fmt.Sprintf("%s.%s.%s.auth.>", Root, project, env)
 }
 
 // Topic returns the subject for a pub/sub topic.

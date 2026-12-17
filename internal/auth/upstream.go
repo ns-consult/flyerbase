@@ -1,0 +1,164 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+)
+
+// Upstream is an external token issuer the Auth API trusts: an identity
+// provider (Keycloak realm, Ory, any OIDC provider) for users, or a
+// Kubernetes cluster's service account issuer for workloads and agents.
+type Upstream struct {
+	// Issuer is the exact iss value.
+	Issuer string `json:"issuer"`
+	// Audience the token must carry: the client id for an IdP, the
+	// projected token audience for service accounts.
+	Audience string `json:"audience"`
+	// JWKSURL is optional; without it, OIDC discovery under Issuer is used.
+	JWKSURL string `json:"jwksUrl,omitempty"`
+	// Kind is "user" for identity providers, "workload" for service
+	// account issuers. A token is only accepted where its kind fits.
+	Kind string `json:"kind"`
+}
+
+// UpstreamClaims is what the Auth API reads from upstream tokens.
+type UpstreamClaims struct {
+	jwt.Claims
+	Email         string `json:"email,omitempty"`
+	EmailVerified bool   `json:"email_verified,omitempty"`
+	Name          string `json:"name,omitempty"`
+}
+
+// Verifier checks upstream tokens against their issuers' JWKS, fetched lazily
+// and refreshed when an unknown key id shows up (at most once a minute).
+type Verifier struct {
+	Upstreams []Upstream
+	Client    *http.Client
+	Now       func() time.Time
+
+	mu    sync.Mutex
+	cache map[string]*jwksEntry
+}
+
+type jwksEntry struct {
+	set     jose.JSONWebKeySet
+	fetched time.Time
+}
+
+func (v *Verifier) now() time.Time {
+	if v.Now != nil {
+		return v.Now()
+	}
+	return time.Now()
+}
+
+// Verify checks raw against the upstream named by its iss claim and returns
+// the upstream and the verified claims.
+func (v *Verifier) Verify(ctx context.Context, raw, kind string) (*Upstream, *UpstreamClaims, error) {
+	tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256, jose.EdDSA})
+	if err != nil || len(tok.Headers) != 1 {
+		return nil, nil, ErrInvalidToken
+	}
+	// Read iss without verifying, only to pick the key set.
+	var peek jwt.Claims
+	if err := tok.UnsafeClaimsWithoutVerification(&peek); err != nil {
+		return nil, nil, ErrInvalidToken
+	}
+	var up *Upstream
+	for i := range v.Upstreams {
+		if v.Upstreams[i].Issuer == peek.Issuer && v.Upstreams[i].Kind == kind {
+			up = &v.Upstreams[i]
+		}
+	}
+	if up == nil {
+		return nil, nil, fmt.Errorf("%w: untrusted issuer %q", ErrInvalidToken, peek.Issuer)
+	}
+	key, err := v.key(ctx, up, tok.Headers[0].KeyID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var c UpstreamClaims
+	if err := tok.Claims(key.Key, &c); err != nil {
+		return nil, nil, ErrInvalidToken
+	}
+	if err := c.ValidateWithLeeway(jwt.Expected{Issuer: up.Issuer, AnyAudience: jwt.Audience{up.Audience}, Time: v.now()}, 30*time.Second); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+	}
+	if c.Subject == "" {
+		return nil, nil, ErrInvalidToken
+	}
+	return up, &c, nil
+}
+
+func (v *Verifier) key(ctx context.Context, up *Upstream, kid string) (jose.JSONWebKey, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.cache == nil {
+		v.cache = map[string]*jwksEntry{}
+	}
+	e := v.cache[up.Issuer]
+	if e != nil {
+		if ks := e.set.Key(kid); len(ks) > 0 {
+			return ks[0], nil
+		}
+		if v.now().Sub(e.fetched) < time.Minute {
+			return jose.JSONWebKey{}, ErrInvalidToken
+		}
+	}
+	set, err := v.fetch(ctx, up)
+	if err != nil {
+		return jose.JSONWebKey{}, fmt.Errorf("jwks for %s: %w", up.Issuer, err)
+	}
+	v.cache[up.Issuer] = &jwksEntry{set: set, fetched: v.now()}
+	if ks := set.Key(kid); len(ks) > 0 {
+		return ks[0], nil
+	}
+	return jose.JSONWebKey{}, ErrInvalidToken
+}
+
+func (v *Verifier) fetch(ctx context.Context, up *Upstream) (jose.JSONWebKeySet, error) {
+	var set jose.JSONWebKeySet
+	u := up.JWKSURL
+	if u == "" {
+		var disc struct {
+			JWKSURI string `json:"jwks_uri"`
+		}
+		if err := v.getJSON(ctx, strings.TrimSuffix(up.Issuer, "/")+"/.well-known/openid-configuration", &disc); err != nil {
+			return set, err
+		}
+		if disc.JWKSURI == "" {
+			return set, fmt.Errorf("discovery has no jwks_uri")
+		}
+		u = disc.JWKSURI
+	}
+	err := v.getJSON(ctx, u, &set)
+	return set, err
+}
+
+func (v *Verifier) getJSON(ctx context.Context, url string, out any) error {
+	c := v.Client
+	if c == nil {
+		c = &http.Client{Timeout: 5 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	return json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1<<20)).Decode(out)
+}

@@ -6,6 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/cedar-policy/cedar-go v1.9.4
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/nats-io/nats-server/v2 v2.15.4
 	github.com/nats-io/nats.go v1.56.0

@@ -37,6 +37,13 @@ const (
 
 	UserCreated = TypePrefix + "auth.v1.userCreated"
 	UserDeleted = TypePrefix + "auth.v1.userDeleted"
+	// UserLinked: an upstream identity was added to a user. When the user
+	// was anonymous, this is the account upgrade.
+	UserLinked = TypePrefix + "auth.v1.userLinked"
+	// UserUpdated: roles or custom claims changed.
+	UserUpdated = TypePrefix + "auth.v1.userUpdated"
+	// IdentityLinked is the uniqueness record for one upstream identity.
+	IdentityLinked = TypePrefix + "auth.v1.identityLinked"
 
 	RelationshipWritten = TypePrefix + "relationship.v1.written"
 	RelationshipDeleted = TypePrefix + "relationship.v1.deleted"
