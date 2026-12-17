@@ -106,6 +106,7 @@ jobs:
             docs/**/*.md
             spikes/**/*.md
             deploy/**/*.md
+            templates/**/*.md
             sdk/*/README.md
       # Relative links and #anchors only, so PRs never fail on someone else's
       # website. External links are checked weekly by links.yml.
@@ -113,7 +114,7 @@ jobs:
         with:
           args: >-
             --offline --include-fragments --no-progress
-            README.md CONTRIBUTING.md 'docs/**/*.md' 'spikes/**/*.md' 'deploy/**/*.md' 'sdk/*/README.md'
+            README.md CONTRIBUTING.md 'docs/**/*.md' 'spikes/**/*.md' 'deploy/**/*.md' 'templates/**/*.md' 'sdk/*/README.md'
           fail: true
 
   cedar:
@@ -145,3 +146,29 @@ jobs:
       - run: pip install pyyaml
       - name: Validate deploy/gateway with kubeconform and egctl
         run: hack/check-edge.sh
+
+  templates:
+    name: Function templates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: templates/functions/go/go.mod
+          cache-dependency-path: templates/functions/go/go.sum
+      - name: Go
+        working-directory: templates/functions/go
+        run: go vet ./... && go test ./...
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Python
+        working-directory: templates/functions/python
+        run: pip install -r requirements.txt && python -m unittest -v
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: TypeScript
+        working-directory: templates/functions/typescript
+        run: npm ci && npm test

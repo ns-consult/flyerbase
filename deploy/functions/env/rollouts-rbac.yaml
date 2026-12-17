@@ -1,0 +1,14 @@
+# Lets the rollouts service (deploy/rollouts) shift traffic between revisions
+# of the functions in this namespace, and nowhere else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-rollouts
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flyerbase-rollouts-knative
+subjects:
+  - kind: ServiceAccount
+    name: rollouts
+    namespace: rollouts

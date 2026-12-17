@@ -164,6 +164,15 @@ func TestFunctionLifecycle(t *testing.T) {
 	if cs[0].Image != fn.Spec.Image || envs["FLYERBASE_PROJECT"] != "demo" || envs["FLYERBASE_FUNCTION"] != "publisher" || envs["SITE"] != "flyer-base.com" {
 		t.Fatalf("container %+v", cs[0])
 	}
+	// A projected token for the Auth API, where FLYERBASE_SA_TOKEN_FILE says.
+	vols, _, _ := unstructured.NestedSlice(ksvc.Object, "spec", "template", "spec", "volumes")
+	raw, _ = json.Marshal(vols)
+	var vs []corev1.Volume
+	_ = json.Unmarshal(raw, &vs)
+	if len(vs) != 1 || vs[0].Projected == nil || vs[0].Projected.Sources[0].ServiceAccountToken.Audience != TokenAudience ||
+		len(cs[0].VolumeMounts) != 1 || cs[0].VolumeMounts[0].MountPath+"/token" != envs["FLYERBASE_SA_TOKEN_FILE"] {
+		t.Fatalf("token volume %+v mounts %+v env %q", vs, cs[0].VolumeMounts, envs["FLYERBASE_SA_TOKEN_FILE"])
+	}
 	if minScale, _, _ := unstructured.NestedString(ksvc.Object, "spec", "template", "metadata", "annotations", "autoscaling.knative.dev/min-scale"); minScale != "1" {
 		t.Fatalf("min-scale %q", minScale)
 	}
