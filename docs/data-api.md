@@ -3,15 +3,15 @@
 The Data API reads and writes documents, runs queries, and commits batches and
 transactions. Code lives in
 [`internal/dataapi`](../internal/dataapi) and
-[`cmd/flyerbase-data`](../cmd/flyerbase-data). Realtime listeners are the realtime
-gateway's job (#65).
+[`cmd/flyerbase-data`](../cmd/flyerbase-data). Realtime listeners are served by the
+[realtime gateway](realtime.md).
 
 ## Protocol
 
 The API is HTTP with JSON bodies. That works from every language and from curl,
 and Envoy Gateway can route it and verify tokens without extra plugins. A gRPC or
 Connect surface can be added alongside it once the SDKs need streaming. Realtime
-listeners will use the realtime gateway, not this API.
+listeners use the [realtime gateway](realtime.md), not this API.
 
 | Method | Path | Meaning |
 |---|---|---|

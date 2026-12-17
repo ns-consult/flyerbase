@@ -203,3 +203,7 @@ func fail(w http.ResponseWriter, err error) {
 	}
 	reply(w, status, map[string]string{"error": msg})
 }
+
+// WriteError writes err as the Data API's JSON error reply, with the status
+// that Status gives.
+func WriteError(w http.ResponseWriter, err error) { fail(w, err) }

@@ -466,3 +466,21 @@ func (a *API) readWait() time.Duration {
 	}
 	return a.ReadWait
 }
+
+// Allowed decides whether p may perform action on the document at docPath
+// with the given data, and returns the ruleset revision that decided. The
+// realtime gateway uses it to filter changes. A denial is not an error.
+func (a *API) Allowed(ctx context.Context, p Principal, action, docPath string, data map[string]any, rctx map[string]any) (revision string, ok bool, err error) {
+	d, err := a.decide(ctx, p, action, docPath, data, rctx)
+	if errors.Is(err, ErrDenied) {
+		return d.Revision, false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return d.Revision, true, nil
+}
+
+// Authenticate returns the caller of an HTTP request, verified as the Data
+// API verifies it.
+func (a *API) Authenticate(r *http.Request) (Principal, error) { return a.principal(r) }
