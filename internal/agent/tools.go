@@ -63,10 +63,16 @@ func BuildTools(a *v1alpha1.Agent, custom Custom) ([]Tool, error) {
 			t = dataGet(g)
 		case ToolDataQuery:
 			t = dataQuery(g)
-		case ToolDataCreate:
-			t = dataCreate(g)
-		case ToolDataUpdate:
-			t = dataUpdate(g)
+		case ToolDataCreate, ToolDataUpdate:
+			sh, err := compileShape(g)
+			if err != nil {
+				return nil, err
+			}
+			if g.Platform == ToolDataCreate {
+				t = dataCreate(g, sh)
+			} else {
+				t = dataUpdate(g, sh)
+			}
 		default:
 			c, ok := custom[g.Platform]
 			if !ok {
@@ -141,11 +147,20 @@ func DocID(session, callID string) string {
 	return hex.EncodeToString(h[:])[:20]
 }
 
-func dataCreate(g v1alpha1.ToolGrant) Tool {
+func collectionsSchema(g v1alpha1.ToolGrant) string {
+	if len(g.Collections) == 0 {
+		return `{"type":"string"}`
+	}
+	b, _ := json.Marshal(map[string]any{"type": "string", "enum": g.Collections})
+	return string(b)
+}
+
+func dataCreate(g v1alpha1.ToolGrant, sh *shape) Tool {
 	return Tool{
 		Def: modelgw.Tool{Name: toolName(ToolDataCreate),
-			Description: "Create a document in a collection. Returns its path.",
-			InputSchema: schema(`{"type":"object","properties":{"collection":{"type":"string"},"data":{"type":"object"}},"required":["collection","data"]}`)},
+			Description: "Create a document in a collection. Returns its path." + setNote(g),
+			InputSchema: schema(`{"type":"object","properties":{"collection":` + collectionsSchema(g) +
+				`,"data":` + string(sh.raw) + `},"required":["collection","data"]}`)},
 		Run: func(ctx context.Context, env Env, callID string, in json.RawMessage) (any, error) {
 			var a struct {
 				Collection string
@@ -158,8 +173,12 @@ func dataCreate(g v1alpha1.ToolGrant) Tool {
 			if err := collectionAllowed(g, p); err != nil {
 				return nil, err
 			}
+			data, err := sh.check(a.Data, env.Session)
+			if err != nil {
+				return nil, err
+			}
 			var out map[string]any
-			err := env.data().do(ctx, http.MethodPost, "/v1/documents/"+p, a.Data, &out)
+			err = env.data().do(ctx, http.MethodPost, "/v1/documents/"+p, data, &out)
 			if StatusOf(err) == http.StatusConflict {
 				// Already written by an earlier attempt of this step.
 				return map[string]any{"path": p, "note": "already created"}, nil
@@ -169,11 +188,23 @@ func dataCreate(g v1alpha1.ToolGrant) Tool {
 	}
 }
 
-func dataUpdate(g v1alpha1.ToolGrant) Tool {
+func setNote(g v1alpha1.ToolGrant) string {
+	if len(g.Set) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(g.Set))
+	for k := range g.Set {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return " The platform sets " + strings.Join(keys, ", ") + " itself; do not send them."
+}
+
+func dataUpdate(g v1alpha1.ToolGrant, sh *shape) Tool {
 	return Tool{
 		Def: modelgw.Tool{Name: toolName(ToolDataUpdate),
-			Description: "Set fields on an existing document. Only the fields given change." + fieldsNote(g),
-			InputSchema: schema(`{"type":"object","properties":{"path":{"type":"string"},"fields":{"type":"object"}},"required":["path","fields"]}`)},
+			Description: "Set fields on an existing document. Only the fields given change." + fieldsNote(g) + setNote(g),
+			InputSchema: schema(`{"type":"object","properties":{"path":{"type":"string"},"fields":` + string(sh.raw) + `},"required":["path","fields"]}`)},
 		Run: func(ctx context.Context, env Env, _ string, in json.RawMessage) (any, error) {
 			var a struct {
 				Path   string
@@ -185,8 +216,17 @@ func dataUpdate(g v1alpha1.ToolGrant) Tool {
 			if err := collectionAllowed(g, a.Path); err != nil {
 				return nil, err
 			}
+			fields, err := sh.check(a.Fields, env.Session)
+			if err != nil {
+				return nil, err
+			}
+			a.Fields = fields
 			var mask []string
 			for f := range a.Fields {
+				if _, fixed := g.Set[f]; fixed {
+					mask = append(mask, f)
+					continue
+				}
 				if len(g.Fields) > 0 && !slices.Contains(g.Fields, f) {
 					return nil, fmt.Errorf("field %q is not granted; granted: %v", f, g.Fields)
 				}
@@ -194,7 +234,7 @@ func dataUpdate(g v1alpha1.ToolGrant) Tool {
 			}
 			slices.Sort(mask)
 			var out map[string]any
-			err := env.data().do(ctx, http.MethodPatch, "/v1/documents/"+a.Path+"?updateMask="+url.QueryEscape(strings.Join(mask, ",")), a.Fields, &out)
+			err = env.data().do(ctx, http.MethodPatch, "/v1/documents/"+a.Path+"?updateMask="+url.QueryEscape(strings.Join(mask, ",")), a.Fields, &out)
 			return out, err
 		},
 	}
