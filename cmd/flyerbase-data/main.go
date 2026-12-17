@@ -24,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 func main() {
@@ -53,6 +54,11 @@ func run() error {
 	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	shutdown, err := telemetry.Setup(ctx, "flyerbase-data")
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() { _ = shutdown(context.Background()) }()
 
 	nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
 	if err != nil {

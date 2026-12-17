@@ -11,8 +11,14 @@ import (
 	"github.com/cedar-policy/cedar-go"
 	"github.com/cedar-policy/cedar-go/types"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
+
+var tracer = telemetry.Tracer("rules")
 
 // Ref names an entity, optionally with its attributes. When Properties is
 // nil the engine loads the entity; when set, they are used as given (for
@@ -104,7 +110,16 @@ func (e *Engine) RuleSet() *RuleSet { return e.current.Load() }
 // Evaluate decides one request. Errors are returned only for malformed
 // input; a rule that fails to evaluate (say, a missing entity) simply does
 // not apply, so the default is deny.
-func (e *Engine) Evaluate(ctx context.Context, r Request) (Decision, error) {
+func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error) {
+	ctx, span := tracer.Start(ctx, "rules.evaluate", trace.WithAttributes(
+		attribute.String("flyerbase.action", r.Action),
+		attribute.String("flyerbase.resource", r.Resource.Type+"::"+r.Resource.ID)))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+		}
+		span.End()
+	}()
 	start := time.Now()
 	rs := e.current.Load()
 	d := Decision{ID: event.NewID(), Revision: rs.Revision}
@@ -145,6 +160,8 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (Decision, error) {
 	}
 	slices.Sort(d.Reasons)
 	d.Took = time.Since(start)
+	span.SetAttributes(attribute.Bool("flyerbase.allow", d.Allow), attribute.String("flyerbase.ruleset", d.Revision),
+		attribute.StringSlice("flyerbase.reasons", d.Reasons))
 	if e.Sink != nil {
 		e.Sink.Record(ctx, r, d)
 	}

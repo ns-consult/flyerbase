@@ -23,7 +23,22 @@ import (
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
+
+var tracer = telemetry.Tracer("dataapi")
+
+func endSpan(span trace.Span, err error) {
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.End()
+}
 
 // Authorizer decides requests. *rules.Engine satisfies it in process, and
 // rules.Client over HTTP.
@@ -100,7 +115,9 @@ type WriteResult struct {
 
 // Get reads a document. If minVersion > 0 the read waits until the
 // projection has applied at least that version (read-your-writes).
-func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion uint64) (Doc, error) {
+func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion uint64) (_ Doc, err error) {
+	ctx, span := tracer.Start(ctx, "dataapi.get", trace.WithAttributes(attribute.String("flyerbase.path", docPath)))
+	defer func() { endSpan(span, err) }()
 	if err := checkDocPath(docPath); err != nil {
 		return Doc{}, err
 	}
@@ -159,7 +176,14 @@ type writeOp struct {
 	traceparent string
 }
 
-func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp) (WriteResult, error) {
+func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp) (_ WriteResult, err error) {
+	ctx, span := tracer.Start(ctx, "dataapi.write", trace.WithAttributes(
+		attribute.String("flyerbase.path", docPath), attribute.String("flyerbase.op", op.kind)))
+	defer func() { endSpan(span, err) }()
+	if tp := telemetry.TraceParent(ctx); tp != "" {
+		// Consumers of the event continue this trace.
+		op.traceparent = tp
+	}
 	if err := checkDocPath(docPath); err != nil {
 		return WriteResult{}, err
 	}
@@ -243,6 +267,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	if err != nil {
 		return WriteResult{}, err
 	}
+	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", ev.ID))
 	return WriteResult{Path: docPath, Version: seq, EventID: ev.ID, Revision: dec.Revision}, nil
 }
 

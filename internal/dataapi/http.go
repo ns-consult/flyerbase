@@ -7,7 +7,10 @@ import (
 	"strconv"
 	"strings"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 // PayloadHeader carries the verified token claims from the gateway, as
@@ -67,7 +70,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	return mux
+	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	return otelhttp.NewHandler(mux, "dataapi")
 }
 
 func (a *API) serve(w http.ResponseWriter, r *http.Request) {
