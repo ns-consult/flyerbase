@@ -110,26 +110,25 @@ func run() error {
 			return err
 		}
 	}
-	gen, err := store.Live(ctx)
-	if err != nil {
-		return err
-	}
-	// New indexes build in the background on the live generation; queries
-	// that need them are accepted once the declaration is loaded and are
-	// just slower until the build finishes.
-	go func() {
-		if err := store.EnsureIndexes(ctx, gen, indexes, true); err != nil {
-			slog.Error("indexes", "err", err)
-		}
-	}()
 	if *materialize {
+		// One materializer per active generation, so a rebuild started with
+		// `flyerbase projection rebuild` is picked up here, and the previous
+		// generation keeps running for rollback until it is dropped.
+		sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes}
 		go func() {
-			m := &projection.Materializer{JS: js, Scope: scope, Store: store, Gen: gen}
-			if err := m.Run(ctx); err != nil {
-				slog.Error("materializer stopped", "err", err)
+			if err := sup.Run(ctx); err != nil {
+				slog.Error("projection supervisor stopped", "err", err)
 				stop()
 			}
 		}()
+	} else {
+		gen, err := store.Live(ctx)
+		if err != nil {
+			return err
+		}
+		if err := store.EnsureIndexes(ctx, gen, indexes, true); err != nil {
+			slog.Error("indexes", "err", err)
+		}
 	}
 
 	api := &dataapi.API{
