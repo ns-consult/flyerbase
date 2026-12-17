@@ -1,0 +1,37 @@
+# Checks each new event against the calendar and marks it ok or flagged.
+# It acts as itself: people may not set their own event's status.
+apiVersion: flyerbase.dev/v1alpha1
+kind: Agent
+metadata:
+  name: flyer-checker
+spec:
+  model: { ref: vision }
+  prompt: { file: prompt.md }
+  triggers:
+    - type: dev.flyerbase.document.v1.created
+      subject: documents/events/*
+  delegation: { mode: self, maxHops: 3 }
+  budget: { turns: 4, toolCallsPerSession: 4, tokensPerSession: 20000 }
+  tools:
+    - platform: calendar.conflicts
+    - platform: data.update
+      collections: [events]
+      fields: [status, flags]
+      set:
+        checkedAt: ${now}
+      schema:
+        type: object
+        additionalProperties: false
+        required: [status, flags]
+        properties:
+          status: { enum: [ok, flagged] }
+          flags:
+            type: array
+            items:
+              type: object
+              additionalProperties: false
+              required: [kind, reason]
+              properties:
+                kind: { enum: [venue-clash, owner-clash, ambiguous-date, unsure] }
+                with: { type: string }
+                reason: { type: string, maxLength: 300 }

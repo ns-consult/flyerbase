@@ -27,6 +27,13 @@ type Env struct {
 	Session    *Session
 }
 
+// Data calls the Data API with the session's credentials and cause, for
+// custom tools: method, path (such as /v1/query), request body and where
+// to decode the answer.
+func (e Env) Data(ctx context.Context, method, path string, in, out any) error {
+	return e.data().do(ctx, method, path, in, out)
+}
+
 func (e Env) data() httpClient {
 	c := e.Session.Cause()
 	return httpClient{base: e.DataURL, http: e.HTTP, creds: e.Creds, cause: &c}
