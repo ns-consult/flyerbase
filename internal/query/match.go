@@ -185,3 +185,44 @@ func jsonEqual(a, b any) bool {
 	}
 	return compareScalar(a, b) == 0
 }
+
+// Compare orders two documents that match q the way the SQL that Compile
+// produces does: by each order field (type rank first, then value), then
+// by path in the last order field's direction. ok is false when an order
+// value is an array or object, whose order only the database knows; the
+// caller must then ask the database.
+func Compare(q Query, pathA string, a map[string]any, pathB string, b map[string]any) (c int, ok bool) {
+	for _, o := range q.OrderBy {
+		va, _ := lookup(a, o.Field)
+		vb, _ := lookup(b, o.Field)
+		ra, rb := valueRank(va), valueRank(vb)
+		if ra < 0 || rb < 0 || ra > 3 || rb > 3 {
+			return 0, false
+		}
+		c = ra - rb
+		if c == 0 {
+			c = compareScalar(va, vb)
+		}
+		if c != 0 {
+			if o.Desc() {
+				c = -c
+			}
+			return sign(c), true
+		}
+	}
+	c = strings.Compare(pathA, pathB)
+	if n := len(q.OrderBy); n > 0 && q.OrderBy[n-1].Desc() {
+		c = -c
+	}
+	return c, true
+}
+
+func sign(c int) int {
+	switch {
+	case c < 0:
+		return -1
+	case c > 0:
+		return 1
+	}
+	return 0
+}
