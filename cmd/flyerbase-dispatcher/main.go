@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/rollout"
+	"github.com/ns-consult/flyerbase/internal/rollout/knative"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -39,6 +42,7 @@ func run() error {
 	config := flag.String("config", "/etc/flyerbase/triggers.json", "trigger config file, reloaded on change")
 	poll := flag.Duration("poll", 5*time.Second, "how often to check the config file")
 	replicas := flag.Int("replicas", 1, "dead letter stream replicas")
+	bucket := flag.String("rollouts-bucket", "", "KV bucket of release pointers (FB_{PROJECT}_{ENV}_ROLLOUTS); empty disables canary splits")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -81,6 +85,42 @@ func run() error {
 	}()
 	defer func() { _ = srv.Close() }()
 
+	// Release pointers for functions become keyed splits on their triggers.
+	// The last pointer per target is kept and applied again after every
+	// trigger reload, since a reload can add triggers for a function that is
+	// mid-rollout.
+	var pmu sync.Mutex
+	pointers := map[string]rollout.Pointer{}
+	split := dispatch.Router{D: d, Resolve: dispatch.KnativeResolver(d, knative.TagCurrent, knative.TagCandidate)}
+	if *bucket != "" {
+		kv, err := js.KeyValue(ctx, *bucket)
+		if err != nil {
+			return fmt.Errorf("rollouts bucket: %w", err)
+		}
+		go func() {
+			err := rollout.WatchPointers(ctx, kv, rollout.KindFunction, rollout.RouterFunc(
+				func(ctx context.Context, spec rollout.Spec, t rollout.Traffic) error {
+					pmu.Lock()
+					pointers[spec.Target] = rollout.Pointer{Rollout: spec.ID, Kind: spec.Kind, Target: spec.Target,
+						Stable: spec.Stable, Candidate: spec.Candidate, Weight: t.Weight, Mirror: t.Mirror}
+					pmu.Unlock()
+					return split.Route(ctx, spec, t)
+				}))
+			if err != nil {
+				slog.Error("release pointer watch", "err", err)
+			}
+		}()
+	}
+	reapply := func() {
+		pmu.Lock()
+		defer pmu.Unlock()
+		for _, p := range pointers {
+			if err := split.Route(ctx, p.Spec(), p.Traffic()); err != nil {
+				slog.Warn("apply release pointer", "target", p.Target, "err", err)
+			}
+		}
+	}
+
 	var last []byte
 	load := func() {
 		raw, err := os.ReadFile(*config)
@@ -101,6 +141,7 @@ func run() error {
 		}
 		last = raw
 		slog.Info("triggers applied", "count", len(ts))
+		reapply()
 	}
 	load()
 	tick := time.NewTicker(*poll)

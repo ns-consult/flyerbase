@@ -39,6 +39,56 @@ go mgr.Run(ctx)
 `rollout.Canary(hold)` shadows, then serves 5, 25 and 50 percent before
 promoting. `rollout.BlueGreen()` previews at 0 percent and waits for `Resume`.
 
+## The rollouts service
+
+`flyerbase-rollouts` hosts the engine for one project env:
+
+- Rollout state lives in the JetStream KV bucket `FB_{PROJECT}_{ENV}_ROLLOUTS`,
+  so a restart resumes every unfinished rollout where it was.
+- For in-process targets (rulesets, event function splits, agents, sites,
+  config) it writes a **release pointer** to the same bucket, under
+  `ptr.{kind}.{target}`. Every replica that serves the target watches the
+  pointer (`rollout.WatchPointers`) and applies it with its local router, so a
+  release or a rollback is one KV write that all replicas see at once.
+- With `-knative` it also patches Knative Service traffic for kind `function`.
+- With `-prometheus URL` it evaluates checks.
+- Events go to `fb.{project}.{env}.deploy.{rollout}` on the
+  `FB_{PROJECT}_{ENV}_DEPLOY` stream.
+
+The rules engine follows pointers with `-rollouts-bucket` and
+`-ruleset-name`; it can switch to any ruleset mounted as `-rules` or
+`-candidate-rules`. The dispatcher follows function pointers with
+`-rollouts-bucket`.
+
+### API and CLI
+
+```sh
+flyerbase rollout start -f spec.json
+flyerbase rollout list
+flyerbase rollout status rules-2
+flyerbase rollout resume rules-2
+flyerbase rollout abort rules-2 divergence looked wrong
+```
+
+The CLI talks to `POST/GET /v1/rollouts`, `GET /v1/rollouts/{id}` and
+`POST /v1/rollouts/{id}/resume|abort` (`-server`, or
+`$FLYERBASE_ROLLOUTS_URL`). Specs use duration strings:
+
+```json
+{
+  "id": "rules-2", "kind": "ruleset", "target": "default",
+  "stable": "rs-758e378ff4ea", "candidate": "rs-14e8c56860f8",
+  "strategy": {
+    "interval": "30s",
+    "steps": [{"mirror": true, "pause": true}, {"weight": 10, "hold": "10m"}, {"weight": 50, "hold": "10m"}],
+    "checks": [{"name": "divergence", "query": "...", "max": 0.001}]
+  }
+}
+```
+
+The API trusts its caller. Expose it only behind the gateway's operator
+check.
+
 ## Routers
 
 A router applies `Traffic{Stable, Candidate, Weight, Mirror}` to one kind of
