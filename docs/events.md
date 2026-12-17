@@ -67,5 +67,34 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 | Agents | `agent.v1.step`, `.shadowStep`, `tool.v1.called`, `.returned` |
 | Approvals | `approval.v1.requested`, `.granted`, `.denied` |
 
-All types are prefixed with `dev.flyerbase.`. Subjects and stream layout are
-covered by issue #11.
+All types are prefixed with `dev.flyerbase.`.
+
+## Subjects, streams and accounts
+
+Built by [`internal/subject`](../internal/subject).
+
+```
+fb.{project}.{env}.db.{database}.doc.{collection}.{docId}[.{collection}.{docId}...]
+fb.{project}.{env}.bucket.{bucket}.obj.{segment}[.{segment}...]
+fb.{project}.{env}.auth.user.{uid}
+fb.{project}.{env}.topic.{name}
+```
+
+- Project, environment, database and bucket names are lowercase letters, digits
+  and dashes.
+- Every path segment becomes one token. Letters, digits, `-` and `_` pass through
+  unchanged. Every other byte, `~` included, becomes `~XX` in hex, so
+  `alice@example.com` becomes `alice~40example~2Ecom`. The mapping is reversible
+  and never changes.
+- Path patterns compile to subject filters. `posts/{id}` becomes `...doc.posts.*`,
+  `posts/{id}/comments/{cid}` becomes `...doc.posts.*.comments.*`, and
+  `posts/{rest=**}` becomes `...doc.posts.>`.
+- Object names are split into one token per segment, not encoded as a single
+  token as the spec first said. That lets a storage trigger on `flyers/**` be the
+  filter `...obj.flyers.>`.
+- Each database has one stream, which is its commit log: `FB_{PROJECT}_{ENV}_DB_{DATABASE}`.
+  Each other family gets one stream per project environment:
+  `FB_{PROJECT}_{ENV}_{FAMILY}`.
+- Each project environment is one NATS account, `fb-{project}-{env}`, so tenants
+  are isolated inside the backbone. The install chart (#20) generates the account
+  configuration.
