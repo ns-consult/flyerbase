@@ -35,19 +35,35 @@ jobs:
             kustomization: deploy/identity/kustomization.yaml
           - name: flyerbase-rollouts
             kustomization: deploy/rollouts/kustomization.yaml
+          - name: flyerbase-functions
+            kustomization: deploy/functions/kustomization.yaml
+          - name: flyerbase-dispatcher
+            kustomization: deploy/functions/env/kustomization.yaml
     steps:
       - uses: actions/checkout@v7
+      - name: Check the service exists
+        id: exists
+        run: |
+          if [ -d "cmd/${{ matrix.name }}" ] && [ -f "${{ matrix.kustomization }}" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping ${{ matrix.name }}: not on this commit" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Install pack
+        if: steps.exists.outputs.ok == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
           curl -sSL "https://github.com/buildpacks/pack/releases/download/v${PACK_VERSION}/pack-v${PACK_VERSION}-linux.tgz" | tar -xz -C "$RUNNER_TEMP/bin" pack
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: google-github-actions/auth@v3
+        if: steps.exists.outputs.ok == 'true'
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_IMAGE_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v3
+        if: steps.exists.outputs.ok == 'true'
       - name: Build and push with Cloud Native Buildpacks
+        if: steps.exists.outputs.ok == 'true'
         id: image
         env:
           REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
@@ -66,14 +82,16 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Pin the digest
+        if: steps.exists.outputs.ok == 'true'
         env:
           IMAGE: ${{ steps.image.outputs.image }}
           DIGEST: ${{ steps.image.outputs.digest }}
           FILE: ${{ matrix.kustomization }}
           NAME: ${{ matrix.name }}
         run: |
-          # The images: entry for this name: newName on the next line, digest after.
-          sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s|^(    digest: ).*|\1${DIGEST}|;}" "$FILE"
+          # The images: entry for this name: newName on the next line, then a
+          # digest (or a first-time newTag, which becomes the digest).
+          sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s#^    (digest|newTag): .*#    digest: ${DIGEST}#;}" "$FILE"
           if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
