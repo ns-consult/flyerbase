@@ -122,6 +122,11 @@ type Event struct {
 
 	Sensitivity Sensitivity `json:"sensitivity,omitempty"`
 
+	// Set on every event of a batch or transaction, which the log commits
+	// atomically and with consecutive sequences.
+	TransactionID   string `json:"transactionid,omitempty"`
+	TransactionSize int    `json:"transactionsize,omitempty"`
+
 	// Agent fields, see docs/architecture/agents.md section 9.
 	OnBehalfOf    string `json:"onbehalfof,omitempty"`
 	AgentRevision string `json:"agentrevision,omitempty"`

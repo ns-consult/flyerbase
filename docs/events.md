@@ -23,6 +23,7 @@ The envelope is CloudEvents 1.0 in structured JSON mode. See the example in
 | `correlationid` | yes | Shared by everything one request caused. A new chain uses its own `id`. |
 | `causationid` | when `hops` > 0 | The `id` of the event that directly caused this one. |
 | `hops` | yes | How far this event is from the start of the chain. Delivery stops above 16. |
+| `transactionid`, `transactionsize` | batches and transactions | Every event of an atomic batch carries the batch's id and its number of events. The log gives them consecutive sequences, and the projection applies them in one database transaction. |
 | `sensitivity` | no | `public`, `internal`, `confidential` or `restricted`. It never drops along a chain. |
 | `onbehalfof` | agent events | The user an agent is acting for. |
 | `agentrevision` | agent events | The exact agent revision (prompt, model, tools) that acted. |

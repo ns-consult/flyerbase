@@ -45,10 +45,14 @@ func (a *API) principal(r *http.Request) (Principal, error) {
 //	PATCH  /v1/documents/{path}?updateMask=a,b update fields
 //	DELETE /v1/documents/{path}                delete
 //	POST   /v1/query                           structured query
+//	POST   /v1/batch                           atomic batch of writes
+//	POST   /v1/transactions/commit             writes plus the reads they depend on
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/documents/", a.serve)
 	mux.HandleFunc("POST /v1/query", a.serveQuery)
+	mux.HandleFunc("POST /v1/batch", a.serveCommit(false))
+	mux.HandleFunc("POST /v1/transactions/commit", a.serveCommit(true))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -143,6 +147,33 @@ func (a *API) serveQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, res)
+}
+
+func (a *API) serveCommit(withReads bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, err := a.principal(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		var req CommitRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 10<<20))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+			return
+		}
+		if !withReads && len(req.Reads) > 0 {
+			fail(w, fmt.Errorf("%w: reads belong in /v1/transactions/commit", ErrBadInput))
+			return
+		}
+		res, err := a.Commit(r.Context(), p, req)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, res)
+	}
 }
 
 func writeResult(w http.ResponseWriter, ok int, res WriteResult, err error) {
