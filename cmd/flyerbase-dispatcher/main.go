@@ -1,0 +1,116 @@
+// Command flyerbase-dispatcher delivers log events to functions for one
+// project env. Triggers come from a JSON file that is reloaded when it
+// changes; the Function controller (#18) writes it. See docs/functions.md.
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("flyerbase-dispatcher", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	addr := flag.String("addr", ":8080", "health and metrics address")
+	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
+	project := flag.String("project", "demo", "project")
+	env := flag.String("env", "dev", "environment")
+	config := flag.String("config", "/etc/flyerbase/triggers.json", "trigger config file, reloaded on change")
+	poll := flag.Duration("poll", 5*time.Second, "how often to check the config file")
+	replicas := flag.Int("replicas", 1, "dead letter stream replicas")
+	flag.Parse()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	shutdown, err := telemetry.Setup(ctx, "flyerbase-dispatcher")
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() { _ = shutdown(context.Background()) }()
+
+	nc, err := nats.Connect(*natsURL, nats.Name("flyerbase-dispatcher"), nats.MaxReconnects(-1))
+	if err != nil {
+		return fmt.Errorf("nats: %w", err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return err
+	}
+	dlqStream := subject.EnvStream(*project, *env, "DLQ")
+	dlqPrefix := fmt.Sprintf("%s.%s.%s.dlq", subject.Root, *project, *env)
+	if _, err := js.CreateOrUpdateStream(ctx, dispatch.DeadLetterConfig(dlqStream, dlqPrefix, *replicas)); err != nil {
+		return fmt.Errorf("dead letter stream: %w", err)
+	}
+	d := &dispatch.Dispatcher{JS: js, DeadLetterStream: dlqStream, DeadLetterPrefix: dlqPrefix}
+	defer d.Stop()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if nc.Status() != nats.CONNECTED {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("http", "err", err)
+		}
+	}()
+	defer func() { _ = srv.Close() }()
+
+	var last []byte
+	load := func() {
+		raw, err := os.ReadFile(*config)
+		if err != nil {
+			slog.Error("read config", "err", err)
+			return
+		}
+		if bytes.Equal(raw, last) {
+			return
+		}
+		ts, err := dispatch.ParseConfig(raw)
+		if err != nil {
+			slog.Error("parse config", "err", err)
+			return
+		}
+		if err := d.Apply(ctx, ts); err != nil {
+			slog.Error("apply triggers", "err", err)
+		}
+		last = raw
+		slog.Info("triggers applied", "count", len(ts))
+	}
+	load()
+	tick := time.NewTicker(*poll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+			load()
+		}
+	}
+}
