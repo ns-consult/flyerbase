@@ -24,3 +24,4 @@ our minds. Spikes and production data are checked against it.
 | [0002](0002-log-first-persistence.md) | The event log is the source of truth | Accepted |
 | [0003](0003-nats-jetstream-backbone.md) | NATS JetStream is the event backbone | Accepted |
 | [0004](0004-project-basics.md) | Go, Apache 2.0, API group `flyerbase.dev` | Accepted |
+| [0005](0005-keycloak-behind-auth-api.md) | Keycloak behind a provider-neutral Auth API | Accepted |

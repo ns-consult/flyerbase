@@ -1,0 +1,110 @@
+// Command flyerbase-auth serves the Auth API for one project environment:
+// anonymous sign-in and upgrade, sign-in with an identity provider token,
+// workload and agent tokens, on-behalf-of delegation, and the JWKS the
+// gateway verifies tokens with. See docs/auth-api.md.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("flyerbase-auth", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	addr := flag.String("addr", ":8080", "listen address")
+	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
+	project := flag.String("project", "demo", "project")
+	env := flag.String("env", "dev", "environment")
+	issuer := flag.String("issuer", "http://flyerbase-auth:8080", "token issuer (iss); the gateway fetches {issuer}/.well-known/jwks.json")
+	keyDir := flag.String("keys", "", "directory of P-256 *.pem signing keys; empty generates an in-memory key (development only)")
+	config := flag.String("config", "", "JSON config: upstreams, agents, workloads, hooks (docs/auth-api.md)")
+	ttl := flag.Duration("ttl", 15*time.Minute, "ID token lifetime")
+	refreshTTL := flag.Duration("refresh-ttl", 30*24*time.Hour, "refresh token lifetime")
+	hookTimeout := flag.Duration("hook-timeout", 2*time.Second, "blocking hook timeout")
+	replicas := flag.Int("replicas", 1, "identity stream replicas")
+	flag.Parse()
+
+	cfg := &auth.Config{}
+	if *config != "" {
+		var err error
+		if cfg, err = auth.LoadConfig(*config); err != nil {
+			return err
+		}
+	}
+	var keys *auth.KeySet
+	var err error
+	if *keyDir == "" {
+		slog.Warn("no -keys given: using an in-memory signing key; every restart invalidates all tokens")
+		keys, err = auth.EphemeralKeys("dev-" + time.Now().UTC().Format("20060102T150405"))
+	} else {
+		keys, err = auth.LoadKeys(*keyDir)
+	}
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	shutdown, err := telemetry.Setup(ctx, "flyerbase-auth")
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() { _ = shutdown(context.Background()) }()
+	nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
+	if err != nil {
+		return fmt.Errorf("nats: %w", err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return err
+	}
+	dir := &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//auth/" + *project + "/" + *env}
+	if err := dir.Ensure(ctx, *replicas); err != nil {
+		return fmt.Errorf("stream: %w", err)
+	}
+	svc := &auth.Service{
+		Project: *project, Env: *env,
+		Issuer: &auth.Issuer{
+			URL: *issuer, Audience: "fb-" + *project + "-" + *env,
+			Keys: keys, TTL: *ttl, RefreshTTL: *refreshTTL,
+		},
+		Upstream: &auth.Verifier{Upstreams: cfg.Upstreams},
+		Dir:      dir,
+		Hooks:    &auth.Hooks{URLs: cfg.Hooks, Timeout: *hookTimeout},
+		Config:   cfg,
+	}
+
+	srv := &http.Server{Addr: *addr, Handler: svc.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	slog.Info("flyerbase-auth listening", "addr", *addr, "issuer", *issuer, "project", *project, "env", *env)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

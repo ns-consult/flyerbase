@@ -707,8 +707,10 @@ carries the revision that allowed it.
   custom claims.
 - **Tokens.** Standard OIDC ID tokens signed with rotating keys published as JWKS.
   Envoy Gateway verifies them on every request, so APIs never parse an unverified token.
-- **Tenancy.** One realm per project environment is the simple mapping. Realm
-  count limits at scale are unverified and are part of open decision 5.
+- **Tenancy.** One realm per project environment. The spike measured 0.68 s per
+  realm created; memory per realm at scale is the reopen condition of
+  [ADR-0005](../adr/0005-keycloak-behind-auth-api.md). The Auth API itself is
+  documented in [docs/auth-api.md](../auth-api.md).
 - **Blocking hooks.** `beforeUserCreated` and `beforeUserSignedIn` are synchronous
   function calls from the Auth API with a strict timeout.
 - **App attestation.** A small service verifies platform attestations and issues a
@@ -929,17 +931,18 @@ layout `cmd/`, `internal/`, `api/`, `deploy/`, `spikes/`, `docs/` described in t
 README. The `flyerbase.dev` domain did not resolve when checked, so it should be
 registered to keep the API group under the project's control.
 
+**5. Keycloak or Ory.** Decided after the spike (#16): Keycloak, behind a
+provider-neutral Auth API that owns anonymous users, blocking hooks, identity
+events and token exchange ([ADR-0005](../adr/0005-keycloak-behind-auth-api.md),
+[spike](../../spikes/identity/README.md)). Ory Kratos had the better blocking hook
+but is single tenant in open source and needs Hydra for OIDC tokens. Zitadel's
+core moved to AGPL in 2025.
+
 ### Still open
 
 **4. Knative Eventing or a thin dispatcher for triggers.** Recommended: start with
 Knative Eventing and keep the dispatcher as the fallback behind the `Function`
 resource. Settle by testing the alpha NATS broker under failure.
-
-**5. Keycloak or Ory.** Recommended: Keycloak for CNCF alignment. Ory Kratos and
-Hydra (Apache 2.0, not CNCF) are headless and API-first, which suits an
-SDK-driven product better. Zitadel's core moved to AGPL in 2025, which rules it
-out if the project wants a permissive stack. Settle by prototyping anonymous
-sign-in, account upgrade and a blocking hook on both.
 
 **6. Projection store.** Recommended: plain PostgreSQL JSONB. Revisit the
 DocumentDB extension once the query surface is defined.

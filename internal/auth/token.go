@@ -1,0 +1,190 @@
+package auth
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+// Principal kinds, carried in the kind claim. The Data API maps them to
+// event.AuthType.
+const (
+	KindUser     = "user"
+	KindAgent    = "agent"
+	KindWorkload = "workload"
+)
+
+// Claims is the payload of every Flyerbase ID token. The gateway forwards it
+// to the APIs in X-Jwt-Payload; internal/dataapi.Claims reads a subset.
+type Claims struct {
+	jwt.Claims
+
+	Kind      string   `json:"kind"`
+	Anonymous bool     `json:"anonymous,omitempty"`
+	Roles     []string `json:"roles,omitempty"`
+
+	// Delegation. Set only on agent tokens issued by token exchange.
+	OnBehalfOf    string   `json:"obo,omitempty"`
+	OnBehalfRoles []string `json:"obo_roles,omitempty"`
+	AgentRevision string   `json:"agent_revision,omitempty"`
+	Scope         string   `json:"scope,omitempty"` // space separated, RFC 8693
+	Hops          int      `json:"hops,omitempty"`
+	Actor         *Actor   `json:"act,omitempty"`
+
+	// Custom claims set by blocking hooks. Never trusted for authority by
+	// the platform itself; rules may read them.
+	Custom map[string]any `json:"claims,omitempty"`
+}
+
+// Actor is the RFC 8693 act claim: the previous holder in a delegation
+// chain, nested back to the first agent.
+type Actor struct {
+	Sub string `json:"sub"`
+	Act *Actor `json:"act,omitempty"`
+}
+
+// Scopes returns the scope claim as a set. nil means "not delegated": the
+// token carries the full authority of its subject.
+func (c *Claims) Scopes() []string {
+	if c.Kind != KindAgent || c.OnBehalfOf == "" {
+		return nil
+	}
+	return strings.Fields(c.Scope)
+}
+
+// AuthType maps the token to the envelope's authtype.
+func (c *Claims) AuthType() event.AuthType {
+	switch {
+	case c.Kind == KindAgent:
+		return event.AuthAgent
+	case c.Kind == KindWorkload:
+		return event.AuthWorkload
+	case c.Anonymous:
+		return event.AuthAnonymous
+	default:
+		return event.AuthUser
+	}
+}
+
+// refreshClaims is the payload of a refresh token. It is signed with the
+// same keys but has a different audience, so the gateway rejects it.
+type refreshClaims struct {
+	jwt.Claims
+	Typ string `json:"typ"`
+}
+
+// Issuer signs tokens for one project environment.
+type Issuer struct {
+	URL        string // iss, e.g. https://auth.acme-dev.example
+	Audience   string // aud, fb-{project}-{env}
+	Keys       *KeySet
+	TTL        time.Duration // ID token lifetime
+	RefreshTTL time.Duration
+	Now        func() time.Time
+}
+
+func (is *Issuer) now() time.Time {
+	if is.Now != nil {
+		return is.Now()
+	}
+	return time.Now()
+}
+
+func (is *Issuer) refreshAudience() string { return is.URL + "#refresh" }
+
+// Mint signs c after filling iss, aud, iat, nbf, exp and jti. An exp already
+// set on c is kept if it is earlier: delegated tokens never outlive their
+// parent.
+func (is *Issuer) Mint(c Claims) (string, time.Time, error) {
+	now := is.now().Truncate(time.Second)
+	exp := now.Add(is.TTL)
+	if c.Expiry != nil && c.Expiry.Time().Before(exp) {
+		exp = c.Expiry.Time()
+	}
+	c.Issuer, c.Audience = is.URL, jwt.Audience{is.Audience}
+	c.IssuedAt, c.NotBefore, c.Expiry = jwt.NewNumericDate(now), jwt.NewNumericDate(now), jwt.NewNumericDate(exp)
+	c.ID = event.NewID()
+	s, err := is.Keys.Signer()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	tok, err := jwt.Signed(s).Claims(c).Serialize()
+	return tok, exp, err
+}
+
+// MintRefresh signs a refresh token for a user.
+func (is *Issuer) MintRefresh(uid string) (string, error) {
+	now := is.now().Truncate(time.Second)
+	s, err := is.Keys.Signer()
+	if err != nil {
+		return "", err
+	}
+	return jwt.Signed(s).Claims(refreshClaims{Claims: jwt.Claims{
+		Issuer: is.URL, Audience: jwt.Audience{is.refreshAudience()}, Subject: uid,
+		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(is.RefreshTTL)),
+		ID: event.NewID(),
+	}, Typ: "refresh"}).Serialize()
+}
+
+// ErrInvalidToken is returned for any token that does not verify.
+var ErrInvalidToken = errors.New("invalid token")
+
+// Verify checks a Flyerbase ID token issued by this issuer.
+func (is *Issuer) Verify(raw string) (*Claims, error) {
+	var c Claims
+	if err := is.verify(raw, is.Audience, &c, &c.Claims); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// VerifyRefresh checks a refresh token and returns its user id.
+func (is *Issuer) VerifyRefresh(raw string) (string, error) {
+	var c refreshClaims
+	if err := is.verify(raw, is.refreshAudience(), &c, &c.Claims); err != nil {
+		return "", err
+	}
+	if c.Typ != "refresh" || c.Subject == "" {
+		return "", ErrInvalidToken
+	}
+	return c.Subject, nil
+}
+
+func (is *Issuer) verify(raw, aud string, out any, std *jwt.Claims) error {
+	tok, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{Alg})
+	if err != nil || len(tok.Headers) != 1 {
+		return ErrInvalidToken
+	}
+	keys := is.Keys.Public()
+	ks := keys.Key(tok.Headers[0].KeyID)
+	if len(ks) == 0 {
+		return ErrInvalidToken
+	}
+	if err := tok.Claims(ks[0].Key, out); err != nil {
+		return ErrInvalidToken
+	}
+	if err := std.ValidateWithLeeway(jwt.Expected{Issuer: is.URL, AnyAudience: jwt.Audience{aud}, Time: is.now()}, 30*time.Second); err != nil {
+		return ErrInvalidToken
+	}
+	return nil
+}
+
+// narrow returns want ∩ have. A nil have means unrestricted.
+func narrow(want, have []string) []string {
+	if have == nil {
+		return want
+	}
+	var out []string
+	for _, s := range want {
+		if slices.Contains(have, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
