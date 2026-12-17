@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    name: Go build, test and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: go test -race ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+
+  docs:
+    name: Markdown lint and links
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DavidAnson/markdownlint-cli2-action@v25
+        with:
+          globs: |
+            README.md
+            CONTRIBUTING.md
+            docs/**/*.md
+            spikes/**/*.md
+            deploy/**/*.md
+      # Relative links and #anchors only, so PRs never fail on someone else's
+      # website. External links are checked weekly by links.yml.
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: >-
+            --offline --include-fragments --no-progress
+            README.md CONTRIBUTING.md 'docs/**/*.md' 'spikes/**/*.md' 'deploy/**/*.md'
+          fail: true
+
+  cedar:
+    name: Cedar policies
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: hack/requirements-cedar.txt
+      - run: pip install -r hack/requirements-cedar.txt
+      - name: Validate every policy set against its schema
+        run: python hack/cedar-check.py
+      - name: Run spike rule cases
+        run: python spikes/cedar-rules/run.py
