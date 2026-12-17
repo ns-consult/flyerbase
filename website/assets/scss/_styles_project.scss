@@ -66,46 +66,33 @@ $fb-grad: linear-gradient(90deg, #00c2ff 0%, #3b82f6 45%, #5b3df5 100%);
   color: $fb-indigo; border: 1px solid $fb-indigo; font-weight: 600;
   &:hover { color: #fff; background: $fb-indigo; }
 }
-.fb-btn-sponsor {
-  background: #1a66d6; color: #fff; font-weight: 600; white-space: nowrap;
-  &:hover { background: #1557b8; color: #fff; }
-}
 
-// Sponsor
-.fb-sponsor-strip {
-  background: linear-gradient(180deg, $fb-navy 0 50%, #fff 50% 100%);
-  padding: 0 0 1rem;
+// Sponsor: a quiet line on the home page, a plain card on /sponsors/.
+.fb-thanks {
+  padding: 2.5rem 0 3rem; border-top: 1px solid #e9edf6;
+  &__line {
+    text-align: center; margin: 0; color: #7a869f; font-size: 0.95rem;
+    a { color: #4a5875; text-decoration: none; font-weight: 600; }
+    a:hover { color: $fb-navy; }
+    img { border-radius: 5px; vertical-align: -5px; margin: 0 0.25rem 0 0.35rem; filter: grayscale(1); opacity: 0.8; transition: filter .2s, opacity .2s; }
+    a:hover img { filter: none; opacity: 1; }
+  }
+  &__sep { margin: 0 0.5rem; color: #c3cad8; }
+  &__more { font-weight: 500 !important; }
 }
 .fb-sponsor {
-  display: flex; align-items: center; gap: 1.5rem;
-  background: #fff; border-radius: 1rem;
-  border: 1px solid #e3e8f4;
-  box-shadow: 0 18px 50px rgba(11, 19, 40, 0.18);
-  padding: 1.25rem 1.75rem;
+  display: flex; align-items: center; gap: 2rem; max-width: 820px; margin: 0 auto;
+  background: #fff; border-radius: 1rem; border: 1px solid #e3e8f4; padding: 2rem 2.25rem;
   &__logo img { border-radius: 0.75rem; display: block; }
   &__body { flex: 1; }
-  &__tier {
-    font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em;
-    color: #b7791f;
-    i { color: #f5b301; }
-  }
   &__name {
-    font-size: 1.5rem; font-weight: 800; margin: 0.15rem 0 0.25rem;
+    font-size: 1.5rem; font-weight: 800; margin: 0 0 0.35rem;
     a { color: $fb-navy; text-decoration: none; }
     a:hover { color: #1a66d6; }
   }
   &__tagline { margin: 0; color: #4a5875; }
-  &__more { margin: 0.75rem 0 0; color: #4a5875; }
-  &--large {
-    padding: 2.5rem; gap: 2.5rem;
-    border: 2px solid transparent;
-    background: linear-gradient(#fff, #fff) padding-box, $fb-grad border-box;
-    .fb-sponsor__name { font-size: 2.1rem; }
-    .fb-sponsor__tagline { font-size: 1.15rem; }
-  }
-  @media (max-width: 767.98px) {
-    flex-direction: column; text-align: center;
-  }
+  &__more { margin: 0.75rem 0 0; color: #6a7896; font-size: 0.95rem; }
+  @media (max-width: 767.98px) { flex-direction: column; text-align: center; }
 }
 .fb-become { text-align: center; margin-top: 2rem; color: #4a5875; }
 
@@ -129,37 +116,6 @@ $fb-grad: linear-gradient(90deg, #00c2ff 0%, #3b82f6 45%, #5b3df5 100%);
     width: 3rem; height: 3rem; border-radius: 0.75rem; margin-bottom: 1rem;
     display: grid; place-items: center; color: #fff; font-size: 1.25rem;
     background: $fb-grad;
-  }
-}
-
-// Event flow diagram
-.fb-flow { max-width: 1000px; margin: 0 auto; }
-.fb-flow__line, .fb-flow__out { display: flex; justify-content: center; align-items: stretch; gap: 0.5rem; flex-wrap: wrap; }
-.fb-flow__out { gap: 1rem; }
-.fb-flow__arrow { align-self: center; color: #8a97b5; }
-.fb-flow__fan {
-  text-align: center; margin: 1.5rem 0; font-size: 0.85rem; font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.08em; color: #5b6b8f;
-  i { color: #00a6db; margin-right: 0.35rem; }
-}
-.fb-flow__out {
-  position: relative; padding: 1.25rem; border-radius: 1.1rem;
-  border: 1px dashed rgba(59, 43, 181, 0.35); background: rgba(255, 255, 255, 0.6);
-  max-width: fit-content; margin: 0 auto;
-}
-.fb-node {
-  display: flex; flex-direction: column; align-items: center; text-align: center;
-  min-width: 9.5rem; padding: 1rem 1.1rem; border-radius: 0.9rem;
-  background: #fff; border: 1px solid #dfe5f2;
-  i { font-size: 1.35rem; color: $fb-indigo; margin-bottom: 0.4rem; }
-  strong { color: $fb-navy; }
-  span { font-size: 0.85rem; color: #6a7896; }
-  &--hl {
-    background: $fb-navy; border-color: $fb-navy;
-    box-shadow: 0 0 0 4px rgba(0, 194, 255, 0.2), 0 12px 30px rgba(0, 194, 255, 0.25);
-    i { color: #00c2ff; }
-    strong { color: #fff; }
-    span { color: #9fb2da; }
   }
 }
 
@@ -209,16 +165,337 @@ $fb-grad: linear-gradient(90deg, #00c2ff 0%, #3b82f6 45%, #5b3df5 100%);
   &--now .fb-phase__num { background: $fb-grad; color: #fff; box-shadow: 0 0 0 5px rgba(0, 194, 255, 0.18); }
 }
 
-.fb-section--sponsors { background: linear-gradient(180deg, #fff, #f1f4fb); }
 
 // Footer
 .td-footer { background: $fb-navy; }
 .fb-footer-sponsor {
   color: #b9c6e4;
-  a { color: #fff; font-weight: 600; text-decoration: none; }
-  img { border-radius: 4px; vertical-align: -4px; margin: 0 0.2rem; }
+  a { color: #cfd8ec; font-weight: 500; text-decoration: none; }
+  img { border-radius: 4px; vertical-align: -4px; margin: 0 0.2rem; filter: grayscale(1); opacity: .8; }
 }
 
 // Full-bleed custom pages (front matter `body_class: fb-landing`).
-.fb-landing .td-outer { padding-left: 0; padding-right: 0; }
+.fb-landing .td-outer, .td-home .td-outer { padding-left: 0; padding-right: 0; }
 .fb-landing .td-main { padding-top: 0; }
+
+// ---------------------------------------------------------------------------
+// Landing animations (driven by assets/js/fb-anim.js). Only transform,
+// opacity and colour change, so they stay cheap on phones.
+
+.fb-panel {
+  background: #fff; border: 1px solid #e3e8f4; border-radius: 1rem; padding: 1.25rem;
+  box-shadow: 0 10px 30px rgba(11, 19, 40, 0.06); height: 100%;
+}
+.fb-section--dark {
+  background: radial-gradient(ellipse 70% 80% at 50% 0%, #16245a 0%, $fb-navy 70%);
+  .fb-section__title { color: #fff; }
+  .fb-section__lead { color: #9fb2da; }
+}
+
+// 1. Hero flight
+.fb-hero__tagline {
+  font-size: 1.15rem; color: #8fe3ff; margin: -0.25rem 0 1rem; min-height: 1.6em;
+  .fb-tw { display: inline-block; opacity: 0; transform: translateY(8px); transition: opacity .5s ease, transform .5s ease; }
+}
+.fb-hero.is-done .fb-tw { opacity: 1; transform: none; }
+.fb-hero.is-done .fb-tw:nth-child(2) { transition-delay: .25s; }
+.fb-hero.is-done .fb-tw:nth-child(3) { transition-delay: .5s; }
+.fb-flight {
+  width: 100%; max-width: 520px; display: block; margin: 0 auto; overflow: visible;
+  filter: drop-shadow(0 0 24px rgba(0, 194, 255, 0.25));
+  .fb-trail { stroke-dasharray: 700; stroke-dashoffset: 700; }
+  .fb-trail--1 { opacity: .55; } .fb-trail--2 { opacity: .3; }
+  .fb-flight__plane { opacity: 0; }
+  .fb-flight__hex, .fb-flight__events { opacity: 0; transition: opacity .8s ease; }
+}
+.fb-hero.is-playing .fb-flight {
+  .fb-flight__plane { opacity: 1; }
+  .fb-trail { animation: fb-draw 2.4s cubic-bezier(.25,.1,.25,1) forwards; }
+  .fb-trail--1 { animation-delay: .12s; } .fb-trail--2 { animation-delay: .24s; }
+}
+.fb-hero.is-done .fb-flight {
+  .fb-flight__plane { opacity: 1; }
+  .fb-trail { stroke-dashoffset: 0; }
+  .fb-flight__hex, .fb-flight__events { opacity: 1; }
+  .fb-flight__hex { animation: fb-hexglow 3s ease-in-out infinite; }
+}
+@keyframes fb-draw { to { stroke-dashoffset: 0; } }
+@keyframes fb-hexglow { 50% { filter: drop-shadow(0 0 10px #00c2ff); } }
+
+// 2. Fan-out diagram
+.fb-fanout { width: 100%; height: auto; display: block; }
+.fo-node {
+  rect { fill: #fff; stroke: #cfd8ec; stroke-width: 1.5; }
+  .fo-flash { fill: rgba(0, 194, 255, 0.14); stroke: #00c2ff; stroke-width: 2; }
+  text { text-anchor: middle; font-family: inherit; }
+  .fo-t { font-size: 14px; font-weight: 700; fill: $fb-navy; }
+  .fo-s { font-size: 11px; fill: #6a7896; }
+  &--log {
+    rect { fill: $fb-navy; stroke: $fb-navy; }
+    .fo-flash { fill: rgba(0, 194, 255, 0.2); stroke: #00c2ff; stroke-width: 3; }
+    .fo-t { fill: #fff; font-size: 15px; } .fo-s { fill: #9fb2da; }
+  }
+}
+
+// 3. Log ticker
+.fb-ticker {
+  height: 100%; min-height: 300px; background: $fb-navy; border-radius: 1rem; overflow: hidden;
+  font-family: SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; color: #cfe8ff;
+  box-shadow: 0 10px 30px rgba(11, 19, 40, 0.25); display: flex; flex-direction: column;
+  &__head { padding: 0.7rem 1rem; background: $fb-navy-2; color: #8fa3cf; display: flex; align-items: center; gap: .5rem; }
+  &__seq { margin-left: auto; b { color: #00c2ff; font-weight: 600; } }
+  &__list {
+    list-style: none; margin: 0; padding: 0.4rem 0; flex: 1; overflow: hidden;
+    -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent);
+    li { display: grid; grid-template-columns: 3.2em 1fr; padding: 0.32rem 1rem; border-bottom: 1px solid rgba(255,255,255,.04); }
+    li.is-new { animation: fb-tick .5s ease-out; background: rgba(0, 194, 255, 0.08); }
+    .s { color: #5f74a6; grid-row: span 2; } .t { color: #8fe3ff; } .j { color: #8fa3cf; }
+  }
+}
+.fb-live { width: .55rem; height: .55rem; border-radius: 50%; background: #13d38e; box-shadow: 0 0 0 0 rgba(19, 211, 142, .6); animation: fb-live 1.6s infinite; }
+@keyframes fb-live { 70% { box-shadow: 0 0 0 7px rgba(19, 211, 142, 0); } }
+@keyframes fb-tick { from { opacity: 0; transform: translateY(-12px); } }
+
+// 4. Flyer triage
+.fb-triage {
+  display: grid; grid-template-columns: minmax(150px, 0.8fr) 1.2fr; gap: 1.25rem; align-items: start;
+  background: #f5f7fc; border: 1px solid #e3e8f4; border-radius: 1rem; padding: 1.25rem;
+  @media (max-width: 575.98px) { grid-template-columns: 1fr; }
+}
+.fb-flyer {
+  position: relative; overflow: hidden; border-radius: .6rem; padding: 1.4rem 1.1rem 4.5rem; min-height: 250px;
+  background: linear-gradient(160deg, #ff7a59 0%, #ff3d77 55%, #7a2cf0 100%); color: #fff;
+  box-shadow: 0 12px 24px rgba(122, 44, 240, .25); transform: rotate(-2deg); transition: transform .6s ease;
+  &__kicker { font-size: .7rem; letter-spacing: .25em; text-transform: uppercase; opacity: .85; }
+  &__title { font-size: 1.9rem; font-weight: 900; line-height: 1; margin: .4rem 0 .8rem; }
+  &__meta { font-weight: 600; font-size: .9rem; }
+  &__deco { position: absolute; right: -30px; bottom: -30px; width: 140px; height: 140px; border-radius: 50%; border: 18px solid rgba(255,255,255,.25); }
+  &__scan {
+    position: absolute; left: 0; right: 0; top: -30%; height: 30%; opacity: 0;
+    background: linear-gradient(transparent, rgba(0, 194, 255, .55), transparent);
+    border-bottom: 2px solid #8fe3ff;
+  }
+}
+.fb-triage__out { font-size: .92rem; }
+.fb-triage__agent { font-weight: 700; color: $fb-navy; margin-bottom: .4rem; i { color: $fb-indigo; margin-right: .3rem; } }
+.fb-triage__status { font-weight: 500; color: #6a7896; margin-left: .35rem; font-size: .85rem; }
+.fb-fields {
+  display: grid; grid-template-columns: 4.2rem 1fr; margin: 0 0 1rem; background: #fff; border: 1px solid #e3e8f4; border-radius: .6rem; padding: .5rem .75rem;
+  dt { color: #6a7896; font-weight: 500; font-family: SFMono-Regular, Menlo, monospace; font-size: .8rem; padding: .2rem 0; }
+  dd { margin: 0; padding: .2rem 0; min-height: 1.6em; color: $fb-navy; font-weight: 600; }
+  dd.is-on { animation: fb-fill .4s ease-out; }
+}
+@keyframes fb-fill { from { opacity: 0; transform: translateX(-6px); background: rgba(0,194,255,.15); } }
+.fb-triage__agent--2, .fb-flag, .fb-approve, .fb-published { opacity: 0; transform: translateY(6px); transition: opacity .4s, transform .4s; }
+.fb-flag { background: #fff4e5; color: #9a5b00; border: 1px solid #ffd59a; border-radius: .5rem; padding: .45rem .7rem; margin-bottom: .6rem; i { margin-right: .3rem; } }
+.fb-approve {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap;
+  background: #fff; border: 1px solid #e3e8f4; border-radius: .5rem; padding: .45rem .7rem; margin-bottom: .6rem; color: #4a5875; font-size: .85rem;
+  i { color: $fb-indigo; }
+  &__btn { border: 0; border-radius: 999px; padding: .25rem .9rem; font-weight: 700; color: #fff; background: $fb-indigo; }
+}
+.fb-published { color: #13794a; font-weight: 700; i { margin-right: .3rem; } }
+.fb-triage[data-step="1"] .fb-flyer__scan { opacity: 1; animation: fb-scan 1.6s ease-in-out; }
+.fb-triage:not([data-step="0"]) .fb-flyer { transform: rotate(0); }
+.fb-triage[data-step="2"], .fb-triage[data-step="3"], .fb-triage[data-step="4"], .fb-triage[data-step="5"], .fb-triage[data-step="6"] {
+  .fb-triage__agent--2 { opacity: 1; transform: none; }
+}
+.fb-triage[data-step="3"], .fb-triage[data-step="4"], .fb-triage[data-step="5"], .fb-triage[data-step="6"] { .fb-flag { opacity: 1; transform: none; } }
+.fb-triage[data-step="4"], .fb-triage[data-step="5"], .fb-triage[data-step="6"] { .fb-approve { opacity: 1; transform: none; } }
+.fb-triage[data-step="4"] .fb-approve__btn { animation: fb-pulse 1s ease-in-out infinite; }
+.fb-triage[data-step="5"] .fb-approve__btn, .fb-triage[data-step="6"] .fb-approve__btn { background: #13794a; transform: scale(.94); }
+.fb-triage[data-step="6"] .fb-published { opacity: 1; transform: none; }
+@keyframes fb-scan { from { top: -30%; } to { top: 100%; } }
+@keyframes fb-pulse { 50% { box-shadow: 0 0 0 6px rgba(59, 43, 181, .2); } }
+
+// 5. Rules gate
+.fb-gate {
+  display: grid; grid-template-columns: 1.1fr 1fr; gap: 1.5rem; align-items: center; max-width: 1050px; margin: 0 auto;
+  @media (max-width: 991.98px) { grid-template-columns: 1fr; }
+  &__lane {
+    position: relative; height: 240px; background: #fff; border: 1px solid #e3e8f4; border-radius: 1rem; overflow: hidden;
+    &::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: linear-gradient(transparent, #cfd8ec, transparent); }
+  }
+  &__shield {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2;
+    width: 84px; height: 96px; display: grid; place-items: center; align-content: center;
+    background: $fb-navy; color: #00c2ff; border-radius: 14px 14px 42px 42px; font-size: 1.6rem;
+    box-shadow: 0 0 0 6px rgba(0,194,255,.12); transition: box-shadow .3s, color .3s;
+    span { font-size: .7rem; font-weight: 700; color: #9fb2da; letter-spacing: .1em; text-transform: uppercase; }
+  }
+  &__lane.is-ok .fb-gate__shield { animation: fb-ok .7s ease-out; }
+  &__lane.is-no .fb-gate__shield { animation: fb-no .7s ease-out; }
+  &__verdicts {
+    position: absolute; bottom: .7rem; left: 0; right: 0; display: flex; justify-content: center; gap: 1rem; font-size: .8rem; font-weight: 700;
+    .ok { color: #13794a; } .no { color: #c0392b; }
+  }
+  &__policy {
+    margin: 0; background: $fb-navy; color: #b9c6e4; border-radius: 1rem; padding: 1.1rem 1.2rem; font-size: .78rem; line-height: 1.55;
+    white-space: pre; overflow-x: auto; border: 0;
+    code { color: inherit; background: none; padding: 0; }
+    i { color: #c792ea; font-style: normal; }
+    [data-rule] { display: inline-block; width: 100%; border-radius: .35rem; padding: 0 .3rem; transition: background .3s, color .3s; }
+    [data-rule].is-hit { background: rgba(19, 211, 142, .16); color: #fff; box-shadow: inset 3px 0 0 #13d38e; }
+    [data-rule].is-hit.is-deny { background: rgba(255, 92, 92, .16); box-shadow: inset 3px 0 0 #ff5c5c; }
+  }
+}
+.fb-req {
+  position: absolute; left: 12px; top: calc(50% - 15px); z-index: 1; white-space: nowrap;
+  background: #eef3ff; color: $fb-navy; border: 1px solid #cfd8ec; border-radius: 999px; padding: .3rem .8rem; font-size: .85rem;
+  box-shadow: 0 4px 12px rgba(11, 19, 40, .08);
+  b { color: $fb-indigo; }
+  &.is-ok { background: #e1f5ea; border-color: #9fdcbc; b { color: #13794a; } }
+  &.is-no { background: #fde8e8; border-color: #f5b3b3; b { color: #c0392b; } }
+}
+@keyframes fb-ok { 40% { box-shadow: 0 0 0 14px rgba(19, 211, 142, .25); color: #13d38e; } }
+@keyframes fb-no { 40% { box-shadow: 0 0 0 14px rgba(255, 92, 92, .25); color: #ff5c5c; } }
+
+// 6. Canary
+.fb-canary {
+  &__head { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; margin-bottom: .75rem; font-size: .85rem; }
+  &__bar { display: flex; height: 2.4rem; border-radius: .6rem; overflow: hidden; background: #eef1f8; }
+  &__stable { background: #3b82f6; width: 100%; transition: width .6s ease; }
+  &__cand {
+    background: #13a36b; width: 0; transition: width .6s ease, background .3s; position: relative;
+    span { position: absolute; right: .5rem; top: 50%; transform: translateY(-50%); color: #fff; font-weight: 700; font-size: .8rem; }
+  }
+  &__steps {
+    display: flex; justify-content: space-between; margin: .5rem 0 1rem; font-size: .75rem; color: #8a97b5;
+    span { padding: .1rem .5rem; border-radius: 999px; transition: background .3s, color .3s; }
+    span.is-on { background: #e1f5ea; color: #13794a; font-weight: 700; }
+  }
+  &__chart {
+    width: 100%; height: 90px; display: block; background: #f7f9fd; border-radius: .6rem;
+    .thr { stroke: #ff8a8a; stroke-dasharray: 4 4; stroke-width: 1; }
+    .thr-l { font-size: 10px; fill: #e05656; }
+    .err { fill: none; stroke: #13a36b; stroke-width: 2; vector-effect: non-scaling-stroke; transition: stroke .3s; }
+  }
+  &__log { margin-top: .75rem; font-family: SFMono-Regular, Menlo, monospace; font-size: .8rem; color: #4a5875; min-height: 1.4em;
+    &.bad { color: #c0392b; font-weight: 700; } &.good { color: #13794a; font-weight: 700; } }
+  &.is-bad { .fb-canary__cand { background: #e05656; } .err { stroke: #e05656; } }
+}
+.fb-rev { padding: .2rem .6rem; border-radius: .4rem; &--stable { background: #e6f0ff; color: #1f5fc4; } &--cand { background: #e1f5ea; color: #13794a; } }
+
+// 7. Storage and compute split
+.fb-split {
+  display: grid; grid-template-columns: 1fr auto 1fr; gap: 1rem; align-items: stretch;
+  @media (max-width: 575.98px) { grid-template-columns: 1fr; }
+  &__label { font-weight: 700; color: $fb-navy; margin-bottom: .6rem; display: flex; justify-content: space-between; }
+  &__count { font-weight: 500; color: #6a7896; font-size: .85rem; b { color: $fb-indigo; } }
+  &__pods {
+    display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; min-height: 150px; position: relative;
+    &::after {
+      content: attr(data-zero); position: absolute; inset: 0; display: grid; place-items: center;
+      color: #8a97b5; font-size: .85rem; font-weight: 600; border: 1px dashed #cfd8ec; border-radius: .6rem;
+      opacity: 0; transition: opacity .4s; pointer-events: none;
+    }
+  }
+  &[data-phase="zero"] .fb-split__pods::after { opacity: 1; }
+  &__stores { display: grid; gap: .5rem; }
+  &__divider { width: 2px; background: repeating-linear-gradient(#cfd8ec 0 6px, transparent 6px 12px); position: relative;
+    @media (max-width: 575.98px) { display: none; } }
+  &__evt { position: absolute; left: 50%; top: 0; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #00c2ff; opacity: 0; }
+  &[data-phase="event"] .fb-split__evt { animation: fb-evt .9s ease-in forwards; }
+  &[data-phase="zero"] .fb-split__count b { color: #8a97b5; }
+}
+@keyframes fb-evt { 0% { opacity: 1; top: 0; } 100% { opacity: 0; top: 50%; transform: translateX(-60px) scale(2); } }
+.fb-pod {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; padding: .6rem;
+  border-radius: .6rem; background: #eef3ff; color: $fb-indigo; font-size: .78rem; font-weight: 600;
+  transition: opacity .35s ease, transform .35s cubic-bezier(.3,1.6,.5,1);
+  &.is-off { opacity: 0; transform: scale(.4); }
+  i { font-size: 1.1rem; }
+}
+.fb-store {
+  display: flex; align-items: center; gap: .6rem; padding: .7rem .9rem; border-radius: .6rem; font-weight: 600; font-size: .88rem;
+  background: $fb-navy; color: #fff; i { color: #00c2ff; }
+  &--proj { background: #f1f4fb; color: $fb-navy; i { color: $fb-indigo; } }
+}
+
+// 8. Authority funnel
+.fb-funnel {
+  display: grid; grid-template-columns: 220px 1fr; gap: 1.5rem; align-items: center;
+  @media (max-width: 575.98px) { grid-template-columns: 1fr; justify-items: center; }
+  &__rings {
+    width: 220px; height: 220px;
+    .r { fill: none; stroke-width: 2; transform-origin: 150px 150px; transform: scale(1.15); opacity: 0; transition: transform .8s cubic-bezier(.2,.8,.2,1), opacity .8s; }
+    .r0 { stroke: #3b82f6; fill: rgba(59, 130, 246, .06); }
+    .r1 { stroke: #5b3df5; fill: rgba(91, 61, 245, .08); transition-delay: .7s; }
+    .r2 { stroke: #00a6db; fill: rgba(0, 194, 255, .12); transition-delay: 1.4s; }
+    .core { fill: #00c2ff; opacity: 0; transition: opacity .5s 2s; }
+  }
+  &__scopes {
+    list-style: none; padding: 0; margin: 0;
+    li { padding: .65rem .9rem; border-radius: .6rem; margin-bottom: .6rem; opacity: 0; transform: translateX(10px); transition: opacity .6s, transform .6s; }
+    b { display: block; color: $fb-navy; } span { color: #4a5875; font-size: .88rem; }
+    .s0 { background: rgba(59, 130, 246, .08); border-left: 3px solid #3b82f6; }
+    .s1 { background: rgba(91, 61, 245, .08); border-left: 3px solid #5b3df5; margin-left: 1rem; transition-delay: .7s; }
+    .s2 { background: rgba(0, 194, 255, .1); border-left: 3px solid #00a6db; margin-left: 2rem; transition-delay: 1.4s; }
+  }
+  &.is-on {
+    .r, .core { opacity: 1; transform: scale(1); }
+    .core { animation: fb-core 2.4s 2.5s ease-in-out infinite; transform-origin: 150px 150px; }
+    li { opacity: 1; transform: none; }
+  }
+}
+@keyframes fb-core { 50% { transform: scale(1.6); } }
+
+// 9. Replay
+.fb-replay {
+  max-width: 900px; margin: 0 auto;
+  &__top { display: grid; grid-template-columns: 1fr auto; gap: 1rem; align-items: start; min-height: 170px;
+    @media (max-width: 575.98px) { grid-template-columns: 1fr; } }
+  &__table {
+    width: 100%; font-size: .88rem; border-collapse: collapse;
+    th { color: #6a7896; font-weight: 600; font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; padding: .3rem .5rem; border-bottom: 1px solid #e3e8f4; }
+    td { padding: .3rem .5rem; color: $fb-navy; border-bottom: 1px solid #f0f3f9; }
+    tr.is-new td { animation: fb-row .35s ease-out; }
+  }
+  &__mode { font-size: .85rem; font-weight: 700; color: #4a5875; background: #f1f4fb; border-radius: 999px; padding: .35rem .9rem; white-space: nowrap; i { color: $fb-indigo; margin-right: .2rem; } }
+  &[data-mode="rewind"] .fb-replay__mode { color: #9a5b00; background: #fff4e5; i { color: #9a5b00; } }
+  &[data-mode="replay"] .fb-replay__mode { color: #13794a; background: #e1f5ea; i { color: #13794a; } }
+  &__timeline { position: relative; margin-top: 1.2rem; padding-top: .9rem; }
+  &__events { display: flex; gap: .35rem;
+    span { flex: 1; text-align: center; padding: .35rem 0; border-radius: .35rem; font-size: .75rem; font-weight: 700; background: #eef1f8; color: #8a97b5; transition: background .25s, color .25s; }
+    span.is-applied { background: $fb-navy; color: #8fe3ff; }
+    span.is-hot { background: #00c2ff; color: $fb-navy; }
+  }
+  &__head { position: absolute; top: 0; left: 100%; width: 2px; height: calc(100% + .3rem); background: #e05656; transition: left .12s linear;
+    &::before { content: ""; position: absolute; top: -4px; left: -5px; border: 6px solid transparent; border-top-color: #e05656; } }
+}
+.st { font-size: .72rem; font-weight: 700; padding: .1rem .5rem; border-radius: 999px; background: #eef1f8; color: #4a5875;
+  &--flagged { background: #fff4e5; color: #9a5b00; } &--approved { background: #e6f0ff; color: #1f5fc4; } &--published { background: #e1f5ea; color: #13794a; } }
+@keyframes fb-row { from { opacity: 0; } }
+
+// 10. Constellation
+.fb-constellation {
+  width: 100%; height: auto; display: block; max-width: 980px; margin: 0 auto;
+  line { stroke: rgba(143, 227, 255, .45); stroke-width: 1.2; stroke-dasharray: 1; stroke-dashoffset: 1; }
+  .star { opacity: 0; transition: opacity .6s; transition-delay: calc(var(--i) * 90ms); }
+  .halo { fill: rgba(0, 194, 255, .12); }
+  .dot { fill: #8fe3ff; }
+  text { fill: #cfe8ff; font-size: 14px; font-weight: 600; text-anchor: middle; font-family: inherit; }
+  &.is-on {
+    .star { opacity: 1; }
+    .halo { animation: fb-twinkle 3s ease-in-out infinite; animation-delay: calc(var(--i) * 270ms); transform-box: fill-box; transform-origin: center; }
+    line { transition: stroke-dashoffset 1.2s ease; transition-delay: calc(.9s + var(--i) * 120ms); stroke-dashoffset: 0; }
+  }
+}
+@keyframes fb-twinkle { 50% { transform: scale(1.5); opacity: .4; } }
+.fb-section--dark .fb-stack__item { background: rgba(255,255,255,.04); border-color: rgba(143,227,255,.15); strong { color: #fff; } }
+.fb-section--dark .fb-stack__concern { color: #8fa3cf; }
+
+// Reduced motion: the JS shows still final frames; make sure CSS agrees.
+@media (prefers-reduced-motion: reduce) {
+  .fb-landing-anim *, [data-anim], [data-anim] * { animation: none !important; transition: none !important; }
+  .fb-hero .fb-tw { opacity: 1; transform: none; }
+}
+
+// Phones: keep diagrams legible by letting them scroll sideways.
+@media (max-width: 767.98px) {
+  [data-anim="fanout"] { overflow-x: auto; }
+  .fb-fanout { min-width: 640px; }
+  .fb-constellation { min-width: 720px; }
+  .fb-section--dark .container { overflow-x: auto; }
+  .fb-gate__policy { font-size: .68rem; }
+}
