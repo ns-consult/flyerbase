@@ -130,11 +130,6 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 		return d, fmt.Errorf("%w: unknown action %q", ErrBadInput, r.Action)
 	}
 
-	ents, err := e.entities(ctx, rs, append([]Ref{r.Subject, r.Resource}, r.Entities...))
-	if err != nil {
-		return d, err
-	}
-
 	ctxMap := map[string]any{}
 	for k, v := range r.Context {
 		ctxMap[k] = v
@@ -144,6 +139,16 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	cctx, err := toRecord(act.AppliesTo.Context, ctxMap, &refs)
 	if err != nil {
 		return d, fmt.Errorf("%w: context: %w", ErrBadInput, err)
+	}
+	// Entities named in context, such as an approval a write claims to act
+	// under, are loaded like any other: a made-up id loads nothing.
+	given := append([]Ref{r.Subject, r.Resource}, r.Entities...)
+	for _, uid := range refs {
+		given = append(given, Ref{Type: string(uid.Type), ID: string(uid.ID)})
+	}
+	ents, err := e.entities(ctx, rs, given)
+	if err != nil {
+		return d, err
 	}
 
 	req := cedar.Request{Principal: r.Subject.uid(), Action: action, Resource: r.Resource.uid(), Context: cctx}
@@ -157,6 +162,13 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	}
 	for _, de := range diag.Errors {
 		d.Errors = append(d.Errors, fmt.Sprintf("%s: %s", de.PolicyID, de.Message))
+		// Cedar skips a policy that fails to evaluate. For a permit that
+		// fails closed; for a forbid it would fail open, so a forbid that
+		// errors denies, and is named as the reason.
+		if p := rs.Policies.Get(de.PolicyID); p != nil && p.Effect() == cedar.Forbid {
+			d.Allow = false
+			d.Reasons = append(d.Reasons, string(de.PolicyID))
+		}
 	}
 	slices.Sort(d.Reasons)
 	d.Took = time.Since(start)

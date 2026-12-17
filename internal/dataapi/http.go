@@ -63,6 +63,12 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tp := r.Header.Get("Traceparent")
+	if c, ok, err := causeFromHeaders(r.Header); err != nil {
+		fail(w, err)
+		return
+	} else if ok {
+		ctx = WithCause(ctx, c)
+	}
 	ifVersion, err := ParseVersion(r.Header.Get("If-Match"))
 	if err != nil {
 		fail(w, err)

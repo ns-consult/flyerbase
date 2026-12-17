@@ -192,3 +192,40 @@ func BenchmarkEvaluate(b *testing.B) {
 		}
 	}
 }
+
+// A forbid that cannot be evaluated must not fail open.
+func TestForbidThatErrorsDenies(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, src string) {
+		if err := os.WriteFile(dir+"/"+name, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("s.cedarschema", `
+entity User;
+entity Doc;
+entity Ticket = { ok: Bool };
+action get appliesTo { principal: [User], resource: [Doc], context: { ticket?: Ticket } };`)
+	write("p.cedar", `
+@id("allow") permit (principal, action, resource);
+@id("need-ticket") forbid (principal, action, resource) unless { context has ticket && context.ticket.ok };`)
+	rs, err := LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(rs)
+	e.Loader = MapLoader{types.NewEntityUID("Ticket", "good"): {Attrs: map[string]any{"ok": true}}}
+	for ticket, want := range map[string]bool{"good": true, "missing": false} {
+		d, err := e.Evaluate(context.Background(), Request{
+			Subject: Ref{Type: "User", ID: "u", Properties: map[string]any{}}, Action: "get",
+			Resource: Ref{Type: "Doc", ID: "d", Properties: map[string]any{}},
+			Context:  map[string]any{"ticket": ticket},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Allow != want {
+			t.Errorf("ticket %q: allow = %v, want %v (%v %v)", ticket, d.Allow, want, d.Reasons, d.Errors)
+		}
+	}
+}
