@@ -515,17 +515,17 @@ first agent release. Recommended: no. Expose MCP first.
 
 Checked on 2026-12-17.
 
-- Mesh of Meshes paper: https://meshofmeshes.ai/papers/meshes_csce2026_updated.pdf
-- Coordinating agent teams on NATS: https://nats.io/blog/coordinating-ai-agent-teams-on-nats/
-- Dapr Agents 1.0: https://www.cncf.io/announcements/2026/03/23/general-availability-of-dapr-agents-delivers-production-reliability-for-enterprise-ai/
-- Agent governance at KubeCon North America 2026: https://futurumgroup.com/insights/ai-agents-gain-an-open-runtime-as-agent-governance-lags-at-kubecon-cloudnativecon-na-2026/
-- Least privilege in multi-agent chains with Cedar: https://aws.amazon.com/blogs/security/enforce-least-privilege-authorization-in-multi-agent-ai-chains-using-cedar/
-- AgentCore policy general availability: https://aws.amazon.com/about-aws/whats-new/2026/03/policy-amazon-bedrock-agentcore-generally-available
-- Kubernetes Agent Sandbox: https://agent-sandbox.sigs.k8s.io/docs/
-- kagent in the CNCF: https://www.cncf.io/projects/kagent/
-- Agentic AI Foundation projects, MCP and A2A: https://aaif.io/llms-full.txt
-- OpenTelemetry generative AI conventions: https://opentelemetry.io/docs/specs/semconv/gen-ai/
-- NATS 2.12 counters and batches: https://docs.nats.io/release-notes/whats_new/whats_new_212
+- Mesh of Meshes paper: <https://meshofmeshes.ai/papers/meshes_csce2026_updated.pdf>
+- Coordinating agent teams on NATS: <https://nats.io/blog/coordinating-ai-agent-teams-on-nats/>
+- Dapr Agents 1.0: <https://www.cncf.io/announcements/2026/03/23/general-availability-of-dapr-agents-delivers-production-reliability-for-enterprise-ai/>
+- Agent governance at KubeCon North America 2026: <https://futurumgroup.com/insights/ai-agents-gain-an-open-runtime-as-agent-governance-lags-at-kubecon-cloudnativecon-na-2026/>
+- Least privilege in multi-agent chains with Cedar: <https://aws.amazon.com/blogs/security/enforce-least-privilege-authorization-in-multi-agent-ai-chains-using-cedar/>
+- AgentCore policy general availability: <https://aws.amazon.com/about-aws/whats-new/2026/03/policy-amazon-bedrock-agentcore-generally-available>
+- Kubernetes Agent Sandbox: <https://agent-sandbox.sigs.k8s.io/docs/>
+- kagent in the CNCF: <https://www.cncf.io/projects/kagent/>
+- Agentic AI Foundation projects, MCP and A2A: <https://aaif.io/llms-full.txt>
+- OpenTelemetry generative AI conventions: <https://opentelemetry.io/docs/specs/semconv/gen-ai/>
+- NATS 2.12 counters and batches: <https://docs.nats.io/release-notes/whats_new/whats_new_212>
 
 Stated from general knowledge and not checked against a current source: OAuth
 token exchange as the delegation mechanism, pgvector, Apache Iceberg, NATS account
