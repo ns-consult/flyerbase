@@ -1,0 +1,79 @@
+package modelgw
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/testenv"
+)
+
+func TestBudgetAndUsage(t *testing.T) {
+	ctx := context.Background()
+	_, js := testenv.NATS(t)
+	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "AGENTS", Subjects: []string{"fb.demo.dev.agent.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	kv, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "budgets"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := &Script{Reply: func(Request) (Response, error) {
+		return Response{StopReason: EndTurn, Usage: Usage{InputTokens: 30, OutputTokens: 10}, Content: []Part{{Type: Text, Text: "ok"}}}, nil
+	}}
+	g := &Gateway{
+		Models:    map[string]v1alpha1.ModelSpec{"vision": {Provider: "fake", Model: "fake-1", MaxTokens: 500}},
+		Providers: map[string]Provider{"fake": sc},
+		Budgets:   map[string]int{"extractor": 100}, Budget: KVBudget{KV: kv},
+		JS: js, Project: "demo", Env: "dev", Source: "//test/modelgw",
+	}
+	agent := caller.Principal{AuthType: event.AuthAgent, ID: "extractor"}
+	req := Request{Model: "vision", Session: "s1", Messages: []Message{{Role: "user", Content: []Part{{Type: Text, Text: "hi"}}}}}
+
+	if _, err := g.Complete(ctx, caller.Principal{AuthType: event.AuthUser, ID: "alice"}, req); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("users must not call models directly: %v", err)
+	}
+	if _, err := g.Complete(ctx, agent, Request{Model: "nope", Session: "s1", Messages: req.Messages}); !errors.Is(err, ErrUnknownModel) {
+		t.Fatal(err)
+	}
+	for i, want := range []int{60, 20} {
+		res, err := g.Complete(ctx, agent, req)
+		if err != nil || res.BudgetRemaining != want {
+			t.Fatalf("call %d: %+v %v", i, res, err)
+		}
+	}
+	// The cap on one answer shrinks with the budget.
+	if got := sc.Calls[1].MaxTokens; got != 60 {
+		t.Errorf("second call max tokens %d, want 60", got)
+	}
+	g.Complete(ctx, agent, req) //nolint:errcheck // spends the rest
+	if _, err := g.Complete(ctx, agent, req); !errors.Is(err, ErrBudget) {
+		t.Fatalf("want budget exhausted, got %v", err)
+	}
+	// Another session has its own budget.
+	other := req
+	other.Session = "s2"
+	if _, err := g.Complete(ctx, agent, other); err != nil {
+		t.Fatal(err)
+	}
+
+	// Usage and exhaustion are events.
+	cons, _ := js.OrderedConsumer(ctx, "AGENTS", jetstream.OrderedConsumerConfig{FilterSubjects: []string{subject.AgentUsage("demo", "dev", "extractor")}})
+	batch, _ := cons.FetchNoWait(100)
+	counts := map[string]int{}
+	for m := range batch.Messages() {
+		var e event.Event
+		_ = json.Unmarshal(m.Data(), &e)
+		counts[e.Type]++
+	}
+	if counts[event.ModelUsage] != 4 || counts[event.BudgetExhausted] != 1 {
+		t.Fatalf("events: %v", counts)
+	}
+}

@@ -1,0 +1,199 @@
+package commitlog
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+// MaxBatch is the most writes one batch may hold, as in Firestore. The
+// JetStream server's own limit is 1000.
+const MaxBatch = 500
+
+// Write is one document event in a batch.
+type Write struct {
+	Path string
+	// Expect is the document's current version (0: must not exist), or Any.
+	Expect uint64
+	Event  *event.Event
+}
+
+// ErrBatch wraps errors about a batch's shape.
+var ErrBatch = errors.New("invalid batch")
+
+// AppendBatch commits all writes or none, with JetStream atomic batch
+// publish (NATS 2.12+). Each write's version precondition is checked by
+// the server as part of the batch. If streamAt is not Any, the batch also
+// commits only if the stream's last sequence is still streamAt: that is how
+// a transaction proves that nothing it read has changed.
+//
+// The writes get consecutive sequences; AppendBatch returns them in order.
+func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, streamAt uint64) ([]uint64, error) {
+	if len(writes) == 0 || len(writes) > MaxBatch {
+		return nil, fmt.Errorf("%w: %d writes, want 1 to %d", ErrBatch, len(writes), MaxBatch)
+	}
+	if len(batchID) > 64 {
+		return nil, fmt.Errorf("%w: batch id longer than 64 bytes", ErrBatch)
+	}
+	msgs := make([]*nats.Msg, len(writes))
+	seen := map[string]bool{}
+	for i, w := range writes {
+		if seen[w.Path] {
+			return nil, fmt.Errorf("%w: %s is written twice", ErrBatch, w.Path)
+		}
+		seen[w.Path] = true
+		subj, err := l.Scope.Document(w.Path)
+		if err != nil {
+			return nil, err
+		}
+		if err := w.Event.Validate(); err != nil {
+			return nil, err
+		}
+		body, err := json.Marshal(w.Event)
+		if err != nil {
+			return nil, err
+		}
+		m := nats.NewMsg(subj)
+		m.Data = body
+		m.Header.Set(jetstream.MsgIDHeader, w.Event.ID)
+		if w.Expect != Any {
+			m.Header.Set(jetstream.ExpectedLastSubjSeqHeader, strconv.FormatUint(w.Expect, 10))
+		}
+		if i == 0 && streamAt != Any {
+			m.Header.Set(jetstream.ExpectedLastSeqHeader, strconv.FormatUint(streamAt, 10))
+		}
+		m.Header.Set("Nats-Batch-Id", batchID)
+		m.Header.Set("Nats-Batch-Sequence", strconv.Itoa(i+1))
+		if i == len(writes)-1 {
+			m.Header.Set("Nats-Batch-Commit", "1")
+		}
+		msgs[i] = m
+	}
+
+	timeout, retries := l.Timeout, l.Retries
+	if timeout == 0 {
+		timeout = 2 * time.Second
+	}
+	if retries == 0 {
+		retries = 8
+	}
+	var lastErr error
+	for attempt := range retries {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(min(100*attempt, 1000)) * time.Millisecond):
+			}
+		}
+		last, err := l.sendBatch(ctx, msgs, timeout)
+		if err == nil {
+			seqs := make([]uint64, len(writes))
+			for i := range seqs {
+				seqs[i] = last - uint64(len(writes)-1-i)
+			}
+			return seqs, nil
+		}
+		var apiErr *jetstream.APIError
+		if errors.As(err, &apiErr) {
+			// An earlier attempt may have committed with its ack lost; the
+			// retry then trips over its own message ids or preconditions.
+			if attempt > 0 {
+				if seqs, ok := l.batchLanded(ctx, writes); ok {
+					return seqs, nil
+				}
+			}
+			if isWrongSeq(err) {
+				return nil, fmt.Errorf("%w: %s", ErrConflict, apiErr.Description)
+			}
+			return nil, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+// batchAck is the server's answer to a batch commit.
+type batchAck struct {
+	Seq   uint64              `json:"seq"`
+	Batch string              `json:"batch"`
+	Count int                 `json:"count"`
+	Error *jetstream.APIError `json:"error,omitempty"`
+}
+
+// sendBatch publishes one attempt. The first message and the commit go as
+// requests, so the server can refuse a batch early and answer the commit;
+// the rest are plain publishes.
+func (l *Log) sendBatch(ctx context.Context, msgs []*nats.Msg, timeout time.Duration) (uint64, error) {
+	nc := l.JS.Conn()
+	for i, m := range msgs {
+		if i > 0 && i < len(msgs)-1 {
+			if err := nc.PublishMsg(m); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		rctx, cancel := context.WithTimeout(ctx, timeout)
+		resp, err := nc.RequestMsgWithContext(rctx, m)
+		cancel()
+		if err != nil {
+			return 0, err
+		}
+		if len(resp.Data) == 0 {
+			continue // flow control ack for the first message
+		}
+		var ack batchAck
+		if err := json.Unmarshal(resp.Data, &ack); err != nil {
+			return 0, fmt.Errorf("batch ack: %w", err)
+		}
+		if ack.Error != nil {
+			return 0, ack.Error
+		}
+		if i == len(msgs)-1 {
+			if ack.Count != len(msgs) {
+				return 0, fmt.Errorf("batch committed %d of %d messages", ack.Count, len(msgs))
+			}
+			return ack.Seq, nil
+		}
+	}
+	return 0, errors.New("batch had no commit")
+}
+
+// batchLanded reports whether every write is the latest message on its
+// subject, which means an earlier attempt committed the batch.
+func (l *Log) batchLanded(ctx context.Context, writes []Write) ([]uint64, bool) {
+	seqs := make([]uint64, len(writes))
+	for i, w := range writes {
+		subj, err := l.Scope.Document(w.Path)
+		if err != nil {
+			return nil, false
+		}
+		seq, ok := l.landed(ctx, subj, w.Event.ID)
+		if !ok {
+			return nil, false
+		}
+		seqs[i] = seq
+	}
+	return seqs, true
+}
+
+// Head returns the stream's last sequence.
+func (l *Log) Head(ctx context.Context) (uint64, error) {
+	s, err := l.JS.Stream(ctx, l.Scope.Stream())
+	if err != nil {
+		return 0, err
+	}
+	info, err := s.Info(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return info.State.LastSeq, nil
+}

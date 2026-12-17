@@ -1,0 +1,114 @@
+# Agents
+
+An agent is an event consumer with an identity
+([agents spec](architecture/agents.md)). This page covers what is built:
+the `Agent` and `Model` resources, the runtime, the model gateway and how an
+agent gets its authority. The flyer triage demo in
+[`examples/flyer-triage`](../examples/flyer-triage/) uses all of it.
+
+## Resources
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Agent
+metadata: { name: flyer-extractor }
+spec:
+  model: { ref: vision }                  # a Model, never a provider
+  prompt: { file: prompt.md }             # part of the revision
+  triggers:
+    - type: dev.flyerbase.object.v1.finalized
+      subject: buckets/uploads/objects/flyers/**
+  input: { attachObject: true }           # send the uploaded image to the model
+  tools:                                  # everything else is denied
+    - platform: data.create
+      collections: [events]
+  delegation: { mode: onBehalfOf, maxHops: 3 }
+  budget: { turns: 4, toolCallsPerSession: 4 }
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Model
+metadata: { name: vision }
+spec: { provider: anthropic, model: claude-opus-5-5, maxTokens: 4000, effort: medium }
+```
+
+Go types and loaders are in [`api/v1alpha1`](../api/v1alpha1/agent_types.go).
+An agent's **revision** is a hash of its whole spec, prompt text included
+(`flyerbase-agent revision agent.yaml` prints it), so a new prompt is a new
+revision. Every event the agent causes carries it as `agentrevision`.
+
+Platform tools: `data.get`, `data.query` (the [Query API](data-api.md)),
+`data.create` and `data.update`. A grant can limit a tool to `collections`
+and, for `data.update`, to `fields`. Programs can register custom tools by
+name beside these.
+
+## Runtime
+
+`flyerbase-agent` serves binary-mode CloudEvents from the trigger
+dispatcher ([ADR-0006](adr/0006-trigger-dispatcher.md)). One trigger is one
+**session**, with the trigger's id as the session id.
+
+1. Ignore events that match no trigger. Refuse triggers already
+   `maxHops` deep (default 3) and record `swarm.v1.loopDetected`.
+2. Read the session's committed steps from the log. A finished session
+   answers at once; an interrupted one resumes after its last step.
+3. Get credentials (below).
+4. Each model turn is a **step**: call the model through the gateway, run
+   the tool calls it asks for, then commit `agent.v1.step` with the turn's
+   content and tool results. Tool calls are bracketed by `tool.v1.called`
+   and `tool.v1.returned`.
+5. End with `agent.v1.sessionEnded`: `done`, `budget`, `turns`, `loop`,
+   `refused` (the model declined) or `denied` (the Auth API refused).
+
+Everything goes to subject `fb.{p}.{e}.agent.{agent}.session.{id}` in stream
+`FB_{P}_{E}_AGENTS`, caused by the trigger, so a session's history is a
+subject and its lineage is the causation chain. Steps carry a deterministic
+message id, so a retried step commits once. `data.create` derives the
+document id from the session and the model's tool call id, so a retried
+create finds its own document instead of writing a second one.
+
+Content from the trigger is fenced and labeled as data. Authority never
+comes from content: it comes only from the session's credentials, and
+denials go back to the model as error results with the reason, so it can
+correct itself.
+
+**Shadow mode** (`-shadow`) runs a candidate revision on the same events:
+tools that write are not called, and steps are recorded as
+`agent.v1.shadowStep` for comparison with the live revision.
+
+HTTP status to the dispatcher: 2xx when the session ended (or the event was
+skipped on purpose); 503 when the model, the log or the Auth API was
+unavailable, so the dispatcher redelivers and the session resumes.
+
+## Authority
+
+| `delegation.mode` | Credentials | Rules see |
+|---|---|---|
+| `onBehalfOf` | [Event delegation](auth-api.md#event-delegation): an on-behalf-of token for whoever caused the trigger | The agent, then the user. Both must allow ([rules](rules.md#agents)). |
+| `self` | The agent's own workload token | The agent alone, under its own grant |
+
+Use `onBehalfOf` when the agent does something the person could do (the
+extractor writes the uploader's event). Use `self` when the agent does what
+the person must not do themselves (the checker sets an event's status).
+
+The runtime proves who it is with a projected Kubernetes service account
+token whose audience is the Auth API; it never holds a user's token.
+
+## Model gateway
+
+`flyerbase-modelgw` is the only egress from agents to model providers
+(`POST /v1/complete`, provider-neutral JSON). It:
+
+- resolves the Model name to a provider and model, so agents never name
+  providers and provider keys exist only in the gateway's pod;
+- accepts agent tokens only;
+- enforces a token budget per agent session, shared across replicas in a
+  JetStream key-value bucket, and caps each answer at what is left;
+- records `model.v1.usage` per call and `budget.v1.exhausted` when a session
+  runs out, on `fb.{p}.{e}.agent.{agent}.usage`, so cost per step, session,
+  agent and user is a query over events;
+- traces calls with the OpenTelemetry generative AI attribute names.
+
+Providers: `anthropic` (the Claude Messages API through the official Go SDK;
+default model `claude-opus-5-5`) and `fake` (scripted, for tests). The
+in-house gateway is deliberately small; decision A2 (Agent Router or
+agentgateway) remains open and the HTTP contract is what would move.

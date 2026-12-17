@@ -16,6 +16,8 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
@@ -72,6 +74,7 @@ type env struct {
 	idp     *fakeIssuer
 	cluster *fakeIssuer
 	svc     *auth.Service
+	js      jetstream.JetStream
 	hook    func(w http.ResponseWriter, req auth.HookRequest)
 }
 
@@ -84,7 +87,7 @@ const (
 func setup(t *testing.T) *env {
 	t.Helper()
 	_, js := testenv.NATS(t)
-	e := &env{t: t, idp: newFakeIssuer(t), cluster: newFakeIssuer(t)}
+	e := &env{t: t, idp: newFakeIssuer(t), cluster: newFakeIssuer(t), js: js}
 	hooks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req auth.HookRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -103,7 +106,8 @@ func setup(t *testing.T) *env {
 			{Issuer: e.cluster.srv.URL, Audience: "flyerbase-auth", Kind: auth.KindWorkload},
 		},
 		Agents: []auth.Agent{
-			{Name: "extractor", Revision: "extractor-r3", Workload: sa1, Scopes: []string{"flyers:read", "events:write", "calendar:read"}},
+			{Name: "extractor", Revision: "extractor-r3", Workload: sa1, Scopes: []string{"flyers:read", "events:write", "calendar:read"},
+				Triggers: []string{event.ObjectFinalized}},
 			{Name: "checker", Revision: "checker-r1", Workload: sa2, Scopes: []string{"events:write", "calendar:read", "mail:send"}},
 		},
 		Workloads: []auth.Workload{{Name: "publisher", Workload: sa3, Roles: []string{"publisher"}}},

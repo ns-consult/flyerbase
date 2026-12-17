@@ -138,7 +138,7 @@ func TestFunctionLifecycle(t *testing.T) {
 			Image:    "ghcr.io/ns-consult/publisher@sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			Env:      []corev1.EnvVar{{Name: "SITE", Value: "flyer-base.com"}, {Name: "FLYERBASE_PROJECT", Value: "spoofed"}},
 			Scaling:  v1alpha1.Scaling{MinScale: ptr.To[int32](1), Concurrency: ptr.To[int64](10)},
-			Trigger:  &v1alpha1.Trigger{Document: &v1alpha1.DocumentTrigger{Path: "events/{id}", On: []v1alpha1.DocumentOp{"updated"}}},
+			Trigger:  &v1alpha1.FunctionTrigger{Document: &v1alpha1.DocumentTrigger{Path: "events/{id}", On: []v1alpha1.DocumentOp{"updated"}}},
 			Delivery: v1alpha1.Delivery{Ordered: true, Timeout: &metav1.Duration{Duration: 15 * time.Second}},
 		},
 	}
@@ -193,7 +193,7 @@ func TestFunctionLifecycle(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKeyFromObject(fn), fn); err != nil {
 		t.Fatal(err)
 	}
-	fn.Spec.Trigger = &v1alpha1.Trigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "users"}}
+	fn.Spec.Trigger = &v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "users"}}
 	if err := c.Update(ctx, fn); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestNotReadyReasons(t *testing.T) {
 	}
 	create("plain", "orphan", v1alpha1.FunctionSpec{Image: "img"})
 	create("fb-demo-dev", "from-source", v1alpha1.FunctionSpec{Source: &v1alpha1.FunctionSource{Git: "https://github.com/ns-consult/flyerbase"}})
-	create("fb-demo-dev", "bad-bucket", v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.Trigger{Storage: &v1alpha1.StorageTrigger{Bucket: "Bad_Bucket"}}})
+	create("fb-demo-dev", "bad-bucket", v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "Bad_Bucket"}}})
 	expect("plain", "orphan", "NoProject")
 	expect("fb-demo-dev", "from-source", "SourceNotSupported")
 	expect("fb-demo-dev", "bad-bucket", "InvalidTrigger")
@@ -250,7 +250,7 @@ func TestNotReadyReasons(t *testing.T) {
 		t.Fatal("image and source both accepted")
 	}
 	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "two-triggers", Namespace: "plain"},
-		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.Trigger{
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
 			Document: &v1alpha1.DocumentTrigger{Path: "a/{id}"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}}}}); err == nil {
 		t.Fatal("two triggers accepted")
 	}

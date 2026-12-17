@@ -1,0 +1,353 @@
+package query
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// SQLFunctions are the helpers compiled queries call. They are IMMUTABLE so
+// that expression indexes can use them.
+const SQLFunctions = `
+CREATE OR REPLACE FUNCTION fb_rank(v jsonb) RETURNS int
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE jsonb_typeof(v)
+    WHEN 'null' THEN 0 WHEN 'boolean' THEN 1 WHEN 'number' THEN 2
+    WHEN 'string' THEN 3 WHEN 'array' THEN 4 WHEN 'object' THEN 5 END
+$$;
+CREATE OR REPLACE FUNCTION fb_str(v jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN jsonb_typeof(v) = 'string' THEN v #>> '{}' ELSE '' END
+$$;`
+
+// Pred is a condition on a document, compiled into SQL. Filters from the
+// client and filters derived from the rules are both Preds.
+type Pred interface {
+	sql(b *builder) (string, error)
+}
+
+// Cmp compares a field with a value using one of the filter operators.
+func Cmp(field, op string, value any) Pred { return cmp{field, op, value} }
+
+// And holds when every p holds. And() is true.
+func And(p ...Pred) Pred { return junction{"AND", p} }
+
+// Or holds when any p holds. Or() is false.
+func Or(p ...Pred) Pred { return junction{"OR", p} }
+
+// Not negates p. A missing field is neither equal nor unequal to a value in
+// Firestore, but Not follows SQL truth: NOT of an unknown comparison is
+// treated as false, so Not(Cmp(f, "==", v)) excludes documents without f.
+func Not(p Pred) Pred { return not{p} }
+
+// Has holds when the field is present (even if null).
+func Has(field string) Pred { return has{field} }
+
+// Const is a predicate that always or never holds.
+func Const(b bool) Pred { return constant(b) }
+
+type cmp struct {
+	field, op string
+	value     any
+}
+
+type junction struct {
+	op    string
+	preds []Pred
+}
+
+type not struct{ p Pred }
+
+type has struct{ field string }
+
+type constant bool
+
+type builder struct {
+	args []any
+}
+
+func (b *builder) arg(v any) string {
+	b.args = append(b.args, v)
+	return fmt.Sprintf("$%d", len(b.args))
+}
+
+func (b *builder) jsonArg(v any) (string, error) {
+	j, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("%w: value %v: %w", ErrInvalid, v, err)
+	}
+	return b.arg(string(j)) + "::jsonb", nil
+}
+
+// fieldExpr is the field's JSON value, or SQL NULL when it is missing. The
+// path is a literal so that expression indexes match it.
+func fieldExpr(field string) (string, error) {
+	segs, err := FieldPath(field)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("(data #> '{%s}')", strings.Join(segs, ",")), nil
+}
+
+// rank is fb_rank for a Go value decoded from JSON.
+func rank(v any) (int, error) {
+	j, err := json.Marshal(v)
+	if err != nil || len(j) == 0 {
+		return 0, fmt.Errorf("%w: value %v", ErrInvalid, v)
+	}
+	switch j[0] {
+	case 'n':
+		return 0, nil
+	case 't', 'f':
+		return 1, nil
+	case '"':
+		return 3, nil
+	case '[':
+		return 4, nil
+	case '{':
+		return 5, nil
+	}
+	return 2, nil
+}
+
+// nested builds {"a":{"b":v}} for containment.
+func nested(field string, v any) map[string]any {
+	segs, _ := FieldPath(field)
+	out := v
+	for i := len(segs) - 1; i >= 0; i-- {
+		out = map[string]any{segs[i]: out}
+	}
+	return out.(map[string]any)
+}
+
+func jsonList(v any) ([]string, error) {
+	vs, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: expected a list", ErrInvalid)
+	}
+	out := make([]string, len(vs))
+	for i, x := range vs {
+		j, err := json.Marshal(x)
+		if err != nil {
+			return nil, fmt.Errorf("%w: value %v", ErrInvalid, x)
+		}
+		out[i] = string(j)
+	}
+	return out, nil
+}
+
+func (c cmp) sql(b *builder) (string, error) {
+	x, err := fieldExpr(c.field)
+	if err != nil {
+		return "", err
+	}
+	present := fmt.Sprintf("(%[1]s IS NOT NULL AND jsonb_typeof(%[1]s) <> 'null')", x)
+	switch c.op {
+	case OpEq:
+		// Containment lets a GIN index on data narrow the scan; the
+		// equality makes it exact (containment would accept supersets).
+		k, err := b.jsonArg(nested(c.field, c.value))
+		if err != nil {
+			return "", err
+		}
+		v, err := b.jsonArg(c.value)
+		if err != nil {
+			return "", err
+		}
+		r, err := rank(c.value)
+		if err != nil {
+			return "", err
+		}
+		str, _ := c.value.(string)
+		// The rank and string keys are implied by the equality; stating them
+		// lets a composite index (IndexDDL) use this field as a prefix.
+		return fmt.Sprintf(`(data @> %[1]s AND %[2]s = %[3]s AND fb_rank(%[2]s) = %[4]d AND fb_str(%[2]s) COLLATE "C" = %[5]s::text COLLATE "C")`,
+			k, x, v, r, b.arg(str)), nil
+	case OpNe:
+		v, err := b.jsonArg(c.value)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("(%s AND %s <> %s)", present, x, v), nil
+	case OpLt, OpLe, OpGt, OpGe:
+		r, err := rank(c.value)
+		if err != nil {
+			return "", err
+		}
+		if r > 3 {
+			return "", fmt.Errorf("%w: %s on %q needs a null, boolean, number or string", ErrInvalid, c.op, c.field)
+		}
+		op := map[string]string{OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">="}[c.op]
+		if s, ok := c.value.(string); ok {
+			return fmt.Sprintf(`(fb_rank(%[1]s) = 3 AND fb_str(%[1]s) COLLATE "C" %[2]s %[3]s::text COLLATE "C")`, x, op, b.arg(s)), nil
+		}
+		v, err := b.jsonArg(c.value)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("(fb_rank(%[1]s) = %[2]d AND %[1]s %[3]s %[4]s)", x, r, op, v), nil
+	case OpIn, OpNotIn:
+		vs, err := jsonList(c.value)
+		if err != nil {
+			return "", err
+		}
+		in := fmt.Sprintf("%s = ANY(%s::text[]::jsonb[])", x, b.arg(vs))
+		if c.op == OpIn {
+			return "(" + in + ")", nil
+		}
+		return fmt.Sprintf("(%s AND NOT (%s))", present, in), nil
+	case OpArrayContains:
+		k, err := b.jsonArg(nested(c.field, []any{c.value}))
+		if err != nil {
+			return "", err
+		}
+		v, err := b.jsonArg(c.value)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf(`(data @> %[1]s AND CASE WHEN jsonb_typeof(%[2]s) = 'array'
+			THEN EXISTS (SELECT 1 FROM jsonb_array_elements(%[2]s) e WHERE e = %[3]s) ELSE false END)`, k, x, v), nil
+	case OpArrayContainsAny:
+		vs, err := jsonList(c.value)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf(`(CASE WHEN jsonb_typeof(%[1]s) = 'array'
+			THEN EXISTS (SELECT 1 FROM jsonb_array_elements(%[1]s) e WHERE e = ANY(%[2]s::text[]::jsonb[])) ELSE false END)`, x, b.arg(vs)), nil
+	}
+	return "", fmt.Errorf("%w: operator %q", ErrInvalid, c.op)
+}
+
+func (j junction) sql(b *builder) (string, error) {
+	if len(j.preds) == 0 {
+		return map[string]string{"AND": "true", "OR": "false"}[j.op], nil
+	}
+	parts := make([]string, len(j.preds))
+	for i, p := range j.preds {
+		s, err := p.sql(b)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = s
+	}
+	return "(" + strings.Join(parts, " "+j.op+" ") + ")", nil
+}
+
+func (n not) sql(b *builder) (string, error) {
+	s, err := n.p.sql(b)
+	if err != nil {
+		return "", err
+	}
+	return "(NOT coalesce(" + s + ", false))", nil
+}
+
+func (h has) sql(*builder) (string, error) {
+	x, err := fieldExpr(h.field)
+	if err != nil {
+		return "", err
+	}
+	return "(" + x + " IS NOT NULL)", nil
+}
+
+func (c constant) sql(*builder) (string, error) {
+	if c {
+		return "true", nil
+	}
+	return "false", nil
+}
+
+// Compiled is a query ready to run. Rows have columns path, data, seq, then
+// one JSON value per order field, which make up the next cursor.
+type Compiled struct {
+	SQL     string
+	Args    []any
+	OrderBy []Order
+}
+
+// Compile turns a normalized query into SQL over table (a projection
+// generation or the documents view). extra, if not nil, is ANDed in; the
+// rules-as-filters translation uses it.
+func Compile(q Query, table string, extra Pred) (Compiled, error) {
+	q, err := q.Normalize()
+	if err != nil {
+		return Compiled{}, err
+	}
+	b := &builder{}
+	where := []string{"collection = " + b.arg(q.Collection), "NOT deleted"}
+	preds := make([]Pred, 0, len(q.Where)+1)
+	for _, f := range q.Where {
+		preds = append(preds, Cmp(f.Field, f.Op, f.Value))
+	}
+	if extra != nil {
+		preds = append(preds, extra)
+	}
+	for _, p := range preds {
+		s, err := p.sql(b)
+		if err != nil {
+			return Compiled{}, err
+		}
+		where = append(where, s)
+	}
+
+	type key struct {
+		expr string
+		desc bool
+	}
+	var keys []key
+	cols := []string{"path", "data", "seq"}
+	for _, o := range q.OrderBy {
+		x, _ := fieldExpr(o.Field)
+		where = append(where, x+" IS NOT NULL") // ordering leaves out missing fields
+		cols = append(cols, x)
+		keys = append(keys,
+			key{"fb_rank(" + x + ")", o.Desc()},
+			key{"fb_str(" + x + `) COLLATE "C"`, o.Desc()},
+			key{x, o.Desc()})
+	}
+	lastDesc := len(q.OrderBy) > 0 && q.OrderBy[len(q.OrderBy)-1].Desc()
+	keys = append(keys, key{`path COLLATE "C"`, lastDesc})
+
+	if tok := q.StartAt + q.StartAfter; tok != "" {
+		c, err := DecodeCursor(tok)
+		if err != nil {
+			return Compiled{}, err
+		}
+		if len(c.Values) != len(q.OrderBy) {
+			return Compiled{}, fmt.Errorf("%w: cursor does not match the query's order", ErrInvalid)
+		}
+		var vals []string
+		for _, raw := range c.Values {
+			v := b.arg(string(raw)) + "::jsonb"
+			vals = append(vals, "fb_rank("+v+")", "fb_str("+v+`) COLLATE "C"`, v)
+		}
+		vals = append(vals, b.arg(c.Path)+`::text COLLATE "C"`)
+		var ors []string
+		for i := range keys {
+			var ands []string
+			for j := range i {
+				ands = append(ands, keys[j].expr+" = "+vals[j])
+			}
+			op := ">"
+			if keys[i].desc {
+				op = "<"
+			}
+			if i == len(keys)-1 && q.StartAt != "" {
+				op += "="
+			}
+			ands = append(ands, keys[i].expr+" "+op+" "+vals[i])
+			ors = append(ors, "("+strings.Join(ands, " AND ")+")")
+		}
+		where = append(where, "("+strings.Join(ors, " OR ")+")")
+	}
+
+	order := make([]string, len(keys))
+	for i, k := range keys {
+		order[i] = k.expr
+		if k.desc {
+			order[i] += " DESC"
+		}
+	}
+	sql := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d",
+		strings.Join(cols, ", "), table, strings.Join(where, "\n  AND "), strings.Join(order, ", "), q.Limit)
+	return Compiled{SQL: sql, Args: b.args, OrderBy: q.OrderBy}, nil
+}

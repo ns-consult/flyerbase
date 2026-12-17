@@ -23,6 +23,9 @@ type Agent struct {
 	Scopes []string `json:"scopes"`
 	// Roles are the agent's own roles, as seen by rules.
 	Roles []string `json:"roles,omitempty"`
+	// Triggers are the event types the agent may act on by event
+	// delegation. Empty means it may not.
+	Triggers []string `json:"triggers,omitempty"`
 }
 
 // Workload is a non-agent service (a function, a backend) that may get a
@@ -41,6 +44,12 @@ type Config struct {
 	Hooks     map[string]string `json:"hooks,omitempty"`
 	// MaxHops limits how deep a delegation chain may go. Default 4.
 	MaxHops int `json:"maxHops,omitempty"`
+	// EventStreams are the streams event delegation may look events up
+	// in, such as FB_DEMO_DEV_STORAGE.
+	EventStreams []string `json:"eventStreams,omitempty"`
+	// MaxEventAge bounds how old a triggering event may be, as a Go
+	// duration. Default 168h, so replays of the last week still work.
+	MaxEventAge string `json:"maxEventAge,omitempty"`
 }
 
 // LoadConfig reads a config file.

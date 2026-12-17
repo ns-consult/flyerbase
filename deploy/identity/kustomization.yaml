@@ -1,0 +1,35 @@
+# Identity for the demo project's dev environment (ADR-0005): Keycloak at
+# id.flyer-base.com with Google as an identity provider, and the Auth API at
+# auth.flyer-base.com, which turns Keycloak ID tokens into Flyerbase tokens.
+#
+# Secrets are created by hand and never live in git (README.md):
+#   keycloak-admin       username, password
+#   keycloak-google      client-id, client-secret (Google OAuth client)
+#   auth-signing-keys    one P-256 PEM per key, named by date
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: identity
+
+resources:
+  - keycloak-db.yaml
+  - keycloak.yaml
+  - auth-api.yaml
+  - domain-mapping.yaml
+
+# Kustomize can't rewrite hashed names inside Knative Services, so keep them
+# plain; a change to either file still rolls a new revision via Argo CD's diff.
+generatorOptions:
+  disableNameSuffixHash: true
+
+configMapGenerator:
+  - name: keycloak-realm
+    files:
+      - demo-dev-realm.json
+  - name: auth-api-config
+    files:
+      - auth-config.json
+
+images:
+  - name: flyerbase-auth
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-auth
+    digest: sha256:972e70e9f57458369606be3b3a9bbaba63b74792d0d9063872af27fdc41e1f03

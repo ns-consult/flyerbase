@@ -20,7 +20,7 @@ var docTypes = map[v1alpha1.DocumentOp]string{
 
 // Compile turns a trigger into the stream, subject filter and event types
 // the dispatcher consumes.
-func Compile(project, env string, t *v1alpha1.Trigger) (*v1alpha1.CompiledTrigger, error) {
+func Compile(project, env string, t *v1alpha1.FunctionTrigger) (*v1alpha1.CompiledTrigger, error) {
 	switch {
 	case t == nil:
 		return nil, nil

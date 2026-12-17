@@ -246,3 +246,31 @@ func Relationship(project, env, objectType, objectID string) string {
 func RelationshipFilter(project, env string) string {
 	return fmt.Sprintf("%s.%s.%s.rel.>", Root, project, env)
 }
+
+// Deploy returns the subject for rollout and revision events of one rollout.
+// Its stream is EnvStream(project, env, "DEPLOY").
+func Deploy(project, env, rolloutID string) string {
+	return fmt.Sprintf("%s.%s.%s.deploy.%s", Root, project, env, Escape(rolloutID))
+}
+
+// DeployFilter matches every Deploy subject of one project env.
+func DeployFilter(project, env string) string {
+	return fmt.Sprintf("%s.%s.%s.deploy.>", Root, project, env)
+}
+
+// AgentPrefix is the subject prefix for one agent's events in a project
+// environment: sessions, usage and loop detections. The stream is
+// EnvStream(project, env, "AGENTS") over fb.{p}.{e}.agent.>.
+func AgentPrefix(project, env, agent string) string {
+	return fmt.Sprintf("%s.%s.%s.agent.%s", Root, project, env, Escape(agent))
+}
+
+// AgentSession is the subject of one agent session's steps.
+func AgentSession(project, env, agent, session string) string {
+	return AgentPrefix(project, env, agent) + ".session." + Escape(session)
+}
+
+// AgentUsage is the subject of the model gateway's usage events for an agent.
+func AgentUsage(project, env, agent string) string {
+	return AgentPrefix(project, env, agent) + ".usage"
+}

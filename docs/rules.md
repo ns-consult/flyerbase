@@ -65,6 +65,34 @@ replaced.
 A missing entity makes the rules that touch it fail to apply, so the default is
 deny.
 
+## Agents
+
+The Data and Storage APIs fill in the principal from the verified token
+(`internal/caller`). An agent becomes an `Agent` entity with `roles`,
+`scopes` (its delegated scope), `hops` (how many agents deep the chain is),
+`revision` and, when it acts for someone, `onBehalfOf`. A ruleset that
+mentions agents declares those attributes; undeclared ones are dropped.
+Agent requests also get `context.hops` and `context.onBehalfOf`.
+
+Authority only narrows ([agents spec, section 5](architecture/agents.md#5-authorization-for-agents)).
+When an agent acts on behalf of a user, `caller.Decide` evaluates the request
+twice: once with the agent as principal, which applies its own grant and
+scope, and once with the user (from the token's `obo` and `obo_roles`) as
+principal. Both must allow. Agent rules can therefore only take authority
+away from what the user has. An agent acting as itself (no `obo`) is
+evaluated once, under its own grant.
+
+Entities named in context, such as `context.approval`, are loaded like any
+other entity, so a made-up id loads nothing.
+
+Cedar skips a policy that fails to evaluate. For a `permit` that fails
+closed; for a `forbid` it would fail open, so the engine denies when a
+`forbid` errors and names it as the reason.
+
+The flyer triage demo's ruleset in
+[`examples/flyer-triage/rules`](../examples/flyer-triage/rules/) is the
+worked example, with tests that prove the narrowing.
+
 ## Relationships: OpenFGA
 
 Questions about sharing and membership go to OpenFGA. Examples: is this user in
@@ -102,8 +130,30 @@ outcomes:
 @id("owner-only")      permit (principal, action, resource) when { resource.owner == User::"alice" };
 ```
 
+Each residual also carries a `filter`: the same condition over document fields,
+in a store-neutral JSON tree (`and`, `or`, `not`, `const`, or a `field`, `op` and
+`value`). Entity references become their id, so `resource.owner == User::"alice"`
+becomes `{"field":"owner","op":"==","value":"alice"}`, and
+`resource.readers.contains(principal)` becomes an `array-contains`. The request
+may name the resource's `parents` (the Data API sends `Collection::"posts"`), so
+`resource in Collection::"posts"` scopes are decided during planning.
+
+Some residuals cannot be filters. They come back with `untranslatable` and a
+reason instead:
+
+- reading another entity's attributes, such as `resource.project.editors`, which
+  is a cross-document lookup;
+- comparisons on `datetime`, `decimal` and other extension types, which documents
+  store as strings whose order is not the value's order;
+- scopes on specific resources, and expressions that are not attribute tests.
+
+The Data API leaves out a `permit` it cannot translate (that only narrows the
+results) and lists it in the reply's `omittedRules`. A `forbid` it cannot
+translate rejects the query, since leaving it out would widen the results. See
+[Queries](data-api.md#queries).
+
 Partial evaluation is experimental in cedar-go (`x/exp`). Plans only build
-filters. They never replace a decision.
+filters. They never replace a decision: the Data API still checks each result.
 
 ## Decision log
 
@@ -112,6 +162,50 @@ When it is connected to NATS, every decision is published as a
 the ruleset revision and the reasons. It records references, not attribute
 values, so the log does not become a second copy of user data. Publishing is
 asynchronous, so the log adds no latency to a decision.
+
+## Shadow and canary rulesets
+
+A candidate ruleset can run next to the live one before it is released
+(spec section 8, rules lifecycle):
+
+- **Shadow.** Live enforces. The candidate is evaluated on the same request,
+  and when the two disagree a `dev.flyerbase.decision.v1.diverged` event is
+  published with both revisions, decisions and reasons.
+- **Canary.** The candidate enforces for a sticky cohort of subjects (a
+  hash of `Type::id`, see `rollout.Traffic.Pick`), live for everyone else. The
+  side that did not enforce is still evaluated in shadow.
+- **Promote and roll back** move the live pointer. Both are instant.
+
+The rollout engine ([rollouts](rollouts.md)) drives this through
+`rules.Router` for kind `ruleset`. The counter
+`flyerbase_rules_shadow_evaluations_total{candidate, diverged}` gives a
+divergence-rate check. For manual use, `flyerbase-rules -candidate-rules DIR
+-candidate-weight N` stages a candidate at start; `/healthz` shows it.
+
+Plans (query filters) always use the live ruleset.
+
+### Replay diff
+
+Before a candidate sees any traffic, replay recorded requests against both
+rulesets and read the semantic diff:
+
+```sh
+flyerbase-rules diff -live rules/ -candidate rules-next/ \
+  -requests decisions.jsonl -entities entities.json -fail-on-change
+```
+
+`-requests` takes JSON lines of requests or exported `decision.v1.made`
+events. `-entities` is a JSON array of `{type, id, properties, parents}`. The
+Markdown report (counts, flips by action and by policy, and each flipped
+request) is meant for a pull request comment; `-json` prints the raw report.
+
+On pull requests, the `rules-diff` workflow does this for every changed
+ruleset that has `replay/requests.jsonl` (and optionally
+`replay/entities.json`) next to its policies, compares against the base
+branch, and posts or updates one comment. The label
+`rules: no decision changes` turns any flip into a failed check.
+`examples/flyer-triage/rules/replay` is a working example; run it locally
+with `hack/rules-diff.sh origin/main`.
 
 ## Performance
 

@@ -1,0 +1,6 @@
+{
+  "upstreams": [
+    {"issuer": "https://id.flyer-base.com/realms/demo-dev", "audience": "flyerbase-web", "kind": "user"}
+  ],
+  "maxHops": 4
+}

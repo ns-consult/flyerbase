@@ -25,6 +25,7 @@ var types = map[string]string{"posts": "Post", "projects": "Project", "tasks": "
 type fixture struct {
 	srv *httptest.Server
 	log *commitlog.Log
+	api *API
 }
 
 func setup(t *testing.T) fixture {
@@ -56,7 +57,7 @@ func setup(t *testing.T) fixture {
 	api := &API{Log: l, Store: st, Rules: eng, Types: types, Source: "//flyerbase/projects/acme/envs/dev/databases/default", TrustPayloadHeader: true}
 	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)
-	return fixture{srv: srv, log: l}
+	return fixture{srv: srv, log: l, api: api}
 }
 
 func token(c Claims) string {

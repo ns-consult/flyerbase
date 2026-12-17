@@ -58,7 +58,7 @@ type FunctionSpec struct {
 	// Trigger selects the events delivered to the function. Without one the
 	// function is only reachable over HTTP inside the cluster.
 	// +optional
-	Trigger *Trigger `json:"trigger,omitempty"`
+	Trigger *FunctionTrigger `json:"trigger,omitempty"`
 
 	// +optional
 	Delivery Delivery `json:"delivery,omitempty"`
@@ -90,10 +90,10 @@ type Scaling struct {
 	Concurrency *int64 `json:"concurrency,omitempty"`
 }
 
-// Trigger is one kind of event source. Set exactly one member.
+// FunctionTrigger is one kind of event source. Set exactly one member.
 //
 // +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage)].exists_one(x, x)",message="set exactly one of document or storage"
-type Trigger struct {
+type FunctionTrigger struct {
 	// +optional
 	Document *DocumentTrigger `json:"document,omitempty"`
 	// +optional

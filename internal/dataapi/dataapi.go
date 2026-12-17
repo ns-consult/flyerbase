@@ -1,4 +1,4 @@
-// Package dataapi is the Flyerbase Data API for single documents.
+// Package dataapi is the Flyerbase Data API: single documents and queries.
 //
 // Writes are appends to the commit log with optimistic concurrency, after the
 // rules engine allows them. Reads come from the projection, optionally
@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"path"
@@ -23,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 
@@ -61,6 +63,14 @@ type API struct {
 	Source string
 	// ReadWait bounds how long a read waits for minVersion. Default 2 s.
 	ReadWait time.Duration
+	// Indexes are the declared composite indexes. A query that needs one
+	// that is missing is rejected, unless AllowUnindexed is set.
+	Indexes        []query.Index
+	AllowUnindexed bool
+	// TrustQueryFilters skips the per-document list check on query results
+	// when the rules filter was applied. Off by default: the check is
+	// defense in depth against a translation that is wider than the rule.
+	TrustQueryFilters bool
 	// Verifier and TrustPayloadHeader configure caller.Authenticator.
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
@@ -103,11 +113,7 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 		return Doc{}, err
 	}
 	if minVersion > 0 {
-		wait := a.ReadWait
-		if wait == 0 {
-			wait = 2 * time.Second
-		}
-		if err := a.Store.WaitFor(ctx, minVersion, wait); err != nil {
+		if err := a.Store.WaitFor(ctx, minVersion, a.readWait()); err != nil {
 			return Doc{}, err
 		}
 	}
@@ -161,19 +167,42 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	ctx, span := tracer.Start(ctx, "dataapi.write", trace.WithAttributes(
 		attribute.String("flyerbase.path", docPath), attribute.String("flyerbase.op", op.kind)))
 	defer func() { endSpan(span, err) }()
+	w, err := a.prepare(ctx, p, docPath, op)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	seq, err := a.Log.Append(ctx, docPath, w.version, w.ev)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))
+	return WriteResult{Path: docPath, Version: seq, EventID: w.ev.ID, Revision: w.revision}, nil
+}
+
+// prepared is an authorized write, ready to append.
+type prepared struct {
+	path     string
+	ev       *event.Event
+	version  uint64 // the document's current version, the append's precondition
+	revision string
+}
+
+// prepare reads the document's current state from the log, checks the
+// version precondition, builds the event and asks the rules.
+func (a *API) prepare(ctx context.Context, p Principal, docPath string, op writeOp) (prepared, error) {
 	if tp := telemetry.TraceParent(ctx); tp != "" {
 		// Consumers of the event continue this trace.
 		op.traceparent = tp
 	}
 	if err := checkDocPath(docPath); err != nil {
-		return WriteResult{}, err
+		return prepared{}, err
 	}
 	cur, version, exists, err := a.Log.Current(ctx, docPath)
 	if err != nil {
-		return WriteResult{}, err
+		return prepared{}, err
 	}
 	if op.expect != commitlog.Any && op.expect != version {
-		return WriteResult{}, fmt.Errorf("%w: %s is at version %d, not %d", ErrConflict, docPath, version, op.expect)
+		return prepared{}, fmt.Errorf("%w: %s is at version %d, not %d", ErrConflict, docPath, version, op.expect)
 	}
 	var old map[string]any
 	if exists {
@@ -186,7 +215,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	switch op.kind {
 	case event.DocumentCreated:
 		if exists {
-			return WriteResult{}, fmt.Errorf("%w: %s already exists", ErrConflict, docPath)
+			return prepared{}, fmt.Errorf("%w: %s already exists", ErrConflict, docPath)
 		}
 		action, next = "create", op.data
 	case "set":
@@ -198,7 +227,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		}
 	case event.DocumentUpdated:
 		if !exists {
-			return WriteResult{}, ErrNotFound
+			return prepared{}, ErrNotFound
 		}
 		action = "update"
 		next = maps.Clone(old)
@@ -211,7 +240,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		}
 	case event.DocumentDeleted:
 		if !exists {
-			return WriteResult{}, ErrNotFound
+			return prepared{}, ErrNotFound
 		}
 		action = "delete"
 	}
@@ -230,9 +259,15 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		}
 		rctx = map[string]any{"updateMask": m}
 	}
+	if c, ok := CauseFrom(ctx); ok && c.ApprovalID != "" {
+		if rctx == nil {
+			rctx = map[string]any{}
+		}
+		rctx["approval"] = c.ApprovalID
+	}
 	dec, err := a.decide(ctx, p, action, docPath, subjectDoc, rctx)
 	if err != nil {
-		return WriteResult{}, err
+		return prepared{}, err
 	}
 
 	ev, err := event.New(typ, "documents/"+docPath, event.Origin{
@@ -240,16 +275,14 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
 	}, event.DocumentData{Old: old, New: next, UpdateMask: mask})
 	if err != nil {
-		return WriteResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+		return prepared{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	ev.RulesetRevision = dec.Revision
 	ev.PartitionKey = docPath
-	seq, err := a.Log.Append(ctx, docPath, version, ev)
-	if err != nil {
-		return WriteResult{}, err
+	if err := applyCause(ctx, p, ev); err != nil {
+		return prepared{}, err
 	}
-	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", ev.ID))
-	return WriteResult{Path: docPath, Version: seq, EventID: ev.ID, Revision: dec.Revision}, nil
+	return prepared{path: docPath, ev: ev, version: version, revision: dec.Revision}, nil
 }
 
 func (a *API) authorize(ctx context.Context, p Principal, action, docPath string, doc map[string]any, rctx map[string]any) error {
@@ -266,8 +299,7 @@ func (a *API) decide(ctx context.Context, p Principal, action, docPath string, d
 	if doc == nil {
 		doc = map[string]any{}
 	}
-	d, err := a.Rules.Evaluate(ctx, rules.Request{
-		Subject:  p.Ref(),
+	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{
 		Action:   action,
 		Resource: rules.Ref{Type: typ, ID: path.Base(docPath), Properties: doc, Parents: []rules.Ref{{Type: "Collection", ID: coll}}},
 		Context:  rctx,
@@ -331,7 +363,7 @@ func ParseVersion(s string) (uint64, error) {
 // Status maps an error to an HTTP status.
 func Status(err error) int {
 	switch {
-	case errors.Is(err, ErrBadInput):
+	case errors.Is(err, ErrBadInput), errors.Is(err, query.ErrInvalid):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrUnauthenticated):
 		return http.StatusUnauthorized
@@ -348,3 +380,107 @@ func Status(err error) int {
 	}
 	return http.StatusInternalServerError
 }
+
+// QueryRequest is a structured query, optionally waiting for a version the
+// caller has already written.
+type QueryRequest struct {
+	query.Query
+	MinVersion uint64 `json:"minVersion,omitempty"`
+}
+
+// QueryResult is one page of results.
+type QueryResult struct {
+	Documents []Doc `json:"documents"`
+	// ReadAt is the log sequence the results are consistent with.
+	ReadAt     uint64 `json:"readAt"`
+	NextCursor string `json:"nextCursor,omitempty"`
+	// OmittedRules lists permit rules that could not be turned into a
+	// filter. Documents that only those rules would allow are missing.
+	OmittedRules []string `json:"omittedRules,omitempty"`
+}
+
+// Query runs a structured query over a collection.
+//
+// When the rules engine can plan (see Planner), the query is intersected
+// with what the rules allow, so callers do not restate the rules. Each
+// result is still checked against the `list` rule unless TrustQueryFilters
+// is set. Without a planner, as in Firestore, a query that would return a
+// document the caller may not list is rejected.
+func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryResult, err error) {
+	ctx, span := tracer.Start(ctx, "dataapi.query", trace.WithAttributes(attribute.String("flyerbase.collection", r.Collection)))
+	defer func() { endSpan(span, err) }()
+	if r.MinVersion > 0 {
+		if err := a.Store.WaitFor(ctx, r.MinVersion, a.readWait()); err != nil {
+			return QueryResult{}, err
+		}
+	}
+	q, err := r.Normalize()
+	if err != nil {
+		return QueryResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if !a.AllowUnindexed {
+		if err := query.CheckIndexes(q, a.Indexes); err != nil {
+			return QueryResult{}, err
+		}
+	}
+	var rf rulesFilter
+	pl, filtered := a.Rules.(Planner)
+	if filtered {
+		if rf, err = a.planFilter(ctx, pl, p, q.Collection, q.Limit); err != nil {
+			return QueryResult{}, err
+		}
+	}
+	res, err := a.Store.Query(ctx, q, rf.pred)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	out := QueryResult{Documents: make([]Doc, 0, len(res.Docs)), ReadAt: res.ReadAt, NextCursor: res.Next, OmittedRules: rf.omitted}
+	// Rules see the page size as context.limit, like request.query.limit.
+	rctx := map[string]any{"limit": q.Limit}
+	for _, d := range res.Docs {
+		if filtered && a.TrustQueryFilters {
+			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: d.Seq})
+			continue
+		}
+		if err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx); err != nil {
+			if !errors.Is(err, ErrDenied) {
+				return QueryResult{}, err
+			}
+			if !filtered {
+				return QueryResult{}, fmt.Errorf("%w: the query can return %s, which the rules do not let you list; add filters that match the rules", ErrDenied, d.Path)
+			}
+			// The filter let through a document the rules deny: the
+			// translation is wider than the rule. Drop it and say so.
+			slog.WarnContext(ctx, "query: rules filter returned a denied document", "path", d.Path)
+			continue
+		}
+		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: d.Seq})
+	}
+	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(res.ReadAt)))
+	return out, nil
+}
+
+func (a *API) readWait() time.Duration {
+	if a.ReadWait == 0 {
+		return 2 * time.Second
+	}
+	return a.ReadWait
+}
+
+// Allowed decides whether p may perform action on the document at docPath
+// with the given data, and returns the ruleset revision that decided. The
+// realtime gateway uses it to filter changes. A denial is not an error.
+func (a *API) Allowed(ctx context.Context, p Principal, action, docPath string, data map[string]any, rctx map[string]any) (revision string, ok bool, err error) {
+	d, err := a.decide(ctx, p, action, docPath, data, rctx)
+	if errors.Is(err, ErrDenied) {
+		return d.Revision, false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return d.Revision, true, nil
+}
+
+// Authenticate returns the caller of an HTTP request, verified as the Data
+// API verifies it.
+func (a *API) Authenticate(r *http.Request) (Principal, error) { return a.principal(r) }

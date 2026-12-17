@@ -15,7 +15,7 @@ import (
 //	POST /access/v1/evaluation    one AuthZEN evaluation
 //	POST /access/v1/evaluations   a batch, answered in order
 //	POST /access/v1/plan          Flyerbase extension: partial evaluation for queries
-//	GET  /healthz                 liveness, with the live ruleset revision
+//	GET  /healthz                 liveness, with the live and any candidate ruleset revision
 //
 // Request and response bodies follow the OpenID AuthZEN Authorization API
 // 1.0, with Flyerbase details (decision id, revision, reasons) in the
@@ -65,7 +65,11 @@ func Handler(e *Engine) http.Handler {
 		reply(w, p)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, map[string]string{"status": "ok", "rulesetRevision": e.RuleSet().Revision})
+		out := map[string]any{"status": "ok", "rulesetRevision": e.RuleSet().Revision}
+		if rs, t := e.Candidate(); rs != nil {
+			out["candidate"] = map[string]any{"rulesetRevision": rs.Revision, "weight": t.Weight, "mirror": t.Mirror}
+		}
+		reply(w, out)
 	})
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "rules")

@@ -47,23 +47,57 @@ type Principal struct {
 	Roles      []string
 	OnBehalfOf string
 	AgentRev   string
+	// Delegation, set only for agents. OnBehalfRoles are the roles of the
+	// user in OnBehalfOf as the Auth API saw them when it issued the token;
+	// Scopes is the delegated scope; Hops is how many agents deep the chain is.
+	OnBehalfRoles []string
+	Scopes        []string
+	Hops          int
+}
+
+// Delegated reports whether the principal is an agent acting for a user.
+func (p Principal) Delegated() bool {
+	return p.AuthType == event.AuthAgent && p.OnBehalfOf != ""
+}
+
+// User is the principal the agent acts for, as a rules engine entity. It is
+// only meaningful when Delegated is true.
+func (p Principal) User() rules.Ref {
+	return userRef(p.OnBehalfOf, p.OnBehalfRoles, true)
+}
+
+func userRef(id string, roles []string, verified bool) rules.Ref {
+	return rules.Ref{Type: "User", ID: id, Properties: map[string]any{
+		"roles": toAny(roles), "emailVerified": verified,
+	}}
+}
+
+func toAny(ss []string) []any {
+	out := make([]any, len(ss))
+	for i, s := range ss {
+		out[i] = s
+	}
+	return out
 }
 
 // Ref is the principal as a rules engine entity.
 func (p Principal) Ref() rules.Ref {
 	switch p.AuthType {
 	case event.AuthUser, event.AuthAnonymous:
-		roles := make([]any, len(p.Roles))
-		for i, r := range p.Roles {
-			roles[i] = r
-		}
-		return rules.Ref{Type: "User", ID: p.ID, Properties: map[string]any{
-			"roles": roles, "emailVerified": p.AuthType == event.AuthUser,
-		}}
+		return userRef(p.ID, p.Roles, p.AuthType == event.AuthUser)
 	case event.AuthAgent:
-		return rules.Ref{Type: "Agent", ID: p.ID}
+		// Rulesets that know agents declare the attributes they use; the
+		// engine drops the rest. See docs/rules.md, "Agents".
+		props := map[string]any{
+			"roles": toAny(p.Roles), "scopes": toAny(p.Scopes),
+			"hops": p.Hops, "revision": p.AgentRev,
+		}
+		if p.OnBehalfOf != "" {
+			props["onBehalfOf"] = p.OnBehalfOf
+		}
+		return rules.Ref{Type: "Agent", ID: p.ID, Properties: props}
 	case event.AuthWorkload:
-		return rules.Ref{Type: "Workload", ID: p.ID}
+		return rules.Ref{Type: "Workload", ID: p.ID, Properties: map[string]any{"roles": toAny(p.Roles)}}
 	}
 	return rules.Ref{Type: "Guest", ID: "anonymous", Properties: map[string]any{}}
 }
@@ -80,6 +114,9 @@ type Claims struct {
 	Roles       []string `json:"roles,omitempty"`
 	AgentRev    string   `json:"agent_revision,omitempty"`
 	ActOnBehalf string   `json:"obo,omitempty"`
+	OboRoles    []string `json:"obo_roles,omitempty"`
+	Scope       string   `json:"scope,omitempty"` // space separated
+	Hops        int      `json:"hops,omitempty"`
 	Kind        string   `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
 }
 
@@ -128,6 +165,7 @@ func principalFromClaims(raw []byte) (Principal, error) {
 	switch {
 	case c.Kind == "agent":
 		p.AuthType, p.OnBehalfOf, p.AgentRev = event.AuthAgent, c.ActOnBehalf, c.AgentRev
+		p.OnBehalfRoles, p.Scopes, p.Hops = c.OboRoles, strings.Fields(c.Scope), c.Hops
 	case c.Kind == "workload":
 		p.AuthType = event.AuthWorkload
 	case c.Anonymous:

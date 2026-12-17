@@ -1,16 +1,17 @@
 # Data API
 
-The Data API reads and writes single documents. Code lives in
+The Data API reads and writes documents, runs queries, and commits batches and
+transactions. Code lives in
 [`internal/dataapi`](../internal/dataapi) and
-[`cmd/flyerbase-data`](../cmd/flyerbase-data). Queries, batches and transactions
-come in phase 2 (#23).
+[`cmd/flyerbase-data`](../cmd/flyerbase-data). Realtime listeners are served by the
+[realtime gateway](realtime.md).
 
 ## Protocol
 
 The API is HTTP with JSON bodies. That works from every language and from curl,
 and Envoy Gateway can route it and verify tokens without extra plugins. A gRPC or
 Connect surface can be added alongside it once the SDKs need streaming. Realtime
-listeners will use the realtime gateway, not this API.
+listeners use the [realtime gateway](realtime.md), not this API.
 
 | Method | Path | Meaning |
 |---|---|---|
@@ -19,6 +20,9 @@ listeners will use the realtime gateway, not this API.
 | `PUT` | `/v1/documents/{path}` | Set: replace the document, or create it. |
 | `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
 | `DELETE` | `/v1/documents/{path}` | Delete. |
+| `POST` | `/v1/query` | Structured query over one collection; see [Queries](#queries). |
+| `POST` | `/v1/batch` | Up to 500 writes, all or none; see [Batches and transactions](#batches-and-transactions). |
+| `POST` | `/v1/transactions/commit` | Writes plus the versions of the documents they were based on. |
 
 Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 `If-Match: <version>` to write only if the document is still at that version.
@@ -32,6 +36,135 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | 404 | The document does not exist |
 | 409 | Version conflict |
 | 503 | `minVersion` was not reached in time |
+
+## Queries
+
+`POST /v1/query` takes a Firestore-style structured query and reads it from the
+live projection generation ([ADR-0009](adr/0009-projection-store-postgres-jsonb.md)).
+The compiler is [`internal/query`](../internal/query).
+
+```json
+{
+  "collection": "cities",
+  "where": [
+    {"field": "state", "op": "==", "value": "CA"},
+    {"field": "meta.rank", "op": "<=", "value": 3}
+  ],
+  "orderBy": [{"field": "pop", "direction": "desc"}],
+  "limit": 20,
+  "startAfter": "<nextCursor from the previous page>",
+  "minVersion": 1234
+}
+```
+
+The reply is `{documents, readAt, nextCursor}`. `readAt` is the log sequence that
+every returned document is consistent with; a realtime listener continues from
+it. `nextCursor` is present when the page is full.
+
+- **Collections** may be nested (`cities/sf/landmarks`). The query covers that
+  collection only.
+- **Fields** are dotted paths (`meta.rank`). Each segment must match
+  `[A-Za-z_][A-Za-z0-9_-]*`.
+- **Operators**: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not-in`,
+  `array-contains`, `array-contains-any`. Lists for `in`, `not-in` and
+  `array-contains-any` hold 1 to 30 values. At most one array operator per query.
+- **Ordering** follows Firestore: by type first (null, boolean, number, string,
+  array, object), then by value, with strings in code point order. A range filter
+  only matches values of its operand's type. `!=` and `not-in` skip documents
+  where the field is missing or null.
+- **Order by** leaves out documents that lack the field. A field with an
+  inequality filter that is not in `orderBy` is ordered ascending after the
+  explicit orders. The document path breaks ties.
+- **Limit** defaults to 100 and is at most 1000.
+- **Cursors** (`startAt`, `startAfter`) are opaque tokens from `nextCursor`. Use
+  one with the same `orderBy` it came from.
+
+**Indexes.** Each projection generation has a GIN index on the document data,
+which serves equality and `array-contains` filters, and an index on the
+collection. A query that orders by two fields, or combines an equality filter
+with an order (including the implicit order of a range filter), needs a
+**composite index**, as in Firestore. Declare them in the Firebase CLI's
+`firestore.indexes.json` format and pass the file with `-indexes`:
+
+```json
+{
+  "indexes": [
+    {"collectionGroup": "cities", "queryScope": "COLLECTION", "fields": [
+      {"fieldPath": "state", "order": "ASCENDING"},
+      {"fieldPath": "pop", "order": "DESCENDING"}
+    ]}
+  ]
+}
+```
+
+A query that needs an index that is not declared fails with 400 and names the
+index to add, for example `cities (state ASCENDING, pop DESCENDING)`. One index
+also serves the fully reversed order. Equality fields may come in any order.
+`arrayConfig` entries are accepted and skipped. On startup the Data API builds
+missing indexes on the live generation with `CREATE INDEX CONCURRENTLY`, so
+writes are not blocked. Indexes are only added that way; removing one or
+changing a layout is a new generation. `-allow-unindexed` turns the check off
+for local development.
+
+**Authorization.** The query is intersected with what the rules allow, so a
+caller does not restate the rules. The Data API asks the rules engine's plan
+endpoint ([rules](rules.md#plans-rules-as-query-filters)) which documents of the
+collection the caller may `list`, with the page size in `context.limit`
+(Firebase's `request.query.limit`), and adds the answer to the SQL:
+
+```text
+client filters AND (permit1 OR permit2 ...) AND NOT (forbid1 OR forbid2 ...)
+```
+
+With the sample rules, alice listing `posts` gets her own posts and published
+ones, without asking for either. Firestore rejects such a query instead.
+
+- If the rules allow nothing (for example a page over the cap), the query is 403.
+- A `permit` that cannot be turned into a filter (a cross-document lookup, a
+  datetime comparison) is left out and named in `omittedRules`; documents only it
+  would allow are missing. If no permit translates, the query is 403 with the
+  reasons. A `forbid` that cannot be turned into a filter makes the query 403.
+- Each result is still evaluated against the `list` rule as defense in depth.
+  A result that fails is dropped and logged as a translation bug. Set
+  `TrustQueryFilters` to skip this check.
+- A rules service without the plan endpoint gets Firestore's behaviour: a query
+  that could return a document the caller may not list is rejected with 403.
+
+## Batches and transactions
+
+```json
+{
+  "reads": [{"path": "accounts/a", "version": 41}, {"path": "rates/eur", "version": 7}],
+  "writes": [
+    {"op": "update", "path": "accounts/a", "data": {"balance": 90}},
+    {"op": "create", "path": "transfers/t1", "data": {"amount": 10}},
+    {"op": "delete", "path": "holds/h1", "ifVersion": 12}
+  ]
+}
+```
+
+`op` is `create`, `set`, `update` (with optional `updateMask`) or `delete`.
+`ifVersion` is the per-write precondition, as `If-Match` is for single writes. A
+document may appear once per batch. The reply is
+`{transactionId, writes: [{path, version, eventId, rulesetRevision}]}` in request
+order.
+
+- **All or nothing.** Every write is authorized as it would be alone. If any is
+  denied, invalid or out of date, nothing is written. The events are appended
+  with JetStream atomic batch publish (NATS 2.12+), so the log holds all of them,
+  with consecutive sequences, or none.
+- **Projection.** Every event of a batch carries `transactionid` and
+  `transactionsize` ([events](events.md)). The materializer never ends a database
+  transaction inside a batch, so queries and reads see all of it or none.
+- **Transactions.** `POST /v1/transactions/commit` also takes `reads`: the
+  documents the client read and the versions it saw (0 for a document that did
+  not exist). A read of a document that is also written becomes that write's
+  precondition. Any other read is checked when the commit starts, and the batch
+  then commits only if the database's log has not moved since. That check is
+  strict: any concurrent write to the database fails the transaction with 409,
+  and the client retries, as Firestore clients do. A per-database committer lease
+  (spec section 7) would narrow this to the documents actually read. `/v1/batch`
+  rejects `reads`.
 
 ## Write path
 
@@ -49,6 +182,24 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 4. It appends a `document.v1.*` event with `If-Match`-style concurrency. The event
    records the caller, the ruleset revision that allowed the write, the old and
    new data, and the mask. The commit sequence becomes the new version.
+
+## Causality
+
+A write made in reaction to an event names that event, so the event the
+write produces joins the causal chain: same correlation id, the trigger as
+its cause, one more hop, and the trigger's taint. Send the CloudEvents-style
+headers a function receives in binary mode:
+
+| Header | Meaning |
+|---|---|
+| `Ce-Correlationid`, `Ce-Causationid` | The trigger's correlation id and id. Both or neither. |
+| `Ce-Hops` | The trigger's hops. The write gets one more. |
+| `Ce-Taint` | The trigger's taint labels, carried forward. |
+| `Ce-Approvalid` | A human approval the write is done under. Rules see it as `context.approval`, an entity loaded from the projection. |
+
+Without them a write starts a new chain. An agent's event is never
+shallower than the `hops` in its token, so leaving the headers off does not
+reset loop protection. A write past `event.MaxHops` is refused with 422.
 
 ## Configuration
 

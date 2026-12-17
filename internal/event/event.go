@@ -54,6 +54,12 @@ const (
 	AgentShadowStep = TypePrefix + "agent.v1.shadowStep"
 	ToolCalled      = TypePrefix + "tool.v1.called"
 	ToolReturned    = TypePrefix + "tool.v1.returned"
+	// AgentSessionEnded closes a session: done, failed or out of budget.
+	AgentSessionEnded = TypePrefix + "agent.v1.sessionEnded"
+
+	ModelUsage        = TypePrefix + "model.v1.usage"
+	BudgetExhausted   = TypePrefix + "budget.v1.exhausted"
+	SwarmLoopDetected = TypePrefix + "swarm.v1.loopDetected"
 
 	ApprovalRequested = TypePrefix + "approval.v1.requested"
 	ApprovalGranted   = TypePrefix + "approval.v1.granted"
@@ -121,6 +127,11 @@ type Event struct {
 	Hops          int    `json:"hops"`
 
 	Sensitivity Sensitivity `json:"sensitivity,omitempty"`
+
+	// Set on every event of a batch or transaction, which the log commits
+	// atomically and with consecutive sequences.
+	TransactionID   string `json:"transactionid,omitempty"`
+	TransactionSize int    `json:"transactionsize,omitempty"`
 
 	// Agent fields, see docs/architecture/agents.md section 9.
 	OnBehalfOf    string `json:"onbehalfof,omitempty"`

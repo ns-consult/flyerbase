@@ -23,6 +23,7 @@ The envelope is CloudEvents 1.0 in structured JSON mode. See the example in
 | `correlationid` | yes | Shared by everything one request caused. A new chain uses its own `id`. |
 | `causationid` | when `hops` > 0 | The `id` of the event that directly caused this one. |
 | `hops` | yes | How far this event is from the start of the chain. Delivery stops above 16. |
+| `transactionid`, `transactionsize` | batches and transactions | Every event of an atomic batch carries the batch's id and its number of events. The log gives them consecutive sequences, and the projection applies them in one database transaction. |
 | `sensitivity` | no | `public`, `internal`, `confidential` or `restricted`. It never drops along a chain. |
 | `onbehalfof` | agent events | The user an agent is acting for. |
 | `agentrevision` | agent events | The exact agent revision (prompt, model, tools) that acted. |
@@ -64,7 +65,9 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 | Identity | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted`, `.identityLinked` |
 | Relationships | `relationship.v1.written`, `.deleted` |
 | Rules | `decision.v1.diverged` |
-| Agents | `agent.v1.step`, `.shadowStep`, `tool.v1.called`, `.returned` |
+| Agents | `agent.v1.step`, `.shadowStep`, `.sessionEnded`, `tool.v1.called`, `.returned` |
+| Models and budgets | `model.v1.usage`, `budget.v1.exhausted` |
+| Swarms | `swarm.v1.loopDetected` |
 | Approvals | `approval.v1.requested`, `.granted`, `.denied` |
 
 All types are prefixed with `dev.flyerbase.`.

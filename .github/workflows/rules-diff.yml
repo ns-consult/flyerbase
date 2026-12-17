@@ -1,0 +1,64 @@
+name: rules-diff
+
+# Replays recorded requests against the rulesets a pull request changes and
+# posts the semantic diff as one PR comment (spec section 8, issue #90).
+# Add the label "rules: no decision changes" to fail the check on any flip.
+
+on:
+  pull_request:
+    paths:
+      - "**/*.cedar"
+      - "**/*.cedarschema"
+      - "**/replay/**"
+      - "internal/rules/**"
+      - "cmd/flyerbase-rules/**"
+      - "hack/rules-diff.sh"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: rules-diff-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diff:
+    name: Ruleset replay diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Replay
+        id: replay
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          FAIL_ON_CHANGE: "${{ contains(github.event.pull_request.labels.*.name, 'rules: no decision changes') && '1' || '0' }}"
+        run: |
+          set +e
+          hack/rules-diff.sh "$BASE" > report.md
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Post or update the PR comment
+        # Fork PRs get a read-only token; the job summary still has the report.
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" \
+            --jq '[.[] | select(.body | startswith("<!-- flyerbase-rules-diff -->"))][0].id // empty')
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@report.md >/dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@report.md >/dev/null
+          fi
+      - name: Fail on decision changes when the label asks for it
+        if: steps.replay.outputs.rc != '0'
+        run: exit 1

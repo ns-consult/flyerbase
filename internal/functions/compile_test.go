@@ -11,19 +11,19 @@ import (
 func TestCompile(t *testing.T) {
 	cases := []struct {
 		name    string
-		trigger v1alpha1.Trigger
+		trigger v1alpha1.FunctionTrigger
 		want    v1alpha1.CompiledTrigger
 	}{
-		{"document", v1alpha1.Trigger{Document: &v1alpha1.DocumentTrigger{Path: "events/{id}", On: []v1alpha1.DocumentOp{"created", "updated"}}},
+		{"document", v1alpha1.FunctionTrigger{Document: &v1alpha1.DocumentTrigger{Path: "events/{id}", On: []v1alpha1.DocumentOp{"created", "updated"}}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_DB_DEFAULT", Filter: "fb.demo.dev.db.default.doc.events.*",
 				Types: []string{event.DocumentCreated, event.DocumentUpdated}}},
-		{"document, other database, recursive", v1alpha1.Trigger{Document: &v1alpha1.DocumentTrigger{Database: "audit", Path: "users/{uid}/{rest=**}"}},
+		{"document, other database, recursive", v1alpha1.FunctionTrigger{Document: &v1alpha1.DocumentTrigger{Database: "audit", Path: "users/{uid}/{rest=**}"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_DB_AUDIT", Filter: "fb.demo.dev.db.audit.doc.users.*.>"}},
-		{"storage prefix", v1alpha1.Trigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "users/"}},
+		{"storage prefix", v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "users/"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_STORAGE", Filter: "fb.demo.dev.bucket.uploads.obj.users.>", Types: []string{event.ObjectFinalized}}},
-		{"storage, escaped prefix", v1alpha1.Trigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "flyers.2026"}},
+		{"storage, escaped prefix", v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "flyers.2026"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_STORAGE", Filter: "fb.demo.dev.bucket.uploads.obj.flyers~2E2026.>", Types: []string{event.ObjectFinalized}}},
-		{"whole bucket", v1alpha1.Trigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads"}},
+		{"whole bucket", v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_STORAGE", Filter: "fb.demo.dev.bucket.uploads.obj.>", Types: []string{event.ObjectFinalized}}},
 	}
 	for _, c := range cases {
@@ -37,7 +37,7 @@ func TestCompile(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range []v1alpha1.Trigger{
+	for _, bad := range []v1alpha1.FunctionTrigger{
 		{},
 		{Document: &v1alpha1.DocumentTrigger{Path: "events/{id}"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}},
 		{Storage: &v1alpha1.StorageTrigger{Bucket: "Bad_Bucket"}},
