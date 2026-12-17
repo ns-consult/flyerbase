@@ -5,6 +5,7 @@
 | Status | Accepted baseline. Decisions 1 to 3 in section 16 were confirmed by Nick on 2026-12-17. |
 | Date | 2026-12-17 |
 | Scope | Whole-platform architecture. No code exists yet. |
+| Companion | [Agents, swarms and the mesh-of-meshes lens](agents.md) |
 
 Flyerbase is an open source, event-driven application platform with the developer
 experience of Firebase, running entirely on Kubernetes and assembled from CNCF and
@@ -311,6 +312,10 @@ Every event is a CloudEvents 1.0 record. Standard attributes plus documented ext
   "authtype": "user",
   "authid": "alice",
   "rulesetrevision": "rs-0042",
+  "correlationid": "01JFB6Y2ZK8M4V0N3Q7R5T1W9A",
+  "causationid": "01JFB6Y2ZK8M4V0N3Q7R5T1W9A",
+  "hops": 1,
+  "sensitivity": "internal",
   "data": {
     "old": { "title": "Draft", "ownerId": "alice" },
     "new": { "title": "Hello", "ownerId": "alice" },
@@ -325,6 +330,13 @@ Every event is a CloudEvents 1.0 record. Standard attributes plus documented ext
 - `rulesetrevision` records which rules allowed the write, which makes audits and
   rule canaries explainable after the fact.
 - `traceparent` continues the client's trace into every consumer.
+- `correlationid`, `causationid` and `hops` record what caused what. They give
+  lineage, and they let the dispatcher stop runaway chains of events triggering
+  events. They are in the envelope from the first version because adding them
+  later would mean rewriting history.
+- `sensitivity` lets rules govern where an event may be delivered.
+- Agent-related fields (`onbehalfof`, `agentrevision`, `approvalid`, `purpose`,
+  `taint`) are defined in the [agents companion](agents.md).
 
 ### Event families
 
@@ -595,6 +607,7 @@ security. Functions do not get an unconditional admin bypass.
 | Anonymous user | Anonymous ID token | Only what rules allow |
 | Unauthenticated | No token | Only what rules allow for the public |
 | Function or workload | Workload identity (SPIFFE ID or service account token) | Only what its `Function` resource is granted, compiled into policies |
+| Agent | Workload identity, plus an on-behalf-of token when acting for a user | The intersection of its own grant, the user's permissions and the delegated scope. See the [agents companion](agents.md). |
 | Operator | Cluster identity | Explicit admin policies, always logged |
 
 ### Policy language
@@ -808,6 +821,8 @@ Caveats to design for:
 | `Site`, `SiteRelease` | Hosting |
 | `AuthConfig`, `AppAttestation` | Identity settings |
 | `Release` | Coordinated promotion of a set of revisions |
+| `Contract` | One declaration of a data product that generates its collection, indexes, events, serving surfaces and rule bindings |
+| `Agent`, `Model`, `Swarm` | Agent workloads, model bindings and shared coordination spaces. See the [agents companion](agents.md). |
 
 Flag sets reuse the OpenFeature operator's resource rather than inventing one.
 
@@ -937,11 +952,12 @@ ecosystem), licence (Apache 2.0 assumed), API group and naming.
 | Phase | Outcome |
 |---|---|
 | 0. Spikes | Rule language bake-off. Commit path on JetStream. Knative trigger path on NATS. |
-| 1. Walking skeleton | Gateway, Auth API on Keycloak, single-document CRUD through the log into Postgres, rules engine enforcing, one document trigger invoking one function, all traced. |
+| 1. Walking skeleton | Event envelope including causality fields. Gateway, Auth API on Keycloak, single-document CRUD through the log into Postgres, rules engine enforcing, one document trigger invoking one function, all traced. |
 | 2. Database | Queries and indexes, batches and transactions, realtime listeners, web SDK with offline cache. |
 | 3. Safe change | Revisions and rollouts for functions and rules, shadow evaluation, preview environments, projection generations. |
 | 4. Breadth | Storage, hosting, queues and schedules, config, messaging, app attestation. |
-| 5. Scale | Database sharding, multi-cluster, WebAssembly runtime, object-native projection. |
+| 5. Agents | Agent principal and delegation, event-step runtime, tools over MCP, model gateway, sandboxes, budgets, evaluation-gated rollouts. Depends on phase 3. |
+| 6. Scale | Database sharding, multi-cluster, WebAssembly runtime, object-native projection, cross-project sharing. |
 
 ---
 
