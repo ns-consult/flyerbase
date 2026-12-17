@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://ns-consult.github.io/flyerbase/">Website</a> ·
+  <a href="https://flyer-base.com/">Website</a> ·
   <a href="docs/architecture/spec.md">Architecture spec</a> ·
   <a href="docs/architecture/agents.md">Agents and swarms</a> ·
   <a href="#roadmap">Roadmap</a> ·

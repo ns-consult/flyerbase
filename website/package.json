@@ -1,7 +1,7 @@
 {
   "name": "flyerbase-website",
   "private": true,
-  "description": "The flyerbase.io website, built with Hugo and Docsy",
+  "description": "The flyer-base.com website, built with Hugo and Docsy",
   "license": "Apache-2.0",
   "scripts": {
     "build": "hugo --gc --minify",

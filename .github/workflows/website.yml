@@ -1,8 +1,9 @@
 name: website
 
-# Builds flyerbase.io (Hugo + Docsy, in website/) from website/ and docs/.
+# Builds the flyer-base.com website (Hugo + Docsy, in website/) from website/ and docs/.
 # Pull requests build and link-check it; pushes to main also deploy it to
-# GitHub Pages once Pages is enabled with "GitHub Actions" as the source.
+# GitHub Pages as an optional preview, once Pages is enabled with "GitHub
+# Actions" as the source. Production runs on Knative Serving.
 on:
   pull_request:
     paths: ["website/**", "docs/**", ".github/workflows/website.yml"]

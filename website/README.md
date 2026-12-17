@@ -1,8 +1,10 @@
-# flyerbase.io website
+# flyer-base.com website
 
 The project website: a landing page, the sponsors page and the docs. Built with
 [Hugo](https://gohugo.io) and the [Docsy](https://www.docsy.dev) theme, and
-deployed to GitHub Pages by [`.github/workflows/website.yml`](../.github/workflows/website.yml).
+checked by [`.github/workflows/website.yml`](../.github/workflows/website.yml).
+Production runs on Knative Serving at `https://flyer-base.com/`; GitHub Pages is
+an optional preview.
 
 The docs pages are not copied here. The content adapter in
 `content/docs/_content.gotmpl` reads every Markdown file in the repository's
@@ -32,7 +34,6 @@ make site         # build into website/public
 
 ## Domain
 
-The site is built for `flyerbase.io`. CI takes the base URL from GitHub Pages,
-so until the domain is set up the site serves from the default Pages address.
-To use the domain, point its DNS at GitHub Pages and set it under Settings >
-Pages > Custom domain.
+`baseURL` in `hugo.yaml` is `https://flyer-base.com/`. The GitHub Pages preview
+overrides it with the Pages address, so it works before and after DNS is set up.
+To turn the preview on, set Settings > Pages > Source to GitHub Actions.

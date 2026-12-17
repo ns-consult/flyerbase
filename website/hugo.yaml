@@ -1,8 +1,8 @@
 # Flyerbase website: Hugo + Docsy. Run `make site-serve` from the repo root.
 title: Flyerbase
-# CI passes --baseURL from actions/configure-pages, so a custom domain set in
-# the repository's Pages settings (flyerbase.io) is picked up automatically.
-baseURL: https://flyerbase.io/
+# Production serves from flyer-base.com on Knative Serving. The
+# optional GitHub Pages preview passes its own --baseURL.
+baseURL: https://flyer-base.com/
 locale: en-US
 enableRobotsTXT: true
 enableGitInfo: false
