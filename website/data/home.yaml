@@ -57,11 +57,43 @@ stack:
   - { concern: Observability, project: OpenTelemetry + Prometheus, status: Graduated }
   - { concern: Platform, project: Kubernetes, status: Graduated }
 
+# Keep in step with what has merged on main. Status: done, now (in progress),
+# started, next (planned). `shipped` lists what already works.
 roadmap:
-  - { phase: "0", name: Spikes, text: "Rules language bake-off, commit path on JetStream, triggers on NATS.", status: done }
-  - { phase: "1", name: Walking skeleton, text: "A document write through the log into Postgres, rules enforced, a trigger firing a function, all traced.", status: now }
-  - { phase: "2", name: Database, text: "Queries, indexes, transactions, realtime listeners, a web SDK with an offline cache.", status: next }
-  - { phase: "3", name: Safe change, text: "Revisions and rollouts for functions and rules, preview environments.", status: next }
-  - { phase: "4", name: Breadth, text: "Storage, hosting, queues, schedules, config and messaging.", status: next }
-  - { phase: "5", name: Agents, text: "Agent principals, delegation, tools over MCP, a model gateway, budgets.", status: next }
-  - { phase: "6", name: Scale, text: "Sharding, multi-cluster, a WebAssembly runtime.", status: next }
+  - phase: "0"
+    name: Spikes
+    status: done
+    text: Rules language bake-off, commit path on JetStream, triggers on NATS.
+    shipped: [Cedar kept over Rego, JetStream commit path at 4 ms p99, Thin trigger dispatcher]
+  - phase: "1"
+    name: Walking skeleton
+    status: now
+    text: A document write through the log into Postgres, rules enforced, a trigger firing a function, all traced.
+    shipped: [Data API, Cedar rules engine, Postgres projection, Auth API with Google sign-in, Function resource and templates, Tracing]
+    left: [Helm install and end-to-end test, Deploy functions from source]
+  - phase: "2"
+    name: Database
+    status: now
+    text: Queries, indexes, transactions, realtime listeners, a web SDK with an offline cache.
+    shipped: [Queries and indexes, Transactions with per-document conflicts, WebSocket realtime, Log archive, Projection rebuild]
+    left: [Web SDK, Deploy realtime and archive]
+  - phase: "3"
+    name: Safe change
+    status: now
+    text: Revisions and rollouts for functions and rules, preview environments.
+    shipped: [Rollout engine, Rules shadow and canary, Multi-revision releases, Rules diff on PRs, Rollouts service on GKE]
+    left: [Preview environments per PR, Dry-run deliveries in SDKs]
+  - phase: "4"
+    name: Breadth
+    status: started
+    text: Storage, hosting, queues, schedules, config and messaging.
+    shipped: [Storage API with object events]
+  - phase: "5"
+    name: Agents
+    status: started
+    text: Agent principals, delegation, tools over MCP, a model gateway, budgets.
+    shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary]
+  - phase: "6"
+    name: Scale
+    status: next
+    text: Sharding, multi-cluster, a WebAssembly runtime.

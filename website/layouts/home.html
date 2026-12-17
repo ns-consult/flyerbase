@@ -9,7 +9,8 @@
   <div class="container position-relative">
     <div class="row align-items-center g-5">
       <div class="col-lg-6">
-        <span class="fb-pill"><i class="fa-solid fa-flask"></i> Open source · Apache 2.0 · Early development</span>
+        {{ $p := hugo.Data.progress }}
+        <a class="fb-pill" href="#progress"><i class="fa-solid fa-flask"></i> Pre-alpha · {{ len $p.items }} updates this week · <span class="fb-pill__go">See progress <i class="fa-solid fa-arrow-down"></i></span></a>
         <h1 class="fb-hero__title">The Firebase developer experience, <span class="fb-grad">rebuilt on events.</span></h1>
         <p class="fb-hero__tagline" aria-label="Event-driven backend. Open source. Kubernetes native.">
           <span class="fb-tw">Event-driven backend.</span>
@@ -374,12 +375,65 @@
   </div>
 </section>
 
-<section class="fb-section">
+{{/* Progress: kept in data/progress.yaml and the roadmap in data/home.yaml. */}}
+{{ $p := hugo.Data.progress }}
+<section class="fb-section" id="progress">
   <div class="container">
+    <h2 class="fb-section__title">Where Flyerbase is today</h2>
+    <p class="fb-section__lead">Pre-alpha and moving fast. Everything below runs on a live GKE cluster or in CI. Updated {{ (time $p.updated).Format "2 January 2006" }}.</p>
     <div class="row g-5">
+      <div class="col-lg-6">
+        <h3 class="fb-sub">Latest progress</h3>
+        <ol class="fb-news">
+          {{ range $p.items }}
+          <li>
+            <span class="fb-news__area">{{ .area }}</span>
+            <h4>{{ with .link }}<a href="{{ . | relURL }}">{{ end }}{{ .title }}{{ with .link }}</a>{{ end }}</h4>
+            <p>{{ .text }}</p>
+          </li>
+          {{ end }}
+        </ol>
+        {{ with $p.demo }}
+        <div class="fb-demo-meter">
+          <div class="fb-demo-meter__head"><strong>{{ .title }}</strong><span>{{ .done }} of {{ .total }} steps</span></div>
+          <div class="fb-demo-meter__bar"><span style="width: {{ div (mul .done 100) .total }}%"></span></div>
+          <p>{{ .note }}</p>
+        </div>
+        {{ end }}
+      </div>
+      <div class="col-lg-6">
+        <h3 class="fb-sub">Roadmap</h3>
+        <div class="fb-roadmap">
+          {{ range hugo.Data.home.roadmap }}
+          <div class="fb-phase fb-phase--{{ .status }}">
+            <div class="fb-phase__num">{{ .phase }}</div>
+            <div>
+              <h4>{{ .name }}
+                {{ if eq .status "done" }}<span class="fb-badge fb-badge--graduated">Done</span>
+                {{ else if eq .status "now" }}<span class="fb-badge fb-badge--incubating">In progress</span>
+                {{ else if eq .status "started" }}<span class="fb-badge fb-badge--sandbox">Started</span>{{ end }}</h4>
+              <p>{{ .text }}</p>
+              {{ with .shipped }}<ul class="fb-shipped">{{ range . }}<li><i class="fa-solid fa-check"></i> {{ . }}</li>{{ end }}</ul>{{ end }}
+              {{ with .left }}<ul class="fb-left">{{ range . }}<li><i class="fa-regular fa-circle"></i> {{ . }}</li>{{ end }}</ul>{{ end }}
+            </div>
+          </div>
+          {{ end }}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt">
+  <div class="container">
+    <div class="row g-5 align-items-center">
       <div class="col-lg-6">
         <h2 class="fb-section__title text-start">Run it locally</h2>
         <p>One command builds a kind cluster with NATS JetStream, Knative, CloudNativePG and cert-manager, all pinned.</p>
+        <a class="fb-link" href="{{ relref . "/docs/getting-started" }}">Full getting started guide <i class="fa-solid fa-arrow-right"></i></a>
+        <p class="mt-3">Or <a href="{{ "demo/" | relURL }}">try the live demo</a>: sign in with Google and inspect the tokens Flyerbase issues.</p>
+      </div>
+      <div class="col-lg-6">
         <div class="fb-terminal">
           <div class="fb-terminal__bar"><span></span><span></span><span></span></div>
 <pre><code><span class="c"># clone and bring up the platform</span>
@@ -388,21 +442,6 @@ cd flyerbase
 make dev-up
 <span class="c"># build the services, run the tests</span>
 make build test</code></pre>
-        </div>
-        <a class="fb-link" href="{{ relref . "/docs/getting-started" }}">Full getting started guide <i class="fa-solid fa-arrow-right"></i></a>
-      </div>
-      <div class="col-lg-6">
-        <h2 class="fb-section__title text-start">Roadmap</h2>
-        <div class="fb-roadmap">
-          {{ range $d.roadmap }}
-          <div class="fb-phase fb-phase--{{ .status }}">
-            <div class="fb-phase__num">{{ .phase }}</div>
-            <div>
-              <h3>{{ .name }} {{ if eq .status "done" }}<span class="fb-badge fb-badge--graduated">Done</span>{{ else if eq .status "now" }}<span class="fb-badge fb-badge--incubating">In progress</span>{{ end }}</h3>
-              <p>{{ .text }}</p>
-            </div>
-          </div>
-          {{ end }}
         </div>
       </div>
     </div>

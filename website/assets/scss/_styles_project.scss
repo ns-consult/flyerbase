@@ -499,3 +499,33 @@ $fb-grad: linear-gradient(90deg, #00c2ff 0%, #3b82f6 45%, #5b3df5 100%);
   .fb-section--dark .container { overflow-x: auto; }
   .fb-gate__policy { font-size: .68rem; }
 }
+
+// Progress section
+a.fb-pill { text-decoration: none; transition: background .2s, border-color .2s; }
+a.fb-pill:hover { background: rgba(0, 194, 255, 0.16); border-color: rgba(0, 194, 255, 0.6); color: #bff0ff; }
+.fb-pill__go { font-weight: 600; color: #fff; }
+.fb-sub { font-size: 1.25rem; font-weight: 800; color: $fb-navy; margin-bottom: 1rem; }
+.fb-news {
+  list-style: none; padding: 0; margin: 0 0 1.5rem; border-left: 2px solid #e3e8f4;
+  li { position: relative; padding: 0 0 1.1rem 1.25rem; }
+  li::before { content: ""; position: absolute; left: -6px; top: .35rem; width: 10px; height: 10px; border-radius: 50%; background: $fb-grad; }
+  h4 { font-size: 1.02rem; font-weight: 700; margin: .1rem 0 .2rem; a { color: $fb-navy; text-decoration: none; } a:hover { color: #1a66d6; } }
+  p { margin: 0; color: #4a5875; font-size: .92rem; }
+  &__area { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: $fb-indigo; }
+}
+.fb-demo-meter {
+  background: #f5f7fc; border: 1px solid #e3e8f4; border-radius: .9rem; padding: 1rem 1.2rem;
+  &__head { display: flex; justify-content: space-between; color: $fb-navy; span { color: #6a7896; font-size: .9rem; } }
+  &__bar { height: .6rem; background: #e3e8f4; border-radius: 999px; overflow: hidden; margin: .6rem 0;
+    span { display: block; height: 100%; background: $fb-grad; border-radius: 999px; } }
+  p { margin: 0; color: #4a5875; font-size: .9rem; }
+}
+.fb-phase h4 { font-size: 1.1rem; font-weight: 700; color: $fb-navy; margin: .2rem 0; }
+.fb-phase--started .fb-phase__num { background: #fff3dc; color: #9a5b00; }
+.fb-shipped, .fb-left {
+  list-style: none; padding: 0; margin: .5rem 0 0; display: flex; flex-wrap: wrap; gap: .35rem;
+  li { font-size: .78rem; border-radius: 999px; padding: .15rem .6rem; }
+}
+.fb-shipped li { background: #e1f5ea; color: #13794a; i { font-size: .7rem; margin-right: .15rem; } }
+.fb-left li { background: #f1f4fb; color: #6a7896; i { font-size: .7rem; margin-right: .15rem; } }
+#progress { scroll-margin-top: 4.5rem; }

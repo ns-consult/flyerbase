@@ -11,7 +11,7 @@
   {{- $.AddPage (dict "kind" "section" "path" $path "title" $m.title "description" $m.description "weight" $m.weight "content" (dict "mediaType" "text/markdown" "value" "")) -}}
 {{- end -}}
 
-{{- $guideOrder := dict "dev" 1 "events" 2 "data-api" 3 "rules" 4 "auth-api" 5 "storage" 6 "edge" 7 "observability" 8 -}}
+{{- $guideOrder := dict "dev" 1 "events" 2 "data-api" 3 "projections" 4 "realtime" 5 "rules" 6 "auth-api" 7 "functions" 8 "agents" 9 "rollouts" 10 "storage" 11 "archive" 12 "edge" 13 "observability" 14 -}}
 {{- $archOrder := dict "spec" 1 "agents" 2 -}}
 
 {{- range resources.Match "repodocs/**.md" -}}
