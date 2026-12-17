@@ -1,0 +1,15 @@
+# Local dev only: run the edge Envoy as a ClusterIP service with one replica.
+# On GKE the default (a LoadBalancer service) is what we want.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: dev
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: ClusterIP
+      envoyDeployment:
+        replicas: 1

@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fb-demo-dev
+  labels:
+    flyerbase.dev/edge: enabled
+    flyerbase.dev/project: demo
+    flyerbase.dev/env: dev

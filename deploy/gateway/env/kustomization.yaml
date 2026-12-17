@@ -1,0 +1,14 @@
+# Edge routes and policies for one project env, shown for project "demo",
+# env "dev". The Helm chart (issue #20) templates these values:
+#   namespace   fb-{project}-{env}
+#   hostname    {project}-{env}.flyerbase.localhost
+#   issuer      http://{hostname}/auth   (the Auth API's -issuer)
+#   audience    fb-{project}-{env}
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fb-demo-dev
+resources:
+  - namespace.yaml
+  - routes.yaml
+  - security.yaml
+  - traffic.yaml

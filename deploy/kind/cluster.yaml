@@ -8,7 +8,9 @@ name: flyerbase
 nodes:
   - role: control-plane
     # NodePorts 30080 and 30443 answer on localhost:8080 and 8443. Kourier
-    # uses them today; Envoy Gateway takes them over in issue #17.
+    # uses them today. Envoy Gateway (issue #17) is reached by port-forward
+    # until functions are routed through it too (issue #18), then it takes
+    # these ports over.
     extraPortMappings:
       - containerPort: 30080
         hostPort: 8080

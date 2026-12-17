@@ -3,19 +3,21 @@ package dataapi
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
-// PayloadHeader carries the verified token claims from the gateway, as
-// base64url JSON. Envoy Gateway's JWT filter forwards them this way; the
-// Data API is never exposed without the gateway in front.
+// PayloadHeader carries token claims as base64url JSON. It is read only
+// when API.TrustPayloadHeader is set (tests, local development); the
+// gateway strips it from every inbound request.
 const PayloadHeader = "X-Jwt-Payload"
 
 // Claims are the token claims the Data API understands.
@@ -28,17 +30,43 @@ type Claims struct {
 	Kind        string   `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
 }
 
-// PrincipalFrom reads the caller from the gateway's header. No header means
-// an unauthenticated caller.
+var unauthenticated = Principal{AuthType: event.AuthUnauthenticated}
+
+// principal reads the caller from the request. A request with no
+// credentials is an unauthenticated caller; a bad token is an error.
+func (a *API) principal(r *http.Request) (Principal, error) {
+	if a.Verifier != nil {
+		tok, ok := authn.BearerToken(r)
+		if !ok {
+			return unauthenticated, nil
+		}
+		raw, err := a.Verifier.Verify(r.Context(), tok)
+		if err != nil {
+			return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
+		}
+		return principalFromClaims(raw)
+	}
+	if a.TrustPayloadHeader {
+		return PrincipalFrom(r)
+	}
+	return unauthenticated, nil
+}
+
+// PrincipalFrom reads the caller from X-Jwt-Payload without verifying it.
+// No header means an unauthenticated caller.
 func PrincipalFrom(r *http.Request) (Principal, error) {
 	h := r.Header.Get(PayloadHeader)
 	if h == "" {
-		return Principal{AuthType: event.AuthUnauthenticated}, nil
+		return unauthenticated, nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(h, "="))
 	if err != nil {
 		return Principal{}, ErrBadInput
 	}
+	return principalFromClaims(raw)
+}
+
+func principalFromClaims(raw []byte) (Principal, error) {
 	var c Claims
 	if err := json.Unmarshal(raw, &c); err != nil || c.Sub == "" {
 		return Principal{}, ErrBadInput
@@ -77,7 +105,7 @@ func (a *API) Handler() http.Handler {
 func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	docPath := strings.TrimPrefix(r.URL.Path, "/v1/documents/")
-	p, err := PrincipalFrom(r)
+	p, err := a.principal(r)
 	if err != nil {
 		fail(w, err)
 		return
@@ -154,8 +182,12 @@ func reply(w http.ResponseWriter, status int, v any) {
 func fail(w http.ResponseWriter, err error) {
 	status := Status(err)
 	msg := err.Error()
-	if status == http.StatusInternalServerError {
+	switch status {
+	case http.StatusInternalServerError:
 		msg = "internal error"
+	case http.StatusUnauthorized:
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		msg = "invalid token"
 	}
 	reply(w, status, map[string]string{"error": msg})
 }

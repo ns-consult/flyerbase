@@ -1,0 +1,28 @@
+# A route-wide ceiling, enforced by each Envoy replica (a local limit).
+# Per-caller limits keyed on the verified subject need Envoy's global rate
+# limit service; they come with quotas in a later phase.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: data-limits
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: data
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - limit:
+            requests: 1000
+            unit: Second
+  timeout:
+    http:
+      requestTimeout: 15s
+  retry:
+    numRetries: 2
+    retryOn:
+      # Only failures where the request never reached the service, so a write
+      # is never sent twice.
+      triggers: [connect-failure, refused-stream]
