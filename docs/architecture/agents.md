@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft for review |
+| Status | Accepted baseline, merged at Nick's request on 2026-12-17. The recommendations in section 10 are the working defaults until a spike says otherwise. |
 | Date | 2026-12-17 |
 | Extends | [Architecture spec](spec.md) |
 
