@@ -18,6 +18,18 @@ jobs:
     name: Go build, test and lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      # Integration tests (projection, Data API) use it; NATS is embedded.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: fb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
