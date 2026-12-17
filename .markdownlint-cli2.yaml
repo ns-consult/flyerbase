@@ -1,0 +1,12 @@
+# Markdown lint for README, CONTRIBUTING and docs/.
+config:
+  default: true
+  MD013: false        # line length: prose wraps freely, tables do not
+  MD033: false        # inline HTML: the README banner and badges need it
+  MD041: false        # first line heading: the README opens with the banner
+  MD024:
+    siblings_only: true
+  MD060: false        # table column style: pipes are not aligned by hand
+ignores:
+  - "**/node_modules/**"
+  - ".venv/**"

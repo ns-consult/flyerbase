@@ -61,7 +61,7 @@ spikes that should still validate each choice.
 
 ## 2. Goals, non-goals and principles
 
-**Goals**
+### Goals
 
 - Cover the Firebase "Build" surface: auth, document database with realtime sync,
   object storage, functions with triggers, hosting, push messaging, remote config,
@@ -72,7 +72,7 @@ spikes that should still validate each choice.
   shadowed, canaried, switched and rolled back.
 - Speak open protocols at every seam so each component can be replaced.
 
-**Non-goals for the first versions**
+### Non-goals for the first versions
 
 - Wire compatibility with Firebase SDKs or the Firestore protocol. The API should
   feel familiar, not be a clone. A rules transpiler is a possible later migration aid.
@@ -80,7 +80,7 @@ spikes that should still validate each choice.
   generative AI features. Section 5 notes where they would plug in.
 - A hosted multi-tenant SaaS. Tenancy is designed in, operating a public service is not.
 
-**Principles**
+### Principles
 
 1. **The log is the database. Stores are caches.** If a store can be rebuilt from
    the log and object storage, losing it is an inconvenience and replacing it is a
@@ -355,7 +355,7 @@ Every event is a CloudEvents 1.0 record. Standard attributes plus documented ext
 
 Subjects encode identity so that wildcard subscriptions express path patterns directly.
 
-```
+```text
 fb.{project}.{env}.db.{database}.doc.{collection}.{docId}[.{subcollection}.{docId}...]
 fb.{project}.{env}.bucket.{bucket}.obj.{encodedPath}
 fb.{project}.{env}.auth.user.{uid}
@@ -444,7 +444,7 @@ decision 4.
 
 ### Model
 
-```
+```text
 Project
  └─ Environment            (prod, staging, pr-128 ...)
      └─ Database           (kind: document | tree)
@@ -616,7 +616,7 @@ Recommendation: **Cedar**, with **OpenFGA** for relationship data.
 
 A Firebase rule and its Cedar equivalent:
 
-```
+```text
 match /databases/{db}/documents/posts/{postId} {
   allow read:   if resource.data.visibility == "public"
                 || request.auth.uid == resource.data.ownerId;
@@ -888,6 +888,7 @@ and the spikes still run in phase 0, now as validation with a stated condition f
 reopening the decision rather than as a choice between options.
 
 **1. Authorization language.** Decided: Cedar plus OpenFGA.
+
 - Alternative A: OPA with Rego. Graduated, the most mature, partial evaluation is
   long established. Rego is harder for application developers than Firebase rules.
   Its creators moved from Styra to Apple in August 2025 with governance and
@@ -902,6 +903,7 @@ reopening the decision rather than as a choice between options.
   without contortions.
 
 **2. Log-first or store-first.** Decided: log-first.
+
 - Alternative: commit to Postgres and derive events from its write-ahead log with
   an outbox. Simpler transactions and queries, weaker replay and decoupling.
 - Validate by: a spike of the commit path measuring commit latency, read-your-writes
@@ -909,6 +911,7 @@ reopening the decision rather than as a choice between options.
   exceeds roughly 50 ms on modest hardware.
 
 **3. NATS or Kafka.** Decided: NATS JetStream.
+
 - Alternative: Kafka through Strimzi, with tiered storage today and diskless
   topics when they ship.
 - Validate by: the same spike as decision 2. Reopen if long retention in the hot
@@ -949,7 +952,6 @@ Flagger, or a small custom controller.
 **10. Realtime Database compatibility.** A separate tree-shaped database kind, or
 just presence and disconnect hooks on the document model.
 
-
 ---
 
 ## 17. Suggested phases
@@ -971,36 +973,39 @@ just presence and disconnect hooks on the document model.
 Checked on 2026-12-17.
 
 Firebase
-- Product catalogue: https://firebase.google.com/products-build
-- Cloud Functions generations compared: https://firebase.google.com/docs/functions/version-comparison
-- Firestore triggers and their limitations: https://firebase.google.com/docs/firestore/extend-with-functions-2nd-gen
-- Managing and deploying Security Rules: https://firebase.google.com/docs/rules/manage-deploy
-- Environments guidance: https://firebase.google.com/docs/projects/dev-workflows/overview-environments
-- Traffic splitting for 2nd gen functions via Cloud Run: https://codelabs.developers.google.com/codelabs/revisions-2nd-gen-cloud-functions-traffic-splitting-gradual-rollout-rollbacks
-- Cloud Next 2026 announcements: https://firebase.blog/posts/2026/04/Cloud-Next-2026-announcements
+
+- Product catalogue: <https://firebase.google.com/products-build>
+- Cloud Functions generations compared: <https://firebase.google.com/docs/functions/version-comparison>
+- Firestore triggers and their limitations: <https://firebase.google.com/docs/firestore/extend-with-functions-2nd-gen>
+- Managing and deploying Security Rules: <https://firebase.google.com/docs/rules/manage-deploy>
+- Environments guidance: <https://firebase.google.com/docs/projects/dev-workflows/overview-environments>
+- Traffic splitting for 2nd gen functions via Cloud Run: <https://codelabs.developers.google.com/codelabs/revisions-2nd-gen-cloud-functions-traffic-splitting-gradual-rollout-rollbacks>
+- Cloud Next 2026 announcements: <https://firebase.blog/posts/2026/04/Cloud-Next-2026-announcements>
 
 CNCF and project maturity
-- Graduated and incubating project list: https://www.cncf.io/projects/
-- Knative graduation: https://www.cncf.io/announcements/2025/10/08/cloud-native-computing-foundation-announces-knatives-graduation/
-- Knative 1.22 release notes: https://knative.dev/blog/releases/announcing-knative-v1-22-release/
-- NATS graduation coverage: https://cloudnativenow.com/uncategorized/cncf-graduates-nats-messaging-and-streaming-project/
-- NATS 2.12 and 2.14 features: https://docs.nats.io/release-notes/whats_new/whats_new_212 and https://docs.nats.io/release-notes/whats_new/whats_new_214
-- Kafka diskless topics accepted: https://aiven.io/blog/kip-1150-accepted-and-the-road-ahead
-- CloudNativePG 1.31 and incubation: https://www.postgresql.org/about/news/cloudnativepg-1310-and-1303-released-3480/
-- OpenFGA incubation: https://www.cncf.io/blog/2025/11/11/openfga-becomes-a-cncf-incubating-project/
-- Cedar joins the CNCF Sandbox: https://www.infoq.com/news/2026/01/cedar-joins-cncf-sandbox
-- OPA maintainers' note: https://openpolicyagent.org/blog/note-from-teemu-tim-and-torin-to-the-open-policy-agent-community-2dbbfe494371
-- AuthZEN Authorization API 1.0: https://openid.net/specs/authorization-api-1_0-final.html
-- Dapr 1.18: https://blog.dapr.io/posts/2026/06/10/dapr-v1.18-is-now-available/
-- Envoy Gateway 1.7: https://gateway.envoyproxy.io/news/releases/v1.7/
-- Buildpacks graduation: https://www.cncf.io/announcements/2026/08/11/cncf-announces-graduation-of-cloud-native-buildpacks/
+
+- Graduated and incubating project list: <https://www.cncf.io/projects/>
+- Knative graduation: <https://www.cncf.io/announcements/2025/10/08/cloud-native-computing-foundation-announces-knatives-graduation/>
+- Knative 1.22 release notes: <https://knative.dev/blog/releases/announcing-knative-v1-22-release/>
+- NATS graduation coverage: <https://cloudnativenow.com/uncategorized/cncf-graduates-nats-messaging-and-streaming-project/>
+- NATS 2.12 and 2.14 features: <https://docs.nats.io/release-notes/whats_new/whats_new_212> and <https://docs.nats.io/release-notes/whats_new/whats_new_214>
+- Kafka diskless topics accepted: <https://aiven.io/blog/kip-1150-accepted-and-the-road-ahead>
+- CloudNativePG 1.31 and incubation: <https://www.postgresql.org/about/news/cloudnativepg-1310-and-1303-released-3480/>
+- OpenFGA incubation: <https://www.cncf.io/blog/2025/11/11/openfga-becomes-a-cncf-incubating-project/>
+- Cedar joins the CNCF Sandbox: <https://www.infoq.com/news/2026/01/cedar-joins-cncf-sandbox>
+- OPA maintainers' note: <https://openpolicyagent.org/blog/note-from-teemu-tim-and-torin-to-the-open-policy-agent-community-2dbbfe494371>
+- AuthZEN Authorization API 1.0: <https://openid.net/specs/authorization-api-1_0-final.html>
+- Dapr 1.18: <https://blog.dapr.io/posts/2026/06/10/dapr-v1.18-is-now-available/>
+- Envoy Gateway 1.7: <https://gateway.envoyproxy.io/news/releases/v1.7/>
+- Buildpacks graduation: <https://www.cncf.io/announcements/2026/08/11/cncf-announces-graduation-of-cloud-native-buildpacks/>
 
 Storage and data
-- MinIO community edition status: https://glukhov.org/data-infrastructure/object-storage/minio-dead/
-- DocumentDB 1.0: https://infoq.com/news/2026/11/mongodb-compatible-documentdb
-- Neon operator announcement: https://news.lavx.hu/article/molnett-unveils-neon-operator-self-host-neon-s-serverless-postgres-on-your-kubernetes-cluster
-- SlateDB joins Commonhaus: https://github.com/commonhaus/foundation/discussions/213
-- Identity provider licences compared: https://skycloak.io/blog/open-source-authentication-comparison-2026/
+
+- MinIO community edition status: <https://glukhov.org/data-infrastructure/object-storage/minio-dead/>
+- DocumentDB 1.0: <https://infoq.com/news/2026/11/mongodb-compatible-documentdb>
+- Neon operator announcement: <https://news.lavx.hu/article/molnett-unveils-neon-operator-self-host-neon-s-serverless-postgres-on-your-kubernetes-cluster>
+- SlateDB joins Commonhaus: <https://github.com/commonhaus/foundation/discussions/213>
+- Identity provider licences compared: <https://skycloak.io/blog/open-source-authentication-comparison-2026/>
 
 Not checked against a current source, stated from general knowledge: the Firebase
 Authentication, Hosting, Cloud Messaging, Remote Config and App Check behaviours in

@@ -26,8 +26,8 @@ make build test lint     # what CI runs for Go
 ## Pull requests
 
 - One issue per PR, with `Closes #N` in the description.
-- CI must pass: Go build, test and lint, Markdown lint and link check, Cedar
-  policy validation.
+- CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) must pass: Go build,
+  test and lint, Markdown lint and link check, Cedar policy validation.
 - Keep commits readable; we squash on merge.
 - New Go code gets tests. New Cedar rules get allow and deny cases.
 
