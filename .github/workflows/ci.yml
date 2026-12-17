@@ -17,7 +17,9 @@ jobs:
   go:
     name: Go build, test and lint
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Cold builds of the Kubernetes client libraries with -race take several
+    # minutes; the module and build cache brings later runs back down.
+    timeout-minutes: 25
     services:
       # Integration tests (projection, Data API) use it; NATS is embedded.
       postgres:
