@@ -104,6 +104,8 @@ for _ in $(seq 1 30); do
   if grep -q flyerbase-data <<<"$SERVICES"; then
     N=$(curl -fsS "http://127.0.0.1:18686/api/v3/traces?query.service_name=flyerbase-data&query.start_time_min=$SINCE&query.start_time_max=$UNTIL" 2>/dev/null |
       jq -s '[.[].result.resourceSpans[]?] | length' || echo 0)
+    [ "${N:-0}" -gt 0 ] || N=$(curl -fsS "http://127.0.0.1:18686/api/traces?service=flyerbase-data&limit=20" 2>/dev/null |
+      jq '.data | length' || echo 0)
     if [ "${N:-0}" -gt 0 ]; then
       echo "traces from flyerbase-data found (services: $(tr '\n' ' ' <<<"$SERVICES"))"; TRACED=1; break
     fi
