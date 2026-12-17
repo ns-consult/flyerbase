@@ -1,0 +1,26 @@
+# Architecture decision records
+
+Small, dated records of decisions that shape Flyerbase. The
+[architecture spec](../architecture/spec.md) explains the whole design; an ADR
+records one decision, why it was made, and what would make us revisit it.
+
+## Process
+
+1. Copy [`template.md`](template.md) to `NNNN-short-title.md` with the next number.
+2. Open a PR with status `Proposed`. Discussion happens on the PR.
+3. Merge with status `Accepted` once the decision is made. Link it from the spec
+   if it settles one of the open decisions in section 16.
+4. Never rewrite an accepted ADR's decision. To change it, write a new ADR that
+   supersedes it and set the old one's status to `Superseded by ADR-NNNN`.
+
+Every ADR carries a **reopen condition**: the evidence that would make us change
+our minds. Spikes and production data are checked against it.
+
+## Index
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-cedar-plus-openfga.md) | Cedar for rules, OpenFGA for relationships | Accepted |
+| [0002](0002-log-first-persistence.md) | The event log is the source of truth | Accepted |
+| [0003](0003-nats-jetstream-backbone.md) | NATS JetStream is the event backbone | Accepted |
+| [0004](0004-project-basics.md) | Go, Apache 2.0, API group `flyerbase.dev` | Accepted |
