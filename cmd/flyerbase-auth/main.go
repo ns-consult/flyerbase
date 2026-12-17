@@ -96,6 +96,9 @@ func run() error {
 		Hooks:    &auth.Hooks{URLs: cfg.Hooks, Timeout: *hookTimeout},
 		Config:   cfg,
 	}
+	if len(cfg.EventStreams) > 0 {
+		svc.Events = auth.JetStreamEvents{JS: js, Streams: cfg.EventStreams}
+	}
 
 	srv := &http.Server{Addr: *addr, Handler: auth.CORS(splitList(*corsOrigins), svc.Handler()), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

@@ -22,6 +22,8 @@ type Service struct {
 	Dir      *Directory
 	Hooks    *Hooks
 	Config   *Config
+	// Events, when set, enables event delegation (DelegateForEvent).
+	Events EventLookup
 }
 
 // Token is what every sign-in and exchange returns. Field names follow

@@ -63,6 +63,7 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` = provider ID token, `subject_token_type` = `urn:ietf:params:oauth:token-type:id_token` | Sign-in. Creates the user on first sign-in. |
 | token exchange | `subject_token` = Kubernetes service account token, `subject_token_type` = `urn:ietf:params:oauth:token-type:jwt` | The workload's token, or the agent's own token (its full grant, acting for no one). |
 | token exchange | `subject_token` = user token or on-behalf-of token, `actor_token` = the agent's service account token, optional `scope` | An on-behalf-of token for the agent. |
+| token exchange | `subject_token` = `{sequence}:{event id}`, `subject_token_type` = `urn:flyerbase:params:oauth:token-type:event`, `actor_token` = the agent's service account token | An on-behalf-of token for whoever caused that event. See [Event delegation](#event-delegation). |
 
 Every response has the RFC 6749 shape: `access_token`, `token_type`, `expires_in`,
 `issued_token_type`, and where relevant `refresh_token`, `scope` and `uid`.
@@ -81,8 +82,29 @@ The token never outlives the subject token, `hops` grows by one per agent up to
 
 This covers the token half of
 [agents section 5](architecture/agents.md#5-authorization-for-agents). The
-rules engine half, evaluating the agent and then the user, belongs to the
-agent principal work (#32).
+rules engine half, evaluating the agent and then the user, is in
+[rules](rules.md#agents).
+
+## Event delegation
+
+An agent woken by an event has no user token to exchange. Instead it names
+the event that woke it, by stream sequence and id, and the Auth API looks it
+up in the streams listed in `eventStreams`. The authority it hands out is
+that of whoever caused the event as the log recorded it: the event's author,
+or the user an agent author was acting for. What the event's content says
+plays no part, which is what keeps a prompt-injected flyer from borrowing
+anyone's authority.
+
+- The event must exist at that sequence with that id, be of a type listed in
+  the agent's `triggers`, and be younger than `maxEventAge` (default a week,
+  so prompt replays still work).
+- System and workload events delegate nothing.
+- `obo_roles` are the user's current roles from the directory.
+- `scope` is the agent's grant, `hops` is the event's hops plus one, capped
+  by `maxHops`. The token lives five minutes.
+
+The agent runtime does this exchange for agents with
+`delegation.mode: onBehalfOf`; see [agents](agents.md).
 
 ## Blocking hooks
 

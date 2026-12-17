@@ -257,3 +257,20 @@ func Deploy(project, env, rolloutID string) string {
 func DeployFilter(project, env string) string {
 	return fmt.Sprintf("%s.%s.%s.deploy.>", Root, project, env)
 }
+
+// AgentPrefix is the subject prefix for one agent's events in a project
+// environment: sessions, usage and loop detections. The stream is
+// EnvStream(project, env, "AGENTS") over fb.{p}.{e}.agent.>.
+func AgentPrefix(project, env, agent string) string {
+	return fmt.Sprintf("%s.%s.%s.agent.%s", Root, project, env, Escape(agent))
+}
+
+// AgentSession is the subject of one agent session's steps.
+func AgentSession(project, env, agent, session string) string {
+	return AgentPrefix(project, env, agent) + ".session." + Escape(session)
+}
+
+// AgentUsage is the subject of the model gateway's usage events for an agent.
+func AgentUsage(project, env, agent string) string {
+	return AgentPrefix(project, env, agent) + ".usage"
+}
