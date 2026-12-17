@@ -1,0 +1,12 @@
+# Cluster-wide: the Function CRD, the controller and its RBAC.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../crds
+  - rbac/role.yaml
+  - controller.yaml
+# The images workflow pins a digest here once it builds flyerbase-functions.
+images:
+  - name: flyerbase-functions
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-functions
+    newTag: main

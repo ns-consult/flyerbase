@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: help build test lint fmt tidy clean dev-up dev-down site site-serve
+.PHONY: help build test lint fmt tidy clean generate envtest dev-up dev-down site site-serve
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -19,6 +19,17 @@ lint: ## Run golangci-lint
 
 fmt: ## Format Go code
 	$(GO) fmt ./...
+
+CONTROLLER_GEN := $(GO) run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
+ENVTEST_K8S    := 1.37.0
+
+generate: ## Regenerate deepcopy code, CRDs and controller RBAC from api/ and internal/functions
+	$(CONTROLLER_GEN) object paths=./api/...
+	$(CONTROLLER_GEN) crd:crdVersions=v1 paths=./api/... output:crd:artifacts:config=deploy/crds
+	$(CONTROLLER_GEN) rbac:roleName=flyerbase-functions paths=./internal/functions/... output:rbac:artifacts:config=deploy/functions/rbac
+
+envtest: ## Download API server binaries for controller tests; prints the KUBEBUILDER_ASSETS path
+	@$(GO) run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25 use $(ENVTEST_K8S) -p path
 
 tidy: ## Tidy go.mod
 	$(GO) mod tidy

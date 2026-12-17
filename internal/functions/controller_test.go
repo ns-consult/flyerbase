@@ -1,0 +1,257 @@
+package functions
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+// setup starts an API server (envtest) with the Function CRD and a stand-in
+// Knative Service CRD, and runs the controller against it. It needs
+// KUBEBUILDER_ASSETS; see docs/functions.md.
+func setup(t *testing.T) client.Client {
+	t.Helper()
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Skip("KUBEBUILDER_ASSETS not set")
+	}
+	env := &envtest.Environment{
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "deploy", "crds"), "testdata"},
+		ErrorIfCRDPathMissing: true,
+	}
+	cfg, err := env.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.Stop() })
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"},
+		// Each test starts its own manager in the same process.
+		Controller: config.Controller{SkipNameValidation: ptr.To(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = mgr.Start(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func namespace(t *testing.T, c client.Client, name string, labels map[string]string) {
+	t.Helper()
+	if err := c.Create(context.Background(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// knativeIsReady plays Knative: it marks the Service ready at an address.
+func knativeIsReady(t *testing.T, c client.Client, ns, name string) {
+	t.Helper()
+	ksvc := &unstructured.Unstructured{}
+	ksvc.SetGroupVersionKind(KnativeService)
+	eventually(t, "Knative Service", func() bool {
+		return c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, ksvc) == nil
+	})
+	ksvc.Object["status"] = map[string]any{
+		"address":                 map[string]any{"url": "http://" + name + "." + ns + ".svc.cluster.local"},
+		"latestReadyRevisionName": name + "-00001",
+		"conditions":              []any{map[string]any{"type": "Ready", "status": "True"}},
+	}
+	if err := c.Status().Update(context.Background(), ksvc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func triggers(t *testing.T, c client.Client, ns string) []dispatch.Trigger {
+	t.Helper()
+	var cm corev1.ConfigMap
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: TriggersConfigMap}, &cm); err != nil {
+		return nil
+	}
+	ts, err := dispatch.ParseConfig([]byte(cm.Data[TriggersKey]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ts
+}
+
+func readyCondition(t *testing.T, c client.Client, ns, name string) *metav1.Condition {
+	t.Helper()
+	var fn v1alpha1.Function
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, &fn); err != nil {
+		t.Fatal(err)
+	}
+	return meta.FindStatusCondition(fn.Status.Conditions, "Ready")
+}
+
+func TestFunctionLifecycle(t *testing.T) {
+	c := setup(t)
+	ctx := context.Background()
+	ns := "fb-demo-dev"
+	namespace(t, c, ns, map[string]string{ProjectLabel: "demo", EnvLabel: "dev"})
+
+	fn := &v1alpha1.Function{
+		ObjectMeta: metav1.ObjectMeta{Name: "publisher", Namespace: ns},
+		Spec: v1alpha1.FunctionSpec{
+			Image:    "ghcr.io/ns-consult/publisher@sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			Env:      []corev1.EnvVar{{Name: "SITE", Value: "flyer-base.com"}, {Name: "FLYERBASE_PROJECT", Value: "spoofed"}},
+			Scaling:  v1alpha1.Scaling{MinScale: ptr.To[int32](1), Concurrency: ptr.To[int64](10)},
+			Trigger:  &v1alpha1.FunctionTrigger{Document: &v1alpha1.DocumentTrigger{Path: "events/{id}", On: []v1alpha1.DocumentOp{"updated"}}},
+			Delivery: v1alpha1.Delivery{Ordered: true, Timeout: &metav1.Duration{Duration: 15 * time.Second}},
+		},
+	}
+	if err := c.Create(ctx, fn); err != nil {
+		t.Fatal(err)
+	}
+
+	// The Knative Service is created, owned by the Function, cluster-local.
+	ksvc := &unstructured.Unstructured{}
+	ksvc.SetGroupVersionKind(KnativeService)
+	eventually(t, "Knative Service", func() bool { return c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "publisher"}, ksvc) == nil })
+	if ksvc.GetLabels()["networking.knative.dev/visibility"] != "cluster-local" || len(ksvc.GetOwnerReferences()) != 1 {
+		t.Fatalf("ksvc metadata: %v %v", ksvc.GetLabels(), ksvc.GetOwnerReferences())
+	}
+	containers, _, _ := unstructured.NestedSlice(ksvc.Object, "spec", "template", "spec", "containers")
+	raw, _ := json.Marshal(containers)
+	var cs []corev1.Container
+	_ = json.Unmarshal(raw, &cs)
+	envs := map[string]string{}
+	for _, e := range cs[0].Env {
+		envs[e.Name] = e.Value
+	}
+	if cs[0].Image != fn.Spec.Image || envs["FLYERBASE_PROJECT"] != "demo" || envs["FLYERBASE_FUNCTION"] != "publisher" || envs["SITE"] != "flyer-base.com" {
+		t.Fatalf("container %+v", cs[0])
+	}
+	if minScale, _, _ := unstructured.NestedString(ksvc.Object, "spec", "template", "metadata", "annotations", "autoscaling.knative.dev/min-scale"); minScale != "1" {
+		t.Fatalf("min-scale %q", minScale)
+	}
+
+	// Not ready until Knative is; no trigger for the dispatcher yet.
+	eventually(t, "not-ready condition", func() bool {
+		cond := readyCondition(t, c, ns, "publisher")
+		return cond != nil && cond.Status == metav1.ConditionFalse
+	})
+	if ts := triggers(t, c, ns); len(ts) != 0 {
+		t.Fatalf("trigger before ready: %+v", ts)
+	}
+
+	knativeIsReady(t, c, ns, "publisher")
+	eventually(t, "trigger", func() bool { return len(triggers(t, c, ns)) == 1 })
+	tr := triggers(t, c, ns)[0]
+	if tr.Name != "fn-publisher" || tr.Stream != "FB_DEMO_DEV_DB_DEFAULT" || tr.Filter != "fb.demo.dev.db.default.doc.events.*" ||
+		tr.URL != "http://publisher.fb-demo-dev.svc.cluster.local" || !tr.Ordered || tr.Timeout != 15*time.Second ||
+		len(tr.Types) != 1 || tr.Types[0] != event.DocumentUpdated {
+		t.Fatalf("trigger %+v", tr)
+	}
+	if cond := readyCondition(t, c, ns, "publisher"); cond.Status != metav1.ConditionTrue {
+		t.Fatalf("condition %+v", cond)
+	}
+
+	// Changing the trigger recompiles it.
+	if err := c.Get(ctx, client.ObjectKeyFromObject(fn), fn); err != nil {
+		t.Fatal(err)
+	}
+	fn.Spec.Trigger = &v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads", Prefix: "users"}}
+	if err := c.Update(ctx, fn); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "storage trigger", func() bool {
+		ts := triggers(t, c, ns)
+		return len(ts) == 1 && ts[0].Filter == "fb.demo.dev.bucket.uploads.obj.users.>"
+	})
+
+	// Deleting the Function removes its trigger.
+	if err := c.Delete(ctx, fn); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "trigger removed", func() bool { return len(triggers(t, c, ns)) == 0 })
+}
+
+func TestNotReadyReasons(t *testing.T) {
+	c := setup(t)
+	ctx := context.Background()
+	namespace(t, c, "plain", nil)
+	namespace(t, c, "fb-demo-dev", map[string]string{ProjectLabel: "demo", EnvLabel: "dev"})
+
+	create := func(ns, name string, spec v1alpha1.FunctionSpec) {
+		t.Helper()
+		if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: spec}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(ns, name, reason string) {
+		t.Helper()
+		eventually(t, name+" "+reason, func() bool {
+			cond := readyCondition(t, c, ns, name)
+			return cond != nil && cond.Status == metav1.ConditionFalse && cond.Reason == reason
+		})
+	}
+	create("plain", "orphan", v1alpha1.FunctionSpec{Image: "img"})
+	create("fb-demo-dev", "from-source", v1alpha1.FunctionSpec{Source: &v1alpha1.FunctionSource{Git: "https://github.com/ns-consult/flyerbase"}})
+	create("fb-demo-dev", "bad-bucket", v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "Bad_Bucket"}}})
+	expect("plain", "orphan", "NoProject")
+	expect("fb-demo-dev", "from-source", "SourceNotSupported")
+	expect("fb-demo-dev", "bad-bucket", "InvalidTrigger")
+
+	// Labeling the namespace later is picked up.
+	var plain corev1.Namespace
+	_ = c.Get(ctx, client.ObjectKey{Name: "plain"}, &plain)
+	plain.Labels = map[string]string{ProjectLabel: "demo", EnvLabel: "qa"}
+	if err := c.Update(ctx, &plain); err != nil {
+		t.Fatal(err)
+	}
+	expect("plain", "orphan", "ServiceNotReady")
+
+	// The API server enforces the one-of rules.
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "both", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Source: &v1alpha1.FunctionSource{Git: "x"}}}); err == nil {
+		t.Fatal("image and source both accepted")
+	}
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "two-triggers", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+			Document: &v1alpha1.DocumentTrigger{Path: "a/{id}"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}}}}); err == nil {
+		t.Fatal("two triggers accepted")
+	}
+}

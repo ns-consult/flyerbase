@@ -80,10 +80,23 @@ func (s *S3) EnsureBucket(ctx context.Context) error {
 	}
 	_, err = s.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &s.bucket})
 	var owned *s3types.BucketAlreadyOwnedByYou
-	if errors.As(err, &owned) {
-		return nil
+	if err != nil && !errors.As(err, &owned) {
+		return err
 	}
-	return err
+	// Some stores (SeaweedFS) answer CreateBucket before the bucket takes
+	// writes. A streamed PutObject can't be retried, so wait until the
+	// bucket is visible.
+	for i := 0; ; i++ {
+		_, err = s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: &s.bucket})
+		if err == nil || i == 50 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // Put implements Blobs.
