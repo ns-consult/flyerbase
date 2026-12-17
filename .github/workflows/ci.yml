@@ -83,3 +83,16 @@ jobs:
         run: python hack/cedar-check.py
       - name: Run spike rule cases
         run: python spikes/cedar-rules/run.py
+
+  edge:
+    name: Edge manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml
+      - name: Validate deploy/gateway with kubeconform and egctl
+        run: hack/check-edge.sh

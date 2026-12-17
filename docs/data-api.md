@@ -27,6 +27,7 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | Status | When |
 |---|---|
 | 400 | The path is not a document path, the body is not JSON, or the document does not fit its collection's schema |
+| 401 | The bearer token is invalid: bad signature, wrong issuer or audience, or expired |
 | 403 | The rules deny the request, or no rules cover the collection |
 | 404 | The document does not exist |
 | 409 | Version conflict |
@@ -34,8 +35,9 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 
 ## Write path
 
-1. The gateway verifies the token and forwards its claims in `X-Jwt-Payload`.
-   Without that header, the caller is treated as unauthenticated.
+1. The gateway verifies the bearer token and forwards it; the Data API verifies
+   it again against the Auth API's JWKS ([edge](edge.md)). A request without a
+   token is unauthenticated, and the rules decide what it may do.
 2. The Data API reads the document's current event and version **from the log**,
    not from the projection, so a lagging projection can never cause a stale
    read-modify-write.
@@ -49,6 +51,13 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
    new data, and the mask. The commit sequence becomes the new version.
 
 ## Configuration
+
+`-issuer` is the Auth API's issuer. Tokens must carry that `iss` and the
+audience `fb-{project}-{env}` (override with `-audience`); keys come from
+`{issuer}/.well-known/jwks.json` unless `-jwks` points elsewhere, such as the
+Auth API's in-cluster address. `-trust-payload-header` instead reads claims
+from an unverified `X-Jwt-Payload` header, for tests and local runs only. One
+of the two is required.
 
 `-types posts=Post,events=Event` maps each top-level collection to its Cedar
 entity type. A collection with no type is closed. In production the rules engine

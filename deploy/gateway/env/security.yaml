@@ -1,0 +1,36 @@
+# Token checks at the edge for the Data API route.
+#
+# A request with no token passes through as unauthenticated, because the
+# rules decide what unauthenticated callers may do (as Firebase security
+# rules do). A request with a token is rejected with 401 unless the token is
+# signed by a key in the Auth API's JWKS, has iss equal to the issuer, aud
+# equal to fb-{project}-{env} (so refresh tokens, whose aud is
+# {issuer}#refresh, never pass) and has not expired.
+#
+# Envoy Gateway forwards the verified Authorization header unchanged; the
+# Data API verifies it again against the same JWKS.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: data-jwt
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: data
+  jwt:
+    optional: true
+    providers:
+      - name: flyerbase-auth
+        issuer: http://demo-dev.flyerbase.localhost/auth
+        audiences:
+          - fb-demo-dev
+        remoteJWKS:
+          # Fetched in-cluster; the backendRef decides where Envoy connects.
+          uri: http://flyerbase-auth.fb-demo-dev.svc.cluster.local:8080/.well-known/jwks.json
+          backendRefs:
+            - group: ""
+              kind: Service
+              name: flyerbase-auth
+              port: 8080
+          cacheDuration: 300s
