@@ -19,7 +19,18 @@ rules:
   - ""
   resources:
   - namespaces
+  - pods
   verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - create
+  - delete
   - get
   - list
   - watch

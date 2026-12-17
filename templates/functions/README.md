@@ -27,8 +27,8 @@ returning data.
 
 ## Deploy
 
-Build the image with the template's `Dockerfile` (or, once #56 lands, let
-Buildpacks build it from source), push it, and apply a `Function`:
+Point a `Function` at the source and the controller builds it with Cloud
+Native Buildpacks, no Dockerfile needed ([functions guide](../../docs/functions.md#from-source)):
 
 ```yaml
 apiVersion: flyerbase.dev/v1alpha1
@@ -37,9 +37,24 @@ metadata:
   name: on-new-event
   namespace: fb-demo-dev
 spec:
-  image: ghcr.io/acme/on-new-event@sha256:...
+  source:
+    git: https://github.com/acme/functions
+    revision: 3f2c1e0          # a commit; change it to build again
+    path: on-new-event
+    env:                       # TypeScript only: compile before start
+      - name: BP_NODE_RUN_SCRIPTS
+        value: build
   trigger:
     document:
       path: events/{id}
       events: [created]
 ```
+
+| Template | What the buildpacks need |
+|---|---|
+| Go | `go.mod` at the root of `path` |
+| Python | `requirements.txt` and the `Procfile` (`web: python main.py`) |
+| TypeScript | `package.json` with `build` and `start` scripts, and `BP_NODE_RUN_SCRIPTS=build` |
+
+Or build the image yourself with the template's `Dockerfile`, push it, and
+set `spec.image` (ideally pinned by digest) instead of `spec.source`.

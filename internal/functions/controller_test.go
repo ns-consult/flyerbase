@@ -29,7 +29,7 @@ import (
 // setup starts an API server (envtest) with the Function CRD and a stand-in
 // Knative Service CRD, and runs the controller against it. It needs
 // KUBEBUILDER_ASSETS; see docs/functions.md.
-func setup(t *testing.T) client.Client {
+func setup(t *testing.T, builder ...*Builder) client.Client {
 	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Skip("KUBEBUILDER_ASSETS not set")
@@ -53,7 +53,11 @@ func setup(t *testing.T) client.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (&Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	r := &Reconciler{Client: mgr.GetClient()}
+	if len(builder) > 0 {
+		r.Builder = builder[0]
+	}
+	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -246,7 +250,8 @@ func TestNotReadyReasons(t *testing.T) {
 	create("fb-demo-dev", "from-source", v1alpha1.FunctionSpec{Source: &v1alpha1.FunctionSource{Git: "https://github.com/ns-consult/flyerbase"}})
 	create("fb-demo-dev", "bad-bucket", v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "Bad_Bucket"}}})
 	expect("plain", "orphan", "NoProject")
-	expect("fb-demo-dev", "from-source", "SourceNotSupported")
+	// No registry configured: source is refused.
+	expect("fb-demo-dev", "from-source", "BuildFailed")
 	expect("fb-demo-dev", "bad-bucket", "InvalidTrigger")
 
 	// Labeling the namespace later is picked up.

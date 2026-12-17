@@ -22,6 +22,11 @@ func main() {
 	metricsAddr := flag.String("metrics-addr", ":8080", "metrics address")
 	probeAddr := flag.String("probe-addr", ":8081", "health probe address")
 	leaderElect := flag.Bool("leader-elect", true, "elect a leader, so replicas can run side by side")
+	registry := flag.String("registry", "", "image repository prefix for builds from source, such as kind-registry:5000/functions; empty refuses source")
+	insecure := flag.Bool("insecure-registry", false, "the registry is plain HTTP (local kind registry)")
+	builderImage := flag.String("builder-image", functions.DefaultBuilderImage, "Cloud Native Buildpacks builder")
+	fetchImage := flag.String("fetch-image", functions.DefaultFetchImage, "image with git, wget and tar that fetches the source")
+	pushSecret := flag.String("push-secret", "", "dockerconfigjson Secret in each function namespace that may push to the registry")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -48,7 +53,10 @@ func main() {
 		log.Error(err, "manager")
 		os.Exit(1)
 	}
-	if err := (&functions.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	if err := (&functions.Reconciler{Client: mgr.GetClient(), Builder: &functions.Builder{
+		Registry: *registry, Insecure: *insecure, BuilderImage: *builderImage,
+		FetchImage: *fetchImage, PushSecret: *pushSecret,
+	}}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "controller")
 		os.Exit(1)
 	}
