@@ -50,6 +50,33 @@ per request with `Traffic.Pick(rolloutID, key)`. Keys are sticky: once a
 document, user or session lands on the candidate it stays there as the weight
 grows, so per-document ordering and agent session pinning hold.
 
+### Rulesets
+
+`rules.Router` stages the candidate ruleset in the rules engine: shadow
+evaluation with `decision.v1.diverged` events, then a canary cohort of
+subjects. See [rules](rules.md#shadow-and-canary-rulesets). Check on the
+divergence rate:
+
+```promql
+sum(rate(flyerbase_rules_shadow_evaluations_total{candidate="{{candidate}}",diverged="true"}[5m]))
+  / sum(rate(flyerbase_rules_shadow_evaluations_total{candidate="{{candidate}}"}[5m]))
+```
+
+### Functions on Knative
+
+`knative.Router` patches the Knative Service named by the rollout target
+(`namespace/service`). Both revisions are pinned by name, the stable one is
+tagged `current` and the candidate `candidate`, so the candidate always has a
+preview URL (`candidate-{service}.{namespace}.{domain}`), even at 0 percent.
+Promotion pins the candidate at 100 percent.
+
+Because revisions are pinned, a new build never takes traffic on its own: the
+deploy step creates the revision, and a rollout moves traffic to it. Knative
+cannot mirror requests, so a mirrored step only keeps the preview tag; event
+functions get mirrored deliveries from the dispatcher (#76). Knative's
+request metrics are moving from OpenCensus to OpenTelemetry names, so check
+the metric and label names of your Knative version when writing checks.
+
 ## Events
 
 | Type | When |

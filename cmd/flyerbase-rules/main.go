@@ -18,11 +18,19 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "diff" {
+		if err := diff(os.Args[2:]); err != nil {
+			slog.Error("flyerbase-rules diff", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("flyerbase-rules", "err", err)
 		os.Exit(1)
@@ -36,6 +44,8 @@ func run() error {
 	natsURL := flag.String("nats", "", "NATS URL for the decision log; empty disables it")
 	subj := flag.String("decision-subject", "fb.system.dev.decisions", "decision log subject")
 	source := flag.String("source", "//flyerbase/rules", "CloudEvents source for decision events")
+	candDir := flag.String("candidate-rules", "", "candidate ruleset directory to shadow or canary; empty disables")
+	candWeight := flag.Int("candidate-weight", 0, "percent of subjects the candidate enforces for (0 = shadow only)")
 	flag.Parse()
 
 	rs, err := rules.LoadDir(*dir)
@@ -67,6 +77,16 @@ func run() error {
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 	go watch(ctx, eng, *dir, *poll)
+	if *candDir != "" {
+		cand, err := rules.LoadDir(*candDir)
+		if err != nil {
+			return fmt.Errorf("load candidate ruleset: %w", err)
+		}
+		if cand.Revision != rs.Revision {
+			eng.Stage("flag", cand, rollout.Traffic{Stable: rs.Revision, Weight: *candWeight, Mirror: true})
+			slog.Info("candidate ruleset staged", "revision", cand.Revision, "weight", *candWeight)
+		}
+	}
 
 	srv := &http.Server{Addr: *addr, Handler: rules.Handler(eng), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
