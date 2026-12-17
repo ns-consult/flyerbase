@@ -48,6 +48,12 @@ func (s Scope) envPrefix() string { return Root + "." + s.Project + "." + s.Env 
 // Prefix is the subject prefix for every document in the database.
 func (s Scope) Prefix() string { return s.envPrefix() + ".db." + s.Database + ".doc" }
 
+// ReadCheckPrefix is the subject prefix for transaction read checks: small
+// messages in a database's commit log that assert another subject's last
+// sequence, so a transaction commits only if what it read is unchanged.
+// Consumers of documents never see them.
+func (s Scope) ReadCheckPrefix() string { return s.envPrefix() + ".db." + s.Database + ".readcheck" }
+
 // Escape turns an arbitrary path segment into a valid NATS token. Letters,
 // digits, '-' and '_' pass through; every other byte, including '~', becomes
 // ~XX in upper-case hex. The mapping is reversible and stable, so a subject

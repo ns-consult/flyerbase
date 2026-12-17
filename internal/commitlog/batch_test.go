@@ -14,7 +14,7 @@ func TestAppendBatchAllOrNothing(t *testing.T) {
 	w := func(path string, expect uint64) Write {
 		return Write{Path: path, Expect: expect, Event: ev(t, event.DocumentCreated)}
 	}
-	seqs, err := l.AppendBatch(ctx, "b1", []Write{w("posts/a", 0), w("posts/b", 0), w("posts/c", 0)}, Any)
+	seqs, err := l.AppendBatch(ctx, "b1", []Write{w("posts/a", 0), w("posts/b", 0), w("posts/c", 0)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestAppendBatchAllOrNothing(t *testing.T) {
 	}
 
 	// One stale precondition fails the whole batch.
-	_, err = l.AppendBatch(ctx, "b2", []Write{w("posts/a", 1), w("posts/b", 1), w("posts/d", 0)}, Any)
+	_, err = l.AppendBatch(ctx, "b2", []Write{w("posts/a", 1), w("posts/b", 1), w("posts/d", 0)}, nil)
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("want conflict, got %v", err)
 	}
@@ -39,22 +39,37 @@ func TestAppendBatchAllOrNothing(t *testing.T) {
 		t.Fatal("posts/d was written")
 	}
 
-	// A stream-level precondition: only if nothing else has been written.
-	head, _ := l.Head(ctx)
+	// Read checks: a batch commits only if the documents it read are
+	// unchanged, and other documents may move meanwhile.
 	if _, err := l.Append(ctx, "posts/z", 0, ev(t, event.DocumentCreated)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.AppendBatch(ctx, "b3", []Write{w("posts/e", 0)}, head); !errors.Is(err, ErrConflict) {
-		t.Fatalf("want conflict on a moved stream, got %v", err)
+	if _, err := l.AppendBatch(ctx, "b3", []Write{w("posts/e", 0)}, []Read{{"posts/a", 1}, {"posts/none", 0}}); err != nil {
+		t.Fatalf("unrelated write made a read check fail: %v", err)
 	}
-	head, _ = l.Head(ctx)
-	if _, err := l.AppendBatch(ctx, "b4", []Write{w("posts/e", 0)}, head); err != nil {
+	if _, err := l.AppendBatch(ctx, "b4", []Write{w("posts/f", 0)}, []Read{{"posts/b", 1}}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("want conflict on a stale read, got %v", err)
+	}
+	if v, _ := l.Version(ctx, "posts/f"); v != 0 {
+		t.Fatal("posts/f was written despite a stale read")
+	}
+	if _, err := l.AppendBatch(ctx, "b5", []Write{w("posts/f", 0)}, []Read{{"posts/none", 0}, {"posts/z", 0}}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("want conflict when a document read as missing exists, got %v", err)
+	}
+	seqs, err = l.AppendBatch(ctx, "b6", []Write{w("posts/f", 0), w("posts/g", 0)}, []Read{{"posts/b", 2}})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if v, _ := l.Version(ctx, "posts/g"); v != seqs[1] || seqs[1] != seqs[0]+1 {
+		t.Fatalf("seqs %v, posts/g at %d", seqs, v)
+	}
+	if _, err := l.AppendBatch(ctx, "b7", []Write{w("posts/h", 0)}, []Read{{"posts/h", 0}}); !errors.Is(err, ErrBatch) {
+		t.Fatalf("read and write of one path: %v", err)
 	}
 
 	// Shape errors.
 	for _, bad := range [][]Write{nil, {w("posts/x", 0), w("posts/x", 0)}} {
-		if _, err := l.AppendBatch(ctx, "b5", bad, Any); !errors.Is(err, ErrBatch) {
+		if _, err := l.AppendBatch(ctx, "b5", bad, nil); !errors.Is(err, ErrBatch) {
 			t.Errorf("%v", err)
 		}
 	}
@@ -64,7 +79,7 @@ func TestAppendBatchRetryIsIdempotent(t *testing.T) {
 	l := newLog(t)
 	ctx := context.Background()
 	writes := []Write{{Path: "posts/a", Expect: 0, Event: ev(t, event.DocumentCreated)}, {Path: "posts/b", Expect: 0, Event: ev(t, event.DocumentCreated)}}
-	first, err := l.AppendBatch(ctx, "b1", writes, Any)
+	first, err := l.AppendBatch(ctx, "b1", writes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

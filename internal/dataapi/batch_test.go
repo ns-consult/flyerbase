@@ -127,6 +127,18 @@ func TestTransaction(t *testing.T) {
 	if st, out := f.post(t, "alice", "/v1/transactions/commit", stale); st != 409 {
 		t.Fatalf("%d %v", st, out)
 	}
+	// A write to a document the transaction did not read is no conflict.
+	if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w("create", "posts/other", post("alice", "private", false))}}); st != 200 {
+		t.Fatalf("%d %v", st, out)
+	}
+	a2, _ := f.log.Version(t.Context(), "posts/a2")
+	fresh := map[string]any{
+		"reads":  []any{map[string]any{"path": "posts/a1", "version": cur}, map[string]any{"path": "posts/a2", "version": a2}},
+		"writes": []any{w("update", "posts/a1", map[string]any{"title": "again"})},
+	}
+	if st, out := f.post(t, "alice", "/v1/transactions/commit", fresh); st != 200 {
+		t.Fatalf("unrelated write made the transaction conflict: %d %v", st, out)
+	}
 	// Reading a document that does not exist (version 0) is a valid read.
 	ok := map[string]any{
 		"reads":  []any{map[string]any{"path": "posts/none", "version": 0}},

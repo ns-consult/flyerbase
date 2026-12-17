@@ -80,7 +80,8 @@ func TestRebuildFromArchive(t *testing.T) {
 		e.TransactionID, e.TransactionSize = "tx", 3
 		ws = append(ws, commitlog.Write{Path: p, Expect: 0, Event: e})
 	}
-	seqs, err := l.AppendBatch(ctx, "tx", ws, commitlog.Any)
+	// It read posts/p2, so the archive also holds a read check to skip.
+	seqs, err := l.AppendBatch(ctx, "tx", ws, []commitlog.Read{{Path: "posts/p2", Version: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -37,7 +37,7 @@ func TestBatchAppliedWhole(t *testing.T) {
 		e.TransactionID, e.TransactionSize = "tx1", 7
 		ws = append(ws, commitlog.Write{Path: fmt.Sprintf("posts/t%d", i), Expect: 0, Event: e})
 	}
-	seqs, err := l.AppendBatch(ctx, "tx1", ws, commitlog.Any)
+	seqs, err := l.AppendBatch(ctx, "tx1", ws, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

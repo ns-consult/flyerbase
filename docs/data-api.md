@@ -159,11 +159,15 @@ order.
 - **Transactions.** `POST /v1/transactions/commit` also takes `reads`: the
   documents the client read and the versions it saw (0 for a document that did
   not exist). A read of a document that is also written becomes that write's
-  precondition. Any other read is checked when the commit starts, and the batch
-  then commits only if the database's log has not moved since. That check is
-  strict: any concurrent write to the database fails the transaction with 409,
-  and the client retries, as Firestore clients do. A per-database committer lease
-  (spec section 7) would narrow this to the documents actually read. `/v1/batch`
+  precondition. Every other read becomes a read check: a small message at the
+  head of the batch, on `fb.{project}.{env}.db.{database}.readcheck`, that
+  asserts the read document's last sequence with JetStream's
+  `Nats-Expected-Last-Subject-Sequence-Subject` header. The server checks all of
+  them inside the atomic batch, so a transaction fails with 409 only if a
+  document it read or writes changed; writes to other documents do not disturb
+  it, and no committer lease is needed. The client retries on 409, as Firestore
+  clients do. Read checks stay in the log as a record of what each transaction
+  relied on; the projection, listeners and archive replay skip them. `/v1/batch`
   rejects `reads`.
 
 ## Write path
