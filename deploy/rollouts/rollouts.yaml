@@ -1,0 +1,75 @@
+# One replica on purpose: the controller loop is not leader-elected, and two
+# would both move traffic. Restarts are safe because state is in the KV bucket.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rollouts
+  labels:
+    app.kubernetes.io/name: flyerbase-rollouts
+    app.kubernetes.io/part-of: flyerbase
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: flyerbase-rollouts
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: flyerbase-rollouts
+        app.kubernetes.io/part-of: flyerbase
+    spec:
+      serviceAccountName: rollouts
+      containers:
+        - name: rollouts
+          image: flyerbase-rollouts
+          args:
+            - -addr=:8282
+            - -nats=nats://nats.nats.svc:4222
+            - -project=demo
+            - -env=dev
+            - -replicas=3
+            - -knative
+            # Add -prometheus=<url> once a Prometheus is deployed; until
+            # then checks are skipped and steps advance on their holds.
+          ports:
+            - name: http
+              containerPort: 8282
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rollouts
+  labels:
+    app.kubernetes.io/name: flyerbase-rollouts
+spec:
+  selector:
+    app.kubernetes.io/name: flyerbase-rollouts
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

@@ -33,6 +33,8 @@ jobs:
         include:
           - name: flyerbase-auth
             kustomization: deploy/identity/kustomization.yaml
+          - name: flyerbase-rollouts
+            kustomization: deploy/rollouts/kustomization.yaml
     steps:
       - uses: actions/checkout@v7
       - name: Install pack
