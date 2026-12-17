@@ -19,6 +19,11 @@ spec:
     git: https://github.com/ns-consult/flyerbase
     revision: main
     path: examples/flyer-triage/functions/publisher
+    # The repository is private: a Secret with username and a token.
+    gitSecretName: github
+    env:
+      - name: BP_NODE_RUN_SCRIPTS
+        value: build
   serviceAccountName: publisher
   env:
     - name: FLYERBASE_DATA_URL
@@ -42,6 +47,11 @@ spec:
     git: https://github.com/ns-consult/flyerbase
     revision: main
     path: examples/flyer-triage/functions/publisher
+    # The repository is private: a Secret with username and a token.
+    gitSecretName: github
+    env:
+      - name: BP_NODE_RUN_SCRIPTS
+        value: build
   serviceAccountName: publisher
   env:
     - name: FLYERBASE_DATA_URL
