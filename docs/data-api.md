@@ -1,9 +1,9 @@
 # Data API
 
-The Data API reads and writes single documents. Code lives in
+The Data API reads and writes single documents and runs queries. Code lives in
 [`internal/dataapi`](../internal/dataapi) and
-[`cmd/flyerbase-data`](../cmd/flyerbase-data). Queries, batches and transactions
-come in phase 2 (#23).
+[`cmd/flyerbase-data`](../cmd/flyerbase-data). Batches and transactions come later
+in phase 2 (#23).
 
 ## Protocol
 
@@ -19,6 +19,7 @@ listeners will use the realtime gateway, not this API.
 | `PUT` | `/v1/documents/{path}` | Set: replace the document, or create it. |
 | `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
 | `DELETE` | `/v1/documents/{path}` | Delete. |
+| `POST` | `/v1/query` | Structured query over one collection; see [Queries](#queries). |
 
 Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 `If-Match: <version>` to write only if the document is still at that version.
@@ -32,6 +33,54 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | 404 | The document does not exist |
 | 409 | Version conflict |
 | 503 | `minVersion` was not reached in time |
+
+## Queries
+
+`POST /v1/query` takes a Firestore-style structured query and reads it from the
+live projection generation ([ADR-0009](adr/0009-projection-store-postgres-jsonb.md)).
+The compiler is [`internal/query`](../internal/query).
+
+```json
+{
+  "collection": "cities",
+  "where": [
+    {"field": "state", "op": "==", "value": "CA"},
+    {"field": "meta.rank", "op": "<=", "value": 3}
+  ],
+  "orderBy": [{"field": "pop", "direction": "desc"}],
+  "limit": 20,
+  "startAfter": "<nextCursor from the previous page>",
+  "minVersion": 1234
+}
+```
+
+The reply is `{documents, readAt, nextCursor}`. `readAt` is the log sequence that
+every returned document is consistent with; a realtime listener continues from
+it. `nextCursor` is present when the page is full.
+
+- **Collections** may be nested (`cities/sf/landmarks`). The query covers that
+  collection only.
+- **Fields** are dotted paths (`meta.rank`). Each segment must match
+  `[A-Za-z_][A-Za-z0-9_-]*`.
+- **Operators**: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not-in`,
+  `array-contains`, `array-contains-any`. Lists for `in`, `not-in` and
+  `array-contains-any` hold 1 to 30 values. At most one array operator per query.
+- **Ordering** follows Firestore: by type first (null, boolean, number, string,
+  array, object), then by value, with strings in code point order. A range filter
+  only matches values of its operand's type. `!=` and `not-in` skip documents
+  where the field is missing or null.
+- **Order by** leaves out documents that lack the field. A field with an
+  inequality filter that is not in `orderBy` is ordered ascending after the
+  explicit orders. The document path breaks ties.
+- **Limit** defaults to 100 and is at most 1000.
+- **Cursors** (`startAt`, `startAfter`) are opaque tokens from `nextCursor`. Use
+  one with the same `orderBy` it came from.
+
+**Authorization.** Every returned document must pass the `list` rule, with the
+page size in `context.limit` (Firebase's `request.query.limit`). As in Firestore,
+a query that would return a document the caller may not list is rejected with
+403 rather than silently filtered, so filter by what the rules require (for
+example `owner == me`). Rewriting the query from the rules is #63.
 
 ## Write path
 

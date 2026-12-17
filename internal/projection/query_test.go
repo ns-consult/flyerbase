@@ -1,0 +1,173 @@
+package projection
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/ns-consult/flyerbase/internal/query"
+	"github.com/ns-consult/flyerbase/internal/testenv"
+)
+
+func seedQuery(t *testing.T) *Store {
+	t.Helper()
+	ctx := context.Background()
+	st := &Store{Pool: testenv.Postgres(t)}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	docs := map[string]string{
+		"cities/sf":              `{"name":"San Francisco","state":"CA","pop":870000,"tags":["west","coast"],"meta":{"rank":3}}`,
+		"cities/la":              `{"name":"Los Angeles","state":"CA","pop":3900000,"tags":["west"],"meta":{"rank":1}}`,
+		"cities/dc":              `{"name":"Washington","state":null,"pop":690000,"tags":["east","capital"],"meta":{"rank":5}}`,
+		"cities/tok":             `{"name":"Tokyo","state":"JP-13","pop":"lots","tags":["asia"],"meta":{"rank":2}}`,
+		"cities/bj":              `{"name":"Beijing","pop":21500000,"capital":true,"meta":{"rank":4}}`,
+		"cities/ab":              `{"name":"abilene","state":"TX","pop":125000.5}`,
+		"other/x":                `{"name":"Elsewhere","state":"CA","pop":1}`,
+		"cities/sf/landmarks/gg": `{"name":"Golden Gate","state":"CA"}`,
+	}
+	seq := int64(0)
+	for _, p := range slices.Sorted(func(yield func(string) bool) {
+		for k := range docs {
+			if !yield(k) {
+				return
+			}
+		}
+	}) {
+		seq++
+		if _, err := st.Pool.Exec(ctx, `INSERT INTO docs_g1 (path, collection, data, seq) VALUES ($1, $2, $3::jsonb, $4)`,
+			p, Collection(p), docs[p], seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO docs_g1 (path, collection, data, seq, deleted) VALUES ('cities/gone', 'cities', NULL, 99, true)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool.Exec(ctx, `UPDATE projection_generations SET applied = 99 WHERE gen = 1`); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func paths(r QueryResult) []string {
+	out := make([]string, len(r.Docs))
+	for i, d := range r.Docs {
+		out[i] = d.Path
+	}
+	return out
+}
+
+func TestQuery(t *testing.T) {
+	st := seedQuery(t)
+	ctx := context.Background()
+	f := func(field, op string, v any) query.Filter { return query.Filter{Field: field, Op: op, Value: v} }
+	asc := func(field string) query.Order { return query.Order{Field: field} }
+	desc := func(field string) query.Order { return query.Order{Field: field, Direction: "desc"} }
+	cases := []struct {
+		name string
+		q    query.Query
+		want []string
+	}{
+		{"all, by path", query.Query{Collection: "cities"},
+			[]string{"cities/ab", "cities/bj", "cities/dc", "cities/la", "cities/sf", "cities/tok"}},
+		{"equality", query.Query{Collection: "cities", Where: []query.Filter{f("state", "==", "CA")}},
+			[]string{"cities/la", "cities/sf"}},
+		{"equality null", query.Query{Collection: "cities", Where: []query.Filter{f("state", "==", nil)}},
+			[]string{"cities/dc"}},
+		{"nested field", query.Query{Collection: "cities", Where: []query.Filter{f("meta.rank", "<=", 2)}},
+			[]string{"cities/la", "cities/tok"}},
+		{"range is type-bound", query.Query{Collection: "cities", Where: []query.Filter{f("pop", ">", 0)}},
+			[]string{"cities/ab", "cities/dc", "cities/sf", "cities/la", "cities/bj"}},
+		{"string range is code point order", query.Query{Collection: "cities", Where: []query.Filter{f("name", ">=", "T")}},
+			[]string{"cities/tok", "cities/dc", "cities/ab"}},
+		{"not equal skips missing and null", query.Query{Collection: "cities", Where: []query.Filter{f("state", "!=", "CA")}},
+			[]string{"cities/tok", "cities/ab"}},
+		{"in", query.Query{Collection: "cities", Where: []query.Filter{f("state", "in", []any{"TX", "JP-13"})}},
+			[]string{"cities/ab", "cities/tok"}},
+		{"not-in", query.Query{Collection: "cities", Where: []query.Filter{f("state", "not-in", []any{"CA"})}},
+			[]string{"cities/tok", "cities/ab"}},
+		{"array-contains", query.Query{Collection: "cities", Where: []query.Filter{f("tags", "array-contains", "west")}},
+			[]string{"cities/la", "cities/sf"}},
+		{"array-contains-any", query.Query{Collection: "cities", Where: []query.Filter{f("tags", "array-contains-any", []any{"east", "asia"})}},
+			[]string{"cities/dc", "cities/tok"}},
+		{"order desc across types", query.Query{Collection: "cities", OrderBy: []query.Order{desc("pop")}},
+			[]string{"cities/tok", "cities/bj", "cities/la", "cities/sf", "cities/dc", "cities/ab"}},
+		{"order leaves out missing", query.Query{Collection: "cities", OrderBy: []query.Order{asc("state")}},
+			[]string{"cities/dc", "cities/la", "cities/sf", "cities/tok", "cities/ab"}},
+		{"two orders", query.Query{Collection: "cities", OrderBy: []query.Order{asc("state"), desc("pop")}},
+			[]string{"cities/dc", "cities/la", "cities/sf", "cities/tok", "cities/ab"}},
+		{"subcollection", query.Query{Collection: "cities/sf/landmarks"}, []string{"cities/sf/landmarks/gg"}},
+		{"limit", query.Query{Collection: "cities", Limit: 2}, []string{"cities/ab", "cities/bj"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := st.Query(ctx, c.q, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := paths(r); !slices.Equal(got, c.want) {
+				t.Errorf("got %v\nwant %v", got, c.want)
+			}
+			if r.ReadAt != 99 {
+				t.Errorf("readAt %d", r.ReadAt)
+			}
+		})
+	}
+}
+
+func TestQueryPaging(t *testing.T) {
+	st := seedQuery(t)
+	ctx := context.Background()
+	for _, ord := range [][]query.Order{
+		nil,
+		{{Field: "pop", Direction: "desc"}},
+		{{Field: "state"}, {Field: "pop", Direction: "desc"}},
+	} {
+		q := query.Query{Collection: "cities", OrderBy: ord}
+		full, err := st.Query(ctx, q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		q.Limit = 2
+		for range 10 {
+			r, err := st.Query(ctx, q, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, paths(r)...)
+			if r.Next == "" {
+				break
+			}
+			q.StartAfter = r.Next
+		}
+		if !slices.Equal(got, paths(full)) {
+			t.Errorf("order %v: paged %v, full %v", ord, got, paths(full))
+		}
+	}
+
+	// startAt includes the cursor's document.
+	q := query.Query{Collection: "cities", Limit: 2}
+	r, _ := st.Query(ctx, q, nil)
+	c, _ := query.DecodeCursor(r.Next)
+	q.StartAt = query.Cursor{Path: c.Path, Values: c.Values}.Encode()
+	r2, err := st.Query(ctx, q, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r2.Docs[0].Path != "cities/bj" {
+		t.Errorf("startAt began at %s", r2.Docs[0].Path)
+	}
+}
+
+func TestQueryExtraPredicate(t *testing.T) {
+	st := seedQuery(t)
+	extra := query.Or(query.Cmp("state", "==", "CA"), query.Not(query.Has("state")))
+	r, err := st.Query(context.Background(), query.Query{Collection: "cities"}, extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := paths(r), []string{"cities/bj", "cities/la", "cities/sf"}; !slices.Equal(got, want) {
+		t.Errorf("got %v want %v", got, want)
+	}
+}

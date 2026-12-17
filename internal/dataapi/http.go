@@ -44,9 +44,11 @@ func (a *API) principal(r *http.Request) (Principal, error) {
 //	PUT    /v1/documents/{path}                set (If-Match: version optional)
 //	PATCH  /v1/documents/{path}?updateMask=a,b update fields
 //	DELETE /v1/documents/{path}                delete
+//	POST   /v1/query                           structured query
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/documents/", a.serve)
+	mux.HandleFunc("POST /v1/query", a.serveQuery)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -114,6 +116,27 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+func (a *API) serveQuery(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	var req QueryRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+		return
+	}
+	res, err := a.Query(r.Context(), p, req)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, res)
 }
 
 func writeResult(w http.ResponseWriter, ok int, res WriteResult, err error) {
