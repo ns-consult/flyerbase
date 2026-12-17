@@ -1,0 +1,80 @@
+# Keycloak as a Knative Service, pinned to one pod (sessions live in its
+# in-memory cache). TLS ends at Kourier; Keycloak trusts X-Forwarded-* headers.
+# The realm in demo-dev-realm.json is imported on first start only: Keycloak
+# skips realms that already exist, so later changes go through the admin
+# console or an `import --override`.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+    app.kubernetes.io/part-of: flyerbase
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+        autoscaling.knative.dev/max-scale: "1"
+    spec:
+      containerConcurrency: 0
+      timeoutSeconds: 300
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.3
+          args: ["start", "--import-realm"]
+          ports:
+            - containerPort: 8080
+          env:
+            - name: KC_HOSTNAME
+              value: https://id.flyer-base.com
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            # Health on the main port, since Knative probes the serving port.
+            - name: KC_HTTP_MANAGEMENT_HEALTH_ENABLED
+              value: "false"
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL
+              value: jdbc:postgresql://keycloak-db-rw:5432/keycloak
+            - name: KC_DB_USERNAME
+              valueFrom:
+                secretKeyRef: {name: keycloak-db-app, key: username}
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: keycloak-db-app, key: password}
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef: {name: keycloak-admin, key: username}
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: keycloak-admin, key: password}
+            # Substituted into the realm file on import.
+            - name: GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef: {name: keycloak-google, key: client-id}
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: keycloak-google, key: client-secret}
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+            periodSeconds: 10
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              memory: 1536Mi
+      volumes:
+        - name: realm
+          configMap:
+            name: keycloak-realm

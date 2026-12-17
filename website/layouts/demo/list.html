@@ -1,0 +1,48 @@
+{{ define "main" }}
+<section class="fb-hero fb-hero--short">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <h1 class="fb-hero__title">Sign in, live</h1>
+    <p class="fb-hero__lead">
+      The walking skeleton on GKE: Keycloak signs you in with Google, and the
+      Flyerbase Auth API exchanges that ID token for a short-lived,
+      project-scoped Flyerbase token. Or start as an anonymous user, the way
+      Firebase apps do.
+    </p>
+  </div>
+</section>
+<section class="fb-section">
+  <div class="container" id="fb-demo"
+       data-keycloak="https://id.flyer-base.com/realms/demo-dev"
+       data-client="flyerbase-web"
+       data-auth="https://auth.flyer-base.com">
+    <div class="d-flex flex-wrap gap-2 mb-4">
+      <button class="btn btn-lg fb-btn-primary" id="fb-signin-google" type="button">
+        <i class="fa-brands fa-google me-1"></i> Sign in with Google
+      </button>
+      <button class="btn btn-lg fb-btn-ghost" id="fb-signin-anon" type="button">
+        <i class="fa-solid fa-user-secret me-1"></i> Sign in anonymously
+      </button>
+      <button class="btn btn-lg fb-btn-ghost d-none" id="fb-signout" type="button">Sign out</button>
+    </div>
+    <p id="fb-status" class="fb-section__lead" role="status">Not signed in.</p>
+    <div class="row g-4">
+      <div class="col-lg-6 d-none" id="fb-upstream-card">
+        <h2 class="h5">1. Keycloak ID token (Google identity)</h2>
+        <pre class="p-3 border rounded"><code id="fb-upstream"></code></pre>
+      </div>
+      <div class="col-lg-6 d-none" id="fb-token-card">
+        <h2 class="h5">2. Flyerbase token from the Auth API</h2>
+        <pre class="p-3 border rounded"><code id="fb-token"></code></pre>
+      </div>
+    </div>
+    <p class="mt-4 small text-body-secondary">
+      Tokens stay in this tab's session storage and are never sent anywhere but
+      Keycloak and the Auth API. How it works:
+      <a href="{{ relref . "/docs/guides/auth-api" }}">Auth API</a>,
+      <a href="{{ relref . "/docs/adr/0005-keycloak-behind-auth-api" }}">ADR-0005</a>.
+    </p>
+  </div>
+</section>
+<script src="{{ "js/demo.js" | relURL }}" defer></script>
+{{ end }}

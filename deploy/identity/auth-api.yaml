@@ -1,0 +1,60 @@
+# The Auth API (docs/auth-api.md) for project "demo", env "dev". Users live in
+# the FB_DEMO_DEV_AUTH JetStream stream, so the service itself is stateless.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: auth-api
+  labels:
+    app.kubernetes.io/name: flyerbase-auth
+    app.kubernetes.io/part-of: flyerbase
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+        autoscaling.knative.dev/max-scale: "3"
+    spec:
+      containers:
+        - name: auth-api
+          image: flyerbase-auth
+          args:
+            - -nats=nats://nats.nats.svc:4222
+            - -project=demo
+            - -env=dev
+            - -issuer=https://auth.flyer-base.com
+            - -keys=/keys
+            - -config=/config/auth-config.json
+            - -replicas=3
+            - -cors-origins=https://flyer-base.com,https://www.flyer-base.com
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+          volumeMounts:
+            - name: keys
+              mountPath: /keys
+              readOnly: true
+            - name: config
+              mountPath: /config
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+      volumes:
+        - name: keys
+          secret:
+            secretName: auth-signing-keys
+        - name: config
+          configMap:
+            name: auth-api-config
