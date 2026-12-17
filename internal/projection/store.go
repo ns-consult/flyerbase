@@ -146,6 +146,13 @@ func (s *Store) Applied(ctx context.Context, gen int) (uint64, error) {
 	return uint64(a), err
 }
 
+// LiveApplied returns the highest log sequence applied to the live generation.
+func (s *Store) LiveApplied(ctx context.Context) (uint64, error) {
+	var a int64
+	err := s.Pool.QueryRow(ctx, `SELECT applied FROM projection_generations WHERE live`).Scan(&a)
+	return uint64(a), err
+}
+
 // Get reads a live document. Deleted documents are reported as not found.
 func (s *Store) Get(ctx context.Context, docPath string) (Doc, bool, error) {
 	var d Doc

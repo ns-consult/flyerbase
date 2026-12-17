@@ -2,12 +2,25 @@ package projection
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
+
+var seedDocs = map[string]string{
+	"cities/sf":              `{"name":"San Francisco","state":"CA","pop":870000,"tags":["west","coast"],"meta":{"rank":3}}`,
+	"cities/la":              `{"name":"Los Angeles","state":"CA","pop":3900000,"tags":["west"],"meta":{"rank":1}}`,
+	"cities/dc":              `{"name":"Washington","state":null,"pop":690000,"tags":["east","capital"],"meta":{"rank":5}}`,
+	"cities/tok":             `{"name":"Tokyo","state":"JP-13","pop":"lots","tags":["asia"],"meta":{"rank":2}}`,
+	"cities/bj":              `{"name":"Beijing","pop":21500000,"capital":true,"meta":{"rank":4}}`,
+	"cities/ab":              `{"name":"abilene","state":"TX","pop":125000.5}`,
+	"other/x":                `{"name":"Elsewhere","state":"CA","pop":1}`,
+	"cities/sf/landmarks/gg": `{"name":"Golden Gate","state":"CA"}`,
+}
 
 func seedQuery(t *testing.T) *Store {
 	t.Helper()
@@ -16,16 +29,7 @@ func seedQuery(t *testing.T) *Store {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	docs := map[string]string{
-		"cities/sf":              `{"name":"San Francisco","state":"CA","pop":870000,"tags":["west","coast"],"meta":{"rank":3}}`,
-		"cities/la":              `{"name":"Los Angeles","state":"CA","pop":3900000,"tags":["west"],"meta":{"rank":1}}`,
-		"cities/dc":              `{"name":"Washington","state":null,"pop":690000,"tags":["east","capital"],"meta":{"rank":5}}`,
-		"cities/tok":             `{"name":"Tokyo","state":"JP-13","pop":"lots","tags":["asia"],"meta":{"rank":2}}`,
-		"cities/bj":              `{"name":"Beijing","pop":21500000,"capital":true,"meta":{"rank":4}}`,
-		"cities/ab":              `{"name":"abilene","state":"TX","pop":125000.5}`,
-		"other/x":                `{"name":"Elsewhere","state":"CA","pop":1}`,
-		"cities/sf/landmarks/gg": `{"name":"Golden Gate","state":"CA"}`,
-	}
+	docs := seedDocs
 	seq := int64(0)
 	for _, p := range slices.Sorted(func(yield func(string) bool) {
 		for k := range docs {
@@ -169,5 +173,49 @@ func TestQueryExtraPredicate(t *testing.T) {
 	}
 	if got, want := paths(r), []string{"cities/bj", "cities/la", "cities/sf"}; !slices.Equal(got, want) {
 		t.Errorf("got %v want %v", got, want)
+	}
+}
+
+// TestMatchAgreesWithSQL runs each query in Postgres and through
+// query.Match and expects the same documents.
+func TestMatchAgreesWithSQL(t *testing.T) {
+	st := seedQuery(t)
+	f := func(field, op string, v any) query.Filter { return query.Filter{Field: field, Op: op, Value: v} }
+	filters := []query.Filter{
+		f("state", "==", "CA"), f("state", "==", nil), f("meta.rank", "<=", 2), f("pop", ">", 0),
+		f("pop", "<", "m"), f("name", ">=", "T"), f("state", "!=", "CA"), f("state", "in", []any{"TX", "JP-13", nil}),
+		f("state", "not-in", []any{"CA"}), f("tags", "array-contains", "west"), f("tags", "array-contains-any", []any{"east", "asia"}),
+		f("capital", "==", true), f("pop", "==", 690000), f("pop", ">=", 125000.5), f("meta", "==", map[string]any{"rank": 3.0}),
+		f("tags", "==", []any{"west"}), f("missing", "!=", 1),
+	}
+	var all []map[string]any
+	var allPaths []string
+	for _, p := range slices.Sorted(maps.Keys(seedDocs)) {
+		if Collection(p) != "cities" {
+			continue
+		}
+		var d map[string]any
+		_ = json.Unmarshal([]byte(seedDocs[p]), &d)
+		all = append(all, d)
+		allPaths = append(allPaths, p)
+	}
+	for _, fl := range filters {
+		q := query.Query{Collection: "cities", Where: []query.Filter{fl}}
+		r, err := st.Query(context.Background(), q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqlPaths := paths(r)
+		slices.Sort(sqlPaths)
+		n, _ := q.Normalize()
+		var goPaths []string
+		for i, d := range all {
+			if query.Match(n, d) {
+				goPaths = append(goPaths, allPaths[i])
+			}
+		}
+		if !slices.Equal(sqlPaths, goPaths) {
+			t.Errorf("%v: SQL %v, Match %v", fl, sqlPaths, goPaths)
+		}
 	}
 }
