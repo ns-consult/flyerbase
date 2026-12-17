@@ -71,9 +71,10 @@ comes from content: it comes only from the session's credentials, and
 denials go back to the model as error results with the reason, so it can
 correct itself.
 
-**Shadow mode** (`-shadow`) runs a candidate revision on the same events:
-tools that write are not called, and steps are recorded as
-`agent.v1.shadowStep` for comparison with the live revision.
+**Shadow mode** runs a revision on the same events without effects: tools
+that write are not called, and steps are recorded as `agent.v1.shadowStep`
+for comparison with the live revision. `-shadow` runs a whole replica that
+way; the rollout router below shadows one revision next to another.
 
 HTTP status to the dispatcher: 2xx when the session ended (or the event was
 skipped on purpose); 503 when the model, the log or the Auth API was
@@ -112,3 +113,56 @@ Providers: `anthropic` (the Claude Messages API through the official Go SDK;
 default model `claude-opus-5-5`) and `fake` (scripted, for tests). The
 in-house gateway is deliberately small; decision A2 (Agent Router or
 agentgateway) remains open and the HTTP contract is what would move.
+
+## Prompt and model changes
+
+A change to an Agent's prompt, model, tools or budget is a new revision
+(`PROGRAM revision agent.yaml` prints it), and it ships through the
+[rollout engine](rollouts.md) as kind `agent`, target the agent's name. Two
+steps come before any user sees it.
+
+**Replay.** Run past triggers through the live and the candidate revision,
+both in shadow, and compare the writes each asks for:
+
+```sh
+flyerbase-agent replay -agent agent.yaml -candidate next.yaml \
+  -stream FB_DEMO_DEV_STORAGE -since 24h -limit 50 [-json]
+```
+
+The report lists, per trigger, every field that differs
+(`write 0 data.venue: "Millbrook Park" -> (none)`), the outcomes and the
+tokens each revision used. Replays are recorded and idempotent, so running
+one again costs no model calls. A demo can score both sides against its own
+golden answers; `examples/flyer-triage/replay_test.go` does this for the
+extractor. On-behalf-of agents can replay only triggers inside the Auth
+API's event delegation window (`-max-event-age`, default 7 days).
+
+**Canary.** Start the agent replica with every revision in play and
+`-rollouts-bucket`, so it follows the agent's release pointer:
+
+```sh
+flyerbase-agent -agent agent.yaml -candidate next.yaml -rollouts-bucket FB_DEMO_DEV_ROLLOUTS
+```
+
+| Pointer | What the replica does |
+|---|---|
+| `mirror` | Stable serves every session; the candidate runs the same session in shadow |
+| weight N | N percent of new sessions go to the candidate, chosen by `Traffic.Pick(rollout, session)` |
+| weight 100 | The candidate is live |
+| weight 0 | Rollback: new sessions go to stable |
+
+A session is the unit of traffic. Picks are sticky as the weight grows, and
+a session that has already started finishes on its revision, even after a
+rollback, so no trigger is handled twice. A replica that lacks one of the
+pointer's revisions refuses it and keeps serving its live revision.
+
+Checks read `flyerbase_agent_sessions_total{agent, revision, outcome, shadow}`
+and `flyerbase_agent_session_tokens_total`, for example the candidate's
+failure rate:
+
+```promql
+sum(rate(flyerbase_agent_sessions_total{revision="{{candidate}}",outcome!~"done|ignored"}[10m]))
+/ sum(rate(flyerbase_agent_sessions_total{revision="{{candidate}}"}[10m]))
+```
+
+A prompt that depends on a rules change ships with it as one `release`.

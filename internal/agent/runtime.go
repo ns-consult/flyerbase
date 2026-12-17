@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
@@ -91,6 +92,9 @@ type Ended struct {
 	Turns   int    `json:"turns"`
 	Tokens  int    `json:"tokens"`
 	Reason  string `json:"reason,omitempty"`
+	// Shadow marks a session run in shadow (mirror or replay), which
+	// wrote nothing.
+	Shadow bool `json:"shadow,omitempty"`
 }
 
 // Session is one run of the agent for one trigger. Its id is the trigger's
@@ -337,15 +341,24 @@ func (rt *Runtime) commitStep(ctx context.Context, s *Session, st Step) error {
 }
 
 func (rt *Runtime) end(ctx context.Context, s *Session, outcome, reason string) (*Ended, error) {
-	e := &Ended{Session: s.ID, Outcome: outcome, Turns: len(s.Steps), Reason: reason}
+	e := &Ended{Session: s.ID, Outcome: outcome, Turns: len(s.Steps), Reason: reason, Shadow: rt.Shadow}
 	for _, st := range s.Steps {
 		e.Tokens += st.Usage.Total()
 	}
-	if err := rt.publishErr(ctx, s, event.AgentSessionEnded, "end", e); err != nil {
+	dedupe := "end"
+	if rt.Shadow {
+		dedupe = "shadow-end"
+	}
+	if err := rt.publishErr(ctx, s, event.AgentSessionEnded, dedupe, e); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRetry, err)
 	}
 	s.Ended = e
-	slog.Info("agent session ended", "agent", rt.name(), "session", s.ID, "outcome", outcome, "turns", e.Turns, "tokens", e.Tokens)
+	slog.Info("agent session ended", "agent", rt.name(), "revision", rt.revision(), "session", s.ID, "outcome", outcome,
+		"turns", e.Turns, "tokens", e.Tokens, "shadow", rt.Shadow)
+	sessions.Add(ctx, 1, metric.WithAttributes(attribute.String("agent", rt.name()), attribute.String("revision", rt.revision()),
+		attribute.String("outcome", outcome), attribute.Bool("shadow", rt.Shadow)))
+	sessionTokens.Add(ctx, int64(e.Tokens), metric.WithAttributes(attribute.String("agent", rt.name()),
+		attribute.String("revision", rt.revision()), attribute.Bool("shadow", rt.Shadow)))
 	return e, nil
 }
 
@@ -409,7 +422,7 @@ func (rt *Runtime) load(ctx context.Context, trigger *event.Event) (*Session, er
 				}
 			case event.AgentSessionEnded:
 				var en Ended
-				if json.Unmarshal(e.Data, &en) == nil {
+				if json.Unmarshal(e.Data, &en) == nil && en.Shadow == rt.Shadow {
 					s.Ended = &en
 				}
 			}
@@ -425,7 +438,9 @@ func (rt *Runtime) load(ctx context.Context, trigger *event.Event) (*Session, er
 
 // Handler serves binary-mode CloudEvents from the trigger dispatcher.
 // 2xx means done (or deliberately skipped); 503 asks for a redelivery.
-func (rt *Runtime) Handler() http.Handler {
+func (rt *Runtime) Handler() http.Handler { return handler(rt.name(), rt.Handle) }
+
+func handler(agent string, handle func(context.Context, *event.Event) (*Ended, error)) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /", func(w http.ResponseWriter, r *http.Request) {
 		e, err := event.FromHTTP(r)
@@ -438,9 +453,9 @@ func (rt *Runtime) Handler() http.Handler {
 			// delegation uses to find the trigger in the log.
 			e.Sequence = r.Header.Get("Flyerbase-Stream-Sequence")
 		}
-		ended, err := rt.Handle(r.Context(), e)
+		ended, err := handle(r.Context(), e)
 		if err != nil {
-			slog.Error("agent session failed", "agent", rt.name(), "trigger", e.ID, "err", err)
+			slog.Error("agent session failed", "agent", agent, "trigger", e.ID, "err", err)
 			status := http.StatusInternalServerError
 			if errors.Is(err, ErrRetry) {
 				status = http.StatusServiceUnavailable

@@ -125,7 +125,8 @@ Weight 0 without mirror is a rollback.
 In-process routers (rules engine, dispatcher, agent runtime) pick a revision
 per request with `Traffic.Pick(rolloutID, key)`. Keys are sticky: once a
 document, user or session lands on the candidate it stays there as the weight
-grows, so per-document ordering and agent session pinning hold.
+grows, so per-document ordering and agent session pinning hold. The agent
+router is described in [Agents](agents.md#prompt-and-model-changes).
 
 ### Rulesets
 
