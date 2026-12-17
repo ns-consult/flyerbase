@@ -1,0 +1,115 @@
+# Six copies of the same three functions: one set per trigger path, so the
+# latency logs tell the paths apart by K_SERVICE. min-scale 1 keeps cold
+# starts out of the steady-state latency numbers (measured separately).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spike
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: fn-go-kn
+  namespace: spike
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+    spec:
+      containers:
+        - image: spike/fn-go:dev
+          imagePullPolicy: IfNotPresent
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: fn-node-kn
+  namespace: spike
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+    spec:
+      containers:
+        - image: spike/fn-node:dev
+          imagePullPolicy: IfNotPresent
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: fn-python-kn
+  namespace: spike
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+    spec:
+      containers:
+        - image: spike/fn-python:dev
+          imagePullPolicy: IfNotPresent
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: fn-go-disp
+  namespace: spike
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+    spec:
+      containers:
+        - image: spike/fn-go:dev
+          imagePullPolicy: IfNotPresent
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: fn-node-disp
+  namespace: spike
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+    spec:
+      containers:
+        - image: spike/fn-node:dev
+          imagePullPolicy: IfNotPresent
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: fn-python-disp
+  namespace: spike
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+    spec:
+      containers:
+        - image: spike/fn-python:dev
+          imagePullPolicy: IfNotPresent
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: dead-letters
+  namespace: spike
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+    spec:
+      containers:
+        - image: spike/fn-go:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SINK
+              value: "1"

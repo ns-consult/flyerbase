@@ -1,0 +1,10 @@
+# Build from the repo root: docker build -f spikes/triggers/Dockerfile.dispatcher .
+FROM golang:1.27 AS build
+WORKDIR /src
+COPY . .
+WORKDIR /src/spikes/triggers
+RUN CGO_ENABLED=0 go build -o /out/dispatcher ./cmd/dispatcher && CGO_ENABLED=0 go build -o /out/loadgen ./cmd/loadgen
+
+FROM gcr.io/distroless/static:nonroot
+COPY --from=build /out/ /usr/local/bin/
+ENTRYPOINT ["/usr/local/bin/dispatcher"]
