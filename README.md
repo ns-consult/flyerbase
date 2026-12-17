@@ -78,6 +78,20 @@ Flyerbase is in the design stage. No code exists yet.
 | 5. Agents | Agent principals, delegation, tools over MCP, model gateway, budgets |
 | 6. Scale | Sharding, multi-cluster, WebAssembly runtime |
 
+## Repository layout
+
+| Path | What lives there |
+|---|---|
+| `cmd/` | One directory per binary (services, controllers, the CLI) |
+| `internal/` | Go packages private to this module |
+| `api/` | Kubernetes API types, group `flyerbase.dev`, starting at `v1alpha1` |
+| `deploy/` | Helm charts, manifests, the Argo CD app-of-apps and the local kind config |
+| `spikes/` | Phase 0 experiments, kept for their verdicts and reruns |
+| `docs/` | Architecture spec, ADRs and developer guides |
+
+Go module `github.com/ns-consult/flyerbase`, licensed under [Apache 2.0](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
 ## About
 
 <img src="docs/assets/brand/logo.png" alt="Flyerbase logo" width="72" align="left">

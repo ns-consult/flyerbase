@@ -914,6 +914,13 @@ reopening the decision rather than as a choice between options.
 - Validate by: the same spike as decision 2. Reopen if long retention in the hot
   tier turns out to matter more than operational weight.
 
+**11. Project basics.** Decided on 2026-12-17 (issue #3): Go (module
+`github.com/ns-consult/flyerbase`, toolchain pinned in `go.mod`), Apache 2.0,
+Kubernetes API group `flyerbase.dev` starting at `v1alpha1`, and the top-level
+layout `cmd/`, `internal/`, `api/`, `deploy/`, `spikes/`, `docs/` described in the
+README. The `flyerbase.dev` domain did not resolve when checked, so it should be
+registered to keep the API group under the project's control.
+
 ### Still open
 
 **4. Knative Eventing or a thin dispatcher for triggers.** Recommended: start with
@@ -942,8 +949,6 @@ Flagger, or a small custom controller.
 **10. Realtime Database compatibility.** A separate tree-shaped database kind, or
 just presence and disconnect hooks on the document model.
 
-**11. Project basics.** Implementation language (Go is the natural fit with this
-ecosystem), licence (Apache 2.0 assumed), API group and naming.
 
 ---
 
