@@ -2,10 +2,24 @@ package dataapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/ns-consult/flyerbase/internal/rules"
 )
+
+func docPaths(out map[string]any) string {
+	docs, _ := out["documents"].([]any)
+	var ps []string
+	for _, d := range docs {
+		ps = append(ps, d.(map[string]any)["path"].(string))
+	}
+	return strings.Join(ps, ",")
+}
 
 func (f fixture) query(t *testing.T, who string, body any) (int, map[string]any) {
 	t.Helper()
@@ -64,8 +78,10 @@ func TestQueryThroughAPI(t *testing.T) {
 		t.Fatalf("%d %v", st, out)
 	}
 
-	// Without the filter the query could return bob's post: rejected.
-	if st, out = f.query(t, "alice", map[string]any{"collection": "posts", "limit": 10}); st != 403 {
+	// Without a filter the rules narrow the query: alice's own posts, and
+	// published ones, but not bob's draft.
+	st, out = f.query(t, "alice", map[string]any{"collection": "posts", "limit": 10})
+	if got := docPaths(out); st != 200 || got != "posts/a1,posts/a2" {
 		t.Fatalf("%d %v", st, out)
 	}
 	// The list-page-cap rule forbids pages over 50.
@@ -87,5 +103,68 @@ func TestQueryThroughAPI(t *testing.T) {
 		if st, out = f.query(t, "alice", q); st != 400 {
 			t.Errorf("%v: %d %v", q, st, out)
 		}
+	}
+}
+
+func TestQueryNarrowedByRules(t *testing.T) {
+	f := setup(t)
+	var last float64
+	for _, c := range []struct {
+		who, id   string
+		published bool
+		vis       string
+	}{{"alice", "a1", false, "private"}, {"bob", "b1", false, "private"}, {"bob", "b2", true, "public"}, {"carol", "c1", true, "private"}} {
+		st, out := f.do(t, call{who: c.who, method: "POST", path: "posts/" + c.id, body: post(c.who, c.vis, c.published)})
+		if st != 201 {
+			t.Fatalf("%d %v", st, out)
+		}
+		last = out["version"].(float64)
+	}
+	cases := []struct{ who, want string }{
+		{"alice", "posts/a1,posts/b2,posts/c1"}, // own, or published (list-published)
+		{"bob", "posts/b1,posts/b2,posts/c1"},
+		{"", "posts/b2,posts/c1"}, // guests: published only
+	}
+	for _, c := range cases {
+		st, out := f.query(t, c.who, map[string]any{"collection": "posts", "limit": 10, "minVersion": last})
+		if st != 200 || docPaths(out) != c.want {
+			t.Errorf("%q: %d %v, want %s", c.who, st, out, c.want)
+		}
+	}
+	// Client filters are intersected with the rules.
+	st, out := f.query(t, "alice", map[string]any{"collection": "posts", "limit": 10,
+		"where": []any{map[string]any{"field": "owner", "op": "==", "value": "bob"}}})
+	if st != 200 || docPaths(out) != "posts/b2" {
+		t.Errorf("%d %v", st, out)
+	}
+	// A type the caller can list nothing of is 403.
+	if st, out := f.query(t, "alice", map[string]any{"collection": "tasks", "limit": 10}); st != 403 {
+		t.Errorf("%d %v", st, out)
+	}
+}
+
+// evaluateOnly hides the engine's Plan method, as a rules service without
+// the plan endpoint would.
+type evaluateOnly struct{ e *rules.Engine }
+
+func (e evaluateOnly) Evaluate(ctx context.Context, r rules.Request) (rules.Decision, error) {
+	return e.e.Evaluate(ctx, r)
+}
+
+func TestQueryWithoutPlannerRejects(t *testing.T) {
+	f := setup(t)
+	api := f.api
+	api.Rules = evaluateOnly{api.Rules.(*rules.Engine)}
+	srv := httptest.NewServer(api.Handler())
+	defer srv.Close()
+	f.srv = srv
+	for _, c := range []struct{ who, id string }{{"alice", "a1"}, {"bob", "b1"}} {
+		if st, out := f.do(t, call{who: c.who, method: "POST", path: "posts/" + c.id, body: post(c.who, "private", false)}); st != 201 {
+			t.Fatalf("%d %v", st, out)
+		}
+	}
+	st, out := f.query(t, "alice", map[string]any{"collection": "posts", "limit": 10})
+	if st != 403 {
+		t.Fatalf("%d %v", st, out)
 	}
 }

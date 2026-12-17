@@ -130,8 +130,30 @@ outcomes:
 @id("owner-only")      permit (principal, action, resource) when { resource.owner == User::"alice" };
 ```
 
+Each residual also carries a `filter`: the same condition over document fields,
+in a store-neutral JSON tree (`and`, `or`, `not`, `const`, or a `field`, `op` and
+`value`). Entity references become their id, so `resource.owner == User::"alice"`
+becomes `{"field":"owner","op":"==","value":"alice"}`, and
+`resource.readers.contains(principal)` becomes an `array-contains`. The request
+may name the resource's `parents` (the Data API sends `Collection::"posts"`), so
+`resource in Collection::"posts"` scopes are decided during planning.
+
+Some residuals cannot be filters. They come back with `untranslatable` and a
+reason instead:
+
+- reading another entity's attributes, such as `resource.project.editors`, which
+  is a cross-document lookup;
+- comparisons on `datetime`, `decimal` and other extension types, which documents
+  store as strings whose order is not the value's order;
+- scopes on specific resources, and expressions that are not attribute tests.
+
+The Data API leaves out a `permit` it cannot translate (that only narrows the
+results) and lists it in the reply's `omittedRules`. A `forbid` it cannot
+translate rejects the query, since leaving it out would widen the results. See
+[Queries](data-api.md#queries).
+
 Partial evaluation is experimental in cedar-go (`x/exp`). Plans only build
-filters. They never replace a decision.
+filters. They never replace a decision: the Data API still checks each result.
 
 ## Decision log
 
