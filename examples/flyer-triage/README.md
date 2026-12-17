@@ -11,6 +11,7 @@ approved. A Cedar rule makes anything flagged wait for a person.
 | Model binding | [`models/vision.yaml`](models/vision.yaml) | #33 |
 | Extractor agent | [`agents/extractor/`](agents/extractor/) | #34 |
 | Golden set: ten flyers and what to read off each | [`golden/`](golden/) | #34 |
+| Publisher: plain code in TypeScript, publishes what passed or was approved | [`functions/publisher/`](functions/publisher/) | #36 |
 
 The runtime, gateway and delegation are described in
 [docs/agents.md](../../docs/agents.md).

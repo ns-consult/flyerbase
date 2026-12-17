@@ -1,0 +1,57 @@
+# The publisher, as two Functions sharing one source: one woken when an event
+# document changes, one when an approval is recorded. A Function has one
+# trigger, and the handler tells the two apart by event type. Both run as
+# the publisher service account, which the Auth API maps to the workload
+# with role "publisher".
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publisher
+  namespace: fb-demo-dev
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher
+  namespace: fb-demo-dev
+spec:
+  source:
+    git: https://github.com/ns-consult/flyerbase
+    revision: main
+    path: examples/flyer-triage/functions/publisher
+  serviceAccountName: publisher
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc.cluster.local:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://auth-api.identity.svc.cluster.local
+  trigger:
+    document:
+      path: events/{id}
+      on: [updated]
+  delivery:
+    timeout: 15s
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher-approvals
+  namespace: fb-demo-dev
+spec:
+  source:
+    git: https://github.com/ns-consult/flyerbase
+    revision: main
+    path: examples/flyer-triage/functions/publisher
+  serviceAccountName: publisher
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc.cluster.local:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://auth-api.identity.svc.cluster.local
+  trigger:
+    document:
+      # An approval document is committed as approval.v1.granted or
+      # .denied rather than document.v1.created, so take every type here.
+      path: approvals/{id}
+  delivery:
+    timeout: 15s
