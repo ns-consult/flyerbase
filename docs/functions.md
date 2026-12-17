@@ -69,6 +69,9 @@ per project env). `make generate` regenerates the CRD, deepcopy code and RBAC
 from the Go types; CI fails if they are stale. Controller tests run against a
 real API server: `export KUBEBUILDER_ASSETS=$(make -s envtest)`.
 
+Templates for Go, Python and TypeScript are in
+[`templates/functions`](../templates/functions).
+
 ## Request
 
 `POST /`, CloudEvents 1.0 over HTTP in binary mode:
