@@ -31,9 +31,16 @@ token signed with it has expired.
 | `act` | On-behalf-of tokens after the first hop: the previous agents, nested (RFC 8693). |
 
 The gateway verifies the signature, `iss`, `aud` and `exp`, then forwards the
-payload as base64url JSON in `X-Jwt-Payload`. The Data API reads it there
-([`dataapi.PrincipalFrom`](../internal/dataapi/http.go)); a test in
-`internal/auth` holds the two to the same contract.
+`Authorization` header unchanged, and the Data API verifies the token again
+against the in-cluster JWKS (`http://flyerbase-auth.{ns}.svc.cluster.local:8080/.well-known/jwks.json`).
+Envoy Gateway cannot forward a payload with list claims such as `roles` as a
+header, so `X-Jwt-Payload` is stripped at the edge (see #17). A test in
+`internal/auth` feeds tokens through the Data API's claim parsing so the two stay
+on one contract.
+
+Behind the edge, the auth route serves `/auth/...` as `/...`, so set `-issuer`
+to the public URL of that route, for example `http://{host}/auth`; clients then
+find the keys at `/auth/.well-known/jwks.json`.
 
 Refresh tokens are JWTs too, signed with the same keys, but their audience is
 `{issuer}#refresh`, so the gateway rejects them.
