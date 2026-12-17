@@ -73,7 +73,7 @@ All types are prefixed with `dev.flyerbase.`.
 
 Built by [`internal/subject`](../internal/subject).
 
-```
+```text
 fb.{project}.{env}.db.{database}.doc.{collection}.{docId}[.{collection}.{docId}...]
 fb.{project}.{env}.bucket.{bucket}.obj.{segment}[.{segment}...]
 fb.{project}.{env}.auth.user.{uid}
