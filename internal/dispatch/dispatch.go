@@ -1,0 +1,488 @@
+// Package dispatch delivers log events to functions: each trigger is one
+// durable JetStream consumer whose subject filter is the compiled path
+// pattern, and each event goes to the function as a binary-mode CloudEvent
+// over HTTP. See ADR-0006 and spikes/triggers.
+//
+// Delivery is at least once. 2xx acks; 5xx, 408, 429, timeouts and
+// connection errors retry with backoff (honoring Retry-After up to a cap);
+// any other 4xx, an unparseable event, a chain past event.MaxHops, or
+// exhausted retries goes to the dead letter stream with the reason.
+package dispatch
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
+)
+
+var (
+	tracer = otel.Tracer("github.com/ns-consult/flyerbase/internal/dispatch")
+	meter  = otel.Meter("github.com/ns-consult/flyerbase/internal/dispatch")
+)
+
+// Trigger binds events on one stream to one function URL.
+type Trigger struct {
+	// Name is unique per project env; it names the durable consumer and the
+	// dead letter subject.
+	Name string
+	// Stream and Filter select the events: Filter is a NATS subject filter,
+	// such as a compiled document path pattern.
+	Stream string
+	Filter string
+	// Types are CloudEvents types to deliver; empty delivers all.
+	Types []string
+	// URL is the function's address.
+	URL string
+	// MaxDeliver is the attempts before dead-lettering. Default 5.
+	MaxDeliver int
+	// Backoff is the delay before retry n; the last entry repeats.
+	// Default 1s, 5s, 30s.
+	Backoff []time.Duration
+	// Timeout per delivery. Default 30 s.
+	Timeout time.Duration
+	// RetryAfterMax caps a function's Retry-After. Default 5 minutes.
+	RetryAfterMax time.Duration
+	// Concurrency is in-flight deliveries per dispatcher replica. Default 20.
+	Concurrency int
+	// MaxAckPending is in-flight deliveries across all replicas, the
+	// function's total budget. Default Concurrency.
+	MaxAckPending int
+	// Ordered delivers one event at a time, in log order.
+	Ordered bool
+	// StartAt is where a new consumer starts: zero time means new events
+	// only.
+	StartAt time.Time
+}
+
+func (t Trigger) withDefaults() Trigger {
+	if t.MaxDeliver <= 0 {
+		t.MaxDeliver = 5
+	}
+	if len(t.Backoff) == 0 {
+		t.Backoff = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}
+	}
+	if t.Timeout <= 0 {
+		t.Timeout = 30 * time.Second
+	}
+	if t.RetryAfterMax <= 0 {
+		t.RetryAfterMax = 5 * time.Minute
+	}
+	if t.Concurrency <= 0 {
+		t.Concurrency = 20
+	}
+	if t.Ordered {
+		t.Concurrency, t.MaxAckPending = 1, 1
+	}
+	if t.MaxAckPending <= 0 {
+		t.MaxAckPending = t.Concurrency
+	}
+	return t
+}
+
+func (t Trigger) validate() error {
+	switch {
+	case t.Name == "" || strings.ContainsAny(t.Name, ". *>"):
+		return fmt.Errorf("trigger name %q", t.Name)
+	case t.Stream == "" || t.Filter == "":
+		return fmt.Errorf("trigger %s: stream and filter are required", t.Name)
+	case !strings.HasPrefix(t.URL, "http://") && !strings.HasPrefix(t.URL, "https://"):
+		return fmt.Errorf("trigger %s: url %q", t.Name, t.URL)
+	}
+	return nil
+}
+
+// Dispatcher runs a set of triggers for one project env.
+type Dispatcher struct {
+	JS jetstream.JetStream
+	// DeadLetterStream holds failed events on DeadLetterPrefix.{trigger}.
+	DeadLetterStream string
+	DeadLetterPrefix string
+	Client           *http.Client
+	Log              *slog.Logger
+
+	mu      sync.Mutex
+	running map[string]*runner
+	metrics *metrics
+}
+
+type runner struct {
+	t      Trigger
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// DeadLetterConfig is the dead letter stream: 14 days of failed events.
+func DeadLetterConfig(name, prefix string, replicas int) jetstream.StreamConfig {
+	return jetstream.StreamConfig{
+		Name: name, Subjects: []string{prefix + ".>"}, Storage: jetstream.FileStorage,
+		Replicas: replicas, MaxAge: 14 * 24 * time.Hour, Duplicates: 2 * time.Minute,
+	}
+}
+
+// Apply makes the running triggers match ts: new ones start, changed ones
+// restart with the new config, missing ones stop. Durable consumers of
+// removed triggers are deleted, so their position is forgotten.
+func (d *Dispatcher) Apply(ctx context.Context, ts []Trigger) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.running == nil {
+		d.running = map[string]*runner{}
+	}
+	if d.metrics == nil {
+		d.metrics = newMetrics()
+	}
+	want := map[string]Trigger{}
+	var errs []error
+	for _, t := range ts {
+		if err := t.validate(); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		want[t.Name] = t.withDefaults()
+	}
+	for name, r := range d.running {
+		if t, ok := want[name]; ok && equal(t, r.t) {
+			continue
+		}
+		r.cancel()
+		<-r.done
+		delete(d.running, name)
+		if _, keep := want[name]; !keep {
+			if err := d.JS.DeleteConsumer(ctx, r.t.Stream, name); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+				errs = append(errs, fmt.Errorf("delete consumer %s: %w", name, err))
+			}
+		}
+	}
+	for name, t := range want {
+		if _, ok := d.running[name]; ok {
+			continue
+		}
+		r, err := d.start(t)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("trigger %s: %w", name, err))
+			continue
+		}
+		d.running[name] = r
+	}
+	return errors.Join(errs...)
+}
+
+// Stop stops every trigger and waits for in-flight deliveries.
+func (d *Dispatcher) Stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for name, r := range d.running {
+		r.cancel()
+		<-r.done
+		delete(d.running, name)
+	}
+}
+
+func equal(a, b Trigger) bool {
+	return a.Stream == b.Stream && a.Filter == b.Filter && slices.Equal(a.Types, b.Types) && a.URL == b.URL &&
+		a.MaxDeliver == b.MaxDeliver && slices.Equal(a.Backoff, b.Backoff) && a.Timeout == b.Timeout &&
+		a.RetryAfterMax == b.RetryAfterMax && a.Concurrency == b.Concurrency &&
+		a.MaxAckPending == b.MaxAckPending && a.Ordered == b.Ordered && a.StartAt.Equal(b.StartAt)
+}
+
+func (d *Dispatcher) start(t Trigger) (*runner, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cc := jetstream.ConsumerConfig{
+		Durable:       t.Name,
+		FilterSubject: t.Filter,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		// AckWait only matters if a dispatcher dies mid-delivery: the HTTP
+		// timeout is shorter, so a slow function is nak'd first.
+		AckWait:       t.Timeout + 10*time.Second,
+		MaxDeliver:    t.MaxDeliver,
+		MaxAckPending: t.MaxAckPending,
+		DeliverPolicy: jetstream.DeliverNewPolicy,
+	}
+	if !t.StartAt.IsZero() {
+		cc.DeliverPolicy, cc.OptStartTime = jetstream.DeliverByStartTimePolicy, &t.StartAt
+	}
+	cons, err := d.JS.CreateOrUpdateConsumer(ctx, t.Stream, cc)
+	if err != nil {
+		// The start position cannot change on an existing consumer; keep its
+		// position and update the rest.
+		if strings.Contains(err.Error(), "deliver policy") || strings.Contains(err.Error(), "start time") {
+			if info, ierr := d.JS.Consumer(ctx, t.Stream, t.Name); ierr == nil {
+				cc.DeliverPolicy, cc.OptStartTime = info.CachedInfo().Config.DeliverPolicy, info.CachedInfo().Config.OptStartTime
+				cons, err = d.JS.CreateOrUpdateConsumer(ctx, t.Stream, cc)
+			}
+		}
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+	}
+	client := d.Client
+	if client == nil {
+		client = &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
+	}
+	log := d.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	w := &worker{t: t, d: d, client: client, log: log.With("trigger", t.Name), inflight: make(chan struct{}, t.Concurrency)}
+	cctx, err := cons.Consume(func(m jetstream.Msg) {
+		w.inflight <- struct{}{} // backpressure: blocks the pull loop when full
+		w.wg.Add(1)
+		go func() {
+			defer func() { <-w.inflight; w.wg.Done() }()
+			w.handle(ctx, m)
+		}()
+	},
+		jetstream.PullMaxMessages(t.Concurrency),
+		// After a consumer leader change the server forgets outstanding pulls
+		// and the client notices only on a missed heartbeat; the defaults
+		// stalled delivery for 30 s in the spike.
+		jetstream.PullExpiry(5*time.Second),
+		jetstream.PullHeartbeat(time.Second),
+		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
+			w.log.Warn("consume", "err", err)
+		}))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		cctx.Drain()
+		<-cctx.Closed()
+		w.wg.Wait()
+		close(done)
+	}()
+	return &runner{t: t, cancel: cancel, done: done}, nil
+}
+
+type worker struct {
+	t        Trigger
+	d        *Dispatcher
+	client   *http.Client
+	log      *slog.Logger
+	inflight chan struct{}
+	wg       sync.WaitGroup
+}
+
+type outcome int
+
+const (
+	delivered outcome = iota
+	retry
+	permanent
+)
+
+func (o outcome) String() string {
+	return [...]string{"delivered", "retry", "rejected"}[o]
+}
+
+func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
+	md, err := m.Metadata()
+	if err != nil {
+		w.log.Error("metadata", "err", err)
+		_ = m.Nak()
+		return
+	}
+	var ev event.Event
+	if err := json.Unmarshal(m.Data(), &ev); err != nil || ev.ID == "" || ev.Type == "" {
+		w.deadLetter(ctx, m, md, "unparseable", 0)
+		return
+	}
+	if len(w.t.Types) > 0 && !slices.Contains(w.t.Types, ev.Type) {
+		_ = m.Ack() // not for this trigger
+		return
+	}
+	// A function reacting to this event would write hops+1, past the limit.
+	if ev.Hops >= event.MaxHops {
+		w.deadLetter(ctx, m, md, "too-many-hops", 0)
+		return
+	}
+
+	parent := telemetry.FromTraceParent(ctx, ev.TraceParent)
+	sctx, span := tracer.Start(parent, "dispatch.deliver", trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(attribute.String("flyerbase.trigger", w.t.Name), attribute.String("flyerbase.event_id", ev.ID),
+			attribute.String("flyerbase.event_type", ev.Type), attribute.Int64("flyerbase.attempt", int64(md.NumDelivered))))
+	start := time.Now()
+	res, status, ra := w.deliver(sctx, m.Data(), md)
+	span.SetAttributes(attribute.Int("http.response.status_code", status), attribute.String("flyerbase.outcome", res.String()))
+	if res != delivered {
+		span.SetStatus(codes.Error, res.String())
+	}
+	span.End()
+	w.d.metrics.record(ctx, w.t.Name, res, time.Since(start))
+
+	switch res {
+	case delivered:
+		_ = m.Ack()
+	case permanent:
+		w.deadLetter(ctx, m, md, "rejected", status)
+	case retry:
+		n := int(md.NumDelivered)
+		if n >= w.t.MaxDeliver {
+			w.deadLetter(ctx, m, md, "retries-exhausted", status)
+			return
+		}
+		delay := w.t.Backoff[min(n-1, len(w.t.Backoff)-1)]
+		if ra > delay {
+			delay = min(ra, w.t.RetryAfterMax)
+		}
+		_ = m.NakWithDelay(delay)
+	}
+}
+
+// deliver POSTs the event as a binary-mode CloudEvent.
+func (w *worker) deliver(ctx context.Context, raw []byte, md *jetstream.MsgMetadata) (outcome, int, time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, w.t.Timeout)
+	defer cancel()
+	req, err := BinaryRequest(ctx, w.t.URL, raw)
+	if err != nil {
+		return permanent, 0, 0
+	}
+	if tp := telemetry.TraceParent(ctx); tp != "" {
+		req.Header.Set("traceparent", tp) // this delivery's span, child of the writer's
+	}
+	req.Header.Set("Flyerbase-Delivery-Attempt", strconv.FormatUint(md.NumDelivered, 10))
+	req.Header.Set("Flyerbase-Stream-Sequence", strconv.FormatUint(md.Sequence.Stream, 10))
+	req.Header.Set("Flyerbase-Trigger", w.t.Name)
+
+	resp, err := w.client.Do(req)
+	if err != nil {
+		w.log.Warn("deliver", "err", err, "attempt", md.NumDelivered)
+		return retry, 0, 0
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	_ = resp.Body.Close()
+	switch {
+	case resp.StatusCode < 300:
+		return delivered, resp.StatusCode, 0
+	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		var ra time.Duration
+		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
+			ra = time.Duration(s) * time.Second
+		}
+		return retry, resp.StatusCode, ra
+	default:
+		return permanent, resp.StatusCode, 0
+	}
+}
+
+// BinaryRequest builds a CloudEvents 1.0 HTTP binary-mode request from a
+// stored event: attributes and extensions as ce- headers, datacontenttype as
+// Content-Type, data as the body.
+func BinaryRequest(ctx context.Context, url string, raw []byte) (*http.Request, error) {
+	var attrs map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &attrs); err != nil {
+		return nil, err
+	}
+	var body []byte
+	if v, ok := attrs["data"]; ok {
+		body = v
+		if ct := str(attrs["datacontenttype"]); ct != "" && !strings.Contains(ct, "json") {
+			body = []byte(str(v)) // non-JSON data is stored as a JSON string
+		}
+	} else if v, ok := attrs["data_base64"]; ok {
+		var b []byte
+		if err := json.Unmarshal(v, &b); err != nil {
+			return nil, err
+		}
+		body = b
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range attrs {
+		switch k {
+		case "data", "data_base64":
+		case "datacontenttype":
+			req.Header.Set("Content-Type", str(v))
+		case "traceparent", "tracestate":
+			req.Header.Set(k, str(v))
+		default:
+			req.Header.Set("ce-"+k, headerValue(v))
+		}
+	}
+	return req, nil
+}
+
+func (w *worker) deadLetter(ctx context.Context, m jetstream.Msg, md *jetstream.MsgMetadata, reason string, status int) {
+	w.log.Warn("dead letter", "reason", reason, "status", status, "seq", md.Sequence.Stream, "attempts", md.NumDelivered)
+	w.d.metrics.deadLetters.Add(ctx, 1, metric.WithAttributes(attribute.String("trigger", w.t.Name), attribute.String("reason", reason)))
+	if w.d.DeadLetterStream != "" {
+		out := nats.NewMsg(w.d.DeadLetterPrefix + "." + w.t.Name)
+		out.Data = m.Data()
+		out.Header.Set("Flyerbase-Trigger", w.t.Name)
+		out.Header.Set("Flyerbase-Reason", reason)
+		out.Header.Set("Flyerbase-Status", strconv.Itoa(status))
+		out.Header.Set("Flyerbase-Attempts", strconv.FormatUint(md.NumDelivered, 10))
+		out.Header.Set("Flyerbase-Source-Stream", md.Stream)
+		out.Header.Set("Flyerbase-Source-Sequence", strconv.FormatUint(md.Sequence.Stream, 10))
+		out.Header.Set(nats.MsgIdHdr, fmt.Sprintf("%s-%d", w.t.Name, md.Sequence.Stream))
+		if _, err := w.d.JS.PublishMsg(ctx, out); err != nil {
+			w.log.Error("dead letter publish", "err", err)
+			_ = m.NakWithDelay(time.Second) // keep the event; try again
+			return
+		}
+	}
+	_ = m.Term()
+}
+
+// headerValue renders a JSON attribute as header text: strings unquoted,
+// numbers and booleans verbatim.
+func headerValue(v json.RawMessage) string {
+	if len(v) > 0 && v[0] == '"' {
+		return str(v)
+	}
+	return string(v)
+}
+
+func str(v json.RawMessage) string {
+	var s string
+	if err := json.Unmarshal(v, &s); err != nil {
+		return ""
+	}
+	return s
+}
+
+type metrics struct {
+	deliveries  metric.Int64Counter
+	latency     metric.Float64Histogram
+	deadLetters metric.Int64Counter
+}
+
+func newMetrics() *metrics {
+	d, _ := meter.Int64Counter("flyerbase.dispatch.deliveries", metric.WithDescription("delivery attempts by outcome"))
+	l, _ := meter.Float64Histogram("flyerbase.dispatch.latency", metric.WithUnit("s"), metric.WithDescription("delivery attempt duration"))
+	dl, _ := meter.Int64Counter("flyerbase.dispatch.dead_letters", metric.WithDescription("events dead-lettered by reason"))
+	return &metrics{deliveries: d, latency: l, deadLetters: dl}
+}
+
+func (m *metrics) record(ctx context.Context, trigger string, o outcome, d time.Duration) {
+	attrs := metric.WithAttributes(attribute.String("trigger", trigger), attribute.String("outcome", o.String()))
+	m.deliveries.Add(ctx, 1, attrs)
+	m.latency.Record(ctx, d.Seconds(), attrs)
+}
