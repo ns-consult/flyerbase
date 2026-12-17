@@ -47,7 +47,7 @@ const (
 	DefaultBuilderImage = "paketobuildpacks/builder-jammy-base:latest"
 	DefaultFetchImage   = "alpine/git:latest"
 	// PlatformAPI is the Buildpacks platform API version for the lifecycle.
-	PlatformAPI = "0.12"
+	PlatformAPI = "0.13"
 	// buildLabel marks build Jobs with their Function.
 	buildLabel = "flyerbase.dev/build-of"
 )
@@ -182,9 +182,6 @@ func (b *Builder) job(fn *v1alpha1.Function, name, key string) *batchv1.Job {
 
 	creator := []string{"/cnb/lifecycle/creator", "-app=/workspace", "-layers=/layers", "-cache-dir=/cache",
 		"-platform=/platform", "-report=/layers/report.toml", "-log-level=info"}
-	if b.Insecure {
-		creator = append(creator, "-insecure-registry="+strings.SplitN(b.Registry, "/", 2)[0])
-	}
 	creator = append(creator, image)
 	script := strings.Join(creator, " ") +
 		` && sed -n 's/^ *digest = "\(sha256:[0-9a-f]*\)".*/\1/p' /layers/report.toml > /dev/termination-log`
@@ -201,6 +198,10 @@ func (b *Builder) job(fn *v1alpha1.Function, name, key string) *batchv1.Job {
 	// The platform API this controller speaks to the lifecycle (pack sets
 	// it the same way); lifecycles from 0.17 on support it.
 	creatorEnv := []corev1.EnvVar{{Name: "CNB_PLATFORM_API", Value: PlatformAPI}}
+	if b.Insecure {
+		// Plain HTTP to this registry (lifecycle 0.18 and later).
+		creatorEnv = append(creatorEnv, corev1.EnvVar{Name: "CNB_INSECURE_REGISTRIES", Value: strings.SplitN(b.Registry, "/", 2)[0]})
+	}
 	if b.PushSecret != "" {
 		volumes = append(volumes, corev1.Volume{Name: "push", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 			SecretName: b.PushSecret, Items: []corev1.KeyToPath{{Key: corev1.DockerConfigJsonKey, Path: "config.json"}},

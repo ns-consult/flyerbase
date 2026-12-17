@@ -117,7 +117,10 @@ func TestBuildFromSource(t *testing.T) {
 			t.Errorf("fetch script lacks %q:\n%s", want, fetch)
 		}
 	}
-	for _, want := range []string{"/cnb/lifecycle/creator", "-insecure-registry=kind-registry:5000",
+	if e := pod.Containers[0].Env; len(e) < 2 || e[1].Name != "CNB_INSECURE_REGISTRIES" || e[1].Value != "kind-registry:5000" {
+		t.Errorf("build env %+v", e)
+	}
+	for _, want := range []string{"/cnb/lifecycle/creator",
 		"kind-registry:5000/functions/fb-demo-dev-publisher:" + SourceKey(src), "/dev/termination-log"} {
 		if !strings.Contains(build, want) {
 			t.Errorf("build command lacks %q: %s", want, build)
