@@ -1,4 +1,4 @@
-# ADR-0005: Triggers run on a thin JetStream dispatcher, functions on Knative Serving
+# ADR-0006: Triggers run on a thin JetStream dispatcher, functions on Knative Serving
 
 | | |
 |---|---|

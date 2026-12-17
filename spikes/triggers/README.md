@@ -1,7 +1,7 @@
 # Spike: Knative NATS broker versus a thin dispatcher for triggers
 
 Issue: #9. Settles open decision 4 in [the spec](../../docs/architecture/spec.md#16-decisions).
-Decision recorded in [ADR-0005](../../docs/adr/0005-trigger-dispatcher.md).
+Decision recorded in [ADR-0006](../../docs/adr/0006-trigger-dispatcher.md).
 
 ## Verdict
 

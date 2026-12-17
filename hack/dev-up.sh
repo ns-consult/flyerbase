@@ -117,12 +117,26 @@ install_cnpg() {
     -f "$ROOT/deploy/dev/cnpg-values.yaml" --wait --timeout "$TIMEOUT"
 }
 
+install_envoy_gateway() {
+  log "Envoy Gateway $ENVOY_GATEWAY_VERSION (Gateway API CRDs included)"
+  helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
+    --version "$ENVOY_GATEWAY_VERSION" --namespace envoy-gateway-system --create-namespace \
+    --wait --timeout "$TIMEOUT"
+  kubectl apply -k "$ROOT/deploy/gateway" >/dev/null
+  # Locally the edge is a ClusterIP service reached by port-forward.
+  kubectl apply -f "$ROOT/deploy/dev/envoyproxy.yaml" >/dev/null
+  kubectl patch gatewayclass/flyerbase --type merge -p '{"spec":{"parametersRef":{
+    "group":"gateway.envoyproxy.io","kind":"EnvoyProxy","name":"dev","namespace":"envoy-gateway-system"}}}'
+  kubectl -n flyerbase-edge wait gateway/edge --for=condition=Programmed --timeout="$TIMEOUT"
+}
+
 install_tools
 create_cluster
 install_cert_manager
 install_knative
 install_nats
 install_cnpg
+install_envoy_gateway
 
 log "ready"
 cat <<MSG
@@ -130,5 +144,8 @@ cat <<MSG
   export PATH=$BIN:\$PATH
   kubectl get pods -A
 Knative services answer on http://<name>.<namespace>.127.0.0.1.sslip.io:8080
+Edge: kubectl -n envoy-gateway-system port-forward \
+        svc/\$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=edge -o name | cut -d/ -f2) 8000:80
+      then curl -H 'Host: demo-dev.flyerbase.localhost' localhost:8000/v1/documents/...
 NATS: kubectl -n nats exec -it deploy/nats-box -- nats stream ls
 MSG

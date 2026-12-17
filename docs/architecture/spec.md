@@ -37,7 +37,7 @@ fact, it is marked "unverified".
 |---|---|---|---|
 | Event envelope | CloudEvents 1.0 | Graduated | none worth considering |
 | Event backbone | NATS JetStream | Graduated (Nov 2026) | Kafka via Strimzi (Incubating) |
-| Trigger routing | Thin dispatcher on JetStream consumers, scaled by KEDA ([ADR-0005](../adr/0005-trigger-dispatcher.md)) | NATS and KEDA Graduated | Knative Eventing with the NATS broker |
+| Trigger routing | Thin dispatcher on JetStream consumers, scaled by KEDA ([ADR-0006](../adr/0006-trigger-dispatcher.md)) | NATS and KEDA Graduated | Knative Eventing with the NATS broker |
 | Functions | Knative Serving + Knative Functions, images built with Buildpacks | Graduated | wasmCloud (Incubating), SpinKube (Sandbox) |
 | Source of truth for data | The commit log. Query stores are projections. | n/a | Store-first with change data capture |
 | Default projection store | PostgreSQL JSONB via CloudNativePG | Incubating (Nov 2026) | DocumentDB extension, TiKV (Graduated) |
@@ -434,7 +434,7 @@ CloudEvents in HTTP binary mode to the function's Knative Service, retries with
 backoff, dead-letters to a stream that can be inspected and redriven, and enforces
 the hop limit. KEDA scales it on consumer lag.
 
-Decided in [ADR-0005](../adr/0005-trigger-dispatcher.md) after
+Decided in [ADR-0006](../adr/0006-trigger-dispatcher.md) after
 [spike #9](../../spikes/triggers/README.md) compared it with the Knative NATS
 broker. Both survived every failure test; the broker could not read the commit
 log without a second copy, filtered every event for every trigger in its own pod,
@@ -709,8 +709,10 @@ carries the revision that allowed it.
   custom claims.
 - **Tokens.** Standard OIDC ID tokens signed with rotating keys published as JWKS.
   Envoy Gateway verifies them on every request, so APIs never parse an unverified token.
-- **Tenancy.** One realm per project environment is the simple mapping. Realm
-  count limits at scale are unverified and are part of open decision 5.
+- **Tenancy.** One realm per project environment. The spike measured 0.68 s per
+  realm created; memory per realm at scale is the reopen condition of
+  [ADR-0005](../adr/0005-keycloak-behind-auth-api.md). The Auth API itself is
+  documented in [docs/auth-api.md](../auth-api.md).
 - **Blocking hooks.** `beforeUserCreated` and `beforeUserSignedIn` are synchronous
   function calls from the Auth API with a strict timeout.
 - **App attestation.** A small service verifies platform attestations and issues a
@@ -932,19 +934,20 @@ README. The `flyerbase.dev` domain did not resolve when checked, so it should be
 registered to keep the API group under the project's control.
 
 **4. Knative Eventing or a thin dispatcher for triggers.** Decided on 2026-12-17
-after spike #9 ([ADR-0005](../adr/0005-trigger-dispatcher.md)): a thin dispatcher
+after spike #9 ([ADR-0006](../adr/0006-trigger-dispatcher.md)): a thin dispatcher
 on JetStream consumers, scaled by KEDA, delivering to Knative Services. This
 reverses the earlier recommendation of Knative Eventing. Reopen if the Knative
 NATS broker can consume an existing stream with per-trigger subject filters and
 dead-letters non-retriable failures.
 
-### Still open
+**5. Keycloak or Ory.** Decided after the spike (#16): Keycloak, behind a
+provider-neutral Auth API that owns anonymous users, blocking hooks, identity
+events and token exchange ([ADR-0005](../adr/0005-keycloak-behind-auth-api.md),
+[spike](../../spikes/identity/README.md)). Ory Kratos had the better blocking hook
+but is single tenant in open source and needs Hydra for OIDC tokens. Zitadel's
+core moved to AGPL in 2025.
 
-**5. Keycloak or Ory.** Recommended: Keycloak for CNCF alignment. Ory Kratos and
-Hydra (Apache 2.0, not CNCF) are headless and API-first, which suits an
-SDK-driven product better. Zitadel's core moved to AGPL in 2025, which rules it
-out if the project wants a permissive stack. Settle by prototyping anonymous
-sign-in, account upgrade and a blocking hook on both.
+### Still open
 
 **6. Projection store.** Recommended: plain PostgreSQL JSONB. Revisit the
 DocumentDB extension once the query surface is defined.

@@ -76,6 +76,9 @@ func TestObjectAndOthers(t *testing.T) {
 	if !Matches("fb.acme.dev.bucket.uploads.obj.flyers.>", s) {
 		t.Fatal("prefix filter should match")
 	}
+	if got := AuthLink("acme", "dev", "https://kc/realms/a", "u1"); got != "fb.acme.dev.auth.link.https~3A~2F~2Fkc~2Frealms~2Fa.u1" || !Matches(AuthFilter("acme", "dev"), got) {
+		t.Fatal(got)
+	}
 	if AuthUser("acme", "dev", "u.1") != "fb.acme.dev.auth.user.u~2E1" {
 		t.Fatal(AuthUser("acme", "dev", "u.1"))
 	}

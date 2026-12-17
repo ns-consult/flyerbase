@@ -1,0 +1,150 @@
+# Auth API
+
+The Auth API is the only identity surface clients, functions and agents see. It
+issues the tokens the gateway verifies. Why it sits in front of Keycloak is in
+[ADR-0005](adr/0005-keycloak-behind-auth-api.md). Code: [`internal/auth`](../internal/auth),
+binary: [`cmd/flyerbase-auth`](../cmd/flyerbase-auth).
+
+One deployment serves one project environment, like the Data API.
+
+## Tokens
+
+ES256 JWTs, 15 minutes by default, signed with the newest key in the key
+directory. Every key in the directory is published, so rotation is: add a key
+file named by date, restart, and remove the old file once the longest refresh
+token signed with it has expired.
+
+| Claim | Meaning |
+|---|---|
+| `iss` | The `-issuer` flag, exactly. |
+| `aud` | `fb-{project}-{env}`. The gateway must check it. |
+| `sub` | User id, agent name or workload name. |
+| `kind` | `user`, `agent` or `workload`. |
+| `anonymous` | True for anonymous users. |
+| `roles` | Roles of the subject, set by blocking hooks for users and by config for agents and workloads. |
+| `claims` | Custom claims from blocking hooks. Rules may read them. |
+| `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
+| `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
+| `agent_revision` | The agent revision acting. |
+| `scope` | Agent tokens: the delegated scopes, space separated. |
+| `hops` | On-behalf-of tokens: how many agents deep the chain is. |
+| `act` | On-behalf-of tokens after the first hop: the previous agents, nested (RFC 8693). |
+
+The gateway verifies the signature, `iss`, `aud` and `exp`, then forwards the
+`Authorization` header unchanged, and the Data API verifies the token again
+against the in-cluster JWKS (`http://flyerbase-auth.{ns}.svc.cluster.local:8080/.well-known/jwks.json`).
+Envoy Gateway cannot forward a payload with list claims such as `roles` as a
+header, so `X-Jwt-Payload` is stripped at the edge (see #17). A test in
+`internal/auth` feeds tokens through the Data API's claim parsing so the two stay
+on one contract.
+
+Behind the edge, the auth route serves `/auth/...` as `/...`, so set `-issuer`
+to the public URL of that route, for example `http://{host}/auth`; clients then
+find the keys at `/auth/.well-known/jwks.json`.
+
+Refresh tokens are JWTs too, signed with the same keys, but their audience is
+`{issuer}#refresh`, so the gateway rejects them.
+
+## Endpoints
+
+| Method and path | Does |
+|---|---|
+| `GET /.well-known/openid-configuration` | Discovery: issuer, `jwks_uri`, token endpoint. |
+| `GET /.well-known/jwks.json` | Public keys. Cached for 5 minutes. |
+| `POST /v1/accounts:signInAnonymously` | New anonymous user. Returns a token and a refresh token. |
+| `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
+| `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
+
+`POST /v1/token` takes:
+
+| `grant_type` | Other fields | Returns |
+|---|---|---|
+| `refresh_token` | `refresh_token` | A new ID token. Deleted or disabled users fail here. |
+| `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` = provider ID token, `subject_token_type` = `urn:ietf:params:oauth:token-type:id_token` | Sign-in. Creates the user on first sign-in. |
+| token exchange | `subject_token` = Kubernetes service account token, `subject_token_type` = `urn:ietf:params:oauth:token-type:jwt` | The workload's token, or the agent's own token (its full grant, acting for no one). |
+| token exchange | `subject_token` = user token or on-behalf-of token, `actor_token` = the agent's service account token, optional `scope` | An on-behalf-of token for the agent. |
+
+Every response has the RFC 6749 shape: `access_token`, `token_type`, `expires_in`,
+`issued_token_type`, and where relevant `refresh_token`, `scope` and `uid`.
+Errors have `error` and `error_description`: 400 `invalid_request`,
+401 `invalid_grant`, 403 `access_denied`, 409 `credential_already_in_use`.
+
+## Delegation: authority only narrows
+
+For an on-behalf-of token, the Auth API computes the scope as the requested
+scope, intersected with the subject token's scope (none for a user token, meaning
+unrestricted), intersected with the agent's own grant. Asking for anything
+outside that is a 403, not a silent trim, so a misconfigured agent fails loudly.
+The token never outlives the subject token, `hops` grows by one per agent up to
+`maxHops` (default 4), and `obo` stays the original user. An agent's own token
+(no `obo`) cannot be delegated from.
+
+This covers the token half of
+[agents section 5](architecture/agents.md#5-authorization-for-agents). The
+rules engine half, evaluating the agent and then the user, belongs to the
+agent principal work (#32).
+
+## Blocking hooks
+
+Configured per hook name. The Auth API POSTs:
+
+```json
+{"hook": "beforeUserCreated", "project": "acme", "env": "dev",
+ "user": {"uid": "...", "anonymous": true, "email": "..."},
+ "provider": {"issuer": "...", "sub": "..."}, "upgrading": true}
+```
+
+A 2xx with an empty body allows. A 2xx with `{"roles": [...], "claims": {...}}`
+allows and stores those on the user. `{"deny": "reason"}`, any other status, a
+timeout (2 s by default) or a bad body blocks with 403.
+
+| Hook | Runs |
+|---|---|
+| `beforeUserCreated` | First sign-in with a provider, and upgrade of an anonymous user (`upgrading: true`). Not for anonymous sign-in, as in Firebase. |
+| `beforeUserSignedIn` | Every sign-in and link. Not on refresh. |
+
+## Identity events
+
+Users live in the project environment's identity stream, `FB_{P}_{E}_AUTH`. The
+log is the record: a user is the data of the latest event on its subject.
+
+| Subject | Events |
+|---|---|
+| `fb.{p}.{e}.auth.user.{uid}` | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted` |
+| `fb.{p}.{e}.auth.link.{issuer}.{sub}` | `auth.v1.identityLinked`, written once with an expected sequence of 0 |
+
+The link subject makes one provider account map to one user, even under
+concurrent first sign-ins, without a lock or a table.
+
+## Config
+
+`-config` points to a JSON file:
+
+```json
+{
+  "upstreams": [
+    {"issuer": "https://keycloak.example/realms/acme-dev", "audience": "flyerbase-app", "kind": "user"},
+    {"issuer": "https://kubernetes.default.svc.cluster.local", "audience": "flyerbase-auth",
+     "jwksUrl": "https://kubernetes.default.svc/openid/v1/jwks", "kind": "workload"}
+  ],
+  "agents": [
+    {"name": "flyer-extractor", "revision": "extractor-r1",
+     "workload": "system:serviceaccount:flyers:extractor",
+     "scopes": ["flyers:read", "events:write"]}
+  ],
+  "workloads": [
+    {"name": "publisher", "workload": "system:serviceaccount:flyers:publisher", "roles": ["publisher"]}
+  ],
+  "hooks": {"beforeUserCreated": "http://before-created.acme-dev.svc"},
+  "maxHops": 4
+}
+```
+
+Service account tokens should be projected with audience `flyerbase-auth`. The
+cluster's JWKS endpoint needs the Auth API to be allowed to read it (the
+`system:service-account-issuer-discovery` role). Agents are listed here until the
+`Agent` resource and its controller exist.
+
+Flags: `-addr`, `-nats`, `-project`, `-env`, `-issuer`, `-keys` (a directory of
+P-256 PEM keys; without it an in-memory key is generated, for development only),
+`-config`, `-ttl`, `-refresh-ttl`, `-hook-timeout`, `-replicas`.

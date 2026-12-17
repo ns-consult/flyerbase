@@ -1,0 +1,287 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+// Service implements the Auth API operations for one project environment.
+type Service struct {
+	Project  string
+	Env      string
+	Issuer   *Issuer
+	Upstream *Verifier
+	Dir      *Directory
+	Hooks    *Hooks
+	Config   *Config
+}
+
+// Token is what every sign-in and exchange returns. Field names follow
+// RFC 6749 and RFC 8693 so OAuth client libraries can read it.
+type Token struct {
+	AccessToken     string `json:"access_token"`
+	IssuedTokenType string `json:"issued_token_type"`
+	TokenType       string `json:"token_type"`
+	ExpiresIn       int    `json:"expires_in"`
+	RefreshToken    string `json:"refresh_token,omitempty"`
+	Scope           string `json:"scope,omitempty"`
+	UID             string `json:"uid"`
+}
+
+// Error kinds the HTTP layer maps to status codes.
+var (
+	ErrBadRequest = errors.New("bad request")
+	ErrForbidden  = errors.New("forbidden")
+)
+
+const tokenTypeJWT = "urn:ietf:params:oauth:token-type:jwt"
+
+func (s *Service) origin(at event.AuthType, id string) event.Origin {
+	return event.Origin{AuthType: at, AuthID: id, Sensitivity: event.Confidential}
+}
+
+// SignInAnonymously creates an anonymous user and returns its tokens. Like
+// Firebase, blocking hooks do not run for anonymous sign-in; they run when
+// the account is upgraded.
+func (s *Service) SignInAnonymously(ctx context.Context) (*Token, error) {
+	u := &User{UID: event.NewID(), Anonymous: true, CreatedAt: time.Now().UTC()}
+	if err := s.Dir.Create(ctx, u, s.origin(event.AuthAnonymous, u.UID)); err != nil {
+		return nil, err
+	}
+	return s.userToken(u)
+}
+
+// SignIn exchanges an identity provider's ID token for Flyerbase tokens,
+// creating the user on first sign-in.
+func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
+	up, c, err := s.Upstream.Verify(ctx, idpToken, KindUser)
+	if err != nil {
+		return nil, err
+	}
+	link := ProviderLink{Issuer: up.Issuer, Subject: c.Subject}
+	u, err := s.Dir.ByProvider(ctx, link)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		u = &User{UID: event.NewID(), Providers: []ProviderLink{link}, Email: c.Email, CreatedAt: time.Now().UTC()}
+		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
+		if herr != nil {
+			return nil, herr
+		}
+		if res != nil {
+			u.Roles, u.Custom = res.Roles, res.Claims
+		}
+		if err := s.Dir.Create(ctx, u, s.origin(event.AuthUser, u.UID)); err != nil {
+			if !errors.Is(err, ErrAlreadyInUse) {
+				return nil, err
+			}
+			// Lost a race with a concurrent first sign-in: use the winner.
+			if u, err = s.Dir.ByProvider(ctx, link); err != nil {
+				return nil, err
+			}
+		}
+	case err != nil:
+		return nil, err
+	}
+	return s.signedIn(ctx, u, &link)
+}
+
+// Link upgrades the caller (an anonymous or signed-in user) by attaching an
+// identity provider account. The uid does not change, so everything the
+// anonymous user wrote stays theirs.
+func (s *Service) Link(ctx context.Context, caller *Claims, idpToken string) (*Token, error) {
+	if caller.Kind != KindUser {
+		return nil, fmt.Errorf("%w: only users can link accounts", ErrForbidden)
+	}
+	up, c, err := s.Upstream.Verify(ctx, idpToken, KindUser)
+	if err != nil {
+		return nil, err
+	}
+	link := ProviderLink{Issuer: up.Issuer, Subject: c.Subject}
+	cur, err := s.Dir.Get(ctx, caller.Subject)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Disabled {
+		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
+	}
+	if cur.Anonymous {
+		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: cur, Provider: &link, Upgrading: true})
+		if herr != nil {
+			return nil, herr
+		}
+		if res != nil {
+			if cur, err = s.Dir.SetClaims(ctx, cur.UID, res.Roles, res.Claims, s.origin(event.AuthSystem, "auth")); err != nil {
+				return nil, err
+			}
+		}
+	}
+	u, err := s.Dir.Link(ctx, cur.UID, link, c.Email, s.origin(caller.AuthType(), cur.UID))
+	if err != nil {
+		return nil, err
+	}
+	return s.signedIn(ctx, u, &link)
+}
+
+func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink) (*Token, error) {
+	if u.Disabled {
+		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
+	}
+	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserSignedIn, Project: s.Project, Env: s.Env, User: u, Provider: link})
+	if err != nil {
+		return nil, err
+	}
+	if res != nil && (res.Roles != nil || res.Claims != nil) {
+		if u, err = s.Dir.SetClaims(ctx, u.UID, res.Roles, res.Claims, s.origin(event.AuthSystem, "auth")); err != nil {
+			return nil, err
+		}
+	}
+	return s.userToken(u)
+}
+
+// Refresh mints a new ID token from a refresh token. The user record is read
+// again, so deleted or disabled users and changed roles take effect here.
+func (s *Service) Refresh(ctx context.Context, refresh string) (*Token, error) {
+	uid, err := s.Issuer.VerifyRefresh(refresh)
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.Dir.Get(ctx, uid)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrInvalidToken
+	}
+	if err != nil {
+		return nil, err
+	}
+	if u.Disabled {
+		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
+	}
+	return s.userToken(u)
+}
+
+func (s *Service) userToken(u *User) (*Token, error) {
+	tok, exp, err := s.Issuer.Mint(Claims{
+		Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser,
+		Anonymous: u.Anonymous, Roles: u.Roles, Custom: u.Custom,
+	})
+	if err != nil {
+		return nil, err
+	}
+	rt, err := s.Issuer.MintRefresh(u.UID)
+	if err != nil {
+		return nil, err
+	}
+	return s.response(tok, exp, rt, "", u.UID), nil
+}
+
+func (s *Service) response(tok string, exp time.Time, refresh, scope, uid string) *Token {
+	return &Token{
+		AccessToken: tok, IssuedTokenType: tokenTypeJWT, TokenType: "Bearer",
+		ExpiresIn: int(time.Until(exp).Round(time.Second).Seconds()), RefreshToken: refresh, Scope: scope, UID: uid,
+	}
+}
+
+// WorkloadToken exchanges a service account token for the workload's own
+// token. An agent gets a token as itself, with its full grant and no user:
+// enough to subscribe and read what its grant allows, not to act for anyone.
+func (s *Service) WorkloadToken(ctx context.Context, saToken string) (*Token, error) {
+	_, c, err := s.Upstream.Verify(ctx, saToken, KindWorkload)
+	if err != nil {
+		return nil, err
+	}
+	if a := s.Config.agentFor(c.Subject); a != nil {
+		tok, exp, err := s.Issuer.Mint(Claims{
+			Claims: jwt.Claims{Subject: a.Name}, Kind: KindAgent, Roles: a.Roles,
+			AgentRevision: a.Revision, Scope: strings.Join(a.Scopes, " "),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return s.response(tok, exp, "", strings.Join(a.Scopes, " "), a.Name), nil
+	}
+	if w := s.Config.workloadFor(c.Subject); w != nil {
+		tok, exp, err := s.Issuer.Mint(Claims{Claims: jwt.Claims{Subject: w.Name}, Kind: KindWorkload, Roles: w.Roles})
+		if err != nil {
+			return nil, err
+		}
+		return s.response(tok, exp, "", "", w.Name), nil
+	}
+	return nil, fmt.Errorf("%w: %s is not a registered agent or workload", ErrForbidden, c.Subject)
+}
+
+// Delegate issues an on-behalf-of token: the agent authenticated by
+// actorToken acts for the subject of subjectToken, which is a user token or
+// another agent's on-behalf-of token. Authority only narrows:
+//
+//   - scope = requested ∩ the subject token's scope ∩ the agent's grant;
+//     asking for anything outside that is an error, not a silent drop;
+//   - the token expires no later than the subject token;
+//   - hops grows by one per agent and is capped;
+//   - obo stays the original user through the whole chain, and act records
+//     every agent in it.
+func (s *Service) Delegate(ctx context.Context, subjectToken, actorToken string, requested []string) (*Token, error) {
+	parent, err := s.Issuer.Verify(subjectToken)
+	if err != nil {
+		return nil, err
+	}
+	_, ac, err := s.Upstream.Verify(ctx, actorToken, KindWorkload)
+	if err != nil {
+		return nil, err
+	}
+	agent := s.Config.agentFor(ac.Subject)
+	if agent == nil {
+		return nil, fmt.Errorf("%w: %s is not a registered agent", ErrForbidden, ac.Subject)
+	}
+
+	var c Claims
+	switch {
+	case parent.Kind == KindUser:
+		c = Claims{OnBehalfOf: parent.Subject, OnBehalfRoles: parent.Roles, Hops: 1}
+	case parent.Kind == KindAgent && parent.OnBehalfOf != "":
+		c = Claims{
+			OnBehalfOf: parent.OnBehalfOf, OnBehalfRoles: parent.OnBehalfRoles, Hops: parent.Hops + 1,
+			Actor: &Actor{Sub: parent.Subject, Act: parent.Actor},
+		}
+	default:
+		return nil, fmt.Errorf("%w: subject token must be a user token or an on-behalf-of token", ErrForbidden)
+	}
+	if limit := s.maxHops(); c.Hops > limit {
+		return nil, fmt.Errorf("%w: delegation chain longer than %d", ErrForbidden, limit)
+	}
+
+	allowed := narrow(agent.Scopes, parent.Scopes())
+	if len(requested) == 0 {
+		requested = allowed
+	}
+	for _, r := range requested {
+		if !slices.Contains(allowed, r) {
+			return nil, fmt.Errorf("%w: scope %q exceeds the delegated authority", ErrForbidden, r)
+		}
+	}
+	if len(requested) == 0 {
+		return nil, fmt.Errorf("%w: no scope left to delegate", ErrForbidden)
+	}
+
+	c.Subject, c.Kind, c.Roles, c.AgentRevision = agent.Name, KindAgent, agent.Roles, agent.Revision
+	c.Scope = strings.Join(requested, " ")
+	c.Expiry = parent.Expiry
+	tok, exp, err := s.Issuer.Mint(c)
+	if err != nil {
+		return nil, err
+	}
+	return s.response(tok, exp, "", c.Scope, agent.Name), nil
+}
+
+func (s *Service) maxHops() int {
+	if s.Config.MaxHops > 0 {
+		return s.Config.MaxHops
+	}
+	return 4
+}

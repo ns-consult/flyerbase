@@ -60,6 +60,19 @@ type API struct {
 	Source string
 	// ReadWait bounds how long a read waits for minVersion. Default 2 s.
 	ReadWait time.Duration
+	// Verifier checks Authorization: Bearer tokens. The gateway verifies
+	// them first; the API verifies again so nothing trusts a header a caller
+	// could set. Requests without a token are unauthenticated.
+	Verifier TokenVerifier
+	// TrustPayloadHeader reads claims from X-Jwt-Payload without a
+	// signature check. Only for tests and local development, and ignored
+	// when Verifier is set.
+	TrustPayloadHeader bool
+}
+
+// TokenVerifier verifies a bearer token and returns its JSON payload.
+type TokenVerifier interface {
+	Verify(ctx context.Context, token string) (json.RawMessage, error)
 }
 
 // Principal is the caller, as the gateway verified it.
@@ -91,11 +104,12 @@ func (p Principal) ref() rules.Ref {
 
 // Errors the HTTP layer maps to status codes.
 var (
-	ErrNotFound  = errors.New("not found")
-	ErrDenied    = errors.New("permission denied")
-	ErrConflict  = commitlog.ErrConflict
-	ErrBadInput  = errors.New("bad request")
-	ErrNotLatest = projection.ErrNotCaughtUp
+	ErrNotFound        = errors.New("not found")
+	ErrDenied          = errors.New("permission denied")
+	ErrConflict        = commitlog.ErrConflict
+	ErrBadInput        = errors.New("bad request")
+	ErrNotLatest       = projection.ErrNotCaughtUp
+	ErrUnauthenticated = errors.New("unauthenticated")
 )
 
 // Doc is a document as the API returns it.
@@ -352,6 +366,8 @@ func Status(err error) int {
 	switch {
 	case errors.Is(err, ErrBadInput):
 		return http.StatusBadRequest
+	case errors.Is(err, ErrUnauthenticated):
+		return http.StatusUnauthorized
 	case errors.Is(err, ErrDenied):
 		return http.StatusForbidden
 	case errors.Is(err, ErrNotFound):
