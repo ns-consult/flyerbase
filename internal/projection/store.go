@@ -18,6 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // Doc is one document as the projection holds it.
@@ -52,6 +54,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 		);`)
 	if err != nil {
 		return err
+	}
+	if _, err := s.Pool.Exec(ctx, query.SQLFunctions); err != nil {
+		return fmt.Errorf("query functions: %w", err)
 	}
 	var n int
 	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM projection_generations`).Scan(&n); err != nil {

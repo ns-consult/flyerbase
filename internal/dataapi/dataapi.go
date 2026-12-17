@@ -1,4 +1,4 @@
-// Package dataapi is the Flyerbase Data API for single documents.
+// Package dataapi is the Flyerbase Data API: single documents and queries.
 //
 // Writes are appends to the commit log with optimistic concurrency, after the
 // rules engine allows them. Reads come from the projection, optionally
@@ -23,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 
@@ -103,11 +104,7 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 		return Doc{}, err
 	}
 	if minVersion > 0 {
-		wait := a.ReadWait
-		if wait == 0 {
-			wait = 2 * time.Second
-		}
-		if err := a.Store.WaitFor(ctx, minVersion, wait); err != nil {
+		if err := a.Store.WaitFor(ctx, minVersion, a.readWait()); err != nil {
 			return Doc{}, err
 		}
 	}
@@ -331,7 +328,7 @@ func ParseVersion(s string) (uint64, error) {
 // Status maps an error to an HTTP status.
 func Status(err error) int {
 	switch {
-	case errors.Is(err, ErrBadInput):
+	case errors.Is(err, ErrBadInput), errors.Is(err, query.ErrInvalid):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrUnauthenticated):
 		return http.StatusUnauthorized
@@ -347,4 +344,62 @@ func Status(err error) int {
 		return http.StatusUnprocessableEntity
 	}
 	return http.StatusInternalServerError
+}
+
+// QueryRequest is a structured query, optionally waiting for a version the
+// caller has already written.
+type QueryRequest struct {
+	query.Query
+	MinVersion uint64 `json:"minVersion,omitempty"`
+}
+
+// QueryResult is one page of results.
+type QueryResult struct {
+	Documents []Doc `json:"documents"`
+	// ReadAt is the log sequence the results are consistent with.
+	ReadAt     uint64 `json:"readAt"`
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+// Query runs a structured query over a collection. Every returned document
+// must pass the `list` rule; as in Firestore, a query that would return a
+// document the caller may not list is rejected rather than silently
+// filtered, so the caller should filter by what the rules require.
+func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryResult, err error) {
+	ctx, span := tracer.Start(ctx, "dataapi.query", trace.WithAttributes(attribute.String("flyerbase.collection", r.Collection)))
+	defer func() { endSpan(span, err) }()
+	if r.MinVersion > 0 {
+		if err := a.Store.WaitFor(ctx, r.MinVersion, a.readWait()); err != nil {
+			return QueryResult{}, err
+		}
+	}
+	q, err := r.Normalize()
+	if err != nil {
+		return QueryResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	res, err := a.Store.Query(ctx, q, nil)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	// Rules see the page size as context.limit, like request.query.limit.
+	rctx := map[string]any{"limit": q.Limit}
+	out := QueryResult{Documents: make([]Doc, 0, len(res.Docs)), ReadAt: res.ReadAt, NextCursor: res.Next}
+	for _, d := range res.Docs {
+		if err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx); err != nil {
+			if errors.Is(err, ErrDenied) {
+				return QueryResult{}, fmt.Errorf("%w: the query can return %s, which the rules do not let you list; add filters that match the rules", ErrDenied, d.Path)
+			}
+			return QueryResult{}, err
+		}
+		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: d.Seq})
+	}
+	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(res.ReadAt)))
+	return out, nil
+}
+
+func (a *API) readWait() time.Duration {
+	if a.ReadWait == 0 {
+		return 2 * time.Second
+	}
+	return a.ReadWait
 }
