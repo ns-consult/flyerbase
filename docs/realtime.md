@@ -8,9 +8,10 @@ this protocol over the commit log, rather than adopt a Postgres sync engine, is
 
 ## Protocol
 
-Server-sent events over HTTP. The client sends its bearer token in the
-`Authorization` header, so use a `fetch`-based SSE client: the browser's
-`EventSource` cannot set headers.
+Server-sent events over HTTP, one listener per stream, or a WebSocket that
+carries many (see [WebSocket](#websocket)). For SSE, the client sends its bearer
+token in the `Authorization` header, so use a `fetch`-based SSE client: the
+browser's `EventSource` cannot set headers.
 
 | Request | Listens to |
 |---|---|
@@ -34,6 +35,33 @@ sequence after it, it sends a new snapshot, which replaces the client's view.
 
 **Transactions.** Changes from one batch or transaction share a `transactionId`
 and arrive together, with consecutive ids.
+
+## WebSocket
+
+`GET /v1/connect` opens a WebSocket that carries any number of listeners (100 by
+default, `-ws-max-listeners`). Messages are JSON text. Browsers cannot set
+headers on a WebSocket, so the token travels in a message; a token in the
+`Authorization` header, as on any request, also works.
+
+| Client sends | Meaning |
+|---|---|
+| `{"type":"auth","token":"..."}` | Authenticate. Send it again with a fresh token before the old one expires: every open listener is re-authorized under the new token and gets only the difference, nothing closes. |
+| `{"type":"listen","id":"t1","query":{...}}` | Open listener `t1` on a structured query, or `"doc":"posts/p1"` for one document. `"resumeAfter":N` resumes as `Last-Event-ID` does. |
+| `{"type":"unlisten","id":"t1"}` | Close listener `t1`. |
+
+The gateway answers with `{"type","target","seq","data"}` messages, where `type`
+is an SSE event name (`snapshot`, `change`, `sync`, `reset`) and `seq` is the
+target's resume token. A resumed listener that needs no snapshot gets `sync`.
+Besides those, `authenticated` (`{uid, expiresAt}`), `error` (`{target, status,
+error}`, for one target or the connection; the connection stays open) and
+`closed` (a target the gateway ended).
+
+If the token expires and no fresh one arrived, the gateway closes the connection
+with code 4001. Anything other than JSON text closes it with 4002. Tokens are
+verified against the Auth API's JWKS, like bearer tokens on requests. Any page
+origin may connect unless `-ws-origins` lists the allowed ones: credentials are
+never cookies, so another origin gains nothing it could not do with its own
+token.
 
 ## How a change is decided
 
@@ -67,13 +95,36 @@ differs from the one the listener saw before, documents that did not change may
 have entered or left the view, so the gateway reads the view again under the new
 rules and sends the difference. The listener stays open.
 
+## Scaling
+
+Each gateway replica reads the database's log once: one JetStream ordered
+consumer keeps the most recent document events in memory (`-buffer`, 10,000 by
+default), and every listener reads from that buffer. A listener whose start lies
+further back than the buffer, such as a resume from long ago, gets a consumer of
+its own until it catches up. One consumer per listener was the first design; the
+load test hit the JetStream consumer limit at about 1,000 listeners.
+
+`TestLoad` in `internal/realtime` measures fan-out: every listener on the same
+query, so each write reaches all of them. On a 4-core cloud container, with the
+gateway, NATS, Postgres and the test clients on the same machine, a committed
+write reached:
+
+| Listeners | p50 | p99 | Heap per listener |
+|---:|---:|---:|---:|
+| 1,000 | 16 ms | 26 ms | about 8 KB |
+| 5,000 | 70 ms | 175 ms | about 8 KB |
+
+Run it with `FLYERBASE_REALTIME_LOAD=<listeners> go test -run TestLoad -v
+./internal/realtime`. Each delivered change costs one rules decision for that
+listener's caller, which dominates at this scale.
+
 ## Limits of this version
 
-- Tokens are checked when a listener opens. `-max-duration` bounds how long a
-  revoked or expired token keeps a stream open. In-band token refresh comes with
-  the WebSocket transport (#108).
+- SSE listeners check the token when they open; `-max-duration` bounds how long a
+  revoked or expired token keeps a stream open. Use the WebSocket for in-band
+  refresh.
 - A ruleset change is noticed at the next event that the listener's subjects
   carry, not at the moment of release.
 - The view lives in the gateway replica that serves the listener; a reconnect to
   another replica rebuilds it from the projection.
-- WebSocket transport and the web SDK's offline cache come next (#108, #105).
+- The web SDK's offline cache comes next (#105).

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -140,6 +141,48 @@ func (a Authenticator) Principal(r *http.Request) (Principal, error) {
 		return PrincipalFrom(r)
 	}
 	return unauthenticated, nil
+}
+
+// ErrNoVerifier is returned for an in-band token when there is no way to
+// verify it.
+var ErrNoVerifier = errors.New("no token verifier configured")
+
+// PrincipalFromToken reads the caller from a bearer token that arrived
+// in-band, such as in a WebSocket message, where the edge never saw it. It
+// also returns the token's expiry (zero if it has none). The token must be
+// verified; only with TrustPayloadHeader and no Verifier, a test and local
+// development mode, is it taken as an unverified base64url claims payload.
+func (a Authenticator) PrincipalFromToken(ctx context.Context, token string) (Principal, time.Time, error) {
+	var raw []byte
+	switch {
+	case a.Verifier != nil:
+		r, err := a.Verifier.Verify(ctx, token)
+		if err != nil {
+			return Principal{}, time.Time{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
+		}
+		raw = r
+	case a.TrustPayloadHeader:
+		r, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(token, "="))
+		if err != nil {
+			return Principal{}, time.Time{}, ErrBadClaims
+		}
+		raw = r
+	default:
+		return Principal{}, time.Time{}, fmt.Errorf("%w: %w", ErrUnauthenticated, ErrNoVerifier)
+	}
+	p, err := principalFromClaims(raw)
+	if err != nil {
+		return p, time.Time{}, err
+	}
+	var exp struct {
+		Exp float64 `json:"exp"`
+	}
+	_ = json.Unmarshal(raw, &exp)
+	var at time.Time
+	if exp.Exp > 0 {
+		at = time.Unix(int64(exp.Exp), 0)
+	}
+	return p, at, nil
 }
 
 // PrincipalFrom reads the caller from X-Jwt-Payload without verifying it.

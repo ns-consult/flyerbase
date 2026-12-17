@@ -1,12 +1,14 @@
 package dataapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
@@ -207,3 +209,13 @@ func fail(w http.ResponseWriter, err error) {
 // WriteError writes err as the Data API's JSON error reply, with the status
 // that Status gives.
 func WriteError(w http.ResponseWriter, err error) { fail(w, err) }
+
+// AuthenticateToken reads the caller from a bearer token that arrived
+// in-band, and returns the token's expiry (zero if none).
+func (a *API) AuthenticateToken(ctx context.Context, token string) (Principal, time.Time, error) {
+	p, exp, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader}.PrincipalFromToken(ctx, token)
+	if errors.Is(err, caller.ErrBadClaims) {
+		return p, exp, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	return p, exp, err
+}

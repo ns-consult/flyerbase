@@ -60,7 +60,14 @@ func setup(t *testing.T) fixture {
 	data := httptest.NewServer(api.Handler())
 	gw := &Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
 	rt := httptest.NewServer(gw.Handler())
-	t.Cleanup(func() { rt.CloseClientConnections(); rt.Close(); data.Close(); cancel(); <-done })
+	t.Cleanup(func() {
+		rt.CloseClientConnections()
+		rt.Close()
+		gw.Close()
+		data.Close()
+		cancel()
+		<-done
+	})
 	return fixture{data: data, rt: rt, rules: eng}
 }
 
@@ -371,4 +378,19 @@ func TestRulesChangeKeepsListener(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	s.quiet(t)
+}
+
+func TestSubjectMatches(t *testing.T) {
+	for _, c := range []struct {
+		f, s string
+		want bool
+	}{
+		{"a.b.c", "a.b.c", true}, {"a.b.c", "a.b", false}, {"a.b", "a.b.c", false},
+		{"a.*.c", "a.x.c", true}, {"a.*", "a.x.c", false}, {"a.>", "a.x.c", true},
+		{"a.>", "a", false}, {"a.b.*", "a.c.d", false},
+	} {
+		if got := subjectMatches(c.f, c.s); got != c.want {
+			t.Errorf("%s %s: %v", c.f, c.s, got)
+		}
+	}
 }

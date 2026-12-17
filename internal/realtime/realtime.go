@@ -28,6 +28,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -54,6 +55,17 @@ type Gateway struct {
 	// reconnect with a fresh token. Default 1 h.
 	MaxDuration time.Duration
 	Logger      *slog.Logger
+	// OriginPatterns limits which page origins may open a WebSocket
+	// (host patterns, as coder/websocket takes them). Empty allows any.
+	OriginPatterns []string
+	// MaxTargets bounds listeners per WebSocket connection. Default 100.
+	MaxTargets int
+	// Buffer is how many recent document events the gateway keeps for its
+	// listeners to read. Default 10000.
+	Buffer int
+
+	hubMu sync.Mutex
+	h     *hub
 }
 
 // Change kinds, as in Firestore's DocumentChange.
@@ -82,15 +94,17 @@ type Snapshot struct {
 	NextCursor string `json:"nextCursor,omitempty"`
 }
 
-// Handler serves GET /v1/listen.
+// Handler serves the gateway's endpoints.
 //
-//	GET /v1/listen?query={json}   a structured query, as POST /v1/query takes
-//	GET /v1/listen?doc=posts/p1   one document
+//	GET /v1/listen?query={json}   SSE: a structured query, as POST /v1/query takes
+//	GET /v1/listen?doc=posts/p1   SSE: one document
+//	GET /v1/connect               WebSocket: many listeners, in-band tokens
 //
-// Last-Event-ID (or ?resumeAfter=N) resumes after a log sequence.
+// For SSE, Last-Event-ID (or ?resumeAfter=N) resumes after a log sequence.
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/listen", g.serve)
+	mux.HandleFunc("GET /v1/connect", g.connect)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return mux
@@ -124,15 +138,6 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		dataapi.WriteError(w, err)
 		return
 	}
-	cons, err := g.JS.OrderedConsumer(ctx, g.Scope.Stream(), jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{l.filter},
-		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:    s.ReadAt + 1,
-	})
-	if err != nil {
-		dataapi.WriteError(w, err)
-		return
-	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
@@ -148,7 +153,116 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	listeners.Add(ctx, 1, attrs)
 	defer listeners.Add(context.WithoutCancel(ctx), -1, attrs)
 
-	g.follow(ctx, sse, cons, l, s.ReadAt)
+	maxDur := g.MaxDuration
+	if maxDur == 0 {
+		maxDur = time.Hour
+	}
+	g.follow(ctx, sse, l, s.ReadAt, maxDur, nil)
+}
+
+// feed sends the events after pos on the listener's subjects to msgs,
+// from the gateway's shared buffer, or from a consumer of the listener's
+// own when the buffer no longer reaches back to pos.
+func (g *Gateway) feed(ctx context.Context, filter string, pos uint64, msgs chan<- logMsg) error {
+	h, err := g.hub()
+	if err != nil {
+		return err
+	}
+	send := func(m logMsg) bool {
+		select {
+		case msgs <- m:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	go func() {
+		for {
+			ms, err := h.wait(ctx, pos, filter)
+			if errors.Is(err, errTooOld) {
+				g.feedFromConsumer(ctx, filter, pos, send)
+				return
+			}
+			if err != nil {
+				return
+			}
+			for _, m := range ms {
+				if !send(m) {
+					return
+				}
+				pos = m.seq
+			}
+		}
+	}()
+	return nil
+}
+
+func (g *Gateway) feedFromConsumer(ctx context.Context, filter string, pos uint64, send func(logMsg) bool) {
+	cons, err := g.JS.OrderedConsumer(ctx, g.Scope.Stream(), jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{filter},
+		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
+		OptStartSeq:    pos + 1,
+	})
+	if err != nil {
+		g.logger().WarnContext(ctx, "realtime: catch-up consumer", "err", err)
+		return
+	}
+	it, err := cons.Messages()
+	if err != nil {
+		return
+	}
+	go func() {
+		<-ctx.Done()
+		it.Stop()
+	}()
+	for {
+		m, err := it.Next()
+		if err != nil {
+			return
+		}
+		md, err := m.Metadata()
+		if err != nil {
+			continue
+		}
+		if !send(logMsg{seq: md.Sequence.Stream, subject: m.Subject(), data: m.Data()}) {
+			return
+		}
+	}
+}
+
+// hub returns the gateway's shared log reader, starting it on first use.
+func (g *Gateway) hub() (*hub, error) {
+	g.hubMu.Lock()
+	defer g.hubMu.Unlock()
+	if g.h != nil {
+		return g.h, nil
+	}
+	n := g.Buffer
+	if n == 0 {
+		n = 10000
+	}
+	h, err := startHub(g, n)
+	if err != nil {
+		return nil, err
+	}
+	g.h = h
+	return h, nil
+}
+
+// Close stops the gateway's log reader.
+func (g *Gateway) Close() {
+	g.hubMu.Lock()
+	defer g.hubMu.Unlock()
+	if g.h != nil {
+		g.h.stop()
+		g.h = nil
+	}
+}
+
+// sink is where a listener's events go: an SSE stream, or one target on a
+// WebSocket connection.
+type sink interface {
+	send(kind string, seq uint64, v any)
 }
 
 // open reads the listener's starting view. With a resume token the client
@@ -187,35 +301,26 @@ func (g *Gateway) open(ctx context.Context, l *listener, resume uint64) (s Snaps
 	return s, m.Sequence <= s.ReadAt, nil
 }
 
-// follow streams changes until the client goes away or the listener
-// reaches its maximum duration.
-func (g *Gateway) follow(ctx context.Context, sse *sseWriter, cons jetstream.Consumer, l *listener, pos uint64) {
-	log := g.Logger
-	if log == nil {
-		log = slog.Default()
-	}
-	hb, maxDur := g.Heartbeat, g.MaxDuration
+// follow streams changes until the client goes away or, if maxDur > 0,
+// the listener reaches its maximum duration. A principal on reauth (a
+// refreshed token) replaces the listener's and re-reads its view.
+func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos uint64, maxDur time.Duration, reauth <-chan dataapi.Principal) {
+	log := g.logger()
+	hb := g.Heartbeat
 	if hb == 0 {
 		hb = 15 * time.Second
 	}
-	if maxDur == 0 {
-		maxDur = time.Hour
+	cancel := func() {}
+	if maxDur > 0 {
+		ctx, cancel = context.WithTimeout(ctx, maxDur)
 	}
-	ctx, cancel := context.WithTimeout(ctx, maxDur)
 	defer cancel()
 
-	msgs := make(chan jetstream.Msg, 64)
-	cc, err := cons.Consume(func(m jetstream.Msg) {
-		select {
-		case msgs <- m:
-		case <-ctx.Done():
-		}
-	})
-	if err != nil {
-		sse.send("error", pos, map[string]string{"error": err.Error()})
+	msgs := make(chan logMsg, 64)
+	if err := g.feed(ctx, l.filter, pos, msgs); err != nil {
+		out.send("error", pos, map[string]string{"error": err.Error()})
 		return
 	}
-	defer cc.Stop()
 
 	tick := time.NewTicker(hb)
 	defer tick.Stop()
@@ -223,29 +328,38 @@ func (g *Gateway) follow(ctx context.Context, sse *sseWriter, cons jetstream.Con
 		select {
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				sse.send("expired", pos, map[string]any{"resumeAfter": pos})
+				out.send("expired", pos, map[string]any{"resumeAfter": pos})
 			}
 			return
 		case <-tick.C:
-			sse.send("sync", pos, map[string]any{"position": pos})
-		case m := <-msgs:
-			md, err := m.Metadata()
+			out.send("sync", pos, map[string]any{"position": pos})
+		case p := <-reauth:
+			l.p = p
+			changes, err := l.resync(ctx, pos)
 			if err != nil {
-				continue
+				if ctx.Err() == nil {
+					log.WarnContext(ctx, "realtime: resetting listener after token refresh", "err", err)
+					out.send("reset", pos, map[string]any{"reason": err.Error()})
+				}
+				return
 			}
-			pos = md.Sequence.Stream
-			changes, err := l.apply(ctx, m, pos)
+			for _, c := range changes {
+				out.send("change", pos, c)
+			}
+		case m := <-msgs:
+			pos = m.seq
+			changes, err := l.apply(ctx, m)
 			if err != nil {
 				if ctx.Err() != nil {
 					continue
 				}
 				// The view can no longer be kept: the client starts over.
 				log.WarnContext(ctx, "realtime: resetting listener", "seq", pos, "err", err)
-				sse.send("reset", pos, map[string]any{"reason": err.Error()})
+				out.send("reset", pos, map[string]any{"reason": err.Error()})
 				return
 			}
 			for _, c := range changes {
-				sse.send("change", pos, c)
+				out.send("change", pos, c)
 			}
 		}
 	}
@@ -296,4 +410,11 @@ func (s *sseWriter) send(kind string, id uint64, v any) {
 	b, _ := json.Marshal(v)
 	_, _ = fmt.Fprintf(s.w, "id: %d\nevent: %s\ndata: %s\n\n", id, kind, b)
 	s.fl.Flush()
+}
+
+func (g *Gateway) logger() *slog.Logger {
+	if g.Logger != nil {
+		return g.Logger
+	}
+	return slog.Default()
 }
