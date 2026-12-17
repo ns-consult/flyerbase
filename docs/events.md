@@ -1,0 +1,71 @@
+# Events
+
+Every state change in Flyerbase is an event appended to the commit log. Triggers,
+realtime listeners, projections and audit all read the same events. Go code uses
+[`internal/event`](../internal/event). The JSON Schema is
+[`schemas/event-v1.schema.json`](schemas/event-v1.schema.json).
+
+## Envelope
+
+The envelope is CloudEvents 1.0 in structured JSON mode. See the example in
+[`internal/event/testdata`](../internal/event/testdata).
+
+| Attribute | Required | Meaning |
+|---|---|---|
+| `specversion`, `id`, `source`, `type`, `time` | yes | CloudEvents core. `id` is a ULID and is also the JetStream de-duplication key. `type` starts with `dev.flyerbase.` and carries a version, as in `document.v1.updated`. |
+| `subject` | usually | What the event is about, for example `documents/posts/p123`. |
+| `sequence` | after commit | Position in the commit log. For document events it is also the document's version. |
+| `partitionkey` | no | The ordering key, for example the document path. |
+| `traceparent`, `tracestate` | no | W3C trace context, continued into every consumer. |
+| `authtype` | yes | `user`, `anonymous`, `unauthenticated`, `workload`, `agent`, `operator` or `system`. |
+| `authid` | for identified principals | The user id, workload name or agent name. |
+| `rulesetrevision` | for authorized writes | Which ruleset allowed the change. |
+| `correlationid` | yes | Shared by everything one request caused. A new chain uses its own `id`. |
+| `causationid` | when `hops` > 0 | The `id` of the event that directly caused this one. |
+| `hops` | yes | How far this event is from the start of the chain. Delivery stops above 16. |
+| `sensitivity` | no | `public`, `internal`, `confidential` or `restricted`. It never drops along a chain. |
+| `onbehalfof` | agent events | The user an agent is acting for. |
+| `agentrevision` | agent events | The exact agent revision (prompt, model, tools) that acted. |
+| `approvalid` | no | The human approval that allowed this action. |
+| `purpose` | no | Why the actor did this, used by rules and audit. |
+| `taint` | no | Comma-separated labels for untrusted input, such as `untrusted-image`. Taint propagates along a chain. |
+
+CloudEvents extension values cannot be lists, so `taint` is comma separated.
+
+## Rules enforced by `Validate`
+
+- An `agent` event must have an `agentrevision`. `onbehalfof` and `agentrevision`
+  are only allowed on agent events.
+- An event with `hops` greater than 0 must have a `causationid`.
+- `traceparent` must be W3C version 00, with a trace id and span id that are not
+  all zeros.
+- `data` must be valid JSON.
+
+## Making events
+
+```go
+root, _ := event.New(event.ObjectFinalized, "objects/flyers/f1.jpg",
+    event.Origin{Source: src, AuthType: event.AuthUser, AuthID: "alice"}, data)
+
+// The extractor agent reacts. Correlation, causation, hops, trace,
+// sensitivity and taint are all carried over.
+next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
+    event.Origin{Source: src, AuthType: event.AuthAgent, AuthID: "flyer-extractor",
+        OnBehalfOf: "alice", AgentRevision: "flyer-extractor-r3"}, doc)
+// err wraps event.ErrTooDeep once a chain passes MaxHops.
+```
+
+## Event types
+
+| Family | Types |
+|---|---|
+| Documents | `document.v1.created`, `.updated`, `.deleted` |
+| Storage | `object.v1.finalized`, `.deleted` |
+| Identity | `auth.v1.userCreated`, `.userDeleted` |
+| Relationships | `relationship.v1.written`, `.deleted` |
+| Rules | `decision.v1.diverged` |
+| Agents | `agent.v1.step`, `.shadowStep`, `tool.v1.called`, `.returned` |
+| Approvals | `approval.v1.requested`, `.granted`, `.denied` |
+
+All types are prefixed with `dev.flyerbase.`. Subjects and stream layout are
+covered by issue #11.
