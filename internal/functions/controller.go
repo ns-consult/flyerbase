@@ -1,0 +1,299 @@
+package functions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/dispatch"
+)
+
+// Labels on a project env's namespace that name the project and env.
+const (
+	ProjectLabel  = "flyerbase.dev/project"
+	EnvLabel      = "flyerbase.dev/env"
+	FunctionLabel = "flyerbase.dev/function"
+	// TriggersConfigMap holds the namespace's triggers for the dispatcher,
+	// under TriggersKey.
+	TriggersConfigMap = "flyerbase-triggers"
+	TriggersKey       = "triggers.json"
+	fieldOwner        = "flyerbase-functions"
+)
+
+// KnativeService is the Knative Serving Service kind.
+var KnativeService = schema.GroupVersionKind{Group: "serving.knative.dev", Version: "v1", Kind: "Service"}
+
+// Reconciler runs Functions.
+type Reconciler struct {
+	client.Client
+}
+
+// SetupWithManager registers the controller.
+func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	ksvc := &unstructured.Unstructured{}
+	ksvc.SetGroupVersionKind(KnativeService)
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&v1alpha1.Function{}).
+		Owns(ksvc).
+		// A namespace's labels name its project and env.
+		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.functionsIn)).
+		Complete(r)
+}
+
+func (r *Reconciler) functionsIn(ctx context.Context, o client.Object) []ctrl.Request {
+	var list v1alpha1.FunctionList
+	if err := r.List(ctx, &list, client.InNamespace(o.GetName())); err != nil {
+		return nil
+	}
+	out := make([]ctrl.Request, 0, len(list.Items))
+	for _, f := range list.Items {
+		out = append(out, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: f.Namespace, Name: f.Name}})
+	}
+	return out
+}
+
+// +kubebuilder:rbac:groups=flyerbase.dev,resources=functions,verbs=get;list;watch
+// +kubebuilder:rbac:groups=flyerbase.dev,resources=functions/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=serving.knative.dev,resources=services,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
+
+// Reconcile implements reconcile.Reconciler.
+func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+	var fn v1alpha1.Function
+	if err := r.Get(ctx, req.NamespacedName, &fn); err != nil {
+		if apierrors.IsNotFound(err) {
+			// Deleted: its Knative Service goes by owner reference; drop its trigger.
+			return ctrl.Result{}, r.syncTriggers(ctx, req.Namespace)
+		}
+		return ctrl.Result{}, err
+	}
+	if !fn.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+
+	status := fn.Status.DeepCopy()
+	status.ObservedGeneration = fn.Generation
+	err := r.reconcile(ctx, &fn, status)
+	if err != nil {
+		logger.Info("function not ready", "reason", err.Error())
+	}
+	if !equalStatus(&fn.Status, status) {
+		fn.Status = *status
+		if uerr := r.Status().Update(ctx, &fn); uerr != nil {
+			return ctrl.Result{}, uerr
+		}
+	}
+	if serr := r.syncTriggers(ctx, fn.Namespace); serr != nil {
+		return ctrl.Result{}, serr
+	}
+	var te transientError
+	if errors.As(err, &te) {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, nil
+}
+
+// transientError is retried; other errors wait for a spec change.
+type transientError struct{ error }
+
+func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v1alpha1.FunctionStatus) error {
+	var ns corev1.Namespace
+	if err := r.Get(ctx, client.ObjectKey{Name: fn.Namespace}, &ns); err != nil {
+		return transientError{err}
+	}
+	project, env := ns.Labels[ProjectLabel], ns.Labels[EnvLabel]
+	if project == "" || env == "" {
+		return notReady(st, fn, "NoProject", fmt.Sprintf("namespace %s needs labels %s and %s", fn.Namespace, ProjectLabel, EnvLabel))
+	}
+	if fn.Spec.Image == "" {
+		return notReady(st, fn, "SourceNotSupported", "building from source is not available yet (issue #56); set spec.image")
+	}
+
+	ct, err := Compile(project, env, fn.Spec.Trigger)
+	if err != nil {
+		st.Trigger = nil
+		return notReady(st, fn, "InvalidTrigger", err.Error())
+	}
+	st.Trigger = ct
+
+	ksvc, err := r.applyService(ctx, fn, project, env)
+	if err != nil {
+		return notReady(st, fn, "ServiceFailed", err.Error(), transient)
+	}
+	url, _, _ := unstructured.NestedString(ksvc.Object, "status", "address", "url")
+	rev, _, _ := unstructured.NestedString(ksvc.Object, "status", "latestReadyRevisionName")
+	st.URL, st.LatestReadyRevision = url, rev
+	ready, reason, msg := knativeReady(ksvc)
+	if !ready || url == "" {
+		if reason == "" {
+			reason = "ServiceNotReady"
+		}
+		return notReady(st, fn, reason, msg)
+	}
+	meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue,
+		Reason: "Ready", Message: "serving revision " + rev, ObservedGeneration: fn.Generation})
+	return nil
+}
+
+const transient = true
+
+func notReady(st *v1alpha1.FunctionStatus, fn *v1alpha1.Function, reason, msg string, retry ...bool) error {
+	meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: "Ready", Status: metav1.ConditionFalse,
+		Reason: reason, Message: msg, ObservedGeneration: fn.Generation})
+	err := fmt.Errorf("%s: %s", reason, msg)
+	if len(retry) > 0 && retry[0] {
+		return transientError{err}
+	}
+	return err
+}
+
+// applyService server-side applies the Knative Service, so fields Knative
+// defaults are left alone and an unchanged spec is a no-op.
+func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, project, env string) (*unstructured.Unstructured, error) {
+	envVars := []any{
+		map[string]any{"name": "FLYERBASE_PROJECT", "value": project},
+		map[string]any{"name": "FLYERBASE_ENV", "value": env},
+		map[string]any{"name": "FLYERBASE_FUNCTION", "value": fn.Name},
+	}
+	for _, e := range fn.Spec.Env {
+		if strings.HasPrefix(e.Name, "FLYERBASE_") {
+			continue
+		}
+		raw, err := json.Marshal(e)
+		if err != nil {
+			return nil, err
+		}
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		envVars = append(envVars, m)
+	}
+	annotations := map[string]any{}
+	if s := fn.Spec.Scaling.MinScale; s != nil {
+		annotations["autoscaling.knative.dev/min-scale"] = strconv.Itoa(int(*s))
+	}
+	if s := fn.Spec.Scaling.MaxScale; s != nil {
+		annotations["autoscaling.knative.dev/max-scale"] = strconv.Itoa(int(*s))
+	}
+	podSpec := map[string]any{"containers": []any{map[string]any{"name": "function", "image": fn.Spec.Image, "env": envVars}}}
+	if fn.Spec.ServiceAccountName != "" {
+		podSpec["serviceAccountName"] = fn.Spec.ServiceAccountName
+	}
+	if c := fn.Spec.Scaling.Concurrency; c != nil {
+		podSpec["containerConcurrency"] = *c
+	}
+	tmplMeta := map[string]any{"labels": map[string]any{FunctionLabel: fn.Name}}
+	if len(annotations) > 0 {
+		tmplMeta["annotations"] = annotations
+	}
+
+	desired := &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{
+			"name": fn.Name, "namespace": fn.Namespace,
+			"labels": map[string]any{
+				FunctionLabel: fn.Name,
+				// Event functions are reached by the dispatcher, not the internet.
+				"networking.knative.dev/visibility": "cluster-local",
+			},
+		},
+		"spec": map[string]any{"template": map[string]any{"metadata": tmplMeta, "spec": podSpec}},
+	}}
+	desired.SetGroupVersionKind(KnativeService)
+	if err := controllerutil.SetControllerReference(fn, desired, r.Scheme()); err != nil {
+		return nil, err
+	}
+	//nolint:staticcheck // client.Apply with an unstructured object is the simplest SSA path here.
+	if err := r.Patch(ctx, desired, client.Apply, client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
+		return nil, err
+	}
+	return desired, nil
+}
+
+func knativeReady(ksvc *unstructured.Unstructured) (bool, string, string) {
+	conds, _, _ := unstructured.NestedSlice(ksvc.Object, "status", "conditions")
+	for _, c := range conds {
+		m, ok := c.(map[string]any)
+		if !ok || m["type"] != "Ready" {
+			continue
+		}
+		reason, _ := m["reason"].(string)
+		msg, _ := m["message"].(string)
+		return m["status"] == "True", reason, msg
+	}
+	return false, "", "waiting for Knative"
+}
+
+// syncTriggers writes every ready, triggered Function in the namespace to the
+// dispatcher's ConfigMap. Its content is deterministic, so an unchanged set
+// is not rewritten.
+func (r *Reconciler) syncTriggers(ctx context.Context, namespace string) error {
+	var list v1alpha1.FunctionList
+	if err := r.List(ctx, &list, client.InNamespace(namespace)); err != nil {
+		return err
+	}
+	triggers := []dispatch.FileTrigger{}
+	for _, f := range list.Items {
+		if f.Status.Trigger == nil || f.Status.URL == "" || !f.DeletionTimestamp.IsZero() ||
+			!meta.IsStatusConditionTrue(f.Status.Conditions, "Ready") {
+			continue
+		}
+		triggers = append(triggers, FileTrigger(&f))
+	}
+	slices.SortFunc(triggers, func(a, b dispatch.FileTrigger) int { return strings.Compare(a.Name, b.Name) })
+	raw, err := json.MarshalIndent(map[string]any{"triggers": triggers}, "", "  ")
+	if err != nil {
+		return err
+	}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: TriggersConfigMap, Namespace: namespace}}
+	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
+		if cm.Labels == nil {
+			cm.Labels = map[string]string{}
+		}
+		cm.Labels["app.kubernetes.io/managed-by"] = fieldOwner
+		cm.Data = map[string]string{TriggersKey: string(raw)}
+		return nil
+	})
+	return err
+}
+
+// FileTrigger is the dispatcher config for a ready Function.
+func FileTrigger(f *v1alpha1.Function) dispatch.FileTrigger {
+	d := f.Spec.Delivery
+	ft := dispatch.FileTrigger{
+		Name: "fn-" + f.Name, Stream: f.Status.Trigger.Stream, Filter: f.Status.Trigger.Filter,
+		Types: f.Status.Trigger.Types, URL: f.Status.URL, MaxDeliver: d.MaxDeliver,
+		Concurrency: d.Concurrency, MaxAckPending: d.MaxInFlight, Ordered: d.Ordered,
+	}
+	for _, b := range d.Backoff {
+		ft.Backoff = append(ft.Backoff, b.Duration.String())
+	}
+	if d.Timeout != nil {
+		ft.Timeout = d.Timeout.Duration.String()
+	}
+	return ft
+}
+
+func equalStatus(a, b *v1alpha1.FunctionStatus) bool {
+	ra, _ := json.Marshal(a)
+	rb, _ := json.Marshal(b)
+	return string(ra) == string(rb)
+}

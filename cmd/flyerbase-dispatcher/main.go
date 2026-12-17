@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -84,7 +85,9 @@ func run() error {
 	var last []byte
 	load := func() {
 		raw, err := os.ReadFile(*config)
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			raw = []byte(`{"triggers": []}`) // no Functions yet
+		} else if err != nil {
 			slog.Error("read config", "err", err)
 			return
 		}

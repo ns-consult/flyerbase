@@ -1,0 +1,69 @@
+# The dispatcher for one project env, shown for namespace fb-demo-dev. It
+# reads the triggers the Function controller writes to the
+# flyerbase-triggers ConfigMap; the kubelet refreshes the mounted file
+# within about a minute of a change. The Helm chart (issue #20) templates
+# the namespace, project and env.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyerbase-dispatcher
+  namespace: fb-demo-dev
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-dispatcher
+  namespace: fb-demo-dev
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: flyerbase-dispatcher
+  template:
+    metadata:
+      labels:
+        app: flyerbase-dispatcher
+    spec:
+      serviceAccountName: flyerbase-dispatcher
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dispatcher
+          image: ghcr.io/ns-consult/flyerbase-dispatcher:main
+          args:
+            - -project=demo
+            - -env=dev
+            - -nats=nats://nats.nats.svc.cluster.local:4222
+            - -config=/etc/flyerbase/triggers.json
+            - -replicas=3
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: triggers
+              mountPath: /etc/flyerbase
+              readOnly: true
+      volumes:
+        - name: triggers
+          configMap:
+            # Written by the Function controller, not by these manifests;
+            # optional so the dispatcher starts before the first Function.
+            name: flyerbase-triggers
+            optional: true

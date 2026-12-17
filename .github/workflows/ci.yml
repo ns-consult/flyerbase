@@ -45,6 +45,10 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go build ./...
+      - name: Generated code, CRDs and RBAC are up to date
+        run: make generate && git diff --exit-code
+      - name: API server binaries for controller tests
+        run: echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "$GITHUB_ENV"
       - name: Wait for SeaweedFS
         run: for i in $(seq 60); do curl -s -o /dev/null localhost:18333 && exit 0; sleep 1; done; docker logs seaweedfs; exit 1
       - run: go test -race ./...

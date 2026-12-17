@@ -6,10 +6,68 @@ Knative Serving; the Flyerbase dispatcher delivers events to it
 language, and from source they are built with Cloud Native Buildpacks
 ([ADR-0008](adr/0008-functions-from-source.md)).
 
-This page is the contract. The `Function` resource that declares a function
-and its trigger is issue #18; the dispatcher is
-[`internal/dispatch`](../internal/dispatch), served by
-[`cmd/flyerbase-dispatcher`](../cmd/flyerbase-dispatcher).
+A `Function` resource declares the function and its trigger. The controller
+([`internal/functions`](../internal/functions),
+[`cmd/flyerbase-functions`](../cmd/flyerbase-functions)) runs it as a Knative
+Service and hands its trigger to the dispatcher
+([`internal/dispatch`](../internal/dispatch),
+[`cmd/flyerbase-dispatcher`](../cmd/flyerbase-dispatcher)).
+
+## The Function resource
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher
+  namespace: fb-demo-dev        # labelled flyerbase.dev/project=demo, flyerbase.dev/env=dev
+spec:
+  image: ghcr.io/acme/publisher@sha256:...   # or source: {git, revision, path}, issue #56
+  env:
+    - name: SITE
+      value: flyer-base.com
+  scaling:
+    minScale: 0
+    maxScale: 10
+    concurrency: 10
+  trigger:
+    document:                   # or storage: {bucket: uploads, prefix: users}
+      path: events/{id}
+      on: [created, updated]    # empty means every write
+  delivery:
+    timeout: 15s
+    ordered: false
+```
+
+The controller:
+
+1. reads the project and env from the namespace's `flyerbase.dev/project` and
+   `flyerbase.dev/env` labels;
+2. server-side applies a Knative Service of the same name, owned by the
+   Function, with `networking.knative.dev/visibility: cluster-local` (event
+   functions are reached by the dispatcher, not the internet), the scaling
+   annotations, and `FLYERBASE_PROJECT`, `FLYERBASE_ENV` and
+   `FLYERBASE_FUNCTION` in the environment;
+3. compiles the trigger into `status.trigger` (stream, subject filter, event
+   types). A document trigger reads the database's commit log; a storage
+   trigger reads `FB_{P}_{E}_STORAGE` for `object.v1.finalized` under the
+   prefix;
+4. once Knative reports the Service ready, sets `Ready` and adds the trigger,
+   named `fn-{name}`, to the namespace's `flyerbase-triggers` ConfigMap, which
+   the namespace's dispatcher mounts. Deleting the Function removes it.
+
+`kubectl get fn` shows readiness, the compiled filter and the URL. Reasons
+for `Ready=False` include `NoProject`, `SourceNotSupported` (until #56),
+`InvalidTrigger`, `ServiceFailed`, and Knative's own reasons while the
+revision rolls out. The API server rejects a Function with both `image` and
+`source`, or two triggers.
+
+Manifests: [`deploy/crds`](../deploy/crds) and
+[`deploy/functions`](../deploy/functions) (controller and RBAC, cluster-wide),
+and [`deploy/functions/env`](../deploy/functions/env) (the dispatcher, one
+per project env). `make generate` regenerates the CRD, deepcopy code and RBAC
+from the Go types; CI fails if they are stale. Controller tests run against a
+real API server: `export KUBEBUILDER_ASSETS=$(make -s envtest)`.
 
 ## Request
 
@@ -66,8 +124,9 @@ sees `posts/p1/comments/c1`. A trigger can also list event types.
 | `maxAckPending` | `concurrency` | in flight across all replicas: the function's total budget |
 | `ordered` | false | one event at a time, in log order, retries included |
 
-Until the controller exists, `flyerbase-dispatcher -config triggers.json`
-reads triggers from a file and reloads it when it changes:
+`flyerbase-dispatcher -config triggers.json` reads triggers from a file and
+reloads it when it changes. The controller writes that file through the
+ConfigMap; it can also be written by hand:
 
 ```json
 {"triggers": [{"name": "publish-events", "stream": "FB_DEMO_DEV_DB_DEFAULT",

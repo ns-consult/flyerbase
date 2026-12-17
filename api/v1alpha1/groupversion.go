@@ -3,6 +3,9 @@
 // Resource types (Project, Environment, Database, RuleSet, Function and the
 // rest listed in docs/architecture/spec.md section 13) are added here as they
 // are built. The API group and version are fixed by ADR and by this package.
+//
+// +kubebuilder:object:generate=true
+// +groupName=flyerbase.dev
 package v1alpha1
 
 const (

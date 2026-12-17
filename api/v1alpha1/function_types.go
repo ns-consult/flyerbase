@@ -1,0 +1,184 @@
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Function is code that runs on events. The controller runs it as a Knative
+// Service and gives the dispatcher a trigger that delivers matching events to
+// it as CloudEvents. See docs/functions.md.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=fn
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Trigger",type=string,JSONPath=`.status.trigger.filter`
+// +kubebuilder:printcolumn:name="URL",type=string,JSONPath=`.status.url`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type Function struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   FunctionSpec   `json:"spec"`
+	Status FunctionStatus `json:"status,omitempty"`
+}
+
+// FunctionSpec declares the code, how it scales and what triggers it.
+//
+// +kubebuilder:validation:XValidation:rule="has(self.image) != has(self.source)",message="set exactly one of image or source"
+type FunctionSpec struct {
+	// Runtime runs the function. Only knative for now; wasm runtimes can be
+	// added without changing triggers.
+	// +kubebuilder:validation:Enum=knative
+	// +kubebuilder:default=knative
+	// +optional
+	Runtime string `json:"runtime,omitempty"`
+
+	// Image is a built image, ideally pinned by digest.
+	// +optional
+	Image string `json:"image,omitempty"`
+
+	// Source is code to build with Cloud Native Buildpacks (issue #56).
+	// +optional
+	Source *FunctionSource `json:"source,omitempty"`
+
+	// Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV and
+	// FLYERBASE_FUNCTION are always set.
+	// +optional
+	Env []corev1.EnvVar `json:"env,omitempty"`
+
+	// ServiceAccountName is the identity the function runs as.
+	// +optional
+	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+
+	// +optional
+	Scaling Scaling `json:"scaling,omitempty"`
+
+	// Trigger selects the events delivered to the function. Without one the
+	// function is only reachable over HTTP inside the cluster.
+	// +optional
+	Trigger *Trigger `json:"trigger,omitempty"`
+
+	// +optional
+	Delivery Delivery `json:"delivery,omitempty"`
+}
+
+// FunctionSource is code in Git.
+type FunctionSource struct {
+	// +kubebuilder:validation:MinLength=1
+	Git string `json:"git"`
+	// +optional
+	Revision string `json:"revision,omitempty"`
+	// Path is the function's directory in the repository.
+	// +optional
+	Path string `json:"path,omitempty"`
+}
+
+// Scaling maps to Knative autoscaling.
+type Scaling struct {
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinScale *int32 `json:"minScale,omitempty"`
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxScale *int32 `json:"maxScale,omitempty"`
+	// Concurrency is requests in flight per instance (Knative's
+	// containerConcurrency). 0 means unlimited.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Concurrency *int64 `json:"concurrency,omitempty"`
+}
+
+// Trigger is one kind of event source. Set exactly one member.
+//
+// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage)].exists_one(x, x)",message="set exactly one of document or storage"
+type Trigger struct {
+	// +optional
+	Document *DocumentTrigger `json:"document,omitempty"`
+	// +optional
+	Storage *StorageTrigger `json:"storage,omitempty"`
+}
+
+// DocumentTrigger fires on document writes matching a path pattern such as
+// posts/{id} or users/{uid}/{rest=**}.
+type DocumentTrigger struct {
+	// +kubebuilder:default=default
+	// +optional
+	Database string `json:"database,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	Path string `json:"path"`
+	// On lists the writes to deliver; empty means all.
+	// +optional
+	On []DocumentOp `json:"on,omitempty"`
+}
+
+// DocumentOp is a kind of document write.
+// +kubebuilder:validation:Enum=created;updated;deleted
+type DocumentOp string
+
+// StorageTrigger fires when an object under Prefix is finalized.
+type StorageTrigger struct {
+	// +kubebuilder:validation:MinLength=1
+	Bucket string `json:"bucket"`
+	// Prefix is a folder, such as users or users/alice/flyers; empty means
+	// the whole bucket.
+	// +optional
+	Prefix string `json:"prefix,omitempty"`
+}
+
+// Delivery tunes the dispatcher for this function.
+type Delivery struct {
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxDeliver int `json:"maxDeliver,omitempty"`
+	// +optional
+	Backoff []metav1.Duration `json:"backoff,omitempty"`
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+	// Concurrency is in-flight deliveries per dispatcher replica.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Concurrency int `json:"concurrency,omitempty"`
+	// MaxInFlight caps in-flight deliveries across all replicas.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxInFlight int `json:"maxInFlight,omitempty"`
+	// Ordered delivers one event at a time, in log order.
+	// +optional
+	Ordered bool `json:"ordered,omitempty"`
+}
+
+// FunctionStatus reports what the controller made.
+type FunctionStatus struct {
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// URL is the function's in-cluster address.
+	// +optional
+	URL string `json:"url,omitempty"`
+	// LatestReadyRevision is the Knative revision serving traffic.
+	// +optional
+	LatestReadyRevision string `json:"latestReadyRevision,omitempty"`
+	// Trigger is the compiled trigger the dispatcher runs.
+	// +optional
+	Trigger *CompiledTrigger `json:"trigger,omitempty"`
+}
+
+// CompiledTrigger is a trigger as a stream, subject filter and event types.
+type CompiledTrigger struct {
+	Stream string `json:"stream"`
+	Filter string `json:"filter"`
+	// +optional
+	Types []string `json:"types,omitempty"`
+}
+
+// FunctionList is a list of Functions.
+//
+// +kubebuilder:object:root=true
+type FunctionList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Function `json:"items"`
+}
