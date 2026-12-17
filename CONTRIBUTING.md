@@ -8,7 +8,7 @@ are small, focused pull requests against an open issue.
 - Each phase in the [roadmap](README.md#roadmap) has an epic issue with small
   sub-issues. Pick one, say you are on it, and keep the PR to that issue.
 - Design lives in [`docs/architecture/`](docs/architecture/). Decisions are recorded
-  as ADRs in `docs/adr/`. A change that contradicts a decision needs a
+  as ADRs in [`docs/adr/`](docs/adr/README.md). A change that contradicts a decision needs a
   new ADR that supersedes it.
 - Phase 0 experiments go under `spikes/<name>/` with a README that states the
   verdict.

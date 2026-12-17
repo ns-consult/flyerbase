@@ -879,7 +879,8 @@ engine, Knative) is useful on its own, and everything else is additive.
 
 ## 16. Decisions
 
-Ordered by how much they change the build.
+Ordered by how much they change the build. Each decision, once made, is recorded
+as an ADR in [`docs/adr/`](../adr/README.md).
 
 ### Decided on 2026-12-17
 
@@ -887,7 +888,8 @@ Decisions 1 to 3 are confirmed as recommended. The alternatives stay on record,
 and the spikes still run in phase 0, now as validation with a stated condition for
 reopening the decision rather than as a choice between options.
 
-**1. Authorization language.** Decided: Cedar plus OpenFGA.
+**1. Authorization language.** Decided: Cedar plus OpenFGA
+([ADR-0001](../adr/0001-cedar-plus-openfga.md)).
 
 - Alternative A: OPA with Rego. Graduated, the most mature, partial evaluation is
   long established. Rego is harder for application developers than Firebase rules.
@@ -902,7 +904,8 @@ reopening the decision rather than as a choice between options.
   Cedar. Reopen if cross-document rules or query filters cannot be expressed
   without contortions.
 
-**2. Log-first or store-first.** Decided: log-first.
+**2. Log-first or store-first.** Decided: log-first
+([ADR-0002](../adr/0002-log-first-persistence.md)).
 
 - Alternative: commit to Postgres and derive events from its write-ahead log with
   an outbox. Simpler transactions and queries, weaker replay and decoupling.
@@ -910,14 +913,16 @@ reopening the decision rather than as a choice between options.
   latency and behaviour under committer failover. Reopen if p99 commit to readable
   exceeds roughly 50 ms on modest hardware.
 
-**3. NATS or Kafka.** Decided: NATS JetStream.
+**3. NATS or Kafka.** Decided: NATS JetStream
+([ADR-0003](../adr/0003-nats-jetstream-backbone.md)).
 
 - Alternative: Kafka through Strimzi, with tiered storage today and diskless
   topics when they ship.
 - Validate by: the same spike as decision 2. Reopen if long retention in the hot
   tier turns out to matter more than operational weight.
 
-**11. Project basics.** Decided on 2026-12-17 (issue #3): Go (module
+**11. Project basics.** Decided on 2026-12-17 (issue #3,
+[ADR-0004](../adr/0004-project-basics.md)): Go (module
 `github.com/ns-consult/flyerbase`, toolchain pinned in `go.mod`), Apache 2.0,
 Kubernetes API group `flyerbase.dev` starting at `v1alpha1`, and the top-level
 layout `cmd/`, `internal/`, `api/`, `deploy/`, `spikes/`, `docs/` described in the
