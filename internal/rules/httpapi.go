@@ -1,0 +1,127 @@
+package rules
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+)
+
+// Handler serves the decision API.
+//
+//	POST /access/v1/evaluation    one AuthZEN evaluation
+//	POST /access/v1/evaluations   a batch, answered in order
+//	POST /access/v1/plan          Flyerbase extension: partial evaluation for queries
+//	GET  /healthz                 liveness, with the live ruleset revision
+//
+// Request and response bodies follow the OpenID AuthZEN Authorization API
+// 1.0, with Flyerbase details (decision id, revision, reasons) in the
+// response context.
+func Handler(e *Engine) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /access/v1/evaluation", func(w http.ResponseWriter, r *http.Request) {
+		var req authzenRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		d, err := e.Evaluate(r.Context(), req.toRequest())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, toResponse(d))
+	})
+	mux.HandleFunc("POST /access/v1/evaluations", func(w http.ResponseWriter, r *http.Request) {
+		var batch struct {
+			Evaluations []authzenRequest `json:"evaluations"`
+		}
+		if !decode(w, r, &batch) {
+			return
+		}
+		out := make([]authzenResponse, 0, len(batch.Evaluations))
+		for _, req := range batch.Evaluations {
+			d, err := e.Evaluate(r.Context(), req.toRequest())
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			out = append(out, toResponse(d))
+		}
+		reply(w, map[string]any{"evaluations": out})
+	})
+	mux.HandleFunc("POST /access/v1/plan", func(w http.ResponseWriter, r *http.Request) {
+		var req PlanRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		p, err := e.Plan(r.Context(), req)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, p)
+	})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]string{"status": "ok", "rulesetRevision": e.RuleSet().Revision})
+	})
+	return mux
+}
+
+// authzenRequest is the AuthZEN evaluation request. Action is an object with
+// a name; Flyerbase adds optional extra entities.
+type authzenRequest struct {
+	Subject  Ref                   `json:"subject"`
+	Action   struct{ Name string } `json:"action"`
+	Resource Ref                   `json:"resource"`
+	Context  map[string]any        `json:"context,omitempty"`
+	Entities []Ref                 `json:"entities,omitempty"`
+}
+
+func (a authzenRequest) toRequest() Request {
+	return Request{Subject: a.Subject, Action: a.Action.Name, Resource: a.Resource, Context: a.Context, Entities: a.Entities}
+}
+
+type authzenResponse struct {
+	Decision bool `json:"decision"`
+	Context  struct {
+		ID       string   `json:"id"`
+		Revision string   `json:"rulesetRevision"`
+		Reasons  []string `json:"reasons,omitempty"`
+		Errors   []string `json:"errors,omitempty"`
+		TookUS   int64    `json:"tookMicros"`
+	} `json:"context"`
+}
+
+func toResponse(d Decision) authzenResponse {
+	var r authzenResponse
+	r.Decision = d.Allow
+	r.Context.ID = d.ID
+	r.Context.Revision = d.Revision
+	r.Context.Reasons = d.Reasons
+	r.Context.Errors = d.Errors
+	r.Context.TookUS = d.Took.Microseconds()
+	return r
+}
+
+const maxBody = 1 << 20
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	if err := dec.Decode(v); err != nil {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func reply(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrBadInput) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Error(w, "evaluation failed", http.StatusInternalServerError)
+}
