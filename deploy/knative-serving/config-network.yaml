@@ -5,6 +5,9 @@ metadata:
   namespace: knative-serving
 data:
   ingress-class: kourier.ingress.networking.knative.dev
-  # Certificates for public (DomainMapping) domains, and HTTP to HTTPS redirects.
+  # Certificates for public (DomainMapping) domains.
   external-domain-tls: Enabled
-  http-protocol: Redirected
+  # Kourier applies "Redirected" to the whole host, ACME HTTP-01 challenge paths
+  # included, so Let's Encrypt can never reach the solver over plain HTTP. Keep
+  # HTTP enabled; browsers upgrade to HTTPS on their own.
+  http-protocol: Enabled
