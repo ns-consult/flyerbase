@@ -18,14 +18,18 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-for svc in flyerbase-auth flyerbase-data flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions; do
-  docker build -q -f "$ROOT/hack/e2e/Dockerfile" --build-arg CMD=$svc -t flyerbase-e2e/$svc:e2e "$ROOT" >/dev/null &
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions)
+OUT=$ROOT/.dev/e2e
+mkdir -p "$OUT"
+cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
+for svc in "${SERVICES[@]}"; do
+  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/$svc" "./cmd/$svc")
+  docker build -q --build-arg CMD=$svc -t flyerbase-e2e/$svc:e2e "$OUT" >/dev/null
 done
-docker build -q -t dev.local/flyerbase-e2e/function-go:e2e "$ROOT/templates/functions/go" >/dev/null &
-wait
-kind load docker-image --name "$CLUSTER" \
-  flyerbase-e2e/flyerbase-{auth,data,rules,storage,dispatcher,functions}:e2e \
-  dev.local/flyerbase-e2e/function-go:e2e >/dev/null
+docker build -q -t dev.local/flyerbase-e2e/function-go:e2e "$ROOT/templates/functions/go" >/dev/null
+IMAGES=(dev.local/flyerbase-e2e/function-go:e2e)
+for svc in "${SERVICES[@]}"; do IMAGES+=("flyerbase-e2e/$svc:e2e"); done
+kind load docker-image --name "$CLUSTER" "${IMAGES[@]}" >/dev/null
 
 log "jaeger"
 kubectl apply -f "$ROOT/hack/e2e/jaeger.yaml" >/dev/null
