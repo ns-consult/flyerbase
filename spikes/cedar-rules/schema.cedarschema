@@ -1,0 +1,72 @@
+// Schema for the Cedar rules spike (issue #7).
+// Each Firestore collection that rules talk about gets a typed entity type.
+// The enforcement point (Data API, Storage API) builds these entities from the
+// projection at a known sequence before calling the rules engine.
+
+// Principals. The gateway turns a verified ID token into a User entity;
+// custom claims become `roles`. No token means a Guest principal.
+entity Team;
+entity User in [Team] = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+
+// Data.
+entity Collection;
+entity Post in [Collection] = {
+  owner: User,
+  visibility: String,          // "public" | "private"
+  published: Bool,
+  readers: Set<User>,          // explicit shares
+  sharedUntil?: datetime,      // time-boxed share for `readers`
+};
+entity Project in [Collection] = {
+  owner: User,
+  editors: Set<User>,
+};
+entity Task in [Collection] = {
+  project: Project,            // cross-document reference, loaded by the PEP
+  assignee?: User,
+};
+entity Order in [Collection] = {
+  owner: User,
+};
+
+// Storage. The RuleSet declares path templates such as users/{owner}/**;
+// the Storage API binds the wildcard to `owner` before evaluation.
+entity Folder in [Folder];
+entity StorageObject in [Folder] = {
+  path: String,
+  owner?: User,
+  size: Long,
+  contentType: String,
+};
+
+type AppToken = {
+  verified: Bool,
+  appId: String,
+};
+
+type RequestContext = {
+  now: datetime,
+  app?: AppToken,
+  updateMask?: Set<String>,     // fields touched by an update
+  limit?: Long,                 // query page size, for list
+};
+
+action get, list appliesTo {
+  principal: [User, Guest],
+  resource: [Post, Project, Task, Order],
+  context: RequestContext,
+};
+action create, update, delete appliesTo {
+  principal: [User],
+  resource: [Post, Project, Task, Order],
+  context: RequestContext,
+};
+action readObject, writeObject appliesTo {
+  principal: [User, Guest],
+  resource: [StorageObject],
+  context: RequestContext,
+};
