@@ -62,6 +62,10 @@ type API struct {
 	Source string
 	// ReadWait bounds how long a read waits for minVersion. Default 2 s.
 	ReadWait time.Duration
+	// Indexes are the declared composite indexes. A query that needs one
+	// that is missing is rejected, unless AllowUnindexed is set.
+	Indexes        []query.Index
+	AllowUnindexed bool
 	// Verifier and TrustPayloadHeader configure caller.Authenticator.
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
@@ -384,6 +388,11 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	q, err := r.Normalize()
 	if err != nil {
 		return QueryResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if !a.AllowUnindexed {
+		if err := query.CheckIndexes(q, a.Indexes); err != nil {
+			return QueryResult{}, err
+		}
 	}
 	res, err := a.Store.Query(ctx, q, nil)
 	if err != nil {

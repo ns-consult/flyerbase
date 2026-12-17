@@ -1,0 +1,211 @@
+package query
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path"
+	"slices"
+	"strings"
+)
+
+// Index is a declared composite index on a collection group: every
+// collection whose last path segment is Group.
+//
+// Equality filters are served by the generation's GIN index on data, and a
+// query with a single order and no other filters needs nothing more. Any
+// query that orders by two fields, or combines an equality filter with an
+// order, needs a composite index, as in Firestore.
+type Index struct {
+	Group  string
+	Fields []Order
+}
+
+// IndexFile is the Firebase CLI's firestore.indexes.json format, so existing
+// projects can bring their index definitions.
+type IndexFile struct {
+	Indexes []struct {
+		CollectionGroup string `json:"collectionGroup"`
+		QueryScope      string `json:"queryScope,omitempty"`
+		Fields          []struct {
+			FieldPath   string `json:"fieldPath"`
+			Order       string `json:"order,omitempty"`
+			ArrayConfig string `json:"arrayConfig,omitempty"`
+		} `json:"fields"`
+	} `json:"indexes"`
+}
+
+// ParseIndexes reads a firestore.indexes.json document. Fields with an
+// arrayConfig are skipped: array-contains is served by the GIN index.
+func ParseIndexes(r io.Reader) ([]Index, error) {
+	var f IndexFile
+	if err := json.NewDecoder(r).Decode(&f); err != nil {
+		return nil, fmt.Errorf("%w: index file: %w", ErrInvalid, err)
+	}
+	var out []Index
+	for _, d := range f.Indexes {
+		if !segment.MatchString(d.CollectionGroup) {
+			return nil, fmt.Errorf("%w: collection group %q", ErrInvalid, d.CollectionGroup)
+		}
+		ix := Index{Group: d.CollectionGroup}
+		for _, fl := range d.Fields {
+			if fl.ArrayConfig != "" {
+				continue
+			}
+			if _, err := FieldPath(fl.FieldPath); err != nil {
+				return nil, err
+			}
+			o := Order{Field: fl.FieldPath, Direction: "asc"}
+			switch fl.Order {
+			case "", "ASCENDING":
+			case "DESCENDING":
+				o.Direction = "desc"
+			default:
+				return nil, fmt.Errorf("%w: order %q", ErrInvalid, fl.Order)
+			}
+			ix.Fields = append(ix.Fields, o)
+		}
+		if len(ix.Fields) == 0 {
+			return nil, fmt.Errorf("%w: index on %s has no ordered fields", ErrInvalid, d.CollectionGroup)
+		}
+		out = append(out, ix)
+	}
+	return out, nil
+}
+
+// String renders the index the way the Firebase console lists them.
+func (ix Index) String() string {
+	parts := make([]string, len(ix.Fields))
+	for i, f := range ix.Fields {
+		d := "ASCENDING"
+		if f.Desc() {
+			d = "DESCENDING"
+		}
+		parts[i] = f.Field + " " + d
+	}
+	return ix.Group + " (" + strings.Join(parts, ", ") + ")"
+}
+
+// Name is a stable SQL identifier suffix for the index.
+func (ix Index) Name() string {
+	h := sha256.Sum256([]byte(ix.String()))
+	return "ix_" + hex.EncodeToString(h[:6])
+}
+
+// eqFields are the fields with filters that the index serves by equality.
+func eqFields(q Query) []string {
+	var out []string
+	for _, f := range q.Where {
+		if f.Op == OpEq && !slices.Contains(out, f.Field) {
+			out = append(out, f.Field)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// RequiredIndex returns the composite index a normalized query needs, or
+// false if the automatic indexes serve it. The returned index lists the
+// equality fields first (ascending), then the query's orders.
+func RequiredIndex(q Query) (Index, bool) {
+	eq := eqFields(q)
+	var orders []Order
+	for _, o := range q.OrderBy {
+		if !slices.Contains(eq, o.Field) {
+			orders = append(orders, o)
+		}
+	}
+	if len(orders) == 0 || (len(orders) == 1 && len(eq) == 0) {
+		return Index{}, false
+	}
+	ix := Index{Group: path.Base(q.Collection)}
+	for _, f := range eq {
+		ix.Fields = append(ix.Fields, Order{Field: f, Direction: "asc"})
+	}
+	ix.Fields = append(ix.Fields, orders...)
+	return ix, true
+}
+
+// Covers reports whether ix serves need: same group, the equality prefix in
+// any order and direction, then the orders exactly, or all reversed.
+func (ix Index) Covers(need Index, eqCount int) bool {
+	if ix.Group != need.Group || len(ix.Fields) != len(need.Fields) {
+		return false
+	}
+	var have, want []string
+	for _, f := range ix.Fields[:eqCount] {
+		have = append(have, f.Field)
+	}
+	for _, f := range need.Fields[:eqCount] {
+		want = append(want, f.Field)
+	}
+	slices.Sort(have)
+	if !slices.Equal(have, want) {
+		return false
+	}
+	same, reversed := true, true
+	for i := eqCount; i < len(ix.Fields); i++ {
+		a, b := ix.Fields[i], need.Fields[i]
+		if a.Field != b.Field {
+			return false
+		}
+		same = same && a.Desc() == b.Desc()
+		reversed = reversed && a.Desc() != b.Desc()
+	}
+	return same || reversed
+}
+
+// CheckIndexes returns an error naming the index to add if q needs a
+// composite index that is not in have.
+func CheckIndexes(q Query, have []Index) error {
+	q, err := q.Normalize()
+	if err != nil {
+		return err
+	}
+	need, ok := RequiredIndex(q)
+	if !ok {
+		return nil
+	}
+	n := len(eqFields(q))
+	for _, ix := range have {
+		if ix.Covers(need, n) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: this query needs a composite index: %s", ErrNeedsIndex, need)
+}
+
+// ErrNeedsIndex means the query needs a composite index that is not declared.
+var ErrNeedsIndex = fmt.Errorf("%w: missing index", ErrInvalid)
+
+// IndexDDL returns the CREATE INDEX statement for ix on a generation table.
+// Each field uses the same three keys as the query's ORDER BY, and equality
+// filters pin all three, so Postgres can seek to the equality prefix, read
+// rows in order and stop at the limit.
+func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
+	cols := []string{"collection"}
+	for _, f := range ix.Fields {
+		x, err := fieldExpr(f.Field)
+		if err != nil {
+			return "", err
+		}
+		dir := ""
+		if f.Desc() {
+			dir = " DESC"
+		}
+		cols = append(cols, "fb_rank("+x+")"+dir, "(fb_str("+x+`) COLLATE "C")`+dir, x+dir)
+	}
+	last := ""
+	if ix.Fields[len(ix.Fields)-1].Desc() {
+		last = " DESC"
+	}
+	cols = append(cols, `(path COLLATE "C")`+last)
+	conc := ""
+	if concurrently {
+		conc = "CONCURRENTLY "
+	}
+	return fmt.Sprintf("CREATE INDEX %sIF NOT EXISTS %s_%s ON %s (%s) WHERE NOT deleted",
+		conc, table, ix.Name(), table, strings.Join(cols, ", ")), nil
+}

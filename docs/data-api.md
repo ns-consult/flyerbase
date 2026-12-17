@@ -76,6 +76,33 @@ it. `nextCursor` is present when the page is full.
 - **Cursors** (`startAt`, `startAfter`) are opaque tokens from `nextCursor`. Use
   one with the same `orderBy` it came from.
 
+**Indexes.** Each projection generation has a GIN index on the document data,
+which serves equality and `array-contains` filters, and an index on the
+collection. A query that orders by two fields, or combines an equality filter
+with an order (including the implicit order of a range filter), needs a
+**composite index**, as in Firestore. Declare them in the Firebase CLI's
+`firestore.indexes.json` format and pass the file with `-indexes`:
+
+```json
+{
+  "indexes": [
+    {"collectionGroup": "cities", "queryScope": "COLLECTION", "fields": [
+      {"fieldPath": "state", "order": "ASCENDING"},
+      {"fieldPath": "pop", "order": "DESCENDING"}
+    ]}
+  ]
+}
+```
+
+A query that needs an index that is not declared fails with 400 and names the
+index to add, for example `cities (state ASCENDING, pop DESCENDING)`. One index
+also serves the fully reversed order. Equality fields may come in any order.
+`arrayConfig` entries are accepted and skipped. On startup the Data API builds
+missing indexes on the live generation with `CREATE INDEX CONCURRENTLY`, so
+writes are not blocked. Indexes are only added that way; removing one or
+changing a layout is a new generation. `-allow-unindexed` turns the check off
+for local development.
+
 **Authorization.** Every returned document must pass the `list` rule, with the
 page size in `context.limit` (Firebase's `request.query.limit`). As in Firestore,
 a query that would return a document the caller may not list is rejected with

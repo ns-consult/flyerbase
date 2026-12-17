@@ -23,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -49,6 +50,8 @@ func run() error {
 	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer); bearer tokens are verified against its JWKS")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
+	indexFile := flag.String("indexes", "", "composite indexes in firestore.indexes.json format")
+	allowUnindexed := flag.Bool("allow-unindexed", false, "run queries that need a composite index that is not declared (development only)")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
@@ -95,11 +98,31 @@ func run() error {
 	if err := store.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	if *materialize {
-		gen, err := store.Live(ctx)
+	var indexes []query.Index
+	if *indexFile != "" {
+		f, err := os.Open(*indexFile)
 		if err != nil {
 			return err
 		}
+		indexes, err = query.ParseIndexes(f)
+		_ = f.Close()
+		if err != nil {
+			return err
+		}
+	}
+	gen, err := store.Live(ctx)
+	if err != nil {
+		return err
+	}
+	// New indexes build in the background on the live generation; queries
+	// that need them are accepted once the declaration is loaded and are
+	// just slower until the build finishes.
+	go func() {
+		if err := store.EnsureIndexes(ctx, gen, indexes, true); err != nil {
+			slog.Error("indexes", "err", err)
+		}
+	}()
+	if *materialize {
 		go func() {
 			m := &projection.Materializer{JS: js, Scope: scope, Store: store, Gen: gen}
 			if err := m.Run(ctx); err != nil {
@@ -113,6 +136,7 @@ func run() error {
 		Log: log, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types,
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
+		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
 	}
 	if *issuer != "" {
 		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
