@@ -108,9 +108,10 @@ type DocumentTrigger struct {
 	Database string `json:"database,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	Path string `json:"path"`
-	// On lists the writes to deliver; empty means all.
+	// On lists the writes to deliver; empty means all. The field is
+	// "events" in YAML, where a bare on: would parse as true.
 	// +optional
-	On []DocumentOp `json:"on,omitempty"`
+	On []DocumentOp `json:"events,omitempty"`
 }
 
 // DocumentOp is a kind of document write.

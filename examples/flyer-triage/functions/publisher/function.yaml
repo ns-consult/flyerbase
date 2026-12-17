@@ -28,7 +28,7 @@ spec:
   trigger:
     document:
       path: events/{id}
-      on: [updated]
+      events: [updated]
   delivery:
     timeout: 15s
 ---

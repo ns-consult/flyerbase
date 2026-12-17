@@ -41,5 +41,5 @@ spec:
   trigger:
     document:
       path: events/{id}
-      on: [created]
+      events: [created]
 ```

@@ -33,7 +33,7 @@ spec:
   trigger:
     document:                   # or storage: {bucket: uploads, prefix: users}
       path: events/{id}
-      on: [created, updated]    # empty means every write
+      events: [created, updated]    # empty means every write
   delivery:
     timeout: 15s
     ordered: false
