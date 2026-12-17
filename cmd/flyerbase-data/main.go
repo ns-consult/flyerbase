@@ -46,6 +46,7 @@ func run() error {
 	db := flag.String("database", "default", "database")
 	replicas := flag.Int("replicas", 1, "commit log stream replicas")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post,events=Event")
+	approvals := flag.String("approvals", "", "collection whose new documents are approvals (approval.v1.granted / denied events), e.g. approvals")
 	materialize := flag.Bool("materialize", true, "run the projection materializer in this process")
 	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer); bearer tokens are verified against its JWKS")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
@@ -137,6 +138,9 @@ func run() error {
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
+	}
+	if *approvals != "" {
+		api.Domain = map[string]dataapi.DomainEvents{*approvals: dataapi.ApprovalEvents}
 	}
 	if *issuer != "" {
 		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
