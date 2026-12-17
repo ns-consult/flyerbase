@@ -1,0 +1,8 @@
+# Recorded requests for the flyer triage rules. CI replays them against the
+# rules in a pull request and posts which decisions change (issue #90).
+{"subject":{"type":"Workload","id":"publisher"},"action":"update","resource":{"type":"Event","id":"ok-1"},"context":{"updateMask":["published"]}}
+{"subject":{"type":"Workload","id":"publisher"},"action":"update","resource":{"type":"Event","id":"pending-1"},"context":{"updateMask":["published"]}}
+{"subject":{"type":"Workload","id":"publisher"},"action":"update","resource":{"type":"Event","id":"flagged-1"},"context":{"updateMask":["published"]}}
+{"subject":{"type":"Workload","id":"publisher"},"action":"update","resource":{"type":"Event","id":"flagged-2"},"context":{"updateMask":["published"],"approval":"ap-1"}}
+{"subject":{"type":"Workload","id":"publisher"},"action":"get","resource":{"type":"Event","id":"flagged-1"}}
+{"subject":{"type":"User","id":"alice"},"action":"get","resource":{"type":"Event","id":"ok-1"}}

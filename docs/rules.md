@@ -199,6 +199,14 @@ events. `-entities` is a JSON array of `{type, id, properties, parents}`. The
 Markdown report (counts, flips by action and by policy, and each flipped
 request) is meant for a pull request comment; `-json` prints the raw report.
 
+On pull requests, the `rules-diff` workflow does this for every changed
+ruleset that has `replay/requests.jsonl` (and optionally
+`replay/entities.json`) next to its policies, compares against the base
+branch, and posts or updates one comment. The label
+`rules: no decision changes` turns any flip into a failed check.
+`examples/flyer-triage/rules/replay` is a working example; run it locally
+with `hack/rules-diff.sh origin/main`.
+
 ## Performance
 
 `BenchmarkEvaluate` measures a cross-document rule (Task to Project) with three

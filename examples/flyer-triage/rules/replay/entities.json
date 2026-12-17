@@ -1,0 +1,9 @@
+[
+  {"type": "User", "id": "alice", "properties": {"roles": [], "emailVerified": true}},
+  {"type": "Workload", "id": "publisher", "properties": {"roles": ["publisher"]}},
+  {"type": "Event", "id": "ok-1", "properties": {"owner": "alice", "status": "ok"}},
+  {"type": "Event", "id": "pending-1", "properties": {"owner": "alice", "status": "pending"}},
+  {"type": "Event", "id": "flagged-1", "properties": {"owner": "alice", "status": "flagged"}},
+  {"type": "Event", "id": "flagged-2", "properties": {"owner": "alice", "status": "flagged"}},
+  {"type": "Approval", "id": "ap-1", "properties": {"event": "flagged-2", "decision": "granted", "approver": "alice"}}
+]
