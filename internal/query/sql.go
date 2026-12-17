@@ -154,7 +154,15 @@ func (c cmp) sql(b *builder) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("(data @> %s AND %s = %s)", k, x, v), nil
+		r, err := rank(c.value)
+		if err != nil {
+			return "", err
+		}
+		str, _ := c.value.(string)
+		// The rank and string keys are implied by the equality; stating them
+		// lets a composite index (IndexDDL) use this field as a prefix.
+		return fmt.Sprintf(`(data @> %[1]s AND %[2]s = %[3]s AND fb_rank(%[2]s) = %[4]d AND fb_str(%[2]s) COLLATE "C" = %[5]s::text COLLATE "C")`,
+			k, x, v, r, b.arg(str)), nil
 	case OpNe:
 		v, err := b.jsonArg(c.value)
 		if err != nil {

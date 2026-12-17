@@ -73,8 +73,10 @@ func TestQueryThroughAPI(t *testing.T) {
 		"where": []any{map[string]any{"field": "owner", "op": "==", "value": "alice"}}}); st != 403 {
 		t.Fatalf("%d %v", st, out)
 	}
-	// Bad queries are 400.
+	// Bad queries are 400, including one that needs an undeclared index.
 	for _, q := range []map[string]any{
+		{"collection": "posts", "limit": 10, "orderBy": []any{map[string]any{"field": "title"}},
+			"where": []any{map[string]any{"field": "owner", "op": "==", "value": "alice"}}},
 		{"collection": "posts/p1"},
 		{"collection": "posts", "where": []any{map[string]any{"field": "a b", "op": "==", "value": 1}}},
 		{"collection": "posts", "where": []any{map[string]any{"field": "a", "op": "like", "value": 1}}},

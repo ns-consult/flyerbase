@@ -83,12 +83,39 @@ func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
 			deleted    boolean NOT NULL DEFAULT false,
 			updated_at timestamptz NOT NULL DEFAULT now()
 		);
-		CREATE INDEX IF NOT EXISTS %[1]s_collection ON %[1]s (collection) WHERE NOT deleted;`, t)); err != nil {
+		CREATE INDEX IF NOT EXISTS %[1]s_collection ON %[1]s (collection) WHERE NOT deleted;
+		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;`, t)); err != nil {
 		return err
 	}
 	_, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
 		gen, Durable(gen))
 	return err
+}
+
+// EnsureIndexes creates the automatic GIN index and the declared composite
+// indexes on a generation. On the live generation pass concurrently, so
+// writes from the materializer are not blocked while an index builds.
+// Indexes are only ever added here; dropping one is a new generation.
+func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, concurrently bool) error {
+	t := Table(gen)
+	conc := ""
+	if concurrently {
+		conc = "CONCURRENTLY "
+	}
+	stmts := []string{fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_data ON %s USING gin (data jsonb_path_ops) WHERE NOT deleted`, conc, t, t)}
+	for _, ix := range ixs {
+		ddl, err := query.IndexDDL(t, ix, concurrently)
+		if err != nil {
+			return err
+		}
+		stmts = append(stmts, ddl)
+	}
+	for _, st := range stmts {
+		if _, err := s.Pool.Exec(ctx, st); err != nil {
+			return fmt.Errorf("%s: %w", st, err)
+		}
+	}
+	return nil
 }
 
 // Durable is the JetStream consumer name that feeds a generation.
