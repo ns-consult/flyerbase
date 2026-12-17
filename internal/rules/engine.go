@@ -12,6 +12,7 @@ import (
 	"github.com/cedar-policy/cedar-go/types"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -80,13 +81,20 @@ type Sink interface {
 	Record(ctx context.Context, req Request, d Decision)
 }
 
+// DivergenceSink is a Sink that also wants to hear when a shadow ruleset
+// disagrees with the enforced one.
+type DivergenceSink interface {
+	Diverged(ctx context.Context, req Request, enforced, shadow Decision)
+}
+
 // Engine evaluates requests against the current ruleset. Swapping the
 // ruleset is atomic, so a release is a pointer move.
 type Engine struct {
-	current atomic.Pointer[RuleSet]
-	Loader  Loader
-	Parents ParentSource
-	Sink    Sink
+	current   atomic.Pointer[RuleSet]
+	candidate atomic.Pointer[staged]
+	Loader    Loader
+	Parents   ParentSource
+	Sink      Sink
 	// MaxDepth bounds how far entity references are followed, e.g.
 	// Task -> Project -> owner is depth 2.
 	MaxDepth int
@@ -110,6 +118,11 @@ func (e *Engine) RuleSet() *RuleSet { return e.current.Load() }
 // Evaluate decides one request. Errors are returned only for malformed
 // input; a rule that fails to evaluate (say, a missing entity) simply does
 // not apply, so the default is deny.
+//
+// When a candidate ruleset is staged (see Stage), the subject's cohort
+// decides which ruleset enforces, and the other one is evaluated in shadow
+// when the rollout mirrors or canaries. Disagreements go to the Sink as
+// divergences; they never change the enforced decision.
 func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error) {
 	ctx, span := tracer.Start(ctx, "rules.evaluate", trace.WithAttributes(
 		attribute.String("flyerbase.action", r.Action),
@@ -120,8 +133,59 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 		}
 		span.End()
 	}()
+	live := e.current.Load()
+	enforce, shadow := live, (*RuleSet)(nil)
+	if c := e.candidate.Load(); c != nil {
+		if c.traffic.Pick(c.rollout, r.Subject.Type+"::"+r.Subject.ID) == c.rs.Revision {
+			enforce, shadow = c.rs, live
+		} else if c.traffic.Mirror || c.traffic.Weight > 0 {
+			shadow = c.rs
+		}
+	}
+	now := e.Now()
+	d, err := e.evaluate(ctx, enforce, r, now)
+	if err != nil {
+		return d, err
+	}
+	span.SetAttributes(attribute.Bool("flyerbase.allow", d.Allow), attribute.String("flyerbase.ruleset", d.Revision),
+		attribute.StringSlice("flyerbase.reasons", d.Reasons))
+	if e.Sink != nil {
+		e.Sink.Record(ctx, r, d)
+	}
+	if shadow != nil {
+		e.shadow(ctx, shadow, e.candidate.Load(), r, d, now)
+	}
+	return d, nil
+}
+
+// shadow evaluates r against rs and reports a divergence from d. It runs
+// inline: a shadow ruleset costs one more evaluation, and keeping it
+// synchronous makes divergence counts exact.
+func (e *Engine) shadow(ctx context.Context, rs *RuleSet, c *staged, r Request, d Decision, now time.Time) {
+	sd, err := e.evaluate(ctx, rs, r, now)
+	if err != nil {
+		// The candidate cannot even evaluate this request, for example its
+		// schema dropped an action. That is a divergence too.
+		sd = Decision{Revision: rs.Revision, Errors: []string{err.Error()}}
+	}
+	sd.ID = d.ID
+	div := sd.Allow != d.Allow
+	cand := ""
+	if c != nil {
+		cand = c.rs.Revision
+	}
+	shadowEvaluations.Add(ctx, 1, metric.WithAttributes(attribute.String("candidate", cand),
+		attribute.Bool("diverged", div)))
+	if !div {
+		return
+	}
+	if ds, ok := e.Sink.(DivergenceSink); ok {
+		ds.Diverged(ctx, r, d, sd)
+	}
+}
+
+func (e *Engine) evaluate(ctx context.Context, rs *RuleSet, r Request, now time.Time) (Decision, error) {
 	start := time.Now()
-	rs := e.current.Load()
 	d := Decision{ID: event.NewID(), Revision: rs.Revision}
 
 	action := types.NewEntityUID("Action", types.String(r.Action))
@@ -139,7 +203,7 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	for k, v := range r.Context {
 		ctxMap[k] = v
 	}
-	ctxMap["now"] = e.Now().UTC().Format(time.RFC3339Nano)
+	ctxMap["now"] = now.UTC().Format(time.RFC3339Nano)
 	var refs []types.EntityUID
 	cctx, err := toRecord(act.AppliesTo.Context, ctxMap, &refs)
 	if err != nil {
@@ -160,11 +224,6 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	}
 	slices.Sort(d.Reasons)
 	d.Took = time.Since(start)
-	span.SetAttributes(attribute.Bool("flyerbase.allow", d.Allow), attribute.String("flyerbase.ruleset", d.Revision),
-		attribute.StringSlice("flyerbase.reasons", d.Reasons))
-	if e.Sink != nil {
-		e.Sink.Record(ctx, r, d)
-	}
 	return d, nil
 }
 

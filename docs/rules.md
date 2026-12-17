@@ -113,6 +113,42 @@ the ruleset revision and the reasons. It records references, not attribute
 values, so the log does not become a second copy of user data. Publishing is
 asynchronous, so the log adds no latency to a decision.
 
+## Shadow and canary rulesets
+
+A candidate ruleset can run next to the live one before it is released
+(spec section 8, rules lifecycle):
+
+- **Shadow.** Live enforces. The candidate is evaluated on the same request,
+  and when the two disagree a `dev.flyerbase.decision.v1.diverged` event is
+  published with both revisions, decisions and reasons.
+- **Canary.** The candidate enforces for a sticky cohort of subjects (a
+  hash of `Type::id`, see `rollout.Traffic.Pick`), live for everyone else. The
+  side that did not enforce is still evaluated in shadow.
+- **Promote and roll back** move the live pointer. Both are instant.
+
+The rollout engine ([rollouts](rollouts.md)) drives this through
+`rules.Router` for kind `ruleset`. The counter
+`flyerbase_rules_shadow_evaluations_total{candidate, diverged}` gives a
+divergence-rate check. For manual use, `flyerbase-rules -candidate-rules DIR
+-candidate-weight N` stages a candidate at start; `/healthz` shows it.
+
+Plans (query filters) always use the live ruleset.
+
+### Replay diff
+
+Before a candidate sees any traffic, replay recorded requests against both
+rulesets and read the semantic diff:
+
+```sh
+flyerbase-rules diff -live rules/ -candidate rules-next/ \
+  -requests decisions.jsonl -entities entities.json -fail-on-change
+```
+
+`-requests` takes JSON lines of requests or exported `decision.v1.made`
+events. `-entities` is a JSON array of `{type, id, properties, parents}`. The
+Markdown report (counts, flips by action and by policy, and each flipped
+request) is meant for a pull request comment; `-json` prints the raw report.
+
 ## Performance
 
 `BenchmarkEvaluate` measures a cross-document rule (Task to Project) with three
