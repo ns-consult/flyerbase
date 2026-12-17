@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nats-io/nats.go/jetstream"
-
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/query"
@@ -143,16 +141,17 @@ func (l *listener) diff(old map[string]item, seq uint64) []Change {
 
 // apply folds one log event into the view and returns the changes the
 // client should see.
-func (l *listener) apply(ctx context.Context, m jetstream.Msg, seq uint64) ([]Change, error) {
+func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
+	seq := m.seq
 	if seq <= l.floor {
 		return nil, nil
 	}
-	_, path, err := subject.ParseDocument(m.Subject())
+	_, path, err := subject.ParseDocument(m.subject)
 	if err != nil {
 		return nil, err
 	}
 	var ev event.Event
-	if err := json.Unmarshal(m.Data(), &ev); err != nil {
+	if err := json.Unmarshal(m.data, &ev); err != nil {
 		return nil, err
 	}
 	var dd event.DocumentData

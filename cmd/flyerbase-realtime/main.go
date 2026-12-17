@@ -52,7 +52,10 @@ func run() error {
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	heartbeat := flag.Duration("heartbeat", 15*time.Second, "sync event interval on idle listeners")
-	maxDuration := flag.Duration("max-duration", time.Hour, "close listeners after this long so clients reconnect with a fresh token")
+	maxDuration := flag.Duration("max-duration", time.Hour, "close SSE listeners after this long so clients reconnect with a fresh token")
+	origins := flag.String("ws-origins", "", "comma-separated page origins (host patterns) allowed to open a WebSocket; empty allows any")
+	maxTargets := flag.Int("ws-max-listeners", 100, "listeners per WebSocket connection")
+	buffer := flag.Int("buffer", 10000, "recent document events kept in memory for listeners")
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
@@ -106,7 +109,11 @@ func run() error {
 	if *issuer != "" {
 		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
 	}
-	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: *heartbeat, MaxDuration: *maxDuration}
+	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: *heartbeat, MaxDuration: *maxDuration, MaxTargets: *maxTargets, Buffer: *buffer}
+	defer gw.Close()
+	if *origins != "" {
+		gw.OriginPatterns = strings.Split(*origins, ",")
+	}
 	srv := &http.Server{Addr: *addr, Handler: otelhttp.NewHandler(gw.Handler(), "realtime"), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()

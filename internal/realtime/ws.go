@@ -1,0 +1,236 @@
+package realtime
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+)
+
+// Close codes the gateway uses, in the range applications may define.
+const (
+	// CloseTokenExpired: the token expired and no refresh arrived.
+	CloseTokenExpired websocket.StatusCode = 4001
+	// CloseBadMessage: the client sent something that is not the protocol.
+	CloseBadMessage websocket.StatusCode = 4002
+)
+
+// ClientMessage is what a client sends on /v1/connect.
+type ClientMessage struct {
+	// Type is auth, listen or unlisten.
+	Type string `json:"type"`
+	// Token is the bearer token, for auth. Send it again before it expires
+	// to refresh it; open listeners are re-authorized, not closed.
+	Token string `json:"token,omitempty"`
+	// ID names a listener (a target) on this connection.
+	ID          string          `json:"id,omitempty"`
+	Doc         string          `json:"doc,omitempty"`
+	Query       json.RawMessage `json:"query,omitempty"`
+	ResumeAfter uint64          `json:"resumeAfter,omitempty"`
+}
+
+// ServerMessage is what the gateway sends on /v1/connect. Type is one of
+// the SSE event names (snapshot, change, sync, reset), or authenticated,
+// error and closed. Seq is the log sequence, the target's resume token.
+type ServerMessage struct {
+	Type   string `json:"type"`
+	Target string `json:"target,omitempty"`
+	Seq    uint64 `json:"seq,omitempty"`
+	Data   any    `json:"data,omitempty"`
+	Status int    `json:"status,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+type wsConn struct {
+	conn   *websocket.Conn
+	cancel context.CancelFunc
+	mu     sync.Mutex
+}
+
+func (c *wsConn) write(ctx context.Context, m ServerMessage) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := wsjson.Write(wctx, c.conn, m); err != nil {
+		c.cancel() // a client that cannot keep up loses the connection
+	}
+}
+
+// wsTarget is one listener on a connection; it is the listener's sink.
+type wsTarget struct {
+	ctx    context.Context
+	c      *wsConn
+	id     string
+	cancel context.CancelFunc
+	reauth chan dataapi.Principal
+}
+
+func (t *wsTarget) send(kind string, seq uint64, v any) {
+	t.c.write(t.ctx, ServerMessage{Type: kind, Target: t.id, Seq: seq, Data: v})
+}
+
+// connect serves a WebSocket connection: JSON text messages, any number
+// of listeners (up to MaxTargets), and tokens sent in-band, since browsers
+// cannot set headers on a WebSocket. A token in the Authorization header,
+// checked as on any request, also works.
+func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
+	p, err := g.API.Authenticate(r)
+	if err != nil {
+		dataapi.WriteError(w, err)
+		return
+	}
+	origins := g.OriginPatterns
+	if len(origins) == 0 {
+		// Credentials travel in messages, never in cookies, so a page on
+		// another origin gains nothing it could not do with its own token.
+		origins = []string{"*"}
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: origins})
+	if err != nil {
+		return // Accept has answered
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	c := &wsConn{conn: conn, cancel: cancel}
+	defer func() { _ = conn.CloseNow() }()
+
+	attrs := metric.WithAttributes(attribute.String("stream", g.Scope.Stream()), attribute.String("transport", "websocket"))
+	maxTargets := g.MaxTargets
+	if maxTargets == 0 {
+		maxTargets = 100
+	}
+	var (
+		mu      sync.Mutex
+		targets = map[string]*wsTarget{}
+		expiry  *time.Timer
+	)
+	defer func() {
+		if expiry != nil {
+			expiry.Stop()
+		}
+	}()
+	fail := func(target string, err error) {
+		msg := err.Error()
+		if dataapi.Status(err) == http.StatusInternalServerError {
+			g.logger().ErrorContext(ctx, "realtime: listener failed", "target", target, "err", err)
+			msg = "internal error"
+		}
+		c.write(ctx, ServerMessage{Type: "error", Target: target, Status: dataapi.Status(err), Error: msg})
+	}
+
+	for {
+		typ, raw, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var m ClientMessage
+		if err := json.Unmarshal(raw, &m); typ != websocket.MessageText || err != nil {
+			_ = conn.Close(CloseBadMessage, "messages are JSON text")
+			return
+		}
+		switch m.Type {
+		case "auth":
+			np, exp, err := g.API.AuthenticateToken(ctx, m.Token)
+			if err != nil {
+				fail("", err)
+				continue
+			}
+			p = np
+			if expiry != nil {
+				expiry.Stop()
+			}
+			if !exp.IsZero() {
+				expiry = time.AfterFunc(time.Until(exp), func() {
+					_ = conn.Close(CloseTokenExpired, "token expired")
+				})
+			}
+			mu.Lock()
+			for _, t := range targets {
+				select { // keep only the newest principal
+				case <-t.reauth:
+				default:
+				}
+				t.reauth <- np
+			}
+			mu.Unlock()
+			data := map[string]any{"uid": np.ID}
+			if !exp.IsZero() {
+				data["expiresAt"] = exp.UTC().Format(time.RFC3339)
+			}
+			c.write(ctx, ServerMessage{Type: "authenticated", Data: data})
+		case "listen":
+			mu.Lock()
+			_, dup := targets[m.ID]
+			n := len(targets)
+			mu.Unlock()
+			switch {
+			case m.ID == "":
+				fail("", fmt.Errorf("%w: listen needs an id", dataapi.ErrBadInput))
+				continue
+			case dup:
+				fail(m.ID, fmt.Errorf("%w: target %q is already open", dataapi.ErrBadInput, m.ID))
+				continue
+			case n >= maxTargets:
+				fail(m.ID, fmt.Errorf("%w: at most %d listeners per connection", dataapi.ErrBadInput, maxTargets))
+				continue
+			}
+			l, err := newListener(g, p, m.Doc, string(m.Query))
+			if err != nil {
+				fail(m.ID, err)
+				continue
+			}
+			tctx, tcancel := context.WithCancel(ctx)
+			t := &wsTarget{ctx: tctx, c: c, id: m.ID, cancel: tcancel, reauth: make(chan dataapi.Principal, 1)}
+			mu.Lock()
+			targets[m.ID] = t
+			mu.Unlock()
+			go func(resume uint64) {
+				defer func() {
+					tcancel()
+					mu.Lock()
+					if targets[t.id] == t {
+						delete(targets, t.id)
+					}
+					mu.Unlock()
+				}()
+				s, fresh, err := g.open(tctx, l, resume)
+				if err != nil {
+					if tctx.Err() == nil {
+						fail(t.id, err)
+					}
+					return
+				}
+				if fresh {
+					t.send("snapshot", s.ReadAt, s)
+				} else {
+					t.send("sync", s.ReadAt, map[string]any{"position": s.ReadAt})
+				}
+				listeners.Add(tctx, 1, attrs)
+				defer listeners.Add(context.WithoutCancel(tctx), -1, attrs)
+				g.follow(tctx, t, l, s.ReadAt, 0, t.reauth)
+				if ctx.Err() == nil && tctx.Err() == nil {
+					c.write(ctx, ServerMessage{Type: "closed", Target: t.id})
+				}
+			}(m.ResumeAfter)
+		case "unlisten":
+			mu.Lock()
+			if t, ok := targets[m.ID]; ok {
+				t.cancel()
+				delete(targets, m.ID)
+			}
+			mu.Unlock()
+		default:
+			fail("", fmt.Errorf("%w: unknown message type %q", dataapi.ErrBadInput, m.Type))
+		}
+	}
+}
