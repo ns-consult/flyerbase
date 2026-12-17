@@ -95,11 +95,18 @@ done
 [ "${FIRED:-}" = 1 ] || { kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=50 || true; fail "function never saw events/$ID"; }
 
 log "trace present"
+# Jaeger v2's query API (api_v3); a trace search needs a time window.
+SINCE=$(date -u -d '-30 min' +%Y-%m-%dT%H:%M:%SZ)
+UNTIL=$(date -u -d '+5 min' +%Y-%m-%dT%H:%M:%SZ)
 for _ in $(seq 1 30); do
-  SERVICES=$(curl -fsS http://127.0.0.1:18686/api/services | jq -r '.data[]?')
+  SERVICES=$(curl -fsS http://127.0.0.1:18686/api/v3/services 2>/dev/null | jq -r '.services[]?' || true)
+  [ -n "$SERVICES" ] || SERVICES=$(curl -fsS http://127.0.0.1:18686/api/services 2>/dev/null | jq -r '.data[]?' || true)
   if grep -q flyerbase-data <<<"$SERVICES"; then
-    N=$(curl -fsS "http://127.0.0.1:18686/api/traces?service=flyerbase-data&limit=20" | jq '.data | length')
-    if [ "$N" -gt 0 ]; then echo "$N traces from flyerbase-data (services: $(tr '\n' ' ' <<<"$SERVICES"))"; TRACED=1; break; fi
+    N=$(curl -fsS "http://127.0.0.1:18686/api/v3/traces?query.service_name=flyerbase-data&query.start_time_min=$SINCE&query.start_time_max=$UNTIL" 2>/dev/null |
+      jq -s '[.[].result.resourceSpans[]?] | length' || echo 0)
+    if [ "${N:-0}" -gt 0 ]; then
+      echo "traces from flyerbase-data found (services: $(tr '\n' ' ' <<<"$SERVICES"))"; TRACED=1; break
+    fi
   fi
   sleep 2
 done
