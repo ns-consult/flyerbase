@@ -4,7 +4,9 @@
      starts it when it scrolls into view, pauses it off screen, and shows a
      still final frame when the visitor prefers reduced motion. */}}
 
-<section class="fb-hero" data-anim="hero">
+{{ $three := resources.Get "js/fb-3d.js" | js.Build (dict "minify" true "target" "es2019" "format" "iife") | fingerprint }}
+<section class="fb-hero" data-anim="hero" data-3d-src="{{ $three.RelPermalink }}">
+  <canvas class="fb-hero__gl" aria-hidden="true"></canvas>
   <div class="fb-hero__grid" aria-hidden="true"></div>
   <div class="container position-relative">
     <div class="row align-items-center g-5">
@@ -256,7 +258,7 @@
           <div class="fb-split__col">
             <div class="fb-split__label">Compute <span class="fb-split__count"><b>4</b> pods</span></div>
             <div class="fb-split__pods" data-zero="scaled to zero">
-              {{ range slice "data-api" "publisher" "extractor" "checker" }}<div class="fb-pod"><i class="fa-solid fa-cube"></i><span>{{ . }}</span></div>{{ end }}
+              {{ range slice "data-api" "publisher" "extractor" "checker" }}<div class="fb-pod"><span class="fb-cube" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span><span>{{ . }}</span></div>{{ end }}
             </div>
           </div>
           <div class="fb-split__divider"><span class="fb-split__evt"></span></div>
@@ -284,12 +286,12 @@
       </div>
       <div class="col-lg-7">
         <div class="fb-funnel" data-anim="funnel">
-          <svg viewBox="0 0 300 300" class="fb-funnel__rings" aria-hidden="true">
-            <circle cx="150" cy="150" r="140" class="r r0"/>
-            <circle cx="150" cy="150" r="98" class="r r1"/>
-            <circle cx="150" cy="150" r="56" class="r r2"/>
-            <circle cx="150" cy="150" r="8" class="core"/>
-          </svg>
+          <div class="fb-funnel3d" aria-hidden="true">
+            <div class="fb-funnel3d__spin">
+              <span class="ring ring0"></span><span class="ring ring1"></span><span class="ring ring2"></span>
+              <span class="beam"></span><span class="core"></span>
+            </div>
+          </div>
           <ul class="fb-funnel__scopes">
             <li class="s0"><b>Nick</b> <span>read and write flyers · calendar · publish</span></li>
             <li class="s1"><b>extractor agent</b> <span>read flyers · write events</span></li>
@@ -349,13 +351,13 @@
       <g class="fb-constellation__edges">
         {{ range $i, $e := $edges }}
         {{ $a := index $stars (index $e 0) }}{{ $b := index $stars (index $e 1) }}
-        <line x1="{{ $a.x }}" y1="{{ $a.y }}" x2="{{ $b.x }}" y2="{{ $b.y }}" pathLength="1" style="--i:{{ $i }}"/>
+        <line x1="{{ $a.x }}" y1="{{ $a.y }}" x2="{{ $b.x }}" y2="{{ $b.y }}" pathLength="1" style="--i:{{ $i }}" data-a="{{ index $e 0 }}" data-b="{{ index $e 1 }}"/>
         {{ end }}
       </g>
       <g class="fb-constellation__stars">
         {{ $i := 0 }}
         {{ range $k, $s := $stars }}
-        <g class="star" transform="translate({{ $s.x }} {{ $s.y }})" style="--i:{{ $i }}">
+        <g class="star" transform="translate({{ $s.x }} {{ $s.y }})" style="--i:{{ $i }}" data-k="{{ $k }}" data-x="{{ $s.x }}" data-y="{{ $s.y }}">
           <circle r="16" class="halo"/><circle r="6" class="dot"/>
           <text y="34">{{ $s.t }}</text>
         </g>

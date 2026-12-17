@@ -529,3 +529,105 @@ a.fb-pill:hover { background: rgba(0, 194, 255, 0.16); border-color: rgba(0, 194
 .fb-shipped li { background: #e1f5ea; color: #13794a; i { font-size: .7rem; margin-right: .15rem; } }
 .fb-left li { background: #f1f4fb; color: #6a7896; i { font-size: .7rem; margin-right: .15rem; } }
 #progress { scroll-margin-top: 4.5rem; }
+
+// ---------------------------------------------------------------------------
+// 3D. The WebGL hero lives in assets/js/fb-3d.js; the rest is CSS transforms.
+
+.fb-hero__gl { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 1.2s ease; }
+.fb-hero.has-3d {
+  .fb-hero__gl { opacity: 1; }
+  .fb-flight { visibility: hidden; }
+  .fb-hero__grid { opacity: .35; }
+}
+.fb-hero .container { z-index: 1; }
+
+// Panels: rise in perspective on scroll, tilt toward the pointer, glare.
+.fb-3d.fb-3d {
+  --rx: 0deg; --ry: 0deg; --ty: 0px; --rise: 0deg; --tz: 0px;
+  position: relative;
+  transform: perspective(1100px) translate3d(0, var(--ty), var(--tz)) rotateX(calc(var(--rx) + var(--rise))) rotateY(var(--ry));
+  transition: transform .5s cubic-bezier(.2, .8, .2, 1), opacity .7s ease, box-shadow .3s ease;
+  will-change: transform;
+}
+.fb-3d.fb-rise:not(.is-in) { --ty: 46px; --tz: -80px; --rise: 16deg; opacity: 0; }
+.fb-3d.fb-rise { transition-delay: var(--d, 0ms); }
+.fb-3d.fb-rise.is-in { transition-delay: 0ms; }
+.fb-3d.is-tilting { transition: transform .08s linear, box-shadow .3s ease; box-shadow: 0 24px 50px rgba(11, 19, 40, .16); --tz: 12px; }
+.fb-glare {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .3s; z-index: 3;
+  background: radial-gradient(420px circle at var(--gx, 50%) var(--gy, 50%), rgba(255, 255, 255, .28), transparent 55%);
+  mix-blend-mode: soft-light;
+}
+.fb-ticker .fb-glare, .fb-terminal .fb-glare, .fb-gate__policy .fb-glare, .fb-section--dark .fb-glare {
+  background: radial-gradient(420px circle at var(--gx, 50%) var(--gy, 50%), rgba(0, 194, 255, .22), transparent 55%); mix-blend-mode: screen;
+}
+.is-tilting > .fb-glare { opacity: 1; }
+// Content floats above the card surface.
+.fb-card.fb-3d { transform-style: preserve-3d;
+  .fb-card__icon { transform: translateZ(34px); transition: transform .3s; }
+  h3 { transform: translateZ(20px); } p { transform: translateZ(10px); }
+}
+.fb-triage.fb-3d { transform-style: preserve-3d;
+  .fb-flyer { transform: translateZ(40px) rotate(-2deg); box-shadow: 0 30px 40px rgba(122, 44, 240, .3); }
+  &:not([data-step="0"]) .fb-flyer { transform: translateZ(40px) rotate(0); }
+  .fb-triage__out { transform: translateZ(14px); }
+}
+
+// Pods are real cubes.
+.fb-cube {
+  --s: 22px; width: var(--s); height: var(--s); position: relative; display: block; margin: .35rem 0 .45rem;
+  transform-style: preserve-3d; animation: fb-cube 7s linear infinite;
+  i { position: absolute; inset: 0; background: rgba(91, 61, 245, .16); border: 1.5px solid #5b3df5; border-radius: 3px; }
+  i:nth-child(1) { transform: translateZ(calc(var(--s) / 2)); }
+  i:nth-child(2) { transform: rotateY(180deg) translateZ(calc(var(--s) / 2)); }
+  i:nth-child(3) { transform: rotateY(90deg) translateZ(calc(var(--s) / 2)); }
+  i:nth-child(4) { transform: rotateY(-90deg) translateZ(calc(var(--s) / 2)); }
+  i:nth-child(5) { transform: rotateX(90deg) translateZ(calc(var(--s) / 2)); background: rgba(0, 194, 255, .3); border-color: #00a6db; }
+  i:nth-child(6) { transform: rotateX(-90deg) translateZ(calc(var(--s) / 2)); }
+}
+.fb-pod:nth-child(2) .fb-cube { animation-delay: -1.7s; }
+.fb-pod:nth-child(3) .fb-cube { animation-delay: -3.1s; }
+.fb-pod:nth-child(4) .fb-cube { animation-delay: -4.6s; }
+.fb-pod.is-off .fb-cube { animation-play-state: paused; }
+@keyframes fb-cube { from { transform: rotateX(-24deg) rotateY(0); } to { transform: rotateX(-24deg) rotateY(360deg); } }
+
+// Authority funnel: three rings stacked in depth, narrowing downward.
+.fb-funnel3d {
+  width: 240px; height: 240px; perspective: 800px; display: grid; place-items: center;
+  &__spin { position: relative; width: 210px; height: 210px; transform-style: preserve-3d; transform: rotateX(60deg); }
+  .ring, .core, .beam { position: absolute; left: 50%; top: 50%; border-radius: 50%; transform-style: preserve-3d; }
+  .ring { opacity: 0; transition: opacity .8s, transform 1s cubic-bezier(.2, .8, .2, 1); }
+  .ring0 { width: 210px; height: 210px; margin: -105px; border: 3px solid #3b82f6; background: radial-gradient(circle, transparent 55%, rgba(59, 130, 246, .16)); transform: translateZ(140px); }
+  .ring1 { width: 140px; height: 140px; margin: -70px; border: 3px solid #5b3df5; background: radial-gradient(circle, transparent 50%, rgba(91, 61, 245, .2)); transform: translateZ(140px); transition-delay: .7s; }
+  .ring2 { width: 72px; height: 72px; margin: -36px; border: 3px solid #00a6db; background: radial-gradient(circle, transparent 40%, rgba(0, 194, 255, .28)); transform: translateZ(140px); transition-delay: 1.4s; }
+  .core { width: 16px; height: 16px; margin: -8px; background: #00c2ff; box-shadow: 0 0 18px 6px rgba(0, 194, 255, .6); transform: translateZ(-62px); opacity: 0; transition: opacity .5s 2s; }
+  .beam { width: 4px; height: 4px; margin: -2px; opacity: 0; }
+}
+.fb-funnel.is-on .fb-funnel3d {
+  .fb-funnel3d__spin { animation: fb-funnel 14s linear infinite; }
+  .ring { opacity: 1; }
+  .ring0 { transform: translateZ(70px); }
+  .ring1 { transform: translateZ(8px); }
+  .ring2 { transform: translateZ(-46px); }
+  .core { opacity: 1; }
+}
+@keyframes fb-funnel { from { transform: rotateX(60deg) rotateZ(0); } to { transform: rotateX(60deg) rotateZ(360deg); } }
+@media (min-width: 576px) { .fb-funnel { grid-template-columns: 240px 1fr; } }
+
+// Constellation in 3D: JS projects the stars, so drop the CSS-only bits.
+.fb-constellation { overflow: visible; }
+.fb-constellation.is-3d { .star { transition: none; } text { paint-order: stroke; stroke: rgba(11, 19, 40, .7); stroke-width: 3px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .fb-cube, .fb-funnel3d__spin { animation: none !important; }
+  .fb-cube { transform: rotateX(-24deg) rotateY(35deg); }
+}
+// Keep the hero copy readable: the event field is dimmer behind the text.
+.fb-hero__gl {
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .22) 0%, rgba(0, 0, 0, .22) 30%, #000 62%);
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, .22) 0%, rgba(0, 0, 0, .22) 30%, #000 62%);
+  @media (max-width: 991.98px) {
+    -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .18) 0%, rgba(0, 0, 0, .18) 55%, #000 80%);
+    mask-image: linear-gradient(180deg, rgba(0, 0, 0, .18) 0%, rgba(0, 0, 0, .18) 55%, #000 80%);
+  }
+}
