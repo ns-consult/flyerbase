@@ -276,3 +276,17 @@ func (c *Controller) emit(ctx context.Context, r *Rollout, typ string) {
 		slog.Warn("rollout: emit", "rollout", r.Spec.ID, "type", typ, "err", err)
 	}
 }
+
+// Chain applies several routers in order, for an artifact that lives in more
+// than one place: an event function is both a Knative Service (HTTP traffic,
+// preview tags) and dispatcher triggers (keyed event split).
+func Chain(rs ...Router) Router {
+	return RouterFunc(func(ctx context.Context, spec Spec, t Traffic) error {
+		for _, r := range rs {
+			if err := r.Route(ctx, spec, t); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
