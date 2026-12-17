@@ -947,17 +947,21 @@ events and token exchange ([ADR-0005](../adr/0005-keycloak-behind-auth-api.md),
 but is single tenant in open source and needs Hydra for OIDC tokens. Zitadel's
 core moved to AGPL in 2025.
 
-### Still open
+**6. Projection store.** Decided on 2026-12-17 (#68,
+[ADR-0009](../adr/0009-projection-store-postgres-jsonb.md)): plain PostgreSQL
+JSONB on CloudNativePG. Reopen if indexed queries on JSONB miss latency targets
+that typed columns would meet, or if the Mongo wire protocol is in demand.
 
-**6. Projection store.** Recommended: plain PostgreSQL JSONB. Revisit the
-DocumentDB extension once the query surface is defined.
+**8. Build or adopt the sync protocol.** Decided on 2026-12-17 (#68,
+[ADR-0010](../adr/0010-sync-protocol.md)): build a thin protocol in the realtime
+gateway, with the log sequence as the resume token. Electric follows Postgres
+replication, which would tie cursors to a projection generation. Reopen if a sync
+engine can follow a JetStream stream as its change source.
+
+### Still open
 
 **7. Default in-cluster object store** for the quick-start: SeaweedFS or Garage.
 Needs a licence check (Garage is AGPL, unverified here) and a soak test.
-
-**8. Build or adopt the sync protocol.** Open source sync engines for Postgres
-exist. Adopting one would save a great deal of client work but would pull the
-design back toward store-first. Needs a focused evaluation.
 
 **9. Rollout controller for Knative services.** Knative native gradual rollout,
 Flagger, or a small custom controller.
