@@ -59,6 +59,9 @@ func (c *Controller) now() time.Time {
 }
 
 func (c *Controller) router(k Kind) (Router, error) {
+	if k == KindRelease {
+		return releaseRouter{c}, nil
+	}
 	r, ok := c.Routers[k]
 	if !ok {
 		return nil, fmt.Errorf("no router for kind %q", k)
@@ -215,9 +218,34 @@ func breach(ck Check, v float64, ok bool) (bool, string) {
 	return false, ""
 }
 
+// expand fills a check's query. A release's members are named
+// {{candidate.<target>}} and {{stable.<target>}}.
 func expand(q string, s Spec) string {
-	return strings.NewReplacer("{{stable}}", s.Stable, "{{candidate}}", s.Candidate,
-		"{{rollout}}", s.ID, "{{target}}", s.Target).Replace(q)
+	pairs := []string{"{{stable}}", s.Stable, "{{candidate}}", s.Candidate, "{{rollout}}", s.ID, "{{target}}", s.Target}
+	for _, m := range s.Members {
+		pairs = append(pairs, "{{stable."+m.Target+"}}", m.Stable, "{{candidate."+m.Target+"}}", m.Candidate)
+	}
+	return strings.NewReplacer(pairs...).Replace(q)
+}
+
+// releaseRouter applies a step to every member of a release with that
+// member's own router. Every member is attempted even when one fails, so a
+// rollback moves as much back as it can; the controller retries the rest.
+type releaseRouter struct{ c *Controller }
+
+func (r releaseRouter) Route(ctx context.Context, spec Spec, t Traffic) error {
+	var errs []error
+	for _, m := range spec.Members {
+		rt, err := r.c.router(m.Kind)
+		if err == nil {
+			ms := Spec{ID: spec.ID, Kind: m.Kind, Target: m.Target, Stable: m.Stable, Candidate: m.Candidate}
+			err = rt.Route(ctx, ms, Traffic{Stable: m.Stable, Candidate: m.Candidate, Weight: t.Weight, Mirror: t.Mirror})
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s %s: %w", m.Kind, m.Target, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Abort rolls back now, for a human or an outside signal.
@@ -247,15 +275,16 @@ func (c *Controller) Resume(r *Rollout) {
 }
 
 type eventData struct {
-	Kind      Kind   `json:"kind"`
-	Target    string `json:"target"`
-	Stable    string `json:"stable"`
-	Candidate string `json:"candidate"`
-	Phase     Phase  `json:"phase"`
-	Step      int    `json:"step"`
-	Weight    int    `json:"weight"`
-	Mirror    bool   `json:"mirror,omitempty"`
-	Message   string `json:"message,omitempty"`
+	Kind      Kind     `json:"kind"`
+	Target    string   `json:"target"`
+	Stable    string   `json:"stable"`
+	Candidate string   `json:"candidate"`
+	Phase     Phase    `json:"phase"`
+	Step      int      `json:"step"`
+	Weight    int      `json:"weight"`
+	Mirror    bool     `json:"mirror,omitempty"`
+	Message   string   `json:"message,omitempty"`
+	Members   []Member `json:"members,omitempty"`
 }
 
 func (c *Controller) emit(ctx context.Context, r *Rollout, typ string) {
@@ -267,7 +296,7 @@ func (c *Controller) emit(ctx context.Context, r *Rollout, typ string) {
 	}, eventData{
 		Kind: r.Spec.Kind, Target: r.Spec.Target, Stable: r.Spec.Stable, Candidate: r.Spec.Candidate,
 		Phase: r.Status.Phase, Step: r.Status.Step, Weight: r.Status.Weight, Mirror: r.Status.Mirror,
-		Message: r.Status.Message,
+		Message: r.Status.Message, Members: r.Spec.Members,
 	})
 	if err == nil {
 		err = c.Emitter.Emit(ctx, ev)

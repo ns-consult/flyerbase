@@ -24,7 +24,18 @@ const (
 	KindAgent    Kind = "agent"
 	KindSite     Kind = "site"
 	KindConfig   Kind = "config"
+	// KindRelease moves several targets together (spec section 12,
+	// coordinated releases). Its revisions are in Spec.Members.
+	KindRelease Kind = "release"
 )
+
+// Member is one target of a release.
+type Member struct {
+	Kind      Kind   `json:"kind"`
+	Target    string `json:"target"`
+	Stable    string `json:"stable"`
+	Candidate string `json:"candidate"`
+}
 
 // Step is one stage of a rollout. Weight is the percentage of traffic (or of
 // cohort keys) the candidate serves. Mirror sends a copy of stable traffic to
@@ -70,6 +81,17 @@ type Spec struct {
 	Stable    string   `json:"stable"`
 	Candidate string   `json:"candidate"`
 	Strategy  Strategy `json:"strategy"`
+	// Members are the targets of a release. Every step applies to all of
+	// them, and a breach rolls all of them back.
+	Members []Member `json:"members,omitempty"`
+}
+
+// Targets returns the (kind, target) pairs a rollout moves.
+func (s *Spec) Targets() []Member {
+	if s.Kind == KindRelease {
+		return s.Members
+	}
+	return []Member{{Kind: s.Kind, Target: s.Target, Stable: s.Stable, Candidate: s.Candidate}}
 }
 
 // Phase is where a rollout is.
@@ -136,11 +158,18 @@ func (s *Spec) Validate() error {
 		return fmt.Errorf("%w: id is required", ErrInvalid)
 	case s.Kind == "":
 		return fmt.Errorf("%w: kind is required", ErrInvalid)
+	case s.Kind == KindRelease:
+		if err := s.validateMembers(); err != nil {
+			return err
+		}
+	case len(s.Members) > 0:
+		return fmt.Errorf("%w: only a release has members", ErrInvalid)
 	case s.Stable == "" || s.Candidate == "":
 		return fmt.Errorf("%w: stable and candidate revisions are required", ErrInvalid)
 	case s.Stable == s.Candidate:
 		return fmt.Errorf("%w: candidate %q is already stable", ErrInvalid, s.Candidate)
-	case len(s.Strategy.Steps) == 0:
+	}
+	if len(s.Strategy.Steps) == 0 {
 		return fmt.Errorf("%w: at least one step is required", ErrInvalid)
 	}
 	for i, st := range s.Strategy.Steps {
@@ -163,6 +192,29 @@ func (s *Spec) Validate() error {
 		if c.Max == nil && c.Min == nil {
 			return fmt.Errorf("%w: check %q needs max or min", ErrInvalid, c.Name)
 		}
+	}
+	return nil
+}
+
+func (s *Spec) validateMembers() error {
+	if len(s.Members) == 0 {
+		return fmt.Errorf("%w: a release needs members", ErrInvalid)
+	}
+	seen := map[string]bool{}
+	for i, m := range s.Members {
+		switch {
+		case m.Kind == "" || m.Kind == KindRelease:
+			return fmt.Errorf("%w: member %d: kind %q", ErrInvalid, i, m.Kind)
+		case m.Target == "":
+			return fmt.Errorf("%w: member %d: target is required", ErrInvalid, i)
+		case m.Stable == "" || m.Candidate == "" || m.Stable == m.Candidate:
+			return fmt.Errorf("%w: member %s: needs distinct stable and candidate revisions", ErrInvalid, m.Target)
+		}
+		k := string(m.Kind) + "/" + m.Target
+		if seen[k] {
+			return fmt.Errorf("%w: member %s listed twice", ErrInvalid, k)
+		}
+		seen[k] = true
 	}
 	return nil
 }

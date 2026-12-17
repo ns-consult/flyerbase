@@ -39,6 +39,25 @@ go mgr.Run(ctx)
 `rollout.Canary(hold)` shadows, then serves 5, 25 and 50 percent before
 promoting. `rollout.BlueGreen()` previews at 0 percent and waits for `Resume`.
 
+## Releases
+
+A release moves several targets together: kind `release` with `members`
+instead of `target`, `stable` and `candidate`. Every step applies to all
+members, checks can name a member's revisions as `{{candidate.<target>}}` and
+`{{stable.<target>}}`, and a breach rolls every member back. A target that
+is in a running release cannot be rolled out on its own.
+
+```json
+{
+  "id": "flyer-triage-r7", "kind": "release",
+  "members": [
+    {"kind": "function", "target": "fns/publisher", "stable": "publisher-00006", "candidate": "publisher-00007"},
+    {"kind": "ruleset", "target": "default", "stable": "rs-758e378ff4ea", "candidate": "rs-14e8c56860f8"}
+  ],
+  "strategy": {"steps": [{"mirror": true, "hold": "10m"}, {"weight": 25, "hold": "10m"}]}
+}
+```
+
 ## The rollouts service
 
 `flyerbase-rollouts` hosts the engine for one project env:

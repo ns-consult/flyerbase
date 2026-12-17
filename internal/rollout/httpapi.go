@@ -26,11 +26,12 @@ type SpecJSON struct {
 		Checks   []Check `json:"checks,omitempty"`
 		Interval string  `json:"interval,omitempty"`
 	} `json:"strategy"`
+	Members []Member `json:"members,omitempty"`
 }
 
 // Spec converts the wire form.
 func (j SpecJSON) Spec() (Spec, error) {
-	s := Spec{ID: j.ID, Kind: j.Kind, Target: j.Target, Stable: j.Stable, Candidate: j.Candidate}
+	s := Spec{ID: j.ID, Kind: j.Kind, Target: j.Target, Stable: j.Stable, Candidate: j.Candidate, Members: j.Members}
 	dur := func(v string) (time.Duration, error) {
 		if v == "" {
 			return 0, nil
@@ -62,11 +63,12 @@ type view struct {
 	Steps     int      `json:"steps"`
 	Status    Status   `json:"status"`
 	Checks    []string `json:"checks,omitempty"`
+	Members   []Member `json:"members,omitempty"`
 }
 
 func toView(r Rollout) view {
 	v := view{ID: r.Spec.ID, Kind: r.Spec.Kind, Target: r.Spec.Target, Stable: r.Spec.Stable,
-		Candidate: r.Spec.Candidate, Steps: len(r.Spec.Strategy.Steps), Status: r.Status}
+		Candidate: r.Spec.Candidate, Steps: len(r.Spec.Strategy.Steps), Status: r.Status, Members: r.Spec.Members}
 	for _, c := range r.Spec.Strategy.Checks {
 		v.Checks = append(v.Checks, c.Name)
 	}

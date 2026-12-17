@@ -48,9 +48,18 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Rollout, error) {
 	if _, ok := m.all[spec.ID]; ok {
 		return Rollout{}, fmt.Errorf("%w: id %q exists", ErrInvalid, spec.ID)
 	}
+	want := map[string]bool{}
+	for _, t := range spec.Targets() {
+		want[string(t.Kind)+"/"+t.Target] = true
+	}
 	for _, r := range m.all {
-		if r.Spec.Kind == spec.Kind && r.Spec.Target == spec.Target && !r.Status.Phase.Terminal() {
-			return Rollout{}, fmt.Errorf("%w: %s %s (%s)", ErrBusy, spec.Kind, spec.Target, r.Spec.ID)
+		if r.Status.Phase.Terminal() {
+			continue
+		}
+		for _, t := range r.Spec.Targets() {
+			if want[string(t.Kind)+"/"+t.Target] {
+				return Rollout{}, fmt.Errorf("%w: %s %s (%s)", ErrBusy, t.Kind, t.Target, r.Spec.ID)
+			}
 		}
 	}
 	r := &Rollout{Spec: spec}
