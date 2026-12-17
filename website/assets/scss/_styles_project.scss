@@ -218,3 +218,7 @@ $fb-grad: linear-gradient(90deg, #00c2ff 0%, #3b82f6 45%, #5b3df5 100%);
   a { color: #fff; font-weight: 600; text-decoration: none; }
   img { border-radius: 4px; vertical-align: -4px; margin: 0 0.2rem; }
 }
+
+// Full-bleed custom pages (front matter `body_class: fb-landing`).
+.fb-landing .td-outer { padding-left: 0; padding-right: 0; }
+.fb-landing .td-main { padding-top: 0; }
