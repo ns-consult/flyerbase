@@ -1,0 +1,36 @@
+# Scale the dispatcher on consumer lag (KEDA nats-jetstream scaler). Functions
+# themselves are Knative Services and scale on request concurrency.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: dispatcher
+  namespace: spike
+spec:
+  scaleTargetRef:
+    name: dispatcher
+  minReplicaCount: 1
+  maxReplicaCount: 5
+  pollingInterval: 5
+  cooldownPeriod: 30
+  triggers:
+    - type: nats-jetstream
+      metadata:
+        natsServerMonitoringEndpoint: nats-headless.nats-io.svc.cluster.local:8222
+        account: $G
+        stream: FB_ACME_PROD_DB_DEFAULT
+        consumer: posts-created-go
+        lagThreshold: "50"
+    - type: nats-jetstream
+      metadata:
+        natsServerMonitoringEndpoint: nats-headless.nats-io.svc.cluster.local:8222
+        account: $G
+        stream: FB_ACME_PROD_DB_DEFAULT
+        consumer: posts-created-node
+        lagThreshold: "50"
+    - type: nats-jetstream
+      metadata:
+        natsServerMonitoringEndpoint: nats-headless.nats-io.svc.cluster.local:8222
+        account: $G
+        stream: FB_ACME_PROD_DB_DEFAULT
+        consumer: posts-created-python
+        lagThreshold: "50"

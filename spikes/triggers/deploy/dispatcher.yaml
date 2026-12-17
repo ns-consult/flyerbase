@@ -1,0 +1,54 @@
+# Path B: the thin dispatcher. One durable JetStream pull consumer per
+# trigger, bound straight to the commit log, with the path pattern compiled to
+# a NATS subject filter. The "bridge" trigger feeds path A: Knative's NATS
+# broker cannot read the commit log stream directly (see README).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dispatcher
+  namespace: spike
+data:
+  config.json: |
+    {
+      "nats": "nats://nats.nats-io:4222",
+      "stream": "FB_ACME_PROD_DB_DEFAULT",
+      "dlqStream": "FB_DLQ",
+      "triggers": [
+        {"name": "posts-created-go", "filter": "fb.acme.prod.db.default.doc.posts.*",
+         "types": ["dev.flyerbase.document.v1.created"], "target": "http://fn-go-disp.spike.svc.cluster.local",
+         "maxDeliver": 5, "backoff": ["1s", "2s", "4s", "8s"], "timeout": "10s", "concurrency": 20, "maxAckPending": 200},
+        {"name": "posts-created-node", "filter": "fb.acme.prod.db.default.doc.posts.*",
+         "types": ["dev.flyerbase.document.v1.created"], "target": "http://fn-node-disp.spike.svc.cluster.local",
+         "maxDeliver": 5, "backoff": ["1s", "2s", "4s", "8s"], "timeout": "10s", "concurrency": 20, "maxAckPending": 200},
+        {"name": "posts-created-python", "filter": "fb.acme.prod.db.default.doc.posts.*",
+         "types": ["dev.flyerbase.document.v1.created"], "target": "http://fn-python-disp.spike.svc.cluster.local",
+         "maxDeliver": 5, "backoff": ["1s", "2s", "4s", "8s"], "timeout": "10s", "concurrency": 20, "maxAckPending": 200}
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dispatcher
+  namespace: spike
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: dispatcher}
+  template:
+    metadata:
+      labels: {app: dispatcher}
+    spec:
+      containers:
+        - name: dispatcher
+          image: spike/dispatcher:dev
+          imagePullPolicy: IfNotPresent
+          readinessProbe:
+            httpGet: {path: /, port: 8080}
+          volumeMounts:
+            - {name: config, mountPath: /etc/dispatcher}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+      volumes:
+        - name: config
+          configMap: {name: dispatcher}

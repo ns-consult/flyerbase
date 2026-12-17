@@ -49,7 +49,7 @@ sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
 | cert-manager | `cert-manager` | Webhook certificates for later components |
 | Knative Serving | `knative-serving` | Kourier ingress, domain `127.0.0.1.sslip.io` |
 | Kourier | `kourier-system` | NodePorts 30080 and 30443, mapped to `localhost:8080` and `8443` |
-| Knative Eventing | `knative-eventing` | Core only. The NATS broker or a thin dispatcher comes from the trigger spike (#9) |
+| Knative Eventing | `knative-eventing` | Core only. Triggers use the Flyerbase dispatcher, not a Knative broker ([ADR-0005](adr/0005-trigger-dispatcher.md)) |
 | NATS | `nats` | Three servers, JetStream on file storage, plus `nats-box` |
 | CloudNativePG | `cnpg-system` | Operator only. Databases are created by Flyerbase (#13) |
 

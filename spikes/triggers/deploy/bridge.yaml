@@ -1,0 +1,44 @@
+# Path A, variant 1: feed the Knative broker from the commit log by running the
+# dispatcher with one catch-all trigger whose target is the broker ingress.
+# Every event is copied once more into the broker's own stream.
+# Variant 2 (no extra hop) is a JetStream stream source with a subject
+# transform; see README. Run only one variant at a time.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bridge
+  namespace: spike
+data:
+  config.json: |
+    {
+      "nats": "nats://nats.nats-io:4222",
+      "stream": "FB_ACME_PROD_DB_DEFAULT",
+      "triggers": [
+        {"name": "bridge-to-knative-broker", "filter": "fb.acme.prod.db.default.doc.>",
+         "target": "http://nats-broker-ingress.knative-eventing.svc.cluster.local/spike/commits",
+         "maxDeliver": 100, "backoff": ["200ms", "1s", "5s"], "timeout": "10s", "concurrency": 50}
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bridge
+  namespace: spike
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: bridge}
+  template:
+    metadata:
+      labels: {app: bridge}
+    spec:
+      containers:
+        - name: dispatcher
+          image: spike/dispatcher:dev
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - {name: config, mountPath: /etc/dispatcher}
+      volumes:
+        - name: config
+          configMap: {name: bridge}

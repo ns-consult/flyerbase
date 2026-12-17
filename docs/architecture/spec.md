@@ -37,7 +37,7 @@ fact, it is marked "unverified".
 |---|---|---|---|
 | Event envelope | CloudEvents 1.0 | Graduated | none worth considering |
 | Event backbone | NATS JetStream | Graduated (Nov 2026) | Kafka via Strimzi (Incubating) |
-| Trigger routing | Knative Eventing | Graduated (Oct 2025) | Thin dispatcher on JetStream consumers + KEDA |
+| Trigger routing | Thin dispatcher on JetStream consumers, scaled by KEDA ([ADR-0005](../adr/0005-trigger-dispatcher.md)) | NATS and KEDA Graduated | Knative Eventing with the NATS broker |
 | Functions | Knative Serving + Knative Functions, images built with Buildpacks | Graduated | wasmCloud (Incubating), SpinKube (Sandbox) |
 | Source of truth for data | The commit log. Query stores are projections. | n/a | Store-first with change data capture |
 | Default projection store | PostgreSQL JSONB via CloudNativePG | Incubating (Nov 2026) | DocumentDB extension, TiKV (Graduated) |
@@ -428,15 +428,17 @@ losing the write.
 ### Trigger routing
 
 A `Function` resource declares its trigger. The controller compiles that into a
-Knative `Trigger` with CloudEvents attribute filters on a broker fed from the
-stream, with a dead-letter sink. Knative `EventPolicy` restricts which workloads
-may send to which broker.
+durable JetStream pull consumer on the source stream, whose subject filter is the
+compiled path pattern, served by the Flyerbase dispatcher. The dispatcher delivers
+CloudEvents in HTTP binary mode to the function's Knative Service, retries with
+backoff, dead-letters to a stream that can be inspected and redriven, and enforces
+the hop limit. KEDA scales it on consumer lag.
 
-Maturity caveat: Knative 1.22 ships a native NATS broker at alpha, with a note that
-its API may change. The Kafka broker is the mature Knative data plane. The fallback
-is a small dispatcher that binds JetStream pull consumers to function URLs and lets
-KEDA scale them. The `Function` resource hides which one is in use. See open
-decision 4.
+Decided in [ADR-0005](../adr/0005-trigger-dispatcher.md) after
+[spike #9](../../spikes/triggers/README.md) compared it with the Knative NATS
+broker. Both survived every failure test; the broker could not read the commit
+log without a second copy, filtered every event for every trigger in its own pod,
+and dropped first-attempt 4xx failures without a dead letter.
 
 ---
 
@@ -723,7 +725,7 @@ carries the revision that allowed it.
 | Need | Mechanism |
 |---|---|
 | HTTP and callable functions | Knative Service routed through the gateway. Callable context (user, app) is injected as verified headers. |
-| Event functions | Knative Trigger delivering CloudEvents over HTTP |
+| Event functions | The dispatcher delivering CloudEvents over HTTP to a Knative Service, in any language |
 | Scale to zero and concurrency | Knative autoscaler. KEDA for pull-based consumers. |
 | Build from source | Knative Functions CLI flow with Buildpacks, or a `Function` resource pointing at Git that a Tekton or Argo Workflows pipeline builds |
 | Scheduled functions | JetStream schedule fires an event, routed like any other |
@@ -929,11 +931,14 @@ layout `cmd/`, `internal/`, `api/`, `deploy/`, `spikes/`, `docs/` described in t
 README. The `flyerbase.dev` domain did not resolve when checked, so it should be
 registered to keep the API group under the project's control.
 
-### Still open
+**4. Knative Eventing or a thin dispatcher for triggers.** Decided on 2026-12-17
+after spike #9 ([ADR-0005](../adr/0005-trigger-dispatcher.md)): a thin dispatcher
+on JetStream consumers, scaled by KEDA, delivering to Knative Services. This
+reverses the earlier recommendation of Knative Eventing. Reopen if the Knative
+NATS broker can consume an existing stream with per-trigger subject filters and
+dead-letters non-retriable failures.
 
-**4. Knative Eventing or a thin dispatcher for triggers.** Recommended: start with
-Knative Eventing and keep the dispatcher as the fallback behind the `Function`
-resource. Settle by testing the alpha NATS broker under failure.
+### Still open
 
 **5. Keycloak or Ory.** Recommended: Keycloak for CNCF alignment. Ory Kratos and
 Hydra (Apache 2.0, not CNCF) are headless and API-first, which suits an
