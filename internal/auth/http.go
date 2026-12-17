@@ -111,6 +111,8 @@ func (s *Service) token(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case st == "":
 			err = ErrBadRequest
+		case f.Get("actor_token") != "" && f.Get("subject_token_type") == TokenTypeEvent:
+			t, err = s.DelegateForEvent(ctx, st, f.Get("actor_token"))
 		case f.Get("actor_token") != "":
 			t, err = s.Delegate(ctx, st, f.Get("actor_token"), strings.Fields(f.Get("scope")))
 		case f.Get("subject_token_type") == TokenTypeIDToken:

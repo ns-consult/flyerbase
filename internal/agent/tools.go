@@ -1,0 +1,239 @@
+package agent
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/modelgw"
+)
+
+// Env is what a tool runs with: the session's credentials, the cause to
+// stamp on writes, and the platform API addresses.
+type Env struct {
+	DataURL    string
+	StorageURL string
+	HTTP       *http.Client
+	Creds      Credentials
+	Session    *Session
+}
+
+func (e Env) data() httpClient {
+	c := e.Session.Cause()
+	return httpClient{base: e.DataURL, http: e.HTTP, creds: e.Creds, cause: &c}
+}
+
+// Tool is one callable capability.
+type Tool struct {
+	Def modelgw.Tool
+	// Run executes a call. callID is stable across retries of the same
+	// step, so tools use it as an idempotency key.
+	Run func(ctx context.Context, env Env, callID string, input json.RawMessage) (any, error)
+}
+
+// Platform tools, granted by name in the Agent's spec.tools.
+const (
+	ToolDataGet    = "data.get"
+	ToolDataQuery  = "data.query"
+	ToolDataCreate = "data.create"
+	ToolDataUpdate = "data.update"
+)
+
+// Custom tools a program registers beside the platform ones, keyed by the
+// name an Agent grants. The checker's calendar tool is one.
+type Custom map[string]Tool
+
+// BuildTools returns the tools an agent is granted, in grant order. A
+// grant naming an unknown tool is an error: nothing is silently dropped.
+func BuildTools(a *v1alpha1.Agent, custom Custom) ([]Tool, error) {
+	var out []Tool
+	for _, g := range a.Spec.Tools {
+		var t Tool
+		switch g.Platform {
+		case ToolDataGet:
+			t = dataGet(g)
+		case ToolDataQuery:
+			t = dataQuery(g)
+		case ToolDataCreate:
+			t = dataCreate(g)
+		case ToolDataUpdate:
+			t = dataUpdate(g)
+		default:
+			c, ok := custom[g.Platform]
+			if !ok {
+				return nil, fmt.Errorf("agent %s: no tool %q", a.Metadata.Name, g.Platform)
+			}
+			t = c
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func schema(s string) json.RawMessage { return json.RawMessage(s) }
+
+func toolName(platform string) string { return strings.ReplaceAll(platform, ".", "_") }
+
+func collectionAllowed(g v1alpha1.ToolGrant, docPath string) error {
+	coll := strings.SplitN(strings.Trim(docPath, "/"), "/", 2)[0]
+	if len(g.Collections) > 0 && !slices.Contains(g.Collections, coll) {
+		return fmt.Errorf("collection %q is not granted to this tool; granted: %v", coll, g.Collections)
+	}
+	return nil
+}
+
+func dataGet(g v1alpha1.ToolGrant) Tool {
+	return Tool{
+		Def: modelgw.Tool{Name: toolName(ToolDataGet), Description: "Read one document by path, such as events/abc.",
+			InputSchema: schema(`{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`)},
+		Run: func(ctx context.Context, env Env, _ string, in json.RawMessage) (any, error) {
+			var a struct{ Path string }
+			if err := json.Unmarshal(in, &a); err != nil {
+				return nil, err
+			}
+			if err := collectionAllowed(g, a.Path); err != nil {
+				return nil, err
+			}
+			var out map[string]any
+			err := env.data().do(ctx, http.MethodGet, "/v1/documents/"+a.Path, nil, &out)
+			return out, err
+		},
+	}
+}
+
+func dataQuery(g v1alpha1.ToolGrant) Tool {
+	return Tool{
+		Def: modelgw.Tool{Name: toolName(ToolDataQuery),
+			Description: "Query one collection. Filters use ops ==, !=, <, <=, >, >=, in, array-contains. Returns matching documents.",
+			InputSchema: schema(`{"type":"object","properties":{
+"collection":{"type":"string"},
+"where":{"type":"array","items":{"type":"object","properties":{"field":{"type":"string"},"op":{"type":"string"},"value":{}},"required":["field","op","value"]}},
+"limit":{"type":"integer"}},"required":["collection"]}`)},
+		Run: func(ctx context.Context, env Env, _ string, in json.RawMessage) (any, error) {
+			var q map[string]any
+			if err := json.Unmarshal(in, &q); err != nil {
+				return nil, err
+			}
+			coll, _ := q["collection"].(string)
+			if err := collectionAllowed(g, coll+"/x"); err != nil {
+				return nil, err
+			}
+			var out map[string]any
+			err := env.data().do(ctx, http.MethodPost, "/v1/query", q, &out)
+			return out, err
+		},
+	}
+}
+
+// DocID derives a document id from a session and a tool call, so a
+// retried step writes the same document instead of a second one.
+func DocID(session, callID string) string {
+	h := sha256.Sum256([]byte(session + "\x00" + callID))
+	return hex.EncodeToString(h[:])[:20]
+}
+
+func dataCreate(g v1alpha1.ToolGrant) Tool {
+	return Tool{
+		Def: modelgw.Tool{Name: toolName(ToolDataCreate),
+			Description: "Create a document in a collection. Returns its path.",
+			InputSchema: schema(`{"type":"object","properties":{"collection":{"type":"string"},"data":{"type":"object"}},"required":["collection","data"]}`)},
+		Run: func(ctx context.Context, env Env, callID string, in json.RawMessage) (any, error) {
+			var a struct {
+				Collection string
+				Data       map[string]any
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return nil, err
+			}
+			p := a.Collection + "/" + DocID(env.Session.ID, callID)
+			if err := collectionAllowed(g, p); err != nil {
+				return nil, err
+			}
+			var out map[string]any
+			err := env.data().do(ctx, http.MethodPost, "/v1/documents/"+p, a.Data, &out)
+			if StatusOf(err) == http.StatusConflict {
+				// Already written by an earlier attempt of this step.
+				return map[string]any{"path": p, "note": "already created"}, nil
+			}
+			return out, err
+		},
+	}
+}
+
+func dataUpdate(g v1alpha1.ToolGrant) Tool {
+	return Tool{
+		Def: modelgw.Tool{Name: toolName(ToolDataUpdate),
+			Description: "Set fields on an existing document. Only the fields given change." + fieldsNote(g),
+			InputSchema: schema(`{"type":"object","properties":{"path":{"type":"string"},"fields":{"type":"object"}},"required":["path","fields"]}`)},
+		Run: func(ctx context.Context, env Env, _ string, in json.RawMessage) (any, error) {
+			var a struct {
+				Path   string
+				Fields map[string]any
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return nil, err
+			}
+			if err := collectionAllowed(g, a.Path); err != nil {
+				return nil, err
+			}
+			var mask []string
+			for f := range a.Fields {
+				if len(g.Fields) > 0 && !slices.Contains(g.Fields, f) {
+					return nil, fmt.Errorf("field %q is not granted; granted: %v", f, g.Fields)
+				}
+				mask = append(mask, f)
+			}
+			slices.Sort(mask)
+			var out map[string]any
+			err := env.data().do(ctx, http.MethodPatch, "/v1/documents/"+a.Path+"?updateMask="+url.QueryEscape(strings.Join(mask, ",")), a.Fields, &out)
+			return out, err
+		},
+	}
+}
+
+func fieldsNote(g v1alpha1.ToolGrant) string {
+	if len(g.Fields) == 0 {
+		return ""
+	}
+	return " Allowed fields: " + strings.Join(g.Fields, ", ") + "."
+}
+
+// fetchObject reads an object through the Storage API with the session's
+// credentials, so the agent sees only what its principal may read.
+func fetchObject(ctx context.Context, env Env, bucket, name string) (mediaType, b64 string, err error) {
+	var signed struct{ URL string }
+	c := httpClient{base: env.StorageURL, http: env.HTTP, creds: env.Creds}
+	if err := c.do(ctx, http.MethodGet, "/v1/buckets/"+bucket+"/objects/"+name+"?alt=url", nil, &signed); err != nil {
+		return "", "", fmt.Errorf("sign %s/%s: %w", bucket, name, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, signed.URL, nil)
+	if err != nil {
+		return "", "", err
+	}
+	hc := env.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("fetch %s/%s: %s", bucket, name, res.Status)
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 10<<20))
+	if err != nil {
+		return "", "", err
+	}
+	return res.Header.Get("Content-Type"), base64.StdEncoding.EncodeToString(raw), nil
+}

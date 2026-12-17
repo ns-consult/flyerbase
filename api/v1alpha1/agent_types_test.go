@@ -1,0 +1,71 @@
+package v1alpha1
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoadAgent(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, s string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	write("prompt.md", "Read the flyer.")
+	f := write("agent.yaml", `
+apiVersion: flyerbase.dev/v1alpha1
+kind: Agent
+metadata: { name: flyer-extractor }
+spec:
+  model: { ref: vision }
+  prompt: { file: prompt.md }
+  triggers:
+    - { type: dev.flyerbase.object.v1.finalized, subject: "objects/uploads/flyers/**" }
+  tools:
+    - { platform: data.create, collections: [events] }
+  delegation: { mode: onBehalfOf, maxHops: 3 }
+`)
+	a, err := LoadAgent(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Spec.Prompt.Text != "Read the flyer." {
+		t.Fatalf("prompt %q", a.Spec.Prompt.Text)
+	}
+	if !a.Matches("dev.flyerbase.object.v1.finalized", "objects/uploads/flyers/alice/a.png") ||
+		a.Matches("dev.flyerbase.object.v1.finalized", "objects/uploads/other/a.png") ||
+		a.Matches("dev.flyerbase.object.v1.deleted", "objects/uploads/flyers/alice/a.png") {
+		t.Fatal("trigger matching")
+	}
+	r1 := a.Revision()
+	a.Spec.Prompt.Text += " Carefully."
+	if a.Revision() == r1 {
+		t.Fatal("prompt change must change the revision")
+	}
+
+	bad := write("bad.yaml", "apiVersion: flyerbase.dev/v1alpha1\nkind: Agent\nmetadata: {name: x}\nspec: {surprise: 1}\n")
+	if _, err := LoadAgent(bad); err == nil {
+		t.Fatal("unknown fields must be rejected")
+	}
+}
+
+func TestMatchPath(t *testing.T) {
+	for _, c := range []struct {
+		pat, p string
+		want   bool
+	}{
+		{"documents/events/*", "documents/events/e1", true},
+		{"documents/events/*", "documents/events/e1/x/y", false},
+		{"a/**", "a/b/c", true},
+		{"a/**", "a", false},
+		{"a/b", "a/b", true},
+	} {
+		if MatchPath(c.pat, c.p) != c.want {
+			t.Errorf("%s %s", c.pat, c.p)
+		}
+	}
+}
