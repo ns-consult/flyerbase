@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-network
+  namespace: knative-serving
+data:
+  ingress-class: kourier.ingress.networking.knative.dev
+  # Certificates for public (DomainMapping) domains, and HTTP to HTTPS redirects.
+  external-domain-tls: Enabled
+  http-protocol: Redirected

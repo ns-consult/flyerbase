@@ -1,0 +1,16 @@
+# The project website: the Hugo build of website/, packed by Cloud Native
+# Buildpacks into an nginx image (.github/workflows/website-image.yml) and run
+# as a Knative Service. The workflow updates the image digest below on main,
+# and Argo CD rolls out a new revision.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: website
+
+resources:
+  - service.yaml
+  - domain-mapping.yaml
+
+images:
+  - name: website
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/website
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

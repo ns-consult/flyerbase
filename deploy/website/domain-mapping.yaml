@@ -1,0 +1,36 @@
+# Each mapped domain needs a ClusterDomainClaim delegating it to this namespace,
+# so no other namespace can take it. Knative then asks cert-manager for a
+# certificate (config-certmanager in deploy/knative-serving).
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: ClusterDomainClaim
+metadata:
+  name: flyer-base.com
+spec:
+  namespace: website
+---
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: ClusterDomainClaim
+metadata:
+  name: www.flyer-base.com
+spec:
+  namespace: website
+---
+apiVersion: serving.knative.dev/v1beta1
+kind: DomainMapping
+metadata:
+  name: flyer-base.com
+spec:
+  ref:
+    apiVersion: serving.knative.dev/v1
+    kind: Service
+    name: website
+---
+apiVersion: serving.knative.dev/v1beta1
+kind: DomainMapping
+metadata:
+  name: www.flyer-base.com
+spec:
+  ref:
+    apiVersion: serving.knative.dev/v1
+    kind: Service
+    name: website
