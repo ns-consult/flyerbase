@@ -17,6 +17,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -452,5 +453,22 @@ func TestDelegatedTokenNeverOutlivesParent(t *testing.T) {
 	cc, _ := payload(t, child.AccessToken)
 	if cc.Expiry.Time().After(oc.Expiry.Time()) {
 		t.Fatalf("child exp %v after parent exp %v", cc.Expiry.Time(), oc.Expiry.Time())
+	}
+}
+
+// The Data API's verifier (internal/authn) accepts Auth API tokens against
+// the JWKS the Auth API serves, and rejects refresh tokens.
+func TestDataAPIVerifierAcceptsTokens(t *testing.T) {
+	e := setup(t)
+	v := &authn.Verifier{Issuer: "https://auth.acme-dev.test", Audience: "fb-acme-dev", JWKSURL: e.api.URL + "/.well-known/jwks.json"}
+	user := e.signIn(200, e.idp.token(t, "u1", "flyerbase-app", nil))
+	agent := e.delegate(200, user.AccessToken, sa1, "events:write")
+	for _, tok := range []string{user.AccessToken, agent.AccessToken} {
+		if _, err := v.Verify(context.Background(), tok); err != nil {
+			t.Fatalf("authn rejects an Auth API token: %v", err)
+		}
+	}
+	if _, err := v.Verify(context.Background(), user.RefreshToken); err == nil {
+		t.Fatal("authn accepted a refresh token")
 	}
 }
