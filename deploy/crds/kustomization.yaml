@@ -1,0 +1,5 @@
+# Generated CRDs (make generate).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flyerbase.dev_functions.yaml

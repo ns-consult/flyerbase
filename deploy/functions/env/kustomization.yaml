@@ -1,0 +1,11 @@
+# Per project environment: the trigger dispatcher. Apply into the
+# environment's namespace (fb-{project}-{env}).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - dispatcher.yaml
+# The images workflow pins a digest here once it builds flyerbase-dispatcher.
+images:
+  - name: flyerbase-dispatcher
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-dispatcher
+    newTag: main

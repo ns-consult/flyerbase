@@ -31,7 +31,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dispatcher
-          image: ghcr.io/ns-consult/flyerbase-dispatcher:main
+          image: flyerbase-dispatcher
           args:
             - -project=demo
             - -env=dev
