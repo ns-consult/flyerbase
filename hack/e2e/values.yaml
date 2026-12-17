@@ -32,6 +32,8 @@ storage:
     credentialsSecret: e2e-s3
 dispatcher:
   replicas: 1
+  # No rollouts service here, so no release pointer bucket.
+  rolloutsBucket: "-"
 resources:
   requests:
     cpu: 10m

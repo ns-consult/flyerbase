@@ -88,7 +88,8 @@ dispatcher:
   enabled: true
   replicas: 2
   # Release pointers for function canaries (ADR-0011). Empty means
-  # FB_{PROJECT}_{ENV}_ROLLOUTS; "-" disables them.
+  # FB_{PROJECT}_{ENV}_ROLLOUTS, which the rollouts service must have
+  # created or the dispatcher exits; "-" disables them.
   rolloutsBucket: ""
 
 rollouts:
