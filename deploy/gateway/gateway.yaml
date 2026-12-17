@@ -1,0 +1,41 @@
+# The shared edge. Each project env attaches its own HTTPRoutes from its own
+# namespace; only namespaces labelled flyerbase.dev/edge=enabled may attach.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: flyerbase-edge
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: flyerbase-edge
+spec:
+  gatewayClassName: flyerbase
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              flyerbase.dev/edge: enabled
+---
+# Caps for every connection, before any route is chosen.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: edge
+  namespace: flyerbase-edge
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  connection:
+    bufferLimit: 1Mi
+  timeout:
+    http:
+      requestReceivedTimeout: 30s

@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -45,7 +46,18 @@ func run() error {
 	replicas := flag.Int("replicas", 1, "commit log stream replicas")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post,events=Event")
 	materialize := flag.Bool("materialize", true, "run the projection materializer in this process")
+	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer); bearer tokens are verified against its JWKS")
+	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
+	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
+	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
+
+	if *issuer == "" && !*trustHeader {
+		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	if *audience == "" {
+		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
+	}
 
 	types, err := parseTypes(*typeMap)
 	if err != nil {
@@ -99,7 +111,11 @@ func run() error {
 
 	api := &dataapi.API{
 		Log: log, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types,
-		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
+		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
+		TrustPayloadHeader: *trustHeader,
+	}
+	if *issuer != "" {
+		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
 	}
 	srv := &http.Server{Addr: *addr, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
