@@ -39,6 +39,10 @@ type Materializer struct {
 	Logger *slog.Logger
 	// MaxBatch bounds one transaction. Default 2000.
 	MaxBatch int
+	// StartSeq or StartTime, if set, start a scratch generation part way
+	// through the log instead of at the beginning.
+	StartSeq  uint64
+	StartTime *time.Time
 	// OnApplied, if set, is called after each committed batch with the
 	// highest sequence applied. Used for lag metrics and tests.
 	OnApplied func(seq uint64, n int)
@@ -53,14 +57,21 @@ func (m *Materializer) Run(ctx context.Context) error {
 	if log == nil {
 		log = slog.Default()
 	}
-	cons, err := m.JS.CreateOrUpdateConsumer(ctx, m.Scope.Stream(), jetstream.ConsumerConfig{
+	cfg := jetstream.ConsumerConfig{
 		Durable:       Durable(m.Gen),
 		AckPolicy:     jetstream.AckAllPolicy,
 		DeliverPolicy: jetstream.DeliverAllPolicy,
 		FilterSubject: m.Scope.Prefix() + ".>",
 		MaxAckPending: 20000,
 		AckWait:       30 * time.Second,
-	})
+	}
+	switch {
+	case m.StartSeq > 0:
+		cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, m.StartSeq
+	case m.StartTime != nil:
+		cfg.DeliverPolicy, cfg.OptStartTime = jetstream.DeliverByStartTimePolicy, m.StartTime
+	}
+	cons, err := m.JS.CreateOrUpdateConsumer(ctx, m.Scope.Stream(), cfg)
 	if err != nil {
 		return fmt.Errorf("consumer: %w", err)
 	}

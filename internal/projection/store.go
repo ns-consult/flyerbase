@@ -55,6 +55,13 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if _, err := s.Pool.Exec(ctx, `
+		ALTER TABLE projection_generations
+			ADD COLUMN IF NOT EXISTS state      text NOT NULL DEFAULT 'active',
+			ADD COLUMN IF NOT EXISTS start_seq  bigint NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS start_time timestamptz;`); err != nil {
+		return err
+	}
 	if _, err := s.Pool.Exec(ctx, query.SQLFunctions); err != nil {
 		return fmt.Errorf("query functions: %w", err)
 	}
