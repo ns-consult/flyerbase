@@ -1,0 +1,278 @@
+package rollout
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+// Event types the engine emits. Subjects are the rollout id.
+const (
+	RevisionPromoted   = event.TypePrefix + "revision.v1.promoted"
+	RevisionRolledBack = event.TypePrefix + "revision.v1.rolledBack"
+	RolloutProgressed  = event.TypePrefix + "rollout.v1.progressed"
+)
+
+// Router applies a traffic split for one kind of artifact. It must be
+// idempotent: the controller calls it again after restarts. Weight 100 with
+// Mirror false means the candidate is now the stable revision.
+type Router interface {
+	Route(ctx context.Context, spec Spec, t Traffic) error
+}
+
+// RouterFunc adapts a function to Router.
+type RouterFunc func(ctx context.Context, spec Spec, t Traffic) error
+
+// Route implements Router.
+func (f RouterFunc) Route(ctx context.Context, spec Spec, t Traffic) error { return f(ctx, spec, t) }
+
+// Metrics answers a check's query. ok is false when there are no samples.
+type Metrics interface {
+	Value(ctx context.Context, query string) (v float64, ok bool, err error)
+}
+
+// Emitter records rollout events, normally on the deploy subject of the log.
+type Emitter interface {
+	Emit(ctx context.Context, ev *event.Event) error
+}
+
+// Controller runs the state machine. It holds no rollout state of its own,
+// so one controller can drive many rollouts from any store.
+type Controller struct {
+	Routers map[Kind]Router
+	Metrics Metrics
+	Emitter Emitter
+	Source  string // CloudEvents source, e.g. //flyerbase/rollouts
+	Now     func() time.Time
+}
+
+func (c *Controller) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+func (c *Controller) router(k Kind) (Router, error) {
+	r, ok := c.Routers[k]
+	if !ok {
+		return nil, fmt.Errorf("no router for kind %q", k)
+	}
+	return r, nil
+}
+
+// Reconcile advances r as far as it can now and returns when to call again
+// (0 when the rollout is finished). It mutates r.Status; the caller stores it.
+func (c *Controller) Reconcile(ctx context.Context, r *Rollout) (time.Duration, error) {
+	if r.Status.Phase.Terminal() {
+		return 0, nil
+	}
+	rt, err := c.router(r.Spec.Kind)
+	if err != nil {
+		return 0, err
+	}
+	now := c.now()
+	every := r.Spec.interval()
+
+	if r.Status.Phase == Pending {
+		if err := r.Spec.Validate(); err != nil {
+			return 0, err
+		}
+		// Phase stays Pending until the first step is routed, so a router
+		// error is retried from the start.
+		r.Status = Status{}
+		if err := c.enter(ctx, rt, r, 0, now); err != nil {
+			return every, err
+		}
+		return c.wait(r, now), nil
+	}
+
+	// Checks run whenever the candidate sees traffic, paused or not.
+	if r.Status.Weight > 0 || r.Status.Mirror {
+		breached, why, err := c.check(ctx, r)
+		if err != nil {
+			slog.Warn("rollout: metrics", "rollout", r.Spec.ID, "err", err)
+		}
+		if breached {
+			return 0, c.rollback(ctx, rt, r, why, now)
+		}
+	}
+
+	step := r.Spec.Strategy.Steps[r.Status.Step]
+	if now.Sub(r.Status.StepStarted) < step.Hold {
+		return c.wait(r, now), nil
+	}
+	if step.Pause && !r.Status.Resumed {
+		if r.Status.Phase != Paused {
+			r.Status.Phase, r.Status.Updated = Paused, now
+			r.Status.Message = fmt.Sprintf("paused at step %d, waiting for resume", r.Status.Step)
+		}
+		return every, nil
+	}
+	next := r.Status.Step + 1
+	if next == len(r.Spec.Strategy.Steps) {
+		return 0, c.promote(ctx, rt, r, now)
+	}
+	if err := c.enter(ctx, rt, r, next, now); err != nil {
+		return every, err
+	}
+	return c.wait(r, now), nil
+}
+
+// wait is the time until the next thing can happen: the end of the hold, or
+// the next check, whichever comes first.
+func (c *Controller) wait(r *Rollout, now time.Time) time.Duration {
+	every := r.Spec.interval()
+	left := r.Spec.Strategy.Steps[r.Status.Step].Hold - now.Sub(r.Status.StepStarted)
+	if left > 0 && left < every {
+		return left
+	}
+	return every
+}
+
+func (c *Controller) enter(ctx context.Context, rt Router, r *Rollout, i int, now time.Time) error {
+	st := r.Spec.Strategy.Steps[i]
+	t := Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate, Weight: st.Weight, Mirror: st.Mirror}
+	if err := rt.Route(ctx, r.Spec, t); err != nil {
+		return fmt.Errorf("route step %d: %w", i, err)
+	}
+	r.Status.Phase = Progressing
+	r.Status.Step, r.Status.Weight, r.Status.Mirror = i, st.Weight, st.Mirror
+	r.Status.StepStarted, r.Status.Updated, r.Status.Resumed = now, now, false
+	r.Status.Failures = nil
+	r.Status.Message = fmt.Sprintf("step %d: %d%%%s", i, st.Weight, map[bool]string{true: " + mirror"}[st.Mirror])
+	c.emit(ctx, r, RolloutProgressed)
+	return nil
+}
+
+func (c *Controller) promote(ctx context.Context, rt Router, r *Rollout, now time.Time) error {
+	if err := rt.Route(ctx, r.Spec, Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate, Weight: 100}); err != nil {
+		return fmt.Errorf("promote: %w", err)
+	}
+	r.Status.Phase, r.Status.Weight, r.Status.Mirror, r.Status.Updated = Promoted, 100, false, now
+	r.Status.Message = r.Spec.Candidate + " promoted"
+	c.emit(ctx, r, RevisionPromoted)
+	return nil
+}
+
+func (c *Controller) rollback(ctx context.Context, rt Router, r *Rollout, why string, now time.Time) error {
+	if err := rt.Route(ctx, r.Spec, Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate}); err != nil {
+		return fmt.Errorf("rollback: %w", err)
+	}
+	r.Status.Phase, r.Status.Weight, r.Status.Mirror, r.Status.Updated = RolledBack, 0, false, now
+	r.Status.Message = why
+	c.emit(ctx, r, RevisionRolledBack)
+	return nil
+}
+
+// check evaluates every check once. It returns true when one has breached
+// more times in a row than it tolerates.
+func (c *Controller) check(ctx context.Context, r *Rollout) (bool, string, error) {
+	if c.Metrics == nil || len(r.Spec.Strategy.Checks) == 0 {
+		return false, "", nil
+	}
+	if r.Status.Failures == nil {
+		r.Status.Failures = map[string]int{}
+	}
+	var errs []error
+	for _, ck := range r.Spec.Strategy.Checks {
+		v, ok, err := c.Metrics.Value(ctx, expand(ck.Query, r.Spec))
+		if err != nil {
+			// An unreachable metrics backend is not evidence against the
+			// candidate. Hold the step instead of failing it.
+			errs = append(errs, fmt.Errorf("%s: %w", ck.Name, err))
+			continue
+		}
+		bad, why := breach(ck, v, ok)
+		if !bad {
+			r.Status.Failures[ck.Name] = 0
+			continue
+		}
+		r.Status.Failures[ck.Name]++
+		if r.Status.Failures[ck.Name] > ck.FailureLimit {
+			return true, fmt.Sprintf("check %s failed: %s", ck.Name, why), errors.Join(errs...)
+		}
+	}
+	return false, "", errors.Join(errs...)
+}
+
+func breach(ck Check, v float64, ok bool) (bool, string) {
+	switch {
+	case !ok && ck.RequireData:
+		return true, "no data"
+	case !ok:
+		return false, ""
+	case ck.Max != nil && v > *ck.Max:
+		return true, fmt.Sprintf("%g > max %g", v, *ck.Max)
+	case ck.Min != nil && v < *ck.Min:
+		return true, fmt.Sprintf("%g < min %g", v, *ck.Min)
+	}
+	return false, ""
+}
+
+func expand(q string, s Spec) string {
+	return strings.NewReplacer("{{stable}}", s.Stable, "{{candidate}}", s.Candidate,
+		"{{rollout}}", s.ID, "{{target}}", s.Target).Replace(q)
+}
+
+// Abort rolls back now, for a human or an outside signal.
+func (c *Controller) Abort(ctx context.Context, r *Rollout, reason string) error {
+	if r.Status.Phase.Terminal() {
+		return nil
+	}
+	rt, err := c.router(r.Spec.Kind)
+	if err != nil {
+		return err
+	}
+	if reason == "" {
+		reason = "aborted"
+	}
+	return c.rollback(ctx, rt, r, reason, c.now())
+}
+
+// Resume lets a paused step continue at the next Reconcile.
+func (c *Controller) Resume(r *Rollout) {
+	if r.Status.Phase.Terminal() {
+		return
+	}
+	r.Status.Resumed = true
+	if r.Status.Phase == Paused {
+		r.Status.Phase = Progressing
+	}
+}
+
+type eventData struct {
+	Kind      Kind   `json:"kind"`
+	Target    string `json:"target"`
+	Stable    string `json:"stable"`
+	Candidate string `json:"candidate"`
+	Phase     Phase  `json:"phase"`
+	Step      int    `json:"step"`
+	Weight    int    `json:"weight"`
+	Mirror    bool   `json:"mirror,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
+
+func (c *Controller) emit(ctx context.Context, r *Rollout, typ string) {
+	if c.Emitter == nil {
+		return
+	}
+	ev, err := event.New(typ, r.Spec.ID, event.Origin{
+		Source: c.Source, AuthType: event.AuthSystem, Sensitivity: event.Internal,
+	}, eventData{
+		Kind: r.Spec.Kind, Target: r.Spec.Target, Stable: r.Spec.Stable, Candidate: r.Spec.Candidate,
+		Phase: r.Status.Phase, Step: r.Status.Step, Weight: r.Status.Weight, Mirror: r.Status.Mirror,
+		Message: r.Status.Message,
+	})
+	if err == nil {
+		err = c.Emitter.Emit(ctx, ev)
+	}
+	if err != nil {
+		slog.Warn("rollout: emit", "rollout", r.Spec.ID, "type", typ, "err", err)
+	}
+}
