@@ -1,0 +1,101 @@
+{{- if .Values.auth.deploy }}
+{{- $ctx := dict "root" . "name" "flyerbase-auth" -}}
+{{- if .Values.auth.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-auth
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+data:
+  auth-config.json: |
+    {{- .Values.auth.config | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-auth
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-auth
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  # Without a keys Secret each replica would sign with its own key.
+  replicas: {{ if .Values.auth.keysSecret }}2{{ else }}1{{ end }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: auth
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            - -issuer={{ .Values.auth.issuer }}
+            {{- if .Values.auth.keysSecret }}
+            - -keys=/keys
+            {{- end }}
+            {{- if .Values.auth.config }}
+            - -config=/config/auth-config.json
+            {{- end }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-auth") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          {{- if or .Values.auth.keysSecret .Values.auth.config }}
+          volumeMounts:
+            {{- if .Values.auth.keysSecret }}
+            - name: keys
+              mountPath: /keys
+              readOnly: true
+            {{- end }}
+            {{- if .Values.auth.config }}
+            - name: config
+              mountPath: /config
+              readOnly: true
+            {{- end }}
+          {{- end }}
+      {{- if or .Values.auth.keysSecret .Values.auth.config }}
+      volumes:
+        {{- if .Values.auth.keysSecret }}
+        - name: keys
+          secret:
+            secretName: {{ .Values.auth.keysSecret }}
+        {{- end }}
+        {{- if .Values.auth.config }}
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}-auth
+        {{- end }}
+      {{- end }}
+{{- end }}

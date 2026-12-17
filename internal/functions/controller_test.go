@@ -189,6 +189,11 @@ func TestFunctionLifecycle(t *testing.T) {
 	knativeIsReady(t, c, ns, "publisher")
 	eventually(t, "trigger", func() bool { return len(triggers(t, c, ns)) == 1 })
 	tr := triggers(t, c, ns)[0]
+	// Delivery starts when the trigger was declared, not when the
+	// dispatcher reads its config, so early writes reach the function.
+	if tr.StartAt.IsZero() || time.Since(tr.StartAt) > time.Minute {
+		t.Fatalf("trigger start %v", tr.StartAt)
+	}
 	if tr.Name != "fn-publisher" || tr.Stream != "FB_DEMO_DEV_DB_DEFAULT" || tr.Filter != "fb.demo.dev.db.default.doc.events.*" ||
 		tr.URL != "http://publisher.fb-demo-dev.svc.cluster.local" || !tr.Ordered || tr.Timeout != 15*time.Second ||
 		len(tr.Types) != 1 || tr.Types[0] != event.DocumentUpdated {

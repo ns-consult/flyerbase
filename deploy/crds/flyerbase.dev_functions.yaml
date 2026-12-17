@@ -307,8 +307,10 @@ spec:
                       database:
                         default: default
                         type: string
-                      "on":
-                        description: On lists the writes to deliver; empty means all.
+                      events:
+                        description: |-
+                          On lists the writes to deliver; empty means all. The field is
+                          "events" in YAML, where a bare on: would parse as true.
                         items:
                           description: DocumentOp is a kind of document write.
                           enum:
@@ -415,6 +417,13 @@ spec:
                 description: Trigger is the compiled trigger the dispatcher runs.
                 properties:
                   filter:
+                    type: string
+                  since:
+                    description: |-
+                      Since is when this trigger was first compiled. The dispatcher
+                      delivers events from then on, so writes made while the Function's
+                      service was starting are not missed.
+                    format: date-time
                     type: string
                   stream:
                     type: string

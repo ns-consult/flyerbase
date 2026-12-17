@@ -6,8 +6,15 @@ and the CloudNativePG operator.
 
 ```sh
 make dev-up      # create the cluster and install everything (about 5 minutes the first time)
+make e2e         # install Flyerbase on it and test the walking skeleton end to end
 make dev-down    # delete it
 ```
+
+`make e2e` ([`hack/e2e.sh`](../hack/e2e.sh)) builds the platform images, loads
+them into kind, installs the Function controller and the
+[`flyerbase-env` chart](../deploy/charts/flyerbase-env/README.md), and checks
+that an anonymous user can sign in, write a document and read it back, that a
+function's trigger fires, and that the write left a trace in Jaeger.
 
 Every version, including the Kubernetes node image, is pinned in
 [`deploy/dev/versions.env`](../deploy/dev/versions.env). `dev-up` downloads the

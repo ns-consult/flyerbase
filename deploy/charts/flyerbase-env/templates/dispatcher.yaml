@@ -1,0 +1,68 @@
+{{- if .Values.dispatcher.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-dispatcher" -}}
+{{- $bucket := .Values.dispatcher.rolloutsBucket | default (printf "%s_ROLLOUTS" (include "fb.streamPrefix" .)) -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyerbase-dispatcher
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+---
+# Delivers events to the functions in this namespace. It reads the triggers
+# the Function controller writes to the flyerbase-triggers ConfigMap; the
+# kubelet refreshes the mounted file within about a minute of a change.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-dispatcher
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.dispatcher.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: flyerbase-dispatcher
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: dispatcher
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -nats={{ .Values.nats.url }}
+            - -config=/etc/flyerbase/triggers.json
+            - -replicas={{ .Values.nats.replicas }}
+            {{- if ne $bucket "-" }}
+            - -rollouts-bucket={{ $bucket }}
+            {{- end }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-dispatcher") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: triggers
+              mountPath: /etc/flyerbase
+              readOnly: true
+      volumes:
+        - name: triggers
+          configMap:
+            # Written by the Function controller; optional so the
+            # dispatcher starts before the first Function.
+            name: flyerbase-triggers
+            optional: true
+{{- end }}

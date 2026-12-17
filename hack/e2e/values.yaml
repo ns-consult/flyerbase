@@ -1,0 +1,42 @@
+# Chart values for the kind e2e test (hack/e2e.sh), on top of make dev-up.
+project: demo
+env: dev
+images:
+  repository: flyerbase-e2e
+  tag: e2e
+  pullPolicy: Never
+auth:
+  deploy: true
+  issuer: http://flyerbase-auth.fb-demo-dev.svc:8080
+  jwks: http://flyerbase-auth.fb-demo-dev.svc:8080/.well-known/jwks.json
+otlpEndpoint: http://jaeger.observability.svc:4318
+postgres:
+  instances: 1
+  storage: 1Gi
+rules:
+  replicas: 1
+  existingConfigMap: e2e-rules
+data:
+  replicas: 1
+  types:
+    events: Event
+    approvals: Approval
+  approvals: approvals
+storage:
+  replicas: 1
+  bucket: e2e
+  createBucket: true
+  s3:
+    endpoint: http://seaweedfs-s3.storage.svc:8333
+    region: us-east-1
+    credentialsSecret: e2e-s3
+dispatcher:
+  replicas: 1
+  # No rollouts service here, so no release pointer bucket.
+  rolloutsBucket: "-"
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 256Mi

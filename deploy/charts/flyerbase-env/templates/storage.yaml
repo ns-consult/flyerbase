@@ -1,0 +1,69 @@
+{{- if .Values.storage.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-storage" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-storage
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-storage
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.storage.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: storage
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            - -rules=http://flyerbase-rules:8181
+            - -s3-endpoint={{ .Values.storage.s3.endpoint }}
+            {{- with .Values.storage.s3.publicEndpoint }}
+            - -s3-public-endpoint={{ . }}
+            {{- end }}
+            - -s3-bucket={{ required "storage.bucket is required" .Values.storage.bucket }}
+            - -s3-region={{ .Values.storage.s3.region }}
+            {{- if .Values.storage.createBucket }}
+            - -create-bucket
+            {{- end }}
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.storage.s3.credentialsSecret }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-storage") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+{{- end }}

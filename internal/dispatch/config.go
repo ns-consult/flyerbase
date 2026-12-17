@@ -21,6 +21,8 @@ type FileTrigger struct {
 	Concurrency   int      `json:"concurrency,omitempty"`
 	MaxAckPending int      `json:"maxAckPending,omitempty"`
 	Ordered       bool     `json:"ordered,omitempty"`
+	// StartAt is where a new consumer starts; empty means new events only.
+	StartAt *time.Time `json:"startAt,omitempty"`
 }
 
 // ParseConfig reads {"triggers": [...]}.
@@ -35,6 +37,9 @@ func ParseConfig(raw []byte) ([]Trigger, error) {
 	for _, ft := range cfg.Triggers {
 		t := Trigger{Name: ft.Name, Stream: ft.Stream, Filter: ft.Filter, Types: ft.Types, URL: ft.URL,
 			MaxDeliver: ft.MaxDeliver, Concurrency: ft.Concurrency, MaxAckPending: ft.MaxAckPending, Ordered: ft.Ordered}
+		if ft.StartAt != nil {
+			t.StartAt = *ft.StartAt
+		}
 		var err error
 		for _, b := range ft.Backoff {
 			d, perr := time.ParseDuration(b)

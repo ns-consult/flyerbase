@@ -1,0 +1,14 @@
+# The Go function template, woken by writes to events/{id}.
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: echo
+  namespace: fb-demo-dev
+spec:
+  image: dev.local/flyerbase-e2e/function-go:e2e
+  scaling:
+    minScale: 1
+  trigger:
+    document:
+      path: events/{id}
+      events: [created]

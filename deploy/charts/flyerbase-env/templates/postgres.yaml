@@ -1,0 +1,18 @@
+{{- if .Values.postgres.create }}
+# The projection database. CloudNativePG writes the app user's connection
+# URI to the Secret {release}-pg-app, key "uri".
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Release.Name }}-pg
+  labels:
+    {{- include "fb.labels" (dict "root" . "name" "flyerbase-postgres") | nindent 4 }}
+spec:
+  instances: {{ .Values.postgres.instances }}
+  storage:
+    size: {{ .Values.postgres.storage }}
+  bootstrap:
+    initdb:
+      database: flyerbase
+      owner: flyerbase
+{{- end }}
