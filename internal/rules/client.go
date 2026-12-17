@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Client calls a remote flyerbase-rules service. It has the same Evaluate
@@ -33,7 +35,7 @@ func (c *Client) Evaluate(ctx context.Context, r Request) (Decision, error) {
 	req.Header.Set("Content-Type", "application/json")
 	hc := c.HTTP
 	if hc == nil {
-		hc = &http.Client{Timeout: 2 * time.Second}
+		hc = &http.Client{Timeout: 2 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport)}
 	}
 	res, err := hc.Do(req)
 	if err != nil {

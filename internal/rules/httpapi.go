@@ -4,6 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 // Handler serves the decision API.
@@ -63,7 +67,8 @@ func Handler(e *Engine) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]string{"status": "ok", "rulesetRevision": e.RuleSet().Revision})
 	})
-	return mux
+	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	return otelhttp.NewHandler(mux, "rules")
 }
 
 // authzenRequest is the AuthZEN evaluation request. Action is an object with

@@ -19,6 +19,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
 func main() {
@@ -60,6 +61,11 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	shutdown, err := telemetry.Setup(ctx, "flyerbase-rules")
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() { _ = shutdown(context.Background()) }()
 	go watch(ctx, eng, *dir, *poll)
 
 	srv := &http.Server{Addr: *addr, Handler: rules.Handler(eng), ReadHeaderTimeout: 5 * time.Second}
