@@ -22,6 +22,10 @@ var ErrBusy = errors.New("target already has a rollout in progress")
 // changing the Controller.
 type Manager struct {
 	C *Controller
+	// Store, when set, persists every change so Restore can resume after a
+	// restart. Persistence errors are logged; the in-memory state is
+	// authoritative for this process.
+	Store Store
 
 	mu   sync.Mutex
 	all  map[string]*Rollout
@@ -90,6 +94,7 @@ func (m *Manager) Abort(ctx context.Context, id, reason string) (Rollout, error)
 	}
 	err := m.C.Abort(ctx, r, reason)
 	delete(m.due, id)
+	m.save(ctx, r)
 	return *r, err
 }
 
@@ -106,7 +111,39 @@ func (m *Manager) Resume(ctx context.Context, id string) (Rollout, error) {
 	return *r, err
 }
 
+// Restore loads stored rollouts and schedules the unfinished ones at once.
+func (m *Manager) Restore(ctx context.Context) error {
+	if m.Store == nil {
+		return nil
+	}
+	rs, err := m.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.C.now()
+	for i := range rs {
+		r := rs[i]
+		m.all[r.Spec.ID] = &r
+		if !r.Status.Phase.Terminal() {
+			m.due[r.Spec.ID] = now
+		}
+	}
+	return nil
+}
+
+func (m *Manager) save(ctx context.Context, r *Rollout) {
+	if m.Store == nil {
+		return
+	}
+	if err := m.Store.Save(ctx, *r); err != nil {
+		slog.Warn("rollout: save", "rollout", r.Spec.ID, "err", err)
+	}
+}
+
 func (m *Manager) reconcileLocked(ctx context.Context, r *Rollout) error {
+	defer m.save(ctx, r)
 	next, err := m.C.Reconcile(ctx, r)
 	if next > 0 {
 		m.due[r.Spec.ID] = m.C.now().Add(next)

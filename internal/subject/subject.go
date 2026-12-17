@@ -246,3 +246,14 @@ func Relationship(project, env, objectType, objectID string) string {
 func RelationshipFilter(project, env string) string {
 	return fmt.Sprintf("%s.%s.%s.rel.>", Root, project, env)
 }
+
+// Deploy returns the subject for rollout and revision events of one rollout.
+// Its stream is EnvStream(project, env, "DEPLOY").
+func Deploy(project, env, rolloutID string) string {
+	return fmt.Sprintf("%s.%s.%s.deploy.%s", Root, project, env, Escape(rolloutID))
+}
+
+// DeployFilter matches every Deploy subject of one project env.
+func DeployFilter(project, env string) string {
+	return fmt.Sprintf("%s.%s.%s.deploy.>", Root, project, env)
+}
