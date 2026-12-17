@@ -2,6 +2,7 @@ package flyertriage
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
@@ -20,12 +21,13 @@ func TestFlaggedEventNeedsApproval(t *testing.T) {
 	carol := caller.Claims{Sub: "carol", Roles: []string{"approver"}}
 	alice := caller.Claims{Sub: "alice", Roles: []string{"approver"}}
 
-	must := func(want int, c caller.Claims, method, path string, body any, cause *dataapi.Cause) {
+	must := func(want int, c caller.Claims, method, path string, body any, cause *dataapi.Cause) map[string]any {
 		t.Helper()
 		st, out := s.do(t, c, method, path, body, cause)
 		if st != want {
 			t.Fatalf("%s %s as %s: %d, want %d: %v", method, path, c.Sub, st, want, out)
 		}
+		return out
 	}
 	publish := map[string]any{"published": true, "publishedAt": "2027-03-01T10:00:00Z"}
 	const pubPath = "events/e1?updateMask=published,publishedAt"
@@ -33,7 +35,10 @@ func TestFlaggedEventNeedsApproval(t *testing.T) {
 	must(201, ext, "POST", "events/e1", map[string]any{"owner": "alice", "status": "pending", "title": "Poetry Slam"}, nil)
 	// Not checked yet: nobody publishes.
 	must(403, pub, "PATCH", pubPath, publish, nil)
-	must(200, chk, "PATCH", "events/e1?updateMask=status,flags", map[string]any{"status": "flagged", "flags": []any{}}, nil)
+	flagged := must(200, chk, "PATCH", "events/e1?updateMask=status,flags", map[string]any{"status": "flagged", "flags": []any{}}, nil)
+	// Rules read related documents (the approval's event, its owner) from
+	// the projection, so wait for it as any client of a fresh write would.
+	must(200, alice, "GET", fmt.Sprintf("events/e1?minVersion=%.0f", flagged["version"]), nil, nil)
 
 	// Flagged: the publisher and the agents are refused.
 	must(403, pub, "PATCH", pubPath, publish, nil)
