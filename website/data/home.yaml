@@ -1,0 +1,67 @@
+features:
+  - icon: fa-solid fa-bolt
+    title: Events first
+    text: >-
+      Every write is a durable, ordered, replayable CloudEvent. Triggers,
+      realtime listeners, indexes, audit and replication all read the same log.
+  - icon: fa-solid fa-database
+    title: Storage decoupled from compute
+    text: >-
+      Durable state lives in the log and in object storage. Everything that
+      serves requests is stateless or can be rebuilt from the log.
+  - icon: fa-solid fa-shield-halved
+    title: Rules you can ship safely
+    text: >-
+      Authorization is its own versioned artifact: Cedar policies and OpenFGA
+      relationships, with shadow evaluation, canary and instant rollback.
+  - icon: fa-solid fa-code-branch
+    title: Blue-green everything
+    text: >-
+      Functions, rules and even data shape roll out as revisions, with preview
+      URLs and weighted traffic. The part Firebase never did.
+  - icon: fa-solid fa-robot
+    title: Built for agents
+    text: >-
+      An agent is an event consumer with an identity. Swarms get delegated,
+      narrowing authority, budgets and full audit from the same backbone.
+  - icon: fa-brands fa-kubernetes
+    title: Yours to run
+    text: >-
+      Open protocols at every seam, on any conformant cluster, from a laptop
+      kind cluster to multi-region.
+
+flow:
+  - { name: Client, sub: SDK or curl, icon: fa-solid fa-mobile-screen }
+  - { name: Edge, sub: Envoy Gateway, icon: fa-solid fa-door-open }
+  - { name: Data API, sub: Cedar check, icon: fa-solid fa-scale-balanced }
+  - { name: Event log, sub: NATS JetStream, icon: fa-solid fa-stream, highlight: true }
+fanout:
+  - { name: Projections, sub: Postgres via CloudNativePG, icon: fa-solid fa-table }
+  - { name: Triggers, sub: Functions on Knative, icon: fa-solid fa-bolt }
+  - { name: Agents, sub: Delegated identities, icon: fa-solid fa-robot }
+  - { name: Realtime, sub: Listeners and audit, icon: fa-solid fa-tower-broadcast }
+
+stack:
+  - { concern: Event envelope, project: CloudEvents, status: Graduated }
+  - { concern: Event backbone, project: NATS JetStream, status: Graduated }
+  - { concern: Functions, project: Knative Serving, status: Graduated }
+  - { concern: Builds, project: Cloud Native Buildpacks, status: Graduated }
+  - { concern: Autoscaling triggers, project: KEDA, status: Graduated }
+  - { concern: Projections, project: CloudNativePG, status: Incubating }
+  - { concern: Rules, project: Cedar, status: Sandbox }
+  - { concern: Relationships, project: OpenFGA, status: Incubating }
+  - { concern: Identity, project: Keycloak, status: Incubating }
+  - { concern: Edge, project: Envoy Gateway, status: Graduated }
+  - { concern: Flags and config, project: OpenFeature + flagd, status: Incubating }
+  - { concern: Delivery, project: Argo CD and Rollouts, status: Graduated }
+  - { concern: Observability, project: OpenTelemetry + Prometheus, status: Graduated }
+  - { concern: Platform, project: Kubernetes, status: Graduated }
+
+roadmap:
+  - { phase: "0", name: Spikes, text: "Rules language bake-off, commit path on JetStream, triggers on NATS.", status: done }
+  - { phase: "1", name: Walking skeleton, text: "A document write through the log into Postgres, rules enforced, a trigger firing a function, all traced.", status: now }
+  - { phase: "2", name: Database, text: "Queries, indexes, transactions, realtime listeners, a web SDK with an offline cache.", status: next }
+  - { phase: "3", name: Safe change, text: "Revisions and rollouts for functions and rules, preview environments.", status: next }
+  - { phase: "4", name: Breadth, text: "Storage, hosting, queues, schedules, config and messaging.", status: next }
+  - { phase: "5", name: Agents, text: "Agent principals, delegation, tools over MCP, a model gateway, budgets.", status: next }
+  - { phase: "6", name: Scale, text: "Sharding, multi-cluster, a WebAssembly runtime.", status: next }

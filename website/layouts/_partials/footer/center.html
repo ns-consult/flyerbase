@@ -1,0 +1,5 @@
+{{- $s := site.Params.top_sponsor -}}
+<p class="fb-footer-sponsor mb-2">
+  Sponsored by <a href="{{ $s.url }}" target="_blank" rel="noopener"><img src="{{ $s.logo | relURL }}" alt="" width="20" height="20"> {{ $s.name }}</a>
+</p>
+{{ partial "footer/copyright.html" . }}

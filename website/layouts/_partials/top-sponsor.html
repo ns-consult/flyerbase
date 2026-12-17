@@ -1,0 +1,23 @@
+{{- /* The top sponsor card. Arg: "large" (bool) for the sponsors section. */ -}}
+{{- $s := site.Params.top_sponsor -}}
+{{- $large := .large -}}
+<div class="fb-sponsor {{ if $large }}fb-sponsor--large{{ end }}">
+  <a class="fb-sponsor__logo" href="{{ $s.url }}" target="_blank" rel="noopener" aria-label="{{ $s.name }}">
+    <img src="{{ $s.logo | relURL }}" alt="{{ $s.name }} logo" width="{{ cond $large 140 72 }}" height="{{ cond $large 140 72 }}">
+  </a>
+  <div class="fb-sponsor__body">
+    <div class="fb-sponsor__tier"><i class="fa-solid fa-star"></i> Top sponsor</div>
+    <h3 class="fb-sponsor__name"><a href="{{ $s.url }}" target="_blank" rel="noopener">{{ $s.name }}</a></h3>
+    <p class="fb-sponsor__tagline">{{ $s.tagline }}</p>
+    {{- if $large }}
+    <p class="fb-sponsor__more">
+      Flyerbase is designed and built by Nick Stoddart, a hands-on CTO who builds
+      cloud platforms and production AI systems. If you want event-driven
+      platforms or AI agents working in your company, Nick can help.
+    </p>
+    {{- end }}
+  </div>
+  <div class="fb-sponsor__cta">
+    <a class="btn btn-lg fb-btn-sponsor" href="{{ $s.url }}" target="_blank" rel="noopener">{{ $s.cta }} <i class="fa-solid fa-arrow-up-right-from-square ms-1"></i></a>
+  </div>
+</div>

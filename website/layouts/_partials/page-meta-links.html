@@ -1,0 +1,20 @@
+{{- /*
+  Docs pages come from the repository's docs/ folder (params.repoPath) or from
+  website/content. Link to the file that really holds the text.
+*/ -}}
+{{- if .File -}}
+{{- $repo := site.Params.github_repo -}}
+{{- $branch := site.Params.github_branch | default "main" -}}
+{{- $src := .Params.repoPath -}}
+{{- if not $src -}}
+  {{- $src = printf "website/%s" (strings.TrimPrefix (add hugo.WorkingDir "/") .File.Filename) -}}
+  {{- if strings.HasSuffix $src "_content.gotmpl" }}{{ $src = "" }}{{ end -}}
+{{- end -}}
+{{- with $src -}}
+<div class="td-page-meta ms-2 pb-1 pt-2 mb-0">
+  <a href="{{ $repo }}/blob/{{ $branch }}/{{ . }}" class="td-page-meta__view" target="_blank" rel="noopener"><i class="fa-solid fa-file-lines fa-fw"></i> View page source</a>
+  <a href="{{ $repo }}/edit/{{ $branch }}/{{ . }}" class="td-page-meta__edit" target="_blank" rel="noopener"><i class="fa-solid fa-pen-to-square fa-fw"></i> Edit this page</a>
+  <a href="{{ $repo }}/issues/new?title={{ printf "Docs: %s" $.Title | urlquery }}" class="td-page-meta__issue" target="_blank" rel="noopener"><i class="fa-solid fa-list-check fa-fw"></i> Report a docs issue</a>
+</div>
+{{- end -}}
+{{- end -}}

@@ -1,0 +1,28 @@
+{{ define "main" }}
+<section class="fb-hero fb-hero--short">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <h1 class="fb-hero__title">Sponsors</h1>
+    <p class="fb-hero__lead">Flyerbase is free, open source and built in public. Sponsors fund the time it takes.</p>
+  </div>
+</section>
+<section class="fb-section">
+  <div class="container">
+    <h2 class="fb-section__title">Top sponsor</h2>
+    {{ partial "top-sponsor.html" (dict "large" true) }}
+  </div>
+</section>
+<section class="fb-section fb-section--alt">
+  <div class="container">
+    <h2 class="fb-section__title">Become a sponsor</h2>
+    <p class="fb-section__lead">
+      Sponsorship pays for maintainer time, CI and the demo cluster. Sponsors are
+      listed on this page, on the home page and in the README.
+    </p>
+    <div class="text-center">
+      <a class="btn btn-lg fb-btn-primary" href="{{ site.Params.top_sponsor.url }}" target="_blank" rel="noopener">Talk to us about sponsoring</a>
+      <a class="btn btn-lg fb-btn-outline" href="{{ site.Params.github_repo }}/issues" target="_blank" rel="noopener">Contribute code instead</a>
+    </div>
+  </div>
+</section>
+{{ end }}

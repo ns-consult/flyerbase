@@ -1,0 +1,30 @@
+{{- /*
+  Docs pages come from the repository's docs/ folder, whose links are written
+  for GitHub. Relative links to other docs become site links; relative links
+  to code or manifests go to the file on GitHub.
+*/ -}}
+{{- $u := urls.Parse .Destination -}}
+{{- $href := .Destination -}}
+{{- $external := false -}}
+{{- with .Page.Params.repoPath -}}
+  {{- if and (not $u.Scheme) $u.Path (not (strings.HasPrefix $u.Path "/")) -}}
+    {{- $target := path.Join (path.Dir .) $u.Path -}}
+    {{- $frag := cond (ne $u.Fragment "") (printf "#%s" $u.Fragment) "" -}}
+    {{- if and (strings.HasPrefix $target "docs/") (strings.HasSuffix $target ".md") (ne $target "docs/adr/template.md") -}}
+      {{- $p := partial "repodoc-path.html" (strings.TrimPrefix "docs/" $target) -}}
+      {{- with site.GetPage (printf "/docs/%s" $p) -}}
+        {{- $href = printf "%s%s" .RelPermalink $frag -}}
+      {{- else -}}
+        {{- errorf "render-link: %s links to %s, which has no page" $.Page.Params.repoPath $target -}}
+      {{- end -}}
+    {{- else -}}
+      {{- $href = printf "%s/blob/%s/%s%s" site.Params.github_repo site.Params.github_branch $target $frag -}}
+      {{- $external = true -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if $u.Scheme }}{{ $external = true }}{{ end -}}
+<a href="{{ $href | safeURL }}"
+  {{- with .Title }} title="{{ . }}"{{ end }}
+  {{- if $external }} target="_blank" rel="noopener"{{ end }}>{{ .Text }}</a>
+{{- /**/ -}}
