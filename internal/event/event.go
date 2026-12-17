@@ -56,6 +56,7 @@ const (
 // AuthType says what kind of principal caused an event.
 type AuthType string
 
+// Principal kinds, matching the spec's authtype values.
 const (
 	AuthUser            AuthType = "user"
 	AuthAnonymous       AuthType = "anonymous"
@@ -69,6 +70,7 @@ const (
 // Sensitivity governs where an event may be delivered.
 type Sensitivity string
 
+// Sensitivity levels, from least to most restricted.
 const (
 	Public       Sensitivity = "public"
 	Internal     Sensitivity = "internal"
