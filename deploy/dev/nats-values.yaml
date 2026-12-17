@@ -1,0 +1,15 @@
+# NATS for the local cluster: three-node cluster with JetStream on file storage.
+config:
+  cluster:
+    enabled: true
+    replicas: 3
+  jetstream:
+    enabled: true
+    fileStore:
+      pvc:
+        size: 2Gi
+    memoryStore:
+      enabled: true
+      maxSize: 256Mi
+natsBox:
+  enabled: true

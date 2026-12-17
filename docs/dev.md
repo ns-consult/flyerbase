@@ -1,0 +1,91 @@
+# Local development cluster
+
+One command brings up a kind cluster with the platform Flyerbase runs on:
+cert-manager, Knative Serving (with Kourier) and Eventing, NATS with JetStream,
+and the CloudNativePG operator.
+
+```sh
+make dev-up      # create the cluster and install everything (about 5 minutes the first time)
+make dev-down    # delete it
+```
+
+Every version, including the Kubernetes node image, is pinned in
+[`deploy/dev/versions.env`](../deploy/dev/versions.env). `dev-up` downloads the
+pinned `kind`, `kubectl` and `helm` into `.dev/bin` and writes the kubeconfig to
+`.dev/kubeconfig`, so it never touches your `~/.kube/config`:
+
+```sh
+export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
+kubectl get pods -A
+```
+
+`make dev-up` is safe to re-run. It reuses an existing cluster and upgrades
+what is installed.
+
+## Requirements
+
+- Docker. On macOS use Docker Desktop or [colima](https://github.com/abiosoft/colima);
+  on Linux use Docker Engine. Give it at least 4 CPUs and 8 GB of memory, because
+  the cluster has one control-plane node and three workers.
+- `bash`, `curl`, `make`.
+
+On colima:
+
+```sh
+colima start --cpu 4 --memory 8 --disk 60
+```
+
+On Linux, many workers can exhaust inotify limits. If pods crash with "too many
+open files":
+
+```sh
+sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+```
+
+## What is installed
+
+| Component | Namespace | Notes |
+|---|---|---|
+| cert-manager | `cert-manager` | Webhook certificates for later components |
+| Knative Serving | `knative-serving` | Kourier ingress, domain `127.0.0.1.sslip.io` |
+| Kourier | `kourier-system` | NodePorts 30080 and 30443, mapped to `localhost:8080` and `8443` |
+| Knative Eventing | `knative-eventing` | Core only. The NATS broker or a thin dispatcher comes from the trigger spike (#9) |
+| NATS | `nats` | Three servers, JetStream on file storage, plus `nats-box` |
+| CloudNativePG | `cnpg-system` | Operator only. Databases are created by Flyerbase (#13) |
+
+A Knative service named `hello` in namespace `default` answers on
+`http://hello.default.127.0.0.1.sslip.io:8080`.
+
+Talk to JetStream from inside the cluster:
+
+```sh
+kubectl -n nats exec -it deploy/nats-box -- nats stream ls
+kubectl -n nats exec -it deploy/nats-box -- nats server report jetstream
+```
+
+From your machine: `kubectl -n nats port-forward svc/nats 4222` and connect to
+`nats://localhost:4222`.
+
+## Relation to flyerbase-infra
+
+[flyerbase-infra](https://github.com/ns-consult/flyerbase-infra) creates the same
+cluster with OpenTofu (`envs/local`) and installs Argo CD, which will sync the
+platform from this repo's `deploy/argocd` (#20). The two are kept in step:
+
+- Same cluster name (`flyerbase`), same host ports (8080, 8443) and the same node
+  layout ([`deploy/kind/cluster.yaml`](../deploy/kind/cluster.yaml) mirrors
+  `modules/kind-cluster`).
+- The node image in `versions.env` should match the infra module's `node_image`.
+
+So the two paths are interchangeable: if a `flyerbase` kind cluster already
+exists, from either path, `make dev-up` installs onto it instead of creating a
+new one. Use `make dev-up` for fast inner-loop work; use the infra repo when you
+are testing the GitOps install.
+
+## Troubleshooting
+
+- **Port 8080 or 8443 in use.** Something else on your machine holds the port.
+  Stop it, or edit `deploy/kind/cluster.yaml` and recreate the cluster.
+- **A step times out.** Re-run `make dev-up`; image pulls on a cold machine can
+  be slow. Raise the wait with `TIMEOUT=900s make dev-up`.
+- **Start clean.** `make dev-down dev-up`.

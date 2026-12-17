@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: help build test lint fmt tidy clean
+.PHONY: help build test lint fmt tidy clean dev-up dev-down
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -25,3 +25,9 @@ tidy: ## Tidy go.mod
 
 clean: ## Remove build output
 	rm -rf $(BIN)
+
+dev-up: ## Create the local kind cluster with NATS, Knative and CloudNativePG (docs/dev.md)
+	hack/dev-up.sh
+
+dev-down: ## Delete the local kind cluster
+	hack/dev-down.sh
