@@ -30,7 +30,10 @@ jobs:
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
+      FLYERBASE_TEST_OPENFGA: http://localhost:18089
     steps:
+      # OpenFGA needs a `run` argument, which service containers cannot pass.
+      - run: docker run -d --name openfga -p 18089:8080 openfga/openfga:v1.23.1 run --playground-enabled=false
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:

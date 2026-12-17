@@ -222,3 +222,15 @@ func Matches(filter, subj string) bool {
 	}
 	return len(f) == len(t)
 }
+
+// Relationship returns the subject for relationship tuple events about one
+// object, e.g. team:eng -> fb.acme.dev.rel.team.eng. Relationship tuples go
+// through the log like any other change, so they replay with the data.
+func Relationship(project, env, objectType, objectID string) string {
+	return fmt.Sprintf("%s.%s.%s.rel.%s.%s", Root, project, env, Escape(objectType), Escape(objectID))
+}
+
+// RelationshipFilter matches every relationship subject in an environment.
+func RelationshipFilter(project, env string) string {
+	return fmt.Sprintf("%s.%s.%s.rel.>", Root, project, env)
+}
