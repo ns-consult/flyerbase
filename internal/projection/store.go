@@ -1,0 +1,172 @@
+// Package projection keeps a queryable copy of each database in Postgres,
+// built from the commit log by a materializer. The log is the source of
+// truth: a projection can be dropped and rebuilt at any time.
+//
+// Each rebuild writes a new generation table (docs_g1, docs_g2, ...). The
+// view `documents` points at the live generation, so switching generations
+// is one transaction and readers never see a half-built projection.
+package projection
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Doc is one document as the projection holds it.
+type Doc struct {
+	Path    string
+	Data    map[string]any
+	Seq     uint64
+	Deleted bool
+}
+
+// Store reads and writes projection tables in one Postgres schema.
+type Store struct {
+	Pool *pgxpool.Pool
+}
+
+// ErrNotCaughtUp is returned by WaitFor when the projection does not reach
+// the requested sequence in time.
+var ErrNotCaughtUp = errors.New("projection has not caught up")
+
+// Table returns the table name for a generation.
+func Table(gen int) string { return fmt.Sprintf("docs_g%d", gen) }
+
+// Migrate creates the bookkeeping tables and generation 1 if they are missing.
+func (s *Store) Migrate(ctx context.Context) error {
+	_, err := s.Pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS projection_generations (
+			gen        int PRIMARY KEY,
+			durable    text NOT NULL,
+			applied    bigint NOT NULL DEFAULT 0,
+			live       boolean NOT NULL DEFAULT false,
+			created_at timestamptz NOT NULL DEFAULT now()
+		);`)
+	if err != nil {
+		return err
+	}
+	var n int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM projection_generations`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if err := s.CreateGeneration(ctx, 1); err != nil {
+			return err
+		}
+		return s.Switch(ctx, 1)
+	}
+	return nil
+}
+
+// CreateGeneration creates an empty generation table.
+func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
+	t := Table(gen)
+	if _, err := s.Pool.Exec(ctx, fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %[1]s (
+			path       text PRIMARY KEY,
+			collection text NOT NULL,
+			data       jsonb,
+			seq        bigint NOT NULL,
+			deleted    boolean NOT NULL DEFAULT false,
+			updated_at timestamptz NOT NULL DEFAULT now()
+		);
+		CREATE INDEX IF NOT EXISTS %[1]s_collection ON %[1]s (collection) WHERE NOT deleted;`, t)); err != nil {
+		return err
+	}
+	_, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+		gen, Durable(gen))
+	return err
+}
+
+// Durable is the JetStream consumer name that feeds a generation.
+func Durable(gen int) string { return fmt.Sprintf("projection-g%d", gen) }
+
+// Switch makes gen the live generation by repointing the documents view.
+func (s *Store) Switch(ctx context.Context, gen int) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, fmt.Sprintf(`CREATE OR REPLACE VIEW documents AS SELECT * FROM %s`, Table(gen))); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE projection_generations SET live = (gen = $1)`, gen)
+		return err
+	})
+}
+
+// Live returns the live generation.
+func (s *Store) Live(ctx context.Context) (int, error) {
+	var g int
+	err := s.Pool.QueryRow(ctx, `SELECT gen FROM projection_generations WHERE live`).Scan(&g)
+	return g, err
+}
+
+// Applied returns the highest log sequence applied to a generation.
+func (s *Store) Applied(ctx context.Context, gen int) (uint64, error) {
+	var a int64
+	err := s.Pool.QueryRow(ctx, `SELECT applied FROM projection_generations WHERE gen = $1`, gen).Scan(&a)
+	return uint64(a), err
+}
+
+// Get reads a live document. Deleted documents are reported as not found.
+func (s *Store) Get(ctx context.Context, docPath string) (Doc, bool, error) {
+	var d Doc
+	var raw []byte
+	var seq int64
+	err := s.Pool.QueryRow(ctx, `SELECT path, data, seq, deleted FROM documents WHERE path = $1`, docPath).
+		Scan(&d.Path, &raw, &seq, &d.Deleted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Doc{}, false, nil
+	}
+	if err != nil {
+		return Doc{}, false, err
+	}
+	d.Seq = uint64(seq)
+	if d.Deleted {
+		return d, false, nil
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &d.Data); err != nil {
+			return Doc{}, false, err
+		}
+	}
+	return d, true, nil
+}
+
+// WaitFor blocks until the live generation has applied seq, which gives a
+// caller that just wrote at seq read-your-writes.
+func (s *Store) WaitFor(ctx context.Context, seq uint64, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	backoff := time.Millisecond
+	for {
+		var applied int64
+		err := s.Pool.QueryRow(ctx, `SELECT applied FROM projection_generations WHERE live`).Scan(&applied)
+		if err != nil {
+			return err
+		}
+		if uint64(applied) >= seq {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%w: at %d, want %d", ErrNotCaughtUp, applied, seq)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 20*time.Millisecond)
+	}
+}
+
+// Collection returns the collection path of a document path:
+// "posts/p1/comments/c1" -> "posts/p1/comments".
+func Collection(docPath string) string {
+	return path.Dir(strings.Trim(docPath, "/"))
+}
