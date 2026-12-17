@@ -1,0 +1,47 @@
+[
+  {"rule": 1, "name": "owner reads own draft", "p": "User::alice", "a": "get", "r": "Post::draft", "expect": "Allow"},
+  {"rule": 1, "name": "stranger cannot read draft", "p": "User::bob", "a": "get", "r": "Post::draft", "expect": "Deny"},
+  {"rule": 1, "name": "owner deletes own post", "p": "User::alice", "a": "delete", "r": "Post::draft", "expect": "Allow"},
+  {"rule": 1, "name": "create with self as owner", "p": "User::bob", "a": "create", "r": "Post::bobs-new", "expect": "Allow"},
+  {"rule": 1, "name": "create with someone else as owner", "p": "User::alice", "a": "create", "r": "Post::bobs-new", "expect": "Deny"},
+
+  {"rule": 2, "name": "admin deletes any post", "p": "User::carol", "a": "delete", "r": "Post::draft", "expect": "Allow"},
+  {"rule": 2, "name": "moderator cannot delete", "p": "User::mo", "a": "delete", "r": "Post::draft", "expect": "Deny"},
+  {"rule": 2, "name": "plain user has no admin power", "p": "User::bob", "a": "delete", "r": "Post::public", "expect": "Deny"},
+
+  {"rule": 3, "name": "reader of a share can get", "p": "User::bob", "a": "get", "r": "Post::shared", "expect": "Allow"},
+  {"rule": 3, "name": "share does not grant update", "p": "User::bob", "a": "update", "r": "Post::shared", "ctx": {"updateMask": ["title"]}, "expect": "Deny"},
+
+  {"rule": 4, "name": "project editor reads task", "p": "User::bob", "a": "get", "r": "Task::t1", "expect": "Allow"},
+  {"rule": 4, "name": "project owner updates task", "p": "User::alice", "a": "update", "r": "Task::t1", "expect": "Allow"},
+  {"rule": 4, "name": "assignee reads but cannot update", "p": "User::mo", "a": "update", "r": "Task::t1", "expect": "Deny"},
+  {"rule": 4, "name": "assignee reads task", "p": "User::mo", "a": "get", "r": "Task::t1", "expect": "Allow"},
+  {"rule": 4, "name": "outsider cannot read task", "p": "User::carol", "a": "get", "r": "Task::t1", "expect": "Deny"},
+
+  {"rule": 5, "name": "owner edits allowed fields", "p": "User::alice", "a": "update", "r": "Post::draft", "ctx": {"updateMask": ["title", "body"]}, "expect": "Allow"},
+  {"rule": 5, "name": "owner cannot change owner field", "p": "User::alice", "a": "update", "r": "Post::draft", "ctx": {"updateMask": ["title", "owner"]}, "expect": "Deny"},
+  {"rule": 5, "name": "update without a mask is denied", "p": "User::alice", "a": "update", "r": "Post::draft", "expect": "Deny"},
+  {"rule": 5, "name": "moderator unpublishes", "p": "User::mo", "a": "update", "r": "Post::public", "ctx": {"updateMask": ["published"]}, "expect": "Allow"},
+  {"rule": 5, "name": "moderator cannot edit title", "p": "User::mo", "a": "update", "r": "Post::public", "ctx": {"updateMask": ["title"]}, "expect": "Deny"},
+  {"rule": 5, "name": "admin is still bound by field limits", "p": "User::carol", "a": "update", "r": "Post::public", "ctx": {"updateMask": ["owner"]}, "expect": "Deny"},
+
+  {"rule": 6, "name": "guest reads public post", "p": "Guest::anonymous", "a": "get", "r": "Post::public", "expect": "Allow"},
+  {"rule": 6, "name": "guest cannot read draft", "p": "Guest::anonymous", "a": "get", "r": "Post::draft", "expect": "Deny"},
+
+  {"rule": 7, "name": "user reads own file", "p": "User::alice", "a": "readObject", "r": "StorageObject::users/alice/avatar.png", "expect": "Allow"},
+  {"rule": 7, "name": "other user cannot read file", "p": "User::bob", "a": "readObject", "r": "StorageObject::users/alice/avatar.png", "expect": "Deny"},
+  {"rule": 7, "name": "user writes small image", "p": "User::alice", "a": "writeObject", "r": "StorageObject::users/alice/avatar.png", "expect": "Allow"},
+  {"rule": 7, "name": "image over 5 MB rejected", "p": "User::alice", "a": "writeObject", "r": "StorageObject::users/alice/huge.png", "expect": "Deny"},
+  {"rule": 7, "name": "non-image rejected", "p": "User::alice", "a": "writeObject", "r": "StorageObject::users/alice/notes.pdf", "expect": "Deny"},
+
+  {"rule": 8, "name": "list a published post within limit", "p": "Guest::anonymous", "a": "list", "r": "Post::public", "ctx": {"limit": 20}, "expect": "Allow"},
+  {"rule": 8, "name": "list over the page cap", "p": "Guest::anonymous", "a": "list", "r": "Post::public", "ctx": {"limit": 500}, "expect": "Deny"},
+  {"rule": 8, "name": "owner cannot list over the cap either", "p": "User::alice", "a": "list", "r": "Post::draft", "ctx": {"limit": 500}, "expect": "Deny"},
+
+  {"rule": 9, "name": "order from attested app", "p": "User::bob", "a": "create", "r": "Order::o1", "ctx": {"app": {"verified": true, "appId": "ios"}}, "expect": "Allow"},
+  {"rule": 9, "name": "order without app token", "p": "User::bob", "a": "create", "r": "Order::o1", "expect": "Deny"},
+  {"rule": 9, "name": "order with failed attestation", "p": "User::bob", "a": "create", "r": "Order::o1", "ctx": {"app": {"verified": false, "appId": "ios"}}, "expect": "Deny"},
+
+  {"rule": 10, "name": "share before expiry", "p": "User::bob", "a": "get", "r": "Post::timeboxed", "now": "2026-12-20T00:00:00Z", "expect": "Allow"},
+  {"rule": 10, "name": "share after expiry", "p": "User::bob", "a": "get", "r": "Post::timeboxed", "now": "2027-01-02T00:00:00Z", "expect": "Deny"}
+]
