@@ -167,6 +167,12 @@ func notReady(st *v1alpha1.FunctionStatus, fn *v1alpha1.Function, reason, msg st
 	return err
 }
 
+// TokenAudience is the audience of the projected service account token,
+// the one the Auth API accepts for workloads.
+const TokenAudience = "flyerbase-auth"
+
+const tokenDir = "/var/run/secrets/flyerbase"
+
 // applyService server-side applies the Knative Service, so fields Knative
 // defaults are left alone and an unchanged spec is a no-op.
 func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, project, env string) (*unstructured.Unstructured, error) {
@@ -194,7 +200,21 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, pr
 	if s := fn.Spec.Scaling.MaxScale; s != nil {
 		annotations["autoscaling.knative.dev/max-scale"] = strconv.Itoa(int(*s))
 	}
-	podSpec := map[string]any{"containers": []any{map[string]any{"name": "function", "image": fn.Spec.Image, "env": envVars}}}
+	envVars = append(envVars, map[string]any{"name": "FLYERBASE_SA_TOKEN_FILE", "value": tokenDir + "/token"})
+	// Every function gets a service account token for the Auth API, which
+	// exchanges it for the workload's Flyerbase token (docs/auth-api.md).
+	container := map[string]any{
+		"name": "function", "image": fn.Spec.Image, "env": envVars,
+		"volumeMounts": []any{map[string]any{"name": "flyerbase-token", "mountPath": tokenDir, "readOnly": true}},
+	}
+	podSpec := map[string]any{
+		"containers": []any{container},
+		"volumes": []any{map[string]any{"name": "flyerbase-token", "projected": map[string]any{
+			"sources": []any{map[string]any{"serviceAccountToken": map[string]any{
+				"audience": TokenAudience, "expirationSeconds": int64(3600), "path": "token",
+			}}},
+		}}},
+	}
 	if fn.Spec.ServiceAccountName != "" {
 		podSpec["serviceAccountName"] = fn.Spec.ServiceAccountName
 	}
