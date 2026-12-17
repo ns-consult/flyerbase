@@ -38,7 +38,7 @@ type Log struct {
 func StreamConfig(s subject.Scope, replicas int) jetstream.StreamConfig {
 	return jetstream.StreamConfig{
 		Name:               s.Stream(),
-		Subjects:           []string{s.Prefix() + ".>"},
+		Subjects:           []string{s.Prefix() + ".>", s.ReadCheckPrefix()},
 		Storage:            jetstream.FileStorage,
 		Replicas:           replicas,
 		Duplicates:         2 * time.Minute,

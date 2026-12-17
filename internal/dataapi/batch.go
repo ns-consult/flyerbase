@@ -95,20 +95,9 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 		}
 		expect[i] = r.Version
 	}
-	streamAt := commitlog.Any
-	if len(others) > 0 {
-		if streamAt, err = a.Log.Head(ctx); err != nil {
-			return CommitResult{}, err
-		}
-		for _, r := range others {
-			v, err := a.Log.Version(ctx, r.Path)
-			if err != nil {
-				return CommitResult{}, err
-			}
-			if v != r.Version {
-				return CommitResult{}, fmt.Errorf("%w: %s changed since it was read (now %d, read at %d)", ErrConflict, r.Path, v, r.Version)
-			}
-		}
+	reads := make([]commitlog.Read, len(others))
+	for i, r := range others {
+		reads[i] = commitlog.Read{Path: r.Path, Version: r.Version}
 	}
 
 	txID := event.NewID()
@@ -128,7 +117,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 		writes[i] = commitlog.Write{Path: w.Path, Expect: pw.version, Event: pw.ev}
 		revs[i] = pw.revision
 	}
-	seqs, err := a.Log.AppendBatch(ctx, txID, writes, streamAt)
+	seqs, err := a.Log.AppendBatch(ctx, txID, writes, reads)
 	if errors.Is(err, commitlog.ErrBatch) {
 		return CommitResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}

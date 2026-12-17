@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -293,6 +294,9 @@ func (m *Materializer) Backfill(ctx context.Context, st archive.Store, prefix st
 		seq := uint64(r.Seq)
 		if seq > upTo {
 			return archive.ErrStop
+		}
+		if !strings.HasPrefix(r.Subject, m.Scope.Prefix()+".") {
+			return nil // a transaction's read check, not a document event
 		}
 		if err := b.add(r.Subject, []byte(r.Event), seq); err != nil {
 			slog.Error("projection: skipping archived event", "seq", seq, "err", err)

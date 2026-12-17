@@ -472,14 +472,17 @@ it read and appends atomically.
 - Single document: append with an expected last sequence for that subject.
   JetStream rejects the publish if the document has moved on.
 - Batch: atomic batch publish, available since NATS 2.12, commits all events or none.
-- Transaction with read-only dependencies: the committer holds a per-database
-  lease and checks the read set before appending. JetStream's expected-sequence
-  check then acts as a fencing token so that a stale committer cannot commit.
+- Transaction with read-only dependencies: each read becomes a read check
+  message in the same atomic batch, carrying
+  `Nats-Expected-Last-Subject-Sequence-Subject` for the document read, so the
+  server rejects the batch if any document read has moved on. No committer
+  lease is needed (implemented in issue #107, replacing the lease this section
+  first proposed).
 
-The single committer per database caps write throughput per database. That is
-acceptable for a backend-as-a-service workload and is the same trade Firestore
-makes with its per-database limits. Sharding a database across streams is the
-scale-out path and is deliberately deferred.
+Every append to a database goes through its one stream leader, which caps write
+throughput per database. That is acceptable for a backend-as-a-service workload
+and is the same trade Firestore makes with its per-database limits. Sharding a
+database across streams is the scale-out path and is deliberately deferred.
 
 **Reading.** The Data API reads from a projection. Each projection records the
 sequence it has applied.

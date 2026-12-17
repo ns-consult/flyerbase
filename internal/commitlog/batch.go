@@ -29,27 +29,69 @@ type Write struct {
 // ErrBatch wraps errors about a batch's shape.
 var ErrBatch = errors.New("invalid batch")
 
+// Read is a document a transaction read but does not write, at the version
+// it saw (0: it did not exist).
+type Read struct {
+	Path    string
+	Version uint64
+}
+
 // AppendBatch commits all writes or none, with JetStream atomic batch
 // publish (NATS 2.12+). Each write's version precondition is checked by
-// the server as part of the batch. If streamAt is not Any, the batch also
-// commits only if the stream's last sequence is still streamAt: that is how
-// a transaction proves that nothing it read has changed.
+// the server as part of the batch.
 //
-// The writes get consecutive sequences; AppendBatch returns them in order.
-func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, streamAt uint64) ([]uint64, error) {
+// Each read becomes a small read check message, ahead of the writes, that
+// asserts the read document's last sequence with the
+// Nats-Expected-Last-Subject-Sequence-Subject header. The server checks it
+// inside the batch, so a transaction conflicts only if a document it read
+// changed, not when anything else in the database did. A document that is
+// written must not also be listed as a read: put its version in Expect.
+//
+// The writes get consecutive sequences after the read checks; AppendBatch
+// returns them in order.
+func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, reads []Read) ([]uint64, error) {
 	if len(writes) == 0 || len(writes) > MaxBatch {
 		return nil, fmt.Errorf("%w: %d writes, want 1 to %d", ErrBatch, len(writes), MaxBatch)
+	}
+	if len(reads) > MaxBatch {
+		return nil, fmt.Errorf("%w: %d reads, want at most %d", ErrBatch, len(reads), MaxBatch)
 	}
 	if len(batchID) > 64 {
 		return nil, fmt.Errorf("%w: batch id longer than 64 bytes", ErrBatch)
 	}
-	msgs := make([]*nats.Msg, len(writes))
-	seen := map[string]bool{}
-	for i, w := range writes {
-		if seen[w.Path] {
+	msgs := make([]*nats.Msg, 0, len(reads)+len(writes))
+	written := map[string]bool{}
+	for _, w := range writes {
+		if written[w.Path] {
 			return nil, fmt.Errorf("%w: %s is written twice", ErrBatch, w.Path)
 		}
-		seen[w.Path] = true
+		written[w.Path] = true
+	}
+	read := map[string]bool{}
+	for i, r := range reads {
+		if written[r.Path] {
+			return nil, fmt.Errorf("%w: %s is both read and written; use its write's Expect", ErrBatch, r.Path)
+		}
+		if read[r.Path] {
+			continue
+		}
+		read[r.Path] = true
+		subj, err := l.Scope.Document(r.Path)
+		if err != nil {
+			return nil, err
+		}
+		body, err := json.Marshal(readCheck{Batch: batchID, Path: r.Path, Version: r.Version})
+		if err != nil {
+			return nil, err
+		}
+		m := nats.NewMsg(l.Scope.ReadCheckPrefix())
+		m.Data = body
+		m.Header.Set(jetstream.MsgIDHeader, batchID+"-r"+strconv.Itoa(i))
+		m.Header.Set(jetstream.ExpectedLastSubjSeqHeader, strconv.FormatUint(r.Version, 10))
+		m.Header.Set(expectedLastSubjSeqSubjHeader, subj)
+		msgs = append(msgs, m)
+	}
+	for _, w := range writes {
 		subj, err := l.Scope.Document(w.Path)
 		if err != nil {
 			return nil, err
@@ -67,15 +109,14 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, s
 		if w.Expect != Any {
 			m.Header.Set(jetstream.ExpectedLastSubjSeqHeader, strconv.FormatUint(w.Expect, 10))
 		}
-		if i == 0 && streamAt != Any {
-			m.Header.Set(jetstream.ExpectedLastSeqHeader, strconv.FormatUint(streamAt, 10))
-		}
+		msgs = append(msgs, m)
+	}
+	for i, m := range msgs {
 		m.Header.Set("Nats-Batch-Id", batchID)
 		m.Header.Set("Nats-Batch-Sequence", strconv.Itoa(i+1))
-		if i == len(writes)-1 {
+		if i == len(msgs)-1 {
 			m.Header.Set("Nats-Batch-Commit", "1")
 		}
-		msgs[i] = m
 	}
 
 	timeout, retries := l.Timeout, l.Retries
@@ -96,6 +137,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, s
 		}
 		last, err := l.sendBatch(ctx, msgs, timeout)
 		if err == nil {
+			// The writes are the batch's last messages.
 			seqs := make([]uint64, len(writes))
 			for i := range seqs {
 				seqs[i] = last - uint64(len(writes)-1-i)
@@ -119,6 +161,19 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, s
 		lastErr = err
 	}
 	return nil, lastErr
+}
+
+// expectedLastSubjSeqSubjHeader names the subject that
+// Nats-Expected-Last-Subject-Sequence applies to, when it is not the
+// message's own subject.
+const expectedLastSubjSeqSubjHeader = "Nats-Expected-Last-Subject-Sequence-Subject"
+
+// readCheck is the body of a read check message. Nothing consumes it; it
+// makes the log say what a transaction relied on.
+type readCheck struct {
+	Batch   string `json:"batch"`
+	Path    string `json:"path"`
+	Version uint64 `json:"version"`
 }
 
 // batchAck is the server's answer to a batch commit.
