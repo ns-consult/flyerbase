@@ -47,7 +47,10 @@ The controller:
    Function, with `networking.knative.dev/visibility: cluster-local` (event
    functions are reached by the dispatcher, not the internet), the scaling
    annotations, and `FLYERBASE_PROJECT`, `FLYERBASE_ENV` and
-   `FLYERBASE_FUNCTION` in the environment;
+   `FLYERBASE_FUNCTION` in the environment, and a service account token
+   projected with audience `flyerbase-auth` at the path in
+   `FLYERBASE_SA_TOKEN_FILE`, which the function exchanges at the Auth API
+   for its workload token;
 3. compiles the trigger into `status.trigger` (stream, subject filter, event
    types). A document trigger reads the database's commit log; a storage
    trigger reads `FB_{P}_{E}_STORAGE` for `object.v1.finalized` under the
@@ -65,7 +68,9 @@ revision rolls out. The API server rejects a Function with both `image` and
 Manifests: [`deploy/crds`](../deploy/crds) and
 [`deploy/functions`](../deploy/functions) (controller and RBAC, cluster-wide),
 and [`deploy/functions/env`](../deploy/functions/env) (the dispatcher, one
-per project env). `make generate` regenerates the CRD, deepcopy code and RBAC
+per project env, reading release pointers from `FB_{P}_{E}_ROLLOUTS` for
+canary splits, plus the RoleBinding that lets the
+[rollouts service](rollouts.md) shift traffic between function revisions). `make generate` regenerates the CRD, deepcopy code and RBAC
 from the Go types; CI fails if they are stale. Controller tests run against a
 real API server: `export KUBEBUILDER_ASSETS=$(make -s envtest)`.
 

@@ -38,6 +38,8 @@ spec:
             - -nats=nats://nats.nats.svc.cluster.local:4222
             - -config=/etc/flyerbase/triggers.json
             - -replicas=3
+            # Release pointers from the rollouts service (ADR-0011): canary splits.
+            - -rollouts-bucket=FB_DEMO_DEV_ROLLOUTS
           ports:
             - name: http
               containerPort: 8080
