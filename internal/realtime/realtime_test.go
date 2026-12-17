@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,7 @@ var scope = subject.Scope{Project: "acme", Env: "dev", Database: "default"}
 
 type fixture struct {
 	data, rt *httptest.Server
+	rules    *rules.Engine
 }
 
 func setup(t *testing.T) fixture {
@@ -58,7 +61,7 @@ func setup(t *testing.T) fixture {
 	gw := &Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
 	rt := httptest.NewServer(gw.Handler())
 	t.Cleanup(func() { rt.CloseClientConnections(); rt.Close(); data.Close(); cancel(); <-done })
-	return fixture{data: data, rt: rt}
+	return fixture{data: data, rt: rt, rules: eng}
 }
 
 func token(who string) string {
@@ -201,15 +204,25 @@ func TestQueryListener(t *testing.T) {
 	s.quiet(t)
 	s.cancel()
 
-	// Resume from the first change: no snapshot, the rest replayed.
+	// Resume from the first change: posts/a1 changed since, so the client
+	// gets a fresh snapshot.
 	r := f.listen(t, "alice", q, rem.id)
-	change(t, r.next(t), Removed, "posts/a1")
-	r.quiet(t)
+	if ev := r.next(t); ev.kind != "snapshot" || len(ev.data["documents"].([]any)) != 1 {
+		t.Fatalf("%+v", ev)
+	}
+	r.cancel()
+	// Resume from the last change: nothing since, so no snapshot.
+	last := f.listen(t, "alice", q, fmt.Sprint(f.write(t, "bob", "POST", "posts/b9", doc("bob", false))))
+	last.quiet(t)
+	f.write(t, "bob", "PATCH", "posts/b9?updateMask=published", map[string]any{"published": true})
+	change(t, last.next(t), Added, "posts/b9")
+	last.cancel()
 
 	// A filtered query: only changes that match it.
 	fq := url.Values{"query": {`{"collection":"posts","limit":10,"where":[{"field":"owner","op":"==","value":"bob"}]}`}}.Encode()
+	time.Sleep(200 * time.Millisecond) // let the projection catch up
 	b := f.listen(t, "alice", fq, "")
-	if ev := b.next(t); ev.kind != "snapshot" || len(ev.data["documents"].([]any)) != 1 {
+	if ev := b.next(t); ev.kind != "snapshot" || len(ev.data["documents"].([]any)) != 2 {
 		t.Fatalf("%+v", ev)
 	}
 	f.write(t, "alice", "POST", "posts/a2", doc("alice", true))
@@ -249,4 +262,113 @@ func TestBadListen(t *testing.T) {
 	if s := f.listen(t, "alice", "doc=posts/a1", "x"); s.status != 400 {
 		t.Errorf("bad resume token: %d", s.status)
 	}
+}
+
+func numbered(owner string, n int) map[string]any {
+	d := doc(owner, false)
+	d["title"] = fmt.Sprintf("t%d", n)
+	return d
+}
+
+func paths(t *testing.T, ev sseEvent) []string {
+	t.Helper()
+	var out []string
+	for _, d := range ev.data["documents"].([]any) {
+		out = append(out, d.(map[string]any)["path"].(string))
+	}
+	return out
+}
+
+func TestLimitWindow(t *testing.T) {
+	f := setup(t)
+	for i := 1; i <= 5; i++ {
+		f.write(t, "alice", "POST", fmt.Sprintf("posts/a%d", i), numbered("alice", i))
+	}
+	time.Sleep(200 * time.Millisecond)
+	q := url.Values{"query": {`{"collection":"posts","limit":3,"where":[{"field":"owner","op":"==","value":"alice"}],"orderBy":[{"field":"title"}]}`}}.Encode()
+	s := f.listen(t, "alice", q, "")
+	if s.status != 200 {
+		t.Fatalf("status %d", s.status)
+	}
+	if got := paths(t, s.next(t)); fmt.Sprint(got) != "[posts/a1 posts/a2 posts/a3]" {
+		t.Fatalf("snapshot %v", got)
+	}
+
+	// A document that sorts first pushes the last one out.
+	f.write(t, "alice", "POST", "posts/a0", numbered("alice", 0))
+	change(t, s.next(t), Removed, "posts/a3")
+	change(t, s.next(t), Added, "posts/a0")
+	// Removing one refills the window from the projection.
+	f.write(t, "alice", "DELETE", "posts/a1", nil)
+	change(t, s.next(t), Removed, "posts/a1")
+	change(t, s.next(t), Added, "posts/a3")
+	// A document past the end of a full window is not sent.
+	f.write(t, "alice", "POST", "posts/a9", numbered("alice", 9))
+	s.quiet(t)
+	// One that moves past the end leaves, and the next one comes in.
+	f.write(t, "alice", "PATCH", "posts/a2?updateMask=title", map[string]any{"title": "tz"})
+	change(t, s.next(t), Removed, "posts/a2")
+	change(t, s.next(t), Added, "posts/a4")
+	// Moving within the window is a modification.
+	f.write(t, "alice", "PATCH", "posts/a4?updateMask=title", map[string]any{"title": "a"})
+	change(t, s.next(t), Modified, "posts/a4")
+	s.quiet(t)
+}
+
+// TestRulesChangeKeepsListener releases a ruleset without the public list
+// rule: bob's published post leaves alice's view and the listener stays
+// open.
+func TestRulesChangeKeepsListener(t *testing.T) {
+	f := setup(t)
+	f.write(t, "alice", "POST", "posts/a1", doc("alice", false))
+	f.write(t, "bob", "POST", "posts/b1", doc("bob", true))
+	time.Sleep(200 * time.Millisecond)
+	q := url.Values{"query": {`{"collection":"posts","limit":10}`}}.Encode()
+	s := f.listen(t, "alice", q, "")
+	if got := paths(t, s.next(t)); len(got) != 2 {
+		t.Fatalf("snapshot %v", got)
+	}
+	// Prime the listener's ruleset revision.
+	f.write(t, "alice", "PATCH", "posts/a1?updateMask=title", map[string]any{"title": "x"})
+	change(t, s.next(t), Modified, "posts/a1")
+
+	dir := t.TempDir()
+	src := "../rules/testdata/ruleset"
+	ents, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		b, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Name() == "08-query-constraint.cedar" {
+			b = []byte(strings.Replace(string(b), `@id("list-published")`+"\npermit", `@id("list-published")`+"\nforbid", 1))
+		}
+		if err := os.WriteFile(filepath.Join(dir, e.Name()), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rules.Use(rs)
+
+	f.write(t, "alice", "PATCH", "posts/a1?updateMask=title", map[string]any{"title": "y"})
+	// The new rules forbid listing published posts: bob's leaves alice's
+	// view, and her own draft (owner rule) stays.
+	got := map[string]string{}
+	for range 2 {
+		ev := s.next(t)
+		if ev.kind != "change" {
+			t.Fatalf("%+v", ev)
+		}
+		got[ev.data["path"].(string)] = ev.data["type"].(string)
+	}
+	if got["posts/b1"] != Removed || got["posts/a1"] != Modified {
+		t.Fatalf("%v", got)
+	}
+	s.quiet(t)
 }

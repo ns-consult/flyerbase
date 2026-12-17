@@ -219,3 +219,55 @@ func TestMatchAgreesWithSQL(t *testing.T) {
 		}
 	}
 }
+
+// TestCompareAgreesWithSQL sorts the matching documents with query.Compare
+// and expects Postgres's order.
+func TestCompareAgreesWithSQL(t *testing.T) {
+	st := seedQuery(t)
+	docs := map[string]map[string]any{}
+	for p, raw := range seedDocs {
+		if Collection(p) != "cities" {
+			continue
+		}
+		var d map[string]any
+		_ = json.Unmarshal([]byte(raw), &d)
+		docs[p] = d
+	}
+	orders := [][]query.Order{
+		nil,
+		{{Field: "pop"}},
+		{{Field: "pop", Direction: "desc"}},
+		{{Field: "state"}, {Field: "name", Direction: "desc"}},
+		{{Field: "capital", Direction: "desc"}, {Field: "pop"}},
+		{{Field: "meta.rank"}},
+	}
+	for _, ob := range orders {
+		q, err := query.Query{Collection: "cities", OrderBy: ob}.Normalize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := st.Query(context.Background(), q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := paths(r)
+		var got []string
+		for p, d := range docs {
+			if query.Match(q, d) {
+				got = append(got, p)
+			}
+		}
+		inMemory := true
+		slices.SortFunc(got, func(a, b string) int {
+			c, ok := query.Compare(q, a, docs[a], b, docs[b])
+			inMemory = inMemory && ok
+			return c
+		})
+		if !inMemory {
+			continue
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%v: Compare %v, SQL %v", ob, got, want)
+		}
+	}
+}

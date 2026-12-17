@@ -1,0 +1,323 @@
+package realtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/query"
+	"github.com/ns-consult/flyerbase/internal/subject"
+)
+
+// listener is one listener's state: the documents in its view, in query
+// order. The gateway keeps it so that it can hold a query's limit window
+// (sending removals when documents fall out and refilling from the
+// projection) and re-authorize the view when the rules or the caller's
+// token change, by diffing against a fresh read.
+type listener struct {
+	g *Gateway
+	p dataapi.Principal
+
+	docPath string      // a document listener, or
+	q       query.Query // a query listener (normalized, so Limit > 0)
+	filter  string      // the log subjects it follows
+
+	window []item
+	// more is true when documents beyond the window may match.
+	more bool
+	// floor: events at or below this sequence are already reflected in
+	// the window, because it was read from the projection at that point.
+	floor    uint64
+	revision string
+}
+
+type item struct {
+	dataapi.Doc
+	eventID, txID string
+}
+
+func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*listener, error) {
+	l := &listener{g: g, p: p}
+	var err error
+	switch {
+	case docPath != "" && rawQuery == "":
+		l.docPath = strings.Trim(docPath, "/")
+		if n := len(strings.Split(l.docPath, "/")); n%2 != 0 {
+			return nil, fmt.Errorf("%w: %q is not a document path", dataapi.ErrBadInput, l.docPath)
+		}
+		l.filter, err = g.Scope.Document(l.docPath)
+	case rawQuery != "" && docPath == "":
+		var q query.Query
+		dec := json.NewDecoder(strings.NewReader(rawQuery))
+		dec.DisallowUnknownFields()
+		if err = dec.Decode(&q); err != nil {
+			return nil, fmt.Errorf("%w: query: %w", dataapi.ErrBadInput, err)
+		}
+		if l.q, err = q.Normalize(); err != nil {
+			return nil, err
+		}
+		l.filter, err = g.Scope.DocumentPattern(l.q.Collection + "/{id}")
+	default:
+		return nil, fmt.Errorf("%w: give either doc or query", dataapi.ErrBadInput)
+	}
+	if errors.Is(err, subject.ErrInvalid) {
+		err = fmt.Errorf("%w: %w", dataapi.ErrBadInput, err)
+	}
+	return l, err
+}
+
+// read reads the listener's view from the projection, at least as new as
+// minVersion.
+func (l *listener) read(ctx context.Context, minVersion uint64) (Snapshot, error) {
+	if l.docPath != "" {
+		return l.g.docSnapshot(ctx, l.p, l.docPath, minVersion)
+	}
+	res, err := l.g.API.Query(ctx, l.p, dataapi.QueryRequest{Query: l.q, MinVersion: minVersion})
+	return Snapshot{Documents: res.Documents, ReadAt: res.ReadAt, NextCursor: res.NextCursor}, err
+}
+
+// adopt makes a snapshot the listener's state.
+func (l *listener) adopt(s Snapshot) {
+	l.window = l.window[:0]
+	for _, d := range s.Documents {
+		l.window = append(l.window, item{Doc: d})
+	}
+	l.more = s.NextCursor != ""
+	l.floor = max(l.floor, s.ReadAt)
+}
+
+// resync reads the view afresh at or after pos and returns how it differs
+// from what the client holds.
+func (l *listener) resync(ctx context.Context, pos uint64) ([]Change, error) {
+	old := l.snapshotOfWindow()
+	s, err := l.read(ctx, pos)
+	if err != nil {
+		return nil, err
+	}
+	l.adopt(s)
+	return l.diff(old, max(pos, s.ReadAt)), nil
+}
+
+func (l *listener) snapshotOfWindow() map[string]item {
+	m := make(map[string]item, len(l.window))
+	for _, it := range l.window {
+		m[it.Path] = it
+	}
+	return m
+}
+
+// diff lists what changed between an earlier window and the current one:
+// removals first, then additions and modifications in window order.
+func (l *listener) diff(old map[string]item, seq uint64) []Change {
+	var out []Change
+	cur := l.snapshotOfWindow()
+	for _, p := range slices.Sorted(func(yield func(string) bool) {
+		for p := range old {
+			if !yield(p) {
+				return
+			}
+		}
+	}) {
+		if _, ok := cur[p]; !ok {
+			out = append(out, Change{Type: Removed, Path: p, Version: seq})
+		}
+	}
+	for _, it := range l.window {
+		was, ok := old[it.Path]
+		switch {
+		case !ok:
+			out = append(out, Change{Type: Added, Path: it.Path, Data: it.Data, Version: it.Version, EventID: it.eventID, TransactionID: it.txID})
+		case was.Version != it.Version:
+			out = append(out, Change{Type: Modified, Path: it.Path, Data: it.Data, Version: it.Version, EventID: it.eventID, TransactionID: it.txID})
+		}
+	}
+	return out
+}
+
+// apply folds one log event into the view and returns the changes the
+// client should see.
+func (l *listener) apply(ctx context.Context, m jetstream.Msg, seq uint64) ([]Change, error) {
+	if seq <= l.floor {
+		return nil, nil
+	}
+	_, path, err := subject.ParseDocument(m.Subject())
+	if err != nil {
+		return nil, err
+	}
+	var ev event.Event
+	if err := json.Unmarshal(m.Data(), &ev); err != nil {
+		return nil, err
+	}
+	var dd event.DocumentData
+	if len(ev.Data) > 0 {
+		if err := json.Unmarshal(ev.Data, &dd); err != nil {
+			return nil, err
+		}
+	}
+	data := dd.New
+	if ev.Type == event.DocumentDeleted {
+		data = nil
+	}
+	idx := slices.IndexFunc(l.window, func(it item) bool { return it.Path == path })
+	if idx >= 0 && l.window[idx].Version >= seq {
+		return nil, nil // a refill already read a newer version
+	}
+
+	in, changedRules, err := l.inView(ctx, path, data)
+	if err != nil {
+		return nil, err
+	}
+	if changedRules {
+		// What is in view may have changed for documents that did not:
+		// read the view again under the new rules.
+		return l.resync(ctx, seq)
+	}
+	if !in && idx < 0 {
+		return nil, nil
+	}
+	old := l.snapshotOfWindow()
+	if idx >= 0 {
+		l.window = slices.Delete(l.window, idx, idx+1)
+	}
+	if in {
+		l.window = append(l.window, item{Doc: dataapi.Doc{Path: path, Data: data, Version: seq}, eventID: ev.ID, txID: ev.TransactionID})
+	}
+	if l.docPath == "" {
+		ok, err := l.fit(ctx, path, seq)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			// An order value is an array or object: let the database order it.
+			return l.resync(ctx, seq)
+		}
+	}
+	changes := l.diff(old, seq)
+	for i := range changes {
+		if changes[i].Path == path {
+			changes[i].EventID, changes[i].TransactionID = ev.ID, ev.TransactionID
+		}
+	}
+	return changes, nil
+}
+
+// inView decides whether a version of a document belongs in the view, and
+// reports whether the rules' revision changed since the last decision.
+func (l *listener) inView(ctx context.Context, path string, data map[string]any) (in, changedRules bool, err error) {
+	action, rctx := "get", map[string]any(nil)
+	if l.docPath != "" {
+		if path != l.docPath || data == nil {
+			return false, false, nil
+		}
+	} else {
+		if !query.Match(l.q, data) {
+			return false, false, nil
+		}
+		action, rctx = "list", map[string]any{"limit": l.q.Limit}
+	}
+	rev, ok, err := l.g.API.Allowed(ctx, l.p, action, path, data, rctx)
+	if err != nil {
+		return false, false, err
+	}
+	if rev != "" {
+		changedRules = l.revision != "" && rev != l.revision
+		l.revision = rev
+	}
+	return ok, changedRules, nil
+}
+
+// fit sorts the window and holds it to the query's limit. A document that
+// lands past the end of a full window is dropped; one that lands last
+// while more documents may follow is dropped too, since an unseen
+// document could sort before it. When the window has room and more
+// documents may match, it is refilled from the projection. ok is false if
+// the order cannot be decided in memory.
+func (l *listener) fit(ctx context.Context, path string, seq uint64) (ok bool, err error) {
+	if !l.sort() {
+		return false, nil
+	}
+	if len(l.window) > l.q.Limit {
+		l.window = l.window[:l.q.Limit]
+		l.more = true
+	}
+	if n := len(l.window); l.more && n > 0 && l.window[n-1].Path == path {
+		l.window = l.window[:n-1]
+	}
+	if l.more && len(l.window) < l.q.Limit {
+		return l.refill(ctx, seq)
+	}
+	return true, nil
+}
+
+func (l *listener) sort() bool {
+	ok := true
+	slices.SortStableFunc(l.window, func(a, b item) int {
+		c, known := query.Compare(l.q, a.Path, a.Data, b.Path, b.Data)
+		ok = ok && known
+		return c
+	})
+	return ok
+}
+
+// refill reads the documents after the window's last one, at or after
+// seq, to bring the window back to its limit.
+func (l *listener) refill(ctx context.Context, seq uint64) (bool, error) {
+	q := l.q
+	q.Limit = l.q.Limit - len(l.window)
+	if n := len(l.window); n > 0 {
+		last := l.window[n-1]
+		c := query.Cursor{Path: last.Path}
+		for _, o := range l.q.OrderBy {
+			v, _ := lookupField(last.Data, o.Field)
+			raw, err := json.Marshal(v)
+			if err != nil {
+				return false, err
+			}
+			c.Values = append(c.Values, raw)
+		}
+		q.StartAt, q.StartAfter = "", c.Encode()
+	}
+	res, err := l.g.API.Query(ctx, l.p, dataapi.QueryRequest{Query: q, MinVersion: seq})
+	if err != nil {
+		return false, err
+	}
+	for _, d := range res.Documents {
+		if i := slices.IndexFunc(l.window, func(it item) bool { return it.Path == d.Path }); i >= 0 {
+			if l.window[i].Version >= d.Version {
+				continue
+			}
+			l.window = slices.Delete(l.window, i, i+1)
+		}
+		l.window = append(l.window, item{Doc: d})
+	}
+	l.more = res.NextCursor != ""
+	if !l.sort() {
+		return false, nil
+	}
+	if len(l.window) > l.q.Limit {
+		l.window = l.window[:l.q.Limit]
+		l.more = true
+	}
+	return true, nil
+}
+
+func lookupField(data map[string]any, field string) (any, bool) {
+	var cur any = data
+	for _, seg := range strings.Split(field, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = m[seg]; !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
