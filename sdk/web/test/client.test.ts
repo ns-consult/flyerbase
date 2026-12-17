@@ -101,7 +101,8 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
       });
     await Promise.all([bump(), bump()]);
     assert.ok(runs >= 3, `runs ${runs}`);
-    const last = await a.get({ minVersion: res.writes[0].version + 2 });
+    // t1 and t2 took two sequences, and each transaction commit takes one.
+    const last = await a.get({ minVersion: res.writes[0].version + 3 });
     assert.equal(last.get("title"), "3");
   });
 
