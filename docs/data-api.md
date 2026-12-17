@@ -1,0 +1,56 @@
+# Data API
+
+The Data API reads and writes single documents. Code lives in
+[`internal/dataapi`](../internal/dataapi) and
+[`cmd/flyerbase-data`](../cmd/flyerbase-data). Queries, batches and transactions
+come in phase 2 (#23).
+
+## Protocol
+
+The API is HTTP with JSON bodies. That works from every language and from curl,
+and Envoy Gateway can route it and verify tokens without extra plugins. A gRPC or
+Connect surface can be added alongside it once the SDKs need streaming. Realtime
+listeners will use the realtime gateway, not this API.
+
+| Method | Path | Meaning |
+|---|---|---|
+| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. |
+| `POST` | `/v1/documents/{collection}/{id}` | Create. Returns 409 if the document already exists. |
+| `PUT` | `/v1/documents/{path}` | Set: replace the document, or create it. |
+| `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
+| `DELETE` | `/v1/documents/{path}` | Delete. |
+
+Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
+`If-Match: <version>` to write only if the document is still at that version.
+`If-Match: 0` means the document must not exist yet.
+
+| Status | When |
+|---|---|
+| 400 | The path is not a document path, the body is not JSON, or the document does not fit its collection's schema |
+| 403 | The rules deny the request, or no rules cover the collection |
+| 404 | The document does not exist |
+| 409 | Version conflict |
+| 503 | `minVersion` was not reached in time |
+
+## Write path
+
+1. The gateway verifies the token and forwards its claims in `X-Jwt-Payload`.
+   Without that header, the caller is treated as unauthenticated.
+2. The Data API reads the document's current event and version **from the log**,
+   not from the projection, so a lagging projection can never cause a stale
+   read-modify-write.
+3. It builds the proposed document and asks the rules engine:
+   - `create` is checked against the proposed document.
+   - `update` and `delete` are checked against the current document, with
+     `updateMask` in the context. `PUT` over an existing document counts as an
+     update, with the mask set to the fields that changed.
+4. It appends a `document.v1.*` event with `If-Match`-style concurrency. The event
+   records the caller, the ruleset revision that allowed the write, the old and
+   new data, and the mask. The commit sequence becomes the new version.
+
+## Configuration
+
+`-types posts=Post,events=Event` maps each top-level collection to its Cedar
+entity type. A collection with no type is closed. In production the rules engine
+runs as a separate service (`-rules http://flyerbase-rules:8181`). Tests use it
+in process.
