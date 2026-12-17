@@ -196,7 +196,7 @@ func (a *API) SignedURL(ctx context.Context, p caller.Principal, bucket, name st
 
 func (a *API) authorize(ctx context.Context, p caller.Principal, action, name string, size int64, ctype string) (rules.Decision, error) {
 	res, folders := a.entities(name, size, ctype)
-	d, err := a.Rules.Evaluate(ctx, rules.Request{Subject: p.Ref(), Action: action, Resource: res, Entities: folders})
+	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Entities: folders})
 	if err != nil {
 		if rules.IsBadInput(err) {
 			return d, fmt.Errorf("%w: %w", ErrDenied, err)

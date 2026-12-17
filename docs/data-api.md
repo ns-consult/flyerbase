@@ -99,6 +99,24 @@ example `owner == me`). Rewriting the query from the rules is #63.
    records the caller, the ruleset revision that allowed the write, the old and
    new data, and the mask. The commit sequence becomes the new version.
 
+## Causality
+
+A write made in reaction to an event names that event, so the event the
+write produces joins the causal chain: same correlation id, the trigger as
+its cause, one more hop, and the trigger's taint. Send the CloudEvents-style
+headers a function receives in binary mode:
+
+| Header | Meaning |
+|---|---|
+| `Ce-Correlationid`, `Ce-Causationid` | The trigger's correlation id and id. Both or neither. |
+| `Ce-Hops` | The trigger's hops. The write gets one more. |
+| `Ce-Taint` | The trigger's taint labels, carried forward. |
+| `Ce-Approvalid` | A human approval the write is done under. Rules see it as `context.approval`, an entity loaded from the projection. |
+
+Without them a write starts a new chain. An agent's event is never
+shallower than the `hops` in its token, so leaving the headers off does not
+reset loop protection. A write past `event.MaxHops` is refused with 422.
+
 ## Configuration
 
 `-issuer` is the Auth API's issuer. Tokens must carry that `iss` and the

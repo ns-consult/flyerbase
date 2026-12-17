@@ -1,0 +1,77 @@
+// Rules for the flyer triage demo (epic #40).
+//
+// Principals: people (User), agents acting for them or for themselves
+// (Agent), and plain services such as the publisher function (Workload).
+// The Data and Storage APIs fill in principal attributes from the verified
+// token; see docs/rules.md, "Agents".
+
+entity Team;
+entity User in [Team] = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+
+// An agent. `scopes` is what was delegated to it (its own grant narrowed by
+// the chain), `hops` how many agents deep the chain is, and `onBehalfOf`
+// the user it acts for, if any. When it acts for a user the request is also
+// evaluated with that user as principal, and both must allow.
+entity Agent = {
+  roles: Set<String>,
+  scopes: Set<String>,
+  hops: Long,
+  revision: String,
+  onBehalfOf?: String,
+};
+entity Workload = {
+  roles: Set<String>,
+};
+
+entity Collection;
+
+// events/{id}: one event read off a flyer.
+entity Event in [Collection] = {
+  owner: User,
+  status: String,              // "pending" | "ok" | "flagged"
+  published?: Bool,
+};
+
+// approvals/{id}: a person's decision on a flagged event.
+entity Approval in [Collection] = {
+  event: Event,
+  decision: String,            // "granted" | "denied"
+  approver: User,
+};
+
+entity Folder in [Folder];
+entity StorageObject in [Folder] = {
+  path: String,
+  owner?: User,
+  size: Long,
+  contentType: String,
+};
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+  hops?: Long,                 // set for agents
+  onBehalfOf?: String,         // set for agents acting for a user
+  approval?: Approval,         // the approval a write claims to act under
+};
+
+action get, list appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Event, Approval],
+  context: RequestContext,
+};
+action create, update, delete appliesTo {
+  principal: [User, Agent, Workload],
+  resource: [Event, Approval],
+  context: RequestContext,
+};
+action readObject, writeObject appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [StorageObject],
+  context: RequestContext,
+};

@@ -65,6 +65,34 @@ replaced.
 A missing entity makes the rules that touch it fail to apply, so the default is
 deny.
 
+## Agents
+
+The Data and Storage APIs fill in the principal from the verified token
+(`internal/caller`). An agent becomes an `Agent` entity with `roles`,
+`scopes` (its delegated scope), `hops` (how many agents deep the chain is),
+`revision` and, when it acts for someone, `onBehalfOf`. A ruleset that
+mentions agents declares those attributes; undeclared ones are dropped.
+Agent requests also get `context.hops` and `context.onBehalfOf`.
+
+Authority only narrows ([agents spec, section 5](architecture/agents.md#5-authorization-for-agents)).
+When an agent acts on behalf of a user, `caller.Decide` evaluates the request
+twice: once with the agent as principal, which applies its own grant and
+scope, and once with the user (from the token's `obo` and `obo_roles`) as
+principal. Both must allow. Agent rules can therefore only take authority
+away from what the user has. An agent acting as itself (no `obo`) is
+evaluated once, under its own grant.
+
+Entities named in context, such as `context.approval`, are loaded like any
+other entity, so a made-up id loads nothing.
+
+Cedar skips a policy that fails to evaluate. For a `permit` that fails
+closed; for a `forbid` it would fail open, so the engine denies when a
+`forbid` errors and names it as the reason.
+
+The flyer triage demo's ruleset in
+[`examples/flyer-triage/rules`](../examples/flyer-triage/rules/) is the
+worked example, with tests that prove the narrowing.
+
 ## Relationships: OpenFGA
 
 Questions about sharing and membership go to OpenFGA. Examples: is this user in

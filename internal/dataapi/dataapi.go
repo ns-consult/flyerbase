@@ -227,6 +227,12 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		}
 		rctx = map[string]any{"updateMask": m}
 	}
+	if c, ok := CauseFrom(ctx); ok && c.ApprovalID != "" {
+		if rctx == nil {
+			rctx = map[string]any{}
+		}
+		rctx["approval"] = c.ApprovalID
+	}
 	dec, err := a.decide(ctx, p, action, docPath, subjectDoc, rctx)
 	if err != nil {
 		return WriteResult{}, err
@@ -241,6 +247,9 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	}
 	ev.RulesetRevision = dec.Revision
 	ev.PartitionKey = docPath
+	if err := applyCause(ctx, p, ev); err != nil {
+		return WriteResult{}, err
+	}
 	seq, err := a.Log.Append(ctx, docPath, version, ev)
 	if err != nil {
 		return WriteResult{}, err
@@ -263,8 +272,7 @@ func (a *API) decide(ctx context.Context, p Principal, action, docPath string, d
 	if doc == nil {
 		doc = map[string]any{}
 	}
-	d, err := a.Rules.Evaluate(ctx, rules.Request{
-		Subject:  p.Ref(),
+	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{
 		Action:   action,
 		Resource: rules.Ref{Type: typ, ID: path.Base(docPath), Properties: doc, Parents: []rules.Ref{{Type: "Collection", ID: coll}}},
 		Context:  rctx,
