@@ -1,0 +1,234 @@
+package rules
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/cedar-policy/cedar-go"
+	"github.com/cedar-policy/cedar-go/types"
+
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+// Ref names an entity, optionally with its attributes. When Properties is
+// nil the engine loads the entity; when set, they are used as given (for
+// example the proposed document on a create).
+type Ref struct {
+	Type       string         `json:"type"`
+	ID         string         `json:"id"`
+	Properties map[string]any `json:"properties,omitempty"`
+	Parents    []Ref          `json:"parents,omitempty"`
+}
+
+func (r Ref) uid() types.EntityUID {
+	return types.NewEntityUID(types.EntityType(r.Type), types.String(r.ID))
+}
+
+// Request asks whether Subject may perform Action on Resource. The shape
+// follows the OpenID AuthZEN Authorization API 1.0 evaluation request.
+type Request struct {
+	Subject  Ref            `json:"subject"`
+	Action   string         `json:"action"`
+	Resource Ref            `json:"resource"`
+	Context  map[string]any `json:"context,omitempty"`
+	// Entities are extra entities the enforcement point already has, such as
+	// a parent document it just read. They take precedence over loaded ones.
+	Entities []Ref `json:"entities,omitempty"`
+}
+
+// Decision is the answer, with enough detail to explain it later.
+type Decision struct {
+	Allow    bool          `json:"decision"`
+	ID       string        `json:"decisionId"`
+	Revision string        `json:"rulesetRevision"`
+	Reasons  []string      `json:"reasons,omitempty"`
+	Errors   []string      `json:"errors,omitempty"`
+	Took     time.Duration `json:"-"`
+}
+
+// Loaded is what a loader returns for one entity: raw attributes, shaped by
+// the schema later, and parents.
+type Loaded struct {
+	Attrs   map[string]any
+	Parents []types.EntityUID
+}
+
+// Loader fetches an entity, for example a document from the projection at a
+// known sequence. It returns nil, nil when the entity does not exist.
+type Loader interface {
+	Load(ctx context.Context, uid types.EntityUID) (*Loaded, error)
+}
+
+// ParentSource adds parents from elsewhere, such as team membership from
+// OpenFGA. Its parents are merged with the loader's.
+type ParentSource interface {
+	Parents(ctx context.Context, uid types.EntityUID) ([]types.EntityUID, error)
+}
+
+// Sink receives every decision, for the decision log stream.
+type Sink interface {
+	Record(ctx context.Context, req Request, d Decision)
+}
+
+// Engine evaluates requests against the current ruleset. Swapping the
+// ruleset is atomic, so a release is a pointer move.
+type Engine struct {
+	current atomic.Pointer[RuleSet]
+	Loader  Loader
+	Parents ParentSource
+	Sink    Sink
+	// MaxDepth bounds how far entity references are followed, e.g.
+	// Task -> Project -> owner is depth 2.
+	MaxDepth int
+	// Now is the clock; rules see it as context.now. Callers cannot set it.
+	Now func() time.Time
+}
+
+// New returns an engine serving rs.
+func New(rs *RuleSet) *Engine {
+	e := &Engine{MaxDepth: 3, Now: time.Now}
+	e.current.Store(rs)
+	return e
+}
+
+// Use makes rs the live ruleset and returns the previous one.
+func (e *Engine) Use(rs *RuleSet) *RuleSet { return e.current.Swap(rs) }
+
+// RuleSet returns the live ruleset.
+func (e *Engine) RuleSet() *RuleSet { return e.current.Load() }
+
+// Evaluate decides one request. Errors are returned only for malformed
+// input; a rule that fails to evaluate (say, a missing entity) simply does
+// not apply, so the default is deny.
+func (e *Engine) Evaluate(ctx context.Context, r Request) (Decision, error) {
+	start := time.Now()
+	rs := e.current.Load()
+	d := Decision{ID: event.NewID(), Revision: rs.Revision}
+
+	action := types.NewEntityUID("Action", types.String(r.Action))
+	act, ok := rs.Schema.Actions[action]
+	if !ok || act.AppliesTo == nil {
+		return d, fmt.Errorf("%w: unknown action %q", ErrBadInput, r.Action)
+	}
+
+	ents, err := e.entities(ctx, rs, append([]Ref{r.Subject, r.Resource}, r.Entities...))
+	if err != nil {
+		return d, err
+	}
+
+	ctxMap := map[string]any{}
+	for k, v := range r.Context {
+		ctxMap[k] = v
+	}
+	ctxMap["now"] = e.Now().UTC().Format(time.RFC3339Nano)
+	var refs []types.EntityUID
+	cctx, err := toRecord(act.AppliesTo.Context, ctxMap, &refs)
+	if err != nil {
+		return d, fmt.Errorf("%w: context: %w", ErrBadInput, err)
+	}
+
+	req := cedar.Request{Principal: r.Subject.uid(), Action: action, Resource: r.Resource.uid(), Context: cctx}
+	if err := rs.checker.Request(req); err != nil {
+		return d, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	dec, diag := cedar.Authorize(rs.Policies, ents, req)
+	d.Allow = dec == cedar.Allow
+	for _, rr := range diag.Reasons {
+		d.Reasons = append(d.Reasons, string(rr.PolicyID))
+	}
+	for _, de := range diag.Errors {
+		d.Errors = append(d.Errors, fmt.Sprintf("%s: %s", de.PolicyID, de.Message))
+	}
+	slices.Sort(d.Reasons)
+	d.Took = time.Since(start)
+	if e.Sink != nil {
+		e.Sink.Record(ctx, r, d)
+	}
+	return d, nil
+}
+
+// entities builds the entity map: given refs first, then everything they
+// reference, loaded breadth first up to MaxDepth.
+func (e *Engine) entities(ctx context.Context, rs *RuleSet, given []Ref) (types.EntityMap, error) {
+	out := types.EntityMap{}
+	var frontier []types.EntityUID
+	add := func(uid types.EntityUID, attrs map[string]any, parents []types.EntityUID) error {
+		if e.Parents != nil {
+			more, err := e.Parents.Parents(ctx, uid)
+			if err != nil {
+				return err
+			}
+			parents = append(parents, more...)
+		}
+		ent, err := entityFromAttrs(rs.Schema, uid, attrs, parents, &frontier)
+		if err != nil {
+			return err
+		}
+		out[uid] = ent
+		return nil
+	}
+
+	for _, r := range given {
+		if r.Type == "" {
+			continue
+		}
+		if r.Properties == nil {
+			frontier = append(frontier, r.uid())
+			continue
+		}
+		parents := make([]types.EntityUID, 0, len(r.Parents))
+		for _, p := range r.Parents {
+			parents = append(parents, p.uid())
+		}
+		if err := add(r.uid(), r.Properties, parents); err != nil {
+			return nil, err
+		}
+	}
+
+	for depth := 0; depth <= e.MaxDepth && len(frontier) > 0; depth++ {
+		next := frontier
+		frontier = nil
+		for _, uid := range next {
+			if _, done := out[uid]; done || uid.Type == "Action" {
+				continue
+			}
+			if _, isEnum := rs.Schema.Enums[uid.Type]; isEnum {
+				out[uid] = types.Entity{UID: uid}
+				continue
+			}
+			if e.Loader == nil {
+				continue
+			}
+			l, err := e.Loader.Load(ctx, uid)
+			if err != nil {
+				return nil, fmt.Errorf("load %s: %w", uid, err)
+			}
+			if l == nil {
+				continue // missing: rules touching it fail closed
+			}
+			if err := add(uid, l.Attrs, l.Parents); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// MapLoader serves entities from memory. Useful in tests and for small,
+// static entity sets such as roles.
+type MapLoader map[types.EntityUID]Loaded
+
+// Load implements Loader.
+func (m MapLoader) Load(_ context.Context, uid types.EntityUID) (*Loaded, error) {
+	if l, ok := m[uid]; ok {
+		return &l, nil
+	}
+	return nil, nil
+}
+
+// IsBadInput reports whether err is the caller's fault.
+func IsBadInput(err error) bool { return errors.Is(err, ErrBadInput) }

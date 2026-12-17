@@ -1,0 +1,260 @@
+package rules
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cedar-policy/cedar-go"
+	cast "github.com/cedar-policy/cedar-go/ast"
+	"github.com/cedar-policy/cedar-go/types"
+	xast "github.com/cedar-policy/cedar-go/x/exp/ast"
+	"github.com/cedar-policy/cedar-go/x/exp/eval"
+)
+
+// PlanRequest asks which resources of a type the subject may act on, for a
+// query. The resource is left unknown.
+type PlanRequest struct {
+	Subject      Ref            `json:"subject"`
+	Action       string         `json:"action"`
+	ResourceType string         `json:"resourceType"`
+	Context      map[string]any `json:"context,omitempty"`
+}
+
+// PlanOutcome is the overall answer of a plan.
+type PlanOutcome string
+
+const (
+	// PlanAllowAll means every resource of the type is allowed.
+	PlanAllowAll PlanOutcome = "allow"
+	// PlanDenyAll means no resource is allowed; reject the query.
+	PlanDenyAll PlanOutcome = "deny"
+	// PlanConditional means the residuals must be turned into a filter.
+	PlanConditional PlanOutcome = "conditional"
+)
+
+// Residual is a policy whose outcome depends on the unknown resource.
+// Cedar holds the residual in Cedar syntax for display and debugging;
+// translating it into a query predicate is the Data API's job.
+type Residual struct {
+	PolicyID string `json:"policyId"`
+	Effect   string `json:"effect"`
+	Cedar    string `json:"cedar"`
+}
+
+// Plan is the result of partial evaluation.
+type Plan struct {
+	Outcome   PlanOutcome `json:"outcome"`
+	Revision  string      `json:"rulesetRevision"`
+	Permits   []Residual  `json:"permits,omitempty"`
+	Forbids   []Residual  `json:"forbids,omitempty"`
+	AllowedBy []string    `json:"allowedBy,omitempty"`
+}
+
+// Plan partially evaluates every policy with the resource unknown. Policies
+// that cannot apply to the request are dropped; those that always apply
+// decide the outcome; the rest come back as residuals.
+//
+// Partial evaluation in cedar-go is experimental (x/exp). A plan is only a
+// way to build a filter: each returned document is still subject to normal
+// evaluation by callers that need a hard guarantee.
+func (e *Engine) Plan(ctx context.Context, r PlanRequest) (Plan, error) {
+	rs := e.current.Load()
+	p := Plan{Revision: rs.Revision}
+	action := types.NewEntityUID("Action", types.String(r.Action))
+	act, ok := rs.Schema.Actions[action]
+	if !ok || act.AppliesTo == nil {
+		return p, fmt.Errorf("%w: unknown action %q", ErrBadInput, r.Action)
+	}
+	if !slices.Contains(act.AppliesTo.Resources, types.EntityType(r.ResourceType)) {
+		return p, fmt.Errorf("%w: action %q does not apply to %s", ErrBadInput, r.Action, r.ResourceType)
+	}
+	ents, err := e.entities(ctx, rs, []Ref{r.Subject})
+	if err != nil {
+		return p, err
+	}
+	ctxMap := map[string]any{}
+	for k, v := range r.Context {
+		ctxMap[k] = v
+	}
+	ctxMap["now"] = e.Now().UTC().Format(time.RFC3339Nano)
+	var refs []types.EntityUID
+	cctx, err := toRecord(act.AppliesTo.Context, ctxMap, &refs)
+	if err != nil {
+		return p, fmt.Errorf("%w: context: %w", ErrBadInput, err)
+	}
+
+	env := eval.Env{
+		Entities:  ents,
+		Principal: r.Subject.uid(),
+		Action:    action,
+		Resource:  eval.Variable("resource"),
+		Context:   cctx,
+	}
+	unconditionalPermit, unconditionalForbid := false, false
+	for id, pol := range rs.Policies.All() {
+		residual, keep := eval.PartialPolicy(env, (*xast.Policy)(pol.AST()))
+		if !keep {
+			continue
+		}
+		residual = pinResourceType(residual, r.ResourceType)
+		if residual == nil {
+			continue
+		}
+		always := len(residual.Conditions) == 0 && isAllScope(residual)
+		forbid := residual.Effect == xast.EffectForbid
+		switch {
+		case always && forbid:
+			unconditionalForbid = true
+		case always:
+			unconditionalPermit = true
+			p.AllowedBy = append(p.AllowedBy, string(id))
+		default:
+			text := strings.TrimSpace(string(cedar.NewPolicyFromAST((*cast.Policy)(residual)).MarshalCedar()))
+			res := Residual{PolicyID: string(id), Effect: map[bool]string{true: "forbid", false: "permit"}[forbid], Cedar: text}
+			if forbid {
+				p.Forbids = append(p.Forbids, res)
+			} else {
+				p.Permits = append(p.Permits, res)
+			}
+		}
+	}
+	sortRes := func(rs []Residual) {
+		slices.SortFunc(rs, func(a, b Residual) int { return strings.Compare(a.PolicyID, b.PolicyID) })
+	}
+	sortRes(p.Permits)
+	sortRes(p.Forbids)
+	slices.Sort(p.AllowedBy)
+
+	switch {
+	case unconditionalForbid:
+		p = Plan{Outcome: PlanDenyAll, Revision: rs.Revision}
+	case unconditionalPermit && len(p.Forbids) == 0:
+		p.Outcome = PlanAllowAll
+		p.Permits = nil
+	case unconditionalPermit || len(p.Permits) > 0:
+		p.Outcome = PlanConditional
+	default:
+		p = Plan{Outcome: PlanDenyAll, Revision: rs.Revision}
+	}
+	return p, nil
+}
+
+func isAllScope(p *xast.Policy) bool {
+	_, pa := p.Principal.(xast.ScopeTypeAll)
+	_, aa := p.Action.(xast.ScopeTypeAll)
+	_, ra := p.Resource.(xast.ScopeTypeAll)
+	return pa && aa && ra
+}
+
+// pinResourceType resolves `resource is T` scopes and conditions now that the
+// resource type is known: it drops policies scoped to another type and
+// removes the type test from those scoped to this one. It returns nil when
+// the policy cannot apply.
+func pinResourceType(p *xast.Policy, typ string) *xast.Policy {
+	cp := *p
+	switch s := p.Resource.(type) {
+	case xast.ScopeTypeIs:
+		if string(s.Type) != typ {
+			return nil
+		}
+		cp.Resource = xast.ScopeTypeAll{}
+	case xast.ScopeTypeIsIn:
+		if string(s.Type) != typ {
+			return nil
+		}
+		cp.Resource = xast.ScopeTypeIn{Entity: s.Entity}
+	}
+	var conds []xast.ConditionType
+	for _, c := range cp.Conditions {
+		body, ok := simplify(c.Body, typ)
+		if !ok {
+			continue
+		}
+		if v, isVal := body.(xast.NodeValue); isVal {
+			if b, isBool := v.Value.(types.Boolean); isBool {
+				truth := bool(b) == (c.Condition == xast.ConditionWhen)
+				if !truth {
+					return nil // condition can never hold
+				}
+				continue // condition always holds
+			}
+		}
+		conds = append(conds, xast.ConditionType{Condition: c.Condition, Body: body})
+	}
+	cp.Conditions = conds
+	return &cp
+}
+
+// simplify folds `resource is T` and boolean constants in && and || chains.
+// It returns ok=false if the node is not something it understands, in which
+// case the caller keeps the node unchanged.
+func simplify(n xast.IsNode, typ string) (xast.IsNode, bool) {
+	switch x := n.(type) {
+	case xast.NodeTypeIs:
+		if isResourceVar(x.Left) {
+			return xast.NodeValue{Value: types.Boolean(string(x.EntityType) == typ)}, true
+		}
+	case xast.NodeTypeAnd:
+		l, _ := simplify(x.Left, typ)
+		r, _ := simplify(x.Right, typ)
+		if lv, ok := boolOf(l); ok {
+			if !lv {
+				return xast.NodeValue{Value: types.False}, true
+			}
+			return r, true
+		}
+		if rv, ok := boolOf(r); ok {
+			if !rv {
+				return xast.NodeValue{Value: types.False}, true
+			}
+			return l, true
+		}
+		return xast.NodeTypeAnd{BinaryNode: xast.BinaryNode{Left: l, Right: r}}, true
+	case xast.NodeTypeOr:
+		l, _ := simplify(x.Left, typ)
+		r, _ := simplify(x.Right, typ)
+		if lv, ok := boolOf(l); ok {
+			if lv {
+				return xast.NodeValue{Value: types.True}, true
+			}
+			return r, true
+		}
+		if rv, ok := boolOf(r); ok {
+			if rv {
+				return xast.NodeValue{Value: types.True}, true
+			}
+			return l, true
+		}
+		return xast.NodeTypeOr{BinaryNode: xast.BinaryNode{Left: l, Right: r}}, true
+	case xast.NodeTypeNot:
+		a, _ := simplify(x.Arg, typ)
+		if v, ok := boolOf(a); ok {
+			return xast.NodeValue{Value: types.Boolean(!v)}, true
+		}
+		return xast.NodeTypeNot{UnaryNode: xast.UnaryNode{Arg: a}}, true
+	}
+	return n, true
+}
+
+func boolOf(n xast.IsNode) (bool, bool) {
+	if v, ok := n.(xast.NodeValue); ok {
+		if b, ok := v.Value.(types.Boolean); ok {
+			return bool(b), true
+		}
+	}
+	return false, false
+}
+
+func isResourceVar(n xast.IsNode) bool {
+	if v, ok := n.(xast.NodeValue); ok {
+		if uid, ok := v.Value.(types.EntityUID); ok {
+			name, isVar := eval.ToVariable(uid)
+			return isVar && name == "resource"
+		}
+	}
+	v, isVar := n.(xast.NodeTypeVariable)
+	return isVar && v.Name == "resource"
+}
