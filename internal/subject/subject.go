@@ -1,0 +1,224 @@
+// Package subject builds and parses the NATS subjects, stream names and
+// account names that encode where an event belongs.
+//
+//	fb.{project}.{env}.db.{database}.doc.{collection}.{docId}[.{collection}.{docId}...]
+//	fb.{project}.{env}.bucket.{bucket}.obj.{segment}[.{segment}...]
+//	fb.{project}.{env}.auth.user.{uid}
+//	fb.{project}.{env}.topic.{name}
+//
+// Because paths become subject tokens, wildcard subscriptions express path
+// patterns directly: a trigger on posts/{id}/comments/{cid} subscribes to
+// ...doc.posts.*.comments.*. See docs/events.md.
+package subject
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Root is the first token of every Flyerbase subject.
+const Root = "fb"
+
+// ErrInvalid wraps every error from this package.
+var ErrInvalid = errors.New("invalid subject")
+
+var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// Scope is one database in one project environment.
+type Scope struct {
+	Project  string
+	Env      string
+	Database string
+}
+
+func (s Scope) validate() error {
+	for _, n := range []struct{ what, v string }{{"project", s.Project}, {"env", s.Env}, {"database", s.Database}} {
+		if !nameRE.MatchString(n.v) {
+			return fmt.Errorf("%w: %s %q must be lowercase letters, digits and dashes", ErrInvalid, n.what, n.v)
+		}
+	}
+	return nil
+}
+
+func (s Scope) envPrefix() string { return Root + "." + s.Project + "." + s.Env }
+
+// Prefix is the subject prefix for every document in the database.
+func (s Scope) Prefix() string { return s.envPrefix() + ".db." + s.Database + ".doc" }
+
+// Escape turns an arbitrary path segment into a valid NATS token. Letters,
+// digits, '-' and '_' pass through; every other byte, including '~', becomes
+// ~XX in upper-case hex. The mapping is reversible and stable, so a subject
+// is the same for the same path forever.
+func Escape(seg string) string {
+	var b strings.Builder
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "~%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// Unescape reverses Escape.
+func Unescape(tok string) (string, error) {
+	var b strings.Builder
+	for i := 0; i < len(tok); i++ {
+		if tok[i] != '~' {
+			b.WriteByte(tok[i])
+			continue
+		}
+		if i+2 >= len(tok) {
+			return "", fmt.Errorf("%w: truncated escape in %q", ErrInvalid, tok)
+		}
+		var c byte
+		if _, err := fmt.Sscanf(tok[i+1:i+3], "%02X", &c); err != nil {
+			return "", fmt.Errorf("%w: bad escape in %q", ErrInvalid, tok)
+		}
+		b.WriteByte(c)
+		i += 2
+	}
+	return b.String(), nil
+}
+
+func splitPath(path string) []string {
+	return strings.Split(strings.Trim(path, "/"), "/")
+}
+
+// Document returns the subject for a document path such as
+// "posts/p1/comments/c1". Paths alternate collection and document id.
+func (s Scope) Document(path string) (string, error) {
+	if err := s.validate(); err != nil {
+		return "", err
+	}
+	segs := splitPath(path)
+	if len(segs)%2 != 0 || segs[0] == "" {
+		return "", fmt.Errorf("%w: %q is not a document path (collection/id pairs)", ErrInvalid, path)
+	}
+	toks := make([]string, len(segs))
+	for i, seg := range segs {
+		if seg == "" {
+			return "", fmt.Errorf("%w: empty segment in %q", ErrInvalid, path)
+		}
+		toks[i] = Escape(seg)
+	}
+	return s.Prefix() + "." + strings.Join(toks, "."), nil
+}
+
+// ParseDocument splits a document subject back into its scope and path.
+func ParseDocument(subj string) (Scope, string, error) {
+	t := strings.Split(subj, ".")
+	if len(t) < 8 || t[0] != Root || t[3] != "db" || t[5] != "doc" || (len(t)-6)%2 != 0 {
+		return Scope{}, "", fmt.Errorf("%w: %q is not a document subject", ErrInvalid, subj)
+	}
+	segs := make([]string, 0, len(t)-6)
+	for _, tok := range t[6:] {
+		seg, err := Unescape(tok)
+		if err != nil {
+			return Scope{}, "", err
+		}
+		segs = append(segs, seg)
+	}
+	return Scope{Project: t[1], Env: t[2], Database: t[4]}, strings.Join(segs, "/"), nil
+}
+
+// DocumentPattern turns a trigger or listener path pattern into a subject
+// filter. "{name}" matches one segment, "{name=**}" (last segment only)
+// matches the rest of the path, and literal segments are escaped.
+//
+//	posts/{id}                 -> ...doc.posts.*
+//	posts/{id}/comments/{cid}  -> ...doc.posts.*.comments.*
+//	posts/{rest=**}            -> ...doc.posts.>
+func (s Scope) DocumentPattern(pattern string) (string, error) {
+	if err := s.validate(); err != nil {
+		return "", err
+	}
+	segs := splitPath(pattern)
+	toks := make([]string, len(segs))
+	for i, seg := range segs {
+		switch {
+		case strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "=**}"):
+			if i != len(segs)-1 {
+				return "", fmt.Errorf("%w: %q: ** must be the last segment", ErrInvalid, pattern)
+			}
+			toks[i] = ">"
+		case strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}"):
+			toks[i] = "*"
+		case seg == "" || strings.ContainsAny(seg, "{}*"):
+			return "", fmt.Errorf("%w: bad segment %q in %q", ErrInvalid, seg, pattern)
+		default:
+			toks[i] = Escape(seg)
+		}
+	}
+	return s.Prefix() + "." + strings.Join(toks, "."), nil
+}
+
+// Object returns the subject for an object in a bucket. Each path segment is
+// a token, so storage triggers can match prefixes such as flyers/**.
+func Object(project, env, bucket, name string) (string, error) {
+	if err := (Scope{project, env, "x"}).validate(); err != nil {
+		return "", err
+	}
+	if !nameRE.MatchString(bucket) {
+		return "", fmt.Errorf("%w: bucket %q", ErrInvalid, bucket)
+	}
+	segs := splitPath(name)
+	for i, seg := range segs {
+		if seg == "" {
+			return "", fmt.Errorf("%w: empty segment in object %q", ErrInvalid, name)
+		}
+		segs[i] = Escape(seg)
+	}
+	return fmt.Sprintf("%s.%s.%s.bucket.%s.obj.%s", Root, project, env, bucket, strings.Join(segs, ".")), nil
+}
+
+// AuthUser returns the subject for identity events about one user.
+func AuthUser(project, env, uid string) string {
+	return fmt.Sprintf("%s.%s.%s.auth.user.%s", Root, project, env, Escape(uid))
+}
+
+// Topic returns the subject for a pub/sub topic.
+func Topic(project, env, name string) string {
+	return fmt.Sprintf("%s.%s.%s.topic.%s", Root, project, env, Escape(name))
+}
+
+// Stream is the JetStream stream that is the commit log for one database.
+// Other event families get one stream per project environment (EnvStream).
+func (s Scope) Stream() string {
+	return streamToken(fmt.Sprintf("FB_%s_%s_DB_%s", s.Project, s.Env, s.Database))
+}
+
+// EnvStream is the stream for non-document families (storage, identity,
+// topics, agents, approvals) in one project environment.
+func EnvStream(project, env, family string) string {
+	return streamToken(fmt.Sprintf("FB_%s_%s_%s", project, env, family))
+}
+
+func streamToken(s string) string {
+	return strings.ToUpper(strings.ReplaceAll(s, "-", "_"))
+}
+
+// Account is the NATS account for a project environment. Each project
+// environment gets its own account, so tenants are isolated in the backbone.
+func Account(project, env string) string { return "fb-" + project + "-" + env }
+
+// Matches reports whether a subject matches a NATS filter with * and >.
+// It exists for tests and for in-process routing; the broker does the real
+// matching.
+func Matches(filter, subj string) bool {
+	f := strings.Split(filter, ".")
+	t := strings.Split(subj, ".")
+	for i, ft := range f {
+		if ft == ">" {
+			return len(t) > i
+		}
+		if i >= len(t) || (ft != "*" && ft != t[i]) {
+			return false
+		}
+	}
+	return len(f) == len(t)
+}
