@@ -107,6 +107,18 @@ func (m *Materializer) Run(ctx context.Context) error {
 			}
 		}
 
+		// Never split an atomic batch across two projection transactions,
+		// so readers see all of it or none. The rest of it is already in
+		// the stream, so wait for it.
+		for need := txRemaining(msgs); need > 0; need-- {
+			select {
+			case msg := <-in:
+				msgs = append(msgs, msg)
+			case <-ctx.Done():
+				return nil
+			}
+		}
+
 		var b batch
 		var last uint64
 		start := time.Now()
@@ -160,6 +172,29 @@ func (m *Materializer) Run(ctx context.Context) error {
 			m.OnApplied(last, len(msgs))
 		}
 	}
+}
+
+// txRemaining returns how many events of the transaction that the last
+// message belongs to are still missing from msgs. Batches commit with
+// consecutive sequences and each materializer pass ends on a whole batch,
+// so a pass starts on a batch boundary and the batch is msgs' tail.
+func txRemaining(msgs []jetstream.Msg) int {
+	var head struct {
+		TxID   string `json:"transactionid"`
+		TxSize int    `json:"transactionsize"`
+	}
+	if err := json.Unmarshal(msgs[len(msgs)-1].Data(), &head); err != nil || head.TxID == "" {
+		return 0
+	}
+	id, size, n := head.TxID, head.TxSize, 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		head.TxID = ""
+		if err := json.Unmarshal(msgs[i].Data(), &head); err != nil || head.TxID != id {
+			break
+		}
+		n++
+	}
+	return max(size-n, 0)
 }
 
 type batch struct {

@@ -1,9 +1,10 @@
 # Data API
 
-The Data API reads and writes single documents and runs queries. Code lives in
+The Data API reads and writes documents, runs queries, and commits batches and
+transactions. Code lives in
 [`internal/dataapi`](../internal/dataapi) and
-[`cmd/flyerbase-data`](../cmd/flyerbase-data). Batches and transactions come later
-in phase 2 (#23).
+[`cmd/flyerbase-data`](../cmd/flyerbase-data). Realtime listeners are the realtime
+gateway's job (#65).
 
 ## Protocol
 
@@ -20,6 +21,8 @@ listeners will use the realtime gateway, not this API.
 | `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
 | `DELETE` | `/v1/documents/{path}` | Delete. |
 | `POST` | `/v1/query` | Structured query over one collection; see [Queries](#queries). |
+| `POST` | `/v1/batch` | Up to 500 writes, all or none; see [Batches and transactions](#batches-and-transactions). |
+| `POST` | `/v1/transactions/commit` | Writes plus the versions of the documents they were based on. |
 
 Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 `If-Match: <version>` to write only if the document is still at that version.
@@ -126,6 +129,42 @@ ones, without asking for either. Firestore rejects such a query instead.
   `TrustQueryFilters` to skip this check.
 - A rules service without the plan endpoint gets Firestore's behaviour: a query
   that could return a document the caller may not list is rejected with 403.
+
+## Batches and transactions
+
+```json
+{
+  "reads": [{"path": "accounts/a", "version": 41}, {"path": "rates/eur", "version": 7}],
+  "writes": [
+    {"op": "update", "path": "accounts/a", "data": {"balance": 90}},
+    {"op": "create", "path": "transfers/t1", "data": {"amount": 10}},
+    {"op": "delete", "path": "holds/h1", "ifVersion": 12}
+  ]
+}
+```
+
+`op` is `create`, `set`, `update` (with optional `updateMask`) or `delete`.
+`ifVersion` is the per-write precondition, as `If-Match` is for single writes. A
+document may appear once per batch. The reply is
+`{transactionId, writes: [{path, version, eventId, rulesetRevision}]}` in request
+order.
+
+- **All or nothing.** Every write is authorized as it would be alone. If any is
+  denied, invalid or out of date, nothing is written. The events are appended
+  with JetStream atomic batch publish (NATS 2.12+), so the log holds all of them,
+  with consecutive sequences, or none.
+- **Projection.** Every event of a batch carries `transactionid` and
+  `transactionsize` ([events](events.md)). The materializer never ends a database
+  transaction inside a batch, so queries and reads see all of it or none.
+- **Transactions.** `POST /v1/transactions/commit` also takes `reads`: the
+  documents the client read and the versions it saw (0 for a document that did
+  not exist). A read of a document that is also written becomes that write's
+  precondition. Any other read is checked when the commit starts, and the batch
+  then commits only if the database's log has not moved since. That check is
+  strict: any concurrent write to the database fails the transaction with 409,
+  and the client retries, as Firestore clients do. A per-database committer lease
+  (spec section 7) would narrow this to the documents actually read. `/v1/batch`
+  rejects `reads`.
 
 ## Write path
 

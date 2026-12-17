@@ -37,13 +37,14 @@ type Log struct {
 // StreamConfig is the commit log stream for a database.
 func StreamConfig(s subject.Scope, replicas int) jetstream.StreamConfig {
 	return jetstream.StreamConfig{
-		Name:              s.Stream(),
-		Subjects:          []string{s.Prefix() + ".>"},
-		Storage:           jetstream.FileStorage,
-		Replicas:          replicas,
-		Duplicates:        2 * time.Minute,
-		MaxMsgsPerSubject: -1, // keep every version of every document
-		AllowDirect:       true,
+		Name:               s.Stream(),
+		Subjects:           []string{s.Prefix() + ".>"},
+		Storage:            jetstream.FileStorage,
+		Replicas:           replicas,
+		Duplicates:         2 * time.Minute,
+		MaxMsgsPerSubject:  -1, // keep every version of every document
+		AllowDirect:        true,
+		AllowAtomicPublish: true, // batches and transactions
 	}
 }
 

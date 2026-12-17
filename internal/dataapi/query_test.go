@@ -158,12 +158,15 @@ func TestQueryWithoutPlannerRejects(t *testing.T) {
 	srv := httptest.NewServer(api.Handler())
 	defer srv.Close()
 	f.srv = srv
+	var last float64
 	for _, c := range []struct{ who, id string }{{"alice", "a1"}, {"bob", "b1"}} {
-		if st, out := f.do(t, call{who: c.who, method: "POST", path: "posts/" + c.id, body: post(c.who, "private", false)}); st != 201 {
+		st, out := f.do(t, call{who: c.who, method: "POST", path: "posts/" + c.id, body: post(c.who, "private", false)})
+		if st != 201 {
 			t.Fatalf("%d %v", st, out)
 		}
+		last = out["version"].(float64)
 	}
-	st, out := f.query(t, "alice", map[string]any{"collection": "posts", "limit": 10})
+	st, out := f.query(t, "alice", map[string]any{"collection": "posts", "limit": 10, "minVersion": last})
 	if st != 403 {
 		t.Fatalf("%d %v", st, out)
 	}

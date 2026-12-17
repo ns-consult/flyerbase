@@ -167,19 +167,42 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	ctx, span := tracer.Start(ctx, "dataapi.write", trace.WithAttributes(
 		attribute.String("flyerbase.path", docPath), attribute.String("flyerbase.op", op.kind)))
 	defer func() { endSpan(span, err) }()
+	w, err := a.prepare(ctx, p, docPath, op)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	seq, err := a.Log.Append(ctx, docPath, w.version, w.ev)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))
+	return WriteResult{Path: docPath, Version: seq, EventID: w.ev.ID, Revision: w.revision}, nil
+}
+
+// prepared is an authorized write, ready to append.
+type prepared struct {
+	path     string
+	ev       *event.Event
+	version  uint64 // the document's current version, the append's precondition
+	revision string
+}
+
+// prepare reads the document's current state from the log, checks the
+// version precondition, builds the event and asks the rules.
+func (a *API) prepare(ctx context.Context, p Principal, docPath string, op writeOp) (prepared, error) {
 	if tp := telemetry.TraceParent(ctx); tp != "" {
 		// Consumers of the event continue this trace.
 		op.traceparent = tp
 	}
 	if err := checkDocPath(docPath); err != nil {
-		return WriteResult{}, err
+		return prepared{}, err
 	}
 	cur, version, exists, err := a.Log.Current(ctx, docPath)
 	if err != nil {
-		return WriteResult{}, err
+		return prepared{}, err
 	}
 	if op.expect != commitlog.Any && op.expect != version {
-		return WriteResult{}, fmt.Errorf("%w: %s is at version %d, not %d", ErrConflict, docPath, version, op.expect)
+		return prepared{}, fmt.Errorf("%w: %s is at version %d, not %d", ErrConflict, docPath, version, op.expect)
 	}
 	var old map[string]any
 	if exists {
@@ -192,7 +215,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	switch op.kind {
 	case event.DocumentCreated:
 		if exists {
-			return WriteResult{}, fmt.Errorf("%w: %s already exists", ErrConflict, docPath)
+			return prepared{}, fmt.Errorf("%w: %s already exists", ErrConflict, docPath)
 		}
 		action, next = "create", op.data
 	case "set":
@@ -204,7 +227,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		}
 	case event.DocumentUpdated:
 		if !exists {
-			return WriteResult{}, ErrNotFound
+			return prepared{}, ErrNotFound
 		}
 		action = "update"
 		next = maps.Clone(old)
@@ -217,7 +240,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		}
 	case event.DocumentDeleted:
 		if !exists {
-			return WriteResult{}, ErrNotFound
+			return prepared{}, ErrNotFound
 		}
 		action = "delete"
 	}
@@ -244,7 +267,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	}
 	dec, err := a.decide(ctx, p, action, docPath, subjectDoc, rctx)
 	if err != nil {
-		return WriteResult{}, err
+		return prepared{}, err
 	}
 
 	ev, err := event.New(typ, "documents/"+docPath, event.Origin{
@@ -252,19 +275,14 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
 	}, event.DocumentData{Old: old, New: next, UpdateMask: mask})
 	if err != nil {
-		return WriteResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+		return prepared{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	ev.RulesetRevision = dec.Revision
 	ev.PartitionKey = docPath
 	if err := applyCause(ctx, p, ev); err != nil {
-		return WriteResult{}, err
+		return prepared{}, err
 	}
-	seq, err := a.Log.Append(ctx, docPath, version, ev)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", ev.ID))
-	return WriteResult{Path: docPath, Version: seq, EventID: ev.ID, Revision: dec.Revision}, nil
+	return prepared{path: docPath, ev: ev, version: version, revision: dec.Revision}, nil
 }
 
 func (a *API) authorize(ctx context.Context, p Principal, action, docPath string, doc map[string]any, rctx map[string]any) error {
