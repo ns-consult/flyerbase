@@ -303,8 +303,12 @@ func TestLimitWindow(t *testing.T) {
 
 	// A document that sorts first pushes the last one out.
 	f.write(t, "alice", "POST", "posts/a0", numbered("alice", 0))
-	change(t, s.next(t), Removed, "posts/a3")
-	change(t, s.next(t), Added, "posts/a0")
+	rm, add := s.next(t), s.next(t)
+	change(t, rm, Removed, "posts/a3")
+	change(t, add, Added, "posts/a0")
+	if rm.data["more"] != true || rm.data["newIndex"] != -1.0 || add.data["more"] != nil || add.data["newIndex"] != 0.0 || rm.id != add.id {
+		t.Fatalf("one event's changes: %+v %+v", rm, add)
+	}
 	// Removing one refills the window from the projection.
 	f.write(t, "alice", "DELETE", "posts/a1", nil)
 	change(t, s.next(t), Removed, "posts/a1")
@@ -318,7 +322,9 @@ func TestLimitWindow(t *testing.T) {
 	change(t, s.next(t), Added, "posts/a4")
 	// Moving within the window is a modification.
 	f.write(t, "alice", "PATCH", "posts/a4?updateMask=title", map[string]any{"title": "a"})
-	change(t, s.next(t), Modified, "posts/a4")
+	if mod := s.next(t); mod.data["newIndex"] != 0.0 {
+		t.Fatalf("%+v", mod)
+	}
 	s.quiet(t)
 }
 

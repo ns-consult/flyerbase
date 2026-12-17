@@ -1,0 +1,224 @@
+// Command flyerbase-emulator runs a database for local development and SDK
+// tests in one process: an embedded NATS JetStream server, the projection
+// materializer, the rules engine, the Data API and the realtime gateway,
+// all on one port with CORS open. It needs a Postgres for the projection.
+//
+// Like Firebase's emulators, it does not verify token signatures: a bearer
+// token is a JWT whose payload is trusted as is, or a bare base64url claims
+// payload such as {"sub":"alice"}. Never expose it to a network.
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/realtime"
+	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/subject"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("flyerbase-emulator", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	addr := flag.String("addr", "127.0.0.1:8090", "listen address (keep it on loopback)")
+	pgURL := flag.String("pg", os.Getenv("FLYERBASE_EMULATOR_PG"), "Postgres URL for the projection (or FLYERBASE_EMULATOR_PG)")
+	rulesDir := flag.String("rules", "", "ruleset directory: one .cedarschema and .cedar files")
+	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post")
+	dataDir := flag.String("data", "", "directory for the log (default: a temporary one, deleted on exit)")
+	pgSchema := flag.String("schema", "", "Postgres schema for the projection (default: a new one per run, dropped on exit; set it with -data to keep data)")
+	project := flag.String("project", "demo", "project")
+	env := flag.String("env", "emulator", "environment")
+	db := flag.String("database", "default", "database")
+	flag.Parse()
+	if *pgURL == "" || *rulesDir == "" {
+		return errors.New("set -pg and -rules")
+	}
+	types := map[string]string{}
+	for _, pair := range strings.Split(*typeMap, ",") {
+		if pair == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if !ok || k == "" || v == "" {
+			return fmt.Errorf("bad -types entry %q", pair)
+		}
+		types[k] = v
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	dir := *dataDir
+	if dir == "" {
+		d, err := os.MkdirTemp("", "flyerbase-emulator-")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.RemoveAll(d) }()
+		dir = d
+	}
+	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: dir, NoSigs: true, NoLog: true})
+	if err != nil {
+		return err
+	}
+	go ns.Start()
+	if !ns.ReadyForConnections(10 * time.Second) {
+		return errors.New("nats server not ready")
+	}
+	defer ns.Shutdown()
+	nc, err := nats.Connect(ns.ClientURL())
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return err
+	}
+
+	// The projection must start empty whenever the log does, so each run
+	// gets its own schema unless both are kept.
+	schema := *pgSchema
+	if schema == "" {
+		schema = fmt.Sprintf("flyerbase_emulator_%d", time.Now().UnixNano())
+	}
+	admin, err := pgxpool.New(ctx, *pgURL)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	defer admin.Close()
+	ident := pgx.Identifier{schema}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+ident); err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	if *pgSchema == "" {
+		defer func() { _, _ = admin.Exec(context.Background(), "DROP SCHEMA "+ident+" CASCADE") }()
+	}
+	cfg, err := pgxpool.ParseConfig(*pgURL)
+	if err != nil {
+		return err
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	defer pool.Close()
+	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
+	log := &commitlog.Log{JS: js, Scope: scope}
+	if err := log.Ensure(ctx, 1); err != nil {
+		return err
+	}
+	store := &projection.Store{Pool: pool}
+	if err := store.Migrate(ctx); err != nil {
+		return err
+	}
+	go func() {
+		if err := (&projection.Supervisor{JS: js, Scope: scope, Store: store}).Run(ctx); err != nil {
+			slog.Error("projection supervisor stopped", "err", err)
+			stop()
+		}
+	}()
+
+	rs, err := rules.LoadDir(*rulesDir)
+	if err != nil {
+		return err
+	}
+	eng := rules.New(rs)
+	entityOf := map[string]string{}
+	for coll, typ := range types {
+		entityOf[typ] = coll
+	}
+	eng.Loader = projection.RulesLoader{Store: store, Collections: entityOf}
+
+	api := &dataapi.API{
+		Log: log, Store: store, Rules: eng, Types: types,
+		Source:         fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
+		Verifier:       unsignedTokens{},
+		AllowUnindexed: true,
+	}
+	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
+	defer gw.Close()
+
+	mux := http.NewServeMux()
+	rt := gw.Handler()
+	mux.Handle("/v1/listen", rt)
+	mux.Handle("/v1/connect", rt)
+	mux.Handle("/", api.Handler())
+	srv := &http.Server{Handler: cors(mux), ReadHeaderTimeout: 5 * time.Second}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	// The first line on stdout is the URL, for test harnesses.
+	fmt.Printf("http://%s\n", ln.Addr())
+	slog.Info("flyerbase emulator", "url", "http://"+ln.Addr().String(), "stream", scope.Stream(), "log", dir)
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// unsignedTokens takes a JWT's payload, or a bare base64url payload,
+// without checking any signature. Emulator only.
+type unsignedTokens struct{}
+
+func (unsignedTokens) Verify(_ context.Context, token string) (json.RawMessage, error) {
+	payload := token
+	if parts := strings.Split(token, "."); len(parts) == 3 {
+		payload = parts[1]
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(payload, "="))
+	if err != nil || !json.Valid(raw) {
+		return nil, errors.New("token is not a JWT or a base64url JSON payload")
+	}
+	return raw, nil
+}
+
+func cors(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Get("Origin"); o != "" {
+			w.Header().Set("Access-Control-Allow-Origin", o)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match, Last-Event-ID")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Expose-Headers", "ETag")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}

@@ -59,6 +59,39 @@ jobs:
         with:
           version: v2.16.0
 
+  web-sdk:
+    name: Web SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: fb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
+      FLYERBASE_EMULATOR: ${{ github.workspace }}/bin/flyerbase-emulator
+    defaults:
+      run:
+        working-directory: sdk/web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go build -o ../../bin/flyerbase-emulator ../../cmd/flyerbase-emulator
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sdk/web/package-lock.json
+      - run: npm ci
+      - run: npm test
+
   docs:
     name: Markdown lint and links
     runs-on: ubuntu-latest
@@ -74,13 +107,14 @@ jobs:
             spikes/**/*.md
             deploy/**/*.md
             templates/**/*.md
+            sdk/*/README.md
       # Relative links and #anchors only, so PRs never fail on someone else's
       # website. External links are checked weekly by links.yml.
       - uses: lycheeverse/lychee-action@v2
         with:
           args: >-
             --offline --include-fragments --no-progress
-            README.md CONTRIBUTING.md 'docs/**/*.md' 'spikes/**/*.md' 'deploy/**/*.md' 'templates/**/*.md'
+            README.md CONTRIBUTING.md 'docs/**/*.md' 'spikes/**/*.md' 'deploy/**/*.md' 'templates/**/*.md' 'sdk/*/README.md'
           fail: true
 
   cedar:

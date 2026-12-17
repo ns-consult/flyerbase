@@ -124,16 +124,16 @@ func (l *listener) diff(old map[string]item, seq uint64) []Change {
 		}
 	}) {
 		if _, ok := cur[p]; !ok {
-			out = append(out, Change{Type: Removed, Path: p, Version: seq})
+			out = append(out, Change{Type: Removed, Path: p, Version: seq, NewIndex: -1})
 		}
 	}
-	for _, it := range l.window {
+	for i, it := range l.window {
 		was, ok := old[it.Path]
 		switch {
 		case !ok:
-			out = append(out, Change{Type: Added, Path: it.Path, Data: it.Data, Version: it.Version, EventID: it.eventID, TransactionID: it.txID})
+			out = append(out, Change{Type: Added, Path: it.Path, Data: it.Data, Version: it.Version, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
 		case was.Version != it.Version:
-			out = append(out, Change{Type: Modified, Path: it.Path, Data: it.Data, Version: it.Version, EventID: it.eventID, TransactionID: it.txID})
+			out = append(out, Change{Type: Modified, Path: it.Path, Data: it.Data, Version: it.Version, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
 		}
 	}
 	return out
