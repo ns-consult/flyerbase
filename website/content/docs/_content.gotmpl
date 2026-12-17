@@ -1,0 +1,48 @@
+{{- /*
+  Turns every markdown file in the repository's docs/ folder into a page, so
+  the docs are written once and read the same on GitHub and on the website.
+  The first "# Heading" becomes the page title and is dropped from the body.
+*/ -}}
+{{- $meta := dict
+  "guides"       (dict "title" "Guides" "weight" 20 "description" "How each running service works, and how to run it.")
+  "architecture" (dict "title" "Architecture" "weight" 30 "description" "The platform spec and the agents companion.")
+-}}
+{{- range $path, $m := $meta -}}
+  {{- $.AddPage (dict "kind" "section" "path" $path "title" $m.title "description" $m.description "weight" $m.weight "content" (dict "mediaType" "text/markdown" "value" "")) -}}
+{{- end -}}
+
+{{- $guideOrder := dict "dev" 1 "events" 2 "data-api" 3 "rules" 4 "auth-api" 5 "storage" 6 "edge" 7 "observability" 8 -}}
+{{- $archOrder := dict "spec" 1 "agents" 2 -}}
+
+{{- range resources.Match "repodocs/**.md" -}}
+  {{- $rel := strings.TrimPrefix "repodocs/" (strings.TrimPrefix "/" .Name) -}}
+  {{- if or (eq $rel "adr/template.md") (strings.HasPrefix $rel "assets/") -}}{{ continue }}{{- end -}}
+  {{- $body := .Content -}}
+  {{- $title := "" -}}
+  {{- with findRESubmatch `(?m)\A#\s+(.+?)\s*$` $body 1 -}}
+    {{- $title = index (index . 0) 1 -}}
+    {{- $body = replaceRE `\A#[^\n]*\n+` "" $body 1 -}}
+  {{- end -}}
+  {{- $path := partial "repodoc-path.html" $rel -}}
+  {{- $base := path.Base $path -}}
+  {{- $kind := cond (strings.HasSuffix $rel "README.md") "section" "page" -}}
+  {{- $linkTitle := $title -}}
+  {{- $weight := 100 -}}
+  {{- with findRESubmatch `^ADR-(\d+): (.+)$` $title 1 -}}
+    {{- $n := index (index . 0) 1 -}}
+    {{- $linkTitle = printf "%s. %s" $n (index (index . 0) 2) -}}
+    {{- $weight = int (strings.TrimLeft "0" $n) -}}
+  {{- end -}}
+  {{- if eq $kind "section" }}{{ $weight = 40 }}{{ $linkTitle = "Decisions (ADRs)" }}{{ end -}}
+  {{- with index $guideOrder $base }}{{ if strings.HasPrefix $path "guides/" }}{{ $weight = . }}{{ end }}{{ end -}}
+  {{- with index $archOrder $base }}{{ if strings.HasPrefix $path "architecture/" }}{{ $weight = . }}{{ end }}{{ end -}}
+  {{- $.AddPage (dict
+      "kind" $kind
+      "path" $path
+      "title" $title
+      "linkTitle" $linkTitle
+      "weight" $weight
+      "params" (dict "repoPath" (printf "docs/%s" $rel))
+      "content" (dict "mediaType" "text/markdown" "value" $body)
+  ) -}}
+{{- end -}}

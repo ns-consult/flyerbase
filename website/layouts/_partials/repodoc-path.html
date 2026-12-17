@@ -1,0 +1,13 @@
+{{- /*
+  Maps a markdown file under the repo's docs/ folder (path relative to docs/,
+  for example "adr/0001-cedar-plus-openfga.md") to its page path under
+  /docs/ on the site. Top-level files are guides, folders keep their name and a
+  folder's README is its section page. Shared by the content adapter and the
+  link render hook so the two always agree.
+*/ -}}
+{{- $p := strings.TrimSuffix ".md" . -}}
+{{- if not (strings.Contains $p "/") -}}
+  {{- $p = cond (eq $p "README") "" (printf "guides/%s" $p) -}}
+{{- end -}}
+{{- $p = strings.TrimSuffix "/README" $p -}}
+{{- return $p -}}

@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="https://ns-consult.github.io/flyerbase/">Website</a> ·
   <a href="docs/architecture/spec.md">Architecture spec</a> ·
   <a href="docs/architecture/agents.md">Agents and swarms</a> ·
   <a href="#roadmap">Roadmap</a> ·
@@ -91,6 +92,15 @@ Flyerbase is in the design stage. No code exists yet.
 
 Go module `github.com/ns-consult/flyerbase`, licensed under [Apache 2.0](LICENSE).
 See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
+## Sponsors
+
+<a href="https://nickstoddart.com"><img src="website/static/images/sponsors/nickstoddart.png" alt="Nick Stoddart Consulting" width="96" align="left"></a>
+
+**Top sponsor: [Nick Stoddart Consulting](https://nickstoddart.com).** Boutique
+consulting for companies navigating Software 2.0: custom software, production AI,
+and teams that direct AI agents.
+<br clear="left">
 
 ## About
 

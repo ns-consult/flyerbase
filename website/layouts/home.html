@@ -1,0 +1,147 @@
+{{ define "main" }}
+{{ $d := hugo.Data.home }}
+<section class="fb-hero">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <div class="row align-items-center g-5">
+      <div class="col-lg-7">
+        <span class="fb-pill"><i class="fa-solid fa-flask"></i> Open source · Apache 2.0 · Early development</span>
+        <h1 class="fb-hero__title">The Firebase developer experience, <span class="fb-grad">rebuilt on events.</span></h1>
+        <p class="fb-hero__lead">
+          Documents, functions, rules and agents on your own Kubernetes. Every
+          write is a replayable event, every rule ships like code, and every
+          piece is a CNCF project you already trust.
+        </p>
+        <div class="fb-hero__actions">
+          <a class="btn btn-lg fb-btn-primary" href="{{ relref . "/docs/getting-started" }}">Get started <i class="fa-solid fa-arrow-right ms-1"></i></a>
+          <a class="btn btn-lg fb-btn-ghost" href="{{ relref . "/docs/architecture/spec" }}">Read the architecture</a>
+          <a class="btn btn-lg fb-btn-ghost" href="{{ site.Params.github_repo }}" target="_blank" rel="noopener"><i class="fa-brands fa-github me-1"></i> GitHub</a>
+        </div>
+      </div>
+      <div class="col-lg-5 text-center">
+        <img class="fb-hero__logo" src="{{ "images/brand/logo.png" | relURL }}" alt="Flyerbase logo: a paper plane leaving a hexagon" width="360" height="360">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="fb-sponsor-strip" aria-label="Top sponsor">
+  <div class="container">
+    {{ partial "top-sponsor.html" (dict "large" false) }}
+  </div>
+</section>
+
+<section class="fb-section">
+  <div class="container">
+    <h2 class="fb-section__title">Why Flyerbase</h2>
+    <p class="fb-section__lead">Firebase made backends feel easy. Flyerbase keeps that, and fixes what Firebase can't, because it is built on a log.</p>
+    <div class="row g-4">
+      {{ range $d.features }}
+      <div class="col-md-6 col-lg-4">
+        <div class="fb-card h-100">
+          <div class="fb-card__icon"><i class="{{ .icon }}"></i></div>
+          <h3>{{ .title }}</h3>
+          <p>{{ .text }}</p>
+        </div>
+      </div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt">
+  <div class="container">
+    <h2 class="fb-section__title">One write, one log, many consumers</h2>
+    <p class="fb-section__lead">A write is checked by the rules engine, committed to JetStream, and only then fanned out. Every store downstream can be rebuilt by replaying the log.</p>
+    <div class="fb-flow">
+      <div class="fb-flow__line">
+        {{ range $i, $s := $d.flow }}
+          {{ if $i }}<div class="fb-flow__arrow" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></div>{{ end }}
+          <div class="fb-node {{ if .highlight }}fb-node--hl{{ end }}"><i class="{{ .icon }}"></i><strong>{{ .name }}</strong><span>{{ .sub }}</span></div>
+        {{ end }}
+      </div>
+      <div class="fb-flow__fan"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i> every committed event fans out to</div>
+      <div class="fb-flow__out">
+        {{ range $d.fanout }}
+          <div class="fb-node"><i class="{{ .icon }}"></i><strong>{{ .name }}</strong><span>{{ .sub }}</span></div>
+        {{ end }}
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="fb-section">
+  <div class="container">
+    <div class="row g-5 align-items-center">
+      <div class="col-lg-6">
+        <h2 class="fb-section__title text-start">The demo: flyer triage</h2>
+        <p>The first end-to-end app shows every idea at once. Upload a photo of an event flyer and watch it flow:</p>
+        <ol class="fb-steps">
+          <li><strong>Storage event.</strong> The upload commits an <code>object.v1.finalized</code> event to the log.</li>
+          <li><strong>Extractor agent.</strong> Reads the flyer and writes a structured event document.</li>
+          <li><strong>Checker agent.</strong> Flags clashes with your calendar, with narrower authority than the agent before it.</li>
+          <li><strong>Publisher function.</strong> Written in another language, deployed from source with Buildpacks.</li>
+          <li><strong>A Cedar rule</strong> holds anything flagged until a human approves it.</li>
+        </ol>
+      </div>
+      <div class="col-lg-6">
+        <h2 class="fb-section__title text-start">Run it locally</h2>
+        <p>One command builds a kind cluster with NATS JetStream, Knative, CloudNativePG and cert-manager, all pinned.</p>
+        <div class="fb-terminal">
+          <div class="fb-terminal__bar"><span></span><span></span><span></span></div>
+<pre><code><span class="c"># clone and bring up the platform</span>
+git clone https://github.com/ns-consult/flyerbase
+cd flyerbase
+make dev-up
+<span class="c"># build the services, run the tests</span>
+make build test</code></pre>
+        </div>
+        <a class="fb-link" href="{{ relref . "/docs/getting-started" }}">Full getting started guide <i class="fa-solid fa-arrow-right"></i></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt">
+  <div class="container">
+    <h2 class="fb-section__title">Assembled from CNCF projects</h2>
+    <p class="fb-section__lead">Open protocols at every seam. Flyerbase writes the glue, not another database.</p>
+    <div class="fb-stack">
+      {{ range $d.stack }}
+      <div class="fb-stack__item">
+        <span class="fb-stack__concern">{{ .concern }}</span>
+        <strong>{{ .project }}</strong>
+        <span class="fb-badge fb-badge--{{ lower .status }}">{{ .status }}</span>
+      </div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="fb-section">
+  <div class="container">
+    <h2 class="fb-section__title">Roadmap</h2>
+    <p class="fb-section__lead">Built in the open, one small pull request at a time.</p>
+    <div class="fb-roadmap">
+      {{ range $d.roadmap }}
+      <div class="fb-phase fb-phase--{{ .status }}">
+        <div class="fb-phase__num">{{ .phase }}</div>
+        <div>
+          <h3>{{ .name }} {{ if eq .status "done" }}<span class="fb-badge fb-badge--graduated">Done</span>{{ else if eq .status "now" }}<span class="fb-badge fb-badge--incubating">In progress</span>{{ end }}</h3>
+          <p>{{ .text }}</p>
+        </div>
+      </div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="fb-section fb-section--sponsors" id="sponsors">
+  <div class="container">
+    <h2 class="fb-section__title">Sponsors</h2>
+    <p class="fb-section__lead">Flyerbase is free and open source. These sponsors make it possible.</p>
+    {{ partial "top-sponsor.html" (dict "large" true) }}
+    <p class="fb-become">Want your logo here? <a href="{{ relref . "/sponsors" }}">Become a sponsor</a>.</p>
+  </div>
+</section>
+{{ end }}

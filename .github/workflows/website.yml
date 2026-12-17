@@ -1,0 +1,96 @@
+name: website
+
+# Builds flyerbase.io (Hugo + Docsy, in website/) from website/ and docs/.
+# Pull requests build and link-check it; pushes to main also deploy it to
+# GitHub Pages once Pages is enabled with "GitHub Actions" as the source.
+on:
+  pull_request:
+    paths: ["website/**", "docs/**", ".github/workflows/website.yml"]
+  push:
+    branches: [main]
+    paths: ["website/**", "docs/**", ".github/workflows/website.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Keep in step with the Makefile's site targets.
+  HUGO_VERSION: 0.172.3
+  DART_SASS_VERSION: 1.106.1
+  LYCHEE_VERSION: 0.24.2
+
+jobs:
+  build:
+    name: Build and link-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      pages: ${{ steps.pages.outcome == 'success' }}
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: website/go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install Hugo, Dart Sass and lychee
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sSL "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin" hugo
+          curl -sSL "https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          curl -sSL "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin"
+          find "$RUNNER_TEMP/bin" -name lychee -type f -exec mv {} "$RUNNER_TEMP/bin/lychee" \; 2>/dev/null || true
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/dart-sass" >> "$GITHUB_PATH"
+      - run: npm ci
+      # Only on main. Fails (and skips deploy) until Pages is turned on in the
+      # repository settings with "GitHub Actions" as the source.
+      - name: Configure Pages
+        id: pages
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: actions/configure-pages@v6
+      - name: Build
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: hugo --gc --minify ${BASE_URL:+--baseURL "$BASE_URL/"}
+      - name: Check internal links and anchors
+        run: lychee --offline --include-fragments --index-files index.html --no-progress --root-dir "$PWD/public" 'public/**/*.html'
+      - name: Upload Pages artifact
+        if: steps.pages.outcome == 'success'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: website/public
+      - name: Explain skipped deploy
+        if: github.event_name != 'pull_request' && steps.pages.outcome != 'success'
+        run: |
+          echo "### Website not deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "GitHub Pages is not enabled. In Settings > Pages, set Source to **GitHub Actions**, then re-run this workflow." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: needs.build.outputs.pages == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

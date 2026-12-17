@@ -1,0 +1,91 @@
+# Flyerbase website: Hugo + Docsy. Run `make site-serve` from the repo root.
+title: Flyerbase
+# CI passes --baseURL from actions/configure-pages, so a custom domain set in
+# the repository's Pages settings (flyerbase.io) is picked up automatically.
+baseURL: https://flyerbase.io/
+locale: en-US
+enableRobotsTXT: true
+enableGitInfo: false
+disableKinds: [taxonomy, term]
+
+module:
+  proxy: direct
+  hugoVersion:
+    extended: true
+    min: 0.160.1
+  imports:
+    - path: github.com/docsy/docsy/theme
+  mounts:
+    - { source: content, target: content }
+    - { source: layouts, target: layouts }
+    - { source: assets, target: assets }
+    - { source: static, target: static }
+    - { source: data, target: data }
+    # The docs are written once, in ../docs, and read by the content adapter
+    # in content/docs/_content.gotmpl. Nothing is copied.
+    - source: ../docs
+      target: assets/repodocs
+      files: ["*.md", "**/*.md", "! assets/**"]
+    - source: ../docs/assets/brand
+      target: static/images/brand
+
+markup:
+  goldmark:
+    parser:
+      autoHeadingIDType: github
+    renderer:
+      unsafe: true
+  highlight:
+    noClasses: false
+    style: tango
+
+outputs:
+  home: [HTML]
+  section: [HTML]
+
+menus:
+  main:
+    - { name: Docs, pageRef: /docs/, weight: 10 }
+    - { name: Architecture, pageRef: /docs/architecture/spec/, weight: 20 }
+    - { name: Sponsors, pageRef: /sponsors/, weight: 30 }
+    - name: GitHub
+      url: https://github.com/ns-consult/flyerbase
+      weight: 40
+      pre: <i class="fa-brands fa-github"></i>
+
+params:
+  description: >-
+    The Firebase developer experience, rebuilt on events. Open source and
+    Kubernetes native, assembled from CNCF projects.
+  github_repo: https://github.com/ns-consult/flyerbase
+  github_branch: main
+  github_subdir: docs
+  copyright:
+    authors: The Flyerbase authors
+    from_year: 2026
+  # Top sponsor, shown in the hero strip, the sponsors section, the sponsors
+  # page and every footer.
+  top_sponsor:
+    name: Nick Stoddart Consulting
+    url: https://nickstoddart.com
+    logo: images/sponsors/nickstoddart.png
+    tagline: >-
+      Boutique consulting for companies navigating Software 2.0: custom
+      software, production AI, and teams that direct AI agents.
+    cta: Book a consultation
+  ui:
+    navbar_theme: dark
+    sidebar_menu_compact: true
+    sidebar_menu_foldable: true
+    sidebar_search_disable: true
+    breadcrumb_disable: false
+    feedback:
+      enable: false
+    readingtime:
+      enable: true
+  links:
+    developer:
+      - name: GitHub
+        url: https://github.com/ns-consult/flyerbase
+        icon: fa-brands fa-github
+        desc: Code, issues and roadmap
