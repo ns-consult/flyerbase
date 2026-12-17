@@ -61,5 +61,5 @@ flyerbase projection replay -from-time 2026-12-17T19:00:00Z
 
 A scratch generation replays only part of the log, so it holds the documents
 written from that point on, at their latest version. Query its table directly
-to see what changed. It can never go live. Drop it when done. Replaying from
-before the stream's retention needs the log archive (#67).
+to see what changed. It can never go live. Drop it when done. A new active generation replays events the
+stream no longer holds from the [log archive](archive.md).

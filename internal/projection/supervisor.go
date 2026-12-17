@@ -8,6 +8,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -25,6 +26,10 @@ type Supervisor struct {
 	// Poll is how often the generations table is read. Default 2 s.
 	Poll   time.Duration
 	Logger *slog.Logger
+	// Archive and ArchivePrefix, if set, let new generations replay events
+	// that the stream no longer holds (see Materializer.Archive).
+	Archive       archive.Store
+	ArchivePrefix string
 	// OnStart, if set, is called with each materializer before it runs.
 	OnStart func(*Materializer)
 }
@@ -85,7 +90,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 				if err := s.Store.EnsureIndexes(ctx, g.Gen, s.Indexes, true); err != nil && ctx.Err() == nil {
 					log.Warn("projection supervisor: indexes", "generation", g.Gen, "err", err)
 				}
-				m := &Materializer{JS: s.JS, Scope: s.Scope, Store: s.Store, Gen: g.Gen, Logger: log, StartSeq: g.StartSeq, StartTime: g.StartTime}
+				m := &Materializer{JS: s.JS, Scope: s.Scope, Store: s.Store, Gen: g.Gen, Logger: log, StartSeq: g.StartSeq, StartTime: g.StartTime,
+					Archive: s.Archive, ArchivePrefix: s.ArchivePrefix}
 				if s.OnStart != nil {
 					s.OnStart(m)
 				}
