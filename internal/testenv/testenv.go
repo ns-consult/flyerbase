@@ -92,3 +92,13 @@ func sanitize(s string) string {
 	}
 	return b.String()
 }
+
+// OpenFGA returns the base URL in FLYERBASE_TEST_OPENFGA, or skips the test.
+func OpenFGA(t testing.TB) string {
+	t.Helper()
+	url := os.Getenv("FLYERBASE_TEST_OPENFGA")
+	if url == "" {
+		t.Skip("FLYERBASE_TEST_OPENFGA not set")
+	}
+	return url
+}

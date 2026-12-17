@@ -65,6 +65,26 @@ replaced.
 A missing entity makes the rules that touch it fail to apply, so the default is
 deny.
 
+## Relationships: OpenFGA
+
+Questions about sharing and membership go to OpenFGA. Examples: is this user in
+a team that can edit this folder? Which teams does this user belong to,
+including nested teams? Code lives in [`internal/relations`](../internal/relations).
+
+- The model is [`deploy/openfga/model.json`](../deploy/openfga/model.json),
+  with a readable copy in `model.fga`. Its types are users, teams (which can
+  nest), and folders with owner, editor and viewer relations inherited from
+  parent folders.
+- Tuples are written **through the log**, as `relationship.v1.written` and
+  `relationship.v1.deleted` events on `fb.{project}.{env}.rel.{type}.{id}`. An
+  `Applier` copies them into OpenFGA in log order. Writes ignore duplicates and
+  deletes ignore missing tuples, so replaying the log into a fresh store gives
+  the same state.
+- `relations.ParentSource` lets the rules engine see relationships as Cedar
+  parents. With the edge `User -member-> team as Team`,
+  `principal in Team::"eng"` is true for every member of `team:eng`, including
+  members of nested teams.
+
 ## Plans: rules as query filters
 
 `/access/v1/plan` partially evaluates every policy with the resource unknown,

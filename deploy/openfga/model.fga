@@ -1,0 +1,16 @@
+# Readable form of model.json (OpenFGA DSL). model.json is what gets loaded.
+model
+  schema 1.1
+
+type user
+
+type team
+  relations
+    define member: [user, team#member]
+
+type folder
+  relations
+    define parent: [folder]
+    define owner: [user]
+    define editor: [user, team#member] or owner or editor from parent
+    define viewer: [user, team#member, user:*] or editor or viewer from parent
