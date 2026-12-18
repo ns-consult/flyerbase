@@ -122,11 +122,12 @@ forward observability jaeger 18786 16686
 sleep 3
 AUTH=http://127.0.0.1:18180 DATA=http://127.0.0.1:18181 STORAGE=http://127.0.0.1:18183 JAEGER=http://127.0.0.1:18786
 
-sub() {
+claims() {
   local p; p=$(cut -d. -f2 <<<"$1" | tr '_-' '/+')
   while [ $((${#p} % 4)) -ne 0 ]; do p+="="; done
-  base64 -d <<<"$p" | jq -r .sub
+  base64 -d <<<"$p"
 }
+sub() { claims "$1" | jq -r .sub; }
 
 say "Alice and Carol sign in"
 ALICE_TOKEN=$(curl -fsS -X POST $AUTH/v1/accounts:signInAnonymously | jq -r .access_token)
@@ -145,6 +146,7 @@ curl -fsS $AUTH/v1/accounts:setClaims -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d "{\"uid\": \"$CAROL_UID\", \"roles\": [\"approver\"]}"; echo
 CAROL_TOKEN=$(curl -fsS $AUTH/v1/token -d grant_type=refresh_token \
   --data-urlencode refresh_token="$(jq -r .refresh_token <<<"$CAROL")" | jq -r .access_token)
+echo "carol's token now carries roles $(claims "$CAROL_TOKEN" | jq -c .roles)"
 
 # upload FLYER TRACEPARENT: Alice uploads a flyer as part of a new trace.
 upload() {
@@ -207,10 +209,15 @@ CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$DATA/v1/documents/appro
 [ "$CODE" = 403 ] || fail "Alice approving her own event got $CODE, want 403"
 echo "  alice: $CODE"
 # Carol's approval continues the flyer's trace, so the publish joins it.
-curl -fsS -X POST "$DATA/v1/documents/approvals/$APPROVAL" -H "traceparent: $TP2" \
-  -H "Authorization: Bearer $CAROL_TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"event\": \"$SLAM_ID\", \"decision\": \"granted\", \"approver\": \"$CAROL_UID\"}" >/dev/null
-echo "  carol: granted approvals/$APPROVAL"
+BODY="{\"event\": \"$SLAM_ID\", \"decision\": \"granted\", \"approver\": \"$CAROL_UID\"}"
+CODE=$(curl -sS -o "$OUT/approval.json" -w '%{http_code}' -X POST "$DATA/v1/documents/approvals/$APPROVAL" -H "traceparent: $TP2" \
+  -H "Authorization: Bearer $CAROL_TOKEN" -H 'Content-Type: application/json' -d "$BODY")
+if [ "$CODE" != 201 ]; then
+  echo "approval: $BODY"; echo "carol: $(claims "$CAROL_TOKEN")"; cat "$OUT/approval.json"; echo
+  curl -sS "$DATA/v1/documents/$SLAM" -H "Authorization: Bearer $CAROL_TOKEN"; echo
+  fail "Carol's approval got $CODE, want 201"
+fi
+echo "  carol: $CODE, granted approvals/$APPROVAL"
 DOC=$(wait_for 08-overlap-same-venue '.data.published == true' "the publisher never published the approved event")
 echo "published:"; show "$DOC"
 
