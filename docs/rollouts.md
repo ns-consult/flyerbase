@@ -170,6 +170,12 @@ function (`dispatch.KnativeResolver` finds them by URL host):
   function records its writes instead of making them and answers with them
   ([dry run](functions.md#dry-run)). Shadow failures never retry or
   dead-letter.
+- Each mirrored event also goes to stable as a dry run (it only reads), and
+  the two answers are compared as sets of writes. The result is counted in
+  `flyerbase_dispatch_shadow_comparisons_total{trigger, result}`: `match`,
+  `differ`, `unsupported` (an answer is not a dry-run result, for example a
+  function built before the SDKs supported it) or `failed`. A `differ` is
+  logged with both write lists.
 - Promotion or rollback removes the split; the trigger's own URL serves again.
 
 `flyerbase_dispatch_deliveries_total{trigger, target, outcome}` has `target`
@@ -179,6 +185,16 @@ function (`dispatch.KnativeResolver` finds them by URL host):
 sum(rate(flyerbase_dispatch_deliveries_total{target=~"candidate|shadow",outcome!="delivered"}[5m]))
   / sum(rate(flyerbase_dispatch_deliveries_total{target=~"candidate|shadow"}[5m]))
 ```
+
+And to hold a candidate that would write something different from stable:
+
+```promql
+sum(rate(flyerbase_dispatch_shadow_comparisons_total{result="differ"}[5m]))
+  / sum(rate(flyerbase_dispatch_shadow_comparisons_total{result=~"match|differ"}[5m]))
+```
+
+A difference is expected when the change is meant to write something new, so
+use this check for refactors and dependency bumps, not for features.
 
 ## Events
 
