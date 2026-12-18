@@ -76,7 +76,13 @@ for fn in echo publisher; do
     fi
     sleep 5
   done
-  [ "$ready" = True ] || { kubectl -n $NS get function $fn -o yaml; fail "function $fn not ready"; }
+  if [ "$ready" != True ]; then
+    kubectl -n $NS get function $fn -o yaml || true
+    kubectl -n $NS describe pods -l serving.knative.dev/service=$fn | tail -40 || true
+    kubectl -n $NS logs -l serving.knative.dev/service=$fn --all-containers --tail=60 || true
+    kubectl -n $NS logs -l serving.knative.dev/service=$fn -c function --previous --tail=60 || true
+    fail "function $fn not ready"
+  fi
 done
 echo "both built and ready in $(( $(date +%s) - START ))s"
 kubectl -n $NS get jobs -l flyerbase.dev/build-of \
