@@ -260,6 +260,13 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 		"name": "function", "image": image, "env": envVars,
 		"volumeMounts": []any{map[string]any{"name": "flyerbase-token", "mountPath": tokenDir, "readOnly": true}},
 	}
+	if len(fn.Spec.Args) > 0 {
+		args := make([]any, len(fn.Spec.Args))
+		for i, a := range fn.Spec.Args {
+			args[i] = a
+		}
+		container["args"] = args
+	}
 	podSpec := map[string]any{
 		"containers": []any{container},
 		"volumes": []any{map[string]any{"name": "flyerbase-token", "projected": map[string]any{
