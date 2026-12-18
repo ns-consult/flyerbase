@@ -43,8 +43,9 @@ type FunctionSpec struct {
 	// +optional
 	Source *FunctionSource `json:"source,omitempty"`
 
-	// Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV and
-	// FLYERBASE_FUNCTION are always set.
+	// Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV,
+	// FLYERBASE_FUNCTION and FLYERBASE_SA_TOKEN_FILE are always set by the
+	// controller and can't be overridden.
 	// +optional
 	Env []corev1.EnvVar `json:"env,omitempty"`
 

@@ -141,9 +141,11 @@ func TestBuildFromSource(t *testing.T) {
 	finishJob(t, c, ns, job1, true)
 	want := "kind-registry:5000/functions/fb-demo-dev-publisher@" + testDigest
 	eventually(t, "Service with the built image", func() bool { return ksvcImage(t, c, ns, "publisher") == want })
-	if cond := condition(t, c, ns, "publisher", "Built"); cond == nil || cond.Status != metav1.ConditionTrue {
-		t.Fatalf("Built %+v", cond)
-	}
+	// The Service is applied before the status update lands, so wait for it.
+	eventually(t, "Built", func() bool {
+		cond := condition(t, c, ns, "publisher", "Built")
+		return cond != nil && cond.Status == metav1.ConditionTrue
+	})
 	knativeIsReady(t, c, ns, "publisher")
 	eventually(t, "Ready", func() bool { return readyCondition(t, c, ns, "publisher").Status == metav1.ConditionTrue })
 

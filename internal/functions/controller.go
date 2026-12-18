@@ -218,6 +218,14 @@ const TokenAudience = "flyerbase-auth"
 
 const tokenDir = "/var/run/secrets/flyerbase"
 
+// reservedEnv are the variables the controller sets itself; a Function's
+// own env can't override them. Other FLYERBASE_ settings, such as the Data
+// and Auth API URLs, are the Function's to set.
+var reservedEnv = map[string]bool{
+	"FLYERBASE_PROJECT": true, "FLYERBASE_ENV": true,
+	"FLYERBASE_FUNCTION": true, "FLYERBASE_SA_TOKEN_FILE": true,
+}
+
 // applyService server-side applies the Knative Service, so fields Knative
 // defaults are left alone and an unchanged spec is a no-op.
 func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env string) (*unstructured.Unstructured, error) {
@@ -227,7 +235,7 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 		map[string]any{"name": "FLYERBASE_FUNCTION", "value": fn.Name},
 	}
 	for _, e := range fn.Spec.Env {
-		if strings.HasPrefix(e.Name, "FLYERBASE_") {
+		if reservedEnv[e.Name] {
 			continue
 		}
 		raw, err := json.Marshal(e)

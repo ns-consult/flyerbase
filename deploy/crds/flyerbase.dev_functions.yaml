@@ -86,8 +86,9 @@ spec:
                 type: object
               env:
                 description: |-
-                  Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV and
-                  FLYERBASE_FUNCTION are always set.
+                  Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV,
+                  FLYERBASE_FUNCTION and FLYERBASE_SA_TOKEN_FILE are always set by the
+                  controller and can't be overridden.
                 items:
                   description: EnvVar represents an environment variable present in
                     a Container.
