@@ -69,6 +69,8 @@ for fn in echo publisher; do
     ready=$(kubectl -n $NS get function $fn -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
     built=$(kubectl -n $NS get function $fn -o jsonpath='{.status.conditions[?(@.type=="Built")].reason}')
     [ "$ready" = True ] && break
+    # Keep the latest pod logs: Knative scales a failing revision away.
+    kubectl -n $NS logs -l serving.knative.dev/service=$fn --all-containers --tail=40 >"$SRC/$fn.log" 2>/dev/null || true
     if [ "$built" = BuildFailed ]; then
       kubectl -n $NS get function $fn -o yaml || true
       kubectl -n $NS logs -l flyerbase.dev/build-of=$fn --all-containers --tail=100 || true
@@ -81,6 +83,9 @@ for fn in echo publisher; do
     kubectl -n $NS describe pods -l serving.knative.dev/service=$fn | tail -40 || true
     kubectl -n $NS logs -l serving.knative.dev/service=$fn --all-containers --tail=60 || true
     kubectl -n $NS logs -l serving.knative.dev/service=$fn -c function --previous --tail=60 || true
+    echo "--- last pod logs seen"; cat "$SRC/$fn.log" || true
+    kubectl -n $NS get revisions -l serving.knative.dev/service=$fn -o jsonpath='{range .items[*].status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' || true
+    kubectl -n $NS get events --sort-by=.lastTimestamp | grep "$fn-" | tail -30 || true
     fail "function $fn not ready"
   fi
 done
