@@ -11,14 +11,17 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -49,6 +52,8 @@ func run() error {
 	candWeight := flag.Int("candidate-weight", -1, "percent of subjects the candidate enforces for, without a rollout (0 = shadow only; -1 = wait for a release pointer)")
 	bucket := flag.String("rollouts-bucket", "", "KV bucket of release pointers (FB_{PROJECT}_{ENV}_ROLLOUTS); empty disables")
 	name := flag.String("ruleset-name", "default", "this ruleset's rollout target name")
+	pgURL := flag.String("pg", "", "Postgres URL of the projection, so rules can read related documents (resource.event.owner); empty: they fail closed")
+	entities := flag.String("entities", "", "entity type=collection pairs the projection serves, e.g. Event=events,Approval=approvals")
 	flag.Parse()
 
 	rs, err := rules.LoadDir(*dir)
@@ -75,6 +80,21 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if *pgURL != "" {
+		cols := map[string]string{}
+		for _, kv := range strings.Split(*entities, ",") {
+			if typ, coll, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
+				cols[typ] = coll
+			}
+		}
+		pool, err := pgxpool.New(ctx, *pgURL)
+		if err != nil {
+			return fmt.Errorf("postgres: %w", err)
+		}
+		defer pool.Close()
+		eng.Loader = projection.RulesLoader{Store: &projection.Store{Pool: pool}, Collections: cols}
+		slog.Info("reading related documents from the projection", "entities", *entities)
+	}
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-rules")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)

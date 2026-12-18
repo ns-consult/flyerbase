@@ -49,7 +49,10 @@ The API follows the OpenID AuthZEN Authorization API 1.0.
 ## Entities
 
 Callers send references, not Cedar. The engine loads each entity through a
-`Loader`, which in production reads the projection at a known sequence. It then
+`Loader`, which in production reads the projection: `flyerbase-rules -pg URL
+-entities Event=events,Approval=approvals` (the env chart sets both from
+`data.types`). Without `-pg` nothing loads, so rules about related documents,
+such as an approval's event, deny. It then
 shapes the raw document with the schema: a string becomes an entity reference
 where the schema says `User`, an RFC 3339 string becomes a `datetime`, and fields
 the schema doesn't declare are dropped. It follows references breadth first, up
