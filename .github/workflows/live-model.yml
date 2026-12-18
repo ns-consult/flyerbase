@@ -1,0 +1,89 @@
+name: live-model
+
+# The flyer triage agents against the real model named in
+# examples/flyer-triage/models/vision.yaml: the extractor's golden set
+# (at least 8 of 10 flyers exact) and the checker scenario. Runs when the
+# agents, their prompts or the model gateway change.
+#
+# Credentials, either:
+#   - Gemini on Vertex AI, keyless: Actions variables GCP_PROJECT_ID,
+#     GCP_MODEL_EVAL_PROVIDER and GCP_MODEL_EVAL_SERVICE_ACCOUNT, from
+#     flyerbase-infra `tofu -chdir=bootstrap output model_eval_github_variables`;
+#   - or a Gemini API key in the Actions secret GEMINI_API_KEY.
+# With neither, the job says so and passes.
+
+on:
+  pull_request:
+    paths:
+      - examples/flyer-triage/**
+      - internal/agent/**
+      - internal/modelgw/**
+      - .github/workflows/live-model.yml
+  push:
+    branches: [main]
+    paths:
+      - examples/flyer-triage/**
+      - internal/agent/**
+      - internal/modelgw/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: live-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: Agents against the live model
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: fb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - name: Credentials
+        id: creds
+        env:
+          PROVIDER: ${{ vars.GCP_MODEL_EVAL_PROVIDER }}
+        run: |
+          if [ -n "$PROVIDER" ]; then echo "mode=vertex" >> "$GITHUB_OUTPUT"
+          elif [ -n "$GEMINI_API_KEY" ]; then echo "mode=apikey" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=none" >> "$GITHUB_OUTPUT"
+            echo "No live model credentials: set GCP_MODEL_EVAL_PROVIDER (Vertex AI) or the GEMINI_API_KEY secret." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.creds.outputs.mode != 'none'
+      - uses: google-github-actions/auth@v3
+        if: steps.creds.outputs.mode == 'vertex'
+        with:
+          workload_identity_provider: ${{ vars.GCP_MODEL_EVAL_PROVIDER }}
+          service_account: ${{ vars.GCP_MODEL_EVAL_SERVICE_ACCOUNT }}
+      - name: Use Vertex AI
+        if: steps.creds.outputs.mode == 'vertex'
+        run: |
+          echo "GOOGLE_CLOUD_PROJECT=${{ vars.GCP_PROJECT_ID }}" >> "$GITHUB_ENV"
+          echo "GEMINI_API_KEY=" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@v7
+        if: steps.creds.outputs.mode != 'none'
+        with:
+          go-version-file: go.mod
+      - name: Golden set and checker against the live model
+        if: steps.creds.outputs.mode != 'none'
+        run: |
+          set -o pipefail
+          go test -count=1 -v -run 'TestGoldenSetLive|TestCheckerLive' ./examples/flyer-triage/ 2>&1 | tee live.log
+          grep -E 'flyers extracted exactly|^\s+extractor_test.go:[0-9]+: [0-9a-z-]+: ' live.log >> "$GITHUB_STEP_SUMMARY" || true
+          ! grep -q -- '--- SKIP' live.log

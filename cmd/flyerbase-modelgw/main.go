@@ -46,6 +46,8 @@ func run() error {
 	issuer := flag.String("issuer", "", "token issuer; agent bearer tokens are verified against its JWKS")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload unverified (tests and local development only)")
 	replicas := flag.Int("replicas", 1, "agents stream and budget bucket replicas")
+	geminiProject := flag.String("gemini-project", os.Getenv("GOOGLE_CLOUD_PROJECT"), "Google Cloud project for Gemini on Vertex AI (workload identity); empty uses GEMINI_API_KEY")
+	geminiLocation := flag.String("gemini-location", "global", "Vertex AI location for Gemini")
 	flag.Parse()
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
@@ -75,6 +77,16 @@ func run() error {
 			return err
 		}
 		g.Models[m.Metadata.Name] = m.Spec
+	}
+	for name, m := range g.Models {
+		if m.Provider != "gemini" || g.Providers["gemini"] != nil {
+			continue
+		}
+		gem, err := modelgw.NewGemini(*geminiProject, *geminiLocation)
+		if err != nil {
+			return fmt.Errorf("model %s: %w", name, err)
+		}
+		g.Providers["gemini"] = gem
 	}
 	if len(g.Models) == 0 {
 		return fmt.Errorf("no Model manifests in %s", *models)
