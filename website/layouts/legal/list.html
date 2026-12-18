@@ -1,0 +1,14 @@
+{{ define "main" }}
+<section class="fb-hero fb-hero--short">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <h1 class="fb-hero__title">{{ .Title }}</h1>
+    {{ with .Params.updated }}<p class="fb-hero__lead">Last updated {{ (time .).Format "2 January 2006" }}</p>{{ end }}
+  </div>
+</section>
+<section class="fb-section">
+  <div class="container fb-legal">
+    {{ .Content }}
+  </div>
+</section>
+{{ end }}
