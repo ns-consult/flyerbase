@@ -57,11 +57,37 @@ reports the error and stops.
 
 Errors are `FlyerbaseError` with the HTTP `status`; `conflict` is true for 409.
 
-## Not yet
+## Offline
 
-An IndexedDB cache with offline reads, a queue of pending writes and latency
-compensation are the next step (#105). Until then every read goes to the
-server.
+Give the client a cache and it keeps what it reads, so reads keep working
+when the network doesn't:
+
+```ts
+import { Flyerbase, indexedDBCache } from "@flyerbase/web";
+
+const db = new Flyerbase({ url, token, cache: indexedDBCache(`flyerbase-${uid}`) });
+
+const snap = await db.doc("posts/p1").get(); // server, or the cache when offline
+snap.fromCache; // true when it came from the cache
+await db.doc("posts/p1").get({ source: "cache" }); // never touches the network
+```
+
+- `indexedDBCache(name)` survives reloads; `memoryCache()` lasts as long as
+  the page. Use one IndexedDB name per signed-in user, and `clear()` it on
+  sign-out.
+- Server reads, query results, listener callbacks and your own successful
+  writes fill the cache. For each document the cache keeps the state with the
+  highest version, so a late response never overwrites a newer one.
+- `source`: `default` falls back to the cache only when the server can't be
+  reached (`fetch` throws); an answer from the server, such as a 403, is never
+  replaced by cached data. `server` never falls back; `cache` never asks.
+- A query offline returns the documents it returned last time, each in its
+  latest cached state. They are not matched against the query again, so a
+  document that changed since may no longer fit it.
+- A failing cache (quota, private browsing) never fails a read or a write.
+
+Not yet (#105): a queue for writes made while offline, and latency
+compensation, so listeners see your writes before the server confirms them.
 
 ## Development
 
