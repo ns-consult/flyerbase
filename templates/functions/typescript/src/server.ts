@@ -1,10 +1,15 @@
 // The HTTP side: turns a binary-mode CloudEvent into a call to handle and
-// the result into a status code the dispatcher understands.
+// the result into a status code the dispatcher understands. A dry run that
+// succeeds is answered with a dev.flyerbase.function.v1.dryrun event that
+// lists the writes handle would have made.
 import { createServer, type Server } from "node:http";
 import { HTTP, type CloudEvent } from "cloudevents";
-import { handle, log, Rejected, type DocumentData } from "./handler.js";
+import { causeOf, Data, DataAPI, DRY_RUN_TYPE, isDryRun } from "./flyerbase.js";
+import { handle as defaultHandle, log, Rejected, type DocumentData } from "./handler.js";
 
-export function server(): Server {
+export type Handler = (event: CloudEvent<DocumentData>, db: Data) => Promise<void>;
+
+export function server(api: DataAPI | undefined = DataAPI.fromEnv(), handle: Handler = defaultHandle): Server {
   return createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
@@ -17,14 +22,25 @@ export function server(): Server {
         res.writeHead(400).end();
         return;
       }
+      const db = new Data(api, causeOf(event), isDryRun(event));
       try {
-        await handle(event);
-        res.writeHead(204).end();
+        await handle(event, db);
       } catch (err) {
         const rejected = err instanceof Rejected;
         log({ msg: rejected ? "rejected" : "failed", err: String(err) });
         res.writeHead(rejected ? 400 : 500).end();
+        return;
       }
+      if (!db.dryRun) {
+        res.writeHead(204).end();
+        return;
+      }
+      res.writeHead(200, {
+        "ce-specversion": "1.0", "ce-id": event.id, "ce-source": event.source, "ce-type": DRY_RUN_TYPE,
+        ...(event.subject ? { "ce-subject": event.subject } : {}),
+        "content-type": "application/json",
+      }).end(JSON.stringify({ writes: db.writes }));
     });
   });
 }
+

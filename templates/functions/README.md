@@ -22,8 +22,16 @@ In each one:
   `FLYERBASE_PROJECT`, `FLYERBASE_ENV` and `FLYERBASE_FUNCTION`.
 
 Delivery is at least once: make `handle` safe to repeat for the same event id.
-To write back, call the Data API with the function's own identity rather than
-returning data.
+To write back, use the `db` client that `handle` gets (`flyerbase.go`,
+`src/flyerbase.ts`, `flyerbase.py`): Data API `get`, `set`, `update` and
+`delete` with the function's own identity, carrying the event as their cause.
+It reads `FLYERBASE_DATA_URL`, and `FLYERBASE_AUTH_URL` with the projected
+service account token (or a fixed `FLYERBASE_TOKEN` for local runs).
+
+In a [dry run](../../docs/functions.md#dry-run) (a rollout mirroring events
+to a candidate revision), `db` records writes instead of sending them, and the
+wrapper answers with the list. Skip any other side effect yourself when
+`db` says it is a dry run.
 
 ## Deploy
 

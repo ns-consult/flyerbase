@@ -167,8 +167,9 @@ function (`dispatch.KnativeResolver` finds them by URL host):
   straddle two revisions. This is the ordering caveat in spec section 12.
 - With mirror, events delivered to stable are also sent to the candidate's
   tagged URL with the `ce-flyerbasedryrun: true` header, once per event. The
-  function SDK must stub side effects when it sees it. Shadow failures never
-  retry or dead-letter.
+  function records its writes instead of making them and answers with them
+  ([dry run](functions.md#dry-run)). Shadow failures never retry or
+  dead-letter.
 - Promotion or rollback removes the split; the trigger's own URL serves again.
 
 `flyerbase_dispatch_deliveries_total{trigger, target, outcome}` has `target`

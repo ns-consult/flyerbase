@@ -144,9 +144,42 @@ Delivery is at least once. A function must be idempotent on `ce-id`.
 | 5xx, 408, 429, timeout, connection error | Retried with backoff (1 s, 5 s, 30 s by default), honoring `Retry-After` up to 5 minutes |
 | Any other 4xx | Dead-lettered at once |
 
-The response body is ignored. A function writes back through the Data API
-with its own identity, so every write it makes is authorized and logged, and
-carries the event it reacted to as its cause.
+The response body is ignored, except in a [dry run](#dry-run). A function
+writes back through the Data API with its own identity, so every write it
+makes is authorized and logged, and carries the event it reacted to as its
+cause.
+
+## Dry run
+
+During a rollout with mirroring, the dispatcher also sends each event to the
+candidate revision with the header `ce-flyerbasedryrun: true`, so the
+CloudEvent has the extension `flyerbasedryrun` set to `true`
+([rollouts](rollouts.md#event-functions-in-the-dispatcher)). The candidate
+must behave as it would for real, but change nothing.
+
+The [templates](../templates/functions/README.md) handle the Data API part.
+`handle` gets a per-delivery client (`db`) whose writes carry the event as
+their cause. In a dry run:
+
+- reads (`get`) go to the Data API as usual;
+- writes (`set`, `update`, `delete`) are recorded, not sent;
+- a delivery that succeeds is answered with `200` and a binary-mode CloudEvent
+  of type `dev.flyerbase.function.v1.dryrun`, same `id`, `source` and
+  `subject` as the trigger, whose data lists the recorded writes:
+
+```json
+{"writes": [{"method": "PATCH", "path": "summaries/e1", "updateMask": "seen,title", "body": {"seen": true, "title": "Jazz night"}}]}
+```
+
+A failure is answered as usual (400 or 500). Shadow deliveries are never
+retried or dead-lettered.
+
+What a function must do itself: skip every other side effect when
+`db.DryRun()` (Go), `db.dryRun` (TypeScript) or `db.dry_run` (Python) is
+true. That covers third-party APIs, webhooks, email, payments, and writes to
+anything that is not the Data API. Reads from elsewhere are fine. The flyer
+[publisher](../examples/flyer-triage/functions/publisher) records its update
+and skips its webhook this way.
 
 ## Dead letters
 
