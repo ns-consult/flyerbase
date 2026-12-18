@@ -1,14 +1,34 @@
-# The Go function template, woken by writes to events/{id}.
+# Two functions built from source by the controller with Cloud Native
+# Buildpacks (#56): the Go template, woken by writes to events/{id}, and the
+# flyer triage publisher in TypeScript.
 apiVersion: flyerbase.dev/v1alpha1
 kind: Function
 metadata:
   name: echo
   namespace: fb-demo-dev
 spec:
-  image: dev.local/flyerbase-e2e/function-go:e2e
+  source:
+    archive: http://source.fb-demo-dev.svc/go.tar.gz
   scaling:
     minScale: 1
   trigger:
     document:
       path: events/{id}
       events: [created]
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher
+  namespace: fb-demo-dev
+spec:
+  source:
+    archive: http://source.fb-demo-dev.svc/publisher.tar.gz
+    env:
+      - name: BP_NODE_RUN_SCRIPTS
+        value: build
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://flyerbase-auth.fb-demo-dev.svc:8080

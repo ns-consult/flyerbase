@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -45,6 +46,8 @@ var KnativeService = schema.GroupVersionKind{Group: "serving.knative.dev", Versi
 // Reconciler runs Functions.
 type Reconciler struct {
 	client.Client
+	// Builder builds Functions from source. Nil refuses source.
+	Builder *Builder
 }
 
 // SetupWithManager registers the controller.
@@ -54,6 +57,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.Function{}).
 		Owns(ksvc).
+		Owns(&batchv1.Job{}).
 		// A namespace's labels name its project and env.
 		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(r.functionsIn)).
 		Complete(r)
@@ -76,6 +80,8 @@ func (r *Reconciler) functionsIn(ctx context.Context, o client.Object) []ctrl.Re
 // +kubebuilder:rbac:groups=serving.knative.dev,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
+// +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;delete
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 
 // Reconcile implements reconcile.Reconciler.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -126,9 +132,38 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	if project == "" || env == "" {
 		return notReady(st, fn, "NoProject", fmt.Sprintf("namespace %s needs labels %s and %s", fn.Namespace, ProjectLabel, EnvLabel))
 	}
-	if fn.Spec.Image == "" {
-		return notReady(st, fn, "SourceNotSupported", "building from source is not available yet (issue #56); set spec.image")
+	image := fn.Spec.Image
+	var buildErr error
+	if fn.Spec.Source != nil {
+		built, state, msg, err := r.ensureBuild(ctx, fn, st)
+		reason := map[buildState]string{buildDone: "Built", buildRunning: "Building", buildFailed: "BuildFailed"}[state]
+		if err != nil {
+			msg, buildErr = err.Error(), transientError{err}
+		}
+		cond := metav1.ConditionFalse
+		if state == buildDone {
+			cond, msg = metav1.ConditionTrue, "built "+built
+		}
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: "Built", Status: cond,
+			Reason: reason, Message: msg, ObservedGeneration: fn.Generation})
+		switch {
+		case state == buildDone:
+			image = built
+		case st.Image != "":
+			// Keep serving the last build while the next one runs or
+			// after it fails; Built says what happened.
+			image = st.Image
+		case err != nil:
+			return notReady(st, fn, reason, msg, transient)
+		default:
+			// The Job's status changes wake this up again.
+			return notReady(st, fn, reason, msg)
+		}
+	} else {
+		st.Build = nil
+		meta.RemoveStatusCondition(&st.Conditions, "Built")
 	}
+	st.Image = image
 
 	ct, err := Compile(project, env, fn.Spec.Trigger)
 	if err != nil {
@@ -146,7 +181,7 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	}
 	st.Trigger = ct
 
-	ksvc, err := r.applyService(ctx, fn, project, env)
+	ksvc, err := r.applyService(ctx, fn, image, project, env)
 	if err != nil {
 		return notReady(st, fn, "ServiceFailed", err.Error(), transient)
 	}
@@ -162,7 +197,7 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	}
 	meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue,
 		Reason: "Ready", Message: "serving revision " + rev, ObservedGeneration: fn.Generation})
-	return nil
+	return buildErr
 }
 
 const transient = true
@@ -183,16 +218,24 @@ const TokenAudience = "flyerbase-auth"
 
 const tokenDir = "/var/run/secrets/flyerbase"
 
+// reservedEnv are the variables the controller sets itself; a Function's
+// own env can't override them. Other FLYERBASE_ settings, such as the Data
+// and Auth API URLs, are the Function's to set.
+var reservedEnv = map[string]bool{
+	"FLYERBASE_PROJECT": true, "FLYERBASE_ENV": true,
+	"FLYERBASE_FUNCTION": true, "FLYERBASE_SA_TOKEN_FILE": true,
+}
+
 // applyService server-side applies the Knative Service, so fields Knative
 // defaults are left alone and an unchanged spec is a no-op.
-func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, project, env string) (*unstructured.Unstructured, error) {
+func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env string) (*unstructured.Unstructured, error) {
 	envVars := []any{
 		map[string]any{"name": "FLYERBASE_PROJECT", "value": project},
 		map[string]any{"name": "FLYERBASE_ENV", "value": env},
 		map[string]any{"name": "FLYERBASE_FUNCTION", "value": fn.Name},
 	}
 	for _, e := range fn.Spec.Env {
-		if strings.HasPrefix(e.Name, "FLYERBASE_") {
+		if reservedEnv[e.Name] {
 			continue
 		}
 		raw, err := json.Marshal(e)
@@ -214,7 +257,7 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, pr
 	// Every function gets a service account token for the Auth API, which
 	// exchanges it for the workload's Flyerbase token (docs/auth-api.md).
 	container := map[string]any{
-		"name": "function", "image": fn.Spec.Image, "env": envVars,
+		"name": "function", "image": image, "env": envVars,
 		"volumeMounts": []any{map[string]any{"name": "flyerbase-token", "mountPath": tokenDir, "readOnly": true}},
 	}
 	podSpec := map[string]any{

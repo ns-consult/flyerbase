@@ -40,8 +40,9 @@ role:
 ```
 
 [`function.yaml`](function.yaml) deploys it from source as two `Function`
-resources, one per trigger. Building from source lands with #56; until then
-build the image with the [`Dockerfile`](Dockerfile) and set `spec.image`.
+resources, one per trigger, which the Function controller builds with Cloud
+Native Buildpacks (`BP_NODE_RUN_SCRIPTS=build` compiles the TypeScript). The
+[`Dockerfile`](Dockerfile) builds the same image by hand for `spec.image`.
 
 ```sh
 npm ci && npm test

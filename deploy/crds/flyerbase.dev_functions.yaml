@@ -86,8 +86,9 @@ spec:
                 type: object
               env:
                 description: |-
-                  Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV and
-                  FLYERBASE_FUNCTION are always set.
+                  Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV,
+                  FLYERBASE_FUNCTION and FLYERBASE_SA_TOKEN_FILE are always set by the
+                  controller and can't be overridden.
                 items:
                   description: EnvVar represents an environment variable present in
                     a Container.
@@ -283,17 +284,46 @@ spec:
                 description: 'Source is code to build with Cloud Native Buildpacks
                   (issue #56).'
                 properties:
+                  archive:
+                    description: Archive is an http(s) URL of a .tar.gz of the source.
+                    type: string
+                  env:
+                    description: |-
+                      Env is build-time configuration for the buildpacks, such as
+                      BP_NODE_RUN_SCRIPTS=build. It is not set at run time.
+                    items:
+                      description: BuildEnv is one buildpack setting.
+                      properties:
+                        name:
+                          pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                          type: string
+                        value:
+                          type: string
+                      required:
+                      - name
+                      - value
+                      type: object
+                    type: array
                   git:
-                    minLength: 1
+                    description: Git is an https URL of a repository.
+                    type: string
+                  gitSecretName:
+                    description: |-
+                      GitSecretName names a Secret with keys username and password (a
+                      token) for a private repository.
                     type: string
                   path:
-                    description: Path is the function's directory in the repository.
+                    description: Path is the function's directory in the repository
+                      or archive.
                     type: string
                   revision:
+                    description: Revision is a branch, tag or commit. Empty means
+                      the default branch.
                     type: string
-                required:
-                - git
                 type: object
+                x-kubernetes-validations:
+                - message: set exactly one of git or archive
+                  rule: has(self.git) != has(self.archive)
               trigger:
                 description: |-
                   Trigger selects the events delivered to the function. Without one the
@@ -351,6 +381,23 @@ spec:
           status:
             description: FunctionStatus reports what the controller made.
             properties:
+              build:
+                description: Build is the latest source build.
+                properties:
+                  image:
+                    description: Image is the built image, pinned by digest, once
+                      the build succeeded.
+                    type: string
+                  job:
+                    description: Job is the build Job's name.
+                    type: string
+                  source:
+                    description: Source identifies the source spec that was built.
+                    type: string
+                required:
+                - job
+                - source
+                type: object
               conditions:
                 items:
                   description: Condition contains details for one aspect of the current
@@ -407,6 +454,11 @@ spec:
                   - type
                   type: object
                 type: array
+              image:
+                description: |-
+                  Image is the image the function runs: spec.image, or for source the
+                  last successful build, pinned by digest.
+                type: string
               latestReadyRevision:
                 description: LatestReadyRevision is the Knative revision serving traffic.
                 type: string

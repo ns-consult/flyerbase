@@ -43,8 +43,9 @@ type FunctionSpec struct {
 	// +optional
 	Source *FunctionSource `json:"source,omitempty"`
 
-	// Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV and
-	// FLYERBASE_FUNCTION are always set.
+	// Env is passed to the container. FLYERBASE_PROJECT, FLYERBASE_ENV,
+	// FLYERBASE_FUNCTION and FLYERBASE_SA_TOKEN_FILE are always set by the
+	// controller and can't be overridden.
 	// +optional
 	Env []corev1.EnvVar `json:"env,omitempty"`
 
@@ -64,15 +65,39 @@ type FunctionSpec struct {
 	Delivery Delivery `json:"delivery,omitempty"`
 }
 
-// FunctionSource is code in Git.
+// FunctionSource is code to build with Cloud Native Buildpacks: a Git
+// repository or a .tar.gz archive. A build is keyed by this whole struct, so
+// pin Revision to a commit, or change it, to get a new build.
+//
+// +kubebuilder:validation:XValidation:rule="has(self.git) != has(self.archive)",message="set exactly one of git or archive"
 type FunctionSource struct {
-	// +kubebuilder:validation:MinLength=1
-	Git string `json:"git"`
+	// Git is an https URL of a repository.
+	// +optional
+	Git string `json:"git,omitempty"`
+	// Revision is a branch, tag or commit. Empty means the default branch.
 	// +optional
 	Revision string `json:"revision,omitempty"`
-	// Path is the function's directory in the repository.
+	// GitSecretName names a Secret with keys username and password (a
+	// token) for a private repository.
+	// +optional
+	GitSecretName string `json:"gitSecretName,omitempty"`
+	// Archive is an http(s) URL of a .tar.gz of the source.
+	// +optional
+	Archive string `json:"archive,omitempty"`
+	// Path is the function's directory in the repository or archive.
 	// +optional
 	Path string `json:"path,omitempty"`
+	// Env is build-time configuration for the buildpacks, such as
+	// BP_NODE_RUN_SCRIPTS=build. It is not set at run time.
+	// +optional
+	Env []BuildEnv `json:"env,omitempty"`
+}
+
+// BuildEnv is one buildpack setting.
+type BuildEnv struct {
+	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 // Scaling maps to Knative autoscaling.
@@ -165,6 +190,24 @@ type FunctionStatus struct {
 	// Trigger is the compiled trigger the dispatcher runs.
 	// +optional
 	Trigger *CompiledTrigger `json:"trigger,omitempty"`
+	// Image is the image the function runs: spec.image, or for source the
+	// last successful build, pinned by digest.
+	// +optional
+	Image string `json:"image,omitempty"`
+	// Build is the latest source build.
+	// +optional
+	Build *BuildStatus `json:"build,omitempty"`
+}
+
+// BuildStatus is one source build.
+type BuildStatus struct {
+	// Job is the build Job's name.
+	Job string `json:"job"`
+	// Source identifies the source spec that was built.
+	Source string `json:"source"`
+	// Image is the built image, pinned by digest, once the build succeeded.
+	// +optional
+	Image string `json:"image,omitempty"`
 }
 
 // CompiledTrigger is a trigger as a stream, subject filter and event types.

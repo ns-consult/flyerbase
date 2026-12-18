@@ -22,7 +22,7 @@ metadata:
   name: publisher
   namespace: fb-demo-dev        # labelled flyerbase.dev/project=demo, flyerbase.dev/env=dev
 spec:
-  image: ghcr.io/acme/publisher@sha256:...   # or source: {git, revision, path}, issue #56
+  image: ghcr.io/acme/publisher@sha256:...   # or source:, see "From source"
   env:
     - name: SITE
       value: flyer-base.com
@@ -64,8 +64,8 @@ The controller:
    are delivered, not lost.
 
 `kubectl get fn` shows readiness, the compiled filter and the URL. Reasons
-for `Ready=False` include `NoProject`, `SourceNotSupported` (until #56),
-`InvalidTrigger`, `ServiceFailed`, and Knative's own reasons while the
+for `Ready=False` include `NoProject`, `Building` and `BuildFailed` (first
+build from source), `InvalidTrigger`, `ServiceFailed`, and Knative's own reasons while the
 revision rolls out. The API server rejects a Function with both `image` and
 `source`, or two triggers.
 
@@ -80,6 +80,46 @@ real API server: `export KUBEBUILDER_ASSETS=$(make -s envtest)`.
 
 Templates for Go, Python and TypeScript are in
 [`templates/functions`](../templates/functions).
+
+## From source
+
+With `spec.source` instead of `spec.image`, the controller builds the
+function with Cloud Native Buildpacks ([ADR-0008](adr/0008-functions-from-source.md)):
+
+```yaml
+spec:
+  source:
+    git: https://github.com/acme/functions   # or archive: https://.../src.tar.gz
+    revision: 3f2c1e0                        # branch, tag or commit
+    gitSecretName: github                    # optional: keys username, password
+    path: publisher                          # directory inside the repository
+    env:                                     # buildpack settings, build time only
+      - name: BP_NODE_RUN_SCRIPTS
+        value: build
+```
+
+1. Each distinct `source` is one build, keyed by a hash of the whole block.
+   A branch name is fetched once: pin a commit, or change `revision`, to
+   build again.
+2. The build is a Job in the Function's namespace, `{name}-build-{key}`. An
+   init container fetches the source (git or archive) and writes the
+   settings to `/platform/env`; the lifecycle's `creator` in a stock Paketo
+   builder detects, builds and pushes `{registry}/{namespace}-{name}:{key}`,
+   and reports the digest as the container's termination message.
+3. The Knative Service runs the image pinned by that digest, so every build
+   is a new revision, which the [rollouts service](rollouts.md) can canary.
+   `status.image` is what runs and `status.build` the latest build.
+4. The `Built` condition tracks the build. While a later build runs, or after
+   it fails, the last good image keeps serving and `Ready` stays true. Read
+   a failure with `kubectl logs job/{name}-build-{key} --all-containers`.
+
+The controller's flags choose the registry: `-registry` (such as
+`kind-registry:5000/functions` on the local cluster, which `make dev-up`
+runs, or an Artifact Registry repository on GKE), `-insecure-registry` for
+plain HTTP, `-push-secret` for a `dockerconfigjson` Secret in each function
+namespace, and `-builder-image`. Without `-registry`, source is refused with
+`BuildFailed`. The [templates](../templates/functions/README.md#deploy) list
+what each language's buildpack needs.
 
 ## Request
 

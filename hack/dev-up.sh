@@ -136,8 +136,56 @@ install_envoy_gateway() {
   kubectl -n flyerbase-edge wait gateway/edge --for=condition=Programmed --timeout="$TIMEOUT"
 }
 
+# A local registry for images built in the cluster (functions from source,
+# ADR-0008). Nodes pull kind-registry:5000/... over plain HTTP; pods resolve
+# the same name through a CoreDNS hosts entry; the host pushes to
+# localhost:5001.
+install_registry() {
+  log "local registry kind-registry:5000"
+  if [ "$(docker inspect -f '{{.State.Running}}' kind-registry 2>/dev/null || true)" != true ]; then
+    docker rm -f kind-registry >/dev/null 2>&1 || true
+    docker run -d --restart=always -p 127.0.0.1:5001:5000 --network bridge --name kind-registry "$REGISTRY_IMAGE" >/dev/null
+  fi
+  if [ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' kind-registry)" = null ]; then
+    docker network connect kind kind-registry
+  fi
+  for node in $(kind get nodes --name "$CLUSTER"); do
+    docker exec "$node" mkdir -p /etc/containerd/certs.d/kind-registry:5000
+    printf '[host."http://kind-registry:5000"]\n' |
+      docker exec -i "$node" cp /dev/stdin /etc/containerd/certs.d/kind-registry:5000/hosts.toml
+  done
+  local ip
+  ip=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' kind-registry)
+  kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' |
+    awk -v ip="$ip" '
+      /^ *hosts \{ # kind-registry/ { skip = 1; next }
+      skip && /^ *\}/ { skip = 0; next }
+      skip { next }
+      { print }
+      /^ *ready$/ { printf "    hosts { # kind-registry\n       %s kind-registry\n       fallthrough\n    }\n", ip }
+    ' >"$ROOT/.dev/Corefile"
+  kubectl -n kube-system create configmap coredns --from-file=Corefile="$ROOT/.dev/Corefile" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n kube-system rollout restart deployment coredns >/dev/null
+  kubectl -n kube-system rollout status deployment coredns --timeout="$TIMEOUT" >/dev/null
+  # KEP-1755: where tools find the local registry.
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: local-registry-hosting
+  namespace: kube-public
+data:
+  localRegistryHosting.v1: |
+    host: "localhost:5001"
+    hostFromClusterNetwork: "kind-registry:5000"
+    help: "https://kind.sigs.k8s.io/docs/user/local-registry/"
+YAML
+}
+
 install_tools
 create_cluster
+install_registry
 install_cert_manager
 install_knative
 install_nats
@@ -154,6 +202,7 @@ Knative services answer on http://<name>.<namespace>.127.0.0.1.sslip.io:8080
 Edge: kubectl -n envoy-gateway-system port-forward \
         svc/\$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=edge -o name | cut -d/ -f2) 8000:80
       then curl -H 'Host: demo-dev.flyerbase.localhost' localhost:8000/v1/documents/...
+Registry: push to localhost:5001, pull and push in cluster as kind-registry:5000
 S3 (SeaweedFS): http://seaweedfs-s3.storage.svc:8333, keys fbtest / fbtestsecret
 NATS: kubectl -n nats exec -it deploy/nats-box -- nats stream ls
 MSG
