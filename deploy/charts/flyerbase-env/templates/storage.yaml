@@ -47,6 +47,9 @@ spec:
             {{- end }}
             - -s3-bucket={{ required "storage.bucket is required" .Values.storage.bucket }}
             - -s3-region={{ .Values.storage.s3.region }}
+            {{- with .Values.storage.ownerFolders }}
+            - -owner-folders={{ join "," . }}
+            {{- end }}
             {{- if .Values.storage.createBucket }}
             - -create-bucket
             {{- end }}

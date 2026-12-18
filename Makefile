@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: help build test lint fmt tidy clean generate envtest dev-up dev-down e2e site site-serve
+.PHONY: help build test lint fmt tidy clean generate envtest dev-up dev-down e2e demo site site-serve
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -45,6 +45,9 @@ dev-down: ## Delete the local kind cluster
 
 e2e: ## Install the walking skeleton on the dev cluster and test it end to end (after dev-up)
 	hack/e2e.sh
+
+demo: ## Run the flyer triage demo on the dev cluster: upload, extract, check, approve, publish (after dev-up)
+	hack/demo.sh
 
 # The website needs Hugo extended, Dart Sass, Go and Node (see website/README.md).
 site: ## Build the website into website/public

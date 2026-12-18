@@ -1,0 +1,49 @@
+# The publisher for the demo: the two Functions of
+# examples/flyer-triage/functions/publisher/function.yaml, running the image
+# make e2e built from that source (PUBLISHER_IMAGE) against this release.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publisher
+  namespace: fb-demo-dev
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher
+  namespace: fb-demo-dev
+spec:
+  image: PUBLISHER_IMAGE
+  serviceAccountName: publisher
+  scaling: { minScale: 1 }
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://flyerbase-auth.fb-demo-dev.svc:8080
+  trigger:
+    document:
+      path: events/{id}
+      events: [updated]
+  delivery:
+    timeout: 15s
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher-approvals
+  namespace: fb-demo-dev
+spec:
+  image: PUBLISHER_IMAGE
+  serviceAccountName: publisher
+  scaling: { minScale: 1 }
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://flyerbase-auth.fb-demo-dev.svc:8080
+  trigger:
+    document:
+      path: approvals/{id}
+  delivery:
+    timeout: 15s

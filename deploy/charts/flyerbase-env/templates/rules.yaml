@@ -61,7 +61,19 @@ spec:
             - -rollouts-bucket={{ . }}
             {{- end }}
             - -ruleset-name={{ .Values.rules.rulesetName }}
+            {{- with .Values.data.types }}
+            # Rules read related documents (an approval's event) from the projection.
+            - -pg=$(PG_URI)
+            - -entities={{ range $i, $k := keys . | sortAlpha }}{{ if $i }},{{ end }}{{ index $.Values.data.types $k }}={{ $k }}{{ end }}
+            {{- end }}
           env:
+            {{- if .Values.data.types }}
+            - name: PG_URI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fb.pgSecret" . }}
+                  key: uri
+            {{- end }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-rules") .) | trim | nindent 12 }}
           ports:
             - name: http

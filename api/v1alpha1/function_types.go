@@ -49,6 +49,11 @@ type FunctionSpec struct {
 	// +optional
 	Env []corev1.EnvVar `json:"env,omitempty"`
 
+	// Args are passed to the image's entrypoint, such as an agent
+	// program's flags.
+	// +optional
+	Args []string `json:"args,omitempty"`
+
 	// ServiceAccountName is the identity the function runs as.
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`

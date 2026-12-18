@@ -1,0 +1,54 @@
+{{- /*
+Agents run as Functions: the Function controller makes the Knative Service
+and the dispatcher trigger, and the pod's projected service account token
+is what the agent exchanges at the Auth API. The image holds the agent
+program and its manifest; args pick them. The Auth API must list each
+agent (auth.config: agents[].workload = system:serviceaccount:{ns}:{name}).
+*/}}
+{{- $authURL := .Values.auth.url | default .Values.auth.issuer }}
+{{- range .Values.agents }}
+{{- $ctx := dict "root" $ "name" .name }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  image: {{ required "agents[].image is required" .image }}
+  serviceAccountName: {{ .name }}
+  args:
+    - {{ required "agents[].program is required" .program }}
+    - -agent={{ required "agents[].manifest is required" .manifest }}
+    - -project={{ $.Values.project }}
+    - -env={{ $.Values.env }}
+    - -nats={{ $.Values.nats.url }}
+    - -replicas={{ $.Values.nats.replicas }}
+    - -data=http://flyerbase-data:8080
+    - -storage=http://flyerbase-storage:8080
+    - -gateway=http://flyerbase-modelgw:8080
+    - -auth={{ $authURL }}
+    {{- range .args }}
+    - {{ . }}
+    {{- end }}
+  env:
+    {{- include "fb.otelEnv" (merge (dict "name" (printf "flyerbase-agent-%s" .name)) $) | trim | nindent 4 }}
+  {{- with .scaling }}
+  scaling:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  trigger:
+    {{- toYaml (required "agents[].trigger is required" .trigger) | nindent 4 }}
+  {{- with .delivery }}
+  delivery:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+---
+{{- end }}

@@ -26,6 +26,8 @@ spec:
   env:
     - name: SITE
       value: flyer-base.com
+  args: ["-verbose"]            # passed to the image's entrypoint
+  serviceAccountName: publisher # the identity it gets workload tokens for
   scaling:
     minScale: 0
     maxScale: 10
@@ -46,8 +48,9 @@ The controller:
 2. server-side applies a Knative Service of the same name, owned by the
    Function, with `networking.knative.dev/visibility: cluster-local` (event
    functions are reached by the dispatcher, not the internet), the scaling
-   annotations, and `FLYERBASE_PROJECT`, `FLYERBASE_ENV` and
-   `FLYERBASE_FUNCTION` in the environment, and a service account token
+   annotations, `args`, and `FLYERBASE_PROJECT`, `FLYERBASE_ENV` and
+   `FLYERBASE_FUNCTION` in the environment (a Function's own `env` can't
+   override these or `FLYERBASE_SA_TOKEN_FILE`), and a service account token
    projected with audience `flyerbase-auth` at the path in
    `FLYERBASE_SA_TOKEN_FILE`, which the function exchanges at the Auth API
    for its workload token;

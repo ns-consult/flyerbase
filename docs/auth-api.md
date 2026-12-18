@@ -54,6 +54,7 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:signInAnonymously` | New anonymous user. Returns a token and a refresh token. |
 | `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
+| `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, at the latest on refresh. 404 for an unknown uid. |
 
 `POST /v1/token` takes:
 
@@ -147,7 +148,9 @@ concurrent first sign-ins, without a lock or a table.
   "upstreams": [
     {"issuer": "https://keycloak.example/realms/acme-dev", "audience": "flyerbase-app", "kind": "user"},
     {"issuer": "https://kubernetes.default.svc.cluster.local", "audience": "flyerbase-auth",
-     "jwksUrl": "https://kubernetes.default.svc/openid/v1/jwks", "kind": "workload"}
+     "jwksUrl": "https://kubernetes.default.svc/openid/v1/jwks", "kind": "workload",
+     "caFile": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+     "tokenFile": "/var/run/secrets/kubernetes.io/serviceaccount/token"}
   ],
   "agents": [
     {"name": "flyer-extractor", "revision": "extractor-r1",
@@ -164,7 +167,10 @@ concurrent first sign-ins, without a lock or a table.
 
 Service account tokens should be projected with audience `flyerbase-auth`. The
 cluster's JWKS endpoint needs the Auth API to be allowed to read it (the
-`system:service-account-issuer-discovery` role). Agents are listed here until the
+`system:service-account-issuer-discovery` role, which every service account has
+by default) over the API server's own CA: `caFile` is the CA bundle to trust and
+`tokenFile` a bearer token, read again on each fetch. Both are optional, for
+issuers whose keys are public. Agents are listed here until the
 `Agent` resource and its controller exist.
 
 Flags: `-addr`, `-nats`, `-project`, `-env`, `-issuer`, `-keys` (a directory of

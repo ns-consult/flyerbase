@@ -55,7 +55,13 @@ func checkerScript() *modelgw.Script {
 	}}
 }
 
-func TestCheckerFlagsConflicts(t *testing.T) {
+func TestCheckerFlagsConflicts(t *testing.T) { checkerScenario(t, checkerScript()) }
+
+// The same scenario against the real model. Skipped without credentials.
+func TestCheckerLive(t *testing.T) { checkerScenario(t, liveProvider(t)) }
+
+func checkerScenario(t *testing.T, model modelgw.Provider) {
+	t.Helper()
 	s := dataStack(t)
 	_, js := testenv.NATS(t)
 	ctx := context.Background()
@@ -68,7 +74,7 @@ func TestCheckerFlagsConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := &agent.Runtime{Agent: a, Tools: tools, JS: js, Project: "demo", Env: "dev", Source: "//test/agents/flyer-checker",
-		DataURL: s.srv.URL, Model: inProcess{gateway(checkerScript()), a.Metadata.Name},
+		DataURL: s.srv.URL, Model: inProcess{gateway(model), a.Metadata.Name},
 		Tokens: delegated{a.Metadata.Name, a.Revision(), "events:read events:check"}}
 	if err := rt.Ensure(ctx, 1); err != nil {
 		t.Fatal(err)

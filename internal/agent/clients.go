@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
@@ -85,7 +87,7 @@ func (c httpClient) do(ctx context.Context, method, path string, in, out any) er
 	}
 	hc := c.http
 	if hc == nil {
-		hc = http.DefaultClient
+		hc = tracedClient
 	}
 	res, err := hc.Do(req)
 	if err != nil {
@@ -124,3 +126,7 @@ func (g Gateway) Complete(ctx context.Context, creds Credentials, r modelgw.Requ
 type ModelClient interface {
 	Complete(ctx context.Context, creds Credentials, r modelgw.Request) (modelgw.Response, error)
 }
+
+// tracedClient carries the session's trace to the platform APIs, so a
+// trace runs from the triggering write through the agent's own writes.
+var tracedClient = &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}

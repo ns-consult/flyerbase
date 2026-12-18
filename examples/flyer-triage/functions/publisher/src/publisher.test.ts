@@ -161,3 +161,24 @@ test("dry run: reads, but records the write and skips the webhook", async () => 
     srv.close();
   }
 });
+
+test("over HTTP: the publish joins the delivery's trace", async () => {
+  const { data, calls } = fakeData({ "events/e1": { status: "ok" } });
+  const srv = server({ data }).listen(0);
+  try {
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`;
+    const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    const res = await fetch(url, {
+      method: "POST", body: '{"new": {"status": "ok"}}',
+      headers: {
+        "ce-specversion": "1.0", "ce-id": "01TRIGGER", "ce-source": "//flyerbase",
+        "ce-type": DocumentUpdated, "ce-subject": "documents/events/e1", "content-type": "application/json",
+        traceparent: tp,
+      },
+    });
+    assert.equal(res.status, 204);
+    assert.equal(calls.find((c) => c.method === "PATCH")!.headers["traceparent"], tp);
+  } finally {
+    srv.close();
+  }
+});

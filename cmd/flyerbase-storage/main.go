@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -48,6 +49,7 @@ func run() error {
 	s3Bucket := flag.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	createBucket := flag.Bool("create-bucket", false, "create the physical bucket if it is missing (local development)")
+	ownerFolders := flag.String("owner-folders", "users", "comma-separated top-level folders whose second segment is the owner's uid, e.g. users,flyers")
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
@@ -98,7 +100,8 @@ func run() error {
 	api := &storage.API{
 		Blobs: blobs, Rules: &rules.Client{BaseURL: *rulesURL}, Auth: auth, JS: js,
 		Project: *project, Env: *env, MaxSize: *maxSize,
-		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/storage", *project, *env),
+		Source:       fmt.Sprintf("//flyerbase/projects/%s/envs/%s/storage", *project, *env),
+		OwnerFolders: strings.Split(*ownerFolders, ","),
 	}
 	if err := api.Ensure(ctx, *replicas); err != nil {
 		return fmt.Errorf("stream: %w", err)

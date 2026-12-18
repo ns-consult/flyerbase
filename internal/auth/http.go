@@ -37,6 +37,7 @@ func (s *Service) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/accounts:link", s.link)
 	mux.HandleFunc("POST /v1/token", s.token)
+	mux.HandleFunc("POST /v1/accounts:setClaims", s.setClaims)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -82,6 +83,39 @@ func (s *Service) link(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := s.Link(r.Context(), caller, body.IDToken)
 	s.write(w, t, err)
+}
+
+// setClaims sets a user's roles and custom claims. Body: {uid, roles,
+// claims}; the caller is a workload with the admin role.
+func (s *Service) setClaims(w http.ResponseWriter, r *http.Request) {
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		s.write(w, nil, ErrInvalidToken)
+		return
+	}
+	caller, err := s.Issuer.Verify(bearer)
+	if err != nil {
+		s.write(w, nil, err)
+		return
+	}
+	var body struct {
+		UID    string         `json:"uid"`
+		Roles  []string       `json:"roles"`
+		Claims map[string]any `json:"claims"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || body.UID == "" {
+		s.write(w, nil, ErrBadRequest)
+		return
+	}
+	u, err := s.SetUserClaims(r.Context(), caller, body.UID, body.Roles, body.Claims)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		reply(w, http.StatusNotFound, map[string]string{"error": "not_found", "error_description": err.Error()})
+	case err != nil:
+		s.write(w, nil, err)
+	default:
+		reply(w, http.StatusOK, map[string]any{"uid": u.UID, "roles": u.Roles, "claims": u.Custom})
+	}
 }
 
 // token is the OAuth token endpoint.

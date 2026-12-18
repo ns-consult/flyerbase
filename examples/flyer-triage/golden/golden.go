@@ -5,6 +5,7 @@
 package golden
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -28,6 +29,16 @@ type Case struct {
 	Expect Fields `json:"expect"`
 	// Image is the flyer's path.
 	Image string `json:"-"`
+}
+
+//go:embed cases.json
+var embedded []byte
+
+// Cases are the golden cases built into the binary, without image paths.
+func Cases() []Case {
+	var cs []Case
+	_ = json.Unmarshal(embedded, &cs)
+	return cs
 }
 
 // Load reads cases.json in dir.

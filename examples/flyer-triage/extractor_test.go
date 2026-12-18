@@ -75,7 +75,7 @@ func TestExtractorSchemaRejectsBadOutput(t *testing.T) {
 
 // The golden set against the real model. Skipped without credentials.
 func TestGoldenSetLive(t *testing.T) {
-	liveKey(t)
+	model := liveProvider(t)
 	cases, err := golden.Load("golden")
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestGoldenSetLive(t *testing.T) {
 	perfect := 0
 	for _, c := range cases {
 		data := newCapture(t)
-		rt := extractorRuntime(t, js, data.srv.URL, st.URL, modelgw.NewAnthropic())
+		rt := extractorRuntime(t, js, data.srv.URL, st.URL, model)
 		ended, err := rt.Handle(context.Background(), upload(t, "alice", c.ID))
 		if err != nil {
 			t.Fatalf("%s: %v", c.ID, err)

@@ -2,9 +2,12 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +30,12 @@ type Upstream struct {
 	// Kind is "user" for identity providers, "workload" for service
 	// account issuers. A token is only accepted where its kind fits.
 	Kind string `json:"kind"`
+	// CAFile and TokenFile are for an issuer that only serves its keys to
+	// authenticated callers over a private CA, such as the cluster's own
+	// API server (https://kubernetes.default.svc/openid/v1/jwks): the CA
+	// bundle to trust and a bearer token file, read on each fetch.
+	CAFile    string `json:"caFile,omitempty"`
+	TokenFile string `json:"tokenFile,omitempty"`
 }
 
 // UpstreamClaims is what the Auth API reads from upstream tokens.
@@ -131,7 +140,7 @@ func (v *Verifier) fetch(ctx context.Context, up *Upstream) (jose.JSONWebKeySet,
 		var disc struct {
 			JWKSURI string `json:"jwks_uri"`
 		}
-		if err := v.getJSON(ctx, strings.TrimSuffix(up.Issuer, "/")+"/.well-known/openid-configuration", &disc); err != nil {
+		if err := v.getJSON(ctx, up, strings.TrimSuffix(up.Issuer, "/")+"/.well-known/openid-configuration", &disc); err != nil {
 			return set, err
 		}
 		if disc.JWKSURI == "" {
@@ -139,18 +148,36 @@ func (v *Verifier) fetch(ctx context.Context, up *Upstream) (jose.JSONWebKeySet,
 		}
 		u = disc.JWKSURI
 	}
-	err := v.getJSON(ctx, u, &set)
+	err := v.getJSON(ctx, up, u, &set)
 	return set, err
 }
 
-func (v *Verifier) getJSON(ctx context.Context, url string, out any) error {
+func (v *Verifier) getJSON(ctx context.Context, up *Upstream, url string, out any) error {
 	c := v.Client
 	if c == nil {
 		c = &http.Client{Timeout: 5 * time.Second}
 	}
+	if up.CAFile != "" {
+		pem, err := os.ReadFile(up.CAFile)
+		if err != nil {
+			return err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return fmt.Errorf("%s: no certificates", up.CAFile)
+		}
+		c = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
+	}
+	if up.TokenFile != "" {
+		tok, err := os.ReadFile(up.TokenFile)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
 	}
 	resp, err := c.Do(req)
 	if err != nil {

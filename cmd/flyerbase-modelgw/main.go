@@ -21,6 +21,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/examples/flyer-triage/stub"
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
@@ -46,6 +47,8 @@ func run() error {
 	issuer := flag.String("issuer", "", "token issuer; agent bearer tokens are verified against its JWKS")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload unverified (tests and local development only)")
 	replicas := flag.Int("replicas", 1, "agents stream and budget bucket replicas")
+	geminiProject := flag.String("gemini-project", os.Getenv("GOOGLE_CLOUD_PROJECT"), "Google Cloud project for Gemini on Vertex AI (workload identity); empty uses GEMINI_API_KEY")
+	geminiLocation := flag.String("gemini-location", "global", "Vertex AI location for Gemini")
 	flag.Parse()
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
@@ -61,7 +64,7 @@ func run() error {
 
 	g := &modelgw.Gateway{
 		Models: map[string]v1alpha1.ModelSpec{}, Budgets: map[string]int{}, DefaultBudget: *defBudget,
-		Providers: map[string]modelgw.Provider{"anthropic": modelgw.NewAnthropic()},
+		Providers: map[string]modelgw.Provider{"anthropic": modelgw.NewAnthropic(), stub.ProviderName: stub.Provider()},
 		Project:   *project, Env: *env, Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/modelgw", *project, *env),
 		Auth: caller.Authenticator{TrustPayloadHeader: *trustHeader},
 	}
@@ -75,6 +78,16 @@ func run() error {
 			return err
 		}
 		g.Models[m.Metadata.Name] = m.Spec
+	}
+	for name, m := range g.Models {
+		if m.Provider != "gemini" || g.Providers["gemini"] != nil {
+			continue
+		}
+		gem, err := modelgw.NewGemini(*geminiProject, *geminiLocation)
+		if err != nil {
+			return fmt.Errorf("model %s: %w", name, err)
+		}
+		g.Providers["gemini"] = gem
 	}
 	if len(g.Models) == 0 {
 		return fmt.Errorf("no Model manifests in %s", *models)

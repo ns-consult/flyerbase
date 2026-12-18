@@ -67,7 +67,7 @@ export function workloadToken(authURL: string, saTokenFile: string, f: typeof fe
 
 /**
  * The causality headers for a write made in reaction to event: same
- * correlation id, the event as cause, its hops, taint and approval. The
+ * correlation id, the event as cause, its hops, taint, approval and trace. The
  * Data API refuses the write if they don't fit the chain.
  */
 export function causeOf(event: CloudEvent<unknown>): Record<string, string> {
@@ -80,6 +80,7 @@ export function causeOf(event: CloudEvent<unknown>): Record<string, string> {
   set("Ce-Hops", event.hops ?? 0);
   set("Ce-Taint", event.taint);
   set("Ce-Approvalid", event.approvalid);
+  set("traceparent", event.traceparent);
   return h;
 }
 
