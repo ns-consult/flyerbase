@@ -17,6 +17,21 @@ export interface CachedQuery {
   readAt: number;
 }
 
+/** A write made while the server was out of reach, waiting to be sent. */
+export interface PendingWrite {
+  /** Set by the cache: the order writes are sent in. */
+  seq?: number;
+  op: "create" | "set" | "update" | "delete";
+  path: string;
+  data?: Data;
+  /**
+   * The If-Match precondition: the version the write was based on (0: the
+   * document must not exist), or "previous" for the version the previous
+   * pending write to the same path produces. Undefined sends none.
+   */
+  ifVersion?: number | "previous";
+}
+
 /**
  * Where the client keeps documents and query results. putDocs keeps, for
  * each path, the state with the highest version, so an older response that
@@ -27,6 +42,12 @@ export interface Cache {
   putDocs(docs: CachedDoc[]): Promise<void>;
   getQuery(key: string): Promise<CachedQuery | undefined>;
   putQuery(key: string, q: CachedQuery): Promise<void>;
+  /** Appends a write to the queue and returns it with its seq. */
+  addPending(w: PendingWrite): Promise<PendingWrite>;
+  /** The queued writes, oldest first. */
+  pending(): Promise<PendingWrite[]>;
+  removePending(seq: number): Promise<void>;
+  /** Removes everything, including writes not yet sent. */
   clear(): Promise<void>;
 }
 
@@ -34,6 +55,8 @@ export interface Cache {
 export function memoryCache(): Cache {
   const docs = new Map<string, CachedDoc>();
   const queries = new Map<string, CachedQuery>();
+  const queue = new Map<number, PendingWrite>();
+  let seq = 0;
   return {
     async getDoc(path) {
       const d = docs.get(path);
@@ -53,9 +76,21 @@ export function memoryCache(): Cache {
       const cur = queries.get(key);
       if (!cur || q.readAt >= cur.readAt) queries.set(key, structuredClone(q));
     },
+    async addPending(w) {
+      const out = { ...structuredClone(w), seq: ++seq };
+      queue.set(out.seq, out);
+      return structuredClone(out);
+    },
+    async pending() {
+      return [...queue.values()].sort((a, b) => a.seq! - b.seq!).map((w) => structuredClone(w));
+    },
+    async removePending(n) {
+      queue.delete(n);
+    },
     async clear() {
       docs.clear();
       queries.clear();
+      queue.clear();
     },
   };
 }
@@ -68,10 +103,13 @@ export function indexedDBCache(name = "flyerbase", idb: IDBFactory = globalThis.
   let opened: Promise<IDBDatabase> | undefined;
   const db = () =>
     (opened ??= new Promise((resolve, reject) => {
-      const req = idb.open(name, 1);
-      req.onupgradeneeded = () => {
-        req.result.createObjectStore("docs", { keyPath: "path" });
-        req.result.createObjectStore("queries", { keyPath: "key" });
+      const req = idb.open(name, 2);
+      req.onupgradeneeded = (ev) => {
+        if (ev.oldVersion < 1) {
+          req.result.createObjectStore("docs", { keyPath: "path" });
+          req.result.createObjectStore("queries", { keyPath: "key" });
+        }
+        if (ev.oldVersion < 2) req.result.createObjectStore("pending", { keyPath: "seq", autoIncrement: true });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -120,10 +158,22 @@ export function indexedDBCache(name = "flyerbase", idb: IDBFactory = globalThis.
         const cur = await req<CachedQuery | undefined>(s.get(key));
         if (!cur || q.readAt >= cur.readAt) await req(s.put({ key, ...q }));
       }),
+    addPending: (w) =>
+      tx(["pending"], "readwrite", async (t) => {
+        const { seq: _, ...rest } = w;
+        const key = await req(t.objectStore("pending").add(rest));
+        return { ...rest, seq: Number(key) };
+      }),
+    pending: () => tx(["pending"], "readonly", (t) => req<PendingWrite[]>(t.objectStore("pending").getAll())),
+    removePending: (n) =>
+      tx(["pending"], "readwrite", async (t) => {
+        await req(t.objectStore("pending").delete(n));
+      }),
     clear: () =>
-      tx(["docs", "queries"], "readwrite", async (t) => {
+      tx(["docs", "queries", "pending"], "readwrite", async (t) => {
         await req(t.objectStore("docs").clear());
         await req(t.objectStore("queries").clear());
+        await req(t.objectStore("pending").clear());
       }),
   };
 }

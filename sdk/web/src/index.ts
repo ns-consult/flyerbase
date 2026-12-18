@@ -1,10 +1,17 @@
 // Flyerbase web SDK: a client for the Data API and the realtime gateway.
 // See sdk/web/README.md.
 
-import type { Cache, CachedDoc } from "./cache.js";
+import type { Cache, CachedDoc, PendingWrite } from "./cache.js";
 import { readEvents } from "./sse.js";
 
-export { indexedDBCache, memoryCache, type Cache, type CachedDoc, type CachedQuery } from "./cache.js";
+export {
+  indexedDBCache,
+  memoryCache,
+  type Cache,
+  type CachedDoc,
+  type CachedQuery,
+  type PendingWrite,
+} from "./cache.js";
 
 export type Data = { [field: string]: unknown };
 
@@ -27,6 +34,18 @@ export interface FlyerbaseOptions {
    * indexedDBCache(name). Without one, every read goes to the server.
    */
   cache?: Cache;
+  /**
+   * With a cache: keep document writes that can't reach the server and send
+   * them, in order, when it is back. Each is sent with the version it was
+   * based on, so one that lost to another change fails with 409 instead of
+   * overwriting it.
+   */
+  offlineWrites?: boolean;
+  /**
+   * Called when a queued write is refused on replay: a 409 conflict, or the
+   * rules saying no. The write is dropped and the document re-read.
+   */
+  onWriteError?: (write: PendingWrite, error: FlyerbaseError) => void;
 }
 
 /**
@@ -167,6 +186,13 @@ export class Flyerbase {
   readonly cache?: Cache;
   private readonly token: TokenSource;
   private readonly fetchFn: typeof fetch;
+  private readonly queueing: boolean;
+  private readonly onWriteError?: (write: PendingWrite, error: FlyerbaseError) => void;
+  private readonly waiters = new Map<number, { resolve(r: WriteResult): void; reject(e: unknown): void }>();
+  private flushing?: Promise<void>;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private retryDelay = 1000;
+  private chain: Promise<void> = Promise.resolve();
 
   constructor(opts: FlyerbaseOptions) {
     this.url = opts.url.replace(/\/+$/, "");
@@ -174,6 +200,175 @@ export class Flyerbase {
     this.token = opts.token;
     this.fetchFn = opts.fetch ?? globalThis.fetch.bind(globalThis);
     this.cache = opts.cache;
+    this.queueing = Boolean(opts.offlineWrites && opts.cache);
+    this.onWriteError = opts.onWriteError;
+    if (this.queueing) {
+      const g = globalThis as { addEventListener?: (type: string, fn: () => void) => void };
+      g.addEventListener?.("online", () => void this.flushPendingWrites());
+      void this.flushPendingWrites(); // writes left from an earlier session
+    }
+  }
+
+  /** The writes waiting for the server, oldest first. */
+  async pendingWrites(): Promise<PendingWrite[]> {
+    return (await this.cached((c) => c.pending())) ?? [];
+  }
+
+  /**
+   * Sends queued writes now, in order. It stops at the first one the server
+   * can't be reached for, and tries again later on its own.
+   */
+  flushPendingWrites(): Promise<void> {
+    this.flushing ??= this.flush().finally(() => (this.flushing = undefined));
+    return this.flushing;
+  }
+
+  private async flush(): Promise<void> {
+    const c = this.cache;
+    if (!c) return;
+    const versions = new Map<string, number>(); // version each replayed write produced
+    const failed = new Set<string>(); // paths whose earlier queued write was refused
+    for (const w of await this.pendingWrites()) {
+      const ifVersion =
+        w.ifVersion === "previous"
+          ? (versions.get(w.path) ?? (await this.cached((c) => c.getDoc(w.path)))?.version)
+          : w.ifVersion;
+      let r: WriteResult;
+      try {
+        // A write based on a refused one is refused too: what it built on
+        // never reached the server.
+        if (w.ifVersion === "previous" && failed.has(w.path)) {
+          throw new FlyerbaseError(409, `${w.path}: based on a queued write that failed`);
+        }
+        r = await this.send({ ...w, ifVersion });
+      } catch (e) {
+        if (unreachable(e)) {
+          this.scheduleRetry();
+          return;
+        }
+        await this.cached((c) => c.removePending(w.seq!));
+        versions.delete(w.path);
+        failed.add(w.path);
+        this.settle(w.seq!, undefined, e);
+        if (e instanceof FlyerbaseError) this.onWriteError?.(w, e);
+        // The local state assumed the write; read what the server has.
+        await this.doc(w.path)
+          .get({ source: "server" })
+          .catch(() => undefined);
+        continue;
+      }
+      versions.set(w.path, r.version);
+      await this.applyToCache(w, r.version);
+      await this.cached((c) => c.removePending(w.seq!));
+      this.settle(w.seq!, r);
+    }
+    this.retryDelay = 1000;
+  }
+
+  private settle(seq: number, r?: WriteResult, e?: unknown) {
+    const w = this.waiters.get(seq);
+    if (!w) return; // queued by an earlier session
+    this.waiters.delete(seq);
+    if (r) w.resolve(r);
+    else w.reject(e);
+  }
+
+  private scheduleRetry() {
+    if (this.retryTimer) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.flushPendingWrites();
+    }, this.retryDelay);
+    (this.retryTimer as { unref?: () => void }).unref?.();
+    this.retryDelay = Math.min(this.retryDelay * 2, 30_000);
+  }
+
+  /**
+   * @internal A document write: sent now, or queued when offline. With
+   * offlineWrites, writes are sent or queued one at a time, in the order
+   * they were made, so a write never overtakes one queued before it.
+   */
+  write(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
+    if (!this.queueing) return this.writeNow(w);
+    // The chain waits until each write is sent or queued, not until a
+    // queued write reaches the server.
+    const step = this.chain.then(() => this.sendOrQueue(w));
+    this.chain = step.then(
+      () => undefined,
+      () => undefined,
+    );
+    return step.then((s) => s.done);
+  }
+
+  private async sendOrQueue(w: PendingWrite & { ifVersion?: number }): Promise<{ done: Promise<WriteResult> }> {
+    if ((await this.pendingWrites()).length > 0) return this.enqueue(w);
+    try {
+      return { done: Promise.resolve(await this.writeNow(w)) };
+    } catch (e) {
+      if (unreachable(e)) return this.enqueue(w);
+      throw e;
+    }
+  }
+
+  private async writeNow(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
+    const r = await this.send(w);
+    await this.applyToCache(w, r.version);
+    return r;
+  }
+
+  /** Queues w and applies it to the cache; done settles when it is sent. */
+  private async enqueue(w: PendingWrite & { ifVersion?: number }): Promise<{ done: Promise<WriteResult> }> {
+    const queued = await this.cached(async (c) => {
+      const cur = await c.getDoc(w.path);
+      let ifVersion: number | "previous" | undefined = w.ifVersion;
+      if (ifVersion === undefined && w.op !== "create") {
+        if ((await c.pending()).some((p) => p.path === w.path)) ifVersion = "previous";
+        else if (cur) ifVersion = cur.data ? cur.version : 0;
+      }
+      const added = await c.addPending({ ...w, data: w.data && structuredClone(w.data), ifVersion });
+      // Show the write locally at the version it is based on.
+      await this.applyToCache(w, cur?.version ?? 0);
+      return added;
+    });
+    if (!queued) throw new Error("flyerbase: could not queue the write");
+    const done = new Promise<WriteResult>((resolve, reject) => this.waiters.set(queued.seq!, { resolve, reject }));
+    this.scheduleRetry();
+    return { done };
+  }
+
+  private send(w: PendingWrite & { ifVersion?: number | "previous" }): Promise<WriteResult> {
+    const doc = `/v1/documents/${encodePath(w.path)}`;
+    const h = typeof w.ifVersion === "number" ? ifMatch({ ifVersion: w.ifVersion }) : undefined;
+    switch (w.op) {
+      case "create":
+        return this.request("POST", doc, w.data);
+      case "set":
+        return this.request("PUT", doc, w.data, h);
+      case "update": {
+        const mask = Object.keys(w.data ?? {}).join(",");
+        return this.request("PATCH", `${doc}?updateMask=${encodeURIComponent(mask)}`, w.data, h);
+      }
+      case "delete":
+        return this.request("DELETE", doc, undefined, h);
+    }
+  }
+
+  /** The cache after w, at version. An update needs a cached copy to apply to. */
+  private applyToCache(w: PendingWrite, version: number): Promise<void | undefined> {
+    return this.cached(async (c) => {
+      switch (w.op) {
+        case "create":
+        case "set":
+          return c.putDocs([{ path: w.path, data: structuredClone(w.data), version }]);
+        case "update": {
+          const cur = await c.getDoc(w.path);
+          if (cur?.data) await c.putDocs([{ path: w.path, data: applyUpdate(cur.data, w.data ?? {}), version }]);
+          return;
+        }
+        case "delete":
+          return c.putDocs([{ path: w.path, version }]);
+      }
+    });
   }
 
   /**
@@ -306,48 +501,26 @@ export class DocumentReference {
     return cachedSnapshot(c);
   }
 
-  /** Creates the document; fails with 409 if it exists. */
-  async create(data: Data): Promise<WriteResult> {
-    const w = await this.db.request<WriteResult>("POST", `/v1/documents/${encodePath(this.path)}`, data);
-    await this.db.cached((c) => c.putDocs([{ path: this.path, data: structuredClone(data), version: w.version }]));
-    return w;
+  /**
+   * Creates the document; fails with 409 if it exists. With offlineWrites,
+   * this and the other writes resolve once the server has the write.
+   */
+  create(data: Data): Promise<WriteResult> {
+    return this.db.write({ op: "create", path: this.path, data });
   }
 
   /** Writes the whole document, creating it if needed. */
-  async set(data: Data, opts: WriteOptions = {}): Promise<WriteResult> {
-    const w = await this.db.request<WriteResult>("PUT", `/v1/documents/${encodePath(this.path)}`, data, ifMatch(opts));
-    await this.db.cached((c) => c.putDocs([{ path: this.path, data: structuredClone(data), version: w.version }]));
-    return w;
+  set(data: Data, opts: WriteOptions = {}): Promise<WriteResult> {
+    return this.db.write({ op: "set", path: this.path, data, ifVersion: opts.ifVersion });
   }
 
   /** Changes the given fields (dotted paths allowed); the document must exist. */
-  async update(fields: Data, opts: WriteOptions = {}): Promise<WriteResult> {
-    const mask = Object.keys(fields).join(",");
-    const w = await this.db.request<WriteResult>(
-      "PATCH",
-      `/v1/documents/${encodePath(this.path)}?updateMask=${encodeURIComponent(mask)}`,
-      fields,
-      ifMatch(opts),
-    );
-    // Apply the update to a cached copy; without one there is nothing to
-    // update, since the cache never holds partial documents.
-    await this.db.cached(async (c) => {
-      const cur = await c.getDoc(this.path);
-      if (!cur?.data) return;
-      await c.putDocs([{ path: this.path, data: applyUpdate(cur.data, fields), version: w.version }]);
-    });
-    return w;
+  update(fields: Data, opts: WriteOptions = {}): Promise<WriteResult> {
+    return this.db.write({ op: "update", path: this.path, data: fields, ifVersion: opts.ifVersion });
   }
 
-  async delete(opts: WriteOptions = {}): Promise<WriteResult> {
-    const w = await this.db.request<WriteResult>(
-      "DELETE",
-      `/v1/documents/${encodePath(this.path)}`,
-      undefined,
-      ifMatch(opts),
-    );
-    await this.db.cached((c) => c.putDocs([{ path: this.path, version: w.version }]));
-    return w;
+  delete(opts: WriteOptions = {}): Promise<WriteResult> {
+    return this.db.write({ op: "delete", path: this.path, ifVersion: opts.ifVersion });
   }
 
   /** Listens to the document. The first call has the current state. */
