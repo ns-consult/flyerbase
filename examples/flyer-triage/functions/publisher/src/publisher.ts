@@ -3,7 +3,7 @@
 // checker flagged, once a person granted an approval for it. See
 // ../../README.md.
 import type { CloudEvent } from "cloudevents";
-import { causeOf, DataAPI, HTTPError } from "./flyerbase.js";
+import { causeOf, DataAPI, HTTPError, type Write } from "./flyerbase.js";
 
 const prefix = "dev.flyerbase.";
 export const DocumentUpdated = prefix + "document.v1.updated";
@@ -35,8 +35,12 @@ export type Outcome = "published" | "already-published" | "skipped";
  * an event already published is left alone, and publishedAt is the time of
  * the triggering event, not of the delivery, so a retry writes the same
  * values. The webhook gets the trigger id as its idempotency key.
+ *
+ * With dryRun (a rollout mirroring the event to a candidate revision), reads
+ * still happen but the write is appended to dryRun and the webhook is not
+ * called.
  */
-export async function handle(event: CloudEvent<DocumentData>, deps: Deps): Promise<Outcome> {
+export async function handle(event: CloudEvent<DocumentData>, deps: Deps, dryRun?: Write[]): Promise<Outcome> {
   const log = deps.log ?? (() => {});
   if (typeof event.data !== "object" || event.data === null) {
     throw new Rejected("expected JSON object data");
@@ -73,6 +77,11 @@ export async function handle(event: CloudEvent<DocumentData>, deps: Deps): Promi
     return "already-published";
   }
   const publishedAt = event.time ?? new Date().toISOString();
+  if (dryRun) {
+    dryRun.push({ method: "PATCH", path: `events/${id}`, updateMask: "published,publishedAt", body: { published: true, publishedAt } });
+    log({ msg: "would publish (dry run)", event: id, trigger: event.id });
+    return "published";
+  }
   try {
     await deps.data.update(`events/${id}`, { published: true, publishedAt }, causeOf(event));
   } catch (err) {

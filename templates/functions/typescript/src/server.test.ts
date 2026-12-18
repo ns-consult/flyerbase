@@ -2,8 +2,9 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { server } from "./server.js";
+import { DataAPI, DRY_RUN_TYPE, type Data } from "./flyerbase.js";
 
-const srv = server().listen(0);
+const srv = server(undefined).listen(0);
 after(() => srv.close());
 const url = () => `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`;
 
@@ -27,4 +28,57 @@ test("dead-letters non-object data", async () => {
 test("dead-letters a request that is not a CloudEvent", async () => {
   const res = await fetch(url(), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.equal(res.status, 400);
+});
+
+/** A Data API that records every request. */
+function fakeData() {
+  const calls: { method: string; url: string; headers: Record<string, string> }[] = [];
+  const f = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    calls.push({ method: init?.method ?? "GET", url: url.pathname + url.search, headers: (init?.headers ?? {}) as Record<string, string> });
+    if ((init?.method ?? "GET") === "GET") return Response.json({ path: "events/e1", data: { title: "Jazz night" }, version: 3 });
+    return Response.json({});
+  }) as typeof fetch;
+  return { api: new DataAPI("http://data", async () => "tok", f), calls };
+}
+
+const summarize = async (_e: unknown, db: Data) => {
+  const doc = await db.get("events/e1");
+  await db.update("summaries/e1", { title: doc?.data.title, seen: true });
+};
+
+test("dry run records writes and answers with them", async () => {
+  const { api, calls } = fakeData();
+  const s = server(api, summarize).listen(0);
+  try {
+    const res = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/`, {
+      method: "POST", headers: { ...headers, "ce-flyerbasedryrun": "true" }, body: "{}",
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("ce-type"), DRY_RUN_TYPE);
+    const body = (await res.json()) as { writes: { method: string; path: string; updateMask: string }[] };
+    assert.deepEqual(body.writes.map((w) => [w.method, w.path, w.updateMask]), [["PATCH", "summaries/e1", "seen,title"]]);
+    assert.deepEqual(calls.map((c) => c.method), ["GET"]);
+  } finally {
+    s.close();
+  }
+});
+
+test("live run writes with the event as cause", async () => {
+  const { api, calls } = fakeData();
+  const s = server(api, summarize).listen(0);
+  try {
+    const res = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/`, {
+      method: "POST", headers: { ...headers, "ce-correlationid": "corr1", "ce-hops": "2" }, body: "{}",
+    });
+    assert.equal(res.status, 204);
+    assert.deepEqual(calls.map((c) => c.method), ["GET", "PATCH"]);
+    assert.equal(calls[1].url, "/v1/documents/summaries/e1?updateMask=seen%2Ctitle");
+    assert.equal(calls[1].headers["Ce-Causationid"], headers["ce-id"]);
+    assert.equal(calls[1].headers["Ce-Correlationid"], "corr1");
+    assert.equal(calls[1].headers["Ce-Hops"], "2");
+    assert.equal(calls[1].headers.authorization, "Bearer tok");
+  } finally {
+    s.close();
+  }
 });

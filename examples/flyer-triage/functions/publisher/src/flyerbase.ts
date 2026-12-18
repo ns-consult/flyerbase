@@ -2,6 +2,25 @@
 import { readFile } from "node:fs/promises";
 import type { CloudEvent } from "cloudevents";
 
+/** Set by the dispatcher on events mirrored to a candidate revision. */
+export const DRY_RUN_EXTENSION = "flyerbasedryrun";
+/** The type of the event a function answers a dry run with. */
+export const DRY_RUN_TYPE = "dev.flyerbase.function.v1.dryrun";
+
+/** Whether event is a mirrored delivery whose side effects must be recorded, not made. */
+export function isDryRun(event: CloudEvent<unknown>): boolean {
+  const v = String(event[DRY_RUN_EXTENSION] ?? "").toLowerCase();
+  return v === "true" || v === "1";
+}
+
+/** A write a dry run recorded instead of sending. */
+export interface Write {
+  method: "PUT" | "PATCH" | "DELETE";
+  path: string;
+  updateMask?: string;
+  body?: unknown;
+}
+
 /** A document as the Data API returns it. */
 export interface Doc<T = Record<string, unknown>> {
   path: string;

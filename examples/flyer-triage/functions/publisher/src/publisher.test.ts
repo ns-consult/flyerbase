@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { CloudEvent } from "cloudevents";
-import { DataAPI } from "./flyerbase.js";
+import { DataAPI, DRY_RUN_TYPE } from "./flyerbase.js";
 import { ApprovalGranted, DocumentUpdated, handle, Rejected, type DocumentData } from "./publisher.js";
 import { server } from "./server.js";
 
@@ -129,6 +129,34 @@ test("over HTTP: 204 on success, 400 to dead-letter, 500 to retry", async () => 
     assert.equal((await post('{"new": {"status": "ok"}}')).status, 204);
     assert.equal((await post('"just a string"')).status, 400);
     assert.equal((await post("{}", { "content-type": "application/json" })).status, 400);
+  } finally {
+    srv.close();
+  }
+});
+
+test("dry run: reads, but records the write and skips the webhook", async () => {
+  const { data, calls } = fakeData({
+    "events/e2": { title: "Quiz", status: "flagged" }, "events/e1": { status: "ok" },
+  });
+  const hooks: string[] = [];
+  const srv = server({ data, webhook: async (b) => { hooks.push(b.id); } }).listen(0);
+  try {
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "ce-specversion": "1.0", "ce-id": "01APPROVAL", "ce-source": "//flyerbase", "ce-type": ApprovalGranted,
+        "ce-subject": "documents/approvals/a1", "ce-approvalid": "a1", "ce-flyerbasedryrun": "true",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ new: { event: "e2", decision: "granted" } }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("ce-type"), DRY_RUN_TYPE);
+    const { writes } = (await res.json()) as { writes: { method: string; path: string; updateMask: string }[] };
+    assert.deepEqual(writes.map((w) => [w.method, w.path, w.updateMask]), [["PATCH", "events/e2", "published,publishedAt"]]);
+    assert.deepEqual(calls.map((c) => c.method), ["GET"]);
+    assert.deepEqual(hooks, []);
   } finally {
     srv.close();
   }

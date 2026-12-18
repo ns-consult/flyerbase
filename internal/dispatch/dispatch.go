@@ -339,7 +339,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	u, target, split := w.route(key)
 	span.SetAttributes(attribute.String("flyerbase.target", target))
 	start := time.Now()
-	res, status, ra := w.deliver(sctx, u, m.Data(), md, false)
+	res, status, ra, _ := w.deliver(sctx, u, m.Data(), md, false)
 	span.SetAttributes(attribute.Int("http.response.status_code", status), attribute.String("flyerbase.outcome", res.String()))
 	if res != delivered {
 		span.SetStatus(codes.Error, res.String())
@@ -371,13 +371,14 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	}
 }
 
-// deliver POSTs the event as a binary-mode CloudEvent.
-func (w *worker) deliver(ctx context.Context, url string, raw []byte, md *jetstream.MsgMetadata, dryRun bool) (outcome, int, time.Duration) {
+// deliver POSTs the event as a binary-mode CloudEvent. For a dry run it
+// also returns the answer, if it is a dry-run result event.
+func (w *worker) deliver(ctx context.Context, url string, raw []byte, md *jetstream.MsgMetadata, dryRun bool) (outcome, int, time.Duration, []byte) {
 	ctx, cancel := context.WithTimeout(ctx, w.t.Timeout)
 	defer cancel()
 	req, err := BinaryRequest(ctx, url, raw)
 	if err != nil {
-		return permanent, 0, 0
+		return permanent, 0, 0, nil
 	}
 	if dryRun {
 		req.Header.Set(DryRunHeader, "true")
@@ -392,21 +393,25 @@ func (w *worker) deliver(ctx context.Context, url string, raw []byte, md *jetstr
 	resp, err := w.client.Do(req)
 	if err != nil {
 		w.log.Warn("deliver", "err", err, "attempt", md.NumDelivered)
-		return retry, 0, 0
+		return retry, 0, 0, nil
+	}
+	var answer []byte
+	if dryRun && resp.Header.Get("Ce-Type") == DryRunResultType {
+		answer, _ = io.ReadAll(io.LimitReader(resp.Body, maxDryRunAnswer+1))
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	_ = resp.Body.Close()
 	switch {
 	case resp.StatusCode < 300:
-		return delivered, resp.StatusCode, 0
+		return delivered, resp.StatusCode, 0, answer
 	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		var ra time.Duration
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			ra = time.Duration(s) * time.Second
 		}
-		return retry, resp.StatusCode, ra
+		return retry, resp.StatusCode, ra, nil
 	default:
-		return permanent, resp.StatusCode, 0
+		return permanent, resp.StatusCode, 0, nil
 	}
 }
 
@@ -492,13 +497,16 @@ type metrics struct {
 	deliveries  metric.Int64Counter
 	latency     metric.Float64Histogram
 	deadLetters metric.Int64Counter
+	comparisons metric.Int64Counter
 }
 
 func newMetrics() *metrics {
 	d, _ := meter.Int64Counter("flyerbase.dispatch.deliveries", metric.WithDescription("delivery attempts by outcome"))
 	l, _ := meter.Float64Histogram("flyerbase.dispatch.latency", metric.WithUnit("s"), metric.WithDescription("delivery attempt duration"))
 	dl, _ := meter.Int64Counter("flyerbase.dispatch.dead_letters", metric.WithDescription("events dead-lettered by reason"))
-	return &metrics{deliveries: d, latency: l, deadLetters: dl}
+	c, _ := meter.Int64Counter("flyerbase.dispatch.shadow_comparisons",
+		metric.WithDescription("dry-run comparisons of stable and candidate by result"))
+	return &metrics{deliveries: d, latency: l, deadLetters: dl, comparisons: c}
 }
 
 // record counts one delivery attempt. target is default, or stable,

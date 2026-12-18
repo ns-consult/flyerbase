@@ -1,6 +1,7 @@
 // A Flyerbase event function in TypeScript. Replace handle with your logic.
 // See docs/functions.md.
 import type { CloudEvent } from "cloudevents";
+import type { Data } from "./flyerbase.js";
 
 /** The data of dev.flyerbase.document.v1.* events. */
 export interface DocumentData {
@@ -22,13 +23,18 @@ export function log(fields: Record<string, unknown>): void {
 /**
  * Runs once per delivery. Delivery is at least once, so make it safe to
  * repeat for the same event id.
+ *
+ * Write back through db: its writes carry the event as their cause, and
+ * when the event is a dry run (a rollout mirroring events to a candidate)
+ * they are recorded, not sent. Anything else with side effects, such as a
+ * third-party API, must check db.dryRun itself and skip the call.
  */
-export async function handle(event: CloudEvent<DocumentData>): Promise<void> {
+export async function handle(event: CloudEvent<DocumentData>, db: Data): Promise<void> {
   if (typeof event.data !== "object" || event.data === null) {
     throw new Rejected("expected JSON object data");
   }
   log({
     msg: "event", id: event.id, type: event.type, subject: event.subject,
-    by: event.authid, hops: event.hops, new: event.data.new,
+    by: event.authid, hops: event.hops, dryRun: db.dryRun, new: event.data.new,
   });
 }

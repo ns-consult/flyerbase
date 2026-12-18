@@ -22,7 +22,12 @@ type documentData struct {
 // handle runs once per delivery. Delivery is at least once, so make it safe
 // to repeat for the same e.ID(). Return nil (2xx) when done, a retryable
 // result (5xx) to try again later, or a 4xx to dead-letter the event.
-func handle(ctx context.Context, e cloudevents.Event) cloudevents.Result {
+//
+// Write back through db: its writes carry e as their cause, and when e is a
+// dry run (a rollout mirroring events to a candidate) they are recorded,
+// not sent. Anything else with side effects, such as a third-party API,
+// must check db.DryRun() itself and skip the call.
+func handle(ctx context.Context, e cloudevents.Event, db *Data) cloudevents.Result {
 	var data documentData
 	if err := e.DataAs(&data); err != nil {
 		return cehttp.NewResult(http.StatusBadRequest, "data: %v", err)
@@ -30,7 +35,7 @@ func handle(ctx context.Context, e cloudevents.Event) cloudevents.Result {
 	ext := e.Extensions()
 	slog.InfoContext(ctx, "event",
 		"id", e.ID(), "type", e.Type(), "subject", e.Subject(),
-		"by", ext["authid"], "hops", ext["hops"], "new", data.New)
+		"by", ext["authid"], "hops", ext["hops"], "dryRun", db.DryRun(), "new", data.New)
 	return cloudevents.ResultACK
 }
 
@@ -43,9 +48,8 @@ func main() {
 		slog.Error("client", "err", err)
 		os.Exit(1)
 	}
-	if err := c.StartReceiver(context.Background(), handle); err != nil {
+	if err := c.StartReceiver(context.Background(), receiver(dataFromEnv(), handle)); err != nil {
 		slog.Error("receiver", "err", err)
 		os.Exit(1)
 	}
 }
-
