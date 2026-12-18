@@ -6,6 +6,8 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | Component | What it runs | Toggle |
 |---|---|---|
 | `flyerbase-data` | The [Data API](../../../docs/data-api.md) and its Postgres projection | always |
+| `flyerbase-realtime` | The [realtime gateway](../../../docs/realtime.md): SSE and WebSocket listeners, optional HPA | `realtime.enabled` |
+| `flyerbase-archiver` | One `flyerbase-data -archive` pod that copies the commit log to object storage as [Parquet](../../../docs/archive.md) | `archive.enabled` |
 | `flyerbase-rules` | The [rules engine](../../../docs/rules.md), with policies from a ConfigMap | always |
 | `flyerbase-storage` | The [Storage API](../../../docs/storage.md) over an S3 API (Cloud Storage, SeaweedFS) | `storage.enabled` |
 | `flyerbase-dispatcher` | The [trigger dispatcher](../../../docs/functions.md) for this env's functions | `dispatcher.enabled` |

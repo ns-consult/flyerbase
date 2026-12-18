@@ -30,6 +30,12 @@ storage:
     endpoint: http://seaweedfs-s3.storage.svc:8333
     region: us-east-1
     credentialsSecret: e2e-s3
+realtime:
+  replicas: 1
+archive:
+  enabled: true
+  # The storage bucket above, under its own prefix.
+  bucket: e2e
 dispatcher:
   replicas: 1
   # No rollouts service here, so no release pointer bucket.

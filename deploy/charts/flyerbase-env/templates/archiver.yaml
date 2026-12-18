@@ -1,0 +1,82 @@
+{{- if .Values.archive.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-archiver" -}}
+# The log archiver (docs/archive.md) runs in exactly one pod: flyerbase-data
+# with -archive. It also materializes, sharing the projection consumer with
+# the Data API pods, and replays the archive into new generations.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-archiver
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    # Never two archivers at once, even during a rollout.
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: archiver
+          image: {{ include "fb.image" (dict "root" . "name" "flyerbase-data") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -database={{ .Values.database }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            - -rules=http://flyerbase-rules:8181
+            - -pg=$(PG_URI)
+            - -materialize
+            - -archive
+            - -s3-endpoint={{ .Values.archive.s3.endpoint | default .Values.storage.s3.endpoint }}
+            - -s3-region={{ .Values.archive.s3.region | default .Values.storage.s3.region }}
+            {{- with .Values.archive.bucket }}
+            - -s3-bucket={{ . }}
+            {{- end }}
+            - -archive-prefix={{ .Values.archive.prefix }}
+            {{- if .Values.data.indexes }}
+            - -indexes=/etc/flyerbase/indexes/indexes.json
+            {{- end }}
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.archive.s3.credentialsSecret | default .Values.storage.s3.credentialsSecret }}
+          env:
+            - name: PG_URI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fb.pgSecret" . }}
+                  key: uri
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-archiver") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          {{- if .Values.data.indexes }}
+          volumeMounts:
+            - name: indexes
+              mountPath: /etc/flyerbase/indexes
+              readOnly: true
+          {{- end }}
+      {{- if .Values.data.indexes }}
+      volumes:
+        - name: indexes
+          configMap:
+            name: {{ .Release.Name }}-indexes
+      {{- end }}
+{{- end }}
