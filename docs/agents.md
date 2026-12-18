@@ -109,8 +109,25 @@ token whose audience is the Auth API; it never holds a user's token.
   agent and user is a query over events;
 - traces calls with the OpenTelemetry generative AI attribute names.
 
-Providers: `anthropic` (the Claude Messages API through the official Go SDK;
-default model `claude-opus-5-5`) and `fake` (scripted, for tests). The
+Providers:
+
+| Provider | Calls | Credentials |
+|---|---|---|
+| `gemini` | Gemini through the official Go SDK (`google.golang.org/genai`) | Vertex AI with `-gemini-project` (or `GOOGLE_CLOUD_PROJECT`) and the pod's workload identity; otherwise the Gemini API with `GEMINI_API_KEY` |
+| `anthropic` | The Claude Messages API through the official Go SDK | `ANTHROPIC_API_KEY` |
+| `fake` | A script, for tests | none |
+
+The flyer triage demo's `vision` Model runs on `gemini-3.8-flash` for now;
+`claude-opus-5-5` on `anthropic` is the other tested option, and switching
+is a new Model revision. On GKE the gateway runs as the Kubernetes service
+account `flyerbase-system/modelgw`, which flyerbase-infra grants
+`roles/aiplatform.user`, so no key exists. Gemini returns thought
+signatures with tool calls; the gateway keeps them on the step's parts
+(`signature`) and sends them back on later turns, so a resumed session
+works too.
+
+The `live-model` workflow runs the extractor's golden set and the checker
+against the real model when the agents or the gateway change. The
 in-house gateway is deliberately small; decision A2 (Agent Router or
 agentgateway) remains open and the HTTP contract is what would move.
 
