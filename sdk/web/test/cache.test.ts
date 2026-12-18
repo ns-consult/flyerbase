@@ -7,7 +7,7 @@ import { applyUpdate, Flyerbase, FlyerbaseError, indexedDBCache, memoryCache, ty
 function fakeServer() {
   const docs = new Map<string, { data: Record<string, unknown>; version: number }>();
   let seq = 0;
-  const state = { online: true, calls: 0 };
+  const state = { online: true, calls: 0, sent: [] as string[] };
   const f = (async (input: string | URL | Request, init?: RequestInit) => {
     state.calls++;
     if (!state.online) throw new TypeError("fetch failed");
@@ -21,6 +21,12 @@ function fakeServer() {
     }
     const path = decodeURIComponent(url.pathname.replace(/^\/v1\/documents\//, ""));
     const cur = docs.get(path);
+    const ifMatch = (init?.headers as Record<string, string> | undefined)?.["If-Match"];
+    state.sent.push(`${method} ${path}${ifMatch ? " " + ifMatch : ""}`);
+    if (ifMatch !== undefined && Number(JSON.parse(ifMatch)) !== (cur?.version ?? 0)) {
+      return json(409, { error: "version mismatch" });
+    }
+    if (method === "POST" && cur) return json(409, { error: "exists" });
     switch (method) {
       case "GET":
         return cur ? json(200, { path, ...cur }) : json(404, { error: "not found" });
@@ -94,8 +100,106 @@ for (const [name, make] of caches) {
       // source server never falls back.
       await assert.rejects(ref.get({ source: "server" }), TypeError);
     });
+
+    test("queues writes offline and replays them in order with preconditions", async () => {
+      const srv = fakeServer();
+      const cache = make();
+      const db = new Flyerbase({ url: "http://data", fetch: srv.f, cache, offlineWrites: true });
+      const ref = db.doc("posts/p1");
+      const created = await ref.create({ title: "Hello", n: 0 });
+
+      srv.state.online = false;
+      const u1 = ref.update({ n: 1 });
+      const u2 = ref.update({ n: 2, "tags.a": true });
+      const c2 = db.doc("posts/p2").create({ title: "Two" });
+      const del = db.doc("posts/p3").delete();
+      await settleQueue(db, 4);
+      // Reads see the local writes before the server does.
+      assert.deepEqual((await ref.get()).data(), { title: "Hello", n: 2, tags: { a: true } });
+      assert.equal((await db.doc("posts/p2").get()).get("title"), "Two");
+      assert.deepEqual(
+        (await db.pendingWrites()).map((w) => [w.op, w.path, w.ifVersion]),
+        [
+          ["update", "posts/p1", created.version],
+          ["update", "posts/p1", "previous"],
+          ["create", "posts/p2", undefined],
+          ["delete", "posts/p3", undefined],
+        ],
+      );
+
+      srv.state.online = true;
+      srv.state.sent = [];
+      await db.flushPendingWrites();
+      const [r1, r2] = await Promise.all([u1, u2, c2, del]);
+      assert.deepEqual(srv.state.sent, [
+        `PATCH posts/p1 "${created.version}"`,
+        `PATCH posts/p1 "${r1.version}"`,
+        "POST posts/p2",
+        "DELETE posts/p3",
+      ]);
+      assert.deepEqual(srv.docs.get("posts/p1")?.data, { title: "Hello", n: 2, tags: { a: true } });
+      assert.equal((await ref.get({ source: "cache" })).version, r2.version);
+      assert.deepEqual(await db.pendingWrites(), []);
+    });
+
+    test("a queued write that lost to another change fails with 409 and is dropped", async () => {
+      const srv = fakeServer();
+      const errors: string[] = [];
+      const db = new Flyerbase({
+        url: "http://data",
+        fetch: srv.f,
+        cache: make(),
+        offlineWrites: true,
+        onWriteError: (w, e) => errors.push(`${w.op} ${w.path} ${e.status}`),
+      });
+      const ref = db.doc("posts/p1");
+      await ref.create({ title: "mine" });
+      srv.state.online = false;
+      const mine = assert.rejects(ref.update({ title: "offline edit" }), (e: FlyerbaseError) => e.conflict);
+      const after = assert.rejects(ref.update({ n: 1 }), (e: FlyerbaseError) => e.conflict); // based on mine
+      await settleQueue(db, 2);
+      // Someone else changes the document meanwhile.
+      srv.docs.set("posts/p1", { data: { title: "theirs" }, version: 100 });
+      srv.state.online = true;
+      await db.flushPendingWrites();
+      await mine;
+      await after;
+      assert.deepEqual(errors, ["update posts/p1 409", "update posts/p1 409"]);
+      assert.equal(srv.docs.get("posts/p1")?.data.title, "theirs");
+      // The local copy was refreshed from the server.
+      assert.equal((await ref.get({ source: "cache" })).get("title"), "theirs");
+      assert.deepEqual(await db.pendingWrites(), []);
+    });
   });
 }
+
+/** Waits until n writes are in the queue. */
+async function settleQueue(db: Flyerbase, n: number) {
+  for (let i = 0; i < 100 && (await db.pendingWrites()).length < n; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await db.pendingWrites()).length, n);
+}
+
+test("queued writes survive a reload and are sent by the next client", async () => {
+  const srv = fakeServer();
+  const idb = new IDBFactory();
+  const first = new Flyerbase({ url: "http://data", fetch: srv.f, cache: indexedDBCache("reload", idb), offlineWrites: true });
+  srv.state.online = false;
+  void first.doc("posts/p1").set({ title: "offline" }).catch(() => {});
+  await settleQueue(first, 1);
+  srv.state.online = true;
+  const second = new Flyerbase({ url: "http://data", fetch: srv.f, cache: indexedDBCache("reload", idb), offlineWrites: true });
+  await second.flushPendingWrites();
+  assert.equal(srv.docs.get("posts/p1")?.data.title, "offline");
+  assert.deepEqual(await second.pendingWrites(), []);
+});
+
+test("without offlineWrites, a write offline fails", async () => {
+  const srv = fakeServer();
+  const db = new Flyerbase({ url: "http://data", fetch: srv.f, cache: memoryCache() });
+  srv.state.online = false;
+  await assert.rejects(db.doc("posts/p1").set({ a: 1 }), TypeError);
+  assert.deepEqual(await db.pendingWrites(), []);
+});
 
 test("source cache reads without the network", async () => {
   const srv = fakeServer();
@@ -134,6 +238,9 @@ test("a failing cache never fails a read", async () => {
     putDocs: () => Promise.reject(new Error("quota")),
     getQuery: () => Promise.reject(new Error("quota")),
     putQuery: () => Promise.reject(new Error("quota")),
+    addPending: () => Promise.reject(new Error("quota")),
+    pending: () => Promise.reject(new Error("quota")),
+    removePending: () => Promise.reject(new Error("quota")),
     clear: () => Promise.reject(new Error("quota")),
   };
   const db = new Flyerbase({ url: "http://data", fetch: srv.f, cache: broken });

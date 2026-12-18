@@ -86,8 +86,40 @@ await db.doc("posts/p1").get({ source: "cache" }); // never touches the network
   document that changed since may no longer fit it.
 - A failing cache (quota, private browsing) never fails a read or a write.
 
-Not yet (#105): a queue for writes made while offline, and latency
-compensation, so listeners see your writes before the server confirms them.
+### Writes while offline
+
+With `offlineWrites: true` (and a cache), document writes that can't reach
+the server are kept in the cache and sent when it is back:
+
+```ts
+const db = new Flyerbase({
+  url,
+  token,
+  cache: indexedDBCache(`flyerbase-${uid}`),
+  offlineWrites: true,
+  onWriteError: (write, err) => toast(`${write.path} was not saved: ${err.message}`),
+});
+
+void db.doc("posts/p1").update({ title: "Edited on a train" }); // resolves once sent
+```
+
+- Reads from the cache show a queued write at once.
+- Writes are sent in the order they were made, one at a time, after any that
+  are already queued. The queue is retried with backoff, on the browser's
+  `online` event, and when a client starts with writes left from an earlier
+  page. `flushPendingWrites()` sends now; `pendingWrites()` lists the queue.
+- Each queued write carries the version it was based on as `If-Match`: the
+  cached version, or the version the previous queued write to the same
+  document produced. If someone else changed the document meanwhile, the
+  write fails with 409 instead of overwriting their change. A refused write
+  (409, or the rules saying no) is dropped, its promise rejects,
+  `onWriteError` is called, and the document is read again. Later queued
+  writes based on it fail with 409 too. An explicit `ifVersion` is kept as
+  given; `create` relies on the document not existing.
+- Batches and transactions are not queued: offline they fail as before.
+
+Not yet (#105): latency compensation, so listeners see your writes before
+the server confirms them.
 
 ## Development
 
