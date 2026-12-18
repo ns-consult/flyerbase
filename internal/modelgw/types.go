@@ -22,6 +22,9 @@ type Part struct {
 	Name    string          `json:"name,omitempty"`
 	Input   json.RawMessage `json:"input,omitempty"`
 	IsError bool            `json:"isError,omitempty"`
+	// Signature is provider state the model must get back with this part
+	// on later turns (Gemini thought signatures), base64. Opaque.
+	Signature string `json:"signature,omitempty"`
 }
 
 // Part types.

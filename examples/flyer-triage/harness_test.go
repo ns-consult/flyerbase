@@ -204,8 +204,29 @@ func oracle(t *testing.T, bad map[string]any) *modelgw.Script {
 	}}
 }
 
-func liveKey(t *testing.T) {
-	if os.Getenv("ANTHROPIC_API_KEY") == "" && os.Getenv("FLYERBASE_LIVE_MODEL") == "" {
-		t.Skip("set ANTHROPIC_API_KEY (or FLYERBASE_LIVE_MODEL=1 with other credentials) to run against the real model")
+// liveProvider is the provider models/vision.yaml names, with real
+// credentials: GEMINI_API_KEY or GOOGLE_CLOUD_PROJECT (Vertex AI, with
+// Application Default Credentials) for gemini, ANTHROPIC_API_KEY for
+// anthropic. Without them the test is skipped.
+func liveProvider(t *testing.T) modelgw.Provider {
+	t.Helper()
+	m, err := v1alpha1.LoadModel("models/vision.yaml")
+	if err != nil {
+		t.Fatal(err)
 	}
+	switch m.Spec.Provider {
+	case "gemini":
+		g, err := modelgw.NewGemini(os.Getenv("GOOGLE_CLOUD_PROJECT"), os.Getenv("GOOGLE_CLOUD_LOCATION"))
+		if err != nil {
+			t.Skipf("live model: %v", err)
+		}
+		return g
+	case "anthropic":
+		if os.Getenv("ANTHROPIC_API_KEY") == "" {
+			t.Skip("live model: set ANTHROPIC_API_KEY")
+		}
+		return modelgw.NewAnthropic()
+	}
+	t.Fatalf("no live provider for %q", m.Spec.Provider)
+	return nil
 }

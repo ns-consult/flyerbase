@@ -631,3 +631,11 @@ a.fb-pill:hover { background: rgba(0, 194, 255, 0.16); border-color: rgba(0, 194
     mask-image: linear-gradient(180deg, rgba(0, 0, 0, .18) 0%, rgba(0, 0, 0, .18) 55%, #000 80%);
   }
 }
+
+// Legal pages
+.fb-legal {
+  max-width: 760px; color: #2e3a55; font-size: 1.02rem; line-height: 1.7;
+  h2 { font-size: 1.35rem; font-weight: 800; color: $fb-navy; margin: 2.2rem 0 .8rem; }
+  li { margin-bottom: .35rem; }
+}
+.fb-footer-legal a { color: #b9c6e4; text-decoration: none; &:hover { color: #fff; } }

@@ -59,6 +59,7 @@ params:
     The Firebase developer experience, rebuilt on events. Open source and
     Kubernetes native, assembled from CNCF projects.
   github_repo: https://github.com/ns-consult/flyerbase
+  privacy_policy: /privacy/
   github_branch: main
   github_subdir: docs
   copyright:
