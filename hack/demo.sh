@@ -175,7 +175,7 @@ wait_for() {
 }
 
 newtrace() { printf '00-%s-%s-01' "$(openssl rand -hex 16)" "$(openssl rand -hex 8)"; }
-show() { jq -r '"  \(.path): \(.data.title) at \(.data.venue // "?"), \(.data.start // "no date") -> status \(.data.status)\(if .data.flags then " \(.data.flags | map(.kind) | join(","))" else "" end)\(if .data.published then ", published \(.data.publishedAt)" else "" end)"' <<<"$1"; }
+show() { jq -r '"  \(.path): \(.data.title) at \(.data.venue // "?"), \(.data.start // "no date") -> status \(.data.status)\(if (.data.flags // []) != [] then " \(.data.flags | map(.kind) | join(","))" else "" end)\(if .data.published then ", published \(.data.publishedAt)" else "" end)"' <<<"$1"; }
 
 say "Alice uploads the Jazz Night flyer"
 TP1=$(newtrace)

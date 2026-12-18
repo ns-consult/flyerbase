@@ -58,32 +58,38 @@ agent and its grant ([docs/auth-api.md](auth-api.md#config)).
    agents and their model calls, every Data API write, and the publish.
 
 The script checks each step and fails with the services' logs if one
-doesn't happen. A run prints:
+doesn't happen. A run in CI (stub model) printed:
 
 ```text
 == Alice uploads the Jazz Night flyer
 extracted:
-  events/…: Jazz Night at The Blue Lantern, 2027-03-13T20:00 -> status pending
+  events/1d159741f12ba4367380: Jazz Night at The Blue Lantern, 2027-03-13T20:00 -> status ok, published 2026-12-18T17:01:00.855Z
 checked:
-  events/…: Jazz Night at The Blue Lantern, 2027-03-13T20:00 -> status ok
+  events/1d159741f12ba4367380: Jazz Night at The Blue Lantern, 2027-03-13T20:00 -> status ok, published 2026-12-18T17:01:00.855Z
 published:
-  events/…: Jazz Night at The Blue Lantern, 2027-03-13T20:00 -> status ok, published …
+  events/1d159741f12ba4367380: Jazz Night at The Blue Lantern, 2027-03-13T20:00 -> status ok, published 2026-12-18T17:01:00.855Z
 
 == Alice uploads a Poetry Slam flyer: same venue, same night
 flagged:
-  events/…: Poetry Slam at The Blue Lantern, 2027-03-13T21:00 -> status flagged venue-clash
+  events/01ddccfc2b6efee4e5c3: Poetry Slam at The Blue Lantern, 2027-03-13T21:00 -> status flagged venue-clash
   venue-clash: "Jazz Night" is at The Blue Lantern at the same time (Sat 13 Mar 20:00)
   held: flagged events need an approval (rule publish-flagged-needs-approval)
 
 == Alice can't approve it herself; Carol can
   alice: 403
-  carol: granted approvals/demo-…
+  carol: 201, granted approvals/demo-1797613269
 published:
-  events/…: Poetry Slam at The Blue Lantern, 2027-03-13T21:00 -> status flagged venue-clash, published …
+  events/01ddccfc2b6efee4e5c3: Poetry Slam at The Blue Lantern, 2027-03-13T21:00 -> status flagged venue-clash, published 2026-12-18T17:01:09.291Z
 
 == one trace from upload to publish
-trace …: flyerbase-agent-flyer-checker flyerbase-agent-flyer-extractor flyerbase-data flyerbase-dispatcher flyerbase-modelgw flyerbase-rules flyerbase-storage
+trace dbb5d0b423ad8c7f4323ebd936ca7845: flyerbase-agent-flyer-checker flyerbase-agent-flyer-extractor flyerbase-data flyerbase-dispatcher flyerbase-modelgw flyerbase-rules flyerbase-storage
+trace a02880310f374854f8a669af1c80f7a9: flyerbase-agent-flyer-checker flyerbase-agent-flyer-extractor flyerbase-data flyerbase-dispatcher flyerbase-modelgw flyerbase-rules flyerbase-storage
+
+== PASS
 ```
+
+The whole chain takes a second or two, so the first flyer is usually
+published by the time the script first looks.
 
 ## Looking around
 
@@ -104,7 +110,7 @@ at the `vision` model in
 [`examples/flyer-triage/models/vision.yaml`](../examples/flyer-triage/models/vision.yaml):
 
 ```sh
-kubectl -n fb-demo-dev create secret generic model-keys --from-literal=GEMINI_API_KEY=...
+kubectl -n fb-demo-dev create secret generic model-keys --from-literal=GEMINI_API_KEY=...   # or Vertex AI: see docs/agents.md
 DEMO_MODEL=live DEMO_MODEL_SECRET=model-keys make demo
 ```
 
