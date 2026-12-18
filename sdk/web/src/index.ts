@@ -1,7 +1,10 @@
 // Flyerbase web SDK: a client for the Data API and the realtime gateway.
 // See sdk/web/README.md.
 
+import type { Cache, CachedDoc } from "./cache.js";
 import { readEvents } from "./sse.js";
+
+export { indexedDBCache, memoryCache, type Cache, type CachedDoc, type CachedQuery } from "./cache.js";
 
 export type Data = { [field: string]: unknown };
 
@@ -19,6 +22,23 @@ export interface FlyerbaseOptions {
   token?: TokenSource;
   /** fetch to use; defaults to the global one. */
   fetch?: typeof fetch;
+  /**
+   * Keep what the client reads, so reads work offline: memoryCache() or
+   * indexedDBCache(name). Without one, every read goes to the server.
+   */
+  cache?: Cache;
+}
+
+/**
+ * Where a read comes from. default: the server, or the cache when the
+ * server can't be reached. server: the server only. cache: the cache only.
+ */
+export type Source = "default" | "server" | "cache";
+
+export interface GetOptions {
+  /** Wait until the projection has caught up with this version (server reads). */
+  minVersion?: number;
+  source?: Source;
 }
 
 /** An error from the Data API, with its HTTP status. */
@@ -55,6 +75,8 @@ export class DocumentSnapshot {
     private readonly fields: Data | undefined,
     /** The document's version: the log sequence of its last change; 0 if it does not exist. */
     readonly version: number,
+    /** True when this came from the local cache, not the server. */
+    readonly fromCache = false,
   ) {}
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
@@ -91,6 +113,8 @@ export class QuerySnapshot {
     readonly changes: DocumentChange[],
     /** Cursor for the next page, for get(). */
     readonly nextCursor?: string,
+    /** True when this came from the local cache, not the server. */
+    readonly fromCache = false,
   ) {}
   get size(): number {
     return this.docs.length;
@@ -130,11 +154,17 @@ interface DocJSON {
 }
 
 const toSnapshot = (d: DocJSON) => new DocumentSnapshot(d.path, d.data, d.version);
+const cachedSnapshot = (d: CachedDoc) => new DocumentSnapshot(d.path, d.data, d.version, true);
+const toCached = (s: DocumentSnapshot): CachedDoc => ({ path: s.path, data: s.data(), version: s.version });
+
+/** The server could not be reached: fetch threw, as it does offline. */
+const unreachable = (e: unknown) => !(e instanceof FlyerbaseError) && !(e instanceof SyntaxError);
 
 /** A Flyerbase database. */
 export class Flyerbase {
   readonly url: string;
   readonly realtimeUrl: string;
+  readonly cache?: Cache;
   private readonly token: TokenSource;
   private readonly fetchFn: typeof fetch;
 
@@ -143,6 +173,20 @@ export class Flyerbase {
     this.realtimeUrl = (opts.realtimeUrl ?? opts.url).replace(/\/+$/, "");
     this.token = opts.token;
     this.fetchFn = opts.fetch ?? globalThis.fetch.bind(globalThis);
+    this.cache = opts.cache;
+  }
+
+  /**
+   * @internal Runs a cache operation. The cache is best effort: a failing
+   * IndexedDB (quota, private mode) must not fail the read or write.
+   */
+  async cached<T>(fn: (c: Cache) => Promise<T>): Promise<T | undefined> {
+    if (!this.cache) return undefined;
+    try {
+      return await fn(this.cache);
+    } catch {
+      return undefined;
+    }
   }
 
   doc(path: string): DocumentReference {
@@ -223,41 +267,87 @@ export class DocumentReference {
 
   /**
    * Reads the document. minVersion waits until the projection has caught
-   * up with that version, for reading your own writes.
+   * up with that version, for reading your own writes. With a cache, a
+   * read that can't reach the server returns the cached state, marked
+   * fromCache; source picks the server or the cache explicitly.
    */
-  async get(opts: { minVersion?: number } = {}): Promise<DocumentSnapshot> {
+  async get(opts: GetOptions = {}): Promise<DocumentSnapshot> {
+    const source = opts.source ?? "default";
+    if (source === "cache") return this.fromCache();
     const q = opts.minVersion ? `?minVersion=${opts.minVersion}` : "";
+    let snap: DocumentSnapshot;
     try {
-      return toSnapshot(await this.db.request<DocJSON>("GET", `/v1/documents/${encodePath(this.path)}${q}`));
+      snap = toSnapshot(await this.db.request<DocJSON>("GET", `/v1/documents/${encodePath(this.path)}${q}`));
     } catch (e) {
-      if (e instanceof FlyerbaseError && e.status === 404) return new DocumentSnapshot(this.path, undefined, 0);
-      throw e;
+      if (e instanceof FlyerbaseError && e.status === 404) {
+        snap = new DocumentSnapshot(this.path, undefined, 0);
+      } else {
+        if (source === "default" && this.db.cache && unreachable(e)) {
+          const c = await this.db.cached((c) => c.getDoc(this.path));
+          if (c) return cachedSnapshot(c);
+        }
+        throw e;
+      }
     }
+    await this.db.cached(async (c) => {
+      if (snap.exists) return c.putDocs([toCached(snap)]);
+      // A 404 carries no version: record the document as missing at the
+      // version already cached, so it replaces that state.
+      const cur = await c.getDoc(this.path);
+      return c.putDocs([{ path: this.path, version: cur?.version ?? 0 }]);
+    });
+    return snap;
+  }
+
+  private async fromCache(): Promise<DocumentSnapshot> {
+    if (!this.db.cache) throw new Error("source cache needs a cache in FlyerbaseOptions");
+    const c = await this.db.cached((c) => c.getDoc(this.path));
+    if (!c) throw new FlyerbaseError(404, `${this.path} is not in the cache`);
+    return cachedSnapshot(c);
   }
 
   /** Creates the document; fails with 409 if it exists. */
-  create(data: Data): Promise<WriteResult> {
-    return this.db.request("POST", `/v1/documents/${encodePath(this.path)}`, data);
+  async create(data: Data): Promise<WriteResult> {
+    const w = await this.db.request<WriteResult>("POST", `/v1/documents/${encodePath(this.path)}`, data);
+    await this.db.cached((c) => c.putDocs([{ path: this.path, data: structuredClone(data), version: w.version }]));
+    return w;
   }
 
   /** Writes the whole document, creating it if needed. */
-  set(data: Data, opts: WriteOptions = {}): Promise<WriteResult> {
-    return this.db.request("PUT", `/v1/documents/${encodePath(this.path)}`, data, ifMatch(opts));
+  async set(data: Data, opts: WriteOptions = {}): Promise<WriteResult> {
+    const w = await this.db.request<WriteResult>("PUT", `/v1/documents/${encodePath(this.path)}`, data, ifMatch(opts));
+    await this.db.cached((c) => c.putDocs([{ path: this.path, data: structuredClone(data), version: w.version }]));
+    return w;
   }
 
   /** Changes the given fields (dotted paths allowed); the document must exist. */
-  update(fields: Data, opts: WriteOptions = {}): Promise<WriteResult> {
+  async update(fields: Data, opts: WriteOptions = {}): Promise<WriteResult> {
     const mask = Object.keys(fields).join(",");
-    return this.db.request(
+    const w = await this.db.request<WriteResult>(
       "PATCH",
       `/v1/documents/${encodePath(this.path)}?updateMask=${encodeURIComponent(mask)}`,
       fields,
       ifMatch(opts),
     );
+    // Apply the update to a cached copy; without one there is nothing to
+    // update, since the cache never holds partial documents.
+    await this.db.cached(async (c) => {
+      const cur = await c.getDoc(this.path);
+      if (!cur?.data) return;
+      await c.putDocs([{ path: this.path, data: applyUpdate(cur.data, fields), version: w.version }]);
+    });
+    return w;
   }
 
-  delete(opts: WriteOptions = {}): Promise<WriteResult> {
-    return this.db.request("DELETE", `/v1/documents/${encodePath(this.path)}`, undefined, ifMatch(opts));
+  async delete(opts: WriteOptions = {}): Promise<WriteResult> {
+    const w = await this.db.request<WriteResult>(
+      "DELETE",
+      `/v1/documents/${encodePath(this.path)}`,
+      undefined,
+      ifMatch(opts),
+    );
+    await this.db.cached((c) => c.putDocs([{ path: this.path, version: w.version }]));
+    return w;
   }
 
   /** Listens to the document. The first call has the current state. */
@@ -266,11 +356,13 @@ export class DocumentReference {
     return listen(this.db, `doc=${encodeURIComponent(this.path)}`, {
       snapshot: (docs, readAt) => {
         current = docs[0] ?? new DocumentSnapshot(this.path, undefined, readAt);
+        void this.db.cached((c) => c.putDocs([toCached(current)]));
         next(current);
       },
       change: (c, _seq, _i, more) => {
         if (more) return;
         current = c.type === "removed" ? new DocumentSnapshot(this.path, undefined, c.doc.version) : c.doc;
+        void this.db.cached((cache) => cache.putDocs([toCached(current)]));
         next(current);
       },
       error,
@@ -306,19 +398,55 @@ export class Query {
     return structuredClone(this.q);
   }
 
-  async get(opts: { minVersion?: number } = {}): Promise<QuerySnapshot> {
-    const res = await this.db.request<{ documents: DocJSON[]; readAt: number; nextCursor?: string }>(
-      "POST",
-      "/v1/query",
-      { ...this.q, minVersion: opts.minVersion },
-    );
+  /**
+   * Runs the query. With a cache, a query that can't reach the server
+   * returns the documents it returned last time, each in its latest cached
+   * state, marked fromCache. A cached document is not checked against the
+   * query again, so one that changed since may no longer match.
+   */
+  async get(opts: GetOptions = {}): Promise<QuerySnapshot> {
+    const source = opts.source ?? "default";
+    const key = JSON.stringify(this.q);
+    if (source === "cache") {
+      if (!this.db.cache) throw new Error("source cache needs a cache in FlyerbaseOptions");
+      const snap = await this.fromCache(key);
+      if (!snap) throw new FlyerbaseError(404, "query is not in the cache");
+      return snap;
+    }
+    let res: { documents: DocJSON[]; readAt: number; nextCursor?: string };
+    try {
+      res = await this.db.request("POST", "/v1/query", { ...this.q, minVersion: opts.minVersion });
+    } catch (e) {
+      if (source === "default" && this.db.cache && unreachable(e)) {
+        const snap = await this.fromCache(key);
+        if (snap) return snap;
+      }
+      throw e;
+    }
     const docs = res.documents.map(toSnapshot);
+    await this.db.cached(async (c) => {
+      await c.putDocs(docs.map(toCached));
+      await c.putQuery(key, { paths: docs.map((d) => d.path), readAt: res.readAt });
+    });
     return new QuerySnapshot(
       docs,
       res.readAt,
       docs.map((doc) => ({ type: "added", doc })),
       res.nextCursor,
     );
+  }
+
+  private async fromCache(key: string): Promise<QuerySnapshot | undefined> {
+    return this.db.cached(async (c) => {
+      const q = await c.getQuery(key);
+      if (!q) return undefined;
+      const docs: DocumentSnapshot[] = [];
+      for (const p of q.paths) {
+        const d = await c.getDoc(p);
+        if (d?.data) docs.push(cachedSnapshot(d));
+      }
+      return new QuerySnapshot(docs, q.readAt, docs.map((doc) => ({ type: "added", doc })), undefined, true);
+    });
   }
 
   /**
@@ -332,6 +460,10 @@ export class Query {
       snapshot: (d, at) => {
         docs = d;
         pending = [];
+        void this.db.cached(async (c) => {
+          await c.putDocs(d.map(toCached));
+          await c.putQuery(JSON.stringify(this.q), { paths: d.map((x) => x.path), readAt: at });
+        });
         next(new QuerySnapshot(docs.slice(), at, docs.map((doc) => ({ type: "added", doc }))));
       },
       change: (c, at, newIndex, more) => {
@@ -346,6 +478,11 @@ export class Query {
         }
         const changes = pending.map((p) => p.change);
         pending = [];
+        const window = docs.slice();
+        void this.db.cached(async (c) => {
+          await c.putDocs(changes.map((ch) => toCached(ch.doc)));
+          await c.putQuery(JSON.stringify(this.q), { paths: window.map((x) => x.path), readAt: at });
+        });
         next(new QuerySnapshot(docs.slice(), at, changes));
       },
       error,
@@ -501,6 +638,27 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
   };
   void run();
   return () => ctl.abort();
+}
+
+/**
+ * fields applied to data as the Data API applies an update: each key is a
+ * dotted field path, and an undefined value removes the field.
+ */
+export function applyUpdate(data: Data, fields: Data): Data {
+  const out = structuredClone(data);
+  for (const [path, value] of Object.entries(fields)) {
+    const segs = path.split(".");
+    let cur: Data = out;
+    for (const seg of segs.slice(0, -1)) {
+      const nextVal = cur[seg];
+      if (nextVal === null || typeof nextVal !== "object" || Array.isArray(nextVal)) cur[seg] = {};
+      cur = cur[seg] as Data;
+    }
+    const last = segs[segs.length - 1];
+    if (value === undefined) delete cur[last];
+    else cur[last] = structuredClone(value);
+  }
+  return out;
 }
 
 function ifMatch(opts: WriteOptions): Record<string, string> | undefined {
