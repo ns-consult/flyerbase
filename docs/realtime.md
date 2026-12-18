@@ -118,6 +118,16 @@ Run it with `FLYERBASE_REALTIME_LOAD=<listeners> go test -run TestLoad -v
 ./internal/realtime`. Each delivered change costs one rules decision for that
 listener's caller, which dominates at this scale.
 
+## Deploying
+
+The [`flyerbase-env` chart](../deploy/charts/flyerbase-env/README.md) runs the
+gateway as `flyerbase-realtime` (`realtime.*` values): a stateless Deployment,
+optionally with a HorizontalPodAutoscaler on CPU and memory, since memory tracks
+open listeners. The edge route (`deploy/gateway/env`) sends `/v1/listen` and
+`/v1/connect` to it with no request timeout; idle streams stay open because of
+the 15 s `sync` heartbeat. Scaling down closes listeners, which reconnect to
+another replica and resume, so the autoscaler scales down slowly.
+
 ## Limits of this version
 
 - SSE listeners check the token when they open; `-max-duration` bounds how long a

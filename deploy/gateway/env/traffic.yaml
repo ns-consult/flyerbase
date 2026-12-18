@@ -51,3 +51,31 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+---
+# Listeners stay open for up to an hour (the gateway's -max-duration), so no
+# request timeout. Idle streams carry a sync event every 15 s (-heartbeat),
+# well inside the idle timeout. The limit counts new listeners, not events.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: realtime-limits
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: realtime
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - limit:
+            requests: 200
+            unit: Second
+  timeout:
+    http:
+      requestTimeout: 0s
+      connectionIdleTimeout: 5m
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers: [connect-failure, refused-stream]

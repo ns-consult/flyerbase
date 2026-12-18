@@ -84,6 +84,43 @@ storage:
     credentialsSecret: flyerbase-storage-s3
   createBucket: false
 
+realtime:
+  # The realtime gateway (docs/realtime.md): listeners over SSE /v1/listen
+  # and WebSocket /v1/connect.
+  enabled: true
+  replicas: 2
+  # Sync event interval on idle listeners. Keep it below every proxy's idle
+  # timeout between clients and the gateway.
+  heartbeat: 15s
+  # SSE listeners close after this long and reconnect with a fresh token.
+  maxDuration: 1h
+  # Recent document events kept in memory per pod for resuming listeners.
+  buffer: 10000
+  wsMaxListeners: 100
+  # Page origins (host patterns) allowed to open a WebSocket; empty allows any.
+  wsOrigins: []
+  # Defaults to the top-level resources.
+  resources: {}
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    cpu: 70
+    memory: 70
+
+archive:
+  # Copy the commit log to object storage as Parquet (docs/archive.md), in a
+  # single flyerbase-archiver pod.
+  enabled: false
+  # Empty means fb-{project}-{env}-log. The bucket must exist.
+  bucket: ""
+  prefix: log
+  # Each empty field falls back to storage.s3.
+  s3:
+    endpoint: ""
+    region: ""
+    credentialsSecret: ""
+
 dispatcher:
   enabled: true
   replicas: 2

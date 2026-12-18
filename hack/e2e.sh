@@ -18,7 +18,7 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions)
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions)
 OUT=$ROOT/.dev/e2e
 mkdir -p "$OUT"
 cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
@@ -60,6 +60,7 @@ trap 'kill "${PIDS[@]}" 2>/dev/null || true' EXIT
 forward() { kubectl -n "$1" port-forward "svc/$2" "$3:$4" >/dev/null & PIDS+=($!); }
 forward $NS flyerbase-auth 18080 8080
 forward $NS flyerbase-data 18081 8080
+forward $NS flyerbase-realtime 18082 8080
 forward observability jaeger 18686 16686
 sleep 3
 
@@ -72,8 +73,16 @@ UID_=$(base64 -d <<<"$PAYLOAD" | jq -r .sub)
 [ -n "$UID_" ] || fail "no sub in token"
 echo "signed in as $UID_"
 
-log "write a document"
+log "listen"
 ID=e2e-$(date +%s)
+# A document listener over SSE; the write below must reach it as a change.
+LISTEN=$OUT/listen.txt
+curl -fsSN "http://127.0.0.1:18082/v1/listen?doc=events/$ID" -H "Authorization: Bearer $TOKEN" >"$LISTEN" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 30); do grep -q '^event: snapshot' "$LISTEN" && break; sleep 1; done
+grep -q '^event: snapshot' "$LISTEN" || fail "no snapshot from realtime: $(cat "$LISTEN")"
+
+log "write a document"
 WRITE=$(curl -fsS -X POST "http://127.0.0.1:18081/v1/documents/events/$ID" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"Jazz night\"}")
@@ -84,6 +93,15 @@ log "read it back"
 READ=$(curl -fsS "http://127.0.0.1:18081/v1/documents/events/$ID?minVersion=$VERSION" -H "Authorization: Bearer $TOKEN")
 echo "$READ"
 [ "$(jq -r .data.title <<<"$READ")" = "Jazz night" ] || fail "read back $READ"
+
+log "listener sees the change"
+for _ in $(seq 1 30); do grep -q '"Jazz night"' "$LISTEN" && break; sleep 1; done
+grep -A1 '^event: change' "$LISTEN" | grep -q '"Jazz night"' || fail "realtime listener never saw the write: $(cat "$LISTEN")"
+echo "listener got: $(grep -A1 '^event: change' "$LISTEN" | grep '^data:' | head -1 | cut -c1-160)"
+
+log "archiver running"
+kubectl -n $NS rollout status deploy/flyerbase-archiver --timeout=2m
+kubectl -n $NS logs deploy/flyerbase-archiver --tail=5
 
 log "trigger fires"
 for _ in $(seq 1 60); do

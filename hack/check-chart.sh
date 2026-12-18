@@ -20,6 +20,7 @@ helm lint --strict "$CHART" --set rules.files.a=b --set storage.bucket=b
 echo "-- production-like"
 render --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/schema.cedarschema' \
   --set storage.bucket=flyers --set data.types.events=Event --set data.approvals=approvals \
+  --set archive.enabled=true --set realtime.autoscaling.enabled=true --set 'realtime.wsOrigins={app.flyer-base.com}' \
   --set-file data.indexes=<(echo '{"indexes": []}') | check
 echo "-- e2e"
 render -f "$ROOT/hack/e2e/values.yaml" | check
