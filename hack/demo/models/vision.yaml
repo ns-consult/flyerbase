@@ -1,0 +1,13 @@
+# The demo's "vision" model, served offline by the stub in
+# examples/flyer-triage/stub: the extractor answers from the golden set and
+# the checker writes what the calendar tool found. Agents only name
+# "vision", so a run against a real model swaps this file and nothing else
+# (DEMO_MODEL=live hack/demo.sh uses examples/flyer-triage/models/vision.yaml).
+apiVersion: flyerbase.dev/v1alpha1
+kind: Model
+metadata:
+  name: vision
+spec:
+  provider: flyer-triage-stub
+  model: golden-set
+  maxTokens: 4000

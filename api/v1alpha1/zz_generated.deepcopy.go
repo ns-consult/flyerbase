@@ -304,6 +304,11 @@ func (in *FunctionSpec) DeepCopyInto(out *FunctionSpec) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
+	if in.Args != nil {
+		in, out := &in.Args, &out.Args
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	in.Scaling.DeepCopyInto(&out.Scaling)
 	if in.Trigger != nil {
 		in, out := &in.Trigger, &out.Trigger

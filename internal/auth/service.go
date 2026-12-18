@@ -287,3 +287,17 @@ func (s *Service) maxHops() int {
 	}
 	return 4
 }
+
+// AdminRole lets a workload manage users, like Firebase's Admin SDK: set
+// their roles and custom claims.
+const AdminRole = "admin"
+
+// SetUserClaims replaces a user's roles and custom claims (Firebase's
+// setCustomUserClaims). Only a workload with the admin role may; the change
+// shows in the user's next token, at the latest on refresh.
+func (s *Service) SetUserClaims(ctx context.Context, caller *Claims, uid string, roles []string, custom map[string]any) (*User, error) {
+	if caller.Kind != KindWorkload || !slices.Contains(caller.Roles, AdminRole) || caller.OnBehalfOf != "" {
+		return nil, fmt.Errorf("%w: setting claims needs a workload with the %s role", ErrForbidden, AdminRole)
+	}
+	return s.Dir.SetClaims(ctx, uid, roles, custom, s.origin(caller.AuthType(), caller.Subject))
+}

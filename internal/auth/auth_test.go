@@ -82,6 +82,7 @@ const (
 	sa1 = "system:serviceaccount:flyers:extractor"
 	sa2 = "system:serviceaccount:flyers:checker"
 	sa3 = "system:serviceaccount:flyers:publisher"
+	sa4 = "system:serviceaccount:flyers:admin"
 )
 
 func setup(t *testing.T) *env {
@@ -110,8 +111,11 @@ func setup(t *testing.T) *env {
 				Triggers: []string{event.ObjectFinalized}},
 			{Name: "checker", Revision: "checker-r1", Workload: sa2, Scopes: []string{"events:write", "calendar:read", "mail:send"}},
 		},
-		Workloads: []auth.Workload{{Name: "publisher", Workload: sa3, Roles: []string{"publisher"}}},
-		MaxHops:   2,
+		Workloads: []auth.Workload{
+			{Name: "publisher", Workload: sa3, Roles: []string{"publisher"}},
+			{Name: "admin", Workload: sa4, Roles: []string{auth.AdminRole}},
+		},
+		MaxHops: 2,
 	}
 	dir := &auth.Directory{JS: js, Project: "acme", Env: "dev", Source: "//auth/acme/dev"}
 	if err := dir.Ensure(context.Background(), 1); err != nil {

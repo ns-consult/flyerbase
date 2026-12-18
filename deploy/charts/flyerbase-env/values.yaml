@@ -36,6 +36,8 @@ auth:
   keysSecret: ""
   # docs/auth-api.md#config as JSON: upstreams, agents, workloads, hooks.
   config: ""
+  # Base URL agents exchange tokens at. Empty means the issuer.
+  url: ""
 
 # OTLP/HTTP endpoint for traces, such as an OpenTelemetry Collector
 # (deploy/observability). Empty creates spans but exports nothing.
@@ -83,6 +85,9 @@ storage:
     # Secret with S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY.
     credentialsSecret: flyerbase-storage-s3
   createBucket: false
+  # Top-level folders whose second segment is the owner's uid, so rules see
+  # resource.owner. Empty means the service default, users.
+  ownerFolders: []
 
 realtime:
   # The realtime gateway (docs/realtime.md): listeners over SSE /v1/listen
@@ -120,6 +125,28 @@ archive:
     endpoint: ""
     region: ""
     credentialsSecret: ""
+
+# The model gateway (docs/agents.md): the agents' only way to a model.
+modelgw:
+  enabled: false
+  replicas: 1
+  # Model manifests, file name -> YAML (examples/flyer-triage/models).
+  models: {}
+  # Or a ConfigMap you manage that holds them.
+  existingConfigMap: ""
+  # Tokens per agent session for agents without their own budget.
+  defaultBudget: 50000
+  # Secret with provider credentials as env, such as ANTHROPIC_API_KEY.
+  credentialsSecret: ""
+
+# Agents, each run as a Function (templates/agents.yaml). The image holds
+# the program and its Agent manifest. For example, the flyer triage demo:
+#   - name: flyer-extractor
+#     image: registry/flyer-triage:tag
+#     program: /flyerbase-agent
+#     manifest: /flyer-triage/agents/extractor/agent.yaml
+#     trigger: {storage: {bucket: uploads, prefix: flyers/}}
+agents: []
 
 dispatcher:
   enabled: true

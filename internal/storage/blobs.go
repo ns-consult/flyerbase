@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -99,8 +100,24 @@ func (s *S3) EnsureBucket(ctx context.Context) error {
 	}
 }
 
+// retryableSize is the largest upload Put reads into memory first, so the
+// SDK can resend it when the store fails a request (SeaweedFS can answer a
+// 5xx or drop a connection under load); a stream can only be sent once.
+const retryableSize = 16 << 20
+
 // Put implements Blobs.
 func (s *S3) Put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error {
+	if _, seekable := body.(io.Seeker); !seekable && size >= 0 && size <= retryableSize {
+		buf := make([]byte, size)
+		n, err := io.ReadFull(body, buf)
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			return fmt.Errorf("%w: body was %d bytes, Content-Length %d", ErrBadInput, n, size)
+		}
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(buf)
+	}
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: &s.bucket, Key: &key, Body: body,
 		ContentLength: aws.Int64(size), ContentType: aws.String(contentType),

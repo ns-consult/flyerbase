@@ -58,6 +58,13 @@ spec:
             description: FunctionSpec declares the code, how it scales and what triggers
               it.
             properties:
+              args:
+                description: |-
+                  Args are passed to the image's entrypoint, such as an agent
+                  program's flags.
+                items:
+                  type: string
+                type: array
               delivery:
                 description: Delivery tunes the dispatcher for this function.
                 properties:

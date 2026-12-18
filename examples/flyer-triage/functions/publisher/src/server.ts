@@ -13,6 +13,10 @@ export function server(deps: Deps): Server {
       let event: CloudEvent<DocumentData>;
       try {
         event = HTTP.toEvent({ headers: req.headers, body: Buffer.concat(chunks).toString() }) as CloudEvent<DocumentData>;
+        // The dispatcher sends the delivery's trace as a plain W3C header;
+        // keep it on the event so the publish joins the same trace.
+        const tp = req.headers.traceparent;
+        if (typeof tp === "string" && !event.traceparent) event = event.cloneWith({ traceparent: tp }, false);
       } catch (err) {
         log({ msg: "malformed", err: String(err) });
         res.writeHead(400).end();

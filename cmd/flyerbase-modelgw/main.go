@@ -21,6 +21,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/examples/flyer-triage/stub"
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
@@ -63,7 +64,7 @@ func run() error {
 
 	g := &modelgw.Gateway{
 		Models: map[string]v1alpha1.ModelSpec{}, Budgets: map[string]int{}, DefaultBudget: *defBudget,
-		Providers: map[string]modelgw.Provider{"anthropic": modelgw.NewAnthropic()},
+		Providers: map[string]modelgw.Provider{"anthropic": modelgw.NewAnthropic(), stub.ProviderName: stub.Provider()},
 		Project:   *project, Env: *env, Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/modelgw", *project, *env),
 		Auth: caller.Authenticator{TrustPayloadHeader: *trustHeader},
 	}

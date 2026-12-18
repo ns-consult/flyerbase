@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,6 +142,7 @@ func TestFunctionLifecycle(t *testing.T) {
 		Spec: v1alpha1.FunctionSpec{
 			Image:    "ghcr.io/ns-consult/publisher@sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			Env:      []corev1.EnvVar{{Name: "SITE", Value: "flyer-base.com"}, {Name: "FLYERBASE_PROJECT", Value: "spoofed"}, {Name: "FLYERBASE_DATA_URL", Value: "http://data"}},
+			Args:     []string{"-agent", "/agents/checker/agent.yaml"},
 			Scaling:  v1alpha1.Scaling{MinScale: ptr.To[int32](1), Concurrency: ptr.To[int64](10)},
 			Trigger:  &v1alpha1.FunctionTrigger{Document: &v1alpha1.DocumentTrigger{Path: "events/{id}", On: []v1alpha1.DocumentOp{"updated"}}},
 			Delivery: v1alpha1.Delivery{Ordered: true, Timeout: &metav1.Duration{Duration: 15 * time.Second}},
@@ -165,7 +167,8 @@ func TestFunctionLifecycle(t *testing.T) {
 	for _, e := range cs[0].Env {
 		envs[e.Name] = e.Value
 	}
-	if cs[0].Image != fn.Spec.Image || envs["FLYERBASE_PROJECT"] != "demo" || envs["FLYERBASE_FUNCTION"] != "publisher" || envs["SITE"] != "flyer-base.com" || envs["FLYERBASE_DATA_URL"] != "http://data" {
+	if cs[0].Image != fn.Spec.Image || envs["FLYERBASE_PROJECT"] != "demo" || envs["FLYERBASE_FUNCTION"] != "publisher" || envs["SITE"] != "flyer-base.com" || envs["FLYERBASE_DATA_URL"] != "http://data" ||
+		strings.Join(cs[0].Args, " ") != "-agent /agents/checker/agent.yaml" {
 		t.Fatalf("container %+v", cs[0])
 	}
 	// A projected token for the Auth API, where FLYERBASE_SA_TOKEN_FILE says.
