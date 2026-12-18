@@ -10,7 +10,9 @@ event. Code lives in [`internal/archive`](../internal/archive).
 
 `flyerbase-data -materialize -archive` runs the archiver next to the projection
 supervisor. Run it in one replica. It reads S3 credentials from
-`S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`.
+`S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. The
+[`flyerbase-env` chart](../deploy/charts/flyerbase-env/README.md) runs it as the
+single-pod `flyerbase-archiver` Deployment when `archive.enabled` is set.
 
 | Flag | Default | Meaning |
 |---|---|---|

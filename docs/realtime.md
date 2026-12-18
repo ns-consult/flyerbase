@@ -23,7 +23,7 @@ Every event's `id` is a log sequence. The events are:
 | Event | Data |
 |---|---|
 | `snapshot` | `{documents, readAt, nextCursor}`: the current results, consistent with log sequence `readAt`. For a query this is its first page. |
-| `change` | `{type, path, data, version, eventId, transactionId}`. `type` is `added`, `modified` or `removed`; `data` is absent for `removed`. |
+| `change` | `{type, path, data, version, eventId, transactionId, newIndex, more}`. `type` is `added`, `modified` or `removed`; `data` is absent for `removed`. `newIndex` is the document's position in the view afterwards (-1 when removed). One log event can cause several changes, which share an id; all but the last carry `more: true`. Apply them together: take every changed document out of the view, then insert the others at `newIndex`, in ascending order. |
 | `sync` | `{position}`, sent when the listener is idle, so the client's resume token keeps up with the log. |
 | `reset` | The gateway could not keep the view (for example the projection did not catch up in time). Reconnect without a resume token to get a fresh snapshot. |
 | `expired` | The listener reached its maximum duration (`-max-duration`, one hour by default). Reconnect with a fresh token and resume. |
@@ -117,6 +117,16 @@ write reached:
 Run it with `FLYERBASE_REALTIME_LOAD=<listeners> go test -run TestLoad -v
 ./internal/realtime`. Each delivered change costs one rules decision for that
 listener's caller, which dominates at this scale.
+
+## Deploying
+
+The [`flyerbase-env` chart](../deploy/charts/flyerbase-env/README.md) runs the
+gateway as `flyerbase-realtime` (`realtime.*` values): a stateless Deployment,
+optionally with a HorizontalPodAutoscaler on CPU and memory, since memory tracks
+open listeners. The edge route (`deploy/gateway/env`) sends `/v1/listen` and
+`/v1/connect` to it with no request timeout; idle streams stay open because of
+the 15 s `sync` heartbeat. Scaling down closes listeners, which reconnect to
+another replica and resume, so the autoscaler scales down slowly.
 
 ## Limits of this version
 

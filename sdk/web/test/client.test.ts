@@ -1,0 +1,162 @@
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { Flyerbase, FlyerbaseError, type QuerySnapshot, type DocumentSnapshot } from "../src/index.js";
+import { pg, startEmulator, token, type Emulator } from "./emulator.js";
+
+const post = (owner: string, extra: Record<string, unknown> = {}) => ({
+  owner,
+  visibility: "private",
+  published: false,
+  readers: [],
+  title: "t",
+  ...extra,
+});
+
+/** Collects listener callbacks and waits for the next one. */
+function collector<T>() {
+  const queue: T[] = [];
+  let wake: (() => void) | undefined;
+  return {
+    push(v: T) {
+      queue.push(v);
+      wake?.();
+    },
+    async next(ms = 5000): Promise<T> {
+      const deadline = Date.now() + ms;
+      while (queue.length === 0) {
+        if (Date.now() > deadline) throw new Error("no callback");
+        await new Promise<void>((r) => {
+          wake = r;
+          setTimeout(r, 50);
+        });
+      }
+      return queue.shift()!;
+    },
+  };
+}
+
+describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" }, () => {
+  let emu: Emulator;
+  let alice: Flyerbase;
+  let bob: Flyerbase;
+  before(async () => {
+    emu = await startEmulator();
+    alice = new Flyerbase({ url: emu.url, token: () => token("alice") });
+    bob = new Flyerbase({ url: emu.url, token: token("bob") });
+  });
+  after(async () => emu?.stop());
+
+  test("documents: create, get, update, set, delete, preconditions", async () => {
+    const ref = alice.collection("posts").doc("d1");
+    const w = await ref.create(post("alice"));
+    assert.equal(w.path, "posts/d1");
+    const snap = await ref.get({ minVersion: w.version });
+    assert.equal(snap.exists, true);
+    assert.equal(snap.get("owner"), "alice");
+    assert.equal(snap.version, w.version);
+
+    const u = await ref.update({ title: "new" }, { ifVersion: w.version });
+    await assert.rejects(ref.update({ title: "stale" }, { ifVersion: w.version }), (e: FlyerbaseError) => e.conflict);
+    assert.equal((await ref.get({ minVersion: u.version })).get("title"), "new");
+
+    await assert.rejects(bob.doc("posts/d1").get(), (e: FlyerbaseError) => e.status === 403);
+    const d = await ref.delete();
+    assert.equal((await ref.get({ minVersion: d.version })).exists, false);
+  });
+
+  test("queries and pages", async () => {
+    let v = 0;
+    for (let i = 0; i < 5; i++) {
+      v = (await alice.doc(`posts/q${i}`).set(post("alice", { title: `q${i}` }))).version;
+    }
+    const q = alice.collection("posts").where("owner", "==", "alice").orderBy("title").limit(3);
+    const p1 = await q.get({ minVersion: v });
+    assert.deepEqual(
+      p1.docs.map((d) => d.id),
+      ["q0", "q1", "q2"],
+    );
+    assert.ok(p1.nextCursor);
+    const p2 = await q.startAfter(p1.nextCursor!).get();
+    assert.deepEqual(
+      p2.docs.map((d) => d.id),
+      ["q3", "q4"],
+    );
+  });
+
+  test("batch and transaction", async () => {
+    const a = alice.doc("posts/t1");
+    const b = alice.doc("posts/t2");
+    const res = await alice.batch().create(a, post("alice", { title: "1" })).create(b, post("alice", { title: "1" })).commit();
+    assert.equal(res.writes.length, 2);
+    assert.equal(res.writes[1].version, res.writes[0].version + 1);
+
+    // Two transactions race to bump t1's title; one retries.
+    let runs = 0;
+    const bump = () =>
+      alice.runTransaction(async (tx) => {
+        runs++;
+        const s = await tx.get(a);
+        await new Promise((r) => setTimeout(r, 50));
+        tx.update(a, { title: String(Number(s.get("title")) + 1) });
+      });
+    await Promise.all([bump(), bump()]);
+    assert.ok(runs >= 3, `runs ${runs}`);
+    // t1 and t2 took two sequences, and each transaction commit takes one.
+    const last = await a.get({ minVersion: res.writes[0].version + 3 });
+    assert.equal(last.get("title"), "3");
+  });
+
+  test("document listener", async () => {
+    const ref = alice.doc("posts/l1");
+    const got = collector<DocumentSnapshot>();
+    const stop = ref.onSnapshot((s) => got.push(s));
+    try {
+      assert.equal((await got.next()).exists, false);
+      await ref.create(post("alice"));
+      const s = await got.next();
+      assert.equal(s.exists, true);
+      await ref.delete();
+      assert.equal((await got.next()).exists, false);
+    } finally {
+      stop();
+    }
+  });
+
+  test("query listener keeps order and its limit window", async () => {
+    let v = 0;
+    for (const t of ["b", "d", "f"]) v = (await alice.doc(`posts/w${t}`).set(post("alice", { title: `w${t}` }))).version;
+    await alice.doc("posts/wb").get({ minVersion: v });
+    const q = alice.collection("posts").where("owner", "==", "alice").where("title", ">=", "w").orderBy("title").limit(3);
+    const got = collector<QuerySnapshot>();
+    const stop = q.onSnapshot((s) => got.push(s));
+    const ids = (s: QuerySnapshot) => s.docs.map((d) => d.id);
+    try {
+      assert.deepEqual(ids(await got.next()), ["wb", "wd", "wf"]);
+      await alice.doc("posts/wa").set(post("alice", { title: "wa" }));
+      let s = await got.next();
+      assert.deepEqual(ids(s), ["wa", "wb", "wd"]);
+      assert.deepEqual(
+        s.changes.map((c) => `${c.type} ${c.doc.id}`),
+        ["removed wf", "added wa"],
+      );
+      await alice.doc("posts/wb").update({ title: "wz" });
+      s = await got.next();
+      assert.deepEqual(ids(s), ["wa", "wd", "wf"]);
+      await alice.doc("posts/wf").update({ title: "wc" });
+      s = await got.next();
+      assert.deepEqual(ids(s), ["wa", "wf", "wd"]);
+    } finally {
+      stop();
+    }
+  });
+
+  test("listener errors are reported", async () => {
+    const got = collector<Error>();
+    bob.doc("posts/wa").onSnapshot(
+      () => {},
+      (e) => got.push(e),
+    );
+    const e = await got.next();
+    assert.ok(e instanceof FlyerbaseError && e.status === 403);
+  });
+});

@@ -54,7 +54,7 @@ jobs:
           kubectl get pods -A -o wide || true
           kubectl -n fb-demo-dev get function,ksvc,cluster.postgresql.cnpg.io -o wide || true
           kubectl -n fb-demo-dev describe pods || true
-          for d in flyerbase-auth flyerbase-data flyerbase-rules flyerbase-storage flyerbase-dispatcher; do
+          for d in flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-archiver flyerbase-rules flyerbase-storage flyerbase-dispatcher; do
             echo "--- $d"; kubectl -n fb-demo-dev logs deploy/$d --tail=80 || true
           done
           kubectl -n flyerbase-system logs deploy/flyerbase-functions --tail=80 || true

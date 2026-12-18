@@ -1,0 +1,120 @@
+{{- if .Values.realtime.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-realtime" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-realtime
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-realtime
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  {{- if not .Values.realtime.autoscaling.enabled }}
+  replicas: {{ .Values.realtime.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      # Listeners reconnect and resume from their last version, so a pod
+      # going away costs a reconnect. Give open streams time to drain.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: realtime
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -database={{ .Values.database }}
+            - -nats={{ .Values.nats.url }}
+            - -rules=http://flyerbase-rules:8181
+            - -pg=$(PG_URI)
+            {{- with .Values.data.types }}
+            - -types={{ range $i, $k := keys . | sortAlpha }}{{ if $i }},{{ end }}{{ $k }}={{ index $.Values.data.types $k }}{{ end }}
+            {{- end }}
+            - -heartbeat={{ .Values.realtime.heartbeat }}
+            - -max-duration={{ .Values.realtime.maxDuration }}
+            - -buffer={{ .Values.realtime.buffer }}
+            - -ws-max-listeners={{ .Values.realtime.wsMaxListeners }}
+            {{- with .Values.realtime.wsOrigins }}
+            - -ws-origins={{ join "," . }}
+            {{- end }}
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+          env:
+            - name: PG_URI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fb.pgSecret" . }}
+                  key: uri
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-realtime") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml (.Values.realtime.resources | default .Values.resources) | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+{{- with .Values.realtime.autoscaling }}
+{{- if .enabled }}
+---
+# Memory tracks open listeners (about 8 KB each plus the shared event
+# buffer), and CPU tracks fan-out. A per-listener metric needs a custom
+# metrics adapter, which the cluster does not have yet.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: flyerbase-realtime
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: flyerbase-realtime
+  minReplicas: {{ .minReplicas }}
+  maxReplicas: {{ .maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .cpu }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .memory }}
+  behavior:
+    # Scaling down drops listeners, which then reconnect elsewhere; go slowly.
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 120
+{{- end }}
+{{- end }}
+{{- end }}
