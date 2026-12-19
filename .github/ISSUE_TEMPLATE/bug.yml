@@ -1,0 +1,26 @@
+name: Bug report
+description: Something in Flyerbase does not work as documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, manifests or requests. Leave out secrets and tokens.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Commit or image digest
+  - type: input
+    id: cluster
+    attributes:
+      label: Cluster
+      description: For example `make dev-up` (kind), GKE, k3s, and the Kubernetes version.
