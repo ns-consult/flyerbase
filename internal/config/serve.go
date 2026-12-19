@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -108,15 +109,28 @@ func (c *Cache) Run(ctx context.Context) error {
 	}
 }
 
+// readyWait bounds how long a sync request waits for the cache.
+const readyWait = 30 * time.Second
+
 // SyncHandler serves GET /v1/sets/{set}: the set's flags, the document
-// flagd's http sync provider polls. The ETag is the revision.
+// flagd's http sync provider polls. The ETag is the revision. A set with no
+// revision yet is served as {"flags":{}}.
 func (c *Cache) SyncHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/sets/{set}", func(w http.ResponseWriter, r *http.Request) {
+		// flagd exits when a source fails, so wait for the cache to catch
+		// up, and serve a set that was never published as an empty one.
+		select {
+		case <-c.Ready():
+		case <-r.Context().Done():
+			return
+		case <-time.After(readyWait):
+			http.Error(w, "catching up with the config stream", http.StatusServiceUnavailable)
+			return
+		}
 		u, ok := c.Get(r.PathValue("set"))
 		if !ok {
-			http.Error(w, "no such flag set", http.StatusNotFound)
-			return
+			u = Updated{Revision: "empty", Flags: json.RawMessage(`{"flags":{}}`)}
 		}
 		etag := strconv.Quote(u.Revision)
 		w.Header().Set("ETag", etag)

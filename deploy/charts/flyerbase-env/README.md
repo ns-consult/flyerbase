@@ -10,6 +10,7 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | `flyerbase-archiver` | One `flyerbase-data -archive` pod that copies the commit log to object storage as [Parquet](../../../docs/archive.md) | `archive.enabled` |
 | `flyerbase-rules` | The [rules engine](../../../docs/rules.md), with policies from a ConfigMap | always |
 | `flyerbase-storage` | The [Storage API](../../../docs/storage.md) over an S3 API (Cloud Storage, SeaweedFS) | `storage.enabled` |
+| `flyerbase-config` | The [Config API](../../../docs/config.md): flagd with the published flag sets (`config.sets`), and OFREP with targeting from the verified token | `config.enabled` |
 | `flyerbase-dispatcher` | The [trigger dispatcher](../../../docs/functions.md) for this env's functions | `dispatcher.enabled` |
 | `flyerbase-auth` | The [Auth API](../../../docs/auth-api.md), for tests and small installs | `auth.deploy` |
 | Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |

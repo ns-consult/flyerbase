@@ -18,7 +18,7 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions)
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config)
 OUT=$ROOT/.dev/e2e
 mkdir -p "$OUT"
 cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
@@ -26,6 +26,8 @@ for svc in "${SERVICES[@]}"; do
   (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/$svc" "./cmd/$svc")
   docker build -q --build-arg CMD=$svc -t flyerbase-e2e/$svc:e2e "$OUT" >/dev/null
 done
+# The CLI runs on this host, to publish flag sets.
+(cd "$ROOT" && go build -trimpath -o "$OUT/flyerbase-cli" ./cmd/flyerbase)
 IMAGES=()
 for svc in "${SERVICES[@]}"; do IMAGES+=("flyerbase-e2e/$svc:e2e"); done
 kind load docker-image --name "$CLUSTER" "${IMAGES[@]}" >/dev/null
@@ -100,6 +102,8 @@ forward() { kubectl -n "$1" port-forward "svc/$2" "$3:$4" >/dev/null & PIDS+=($!
 forward $NS flyerbase-auth 18080 8080
 forward $NS flyerbase-data 18081 8080
 forward $NS flyerbase-realtime 18082 8080
+forward $NS flyerbase-config 18084 8080
+forward nats nats 14222 4222
 forward observability jaeger 18686 16686
 sleep 3
 
@@ -150,6 +154,28 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 [ "${FIRED:-}" = 1 ] || { kubectl -n $NS logs deploy/flyerbase-dispatcher --tail=50 || true; fail "function never saw events/$ID"; }
+
+log "feature flags"
+# Publish a flag set targeted at this user, then evaluate it over OFREP: the
+# signed-in caller gets "on"; a guest claiming the same uid gets "off".
+cat >"$OUT/flags.json" <<JSON
+{"flags": {"e2e-banner": {"state": "ENABLED", "variants": {"on": true, "off": false}, "defaultVariant": "off",
+  "targeting": {"if": [{"==": [{"var": "flyerbase.uid"}, "$UID_"]}, "on", "off"]}}}}
+JSON
+"$OUT/flyerbase-cli" config publish web "$OUT/flags.json" -nats nats://127.0.0.1:14222 -project demo -env dev
+evalflag() {
+  curl -fsS -X POST http://127.0.0.1:18084/ofrep/v1/evaluate/flags/e2e-banner -H 'Content-Type: application/json' "$@" 2>/dev/null || true
+}
+for _ in $(seq 1 60); do
+  FLAG=$(evalflag -H "Authorization: Bearer $TOKEN" -d '{"context": {}}')
+  [ "$(jq -r .value <<<"${FLAG:-null}" 2>/dev/null)" = true ] && break
+  sleep 1
+done
+echo "signed in: $FLAG"
+[ "$(jq -r .value <<<"$FLAG")" = true ] || { kubectl -n $NS logs deploy/flyerbase-config --all-containers --tail=40 || true; fail "flag not on for the targeted user"; }
+GUEST=$(evalflag -d "{\"context\": {\"targetingKey\": \"$UID_\", \"flyerbase\": {\"uid\": \"$UID_\"}}}")
+echo "guest: $GUEST"
+[ "$(jq -r .value <<<"$GUEST")" = false ] || fail "a guest claiming the uid got the flag: $GUEST"
 
 log "trace present"
 # Jaeger v2's query API (api_v3); a trace search needs a time window.

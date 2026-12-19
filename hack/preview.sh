@@ -112,7 +112,13 @@ EOF
   kubectl -n $NS logs "$pod" >> "$REPORT"
   echo >> "$REPORT"
   kubectl -n $NS delete pod "$pod" --ignore-not-found --wait=false >/dev/null
-  [ "$phase" = Succeeded ] || { cat "$REPORT"; fail "replay of $of failed"; }
+  if [ "$phase" != Succeeded ]; then
+    cat "$REPORT"
+    kubectl -n nats exec deploy/nats-box -- nats server report jetstream || true
+    kubectl -n nats exec deploy/nats-box -- nats stream report || true
+    kubectl -n nats logs -l app.kubernetes.io/name=nats -c nats --tail=30 --prefix || true
+    fail "replay of $of failed"
+  fi
 done
 
 log "report"

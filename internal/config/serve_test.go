@@ -60,8 +60,9 @@ func TestCacheServesCurrentSets(t *testing.T) {
 	if res, _ := get("web", `"`+r1.Revision+`"`); res.StatusCode != http.StatusNotModified {
 		t.Fatalf("conditional get: %d", res.StatusCode)
 	}
-	if res, _ := get("nope", ""); res.StatusCode != http.StatusNotFound {
-		t.Fatalf("unknown set: %d", res.StatusCode)
+	// flagd exits on a failing source, so an unpublished set is empty.
+	if res, body := get("nope", ""); res.StatusCode != http.StatusOK || string(body) != `{"flags":{}}` {
+		t.Fatalf("unknown set: %d %s", res.StatusCode, body)
 	}
 
 	// A new revision reaches the cache.

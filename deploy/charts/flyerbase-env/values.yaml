@@ -89,6 +89,19 @@ storage:
   # resource.owner. Empty means the service default, users.
   ownerFolders: []
 
+config:
+  # The Config API (docs/config.md): flagd plus flyerbase-config, which feeds
+  # it the published flag sets and serves OFREP with verified targeting.
+  enabled: true
+  replicas: 2
+  # Flag sets flagd evaluates; publish them with `flyerbase config publish`.
+  # A set not published yet is empty.
+  sets: [web]
+  # Seconds between flagd's polls of each set.
+  pollInterval: 5
+  flagd:
+    image: ghcr.io/open-feature/flagd:v0.19.0
+
 realtime:
   # The realtime gateway (docs/realtime.md): listeners over SSE /v1/listen
   # and WebSocket /v1/connect.

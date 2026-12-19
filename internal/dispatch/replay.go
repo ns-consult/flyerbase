@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
@@ -181,6 +182,13 @@ func (r Replay) fromStream(ctx context.Context, t Trigger, each func(uint64, []b
 	}
 	for pending := info.NumPending; pending > 0; {
 		m, err := c.Next(jetstream.FetchMaxWait(10 * time.Second))
+		// In a cluster, the first pull can reach a server that hasn't yet
+		// heard of the new consumer's subscription and get no responders;
+		// interest spreads within moments, so retry a few times.
+		for try := 1; errors.Is(err, nats.ErrNoResponders) && try <= 5 && ctx.Err() == nil; try++ {
+			time.Sleep(time.Duration(try) * 200 * time.Millisecond)
+			m, err = c.Next(jetstream.FetchMaxWait(10 * time.Second))
+		}
 		if err != nil {
 			return fmt.Errorf("replay: read: %w", err)
 		}

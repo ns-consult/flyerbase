@@ -35,7 +35,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	natsURL := fs.String("nats", envOr("FLYERBASE_NATS_URL", nats.DefaultURL), "NATS URL")
 	project := fs.String("project", "demo", "project")
 	env := fs.String("env", "dev", "environment")
-	replicas := fs.Int("replicas", 1, "config stream replicas, when it is created")
+	replicas := fs.Int("replicas", 1, "config stream replicas, if this creates the stream")
 	asJSON := fs.Bool("json", false, "print JSON")
 	var pos []string
 	for {
@@ -66,7 +66,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	ce := config.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
-	if err := ce.Ensure(ctx); err != nil {
+	if err := ce.Create(ctx); err != nil {
 		return fmt.Errorf("config stream: %w", err)
 	}
 	origin := event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env),
