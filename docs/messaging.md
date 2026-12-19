@@ -6,9 +6,9 @@ devices still goes through each platform's push service: FCM for Android,
 APNs for Apple devices and Web Push for browsers. Code is in
 [`internal/messaging`](../internal/messaging).
 
-In place: the registry, sends, the fan-out worker, receipts and the Web Push
-adapter. The FCM and APNs adapters, and the `flyerbase-messaging` service
-with its HTTP API, chart and end-to-end test, follow.
+In place: the registry, sends, the fan-out worker, receipts, and adapters
+for Web Push, FCM and APNs. The `flyerbase-messaging` service, with its HTTP
+API, chart and end-to-end test, follows.
 
 ## Registry
 
@@ -80,3 +80,37 @@ against the RFC's own test vector, and signs each request with VAPID
   newer message replaces one not yet delivered.
 - **Responses.** 404 or 410 mean the browser unsubscribed, so the worker
   unregisters the token. 429 and 5xx are retried. Other 4xx fail at once.
+
+## FCM
+
+The FCM adapter calls the FCM HTTP v1 API for the Firebase project the app's
+tokens belong to. It authenticates as a Google service account, from a key
+file or from Application Default Credentials (Workload Identity on GKE),
+with the `firebase.messaging` scope.
+
+- **Fields.** The notification and data go as they are, with `messageId`
+  added to the data. Priority, TTL and collapse key map to the `android`
+  block.
+- **Errors.** `UNREGISTERED` and `SENDER_ID_MISMATCH` unregister the token.
+  `QUOTA_EXCEEDED`, `UNAVAILABLE`, `INTERNAL`, 429 and 5xx are retried.
+  Anything else, such as `INVALID_ARGUMENT`, fails at once.
+
+## APNs
+
+The APNs adapter calls Apple's HTTP/2 API, `api.push.apple.com` or the
+sandbox. It authenticates with the team's `.p8` key, its key id and the team
+id. The signed provider token is reused for 50 minutes, because Apple
+accepts one for an hour and throttles refreshing more often than every 20
+minutes. After an `ExpiredProviderToken` answer it signs a new one and tries
+once more.
+
+- **Notifications.** A message with a notification is an `alert` push, at
+  priority 10, or 5 for `priority: normal`. An image sets
+  `mutable-content`, so a notification service extension can fetch it.
+- **Data only.** A data-only message is a `background` push with
+  `content-available`, which Apple requires at priority 5.
+- **Payload.** Data keys and `messageId` sit beside `aps` in the payload,
+  limited to 4 KiB. `ttlSeconds` becomes `apns-expiration` and `collapseKey`
+  becomes `apns-collapse-id`.
+- **Errors.** 410, `BadDeviceToken` and `DeviceTokenNotForTopic` unregister
+  the token. 429 and 5xx are retried. Other errors fail at once.
