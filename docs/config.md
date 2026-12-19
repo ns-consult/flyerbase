@@ -91,9 +91,17 @@ A bad token gets 401. Credentials are not forwarded to flagd. `TestWithFlagd` in
 `internal/config` runs this against a real flagd when `FLYERBASE_TEST_FLAGD`
 names its binary.
 
+## Deploying
+
+The env chart runs both containers in the `flyerbase-config` Deployment
+(`config.enabled`, on by default). flagd polls each set in `config.sets`
+(default `[web]`) every `config.pollInterval` seconds. A set that hasn't been
+published yet is served as `{"flags": {}}`, because flagd exits when a source
+fails. The edge routes `/ofrep/` to it, with the same token check as the other
+APIs. The e2e test publishes a set targeted at its user and checks that the
+user gets the flag and a guest claiming that uid doesn't.
+
 ## Next
 
-The env chart runs flagd and `flyerbase-config` with an edge route for
-`/ofrep/`, and e2e evaluates a published flag through it. After that come
-`trigger.config` on Functions (like `onConfigUpdated`) and the web SDK on the
+`trigger.config` on Functions (like `onConfigUpdated`), and the web SDK on the
 OpenFeature web provider.

@@ -211,6 +211,16 @@ func (e Env) Ensure(ctx context.Context) error {
 	return err
 }
 
+// Create creates the stream if it is missing and leaves an existing one as
+// it is, so a tool doesn't change the replicas the services chose.
+func (e Env) Create(ctx context.Context) error {
+	_, err := e.JS.CreateStream(ctx, e.StreamConfig())
+	if errors.Is(err, jetstream.ErrStreamNameAlreadyInUse) {
+		return nil
+	}
+	return err
+}
+
 // Revision is one published revision of a set.
 type Revision struct {
 	Updated

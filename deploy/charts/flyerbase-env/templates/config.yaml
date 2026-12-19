@@ -1,0 +1,91 @@
+{{- if .Values.config.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-config" -}}
+{{- if not .Values.config.sets }}{{ fail "config.sets needs at least one flag set" }}{{ end -}}
+{{- $sources := list -}}
+{{- range .Values.config.sets }}
+{{- $sources = append $sources (dict "uri" (printf "http://127.0.0.1:8090/v1/sets/%s" .) "provider" "http" "interval" $.Values.config.pollInterval) -}}
+{{- end }}
+# Config API (docs/config.md): flagd evaluates the published flag sets, which
+# flyerbase-config serves it on loopback; clients reach flagd only through
+# flyerbase-config's OFREP proxy, which sets the targeting context from the
+# verified token.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-config
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-config
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.config.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: config
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            - -sync-addr=127.0.0.1:8090
+            - -flagd=http://127.0.0.1:8016
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-config") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+        - name: flagd
+          image: {{ .Values.config.flagd.image }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - start
+            - {{ printf "--sources=%s" (toJson $sources) | quote }}
+            - --port=8013
+            - --management-port=8014
+            - --ofrep-port=8016
+            - --sync-port=8015
+          ports:
+            - name: management
+              containerPort: 8014
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: management
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+{{- end }}
