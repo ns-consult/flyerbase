@@ -87,11 +87,13 @@ func setup(t *testing.T) (*fakes, *host, *httptest.Server) {
 }
 
 func TestSession(t *testing.T) {
-	f, _, srv := setup(t)
+	f, h, srv := setup(t)
 	f.events = []map[string]any{
 		{"path": "events/old", "data": map[string]any{"published": true}},
 		{"path": "events/running", "data": map[string]any{"status": "flagged"}},
+		{"path": "events/abandoned", "data": map[string]any{"status": "flagged"}},
 	}
+	h.seen["events/abandoned"] = time.Now().Add(-5 * time.Minute)
 	res, err := http.Post(srv.URL+"/api/session", "", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -107,8 +109,8 @@ func TestSession(t *testing.T) {
 	if got := f.claims["u2"]; len(got) != 1 || got[0] != "approver" {
 		t.Fatalf("carol's roles = %v", got)
 	}
-	if len(f.deleted) != 1 || f.deleted[0] != "events/old" {
-		t.Fatalf("deleted %v, want only the finished run", f.deleted)
+	if strings.Join(f.deleted, ",") != "events/old,events/abandoned" {
+		t.Fatalf("deleted %v, want the finished and the abandoned runs", f.deleted)
 	}
 	// The limiter allows two sessions a minute here.
 	for i, want := range []int{200, 429} {
