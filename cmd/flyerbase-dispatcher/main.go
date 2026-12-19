@@ -21,6 +21,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	flagsets "github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
@@ -77,6 +78,10 @@ func run() error {
 	queues := tasks.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
 	if err := queues.Ensure(ctx); err != nil {
 		return fmt.Errorf("tasks stream: %w", err)
+	}
+	// Config triggers read flag set revisions (docs/config.md).
+	if err := (flagsets.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}).Ensure(ctx); err != nil {
+		return fmt.Errorf("config stream: %w", err)
 	}
 	d := &dispatch.Dispatcher{JS: js, DeadLetterStream: dlqStream, DeadLetterPrefix: dlqPrefix}
 	defer d.Stop()

@@ -304,6 +304,16 @@ func TestNotReadyReasons(t *testing.T) {
 		Spec: v1alpha1.FunctionSpec{Image: "img", Delivery: v1alpha1.Delivery{RateLimit: "fast"}}}); err == nil {
 		t.Fatal("rateLimit fast accepted")
 	}
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "config-and-task", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+			Config: &v1alpha1.ConfigTrigger{}, Task: &v1alpha1.TaskTrigger{}}}}); err == nil {
+		t.Fatal("a config and a task trigger accepted")
+	}
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "bad-set", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+			Config: &v1alpha1.ConfigTrigger{Set: "Web!"}}}}); err == nil {
+		t.Fatal("a bad set name accepted")
+	}
 	// A Function name with a dot is a valid object name but not a queue name.
 	create("fb-demo-dev", "resize.v2", v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{Task: &v1alpha1.TaskTrigger{}}})
 	expect("fb-demo-dev", "resize.v2", "InvalidTrigger")

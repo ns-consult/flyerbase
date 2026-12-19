@@ -101,7 +101,25 @@ fails. The edge routes `/ofrep/` to it, with the same token check as the other
 APIs. The e2e test publishes a set targeted at its user and checks that the
 user gets the flag and a guest claiming that uid doesn't.
 
+## Functions on flag changes
+
+A Function with `trigger.config` runs on each new revision of a set, like
+Firebase's `onConfigUpdated`:
+
+```yaml
+spec:
+  trigger:
+    config:
+      set: web        # empty: every set
+```
+
+It compiles to stream `FB_{P}_{E}_CONFIG` and filter
+`fb.{p}.{e}.config.{set}` (`config.*` for every set), with type
+`config.v1.updated`. The function gets the event data above
+(`{set, revision, previousRevision, changed, flags, rolledBackTo?}`), so it can
+act on the keys in `changed` without fetching anything. The dispatcher creates
+the stream if it is missing, so a trigger works before the first publish.
+
 ## Next
 
-`trigger.config` on Functions (like `onConfigUpdated`), and the web SDK on the
-OpenFeature web provider.
+The web SDK on the OpenFeature web provider.
