@@ -809,7 +809,7 @@ export class Query {
 
     const emit = (serverChanges?: DocumentChange[]) => {
       const v = view();
-      const key = JSON.stringify(v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.data()] : [d.path, d.data()])));
+      const key = canonicalJSON(v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.data()] : [d.path, d.data()])));
       if (key === shownKey) return;
       const plain = !v.some((d) => d.hasPendingWrites) && !shown.some((d) => d.hasPendingWrites);
       const changes = serverChanges && plain ? serverChanges : diff(shown, v);
@@ -975,7 +975,20 @@ function parentOf(path: string): string {
 
 /** What a listener compares to skip a repeat: the data, plus metadata if asked. */
 function snapshotKey(s: DocumentSnapshot, metadata: boolean): string {
-  return JSON.stringify(metadata ? [s.version, s.hasPendingWrites, s.fromCache, s.data() ?? null] : [s.data() ?? null]);
+  return canonicalJSON(metadata ? [s.version, s.hasPendingWrites, s.fromCache, s.data() ?? null] : [s.data() ?? null]);
+}
+
+/**
+ * JSON with object keys sorted, so the same data compares equal whether it
+ * came from a local write (keys in the order written) or the server (keys
+ * sorted).
+ */
+function canonicalJSON(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    x !== null && typeof x === "object" && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : x,
+  );
 }
 
 /** data after the local write w; undefined: the document does not exist. */
