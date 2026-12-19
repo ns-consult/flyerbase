@@ -33,12 +33,13 @@ spec:
     maxScale: 10
     concurrency: 10
   trigger:
-    document:                   # or storage: {bucket: uploads, prefix: users}, or schedule: {cron: "@daily"}
+    document:                   # or storage: {bucket: uploads, prefix: users}, schedule: {cron: "@daily"}, or task: {}
       path: events/{id}
       events: [created, updated]    # empty means every write
   delivery:
     timeout: 15s
     ordered: false
+    rateLimit: 30/m             # per dispatcher replica; also 5/s or 100/h
 ```
 
 The controller:
@@ -300,8 +301,37 @@ issue #140):
 - A queue has one trigger: a work-queue stream refuses two consumers on the
   same subject. `flyerbase replay` does not read task queues.
 
-`trigger.task` on the `Function` resource and an enqueue API for apps are
-next.
+On a `Function`, `trigger.task` delivers a queue, named after the Function
+unless `queue` is set, and `delivery.rateLimit` takes a count per second,
+minute or hour:
+
+```yaml
+spec:
+  trigger:
+    task: {}                        # or task: {queue: thumbnails}
+  delivery:
+    rateLimit: 5/s
+    concurrency: 2
+```
+
+A Function name with a dot needs an explicit `queue`; otherwise the Function
+is `Ready=False` with reason `InvalidTrigger`, as is a rate of zero.
+
+Apps, agents and functions enqueue through the Data API, which the edge
+routes at `/v1/queues/`:
+
+```sh
+curl -X POST https://$HOST/v1/queues/thumbnails/tasks \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"id": "photo-42", "data": {"photo": "photos/42.jpg"}, "scheduleDelaySeconds": 60}'
+# 201 {"id":"photo-42","at":"2026-12-19T10:01:00Z"}; a repeat id answers "duplicate": true
+```
+
+`data` is required; `id`, and `scheduleTime` (RFC 3339) or
+`scheduleDelaySeconds` (at most 30 days ahead), are optional. Ids deduplicate
+per queue. The rules decide each enqueue as action `enqueue` on
+`TaskQueue::"{queue}"` ([rules](rules.md#task-queues)), so a ruleset that
+doesn't declare them keeps every queue closed.
 
 ## Metrics
 

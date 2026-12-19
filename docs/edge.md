@@ -17,7 +17,7 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | Route | Path | Backend | Token |
 |---|---|---|---|
 | `auth` | `/auth/...`, served as `/...` | `flyerbase-auth:8080` | none, it issues them |
-| `data` | `/v1/documents/...` | `flyerbase-data:8080` | verified when present |
+| `data` | `/v1/documents/...`, `/v1/queues/...` | `flyerbase-data:8080` | verified when present |
 | `storage` | `/v1/buckets/...` | `flyerbase-storage:8080` | verified when present |
 
 Functions are routed here once issue #18 lands.

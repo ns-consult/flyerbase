@@ -88,6 +88,12 @@ spec:
                   ordered:
                     description: Ordered delivers one event at a time, in log order.
                     type: boolean
+                  rateLimit:
+                    description: |-
+                      RateLimit caps deliveries per dispatcher replica, as a count per
+                      second, minute or hour: 5/s, 30/m, 100/h.
+                    pattern: ^[0-9]+(\.[0-9]+)?/(s|m|h)$
+                    type: string
                   timeout:
                     type: string
                 type: object
@@ -400,11 +406,24 @@ spec:
                     required:
                     - bucket
                     type: object
+                  task:
+                    description: |-
+                      TaskTrigger delivers the tasks of a task queue (issue #140), like
+                      Firebase's onTaskDispatched. Tasks are enqueued with the Data API's
+                      POST /v1/queues/{queue}/tasks.
+                    properties:
+                      queue:
+                        description: 'Queue is the queue''s name. Default: the Function''s
+                          name.'
+                        maxLength: 100
+                        pattern: ^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$
+                        type: string
+                    type: object
                 type: object
                 x-kubernetes-validations:
-                - message: set exactly one of document, storage or schedule
-                  rule: '[has(self.document), has(self.storage), has(self.schedule)].exists_one(x,
-                    x)'
+                - message: set exactly one of document, storage, schedule or task
+                  rule: '[has(self.document), has(self.storage), has(self.schedule),
+                    has(self.task)].exists_one(x, x)'
             type: object
             x-kubernetes-validations:
             - message: set exactly one of image or source
@@ -500,6 +519,9 @@ spec:
                 description: Trigger is the compiled trigger the dispatcher runs.
                 properties:
                   filter:
+                    type: string
+                  queue:
+                    description: 'Queue is set for a task trigger: the queue it delivers.'
                     type: string
                   schedule:
                     description: |-

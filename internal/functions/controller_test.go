@@ -289,4 +289,25 @@ func TestNotReadyReasons(t *testing.T) {
 	create("fb-demo-dev", "too-often", v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
 		Schedule: &v1alpha1.ScheduleTrigger{Every: "10ms"}}})
 	expect("fb-demo-dev", "too-often", "InvalidTrigger")
+
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "task-and-schedule", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+			Task: &v1alpha1.TaskTrigger{}, Schedule: &v1alpha1.ScheduleTrigger{Cron: "@daily"}}}}); err == nil {
+		t.Fatal("a task and a schedule trigger accepted")
+	}
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "bad-queue", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+			Task: &v1alpha1.TaskTrigger{Queue: "Bad.Queue"}}}}); err == nil {
+		t.Fatal("a bad queue name accepted")
+	}
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "bad-rate", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Delivery: v1alpha1.Delivery{RateLimit: "fast"}}}); err == nil {
+		t.Fatal("rateLimit fast accepted")
+	}
+	// A Function name with a dot is a valid object name but not a queue name.
+	create("fb-demo-dev", "resize.v2", v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{Task: &v1alpha1.TaskTrigger{}}})
+	expect("fb-demo-dev", "resize.v2", "InvalidTrigger")
+	create("fb-demo-dev", "zero-rate", v1alpha1.FunctionSpec{Image: "img", Delivery: v1alpha1.Delivery{RateLimit: "0/s"},
+		Trigger: &v1alpha1.FunctionTrigger{Task: &v1alpha1.TaskTrigger{}}})
+	expect("fb-demo-dev", "zero-rate", "InvalidTrigger")
 }

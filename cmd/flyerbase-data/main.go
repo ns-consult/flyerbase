@@ -28,6 +28,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -169,7 +170,17 @@ func run() error {
 	if *issuer != "" {
 		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
 	}
-	srv := &http.Server{Addr: *addr, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	// Task queues: POST /v1/queues/{queue}/tasks, beside the documents.
+	queues := tasks.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	if err := queues.Ensure(ctx); err != nil {
+		return fmt.Errorf("tasks stream: %w", err)
+	}
+	enqueue := &tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader,
+		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)}
+	mux := http.NewServeMux()
+	enqueue.Register(mux)
+	mux.Handle("/", api.Handler())
+	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

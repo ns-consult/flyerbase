@@ -167,6 +167,9 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	st.Image = image
 
 	ct, err := Compile(project, env, fn.Name, fn.Spec.Trigger)
+	if err == nil {
+		_, err = ParseRate(fn.Spec.Delivery.RateLimit)
+	}
 	if err != nil {
 		st.Trigger = nil
 		return notReady(st, fn, "InvalidTrigger", err.Error())
@@ -377,6 +380,8 @@ func FileTrigger(f *v1alpha1.Function) dispatch.FileTrigger {
 	if s := f.Status.Trigger.Schedule; s != nil {
 		ft.Schedule = &schedule.Spec{Cron: s.Cron, Every: s.Every, TimeZone: s.TimeZone}
 	}
+	ft.Queue = f.Status.Trigger.Queue
+	ft.RateLimit, _ = ParseRate(d.RateLimit) // checked in Reconcile
 	return ft
 }
 

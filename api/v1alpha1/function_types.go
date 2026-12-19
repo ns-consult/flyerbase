@@ -122,7 +122,7 @@ type Scaling struct {
 
 // FunctionTrigger is one kind of event source. Set exactly one member.
 //
-// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule)].exists_one(x, x)",message="set exactly one of document, storage or schedule"
+// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task)].exists_one(x, x)",message="set exactly one of document, storage, schedule or task"
 type FunctionTrigger struct {
 	// +optional
 	Document *DocumentTrigger `json:"document,omitempty"`
@@ -130,6 +130,19 @@ type FunctionTrigger struct {
 	Storage *StorageTrigger `json:"storage,omitempty"`
 	// +optional
 	Schedule *ScheduleTrigger `json:"schedule,omitempty"`
+	// +optional
+	Task *TaskTrigger `json:"task,omitempty"`
+}
+
+// TaskTrigger delivers the tasks of a task queue (issue #140), like
+// Firebase's onTaskDispatched. Tasks are enqueued with the Data API's
+// POST /v1/queues/{queue}/tasks.
+type TaskTrigger struct {
+	// Queue is the queue's name. Default: the Function's name.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=100
+	// +optional
+	Queue string `json:"queue,omitempty"`
 }
 
 // ScheduleTrigger fires on a timetable (JetStream message schedules, issue
@@ -198,6 +211,11 @@ type Delivery struct {
 	// Ordered delivers one event at a time, in log order.
 	// +optional
 	Ordered bool `json:"ordered,omitempty"`
+	// RateLimit caps deliveries per dispatcher replica, as a count per
+	// second, minute or hour: 5/s, 30/m, 100/h.
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?/(s|m|h)$`
+	// +optional
+	RateLimit string `json:"rateLimit,omitempty"`
 }
 
 // FunctionStatus reports what the controller made.
@@ -245,6 +263,9 @@ type CompiledTrigger struct {
 	// schedule that fires it.
 	// +optional
 	Schedule *ScheduleTrigger `json:"schedule,omitempty"`
+	// Queue is set for a task trigger: the queue it delivers.
+	// +optional
+	Queue string `json:"queue,omitempty"`
 	// Since is when this trigger was first compiled. The dispatcher
 	// delivers events from then on, so writes made while the Function's
 	// service was starting are not missed.

@@ -73,8 +73,8 @@ func (e Env) Ensure(ctx context.Context) error {
 type Task struct {
 	// Data is the task's payload, the event's data.
 	Data any
-	// ID, if set, deduplicates: a second task with the same ID within
-	// DedupeWindow is dropped. It is also the event id.
+	// ID, if set, deduplicates: a second task with the same ID on the same
+	// queue within DedupeWindow is dropped. It is also the event id.
 	ID string
 	// At or Delay postpones delivery. Times are rounded up to the second.
 	At    time.Time
@@ -115,7 +115,7 @@ func (e Env) Enqueue(ctx context.Context, queue string, t Task, o event.Origin) 
 	}
 	m := nats.NewMsg(e.QueueSubject(queue))
 	m.Data = body
-	m.Header.Set(nats.MsgIdHdr, ev.ID)
+	m.Header.Set(nats.MsgIdHdr, queue+"/"+ev.ID) // ids are per queue
 	out := Enqueued{ID: ev.ID}
 	if !at.IsZero() && at.After(time.Now()) {
 		at = at.UTC().Truncate(time.Second).Add(time.Second) // schedules have second precision
