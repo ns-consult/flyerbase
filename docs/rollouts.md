@@ -220,6 +220,36 @@ The replay stops at the last event that was in the stream when it started.
 `-fail-on-diff` exits 3 when any event did not match. This is the replay step
 of preview environments per pull request (issue #92).
 
+### Preview environments
+
+A pull request's preview runs its version of each changed function next to
+the deployed one, without taking any production events or traffic, so it
+can be replayed against before anything is rolled out (issue #92):
+
+```sh
+git diff --name-only "$BASE"...HEAD > changed.txt
+flyerbase preview plan -pr 42 -sha "$(git rev-parse HEAD)" \
+  -repo https://github.com/ns-consult/flyerbase -changed changed.txt \
+  examples/flyer-triage/functions/publisher/function.yaml | kubectl apply -f -
+```
+
+For each Function in the manifests that is built from `-repo` and whose
+`source.path` holds a changed file, the plan is a copy named `{name}-pr{N}`:
+
+- built from the pull request's head commit (`source.revision`);
+- with no trigger, so the dispatcher never delivers to it;
+- cluster-local like every function, with `minScale: 0` and `maxScale: 1`;
+- labelled `flyerbase.dev/preview=pr-N` and `flyerbase.dev/preview-of`. Only
+  `flyerbase.dev/` labels carry over, so a GitOps tool does not treat the
+  copy as part of its app and prune it.
+
+`-o json` prints the plan instead: for each preview the stable and preview
+URLs and the stable Function's trigger (`fn-{name}`), which are the
+arguments of `flyerbase replay -triggers ... -trigger ... -stable ...
+-candidate ...`. Tear the preview down with
+`kubectl delete fn -A -l flyerbase.dev/preview=pr-42`. Rulesets get their own
+per pull request check from the [rules-diff workflow](rules.md#replay-diff).
+
 ## Events
 
 | Type | When |

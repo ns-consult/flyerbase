@@ -14,6 +14,7 @@ const usage = `usage: flyerbase <command>
   version     print the version
   rollout     start, watch, resume and abort rollouts (flyerbase rollout -h)
   projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)
+  preview     plan a pull request's preview Functions (flyerbase preview -h)
   replay      replay recorded events against two function revisions as dry runs (flyerbase replay -h)`
 
 func main() {
@@ -32,6 +33,11 @@ func main() {
 	case "projection":
 		if err := projectionCmd(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase projection:", err)
+			os.Exit(1)
+		}
+	case "preview":
+		if err := previewCmd(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase preview:", err)
 			os.Exit(1)
 		}
 	case "replay":
