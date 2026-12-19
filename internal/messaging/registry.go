@@ -202,6 +202,15 @@ func (e Env) Register(ctx context.Context, provider, token, uid string, o event.
 	if len(uid) > 128 {
 		return nil, fmt.Errorf("%w: uid is too long", ErrInvalid)
 	}
+	if provider == WebPush {
+		// The subscription in one form, so the same browser has one id.
+		sub, _, _, err := ParseSubscription(token)
+		if err != nil {
+			return nil, err
+		}
+		raw, _ := json.Marshal(sub)
+		token = string(raw)
+	}
 	r := &Registration{ID: TokenID(provider, token), Provider: provider, Token: token, UID: uid}
 	prev, err := e.Token(ctx, r.ID)
 	switch {

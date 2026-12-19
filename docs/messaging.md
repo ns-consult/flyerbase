@@ -6,9 +6,9 @@ devices still goes through each platform's push service: FCM for Android,
 APNs for Apple devices and Web Push for browsers. Code is in
 [`internal/messaging`](../internal/messaging).
 
-This is part 1: the registry, sends, the fan-out worker and receipts.
-Provider adapters (part 2) and the `flyerbase-messaging` service with its
-HTTP API, chart and end-to-end test (part 3) follow.
+In place: the registry, sends, the fan-out worker, receipts and the Web Push
+adapter. The FCM and APNs adapters, and the `flyerbase-messaging` service
+with its HTTP API, chart and end-to-end test, follow.
 
 ## Registry
 
@@ -59,3 +59,24 @@ worker unregisters it and the receipt has `unregistered: true`. Later sends
 skip it.
 
 The messages stream keeps sends and receipts for 7 days.
+
+## Web Push
+
+The Web Push adapter needs nothing beyond Go's standard library. It encrypts
+each payload for the browser per RFC 8291 (`aes128gcm`, RFC 8188), checked
+against the RFC's own test vector, and signs each request with VAPID
+(RFC 8292).
+
+- **Keys.** The VAPID key is a P-256 key given as its base64url private
+  scalar, the form web push libraries print. Browsers subscribe with its
+  public key as `applicationServerKey`.
+- **Subscription.** The browser's `PushSubscription` JSON is the token. It
+  is checked at registration and stored in one canonical form, so the same
+  browser always has the same id.
+- **Payload.** The service worker's push event gets JSON
+  `{"messageId", "notification", "data"}`.
+- **Request headers.** `TTL` comes from `ttlSeconds` (default 4 weeks) and
+  `Urgency` from `priority`. `collapseKey` becomes the `Topic` header, so a
+  newer message replaces one not yet delivered.
+- **Responses.** 404 or 410 mean the browser unsubscribed, so the worker
+  unregisters the token. 429 and 5xx are retried. Other 4xx fail at once.
