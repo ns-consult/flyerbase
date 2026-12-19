@@ -362,6 +362,29 @@ spec:
                     required:
                     - path
                     type: object
+                  schedule:
+                    description: |-
+                      ScheduleTrigger fires on a timetable (JetStream message schedules, issue
+                      #137). Set exactly one of Cron and Every.
+                    properties:
+                      cron:
+                        description: |-
+                          Cron has six fields, seconds first, such as "0 0 9 * * MON-FRI", or
+                          is a shorthand: @yearly, @monthly, @weekly, @daily or @hourly.
+                        type: string
+                      every:
+                        description: Every is an interval of at least a second, such
+                          as 15m.
+                        type: string
+                      timeZone:
+                        description: |-
+                          TimeZone is an IANA time zone for Cron, such as America/New_York.
+                          Default UTC.
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: set exactly one of cron or every
+                      rule: has(self.cron) != has(self.every)
                   storage:
                     description: StorageTrigger fires when an object under Prefix
                       is finalized.
@@ -379,8 +402,9 @@ spec:
                     type: object
                 type: object
                 x-kubernetes-validations:
-                - message: set exactly one of document or storage
-                  rule: '[has(self.document), has(self.storage)].exists_one(x, x)'
+                - message: set exactly one of document, storage or schedule
+                  rule: '[has(self.document), has(self.storage), has(self.schedule)].exists_one(x,
+                    x)'
             type: object
             x-kubernetes-validations:
             - message: set exactly one of image or source
@@ -477,6 +501,29 @@ spec:
                 properties:
                   filter:
                     type: string
+                  schedule:
+                    description: |-
+                      Schedule is set for a scheduled trigger; the dispatcher keeps the
+                      schedule that fires it.
+                    properties:
+                      cron:
+                        description: |-
+                          Cron has six fields, seconds first, such as "0 0 9 * * MON-FRI", or
+                          is a shorthand: @yearly, @monthly, @weekly, @daily or @hourly.
+                        type: string
+                      every:
+                        description: Every is an interval of at least a second, such
+                          as 15m.
+                        type: string
+                      timeZone:
+                        description: |-
+                          TimeZone is an IANA time zone for Cron, such as America/New_York.
+                          Default UTC.
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: set exactly one of cron or every
+                      rule: has(self.cron) != has(self.every)
                   since:
                     description: |-
                       Since is when this trigger was first compiled. The dispatcher

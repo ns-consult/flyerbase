@@ -33,7 +33,7 @@ spec:
     maxScale: 10
     concurrency: 10
   trigger:
-    document:                   # or storage: {bucket: uploads, prefix: users}
+    document:                   # or storage: {bucket: uploads, prefix: users}, or schedule: {cron: "@daily"}
       path: events/{id}
       events: [created, updated]    # empty means every write
   delivery:
@@ -256,7 +256,20 @@ on a timetable, on JetStream message schedules
 - A firing that comes due while the function is down is kept in the stream
   and delivered once the function is back.
 
-A `trigger.schedule` on the `Function` resource is next.
+On a `Function`, the same settings go under `trigger.schedule`; the
+controller compiles it into the trigger `fn-{name}` with its schedule:
+
+```yaml
+spec:
+  trigger:
+    schedule:
+      cron: "0 0 9 * * MON-FRI"     # or every: 15m
+      timeZone: America/New_York
+```
+
+The API server rejects a schedule with both `cron` and `every`, or next to
+another trigger kind; a cron, interval or time zone the scheduler can't use
+makes the Function `Ready=False` with reason `InvalidTrigger`.
 
 ## Metrics
 
