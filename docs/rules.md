@@ -68,6 +68,28 @@ replaced.
 A missing entity makes the rules that touch it fail to apply, so the default is
 deny.
 
+## Task queues
+
+The Data API asks before each enqueue (`POST /v1/queues/{queue}/tasks`,
+[functions](functions.md#task-queues)) with action `enqueue` on
+`TaskQueue::"{queue}"`. A ruleset that leaves them out of its schema denies
+every enqueue (403). To open queues, declare them and permit callers:
+
+```cedar
+// schema
+entity TaskQueue;
+action enqueue appliesTo {
+  principal: [User, Workload],
+  resource: [TaskQueue],
+  context: RequestContext,
+};
+
+// policy: services enqueue anywhere, verified users only to "emails"
+permit (principal is Workload, action == Action::"enqueue", resource);
+permit (principal is User, action == Action::"enqueue", resource == TaskQueue::"emails")
+when { principal.emailVerified };
+```
+
 ## Agents
 
 The Data and Storage APIs fill in the principal from the verified token

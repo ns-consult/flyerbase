@@ -5,12 +5,14 @@ package functions
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/tasks"
 )
 
 var docTypes = map[v1alpha1.DocumentOp]string{
@@ -26,15 +28,28 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 		return nil, nil
 	}
 	set := 0
-	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil} {
+	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil} {
 		if ok {
 			set++
 		}
 	}
 	if set != 1 {
-		return nil, errors.New("set exactly one of document, storage or schedule")
+		return nil, errors.New("set exactly one of document, storage, schedule or task")
 	}
 	switch {
+	case t.Task != nil:
+		queue := t.Task.Queue
+		if queue == "" {
+			queue = name
+		}
+		if err := tasks.ValidQueue(queue); err != nil {
+			return nil, err
+		}
+		te := tasks.Env{Project: project, Env: env}
+		return &v1alpha1.CompiledTrigger{
+			Stream: te.Stream(), Filter: te.QueueSubject(queue), Types: []string{event.TaskDispatched},
+			Queue: queue,
+		}, nil
 	case t.Schedule != nil:
 		spec := schedule.Spec{Name: TriggerName(name), Cron: t.Schedule.Cron, Every: t.Schedule.Every, TimeZone: t.Schedule.TimeZone}
 		if err := spec.Validate(); err != nil {
@@ -91,3 +106,18 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 // TriggerName is the dispatcher trigger of Function name, and the name of
 // its schedule.
 func TriggerName(name string) string { return "fn-" + name }
+
+// ParseRate reads a Delivery rateLimit such as 5/s, 30/m or 100/h as
+// deliveries per second. Empty is 0, no limit.
+func ParseRate(s string) (float64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	n, unit, ok := strings.Cut(s, "/")
+	per := map[string]float64{"s": 1, "m": 60, "h": 3600}[unit]
+	v, err := strconv.ParseFloat(n, 64)
+	if !ok || per == 0 || err != nil || v <= 0 {
+		return 0, fmt.Errorf("rate limit %q: use a count per s, m or h, such as 5/s", s)
+	}
+	return v / per, nil
+}

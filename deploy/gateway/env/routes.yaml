@@ -1,7 +1,8 @@
 # Every route removes X-Jwt-Payload so a caller can never supply claims.
 # Services verify the bearer token themselves as well (docs/edge.md).
 
-# Data API: JWT verified by the SecurityPolicy in security.yaml.
+# Data API (documents and task queues): JWT verified by the SecurityPolicy in
+# security.yaml.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -17,6 +18,9 @@ spec:
         - path:
             type: PathPrefix
             value: /v1/documents/
+        - path:
+            type: PathPrefix
+            value: /v1/queues/
       filters:
         - type: RequestHeaderModifier
           requestHeaderModifier:

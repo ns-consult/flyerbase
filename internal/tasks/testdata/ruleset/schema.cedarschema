@@ -1,0 +1,20 @@
+// Rules for the enqueue tests: who may add tasks to which queue.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Workload = {
+  roles: Set<String>,
+};
+entity TaskQueue;
+
+type RequestContext = {
+  now: datetime,
+};
+
+action enqueue appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [TaskQueue],
+  context: RequestContext,
+};
