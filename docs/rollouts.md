@@ -83,7 +83,25 @@ On GKE it runs from [`deploy/rollouts`](../deploy/rollouts) as one replica
 (the loop is not leader-elected), synced by the `rollouts` Argo CD
 application. To let it move a function's traffic, bind the
 `flyerbase-rollouts-knative` ClusterRole in that function's namespace (the
-example is in `rbac.yaml`). Checks are skipped until it gets `-prometheus`.
+example is in `rbac.yaml`; the env chart does this for its namespace with
+`rollouts.bindRole`). It evaluates checks against the Prometheus in
+[`deploy/observability/prometheus`](../deploy/observability/prometheus),
+synced by the `prometheus` application. That Prometheus scrapes every pod
+annotated `prometheus.io/scrape: "true"` on its `prometheus.io/port`, which
+the env chart sets on each service. It adds `namespace`, `service`, `project`
+and `env` labels, and it also scrapes Knative's queue-proxy with `function`
+and `revision` labels. It keeps two days of samples. Checks to start from:
+
+```promql
+# Rules canary: share of shadow evaluations that disagreed.
+sum(rate(flyerbase_rules_shadow_evaluations_total{candidate="{{candidate}}",diverged="true"}[5m]))
+  / sum(rate(flyerbase_rules_shadow_evaluations_total{candidate="{{candidate}}"}[5m]))
+
+# Event function split: the candidate's failed deliveries.
+sum(rate(flyerbase_dispatch_deliveries_total{target="candidate",outcome!="delivered"}[5m]))
+  / sum(rate(flyerbase_dispatch_deliveries_total{target="candidate"}[5m]))
+```
+
 Reach the API from inside the cluster, for example with
 `kubectl -n rollouts port-forward svc/rollouts 8282:80`.
 

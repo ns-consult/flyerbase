@@ -73,3 +73,10 @@ securityContext:
 {{ required "postgres.existingSecret is required when postgres.create is false" .Values.postgres.existingSecret }}
 {{- end -}}
 {{- end -}}
+
+{{/* Pod annotations for Prometheus (deploy/observability/prometheus): the
+port that serves /metrics. */}}
+{{- define "fb.scrape" -}}
+prometheus.io/scrape: "true"
+prometheus.io/port: {{ . | quote }}
+{{- end -}}

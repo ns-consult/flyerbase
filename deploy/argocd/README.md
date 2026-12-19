@@ -9,13 +9,14 @@ Application at this folder; Argo CD then syncs every Application here.
 | `knative-serving` | [`deploy/knative-serving`](../knative-serving) | Knative Serving with Kourier, TLS for mapped domains ([ADR-0008](../../docs/adr/0008-functions-from-source.md)) |
 | `nats` | NATS Helm chart | NATS with JetStream, three nodes ([ADR-0003](../../docs/adr/0003-nats-jetstream-backbone.md)) |
 | `cloudnative-pg` | CloudNativePG Helm chart | The Postgres operator |
+| `prometheus` | [`deploy/observability/prometheus`](../observability/prometheus) | Prometheus for rollout checks, scraping pods that set `prometheus.io/scrape` |
 | `identity` | [`deploy/identity`](../identity) | Keycloak and the Auth API at id. and auth.flyer-base.com |
 | `rollouts` | [`deploy/rollouts`](../rollouts) | The rollouts service: release pointers, canaries and rollbacks ([ADR-0011](../../docs/adr/0011-rollout-engine.md)) |
 | `functions` | [`deploy/functions`](../functions) | The Function CRD and controller ([docs](../../docs/functions.md)) |
 | `demo` | [`deploy/demo`](../demo) | The hosted flyer triage demo at demo.flyer-base.com: a `flyerbase-env` release plus the demo's functions and host |
 | `website` | [`deploy/website`](../website) | The project website as a Knative Service, mapped to flyer-base.com |
 
-Sync waves order them: cert-manager, NATS and CloudNativePG (0), Knative (1),
+Sync waves order them: cert-manager, NATS and CloudNativePG (0), Knative and Prometheus (1),
 identity, rollouts, functions and the website (2), the demo (3).
 
 Versions match `deploy/dev/versions.env`, so the local cluster and GKE run the same

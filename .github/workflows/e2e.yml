@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - deploy/charts/**
+      - deploy/observability/**
+      - internal/telemetry/**
       - deploy/functions/**
       - deploy/crds/**
       - hack/e2e*
@@ -105,6 +107,7 @@ jobs:
             echo "--- $d"; kubectl -n fb-demo-dev logs deploy/$d --tail=80 || true
           done
           kubectl -n flyerbase-system logs deploy/flyerbase-functions --tail=80 || true
+          kubectl -n observability logs deploy/prometheus --tail=40 || true
           kubectl -n observability logs deploy/jaeger --tail=40 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
       - run: make dev-down

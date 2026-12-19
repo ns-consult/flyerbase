@@ -180,6 +180,7 @@ func run() error {
 	mux := http.NewServeMux()
 	enqueue.Register(mux)
 	mux.Handle("/", api.Handler())
+	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()

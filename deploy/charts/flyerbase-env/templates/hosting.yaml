@@ -36,6 +36,8 @@ spec:
     metadata:
       labels:
         {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        {{- include "fb.scrape" "9090" | nindent 8 }}
     spec:
       {{- include "fb.podSecurity" . | nindent 6 }}
       containers:

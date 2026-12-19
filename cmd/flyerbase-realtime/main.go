@@ -114,7 +114,7 @@ func run() error {
 	if *origins != "" {
 		gw.OriginPatterns = strings.Split(*origins, ",")
 	}
-	srv := &http.Server{Addr: *addr, Handler: otelhttp.NewHandler(gw.Handler(), "realtime"), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(otelhttp.NewHandler(gw.Handler(), "realtime")), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
