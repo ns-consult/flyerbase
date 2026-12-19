@@ -1,0 +1,218 @@
+package dispatch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+// Replay sends a recorded slice of a trigger's events to two revisions of a
+// function as dry runs and compares the writes each would make. It is the
+// offline twin of a mirrored rollout step: a preview environment uses it to
+// show what a pull request's candidate would do with real traffic before any
+// of that traffic reaches it (issue #92). Nothing is written: both
+// deliveries carry the dry-run marker.
+type Replay struct {
+	JS jetstream.JetStream
+	// Trigger selects the events (Stream, Filter, Types) and bounds each
+	// delivery (Timeout). Its URL is not used.
+	Trigger Trigger
+	// StableURL and CandidateURL are the two revisions, such as Knative's
+	// tagged current- and candidate- URLs.
+	StableURL, CandidateURL string
+	// FromSeq or FromTime is where the slice starts; neither means the
+	// first event in the stream.
+	FromSeq  uint64
+	FromTime time.Time
+	// Limit is the most events to replay. Default 100.
+	Limit int
+	// MaxExamples is the most differences kept with their writes. Default 10.
+	MaxExamples int
+	Client      *http.Client
+}
+
+// ReplayReport is the outcome of a Replay.
+type ReplayReport struct {
+	Trigger  string             `json:"trigger"`
+	FirstSeq uint64             `json:"firstSeq,omitempty"`
+	LastSeq  uint64             `json:"lastSeq,omitempty"`
+	Events   int                `json:"events"`
+	Results  map[string]int     `json:"results"` // match, differ, unsupported, failed
+	Examples []ReplayDifference `json:"examples,omitempty"`
+}
+
+// ReplayDifference is one event the two revisions answered differently.
+type ReplayDifference struct {
+	Seq       uint64   `json:"seq"`
+	EventID   string   `json:"eventId"`
+	Type      string   `json:"type"`
+	Subject   string   `json:"subject,omitempty"`
+	Result    string   `json:"result"`
+	Stable    []string `json:"stable,omitempty"`
+	Candidate []string `json:"candidate,omitempty"`
+}
+
+// Differs reports whether any event got a different answer, or no
+// comparable answer, from the candidate.
+func (r *ReplayReport) Differs() bool {
+	return r.Results[comparisonDiffer]+r.Results[comparisonUnsupported]+r.Results[comparisonFailed] > 0
+}
+
+// Run replays the slice. It reads the stream up to the last event present
+// when it starts, so a busy stream does not keep it going.
+func (r Replay) Run(ctx context.Context) (*ReplayReport, error) {
+	t := r.Trigger.withDefaults()
+	if t.Stream == "" || t.Filter == "" {
+		return nil, errors.New("replay: trigger stream and filter are required")
+	}
+	for _, u := range []string{r.StableURL, r.CandidateURL} {
+		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			return nil, fmt.Errorf("replay: url %q", u)
+		}
+	}
+	limit := r.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	maxEx := r.MaxExamples
+	if maxEx <= 0 {
+		maxEx = 10
+	}
+	client := r.Client
+	if client == nil {
+		client = &http.Client{}
+	}
+
+	stream, err := r.JS.Stream(ctx, t.Stream)
+	if err != nil {
+		return nil, fmt.Errorf("replay: %w", err)
+	}
+	sinfo, err := stream.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("replay: %w", err)
+	}
+	last := sinfo.State.LastSeq
+
+	cfg := jetstream.OrderedConsumerConfig{FilterSubjects: []string{t.Filter}, DeliverPolicy: jetstream.DeliverAllPolicy}
+	switch {
+	case r.FromSeq > 0:
+		cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, r.FromSeq
+	case !r.FromTime.IsZero():
+		ts := r.FromTime
+		cfg.DeliverPolicy, cfg.OptStartTime = jetstream.DeliverByStartTimePolicy, &ts
+	}
+	c, err := r.JS.OrderedConsumer(ctx, t.Stream, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("replay: %w", err)
+	}
+	info, err := c.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("replay: %w", err)
+	}
+
+	rep := &ReplayReport{Trigger: t.Name, Results: map[string]int{}}
+	w := &worker{t: t, client: client, log: slog.New(slog.DiscardHandler)}
+	pending := info.NumPending
+	for pending > 0 && rep.Events < limit {
+		m, err := c.Next(jetstream.FetchMaxWait(10 * time.Second))
+		if err != nil {
+			return rep, fmt.Errorf("replay: read: %w", err)
+		}
+		md, err := m.Metadata()
+		if err != nil {
+			return rep, fmt.Errorf("replay: %w", err)
+		}
+		pending = md.NumPending
+		if md.Sequence.Stream > last {
+			break
+		}
+		var ev event.Event
+		if err := json.Unmarshal(m.Data(), &ev); err != nil || ev.ID == "" {
+			continue
+		}
+		if len(t.Types) > 0 && !slices.Contains(t.Types, ev.Type) {
+			continue
+		}
+		if rep.FirstSeq == 0 {
+			rep.FirstSeq = md.Sequence.Stream
+		}
+		rep.LastSeq = md.Sequence.Stream
+		rep.Events++
+
+		type answer struct {
+			res outcome
+			out []byte
+		}
+		stableC := make(chan answer, 1)
+		go func() {
+			res, _, _, out := w.deliver(ctx, r.StableURL, m.Data(), md, true)
+			stableC <- answer{res, out}
+		}()
+		cRes, _, _, cOut := w.deliver(ctx, r.CandidateURL, m.Data(), md, true)
+		st := <-stableC
+		result, sw, cw := compareDryRuns(st.res, st.out, cRes, cOut)
+		rep.Results[result]++
+		if result != comparisonMatch && len(rep.Examples) < maxEx {
+			rep.Examples = append(rep.Examples, ReplayDifference{
+				Seq: md.Sequence.Stream, EventID: ev.ID, Type: ev.Type, Subject: ev.Subject,
+				Result: result, Stable: sw, Candidate: cw,
+			})
+		}
+	}
+	return rep, nil
+}
+
+// ReplayCommentMarker starts the PR comment a preview posts, so a workflow
+// can find and update its own comment.
+const ReplayCommentMarker = "<!-- flyerbase-preview-replay -->"
+
+// WriteMarkdown renders the report for a pull request comment.
+func (r *ReplayReport) WriteMarkdown(w io.Writer, title string) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n### %s\n\n", ReplayCommentMarker, title)
+	if r.Events == 0 {
+		b.WriteString("No recorded events matched the trigger, so nothing was compared.\n")
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
+	span := fmt.Sprintf("log sequences %d to %d", r.FirstSeq, r.LastSeq)
+	if r.FirstSeq == r.LastSeq {
+		span = fmt.Sprintf("log sequence %d", r.FirstSeq)
+	}
+	fmt.Fprintf(&b, "Replayed %d events of trigger `%s` (%s) against stable and the candidate as dry runs.\n\n",
+		r.Events, r.Trigger, span)
+	b.WriteString("| Result | Events |\n|---|---|\n")
+	for _, k := range []string{comparisonMatch, comparisonDiffer, comparisonUnsupported, comparisonFailed} {
+		fmt.Fprintf(&b, "| %s | %d |\n", k, r.Results[k])
+	}
+	if len(r.Examples) > 0 {
+		b.WriteString("\n")
+		for _, d := range r.Examples {
+			fmt.Fprintf(&b, "<details><summary>%s: <code>%s</code> %s (seq %d)</summary>\n\n",
+				d.Result, d.Type, d.Subject, d.Seq)
+			switch d.Result {
+			case comparisonDiffer:
+				b.WriteString("Stable would write:\n\n```json\n" + strings.Join(d.Stable, "\n") +
+					"\n```\n\nThe candidate would write:\n\n```json\n" + strings.Join(d.Candidate, "\n") + "\n```\n")
+			case comparisonUnsupported:
+				b.WriteString("An answer was not a dry-run result; the function may predate SDK dry-run support.\n")
+			default:
+				b.WriteString("A dry run was not delivered (error, timeout or rejection).\n")
+			}
+			b.WriteString("\n</details>\n")
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
