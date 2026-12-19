@@ -40,3 +40,9 @@ Flyerbase is licensed under the [Apache License 2.0](LICENSE). By contributing y
 agree that your contributions are licensed under the same terms. Add a
 `Signed-off-by` line to your commits (`git commit -s`) to certify the
 [Developer Certificate of Origin](https://developercertificate.org/).
+
+## Conduct and security
+
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Report
+security problems privately as described in [SECURITY.md](SECURITY.md), not in a
+public issue.

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img alt="Status: design stage" src="https://img.shields.io/badge/status-design%20stage-orange">
+  <img alt="Status: early development" src="https://img.shields.io/badge/status-early%20development-orange">
   <img alt="Runs on Kubernetes" src="https://img.shields.io/badge/runs%20on-Kubernetes-326CE5?logo=kubernetes&logoColor=white">
   <img alt="Built on CNCF projects" src="https://img.shields.io/badge/built%20on-CNCF-0086FF?logo=cncf&logoColor=white">
   <img alt="Event backbone: NATS JetStream" src="https://img.shields.io/badge/events-NATS%20JetStream-27AAE1?logo=natsdotio&logoColor=white">
