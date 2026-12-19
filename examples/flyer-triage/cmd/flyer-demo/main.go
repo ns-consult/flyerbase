@@ -11,7 +11,7 @@
 // The checker compares every event with the whole calendar, so one
 // visitor's flyers would clash with the next one's. The host's sweeper
 // deletes events a while after it first sees them, and a new session
-// clears out finished runs.
+// clears out finished and abandoned runs.
 package main
 
 import (
@@ -219,7 +219,7 @@ func (h *host) newSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if err := h.clearFinished(ctx); err != nil {
+	if err := h.clearStale(ctx, time.Now()); err != nil {
 		slog.Warn("clear finished runs", "err", err)
 	}
 	alice, _, err := h.signIn(ctx)
@@ -305,9 +305,11 @@ func (h *host) deleteEvent(ctx context.Context, tok, path string) error {
 	return h.call(ctx, http.MethodDelete, h.data, "/v1/documents/"+path, tok, "", nil, nil)
 }
 
-// clearFinished deletes published events, so a new visitor's flyers don't
-// clash with runs that are over. Runs still in progress are left alone.
-func (h *host) clearFinished(ctx context.Context) error {
+// clearStale deletes, before a new session, every published event and
+// every event older than staleAfter: a run someone left half done (say, a
+// flagged Poetry Slam nobody approved) would otherwise flag the next
+// visitor's Jazz Night. Only runs from the last couple of minutes stay.
+func (h *host) clearStale(ctx context.Context, now time.Time) error {
 	tok, err := h.workloadToken(ctx)
 	if err != nil {
 		return err
@@ -317,7 +319,14 @@ func (h *host) clearFinished(ctx context.Context) error {
 		return err
 	}
 	for _, d := range docs {
-		if d.Data.Published {
+		h.mu.Lock()
+		first, ok := h.seen[d.Path]
+		if !ok {
+			h.seen[d.Path] = now
+			first = now
+		}
+		h.mu.Unlock()
+		if d.Data.Published || now.Sub(first) >= staleAfter {
 			if err := h.deleteEvent(ctx, tok, d.Path); err != nil {
 				return err
 			}
@@ -325,6 +334,9 @@ func (h *host) clearFinished(ctx context.Context) error {
 	}
 	return nil
 }
+
+// staleAfter is how long a run may sit before a new session clears it.
+const staleAfter = 2 * time.Minute
 
 func (h *host) sweepLoop(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
