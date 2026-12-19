@@ -42,7 +42,7 @@ func TestWithFlagd(t *testing.T) {
 	ofrep, mgmt, evalPort := freePort(t), freePort(t), freePort(t)
 	sources := fmt.Sprintf(`[{"uri":"%s/v1/sets/web","provider":"http","interval":1}]`, syncSrv.URL)
 	cmd := exec.CommandContext(ctx, bin, "start", "--sources", sources, "--ofrep-port", fmt.Sprint(ofrep),
-		"--management-port", fmt.Sprint(mgmt), "--port", fmt.Sprint(evalPort))
+		"--management-port", fmt.Sprint(mgmt), "--port", fmt.Sprint(evalPort), "--sync-port", fmt.Sprint(freePort(t)))
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
