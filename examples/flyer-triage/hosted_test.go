@@ -24,11 +24,11 @@ const (
 )
 
 // hostedRuleFiles are the hosted demo's rules: this example's, plus the
-// demo host's own in deploy/demo/rules.
+// demo host's own in rules/hosted (not loaded by make demo).
 func hostedRuleFiles(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, dir := range []string{"rules", demoDir + "/rules"} {
+	for _, dir := range []string{"rules", "rules/hosted"} {
 		ents, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)

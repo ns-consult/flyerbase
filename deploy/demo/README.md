@@ -28,7 +28,7 @@ serves the page and a narrow proxy: browsers reach only the Data API's query,
 `events` and `approvals` routes and flyer uploads to the Storage API. Rules
 check everything the visitor does. The host signs in as the workload
 `demo-host` to make Carol an approver, and to delete events 15 minutes after it
-first sees them ([`rules/05-demo-host.cedar`](rules/05-demo-host.cedar)): the
+first sees them ([`05-demo-host.cedar`](../../examples/flyer-triage/rules/hosted/05-demo-host.cedar)): the
 checker compares each event with the whole calendar, so old runs would clash
 with new ones.
 
