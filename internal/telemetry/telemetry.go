@@ -96,3 +96,12 @@ func FromTraceParent(ctx context.Context, tp string) context.Context {
 func Tracer(component string) trace.Tracer {
 	return otel.Tracer("github.com/ns-consult/flyerbase/" + component)
 }
+
+// WithMetrics serves GET /metrics from MetricsHandler and passes every other
+// request to h, for services whose handler owns the whole listener.
+func WithMetrics(h http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", MetricsHandler())
+	mux.Handle("/", h)
+	return mux
+}

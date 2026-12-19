@@ -31,6 +31,8 @@ spec:
     metadata:
       labels:
         {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        {{- include "fb.scrape" "8080" | nindent 8 }}
     spec:
       {{- include "fb.podSecurity" . | nindent 6 }}
       # Listeners reconnect and resume from their last version, so a pod

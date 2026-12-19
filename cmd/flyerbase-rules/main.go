@@ -139,7 +139,7 @@ func run() error {
 	}
 	go w.run(ctx, *poll)
 
-	srv := &http.Server{Addr: *addr, Handler: rules.Handler(eng), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(rules.Handler(eng)), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

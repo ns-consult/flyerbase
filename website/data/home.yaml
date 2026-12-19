@@ -79,10 +79,10 @@ roadmap:
     left: [Scale projection compute to zero]
   - phase: "3"
     name: Safe change
-    status: now
+    status: done
     text: Revisions and rollouts for functions and rules, preview environments.
-    shipped: [Rollout engine, Rules shadow and canary, Multi-revision releases, Rules diff on PRs, Rollouts service on GKE, Dry-run deliveries in SDKs, Preview functions per PR, Event replay from the archive]
-    left: [Finish the rollouts service on the cluster]
+    shipped: [Rollout engine, Rules shadow and canary, Multi-revision releases, Rules diff on PRs, Rollouts service on GKE, Dry-run deliveries in SDKs, Preview functions per PR, Event replay from the archive, Prometheus checks on the cluster]
+    left: []
   - phase: "4"
     name: Breadth
     status: done

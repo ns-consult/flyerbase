@@ -19,6 +19,9 @@ spec:
       labels:
         app.kubernetes.io/name: flyerbase-rollouts
         app.kubernetes.io/part-of: flyerbase
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8282"
     spec:
       serviceAccountName: rollouts
       containers:
@@ -31,8 +34,8 @@ spec:
             - -env=dev
             - -replicas=3
             - -knative
-            # Add -prometheus=<url> once a Prometheus is deployed; until
-            # then checks are skipped and steps advance on their holds.
+            # deploy/observability/prometheus, for the checks in each spec.
+            - -prometheus=http://prometheus.observability.svc:9090
           ports:
             - name: http
               containerPort: 8282

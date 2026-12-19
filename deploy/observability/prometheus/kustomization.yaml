@@ -1,0 +1,12 @@
+# Prometheus for rollout checks (docs/rollouts.md) and dashboards. Argo CD
+# syncs it from deploy/argocd/prometheus.yaml; hack/e2e.sh applies it on kind.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - rbac.yaml
+  - prometheus.yaml
+configMapGenerator:
+  - name: prometheus
+    files:
+      - prometheus.yml

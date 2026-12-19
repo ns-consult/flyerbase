@@ -37,6 +37,7 @@ kind load docker-image --name "$CLUSTER" "${IMAGES[@]}" >/dev/null
 
 log "jaeger"
 kubectl apply -f "$ROOT/hack/e2e/jaeger.yaml" >/dev/null
+kubectl apply -k "$ROOT/deploy/observability/prometheus" >/dev/null
 
 log "function controller"
 kubectl apply --server-side -k "$ROOT/deploy/functions" >/dev/null
@@ -62,6 +63,7 @@ helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
   -f "$ROOT/hack/e2e/values.yaml" --wait --timeout 10m
 kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=5m
 kubectl -n observability rollout status deploy/jaeger --timeout=5m
+kubectl -n observability rollout status deploy/prometheus --timeout=5m
 kubectl -n $NS rollout status deploy/pushsink --timeout=5m
 
 log "functions from source"
@@ -117,6 +119,7 @@ forward $NS pushsink 18087 8080
 forward storage seaweedfs-s3 18333 8333
 forward nats nats 14222 4222
 forward observability jaeger 18686 16686
+forward observability prometheus 19090 9090
 sleep 3
 
 log "sign in"
@@ -251,6 +254,23 @@ OTHER=$(curl -fsS -X POST http://127.0.0.1:18080/v1/accounts:signInAnonymously |
 CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$MSG/messages" -H "Authorization: Bearer $OTHER" \
   -H 'Content-Type: application/json' -d "{\"uid\": \"$UID_\", \"notification\": {\"title\": \"spam\"}}")
 [ "$CODE" = 403 ] || fail "another user messaged $UID_: $CODE"
+
+log "metrics in prometheus"
+# The env's services are scraped through their pod annotations, and the
+# dispatcher's delivery counter, what a function rollout check reads, has
+# counted the trigger above.
+promq() { curl -fsS http://127.0.0.1:19090/api/v1/query --data-urlencode "query=$1" 2>/dev/null | jq -r '.data.result[0].value[1] // empty' || true; }
+for _ in $(seq 1 45); do
+  UP=$(promq "count(up{namespace=\"$NS\", service=~\"flyerbase-.*\"} == 1)")
+  DELIVERED=$(promq "sum(flyerbase_dispatch_deliveries_total{namespace=\"$NS\"})")
+  [ "${UP:-0}" -ge 8 ] && [ "${DELIVERED:-0}" != 0 ] && [ -n "$DELIVERED" ] && break
+  sleep 2
+done
+echo "targets up: ${UP:-0}, deliveries: ${DELIVERED:-none}"
+curl -fsS http://127.0.0.1:19090/api/v1/query --data-urlencode "query=up{namespace=\"$NS\"}" |
+  jq -r '.data.result[] | "  \(.metric.service) \(.value[1])"' || true
+[ "${UP:-0}" -ge 8 ] || fail "only ${UP:-0} flyerbase targets up in Prometheus"
+[ -n "$DELIVERED" ] && [ "$DELIVERED" != 0 ] || fail "no dispatcher deliveries in Prometheus"
 
 log "trace present"
 # Jaeger v2's query API (api_v3); a trace search needs a time window.
