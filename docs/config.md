@@ -54,9 +54,46 @@ flyerbase config rollback web 3f9c2a1b7d04   # republishes it as a new revision
 
 All commands take `-nats`, `-project`, `-env` and `-json`.
 
+## Serving flags
+
+`flyerbase-config` runs beside flagd (v0.19) in one pod:
+
+- It keeps the current revision of every set from the config stream and
+  serves it at `GET /v1/sets/{set}` on a loopback port (`-sync-addr`, default
+  `127.0.0.1:8090`), with the revision as the ETag. flagd polls it as an
+  `http` source:
+
+  ```sh
+  flagd start --sources '[{"uri":"http://127.0.0.1:8090/v1/sets/web","provider":"http","interval":5}]'
+  ```
+
+- On `-addr` it serves the OpenFeature Remote Evaluation Protocol (OFREP),
+  `POST /ofrep/v1/evaluate/flags/{key}` and `POST /ofrep/v1/evaluate/flags`,
+  and proxies it to flagd's OFREP port (`-flagd`, default
+  `http://127.0.0.1:8016`). Clients use any OpenFeature OFREP provider.
+
+Before forwarding, it verifies the bearer token like the other APIs and sets
+the evaluation context:
+
+| Caller | `targetingKey` | `flyerbase` |
+|---|---|---|
+| Signed in (user, agent, workload) | the uid, whatever the client sent | `{authType, uid, roles, onBehalfOf?}` |
+| Guest | as the client sent it, so percentage rollouts stay sticky per device | `{authType: "unauthenticated"}` |
+
+A `flyerbase` value the client sends is always replaced, so targeting can
+trust it:
+
+```json
+{"if": [{"in": ["beta", {"var": "flyerbase.roles"}]}, "on", "off"]}
+```
+
+A bad token gets 401. Credentials are not forwarded to flagd. `TestWithFlagd` in
+`internal/config` runs this against a real flagd when `FLYERBASE_TEST_FLAGD`
+names its binary.
+
 ## Next
 
-flagd in the env chart serving the published sets, with the OpenFeature
-Remote Evaluation Protocol (OFREP) behind the edge and targeting context taken
-from the verified token, then `trigger.config` on Functions (like
-`onConfigUpdated`) and the web SDK on the OpenFeature web provider.
+The env chart runs flagd and `flyerbase-config` with an edge route for
+`/ofrep/`, and e2e evaluates a published flag through it. After that come
+`trigger.config` on Functions (like `onConfigUpdated`) and the web SDK on the
+OpenFeature web provider.
