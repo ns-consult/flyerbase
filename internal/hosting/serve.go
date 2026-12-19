@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -35,10 +37,15 @@ type Server struct {
 	PreviewDomain string
 	// CacheBytes bounds the in-memory file cache. Default 256 MiB.
 	CacheBytes int64
+	// FunctionURL gives the in-cluster URL of a Function for rewrites, such
+	// as http://{name}.fb-demo-dev.svc.cluster.local. Without it, function
+	// rewrites answer 502.
+	FunctionURL func(name string) string
 
 	mu        sync.RWMutex
 	pointers  map[Target]Released
-	manifests map[string]*Manifest
+	manifests map[string]*loaded
+	proxies   sync.Map // function name -> *httputil.ReverseProxy
 	ready     chan struct{}
 	once      sync.Once
 	files     *lru
@@ -47,7 +54,7 @@ type Server struct {
 func (s *Server) init() {
 	s.once.Do(func() {
 		s.pointers = map[Target]Released{}
-		s.manifests = map[string]*Manifest{}
+		s.manifests = map[string]*loaded{}
 		s.ready = make(chan struct{})
 		limit := s.CacheBytes
 		if limit == 0 {
@@ -151,22 +158,33 @@ func (s *Server) release(t Target) (Released, bool) {
 	return r, ok
 }
 
-func (s *Server) manifest(ctx context.Context, site, release string) (*Manifest, error) {
+// loaded is a release with its config compiled.
+type loaded struct {
+	*Manifest
+	rules *compiled
+}
+
+func (s *Server) manifest(ctx context.Context, site, release string) (*loaded, error) {
 	key := site + "/" + release
 	s.mu.RLock()
-	m := s.manifests[key]
+	l := s.manifests[key]
 	s.mu.RUnlock()
-	if m != nil {
-		return m, nil
+	if l != nil {
+		return l, nil
 	}
 	m, err := s.Env.Manifest(ctx, site, release)
 	if err != nil {
 		return nil, err
 	}
+	rules, err := m.Config.compile()
+	if err != nil {
+		return nil, err
+	}
+	l = &loaded{m, rules}
 	s.mu.Lock()
-	s.manifests[key] = m
+	s.manifests[key] = l
 	s.mu.Unlock()
-	return m, nil
+	return l, nil
 }
 
 func (s *Server) file(ctx context.Context, site string, f File) ([]byte, error) {
@@ -199,14 +217,11 @@ func (m *Manifest) Lookup(urlPath string) (string, File, bool) {
 	return "", File{}, false
 }
 
-// ServeHTTP serves GET and HEAD for the site and channel of the host.
+// ServeHTTP serves the site and channel of the request's host. The order
+// is Firebase Hosting's: redirects, then exact static files, then
+// rewrites, then /404.html.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.init()
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	select {
 	case <-s.ready:
 	case <-time.After(10 * time.Second):
@@ -231,8 +246,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "release unavailable", http.StatusBadGateway)
 		return
 	}
-	status := http.StatusOK
+	w.Header().Set("X-Flyerbase-Release", rel.Release)
+	p := path.Clean("/" + r.URL.Path)
+	if loc, code, ok := m.rules.redirect(p); ok {
+		http.Redirect(w, r, loc, code)
+		return
+	}
 	_, f, ok := m.Lookup(r.URL.Path)
+	if !ok {
+		if rw, matched := m.rules.rewrite(p); matched {
+			if rw.Function != "" {
+				s.proxy(w, r, rw.Function)
+				return
+			}
+			_, f, ok = m.Lookup(rw.Destination)
+		}
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	status := http.StatusOK
 	if !ok {
 		status = http.StatusNotFound
 		if f, ok = m.Files["/404.html"]; !ok {
@@ -241,14 +276,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h := w.Header()
-	h.Set("X-Flyerbase-Release", rel.Release)
-	etag := strconv.Quote(f.Hash)
-	h.Set("ETag", etag)
 	if strings.HasPrefix(f.ContentType, "text/html") {
 		h.Set("Cache-Control", "no-cache")
 	} else {
 		h.Set("Cache-Control", "public, max-age=3600")
 	}
+	m.rules.header(p, h)
+	etag := strconv.Quote(f.Hash)
+	h.Set("ETag", etag)
 	if status == http.StatusOK && r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -265,6 +300,36 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(body)
 	}
+}
+
+// proxy sends a request to a Function, keeping its path and query.
+func (s *Server) proxy(w http.ResponseWriter, r *http.Request, fn string) {
+	if s.FunctionURL == nil {
+		http.Error(w, "function rewrites are not configured", http.StatusBadGateway)
+		return
+	}
+	v, ok := s.proxies.Load(fn)
+	if !ok {
+		target, err := url.Parse(s.FunctionURL(fn))
+		if err != nil {
+			slog.Error("hosting: function URL", "function", fn, "err", err)
+			http.Error(w, "function unavailable", http.StatusBadGateway)
+			return
+		}
+		rp := &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(target)
+				pr.SetXForwarded()
+				pr.Out.Host = target.Host
+			},
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+				slog.Warn("hosting: function", "function", fn, "err", err)
+				http.Error(w, "function unavailable", http.StatusBadGateway)
+			},
+		}
+		v, _ = s.proxies.LoadOrStore(fn, rp)
+	}
+	v.(*httputil.ReverseProxy).ServeHTTP(w, r)
 }
 
 // lru is a byte-bounded cache of file bodies by hash.

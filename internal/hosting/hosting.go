@@ -80,6 +80,8 @@ type File struct {
 // Manifest is a release: its files by URL path, such as /index.html.
 type Manifest struct {
 	Files map[string]File `json:"files"`
+	// Config is the site's redirects, rewrites and headers.
+	Config *Config `json:"config,omitempty"`
 }
 
 // ID is the release id, a hash of the manifest.
@@ -223,6 +225,9 @@ func (e Env) Create(ctx context.Context) error {
 // local maps each URL path to the file on disk, as Scan returns it.
 func (e Env) Upload(ctx context.Context, site string, m *Manifest, local map[string]string) (string, int, error) {
 	if err := ValidName("site", site); err != nil {
+		return "", 0, err
+	}
+	if _, err := m.Config.compile(); err != nil {
 		return "", 0, err
 	}
 	uploaded := 0

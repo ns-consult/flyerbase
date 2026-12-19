@@ -3,9 +3,9 @@
 Flyerbase's counterpart of Firebase Hosting (issue #152). A site is a tree of
 static files. Code is in [`internal/hosting`](../internal/hosting).
 
-This is part 1: releases, channels and the hosting server. Rewrites to
-functions, redirects and headers (part 2) and the `flyerbase hosting` CLI,
-chart and edge route (part 3) follow.
+Releases, channels, the hosting server and site config (redirects, rewrites
+and headers) are in place. The `flyerbase hosting` CLI, chart and edge route
+(part 3) follow.
 
 ## Releases
 
@@ -70,3 +70,59 @@ release shows on the next load, and other files are cached for an hour.
 Manifests and file bodies are cached in memory (file bodies up to 256 MiB,
 least recently used first out), which is safe because both are immutable.
 Only GET and HEAD are served.
+
+## Redirects, rewrites and headers
+
+A site config has the shape of the `hosting` section of Firebase's
+`firebase.json`, and a project's existing `firebase.json` is read as is
+(`public`, `ignore` and the other deploy keys are skipped):
+
+```json
+{
+  "redirects": [
+    {"source": "/blog/:slug*", "destination": "/posts/:slug"},
+    {"regex": "/u/(?P<id>[0-9]+)", "destination": "/users/:id", "type": 302}
+  ],
+  "rewrites": [
+    {"source": "/api/**", "function": "api"},
+    {"source": "**", "destination": "/index.html"}
+  ],
+  "headers": [
+    {"source": "**/*.@(js|css)", "headers": [{"key": "Cache-Control", "value": "max-age=31536000"}]}
+  ]
+}
+```
+
+The config is stored in the release manifest, so changing it is a new
+release, and a rollback restores the old rules along with the old files. It
+is checked at deploy: unknown fields are refused, every pattern must compile,
+a rewrite sets exactly one of `destination` and `function`, and headers that
+the server owns (`Content-Length`, `Content-Type`, `ETag`, ...) can't be set.
+
+Patterns are a `source` glob or an RE2 `regex` matched against the whole
+path:
+
+| Glob | Matches |
+| --- | --- |
+| `**` | any number of path segments |
+| `*`, `?` | any characters, or one character, within a segment |
+| `{js,css}`, `@(js\|css)` | either alternative |
+| `:name` | one segment, captured for the destination |
+| `:name*` | the rest of the path, captured |
+
+Named groups in a `regex` are captured the same way.
+
+Requests resolve in Firebase Hosting's order, the first matching rule of
+each kind winning:
+
+1. Redirects, 301 unless `type` is 302, with `:name` filled in.
+2. Static files, with clean URLs as above.
+3. Rewrites: a `destination` serves that file of the release, and a
+   `function` sends the request, with any method, its path, query and body,
+   to the Function's in-cluster URL. `X-Forwarded-Host` carries the site's
+   host.
+4. `/404.html`, then a plain 404.
+
+Static files are served for GET and HEAD only; other methods reach a site
+only through a function rewrite. Header rules add their headers to static
+responses, matched on the requested path.
