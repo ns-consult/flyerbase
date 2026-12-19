@@ -143,3 +143,27 @@ spec:
       backendRefs:
         - name: flyerbase-auth
           port: 8080
+---
+# Hosting (docs/hosting.md): public static sites, no JWT. The site hosts and
+# the preview domain match the env chart's hosting.hosts and
+# hosting.previewDomain; flyerbase-hosting maps each host to a channel.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hosting
+spec:
+  parentRefs:
+    - name: edge
+      namespace: flyerbase-edge
+  hostnames:
+    - www.demo-dev.flyerbase.localhost
+    - "*.sites.demo-dev.flyerbase.localhost"
+  rules:
+    - filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Jwt-Payload
+      backendRefs:
+        - name: flyerbase-hosting
+          port: 8080

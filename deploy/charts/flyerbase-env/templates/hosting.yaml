@@ -1,0 +1,78 @@
+{{- if .Values.hosting.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-hosting" -}}
+{{- if and (not .Values.hosting.hosts) (not .Values.hosting.previewDomain) }}{{ fail "hosting needs hosting.hosts or hosting.previewDomain" }}{{ end -}}
+{{- $hosts := list -}}
+{{- range $host, $target := .Values.hosting.hosts }}
+{{- $hosts = append $hosts (printf "%s=%s" $host $target) -}}
+{{- end }}
+# Hosting (docs/hosting.md): static sites from immutable releases in the env
+# bucket, each host serving the channel the hosting stream points it at.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-hosting
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-hosting
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.hosting.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: hosting
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            {{- with $hosts }}
+            - -hosts={{ join "," . }}
+            {{- end }}
+            {{- with .Values.hosting.previewDomain }}
+            - -preview-domain={{ . }}
+            {{- end }}
+            - -function-url={{ .Values.hosting.functionURL | default (printf "http://{name}.%s.svc.cluster.local" .Release.Namespace) }}
+            - -cache-bytes={{ int64 .Values.hosting.cacheBytes }}
+            - -s3-endpoint={{ .Values.hosting.s3.endpoint | default .Values.storage.s3.endpoint }}
+            - -s3-region={{ .Values.hosting.s3.region | default .Values.storage.s3.region }}
+            - -s3-bucket={{ required "hosting.bucket or storage.bucket is required" (.Values.hosting.bucket | default .Values.storage.bucket) }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.hosting.s3.credentialsSecret | default .Values.storage.s3.credentialsSecret }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-hosting") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: admin
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+{{- end }}

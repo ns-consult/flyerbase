@@ -87,8 +87,8 @@ roadmap:
     name: Breadth
     status: now
     text: Storage, hosting, queues, schedules, config and messaging.
-    shipped: [Storage API with object events, Scheduled triggers, Task queues, Config and feature flags]
-    left: [Hosting, Messaging]
+    shipped: [Storage API with object events, Scheduled triggers, Task queues, Config and feature flags, Hosting with preview channels]
+    left: [Messaging]
   - phase: "5"
     name: Agents
     status: started

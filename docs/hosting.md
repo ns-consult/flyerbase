@@ -3,9 +3,9 @@
 Flyerbase's counterpart of Firebase Hosting (issue #152). A site is a tree of
 static files. Code is in [`internal/hosting`](../internal/hosting).
 
-Releases, channels, the hosting server, site config (redirects, rewrites
-and headers), the `flyerbase hosting` CLI and the `flyerbase-hosting` server
-are in place. The chart, edge route and end-to-end test follow.
+The env chart runs `flyerbase-hosting` when `hosting.enabled` is set, and
+the edge's `hosting` route sends site hosts to it with no token check
+([edge](edge.md)).
 
 ## Releases
 
@@ -158,3 +158,20 @@ flyerbase-hosting -project demo -env dev \
 
 `-function-url` is where function rewrites go, with `{name}` replaced by the
 Function's name; without it, function rewrites answer 502.
+
+## In the env chart
+
+```yaml
+hosting:
+  enabled: true
+  hosts:
+    www.example.com: www/live
+  previewDomain: preview.example.com   # www--pr-12.preview.example.com
+```
+
+Files come from the env bucket (`storage.bucket` unless `hosting.bucket` is
+set) with the Storage API's S3 settings. Function rewrites go to
+`http://{name}.<namespace>.svc.cluster.local` unless `hosting.functionURL` is
+set. The end-to-end test (`hack/e2e.sh`) deploys a site with the CLI,
+previews a second release on `pr-1`, follows a function rewrite to a Function,
+promotes and rolls back.
