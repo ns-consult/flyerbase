@@ -32,7 +32,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
-      max-parallel: 1 # each job commits to main
+      # One image failing must not cancel the others' builds.
+      fail-fast: false
+      # Jobs build in parallel; each pins on the latest main and retries if
+      # another job pushed first.
       matrix:
         include:
           - name: flyer-triage
@@ -73,13 +76,21 @@ jobs:
           DIGEST: ${{ steps.image.outputs.digest }}
           NAME: ${{ matrix.name }}
         run: |
-          # The kustomization's images: entry: newName, then digest or newTag.
-          sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s#^    (digest|newTag): .*#    digest: ${DIGEST}#;}" deploy/demo/kustomization.yaml
-          # The agents in the Helm values run the same image.
-          sed -i -E "s#^(    image: ).*/${NAME}[:@].*#\1${IMAGE}@${DIGEST}#" deploy/demo/values.yaml
-          if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
+          # Pin on top of the latest main, not on the commit this run built:
+          # rebasing a pin conflicts when another job moved a nearby line.
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git commit -am "${NAME}: roll out ${DIGEST:7:12} [skip ci]"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          for attempt in 1 2 3 4 5 6; do
+            git fetch origin main
+            git reset --hard FETCH_HEAD
+            # The kustomization's images: entry: newName, then digest or newTag.
+            sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s#^    (digest|newTag): .*#    digest: ${DIGEST}#;}" deploy/demo/kustomization.yaml
+            # The agents in the Helm values run the same image.
+            sed -i -E "s#^(    image: ).*/${NAME}[:@].*#\1${IMAGE}@${DIGEST}#" deploy/demo/values.yaml
+            if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
+            git commit -am "${NAME}: roll out ${DIGEST:7:12} [skip ci]"
+            if git push origin HEAD:main; then exit 0; fi
+            echo "main moved, trying again"
+            sleep $((RANDOM % 10 + 3))
+          done
+          exit 1
