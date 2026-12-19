@@ -96,11 +96,21 @@ jobs:
           IMAGE: ${{ steps.image.outputs.image }}
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
+          # Pin on top of the latest main, not on the commit this run built.
+          # Rebasing the pin instead conflicts whenever another run has moved
+          # the digest line since. Runs are serialized by the concurrency
+          # group, so the last one to pin is the newest build.
           f=deploy/website/kustomization.yaml
-          sed -i -E "s|^(    newName: ).*|\1${IMAGE}|; s|^(    digest: ).*|\1${DIGEST}|" "$f"
-          if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git commit -am "website: roll out ${DIGEST:7:12} [skip ci]"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard FETCH_HEAD
+            sed -i -E "s|^(    newName: ).*|\1${IMAGE}|; s|^(    digest: ).*|\1${DIGEST}|" "$f"
+            if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
+            git commit -am "website: roll out ${DIGEST:7:12} [skip ci]"
+            if git push origin HEAD:main; then exit 0; fi
+            echo "main moved, trying again"
+            sleep 5
+          done
+          exit 1
