@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyUpdate, Flyerbase, type DocumentSnapshot } from "../src/index.js";
+import { matches } from "../src/match.js";
 
 /**
  * A Data API and realtime gateway in memory. Writes are answered at once;
@@ -11,7 +12,11 @@ function fakeBackend() {
   const docs = new Map<string, { data: Record<string, unknown>; version: number }>();
   let seq = 100; // above the versions tests seed documents with
   const outbox: { path: string; type: string; data?: unknown; version: number }[] = [];
-  const streams: { match(p: string): boolean; push(ev: string, id: number, data: unknown): void; window: string[] }[] = [];
+  const streams: {
+    match(p: string, data?: Record<string, unknown>): boolean;
+    push(ev: string, id: number, data: unknown): void;
+    window: string[];
+  }[] = [];
   const enc = new TextEncoder();
   const ctl = { fail: false };
   const f = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -21,8 +26,13 @@ function fakeBackend() {
       const doc = url.searchParams.get("doc");
       const q = url.searchParams.get("query");
       const coll = q ? (JSON.parse(q).collection as string) : undefined;
-      const match = (p: string) => (doc ? p === doc : p.startsWith(coll + "/"));
-      const initial = [...docs].filter(([p]) => match(p)).sort(([a], [b]) => a.localeCompare(b));
+      const match = (p: string, data?: Record<string, unknown>) =>
+        doc ? p === doc : p.startsWith(coll + "/") && (data === undefined || matches(JSON.parse(q!), data));
+      const limit = q ? (JSON.parse(q).limit as number | undefined) : undefined;
+      const initial = [...docs]
+        .filter(([p, d]) => match(p, d.data))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .slice(0, limit);
       let push!: (ev: string, id: number, data: unknown) => void;
       const body = new ReadableStream<Uint8Array>({
         start(c) {
@@ -57,10 +67,14 @@ function fakeBackend() {
     for (const ev of outbox.splice(0)) {
       for (const s of streams) {
         if (!s.match(ev.path)) continue;
-        if (ev.type === "removed") s.window = s.window.filter((p) => p !== ev.path);
-        else if (!s.window.includes(ev.path)) s.window = [...s.window, ev.path].sort();
+        const was = s.window.includes(ev.path);
+        const is = ev.type !== "removed" && s.match(ev.path, ev.data as Record<string, unknown>);
+        if (!was && !is) continue;
+        s.window = s.window.filter((p) => p !== ev.path);
+        if (is) s.window = [...s.window, ev.path].sort();
+        const type = !is ? "removed" : was ? "modified" : "added";
         const newIndex = s.window.indexOf(ev.path);
-        s.push("change", ev.version, { type: ev.type, path: ev.path, data: ev.data, version: ev.version, newIndex });
+        s.push("change", ev.version, { type, path: ev.path, data: ev.data, version: ev.version, newIndex });
       }
     }
   };
@@ -162,5 +176,54 @@ test("unconfirmed writes are dropped once listeners catch up", async () => {
   for (let i = 0; i < 100 && locals() > 0; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(locals(), 0);
   assert.equal(c.got.length, 2); // v1, then v3 at once; the confirmation adds nothing
+  stop();
+});
+
+test("a query listener evaluates local writes: enter, leave, move, settle", async () => {
+  const be = fakeBackend();
+  be.docs.set("posts/b", { data: { title: "B", n: 2 }, version: 1 });
+  be.docs.set("posts/d", { data: { title: "D", n: 4 }, version: 2 });
+  const db = new Flyerbase({ url: "http://x", fetch: be.f });
+  const got: string[][] = [];
+  const pendings: boolean[] = [];
+  const stop = db
+    .collection("posts")
+    .where("n", ">", 0)
+    .onSnapshot((s) => {
+      got.push(s.docs.map((d) => `${d.id}${d.get("n")}`));
+      pendings.push(s.hasPendingWrites);
+    });
+  for (let i = 0; i < 100 && got.length < 1; i++) await new Promise((r) => setTimeout(r, 5));
+  const a = db.doc("posts/a").set({ title: "A", n: 1 }); // enters first
+  const b = db.doc("posts/b").update({ n: 9 }); // moves last
+  const d = db.doc("posts/d").update({ n: -1 }); // leaves
+  const x = db.doc("posts/x").update({ n: 5 }); // not seen: can't be applied
+  await assert.rejects(x); // the fake has no posts/x
+  await Promise.all([a, b, d]);
+  assert.deepEqual(got, [["b2", "d4"], ["a1", "b2", "d4"], ["a1", "d4", "b9"], ["a1", "b9"]]);
+  assert.deepEqual(pendings, [false, true, true, true]);
+  be.deliver();
+  for (let i = 0; i < 100 && pendings[pendings.length - 1]; i++) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 20));
+  // The server agrees: no new documents, so only metadata changed and nothing more was called.
+  assert.equal(got.length, 4);
+  assert.equal((db as unknown as { locals: unknown[] }).locals.length, 0);
+  stop();
+});
+
+test("with a full window, a document moving past its end waits for the server", async () => {
+  const be = fakeBackend();
+  for (const [id, n] of [["a", 1], ["b", 2], ["c", 3]] as const) be.docs.set(`posts/${id}`, { data: { n }, version: n });
+  const db = new Flyerbase({ url: "http://x", fetch: be.f });
+  const got: string[][] = [];
+  const stop = db
+    .collection("posts")
+    .orderBy("n")
+    .limit(2)
+    .onSnapshot((s) => void got.push(s.docs.map((d) => d.id)));
+  for (let i = 0; i < 100 && got.length < 1; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(got[0], ["a", "b"]);
+  await db.doc("posts/a").update({ n: 10 });
+  assert.deepEqual(got[1], ["b"]); // c may come before it: only the server knows
   stop();
 });

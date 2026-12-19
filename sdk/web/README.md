@@ -128,9 +128,14 @@ callback runs when the data changes. Pass `{ includeMetadataChanges: true }`
 as the third argument to also hear when only the version or
 `hasPendingWrites` changes.
 
-Query listeners don't show local writes yet: that needs the query evaluated
-in the client, to know whether a written document enters, leaves or moves in
-the window.
+Query listeners do the same: the client evaluates the query itself, with the
+server's filter semantics and order (`src/match.ts`, tested against the
+server's own case table), so a written document enters, leaves or moves in
+the window at once. When the window is full, a document that would sort
+after its last server document is left out until the server says what comes
+before it, so the window can briefly be one short. An update to a document
+the listener has never seen can't be applied locally and waits for the
+server, as do queries with a `startAt` or `startAfter` cursor.
 
 ## Development
 
