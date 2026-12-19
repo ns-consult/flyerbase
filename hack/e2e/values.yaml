@@ -32,6 +32,12 @@ storage:
     credentialsSecret: e2e-s3
 realtime:
   replicas: 1
+hosting:
+  enabled: true
+  replicas: 1
+  hosts:
+    www.demo-dev.flyerbase.localhost: www/live
+  previewDomain: sites.demo-dev.flyerbase.localhost
 archive:
   enabled: true
   # The storage bucket above, under its own prefix.

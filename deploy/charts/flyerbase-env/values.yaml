@@ -102,6 +102,28 @@ config:
   flagd:
     image: ghcr.io/open-feature/flagd:v0.19.0
 
+hosting:
+  # Hosting (docs/hosting.md): static sites deployed with
+  # `flyerbase hosting deploy`. Needs hosts or a preview domain.
+  enabled: false
+  replicas: 2
+  # Host name -> site/channel, e.g. www.example.com: www/live.
+  hosts: {}
+  # Also serve {site}--{channel}.{previewDomain} for every channel.
+  previewDomain: ""
+  # Where function rewrites go, {name} = the Function. Empty means
+  # http://{name}.<release namespace>.svc.cluster.local.
+  functionURL: ""
+  # In-memory cache of file bodies, per pod.
+  cacheBytes: 268435456
+  # Empty means storage.bucket.
+  bucket: ""
+  # Each empty field falls back to storage.s3.
+  s3:
+    endpoint: ""
+    region: ""
+    credentialsSecret: ""
+
 realtime:
   # The realtime gateway (docs/realtime.md): listeners over SSE /v1/listen
   # and WebSocket /v1/connect.

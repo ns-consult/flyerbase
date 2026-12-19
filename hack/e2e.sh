@@ -18,7 +18,7 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config)
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting)
 OUT=$ROOT/.dev/e2e
 mkdir -p "$OUT"
 cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
@@ -26,7 +26,7 @@ for svc in "${SERVICES[@]}"; do
   (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/$svc" "./cmd/$svc")
   docker build -q --build-arg CMD=$svc -t flyerbase-e2e/$svc:e2e "$OUT" >/dev/null
 done
-# The CLI runs on this host, to publish flag sets.
+# The CLI runs on this host, to publish flag sets and deploy a site.
 (cd "$ROOT" && go build -trimpath -o "$OUT/flyerbase-cli" ./cmd/flyerbase)
 IMAGES=()
 for svc in "${SERVICES[@]}"; do IMAGES+=("flyerbase-e2e/$svc:e2e"); done
@@ -103,6 +103,8 @@ forward $NS flyerbase-auth 18080 8080
 forward $NS flyerbase-data 18081 8080
 forward $NS flyerbase-realtime 18082 8080
 forward $NS flyerbase-config 18084 8080
+forward $NS flyerbase-hosting 18085 8080
+forward storage seaweedfs-s3 18333 8333
 forward nats nats 14222 4222
 forward observability jaeger 18686 16686
 sleep 3
@@ -176,6 +178,41 @@ echo "signed in: $FLAG"
 GUEST=$(evalflag -d "{\"context\": {\"targetingKey\": \"$UID_\", \"flyerbase\": {\"uid\": \"$UID_\"}}}")
 echo "guest: $GUEST"
 [ "$(jq -r .value <<<"$GUEST")" = false ] || fail "a guest claiming the uid got the flag: $GUEST"
+
+log "hosting"
+# Deploy a site from this host, serve it, preview a second release on its own
+# channel while live keeps serving, then promote and roll back.
+SITE=$OUT/site
+mkdir -p "$SITE"
+echo '<h1>e2e one</h1>' >"$SITE/index.html"
+echo '{"hosting": {"public": "site", "rewrites": [{"source": "/api/**", "function": "echo"},
+  {"source": "/app/**", "destination": "/index.html"}]}}' >"$OUT/firebase.json"
+hosting() {
+  S3_ACCESS_KEY_ID=fbtest S3_SECRET_ACCESS_KEY=fbtestsecret "$OUT/flyerbase-cli" hosting "$@" \
+    -nats nats://127.0.0.1:14222 -project demo -env dev -s3-endpoint http://127.0.0.1:18333 -s3-bucket e2e
+}
+site() { curl -sS -o /dev/null -w '%{http_code} %header{x-flyerbase-release}' -H "Host: $1" "http://127.0.0.1:18085$2" 2>/dev/null || true; }
+body() { curl -fsS -H "Host: $1" "http://127.0.0.1:18085$2" 2>/dev/null || true; }
+R1=$(hosting deploy www "$SITE" -config "$OUT/firebase.json" -json | jq -r .release)
+echo "<h1>e2e two</h1>" >"$SITE/index.html"
+R2=$(hosting deploy www "$SITE" -config "$OUT/firebase.json" -channel pr-1 -json | jq -r .release)
+LIVE=www.demo-dev.flyerbase.localhost
+PREVIEW=www--pr-1.sites.demo-dev.flyerbase.localhost
+for _ in $(seq 1 30); do [ "$(site $LIVE /)" = "200 $R1" ] && [ "$(site $PREVIEW /)" = "200 $R2" ] && break; sleep 1; done
+[ "$(site $LIVE /)" = "200 $R1" ] || { kubectl -n $NS logs deploy/flyerbase-hosting --tail=40 || true; fail "live: $(site $LIVE /), want 200 $R1"; }
+[ "$(site $PREVIEW /)" = "200 $R2" ] || fail "preview: $(site $PREVIEW /), want 200 $R2"
+grep -q 'e2e one' <<<"$(body $LIVE /app/settings)" || fail "SPA rewrite: $(body $LIVE /app/settings)"
+# The function rewrite reaches the echo Function: anything but the proxy's 502.
+FN=$(site $LIVE /api/ping)
+echo "function rewrite: $FN"
+[ "${FN%% *}" != 502 ] && [ "${FN%% *}" != 000 ] || fail "function rewrite failed: $FN"
+hosting release www live "$R2"
+for _ in $(seq 1 30); do [ "$(site $LIVE /)" = "200 $R2" ] && break; sleep 1; done
+[ "$(site $LIVE /)" = "200 $R2" ] || fail "promote: $(site $LIVE /)"
+hosting rollback www live
+for _ in $(seq 1 30); do [ "$(site $LIVE /)" = "200 $R1" ] && break; sleep 1; done
+[ "$(site $LIVE /)" = "200 $R1" ] || fail "rollback: $(site $LIVE /)"
+hosting history www live
 
 log "trace present"
 # Jaeger v2's query API (api_v3); a trace search needs a time window.

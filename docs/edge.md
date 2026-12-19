@@ -20,6 +20,7 @@ Envoy Gateway and applies them, and `hack/check-edge.sh` validates them in CI.
 | `data` | `/v1/documents/...`, `/v1/queues/...` | `flyerbase-data:8080` | verified when present |
 | `storage` | `/v1/buckets/...` | `flyerbase-storage:8080` | verified when present |
 | `config` | `/ofrep/...` | `flyerbase-config:8080` | verified when present |
+| `hosting` | every path on the site hosts and `*.sites.{env host}` | `flyerbase-hosting:8080` | none, sites are public |
 
 Functions are routed here once issue #18 lands.
 

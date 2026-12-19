@@ -29,3 +29,7 @@ render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-fi
   --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' | check
 echo "-- missing rules must fail"
 if render --set storage.bucket=b >/dev/null 2>&1; then echo "rendered without rules" >&2; exit 1; fi
+echo "-- hosting without hosts must fail"
+if render -f "$ROOT/hack/e2e/values.yaml" --set hosting.previewDomain= --set hosting.hosts=null >/dev/null 2>&1; then
+  echo "rendered hosting without hosts or a preview domain" >&2; exit 1
+fi
