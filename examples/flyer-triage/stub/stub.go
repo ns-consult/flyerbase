@@ -74,7 +74,7 @@ func extract(cases []golden.Case, r modelgw.Request) (modelgw.Response, error) {
 	}
 	for _, c := range cases {
 		if c.ID == m[1] {
-			return use(0, "data_create", map[string]any{"collection": "events", "data": c.Expect}), nil
+			return use(0, "data_create", map[string]any{"collection": "events", "data": c.Expect.Answer()}), nil
 		}
 	}
 	return modelgw.Response{}, fmt.Errorf("stub: %s is not in the golden set", m[1])

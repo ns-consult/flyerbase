@@ -35,6 +35,11 @@ func TestScore(t *testing.T) {
 	if len(d) != 1 || d[0].Field != "end" {
 		t.Fatalf("%v", d)
 	}
+	// A title another careful reader would give is accepted.
+	want.AltTitles = []string{"Late Jazz Night"}
+	if d := Score(want, Fields{Title: s("late jazz night"), Start: want.Start, Venue: want.Venue, LowConfidence: []string{"end"}}); len(d) != 0 {
+		t.Fatalf("alt title: %v", d)
+	}
 	got.LowConfidence = nil
 	got.Start = s("2027-03-13T21:00")
 	if d := Score(want, got); len(d) != 3 {

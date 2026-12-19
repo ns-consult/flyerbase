@@ -21,6 +21,16 @@ type Fields struct {
 	End           *string  `json:"end"`
 	Venue         *string  `json:"venue"`
 	LowConfidence []string `json:"lowConfidence"`
+	// AltTitles are other titles a careful reader could give, such as the
+	// main title with the line printed above it. Expected values only.
+	AltTitles []string `json:"altTitles,omitempty"`
+}
+
+// Answer is the expected fields as the extractor would write them,
+// without the scoring-only AltTitles.
+func (f Fields) Answer() Fields {
+	f.AltTitles = nil
+	return f
 }
 
 // Case is one flyer.
@@ -90,7 +100,7 @@ func show(s *string) string {
 func norm(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
 
 // Score compares an extraction with the expected fields. Titles compare
-// ignoring case and spacing; a venue matches if it starts with the expected
+// ignoring case and spacing, against the title or any of AltTitles; a venue matches if it starts with the expected
 // name (an address after it is tolerated); dates must match exactly; every
 // field expected to be low confidence must be flagged.
 func Score(want, got Fields) []Diff {
@@ -103,7 +113,17 @@ func Score(want, got Fields) []Diff {
 		}
 	}
 	eq := func(w, g string) bool { return norm(w) == norm(g) }
-	cmp("title", want.Title, got.Title, eq)
+	cmp("title", want.Title, got.Title, func(w, g string) bool {
+		if eq(w, g) {
+			return true
+		}
+		for _, alt := range want.AltTitles {
+			if eq(alt, g) {
+				return true
+			}
+		}
+		return false
+	})
 	cmp("start", want.Start, got.Start, func(w, g string) bool { return w == g })
 	cmp("end", want.End, got.End, func(w, g string) bool { return w == g })
 	cmp("venue", want.Venue, got.Venue, func(w, g string) bool { return strings.HasPrefix(norm(g), norm(w)) })
