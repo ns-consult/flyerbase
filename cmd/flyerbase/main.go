@@ -15,7 +15,8 @@ const usage = `usage: flyerbase <command>
   rollout     start, watch, resume and abort rollouts (flyerbase rollout -h)
   projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)
   preview     plan a pull request's preview Functions (flyerbase preview -h)
-  replay      replay recorded events against two function revisions as dry runs (flyerbase replay -h)`
+  replay      replay recorded events against two function revisions as dry runs (flyerbase replay -h)
+  config      publish, inspect and roll back flag sets (flyerbase config -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -46,6 +47,11 @@ func main() {
 			if errors.Is(err, errDiffers) {
 				os.Exit(3)
 			}
+			os.Exit(1)
+		}
+	case "config":
+		if err := configCmd(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase config:", err)
 			os.Exit(1)
 		}
 	default:

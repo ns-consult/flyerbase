@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/config"
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+const configUsage = `usage: flyerbase config [flags] <command>
+
+  publish <set> <file|->     publish a flagd flag set as a new revision (no-op if unchanged)
+  get <set>                  print the current flag set
+  history <set>              list kept revisions, oldest first
+  rollback <set> <revision>  republish an earlier revision as a new one
+
+Each revision is a dev.flyerbase.config.v1.updated event on FB_{P}_{E}_CONFIG.
+Flags: -nats URL -project P -env E -replicas N -json`
+
+func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
+	fs := flag.NewFlagSet("config", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, configUsage) }
+	natsURL := fs.String("nats", envOr("FLYERBASE_NATS_URL", nats.DefaultURL), "NATS URL")
+	project := fs.String("project", "demo", "project")
+	env := fs.String("env", "dev", "environment")
+	replicas := fs.Int("replicas", 1, "config stream replicas, when it is created")
+	asJSON := fs.Bool("json", false, "print JSON")
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	want := map[string]int{"publish": 3, "get": 2, "history": 2, "rollback": 3}
+	if len(pos) == 0 || want[pos[0]] != len(pos) {
+		fs.Usage()
+		return errors.New("missing or wrong arguments")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	nc, err := nats.Connect(*natsURL)
+	if err != nil {
+		return fmt.Errorf("nats: %w", err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return err
+	}
+	ce := config.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	if err := ce.Ensure(ctx); err != nil {
+		return fmt.Errorf("config stream: %w", err)
+	}
+	origin := event.Origin{Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env),
+		AuthType: event.AuthSystem, AuthID: "flyerbase-cli", Sensitivity: event.Internal}
+	set := pos[1]
+
+	printRev := func(r *config.Revision, what string) error {
+		if *asJSON {
+			return json.NewEncoder(stdout).Encode(r.Updated)
+		}
+		changed := strings.Join(r.Changed, ", ")
+		if changed == "" {
+			changed = "nothing"
+		}
+		_, err := fmt.Fprintf(stdout, "%s %s revision %s (was %s), changed: %s\n", what, set, r.Revision, orNone(r.PreviousRevision), changed)
+		return err
+	}
+
+	switch pos[0] {
+	case "publish":
+		var raw []byte
+		if pos[2] == "-" {
+			raw, err = io.ReadAll(stdin)
+		} else {
+			raw, err = os.ReadFile(pos[2])
+		}
+		if err != nil {
+			return err
+		}
+		r, err := ce.Publish(ctx, set, raw, origin)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			_, err = fmt.Fprintf(stdout, "%s is unchanged\n", set)
+			return err
+		}
+		return printRev(r, "published")
+	case "rollback":
+		r, err := ce.Rollback(ctx, set, pos[2], origin)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			_, err = fmt.Fprintf(stdout, "%s is already at revision %s\n", set, pos[2])
+			return err
+		}
+		return printRev(r, "rolled back")
+	case "get":
+		r, err := ce.Current(ctx, set)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(stdout).Encode(r.Updated)
+		}
+		var v any
+		_ = json.Unmarshal(r.Flags, &v)
+		out, _ := json.MarshalIndent(v, "", "  ")
+		_, err = fmt.Fprintf(stdout, "%s\n", out)
+		return err
+	default: // history
+		hist, err := ce.History(ctx, set)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			out := make([]config.Updated, len(hist))
+			for i, h := range hist {
+				out[i] = h.Updated
+			}
+			return json.NewEncoder(stdout).Encode(out)
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "SEQ\tREVISION\tTIME\tBY\tCHANGED")
+		for _, h := range hist {
+			by := h.Event.AuthID
+			if h.RolledBackTo != "" {
+				by += " (rollback)"
+			}
+			_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", h.Sequence, h.Revision, h.Event.Time.Format(time.RFC3339), by, strings.Join(h.Changed, ","))
+		}
+		return tw.Flush()
+	}
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
+}

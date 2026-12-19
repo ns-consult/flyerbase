@@ -71,6 +71,7 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 | Approvals | `approval.v1.requested`, `.granted`, `.denied` |
 | Schedules | `schedule.v1.fired` |
 | Tasks | `task.v1.dispatched` |
+| Config | `config.v1.updated` |
 
 All types are prefixed with `dev.flyerbase.`.
 

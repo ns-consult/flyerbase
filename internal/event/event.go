@@ -69,6 +69,8 @@ const (
 	ScheduleFired = TypePrefix + "schedule.v1.fired"
 	// TaskDispatched: a task enqueued on a queue (internal/tasks).
 	TaskDispatched = TypePrefix + "task.v1.dispatched"
+	// ConfigUpdated: a new revision of a flag set (internal/config).
+	ConfigUpdated = TypePrefix + "config.v1.updated"
 )
 
 // AuthType says what kind of principal caused an event.
