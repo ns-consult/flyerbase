@@ -34,6 +34,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -74,6 +75,28 @@ type Trigger struct {
 	// StartAt is where a new consumer starts: zero time means new events
 	// only.
 	StartAt time.Time
+	// Schedule, if set, makes this a scheduled trigger: WithSchedules sets
+	// Stream and Filter to the schedule's fired events.
+	Schedule *schedule.Spec
+}
+
+// WithSchedules points each scheduled trigger at its schedule's fired
+// events and returns the schedules to Apply. A schedule is named after its
+// trigger.
+func WithSchedules(env schedule.Env, ts []Trigger) ([]Trigger, []schedule.Spec) {
+	out := make([]Trigger, 0, len(ts))
+	var specs []schedule.Spec
+	for _, t := range ts {
+		if t.Schedule != nil {
+			s := *t.Schedule
+			s.Name = t.Name
+			specs = append(specs, s)
+			t.Stream, t.Filter = env.Stream(), env.FiredSubject(t.Name)
+			t.Types = []string{event.ScheduleFired}
+		}
+		out = append(out, t)
+	}
+	return out, specs
 }
 
 func (t Trigger) withDefaults() Trigger {
@@ -310,8 +333,9 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 		_ = m.Nak()
 		return
 	}
+	raw := schedule.Stamp(m.Headers(), m.Data(), md.Sequence.Stream, md.Timestamp)
 	var ev event.Event
-	if err := json.Unmarshal(m.Data(), &ev); err != nil || ev.ID == "" || ev.Type == "" {
+	if err := json.Unmarshal(raw, &ev); err != nil || ev.ID == "" || ev.Type == "" {
 		w.deadLetter(ctx, m, md, "unparseable", 0)
 		return
 	}
@@ -339,7 +363,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	u, target, split := w.route(key)
 	span.SetAttributes(attribute.String("flyerbase.target", target))
 	start := time.Now()
-	res, status, ra, _ := w.deliver(sctx, u, m.Data(), md, false)
+	res, status, ra, _ := w.deliver(sctx, u, raw, md, false)
 	span.SetAttributes(attribute.Int("http.response.status_code", status), attribute.String("flyerbase.outcome", res.String()))
 	if res != delivered {
 		span.SetStatus(codes.Error, res.String())
@@ -349,7 +373,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	// Mirror once per event, on its first attempt, so retries of the real
 	// delivery do not multiply shadow deliveries.
 	if split != nil && split.Traffic.Mirror && target == targetStable && md.NumDelivered == 1 {
-		w.mirror(sctx, split, m.Data(), md)
+		w.mirror(sctx, split, raw, md)
 	}
 
 	switch res {

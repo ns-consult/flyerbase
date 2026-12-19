@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/schedule"
 )
 
 // FileTrigger is a Trigger as written in a config file, with durations as
@@ -23,6 +25,9 @@ type FileTrigger struct {
 	Ordered       bool     `json:"ordered,omitempty"`
 	// StartAt is where a new consumer starts; empty means new events only.
 	StartAt *time.Time `json:"startAt,omitempty"`
+	// Schedule makes a scheduled trigger; stream and filter are then
+	// derived (WithSchedules). Its name is the trigger's.
+	Schedule *schedule.Spec `json:"schedule,omitempty"`
 }
 
 // ParseConfig reads {"triggers": [...]}.
@@ -36,7 +41,8 @@ func ParseConfig(raw []byte) ([]Trigger, error) {
 	out := make([]Trigger, 0, len(cfg.Triggers))
 	for _, ft := range cfg.Triggers {
 		t := Trigger{Name: ft.Name, Stream: ft.Stream, Filter: ft.Filter, Types: ft.Types, URL: ft.URL,
-			MaxDeliver: ft.MaxDeliver, Concurrency: ft.Concurrency, MaxAckPending: ft.MaxAckPending, Ordered: ft.Ordered}
+			MaxDeliver: ft.MaxDeliver, Concurrency: ft.Concurrency, MaxAckPending: ft.MaxAckPending, Ordered: ft.Ordered,
+			Schedule: ft.Schedule}
 		if ft.StartAt != nil {
 			t.StartAt = *ft.StartAt
 		}
