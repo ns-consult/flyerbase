@@ -96,7 +96,7 @@ func TestSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var s map[string]user
 	if err := json.NewDecoder(res.Body).Decode(&s); err != nil || res.StatusCode != 200 {
 		t.Fatalf("session: %d %v", res.StatusCode, err)
@@ -113,7 +113,7 @@ func TestSession(t *testing.T) {
 	// The limiter allows two sessions a minute here.
 	for i, want := range []int{200, 429} {
 		r, _ := http.Post(srv.URL+"/api/session", "", nil)
-		r.Body.Close()
+		_ = r.Body.Close()
 		if r.StatusCode != want {
 			t.Fatalf("session %d: %d, want %d", i+2, r.StatusCode, want)
 		}
@@ -147,7 +147,7 @@ func TestRoutes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res.Body.Close()
+		_ = res.Body.Close()
 		if res.StatusCode != c.want {
 			t.Errorf("%s %s: %d, want %d", c.method, c.path, res.StatusCode, c.want)
 		}
