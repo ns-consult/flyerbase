@@ -6,9 +6,9 @@ devices still goes through each platform's push service: FCM for Android,
 APNs for Apple devices and Web Push for browsers. Code is in
 [`internal/messaging`](../internal/messaging).
 
-In place: the registry, sends, the fan-out worker, receipts, and adapters
-for Web Push, FCM and APNs. The `flyerbase-messaging` service, with its HTTP
-API, chart and end-to-end test, follows.
+In place: the registry, sends, the fan-out worker, receipts, adapters for
+Web Push, FCM and APNs, and the `flyerbase-messaging` service with its HTTP
+API. The chart, edge route and end-to-end test follow.
 
 ## Registry
 
@@ -114,3 +114,53 @@ once more.
   becomes `apns-collapse-id`.
 - **Errors.** 410, `BadDeviceToken` and `DeviceTokenNotForTopic` unregister
   the token. 429 and 5xx are retried. Other errors fail at once.
+
+## HTTP API
+
+`flyerbase-messaging` serves the API and runs the delivery workers. Every
+call is authorized by the rules engine with the Cedar actions below. A
+ruleset that doesn't declare an action denies it, so messaging stays closed
+until rules open it.
+
+| Call | Action and resource |
+| --- | --- |
+| `POST /v1/messaging/devices` `{"provider", "token"}` | `registerDevice` on `Device::"{id}"` |
+| `DELETE /v1/messaging/devices/{id}` | owner, or `manageDevice` |
+| `PUT /v1/messaging/topics/{topic}/devices/{id}` | owner or `manageDevice`, and `subscribe` on `Topic::"{topic}"` |
+| `DELETE /v1/messaging/topics/{topic}/devices/{id}` | owner, or `manageDevice` |
+| `POST /v1/messaging/messages` (a message) | `send` on `Topic::"{topic}"`, `Recipient::"{uid}"` or `Device::"{id}"` |
+| `GET /v1/messaging/messages/{id}/receipts` | `readReceipts` on `Message::"{id}"` |
+| `GET /v1/messaging/webpush/key` | none: the VAPID public key for `pushManager.subscribe` |
+
+A device registered by a signed-in user belongs to that user. In rules,
+`Device` has an optional `owner` (a `User`) and `Recipient` has `user`. A
+device registered without a user is managed by whoever holds its id, which
+only the registering client was told. Registering someone else's device
+needs `manageDevice`. A send answers 202 with the message id. Rules that let
+users message their own devices and let services send anywhere:
+
+```cedar
+permit (principal, action == Action::"registerDevice", resource);
+
+permit (principal is User, action == Action::"send", resource)
+when {
+  (resource is Recipient && resource.user == principal) ||
+  (resource is Device && resource has owner && resource.owner == principal)
+};
+
+permit (
+  principal is Workload,
+  action in [Action::"send", Action::"readReceipts", Action::"manageDevice"],
+  resource
+);
+```
+
+Providers are configured with flags, and each is optional:
+
+- **Web Push:** `-vapid-key-file`, `-vapid-subject`.
+- **FCM:** `-fcm-project`, plus `-fcm-credentials-file`. Without the file it
+  uses Application Default Credentials.
+- **APNs:** `-apns-key-file`, `-apns-key-id`, `-apns-team-id`,
+  `-apns-topic`, `-apns-sandbox`.
+
+A device whose provider isn't configured gets a failed receipt.

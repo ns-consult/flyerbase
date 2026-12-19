@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -106,8 +107,14 @@ func TestRegistry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := e.Subscribe(ctx, "news", "0000", origin); !errors.Is(err, ErrNotFound) {
+	if err := e.Subscribe(ctx, "news", strings.Repeat("0", 32), origin); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("subscribe an unknown token: %v", err)
+	}
+	if err := e.Subscribe(ctx, "news", "a.>", origin); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("wildcard id: %v", err)
+	}
+	if _, err := e.Receipts(ctx, "x.>"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("wildcard message id: %v", err)
 	}
 	if err := e.Subscribe(ctx, "bad topic", a.ID, origin); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bad topic: %v", err)
