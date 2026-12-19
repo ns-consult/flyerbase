@@ -67,8 +67,9 @@ each payload for the browser per RFC 8291 (`aes128gcm`, RFC 8188), checked
 against the RFC's own test vector, and signs each request with VAPID
 (RFC 8292).
 
-- **Keys.** The VAPID key is a P-256 key given as its base64url private
-  scalar, the form web push libraries print. Browsers subscribe with its
+- **Keys.** The VAPID key is a P-256 key, in PEM (as
+  `openssl ecparam -name prime256v1 -genkey -noout` prints it) or as its
+  base64url private scalar, the form web push libraries print. Browsers subscribe with its
   public key as `applicationServerKey`.
 - **Subscription.** The browser's `PushSubscription` JSON is the token. It
   is checked at registration and stored in one canonical form, so the same
@@ -164,3 +165,34 @@ Providers are configured with flags, and each is optional:
   `-apns-topic`, `-apns-sandbox`.
 
 A device whose provider isn't configured gets a failed receipt.
+
+## Deploying
+
+The env chart runs `flyerbase-messaging` when `messaging.enabled` is set
+(it is off by default). Each provider is on when its values are set, and the
+chart won't render without at least one:
+
+```yaml
+messaging:
+  enabled: true
+  webPush:
+    secret: vapid        # key vapid-key: the VAPID private key
+    subject: mailto:ops@example.com
+  fcm:
+    project: my-firebase-project
+    secret: ""           # key credentials.json; empty = Workload Identity
+  apns:
+    secret: apns         # key key.p8
+    keyID: ABC123DEFG
+    teamID: DEF123GHIJ
+    topic: com.example.app
+```
+
+The edge routes `/v1/messaging/...` on the env host to the service and
+checks tokens there, as it does for the other APIs ([edge](edge.md)). The
+rules need the messaging entity types and actions in the schema; the flyer
+triage demo's ruleset (`examples/flyer-triage/rules`) has them, with
+policies in `06-messaging.cedar`.
+
+The e2e test (`hack/e2e.sh`) delivers to a fake push service
+(`hack/e2e/pushsink`) that decrypts each push the way a browser does.

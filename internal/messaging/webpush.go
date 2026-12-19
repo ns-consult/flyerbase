@@ -11,9 +11,11 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -71,7 +73,11 @@ type WebPushProvider struct {
 // ParseVAPIDKey reads a VAPID private key: the base64url P-256 scalar, as
 // web push libraries print it.
 func ParseVAPIDKey(s string) (*ecdsa.PrivateKey, error) {
-	raw, err := b64(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "-----BEGIN") {
+		return parsePEMKey(s)
+	}
+	raw, err := b64(s)
 	if err != nil {
 		return nil, fmt.Errorf("vapid key: %w", err)
 	}
@@ -251,6 +257,74 @@ func encryptWith(plain []byte, ua *ecdh.PublicKey, auth []byte, as *ecdh.Private
 	// The last (only) record ends with the 0x02 delimiter.
 	record := append(append([]byte{}, plain...), 0x02)
 	return gcm.Seal(header, nonce, record, nil), nil
+}
+
+// parsePEMKey reads a P-256 key in PEM, SEC 1 ("EC PRIVATE KEY", what
+// `openssl ecparam -genkey` prints) or PKCS #8.
+func parsePEMKey(s string) (*ecdsa.PrivateKey, error) {
+	var block *pem.Block
+	rest := []byte(s)
+	for {
+		if block, rest = pem.Decode(rest); block == nil {
+			return nil, errors.New("vapid key: no private key in PEM")
+		}
+		if strings.HasSuffix(block.Type, "PRIVATE KEY") {
+			break
+		}
+	}
+	var key any
+	var err error
+	if block.Type == "EC PRIVATE KEY" {
+		key, err = x509.ParseECPrivateKey(block.Bytes)
+	} else {
+		key, err = x509.ParsePKCS8PrivateKey(block.Bytes)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("vapid key: %w", err)
+	}
+	k, ok := key.(*ecdsa.PrivateKey)
+	if !ok || k.Curve != elliptic.P256() {
+		return nil, errors.New("vapid key: not a P-256 key")
+	}
+	return k, nil
+}
+
+// DecryptWebPush is the browser's side of RFC 8291: it opens a payload
+// encrypted for the subscription with private key ua and secret auth. It is
+// for tests and fake push services.
+func DecryptWebPush(ua *ecdh.PrivateKey, auth, body []byte) ([]byte, error) {
+	if len(body) < 86 || binary.BigEndian.Uint32(body[16:20]) != recordSize || body[20] != 65 {
+		return nil, errors.New("webpush: bad aes128gcm header")
+	}
+	salt, asPub, ct := body[:16], body[21:86], body[86:]
+	as, err := ecdh.P256().NewPublicKey(asPub)
+	if err != nil {
+		return nil, err
+	}
+	secret, err := ua.ECDH(as)
+	if err != nil {
+		return nil, err
+	}
+	cek, nonce, err := deriveKeys(secret, auth, ua.PublicKey().Bytes(), asPub, salt)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(cek)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := gcm.Open(nil, nonce, ct, nil)
+	if err != nil {
+		return nil, fmt.Errorf("webpush: decrypt: %w", err)
+	}
+	if len(plain) == 0 || plain[len(plain)-1] != 0x02 {
+		return nil, errors.New("webpush: missing last-record delimiter")
+	}
+	return plain[:len(plain)-1], nil
 }
 
 // deriveKeys is RFC 8291 section 3.4 and RFC 8188 section 2.2.

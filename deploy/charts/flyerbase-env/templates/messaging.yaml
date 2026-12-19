@@ -1,0 +1,116 @@
+{{- if .Values.messaging.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-messaging" -}}
+{{- $m := .Values.messaging -}}
+{{- if not (or $m.webPush.secret $m.fcm.project $m.apns.secret) }}{{ fail "messaging needs a provider: messaging.webPush.secret, messaging.fcm.project or messaging.apns.secret" }}{{ end -}}
+# Messaging (docs/messaging.md): device registry, topics and sends under the
+# rules, and the workers that deliver over Web Push, FCM and APNs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-messaging
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-messaging
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ $m.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: messaging
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            - -rules=http://flyerbase-rules:8181
+            - -workers={{ $m.workers }}
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+            {{- with $m.webPush.secret }}
+            - -vapid-key-file=/etc/flyerbase/messaging/webpush/vapid-key
+            - -vapid-subject={{ required "messaging.webPush.subject is required with a VAPID key" $m.webPush.subject }}
+            {{- if $m.webPush.allowHTTP }}
+            - -webpush-allow-http
+            {{- end }}
+            {{- end }}
+            {{- with $m.fcm.project }}
+            - -fcm-project={{ . }}
+            {{- if $m.fcm.secret }}
+            - -fcm-credentials-file=/etc/flyerbase/messaging/fcm/credentials.json
+            {{- end }}
+            {{- end }}
+            {{- with $m.apns.secret }}
+            - -apns-key-file=/etc/flyerbase/messaging/apns/key.p8
+            - -apns-key-id={{ required "messaging.apns.keyID is required" $m.apns.keyID }}
+            - -apns-team-id={{ required "messaging.apns.teamID is required" $m.apns.teamID }}
+            - -apns-topic={{ required "messaging.apns.topic is required" $m.apns.topic }}
+            {{- if $m.apns.sandbox }}
+            - -apns-sandbox
+            {{- end }}
+            {{- end }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-messaging") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          volumeMounts:
+            {{- if $m.webPush.secret }}
+            - name: webpush
+              mountPath: /etc/flyerbase/messaging/webpush
+              readOnly: true
+            {{- end }}
+            {{- if and $m.fcm.project $m.fcm.secret }}
+            - name: fcm
+              mountPath: /etc/flyerbase/messaging/fcm
+              readOnly: true
+            {{- end }}
+            {{- if $m.apns.secret }}
+            - name: apns
+              mountPath: /etc/flyerbase/messaging/apns
+              readOnly: true
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+      volumes:
+        {{- with $m.webPush.secret }}
+        - name: webpush
+          secret:
+            secretName: {{ . }}
+        {{- end }}
+        {{- if and $m.fcm.project $m.fcm.secret }}
+        - name: fcm
+          secret:
+            secretName: {{ $m.fcm.secret }}
+        {{- end }}
+        {{- with $m.apns.secret }}
+        - name: apns
+          secret:
+            secretName: {{ . }}
+        {{- end }}
+{{- end }}

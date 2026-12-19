@@ -2,16 +2,15 @@ package messaging
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"math/big"
@@ -75,32 +74,11 @@ func newBrowser(t *testing.T, endpoint string) browser {
 // decrypt is the browser's side of RFC 8291.
 func (b browser) decrypt(t *testing.T, body []byte) []byte {
 	t.Helper()
-	if len(body) < 21 || binary.BigEndian.Uint32(body[16:20]) != recordSize || body[20] != 65 {
-		t.Fatalf("bad header")
-	}
-	salt, asPub, ct := body[:16], body[21:86], body[86:]
-	as, err := ecdh.P256().NewPublicKey(asPub)
+	plain, err := DecryptWebPush(b.key, b.auth, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := b.key.ECDH(as)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cek, nonce, err := deriveKeys(secret, b.auth, b.key.PublicKey().Bytes(), asPub, salt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	block, _ := aes.NewCipher(cek)
-	gcm, _ := cipher.NewGCM(block)
-	plain, err := gcm.Open(nil, nonce, ct, nil)
-	if err != nil {
-		t.Fatalf("decrypt: %v", err)
-	}
-	if plain[len(plain)-1] != 0x02 {
-		t.Fatalf("missing last-record delimiter")
-	}
-	return plain[:len(plain)-1]
+	return plain
 }
 
 // verifyVAPID checks the Authorization header the way a push service does.
@@ -270,5 +248,32 @@ func TestWorkerWebPush(t *testing.T) {
 	}
 	if ids, _ := e.UserTokens(ctx, "erin"); len(ids) != 1 || ids[0] != rs.ID {
 		t.Fatalf("erin's devices: %v", ids)
+	}
+}
+
+func TestParseVAPIDKeyPEM(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec1, _ := x509.MarshalECPrivateKey(key)
+	pkcs8, _ := x509.MarshalPKCS8PrivateKey(key)
+	for name, s := range map[string]string{
+		// openssl ecparam -genkey prints the parameters first.
+		"sec1":  "-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n-----END EC PARAMETERS-----\n" + string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: sec1})),
+		"pkcs8": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})),
+	} {
+		got, err := ParseVAPIDKey(s)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !got.Equal(key) {
+			t.Fatalf("%s: different key", name)
+		}
+	}
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	der, _ := x509.MarshalECPrivateKey(p384)
+	if _, err := ParseVAPIDKey(string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))); err == nil {
+		t.Fatal("P-384 key accepted")
 	}
 }

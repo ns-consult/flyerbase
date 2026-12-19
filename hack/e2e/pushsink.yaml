@@ -1,0 +1,36 @@
+# A fake Web Push service (hack/e2e/pushsink) that flyerbase-messaging
+# delivers to in the e2e test.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pushsink
+  namespace: fb-demo-dev
+spec:
+  selector:
+    matchLabels: {app: pushsink}
+  template:
+    metadata:
+      labels: {app: pushsink}
+    spec:
+      containers:
+        - name: pushsink
+          image: flyerbase-e2e/pushsink:e2e
+          imagePullPolicy: Never
+          args: ["-url=http://pushsink.fb-demo-dev.svc:8080"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pushsink
+  namespace: fb-demo-dev
+spec:
+  selector: {app: pushsink}
+  ports:
+    - port: 8080
+      targetPort: 8080

@@ -85,10 +85,10 @@ roadmap:
     left: [Finish the rollouts service on the cluster]
   - phase: "4"
     name: Breadth
-    status: now
+    status: done
     text: Storage, hosting, queues, schedules, config and messaging.
-    shipped: [Storage API with object events, Scheduled triggers, Task queues, Config and feature flags, Hosting with preview channels]
-    left: [Messaging]
+    shipped: [Storage API with object events, Scheduled triggers, Task queues, Config and feature flags, Hosting with preview channels, Push messaging]
+    left: []
   - phase: "5"
     name: Agents
     status: started

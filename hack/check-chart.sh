@@ -33,3 +33,7 @@ echo "-- hosting without hosts must fail"
 if render -f "$ROOT/hack/e2e/values.yaml" --set hosting.previewDomain= --set hosting.hosts=null >/dev/null 2>&1; then
   echo "rendered hosting without hosts or a preview domain" >&2; exit 1
 fi
+echo "-- messaging without a provider must fail"
+if render -f "$ROOT/hack/e2e/values.yaml" --set messaging.webPush.secret= >/dev/null 2>&1; then
+  echo "rendered messaging without a provider" >&2; exit 1
+fi

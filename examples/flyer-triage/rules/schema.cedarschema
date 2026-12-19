@@ -51,6 +51,17 @@ entity StorageObject in [Folder] = {
   contentType: String,
 };
 
+// Messaging (docs/messaging.md): a device that can receive push messages,
+// a topic, a user as recipient of all their devices, and a sent message.
+entity Device = {
+  owner?: User,
+};
+entity Topic;
+entity Recipient = {
+  user: User,
+};
+entity Message;
+
 type RequestContext = {
   now: datetime,
   updateMask?: Set<String>,
@@ -73,5 +84,25 @@ action create, update, delete appliesTo {
 action readObject, writeObject appliesTo {
   principal: [User, Agent, Workload, Guest],
   resource: [StorageObject],
+  context: RequestContext,
+};
+action registerDevice, manageDevice appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Device],
+  context: RequestContext,
+};
+action subscribe appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Topic],
+  context: RequestContext,
+};
+action send appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Topic, Recipient, Device],
+  context: RequestContext,
+};
+action readReceipts appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Message],
   context: RequestContext,
 };

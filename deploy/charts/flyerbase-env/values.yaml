@@ -124,6 +124,37 @@ hosting:
     region: ""
     credentialsSecret: ""
 
+messaging:
+  # Messaging (docs/messaging.md): push to browsers and phones. Needs at
+  # least one provider.
+  enabled: false
+  replicas: 2
+  # Delivery workers per pod.
+  workers: 1
+  webPush:
+    # Secret with the VAPID private key under vapid-key: PEM, as
+    # `openssl ecparam -name prime256v1 -genkey -noout` prints it, or the
+    # base64url private scalar web push libraries print.
+    secret: ""
+    # Contact for push services, mailto: or https:.
+    subject: ""
+    # Allow http push endpoints. Tests only.
+    allowHTTP: false
+  fcm:
+    # Firebase project id; empty turns FCM off.
+    project: ""
+    # Secret with a service account key under credentials.json. Empty means
+    # Application Default Credentials (Workload Identity).
+    secret: ""
+  apns:
+    # Secret with the .p8 key under key.p8; empty turns APNs off.
+    secret: ""
+    keyID: ""
+    teamID: ""
+    # The app's bundle id.
+    topic: ""
+    sandbox: false
+
 realtime:
   # The realtime gateway (docs/realtime.md): listeners over SSE /v1/listen
   # and WebSocket /v1/connect.

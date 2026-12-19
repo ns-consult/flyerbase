@@ -1,5 +1,5 @@
-# Token checks at the edge for the Data API, Storage API, realtime and config
-# routes.
+# Token checks at the edge for the Data API, Storage API, realtime, config
+# and messaging routes.
 #
 # A request with no token passes through as unauthenticated, because the
 # rules decide what unauthenticated callers may do (as Firebase security
@@ -28,6 +28,9 @@ spec:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       name: config
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: messaging
   jwt:
     optional: true
     providers:
