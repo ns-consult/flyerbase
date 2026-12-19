@@ -74,7 +74,10 @@ func TestRegistry(t *testing.T) {
 	if again, err := e.Register(ctx, FCM, "tok-a", "alice", origin); err != nil || again.ID != a.ID {
 		t.Fatalf("register again: %+v %v", again, err)
 	}
-	b, _ := e.Register(ctx, WebPush, `{"endpoint":"https://push.example/b"}`, "alice", origin)
+	b, err := e.Register(ctx, WebPush, newBrowser(t, "https://push.example/b").token, "alice", origin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	c, _ := e.Register(ctx, APNs, "tok-c", "", origin)
 
 	ids, err := e.UserTokens(ctx, "alice")
