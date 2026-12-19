@@ -1,0 +1,305 @@
+{{ define "main" }}
+{{ $d := hugo.Data.migrate }}
+{{ $guide := relref . $d.guide }}
+{{/* The interactive strangler fig page. Content comes from data/migrate.yaml,
+     behaviour from assets/js/fb-migrate.js. Every stage, service and step is
+     rendered here as HTML, so the page reads without JavaScript; the script
+     adds the simulator and switches panels. */}}
+
+<section class="fb-hero fb-hero--short fm-hero" data-fm="fig">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <div class="row align-items-center g-5">
+      <div class="col-lg-7">
+        <span class="fb-pill"><i class="fa-solid fa-seedling"></i> Strangler fig migration</span>
+        <h1 class="fb-hero__title">Leave Firebase <span class="fb-grad">one slice at a time.</span></h1>
+        <p class="fb-hero__lead">
+          A strangler fig grows around its host until it can stand alone.
+          Flyerbase grows around your Firebase project the same way: one
+          collection, one function, one cohort at a time, with a way back at
+          every step and no cutover weekend.
+        </p>
+        <div class="fb-hero__actions">
+          <a class="btn btn-lg fb-btn-primary" href="#simulator">Run the migration <i class="fa-solid fa-play ms-1"></i></a>
+          <a class="btn btn-lg fb-btn-ghost" href="{{ $guide }}">Read the full guide</a>
+        </div>
+      </div>
+      <div class="col-lg-5">
+        <svg class="fm-fig" viewBox="0 0 360 340" role="img" aria-label="Vines for sign-in, data, functions, storage and config grow around a trunk labelled Firebase until the trunk fades away">
+          <defs>
+            <linearGradient id="fmg" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0" stop-color="#5b3df5"/><stop offset=".55" stop-color="#3b82f6"/><stop offset="1" stop-color="#00c2ff"/>
+            </linearGradient>
+          </defs>
+          <g class="fm-fig__trunk">
+            <path d="M150 330 C152 250 146 190 152 120 C155 80 150 50 156 18 L204 18 C210 50 205 80 208 120 C214 190 208 250 210 330 Z"/>
+            <text x="180" y="186" text-anchor="middle" transform="rotate(-90 180 186)">FIREBASE</text>
+          </g>
+          {{ range $i, $v := slice
+            (dict "d" "M118 332 C120 290 232 286 236 250 C240 212 120 214 124 178 C128 144 236 146 238 112" "label" "Sign-in" "x" 238 "y" 112)
+            (dict "d" "M242 332 C240 296 128 300 124 262 C120 226 240 228 238 190 C236 152 100 172 92 136" "label" "Data" "x" 92 "y" 136)
+            (dict "d" "M98 332 C96 270 250 280 252 222 C254 168 116 176 116 96 C116 70 122 56 130 42" "label" "Functions" "x" 130 "y" 42)
+            (dict "d" "M262 332 C266 262 108 268 106 206 C104 150 262 160 264 72" "label" "Storage" "x" 264 "y" 72)
+            (dict "d" "M180 334 C180 306 256 310 258 280 C260 252 96 262 92 226" "label" "Config" "x" 92 "y" 226)
+          }}
+          <g class="fm-vine fm-vine--{{ $i }}">
+            <path d="{{ $v.d }}" pathLength="1"/>
+            <g class="fm-leaf" transform="translate({{ $v.x }} {{ $v.y }})">
+              <circle r="5"/>
+              <text y="-10" text-anchor="middle">{{ $v.label }}</text>
+            </g>
+          </g>
+          {{ end }}
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* Why a proxy is not enough */}}
+<section class="fb-section">
+  <div class="container">
+    <h2 class="fb-section__title">Three parts, because Firebase has no front door</h2>
+    <p class="fb-section__lead">
+      The textbook strangler fig puts a proxy in front of the old system.
+      Firebase clients talk straight to Google, and old mobile builds keep
+      doing so for months. So the facade is split in three.
+    </p>
+    <div class="row g-4">
+      <div class="col-md-4"><div class="fb-card h-100 fm-rise">
+        <div class="fb-card__icon"><i class="fa-solid fa-code-branch"></i></div>
+        <h3>Seam</h3>
+        <p>One module in the app that every data call goes through. A flag decides, per feature and per cohort, which backend answers. A rollback is a flag flip, not an app release.</p>
+      </div></div>
+      <div class="col-md-4"><div class="fb-card h-100 fm-rise">
+        <div class="fb-card__icon"><i class="fa-solid fa-door-open"></i></div>
+        <h3>Edge</h3>
+        <p>Envoy Gateway is the facade for everything that is plain HTTP. Weighted routes move function traffic between Cloud Functions and Knative a few percent at a time.</p>
+      </div></div>
+      <div class="col-md-4"><div class="fb-card h-100 fm-rise">
+        <div class="fb-card__icon"><i class="fa-solid fa-right-left"></i></div>
+        <h3>Bridge</h3>
+        <p>Copies every change from Firebase into the Flyerbase event log, and later from the log back to Firebase, so both sides stay whole while clients are split between them.</p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+{{/* The simulator */}}
+<section class="fb-section fb-section--dark fm-sim-section" id="simulator">
+  <div class="container">
+    <h2 class="fb-section__title">Run the migration</h2>
+    <p class="fb-section__lead">
+      Nine stages, each one a place you could stay for weeks. Step through
+      them, drag the cohort, press roll back, and select any box to see how
+      that product moves.
+    </p>
+
+    <div class="fm-sim" data-fm="sim">
+      <div class="fm-steps" role="tablist" aria-label="Migration stages">
+        {{ range $i, $s := $d.stages }}
+        <button class="fm-step{{ if eq $i 0 }} is-active{{ end }}" type="button" role="tab" id="fm-tab-{{ $i }}"
+                aria-selected="{{ if eq $i 0 }}true{{ else }}false{{ end }}" aria-controls="fm-stage-{{ $i }}"
+                tabindex="{{ if eq $i 0 }}0{{ else }}-1{{ end }}" data-stage="{{ $i }}">
+          <span class="fm-step__n">{{ $i }}</span><span class="fm-step__name">{{ $s.name }}</span>
+        </button>
+        {{ end }}
+      </div>
+
+      <div class="fm-stagewrap">
+        <div class="fm-canvas">
+          <div class="fm-canvas__scroll">
+            <svg class="fm-diagram" viewBox="14 30 1096 546" aria-hidden="true"></svg>
+          </div>
+          <p class="fm-swipe" aria-hidden="true"><i class="fa-solid fa-arrows-left-right"></i> Swipe the diagram sideways</p>
+          <div class="fm-legend" aria-hidden="true">
+            <span><i class="fm-dot fm-dot--read"></i>Read</span>
+            <span><i class="fm-dot fm-dot--write"></i>Write or upload</span>
+            <span><i class="fm-dot fm-dot--auth"></i>Sign-in</span>
+            <span><i class="fm-dot fm-dot--fwd"></i>Mirror to Flyerbase</span>
+            <span><i class="fm-dot fm-dot--rev"></i>Mirror to Firebase</span>
+            <span><i class="fm-dot fm-dot--trig"></i>Trigger</span>
+            <span><i class="fm-dot fm-dot--dry"></i>Dry run</span>
+          </div>
+          <div class="fm-controls">
+            <div class="fm-controls__nav">
+              <button class="btn btn-sm fb-btn-ghost" type="button" data-act="prev" aria-label="Previous stage"><i class="fa-solid fa-chevron-left"></i></button>
+              <button class="btn btn-sm fb-btn-primary" type="button" data-act="play"><i class="fa-solid fa-play me-1"></i><span>Play</span></button>
+              <button class="btn btn-sm fb-btn-ghost" type="button" data-act="next" aria-label="Next stage"><i class="fa-solid fa-chevron-right"></i></button>
+            </div>
+            <label class="fm-slider is-off">
+              <span class="fm-slider__label">Cohort on Flyerbase</span>
+              <input type="range" min="0" max="100" step="1" value="0" disabled>
+              <output>0%</output>
+            </label>
+            <button class="btn btn-sm fm-btn-rollback" type="button" data-act="rollback" disabled><i class="fa-solid fa-rotate-left me-1"></i><span>Roll back</span></button>
+          </div>
+          <div class="fm-meter" role="img" aria-label="Share of client traffic served by Flyerbase">
+            <div class="fm-meter__bar"><span class="fm-meter__fill"></span></div>
+            <div class="fm-meter__text"><span><strong class="fm-meter__fb">100%</strong> of requests served by Firebase</span><span><strong class="fm-meter__fly">0%</strong> by Flyerbase</span></div>
+          </div>
+          <p class="fm-toast" role="status" aria-live="polite"></p>
+        </div>
+
+        <div class="fm-panels">
+          {{ range $i, $s := $d.stages }}
+          <article class="fm-stage{{ if eq $i 0 }} is-active{{ end }}" id="fm-stage-{{ $i }}" role="tabpanel" aria-labelledby="fm-tab-{{ $i }}" data-stage="{{ $i }}">
+            <p class="fm-stage__kicker">Stage {{ $i }} of {{ sub (len $d.stages) 1 }} · {{ $s.name }}</p>
+            <h3>{{ $s.title }}</h3>
+            <p class="fm-stage__lead">{{ $s.lead }}</p>
+            <h4><i class="fa-solid fa-arrows-rotate"></i> What changes</h4>
+            <ul>{{ range $s.changes }}<li>{{ . }}</li>{{ end }}</ul>
+            <h4><i class="fa-solid fa-magnifying-glass-chart"></i> Prove it</h4>
+            <p>{{ $s.verify }}</p>
+            <h4><i class="fa-solid fa-rotate-left"></i> Way back</h4>
+            <p class="fm-stage__rollback">{{ $s.rollback }}</p>
+          </article>
+          {{ end }}
+          <div class="fm-record" aria-live="polite">
+            <p class="fm-record__title">System of record</p>
+            <ul>
+              {{ range $d.services }}
+              <li data-svc="{{ .id }}"><span>{{ .fb }}</span><strong>Firebase</strong></li>
+              {{ end }}
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      {{/* Product detail, switched by the diagram boxes and by these tabs. */}}
+      <div class="fm-svc">
+        <div class="fm-svc__tabs" role="tablist" aria-label="Products">
+          {{ range $i, $s := $d.services }}
+          <button type="button" role="tab" class="fm-svc__tab{{ if eq $i 1 }} is-active{{ end }}" data-svc="{{ $s.id }}"
+                  id="fm-svctab-{{ $s.id }}" aria-controls="fm-svc-{{ $s.id }}" aria-selected="{{ if eq $i 1 }}true{{ else }}false{{ end }}">
+            <i class="{{ $s.icon }}"></i> {{ $s.fb }}
+          </button>
+          {{ end }}
+        </div>
+        {{ range $i, $s := $d.services }}
+        <div class="fm-svc__card{{ if eq $i 1 }} is-active{{ end }}" id="fm-svc-{{ $s.id }}" role="tabpanel" aria-labelledby="fm-svctab-{{ $s.id }}" data-svc="{{ $s.id }}">
+          <div class="fm-svc__head">
+            <span class="fm-chip fm-chip--fb">{{ $s.fb }}</span>
+            <i class="fa-solid fa-arrow-right-long"></i>
+            <span class="fm-chip fm-chip--fly">{{ $s.fly }} · {{ $s.flySub }}</span>
+            <span class="fm-svc__built">Built from {{ $s.built }}</span>
+          </div>
+          <div class="row g-4">
+            <div class="col-lg-5"><h4>How it moves</h4><p>{{ $s.move }}</p></div>
+            <div class="col-lg-3"><h4>Prove it</h4><p>{{ $s.verify }}</p></div>
+            <div class="col-lg-4"><h4>Watch out</h4><p>{{ $s.gotcha }}</p></div>
+          </div>
+          <p class="fm-svc__state"><i class="fa-solid fa-circle-info"></i> {{ $s.state }}
+            <a href="{{ $guide }}#{{ $s.anchor }}">Details in the guide</a></p>
+        </div>
+        {{ end }}
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* Loop guard */}}
+<section class="fb-section" id="loop-guard">
+  <div class="container">
+    <h2 class="fb-section__title">Two bridges that never feed each other</h2>
+    <p class="fb-section__lead">
+      While writes are split, changes flow both ways. Each bridge knows which
+      writes the other one made and drops them, and one rule settles every race:
+      a change is applied only if it was committed later than what the target holds.
+    </p>
+    <div class="fm-loop" data-fm="loop">
+      <div class="fm-loop__tabs" role="tablist" aria-label="Scenarios">
+        {{ range $i, $s := $d.scenarios }}
+        <button type="button" role="tab" class="fm-loop__tab{{ if eq $i 0 }} is-active{{ end }}" data-scn="{{ $s.id }}"
+                id="fm-scntab-{{ $s.id }}" aria-controls="fm-scn-{{ $s.id }}" aria-selected="{{ if eq $i 0 }}true{{ else }}false{{ end }}">{{ $s.name }}</button>
+        {{ end }}
+        <button type="button" class="fm-loop__replay" data-act="replay"><i class="fa-solid fa-rotate-right me-1"></i>Replay</button>
+      </div>
+      <div class="fm-loop__board">
+        <div class="fm-loop__lanes" aria-hidden="true">
+          {{ range $i, $l := $d.lanes }}<div class="fm-lane fm-lane--{{ $i }}"><span>{{ $l }}</span></div>{{ end }}
+        </div>
+        {{ range $i, $s := $d.scenarios }}
+        <ol class="fm-scn{{ if eq $i 0 }} is-active{{ end }}" id="fm-scn-{{ $s.id }}" role="tabpanel" aria-labelledby="fm-scntab-{{ $s.id }}" data-scn="{{ $s.id }}">
+          {{ range $j, $st := $s.steps }}
+          {{ $lo := math.Min $st.from $st.to }}{{ $hi := math.Max $st.from $st.to }}
+          <li class="fm-msg fm-msg--{{ $st.kind }}{{ if eq $st.from $st.to }} fm-msg--self{{ else if lt $st.to $st.from }} fm-msg--left{{ end }}"
+              style="--lo: {{ $lo }}; --hi: {{ $hi }}; --i: {{ $j }}">
+            <span class="fm-msg__sr visually-hidden">{{ index $d.lanes $st.from }}{{ if ne $st.from $st.to }} to {{ index $d.lanes $st.to }}{{ end }}: </span>
+            <span class="fm-msg__arrow"><span class="fm-msg__text">{{ $st.text }}</span></span>
+            <span class="fm-msg__note">{{ $st.note }}</span>
+          </li>
+          {{ end }}
+        </ol>
+        {{ end }}
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* Plan builder */}}
+<section class="fb-section fb-section--alt" id="plan">
+  <div class="container">
+    <h2 class="fb-section__title">Build your plan</h2>
+    <p class="fb-section__lead">
+      Tick what your Firebase project uses. The plan keeps only the steps you
+      need, in the order the dependencies force.
+    </p>
+    <div class="row g-4 fm-plan" data-fm="plan">
+      <div class="col-lg-4">
+        <form class="fb-panel fm-plan__form">
+          {{ range $d.footprint }}
+          <fieldset>
+            <legend>{{ .group }}</legend>
+            {{ range .items }}
+            <label class="fm-check"><input type="checkbox" name="{{ .id }}"{{ if index . "on" }} checked{{ end }}><span>{{ .label }}</span></label>
+            {{ end }}
+          </fieldset>
+          {{ end }}
+        </form>
+      </div>
+      <div class="col-lg-8">
+        <div class="fb-panel fm-plan__out">
+          <div class="fm-plan__bar">
+            <p class="fm-plan__count" role="status" aria-live="polite"><strong>{{ len $d.plan }}</strong> steps across <strong>8</strong> stages</p>
+            <button class="btn btn-sm fb-btn-outline" type="button" data-act="copy"><i class="fa-regular fa-copy me-1"></i><span>Copy as Markdown</span></button>
+          </div>
+          <ol class="fm-plan__list">
+            {{ range $i, $p := $d.plan }}
+            {{ $st := index $d.stages $p.stage }}
+            <li class="fm-task" data-needs="{{ delimit $p.needs " " }}" data-stage="{{ $p.stage }}" data-stage-name="{{ $st.name }}" data-state="{{ $p.state }}">
+              <span class="fm-task__stage">{{ $p.stage }} · {{ $st.name }}</span>
+              <span class="fm-task__text">{{ $p.text }}</span>
+              <span class="fm-state fm-state--{{ $p.state }}">{{ index (dict "today" "Runs today" "kit" "Bridge kit, to build" "roadmap" "On the roadmap" "stays" "Stays on Firebase") $p.state }}</span>
+            </li>
+            {{ end }}
+          </ol>
+          <p class="fm-plan__foot">
+            Flyerbase is pre-alpha. "Runs today" means the Flyerbase side exists on <code>main</code>.
+            "Bridge kit" steps need the pieces listed under
+            <a href="{{ $guide }}#what-still-has-to-be-built">what still has to be built</a>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="fb-section">
+  <div class="container text-center">
+    <h2 class="fb-section__title">The whole design, written down</h2>
+    <p class="fb-section__lead">
+      The guide has the architecture diagram, the bridge's rule in full, the
+      order of slices, and the table of every Firebase product and where it goes.
+    </p>
+    <a class="btn btn-lg fb-btn-primary" href="{{ $guide }}">Read the migration guide <i class="fa-solid fa-arrow-right ms-1"></i></a>
+    <a class="btn btn-lg fb-btn-outline ms-2" href="{{ relref . "/docs/architecture/spec" }}">Platform architecture</a>
+  </div>
+</section>
+
+<script type="application/json" id="fm-data">{{ dict "stages" $d.stages "services" $d.services | jsonify | safeJS }}</script>
+{{ with resources.Get "js/fb-migrate.js" }}
+  {{ $js := . | js.Build (dict "minify" true "target" "es2019") | fingerprint }}
+  <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" defer></script>
+{{ end }}
+{{ end }}

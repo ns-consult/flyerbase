@@ -47,6 +47,7 @@ menus:
   main:
     - { name: Docs, pageRef: /docs/, weight: 10 }
     - { name: Architecture, pageRef: /docs/architecture/spec/, weight: 20 }
+    - { name: Migrate, pageRef: /migrate/, weight: 25 }
     - { name: Sponsors, pageRef: /sponsors/, weight: 30 }
     - { name: Demo, pageRef: /demo/, weight: 35 }
     - name: GitHub
