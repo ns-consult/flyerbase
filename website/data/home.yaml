@@ -69,30 +69,31 @@ roadmap:
     name: Walking skeleton
     status: now
     text: A document write through the log into Postgres, rules enforced, a trigger firing a function, all traced.
-    shipped: [Data API, Cedar rules engine, Postgres projection, Auth API with Google sign-in, Function resource and templates, Tracing]
-    left: [Helm install and end-to-end test, Deploy functions from source]
+    shipped: [Data API, Cedar rules engine, Postgres projection, Auth API with Google sign-in, Function resource and templates, Tracing, Helm install and end-to-end test, Functions built from source, Flyer triage demo end to end]
+    left: [Argo CD app for the environment chart]
   - phase: "2"
     name: Database
     status: now
     text: Queries, indexes, transactions, realtime listeners, a web SDK with an offline cache.
-    shipped: [Queries and indexes, Transactions with per-document conflicts, WebSocket realtime, Log archive, Projection rebuild]
-    left: [Web SDK, Deploy realtime and archive]
+    shipped: [Queries and indexes, Transactions with per-document conflicts, WebSocket realtime, Log archive, Projection rebuild, Web SDK with offline cache, Local emulator, Realtime and archive in the environment chart]
+    left: [Scale projection compute to zero]
   - phase: "3"
     name: Safe change
     status: now
     text: Revisions and rollouts for functions and rules, preview environments.
-    shipped: [Rollout engine, Rules shadow and canary, Multi-revision releases, Rules diff on PRs, Rollouts service on GKE]
-    left: [Preview environments per PR, Dry-run deliveries in SDKs]
+    shipped: [Rollout engine, Rules shadow and canary, Multi-revision releases, Rules diff on PRs, Rollouts service on GKE, Dry-run deliveries in SDKs, Preview functions per PR, Event replay from the archive]
+    left: [Finish the rollouts service on the cluster]
   - phase: "4"
     name: Breadth
-    status: started
+    status: now
     text: Storage, hosting, queues, schedules, config and messaging.
-    shipped: [Storage API with object events]
+    shipped: [Storage API with object events, Scheduled triggers, Task queues, Config and feature flags]
+    left: [Hosting, Messaging]
   - phase: "5"
     name: Agents
     status: started
     text: Agent principals, delegation, tools over MCP, a model gateway, budgets.
-    shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary]
+    shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary, Gemini provider]
   - phase: "6"
     name: Scale
     status: next
