@@ -196,6 +196,30 @@ sum(rate(flyerbase_dispatch_shadow_comparisons_total{result="differ"}[5m]))
 A difference is expected when the change is meant to write something new, so
 use this check for refactors and dependency bumps, not for features.
 
+### Replaying recorded events
+
+A mirrored step needs live traffic. To see what a candidate would do with
+traffic the log already holds, replay a slice of it against both revisions
+as dry runs:
+
+```sh
+flyerbase replay -document 'events/{id}' -project demo -env dev \
+  -stable http://current-publisher.fns.svc.cluster.local \
+  -candidate http://candidate-publisher.fns.svc.cluster.local \
+  -from-time 2026-12-18T00:00:00Z -limit 200 -markdown
+```
+
+Name the events with `-document` (a document trigger in the project env),
+`-triggers` and `-trigger` (a trigger from the dispatcher's
+`flyerbase-triggers` config), or `-stream` and `-filter`. Each event goes to
+both URLs with `ce-flyerbasedryrun: true`, and the answers are compared the
+same way as a mirrored step's (`match`, `differ`, `unsupported`, `failed`).
+The replay stops at the last event that was in the stream when it started.
+`-markdown` prints a pull request comment that starts with
+`<!-- flyerbase-preview-replay -->`, `-json` the full report, and
+`-fail-on-diff` exits 3 when any event did not match. This is the replay step
+of preview environments per pull request (issue #92).
+
 ## Events
 
 | Type | When |

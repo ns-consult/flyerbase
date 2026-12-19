@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -12,7 +13,8 @@ const usage = `usage: flyerbase <command>
 
   version     print the version
   rollout     start, watch, resume and abort rollouts (flyerbase rollout -h)
-  projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)`
+  projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)
+  replay      replay recorded events against two function revisions as dry runs (flyerbase replay -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -30,6 +32,14 @@ func main() {
 	case "projection":
 		if err := projectionCmd(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase projection:", err)
+			os.Exit(1)
+		}
+	case "replay":
+		if err := replayCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase replay:", err)
+			if errors.Is(err, errDiffers) {
+				os.Exit(3)
+			}
 			os.Exit(1)
 		}
 	default:
