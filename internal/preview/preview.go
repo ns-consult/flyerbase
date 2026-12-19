@@ -55,6 +55,11 @@ type Options struct {
 	Changed []string
 	// All previews every Function built from Repo, changed or not.
 	All bool
+	// Archive, if set, makes each preview build from a .tar.gz of its
+	// function directory at this URL instead of from Git, for clusters that
+	// can't fetch the repository (CI uploads the archive). {name} is the
+	// Function's name and {dir} the last element of its source path.
+	Archive string
 }
 
 // Name is the preview Function's name.
@@ -127,6 +132,11 @@ func copyFor(f v1alpha1.Function, name string, o Options) v1alpha1.Function {
 
 	p.Spec = *f.Spec.DeepCopy()
 	p.Spec.Source.Revision = o.SHA
+	if o.Archive != "" {
+		src := p.Spec.Source
+		u := strings.NewReplacer("{name}", f.Name, "{dir}", path.Base("/"+strings.Trim(src.Path, "/"))).Replace(o.Archive)
+		p.Spec.Source = &v1alpha1.FunctionSource{Archive: u, Env: src.Env}
+	}
 	p.Spec.Trigger = nil // never delivered production events
 	zero, one := int32(0), int32(1)
 	p.Spec.Scaling.MinScale, p.Spec.Scaling.MaxScale = &zero, &one

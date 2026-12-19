@@ -98,6 +98,19 @@ func TestPlanSkipsUntouchedAndForeign(t *testing.T) {
 	}
 }
 
+func TestPlanFromArchive(t *testing.T) {
+	ps, err := Plan(publisher(t), Options{PR: 5, SHA: "abc", Repo: "https://github.com/ns-consult/flyerbase", All: true,
+		Archive: "http://source.ci.svc/{dir}.tar.gz?fn={name}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := ps[1].Function.Spec.Source
+	if src.Archive != "http://source.ci.svc/publisher.tar.gz?fn=publisher-approvals" || src.Git != "" || src.Path != "" ||
+		src.GitSecretName != "" || len(src.Env) != 1 {
+		t.Errorf("source %+v", src)
+	}
+}
+
 func TestNameFitsKnative(t *testing.T) {
 	long := strings.Repeat("a", 60)
 	if n := Name(long, 12345); len(n) > maxName || !strings.HasSuffix(n, "-pr12345") {

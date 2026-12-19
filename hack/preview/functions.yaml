@@ -1,0 +1,60 @@
+# The functions of the kind demo env as built from this repository, for
+# hack/preview.sh: flyerbase preview plan picks the ones a change touches.
+# They are the publisher of examples/flyer-triage/functions/publisher/function.yaml
+# with the e2e env's service URLs (hack/demo/publisher.yaml runs them from an image).
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher
+  namespace: fb-demo-dev
+spec:
+  source:
+    git: https://github.com/ns-consult/flyerbase
+    revision: main
+    path: examples/flyer-triage/functions/publisher
+    # The repository is private: a Secret with username and a token.
+    gitSecretName: github
+    env:
+      - name: BP_NODE_RUN_SCRIPTS
+        value: build
+  serviceAccountName: publisher
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://flyerbase-auth.fb-demo-dev.svc:8080
+  trigger:
+    document:
+      path: events/{id}
+      events: [updated]
+  delivery:
+    timeout: 15s
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher-approvals
+  namespace: fb-demo-dev
+spec:
+  source:
+    git: https://github.com/ns-consult/flyerbase
+    revision: main
+    path: examples/flyer-triage/functions/publisher
+    # The repository is private: a Secret with username and a token.
+    gitSecretName: github
+    env:
+      - name: BP_NODE_RUN_SCRIPTS
+        value: build
+  serviceAccountName: publisher
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://flyerbase-auth.fb-demo-dev.svc:8080
+  trigger:
+    document:
+      # An approval document is committed as approval.v1.granted or
+      # .denied rather than document.v1.created, so take every type here.
+      path: approvals/{id}
+  delivery:
+    timeout: 15s
