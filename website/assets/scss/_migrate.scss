@@ -8,37 +8,39 @@ $fm-fwd: #fbbf24;
 $fm-rev: #f472b6;
 $fm-trig: #fb923c;
 
-// Hero: the fig.
+// Hero: the fig, drawn by hack/migrate-fig.py. Each vine is there twice, behind
+// the trunk and in front of it, so the weave goes around the trunk; the trunk
+// is opaque until it withers, and then the far side shows through.
 .fm-fig {
   width: 100%; max-width: 420px; height: auto; display: block; margin: 0 auto;
   &__trunk {
-    path { fill: rgba(255, 176, 32, 0.12); stroke: $fm-amber; stroke-width: 2; }
-    text { fill: $fm-amber; font-size: 15px; font-weight: 800; letter-spacing: 0.35em; }
+    path { fill: #171d2c; stroke: $fm-amber; stroke-width: 2; }
+    text { fill: $fm-amber; font-size: 14px; font-weight: 800; letter-spacing: 0.35em; }
   }
 }
-.fm-vine {
-  path { fill: none; stroke: url(#fmg); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
-  .fm-leaf { opacity: 0; }
-  .fm-leaf circle { fill: #00c2ff; filter: drop-shadow(0 0 6px rgba(0, 194, 255, 0.9)); }
-  .fm-leaf text { fill: #d9f6ff; font-size: 12px; font-weight: 700; }
+.fm-vine { fill: none; stroke: url(#fmg); stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.fm-leaf {
+  opacity: 0;
+  circle { fill: #00c2ff; filter: drop-shadow(0 0 6px rgba(0, 194, 255, 0.9)); }
+  text { fill: #d9f6ff; font-size: 12px; font-weight: 700; }
 }
 .fm-hero.is-playing {
-  .fm-vine path { animation: fm-grow 2.6s ease-in-out forwards; }
+  .fm-vine { animation: fm-grow 2.8s ease-in-out forwards; }
   .fm-leaf { animation: fm-pop 0.5s ease-out forwards; }
   @for $i from 0 through 4 {
-    .fm-vine--#{$i} path { animation-delay: #{0.6 + $i * 1.3}s; }
-    .fm-vine--#{$i} .fm-leaf { animation-delay: #{3 + $i * 1.3}s; }
+    .fm-vine--#{$i} { animation-delay: #{0.5 + $i * 1.2}s; }
+    .fm-leaf--#{$i} { animation-delay: #{3.1 + $i * 1.2}s; }
   }
-  .fm-fig__trunk { animation: fm-wither 2.5s ease-in 9.6s forwards; }
+  .fm-fig__trunk { animation: fm-wither 2.5s ease-in 9.4s forwards; }
 }
 .fm-hero.is-done {
-  .fm-vine path { stroke-dashoffset: 0; }
+  .fm-vine { stroke-dashoffset: 0; }
   .fm-leaf { opacity: 1; }
   .fm-fig__trunk { opacity: 0.25; }
 }
 @keyframes fm-grow { to { stroke-dashoffset: 0; } }
 @keyframes fm-pop { from { opacity: 0; } to { opacity: 1; } }
-@keyframes fm-wither { to { opacity: 0.22; } }
+@keyframes fm-wither { to { opacity: 0.25; } }
 
 .fm-rise.is-waiting { opacity: 0; transform: translateY(18px); transition: opacity 0.5s ease, transform 0.5s ease; }
 .fm-rise.is-waiting.is-in { opacity: 1; transform: none; }
