@@ -73,6 +73,16 @@ const (
 	ConfigUpdated = TypePrefix + "config.v1.updated"
 	// HostingReleased: a hosting channel now serves a release (internal/hosting).
 	HostingReleased = TypePrefix + "hosting.v1.released"
+
+	// Messaging (internal/messaging): the device registry, sends, and one
+	// receipt per device.
+	TokenRegistered      = TypePrefix + "messaging.v1.tokenRegistered"
+	TokenUnregistered    = TypePrefix + "messaging.v1.tokenUnregistered"
+	TopicSubscribed      = TypePrefix + "messaging.v1.subscribed"
+	TopicUnsubscribed    = TypePrefix + "messaging.v1.unsubscribed"
+	MessageSendRequested = TypePrefix + "messaging.v1.sendRequested"
+	MessageDelivered     = TypePrefix + "messaging.v1.delivered"
+	MessageFailed        = TypePrefix + "messaging.v1.failed"
 )
 
 // AuthType says what kind of principal caused an event.
