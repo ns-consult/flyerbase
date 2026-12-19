@@ -263,6 +263,32 @@ rules:
         resource is Event
       )
       when { principal.roles.contains("demo-host") };
+    06-messaging.cedar: |
+      // Push messages (docs/messaging.md). The Messaging API also lets a device's
+      // owner, or anyone holding a guest device's id, manage that device.
+
+      // Anyone, guests too, may register a device and follow published events.
+      @id("register-devices")
+      permit (principal, action == Action::"registerDevice", resource);
+
+      @id("follow-published")
+      permit (principal, action == Action::"subscribe", resource == Topic::"published");
+
+      // Services, such as the publisher function, send to anyone and read receipts.
+      @id("services-send")
+      permit (
+        principal is Workload,
+        action in [Action::"send", Action::"readReceipts", Action::"manageDevice"],
+        resource
+      );
+
+      // Signed-in people may message their own devices, all or one.
+      @id("people-own-devices")
+      permit (principal is User, action == Action::"send", resource)
+      when {
+        (resource is Recipient && resource.user == principal) ||
+        (resource is Device && resource has owner && resource.owner == principal)
+      };
     schema.cedarschema: |
       // Rules for the flyer triage demo (epic #40).
       //
@@ -317,6 +343,17 @@ rules:
         contentType: String,
       };
 
+      // Messaging (docs/messaging.md): a device that can receive push messages,
+      // a topic, a user as recipient of all their devices, and a sent message.
+      entity Device = {
+        owner?: User,
+      };
+      entity Topic;
+      entity Recipient = {
+        user: User,
+      };
+      entity Message;
+
       type RequestContext = {
         now: datetime,
         updateMask?: Set<String>,
@@ -339,5 +376,25 @@ rules:
       action readObject, writeObject appliesTo {
         principal: [User, Agent, Workload, Guest],
         resource: [StorageObject],
+        context: RequestContext,
+      };
+      action registerDevice, manageDevice appliesTo {
+        principal: [User, Agent, Workload, Guest],
+        resource: [Device],
+        context: RequestContext,
+      };
+      action subscribe appliesTo {
+        principal: [User, Agent, Workload, Guest],
+        resource: [Topic],
+        context: RequestContext,
+      };
+      action send appliesTo {
+        principal: [User, Agent, Workload, Guest],
+        resource: [Topic, Recipient, Device],
+        context: RequestContext,
+      };
+      action readReceipts appliesTo {
+        principal: [User, Agent, Workload, Guest],
+        resource: [Message],
         context: RequestContext,
       };

@@ -18,6 +18,7 @@ var (
 	alice   = &caller.Claims{Sub: "alice"}
 	bob     = &caller.Claims{Sub: "bob"}
 	service = &caller.Claims{Sub: "notifier", Kind: "workload"}
+	anon    = &caller.Claims{Sub: "anon-1", Anonymous: true}
 )
 
 type client struct {
@@ -67,6 +68,10 @@ func TestAPI(t *testing.T) {
 	guestDev := out["id"].(string)
 	if out["uid"] != "" {
 		t.Fatalf("guest device has a user: %v", out)
+	}
+	// An anonymous sign-in owns its devices, as a user does.
+	if _, out = c.do(anon, "POST", "/v1/messaging/devices", `{"provider":"fcm","token":"anon-phone"}`); out["uid"] != "anon-1" {
+		t.Fatalf("anonymous device: %v", out)
 	}
 	if status, _ := c.do(alice, "POST", "/v1/messaging/devices", `{"provider":"sms","token":"x"}`); status != http.StatusBadRequest {
 		t.Fatalf("bad provider: %d", status)

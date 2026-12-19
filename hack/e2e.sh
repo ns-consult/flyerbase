@@ -18,7 +18,7 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting)
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging)
 OUT=$ROOT/.dev/e2e
 mkdir -p "$OUT"
 cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
@@ -28,7 +28,10 @@ for svc in "${SERVICES[@]}"; do
 done
 # The CLI runs on this host, to publish flag sets and deploy a site.
 (cd "$ROOT" && go build -trimpath -o "$OUT/flyerbase-cli" ./cmd/flyerbase)
-IMAGES=()
+# A fake Web Push service for flyerbase-messaging to deliver to.
+(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/pushsink" ./hack/e2e/pushsink)
+docker build -q --build-arg CMD=pushsink -t flyerbase-e2e/pushsink:e2e "$OUT" >/dev/null
+IMAGES=(flyerbase-e2e/pushsink:e2e)
 for svc in "${SERVICES[@]}"; do IMAGES+=("flyerbase-e2e/$svc:e2e"); done
 kind load docker-image --name "$CLUSTER" "${IMAGES[@]}" >/dev/null
 
@@ -51,10 +54,15 @@ kubectl -n $NS create configmap e2e-rules --from-file="$ROOT/examples/flyer-tria
 kubectl -n $NS create secret generic e2e-s3 \
   --from-literal=S3_ACCESS_KEY_ID=fbtest --from-literal=S3_SECRET_ACCESS_KEY=fbtestsecret \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+[ -f "$OUT/vapid.pem" ] || openssl ecparam -name prime256v1 -genkey -noout -out "$OUT/vapid.pem"
+kubectl -n $NS create secret generic e2e-vapid --from-file=vapid-key="$OUT/vapid.pem" \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl apply -f "$ROOT/hack/e2e/pushsink.yaml" >/dev/null
 helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
   -f "$ROOT/hack/e2e/values.yaml" --wait --timeout 10m
 kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=5m
 kubectl -n observability rollout status deploy/jaeger --timeout=5m
+kubectl -n $NS rollout status deploy/pushsink --timeout=5m
 
 log "functions from source"
 # Serve the sources as archives, as an upload would be.
@@ -104,6 +112,8 @@ forward $NS flyerbase-data 18081 8080
 forward $NS flyerbase-realtime 18082 8080
 forward $NS flyerbase-config 18084 8080
 forward $NS flyerbase-hosting 18085 8080
+forward $NS flyerbase-messaging 18086 8080
+forward $NS pushsink 18087 8080
 forward storage seaweedfs-s3 18333 8333
 forward nats nats 14222 4222
 forward observability jaeger 18686 16686
@@ -213,6 +223,34 @@ hosting rollback www live
 for _ in $(seq 1 30); do [ "$(site $LIVE /)" = "200 $R1" ] && break; sleep 1; done
 [ "$(site $LIVE /)" = "200 $R1" ] || fail "rollback: $(site $LIVE /)"
 hosting history www live
+
+log "messaging"
+# Register the fake push service's subscription as this user's browser, send
+# the user a message and check it arrives decrypted; another person can't
+# message this user.
+MSG=http://127.0.0.1:18086/v1/messaging
+curl -fsS "$MSG/webpush/key" | jq -e '.applicationServerKey | length > 80' >/dev/null || fail "no VAPID key"
+SUB=$(curl -fsS http://127.0.0.1:18087/subscription)
+DEV=$(jq -n --arg t "$SUB" '{provider: "webpush", token: $t}' |
+  curl -fsS -X POST "$MSG/devices" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d @-)
+echo "device: $DEV"
+[ "$(jq -r .uid <<<"$DEV")" = "$UID_" ] || fail "device not registered to $UID_: $DEV"
+SENT=$(curl -fsS -X POST "$MSG/messages" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"uid\": \"$UID_\", \"notification\": {\"title\": \"e2e\", \"body\": \"Jazz night is on\"}}")
+MSGID=$(jq -r .id <<<"$SENT")
+[ -n "$MSGID" ] && [ "$MSGID" != null ] || fail "send: $SENT"
+for _ in $(seq 1 30); do
+  GOT=$(curl -fsS http://127.0.0.1:18087/messages | jq -c --arg id "$MSGID" '.[] | select(.messageId == $id)')
+  [ -n "$GOT" ] && break
+  sleep 1
+done
+echo "push service got: $GOT"
+[ "$(jq -r .notification.body <<<"${GOT:-null}")" = "Jazz night is on" ] ||
+  { kubectl -n $NS logs deploy/flyerbase-messaging --tail=40 || true; kubectl -n $NS logs deploy/pushsink --tail=20 || true; fail "message $MSGID not delivered"; }
+OTHER=$(curl -fsS -X POST http://127.0.0.1:18080/v1/accounts:signInAnonymously | jq -r .access_token)
+CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$MSG/messages" -H "Authorization: Bearer $OTHER" \
+  -H 'Content-Type: application/json' -d "{\"uid\": \"$UID_\", \"notification\": {\"title\": \"spam\"}}")
+[ "$CODE" = 403 ] || fail "another user messaged $UID_: $CODE"
 
 log "trace present"
 # Jaeger v2's query API (api_v3); a trace search needs a time window.

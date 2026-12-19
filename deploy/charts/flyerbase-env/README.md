@@ -12,6 +12,7 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | `flyerbase-storage` | The [Storage API](../../../docs/storage.md) over an S3 API (Cloud Storage, SeaweedFS) | `storage.enabled` |
 | `flyerbase-config` | The [Config API](../../../docs/config.md): flagd with the published flag sets (`config.sets`), and OFREP with targeting from the verified token | `config.enabled` |
 | `flyerbase-hosting` | [Hosting](../../../docs/hosting.md): static sites by host (`hosting.hosts`) and preview channels (`hosting.previewDomain`) | `hosting.enabled` |
+| `flyerbase-messaging` | [Messaging](../../../docs/messaging.md): devices, topics and push delivery over Web Push (`messaging.webPush`), FCM (`messaging.fcm`) and APNs (`messaging.apns`) | `messaging.enabled` |
 | `flyerbase-dispatcher` | The [trigger dispatcher](../../../docs/functions.md) for this env's functions | `dispatcher.enabled` |
 | `flyerbase-auth` | The [Auth API](../../../docs/auth-api.md), for tests and small installs | `auth.deploy` |
 | Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |

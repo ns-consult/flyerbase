@@ -74,7 +74,7 @@ for d in docs:
     if d["kind"] == "Gateway":
         for l in d["spec"]["listeners"]:
             l["allowedRoutes"]["namespaces"] = {"from": "All"}
-for name in ["flyerbase-data", "flyerbase-realtime", "flyerbase-storage", "flyerbase-auth", "flyerbase-config", "flyerbase-hosting"]:
+for name in ["flyerbase-data", "flyerbase-realtime", "flyerbase-storage", "flyerbase-auth", "flyerbase-config", "flyerbase-hosting", "flyerbase-messaging"]:
     docs.append({"apiVersion": "v1", "kind": "Service",
                  "metadata": {"name": name, "namespace": envns},
                  "spec": {"clusterIP": "10.0.0.10", "ports": [{"name": "http", "port": 8080}]}})

@@ -111,8 +111,10 @@ func fail(w http.ResponseWriter, what string, err error) {
 	}
 }
 
+// userID is the uid a device registered by p belongs to. Anonymous
+// sign-ins are users too, as they are to the rules.
 func userID(p caller.Principal) string {
-	if p.AuthType == event.AuthUser {
+	if p.AuthType == event.AuthUser || p.AuthType == event.AuthAnonymous {
 		return p.ID
 	}
 	return ""

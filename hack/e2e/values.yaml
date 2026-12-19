@@ -38,6 +38,14 @@ hosting:
   hosts:
     www.demo-dev.flyerbase.localhost: www/live
   previewDomain: sites.demo-dev.flyerbase.localhost
+messaging:
+  enabled: true
+  replicas: 1
+  webPush:
+    secret: e2e-vapid
+    subject: mailto:e2e@flyerbase.localhost
+    # The fake push service (hack/e2e/pushsink) speaks plain http.
+    allowHTTP: true
 archive:
   enabled: true
   # The storage bucket above, under its own prefix.
