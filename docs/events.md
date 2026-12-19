@@ -70,6 +70,7 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 | Swarms | `swarm.v1.loopDetected` |
 | Approvals | `approval.v1.requested`, `.granted`, `.denied` |
 | Schedules | `schedule.v1.fired` |
+| Tasks | `task.v1.dispatched` |
 
 All types are prefixed with `dev.flyerbase.`.
 

@@ -211,6 +211,7 @@ sees `posts/p1/comments/c1`. A trigger can also list event types.
 | `concurrency` | 20 | in flight per dispatcher replica |
 | `maxAckPending` | `concurrency` | in flight across all replicas: the function's total budget |
 | `ordered` | false | one event at a time, in log order, retries included |
+| `rateLimit` | none | deliveries per second per dispatcher replica |
 
 `flyerbase-dispatcher -config triggers.json` reads triggers from a file and
 reloads it when it changes. The controller writes that file through the
@@ -270,6 +271,37 @@ spec:
 The API server rejects a schedule with both `cron` and `every`, or next to
 another trigger kind; a cron, interval or time zone the scheduler can't use
 makes the Function `Ready=False` with reason `InvalidTrigger`.
+
+### Task queues
+
+A trigger with `queue` delivers the tasks enqueued on that queue, like
+Cloud Tasks or Firebase's `onTaskDispatched` ([`internal/tasks`](../internal/tasks),
+issue #140):
+
+```json
+{"triggers": [{"name": "fn-thumbnails", "url": "http://thumbnails.fb-demo-dev.svc.cluster.local",
+  "queue": "thumbnails", "rateLimit": 5, "concurrency": 2, "maxDeliver": 10}]}
+```
+
+- All queues of a project env share the work-queue stream `FB_{P}_{E}_TASKS`,
+  one subject per queue, `fb.{p}.{e}.task.q.{queue}`. A task leaves the
+  stream when its function answers 2xx; until then it is retried with the
+  trigger's `backoff` and dead-lettered after `maxDeliver`. A queue's
+  consumer starts at its oldest waiting task, so tasks enqueued before the
+  function was deployed are delivered.
+- `tasks.Env.Enqueue(queue, Task{Data, ID, At or Delay})` adds a
+  `dev.flyerbase.task.v1.dispatched` event. With an `ID`, a second task with
+  the same ID within 10 minutes is dropped, and the ID is the event id. A
+  delayed task waits as a one-shot message schedule (second precision) and
+  is published to the queue when due.
+- `rateLimit` caps deliveries per second on each dispatcher replica, with a
+  burst of the same size, and works on any trigger. `concurrency` and
+  `maxAckPending` bound how many tasks run at once.
+- A queue has one trigger: a work-queue stream refuses two consumers on the
+  same subject. `flyerbase replay` does not read task queues.
+
+`trigger.task` on the `Function` resource and an enqueue API for apps are
+next.
 
 ## Metrics
 

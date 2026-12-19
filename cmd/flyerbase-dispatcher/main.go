@@ -26,6 +26,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -72,6 +73,10 @@ func run() error {
 	schedules := schedule.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
 	if err := schedules.Ensure(ctx); err != nil {
 		return fmt.Errorf("schedules stream: %w", err)
+	}
+	queues := tasks.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	if err := queues.Ensure(ctx); err != nil {
+		return fmt.Errorf("tasks stream: %w", err)
 	}
 	d := &dispatch.Dispatcher{JS: js, DeadLetterStream: dlqStream, DeadLetterPrefix: dlqPrefix}
 	defer d.Stop()
@@ -148,6 +153,10 @@ func run() error {
 		// replica applies the same definitions, which is a no-op when
 		// nothing changed.
 		ts, specs := dispatch.WithSchedules(schedules, ts)
+		if ts, err = dispatch.WithQueues(queues, ts); err != nil {
+			slog.Error("task queues", "err", err)
+			return
+		}
 		if err := schedules.Apply(ctx, specs); err != nil {
 			slog.Error("apply schedules", "err", err)
 		}
