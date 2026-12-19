@@ -2,19 +2,19 @@
 modelgw:
   models:
     vision.yaml: |
-      # The demo's "vision" model, served offline by the stub in
-      # examples/flyer-triage/stub: the extractor answers from the golden set and
-      # the checker writes what the calendar tool found. Agents only name
-      # "vision", so a run against a real model swaps this file and nothing else
-      # (DEMO_MODEL=live hack/demo.sh uses examples/flyer-triage/models/vision.yaml).
+      # The model the demo's agents use. Agents name this, never a provider, so
+      # moving to another model or provider is a new Model revision.
       apiVersion: flyerbase.dev/v1alpha1
       kind: Model
       metadata:
         name: vision
       spec:
-        provider: flyer-triage-stub
-        model: golden-set
+        # Gemini for now (no Anthropic key yet); claude-opus-5-5 on provider
+        # anthropic is the other tested option.
+        provider: gemini
+        model: gemini-3.8-flash
         maxTokens: 4000
+        effort: medium
 rules:
   files:
     01-users.cedar: |

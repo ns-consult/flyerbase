@@ -6,8 +6,9 @@ as `make demo` ([guide](../../docs/demo.md)) in a browser: a visitor is Alice,
 an anonymous user who uploads flyers; the extractor agent writes an event, the
 checker agent compares it with the calendar, and the publisher function
 publishes what passed. A flagged flyer waits until Carol, an approver, grants
-it. The agents use the offline stand-in model, so they only know the ten
-golden flyers.
+it. The agents run on Gemini (`gemini-3.8-flash` on Vertex AI, keyless: the
+gateway's service account `fb-demo-dev/modelgw` has `roles/aiplatform.user`).
+Visitors still pick from the ten golden flyers.
 
 Argo CD installs it as the `demo` Application ([`deploy/argocd/demo.yaml`](../argocd/demo.yaml))
 into `fb-demo-dev`, from two sources:

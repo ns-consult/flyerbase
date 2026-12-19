@@ -51,6 +51,11 @@ realtime:
 
 modelgw:
   enabled: true
+  # The extractor and checker run on Gemini on Vertex AI (Model "vision",
+  # examples/flyer-triage/models/vision.yaml), keyless: flyerbase-infra
+  # grants fb-demo-dev/modelgw roles/aiplatform.user.
+  gemini:
+    project: flyer-base
 
 dispatcher:
   replicas: 1
