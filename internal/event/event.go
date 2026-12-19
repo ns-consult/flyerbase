@@ -71,6 +71,8 @@ const (
 	TaskDispatched = TypePrefix + "task.v1.dispatched"
 	// ConfigUpdated: a new revision of a flag set (internal/config).
 	ConfigUpdated = TypePrefix + "config.v1.updated"
+	// HostingReleased: a hosting channel now serves a release (internal/hosting).
+	HostingReleased = TypePrefix + "hosting.v1.released"
 )
 
 // AuthType says what kind of principal caused an event.
