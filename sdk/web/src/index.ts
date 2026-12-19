@@ -96,6 +96,11 @@ export class DocumentSnapshot {
     readonly version: number,
     /** True when this came from the local cache, not the server. */
     readonly fromCache = false,
+    /**
+     * True when this includes writes of this client that the server has
+     * not confirmed yet (latency compensation, in listeners).
+     */
+    readonly hasPendingWrites = false,
   ) {}
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
@@ -193,6 +198,9 @@ export class Flyerbase {
   private retryTimer?: ReturnType<typeof setTimeout>;
   private retryDelay = 1000;
   private chain: Promise<void> = Promise.resolve();
+  /** Writes in flight, oldest first; version is set once the server answers. */
+  private locals: { w: PendingWrite; version?: number }[] = [];
+  private readonly watchers = new Set<Watcher>();
 
   constructor(opts: FlyerbaseOptions) {
     this.url = opts.url.replace(/\/+$/, "");
@@ -289,6 +297,77 @@ export class Flyerbase {
    * they were made, so a write never overtakes one queued before it.
    */
   write(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
+    // Latency compensation: listeners see the write now, and keep seeing it
+    // until their server state catches up with the version it produced.
+    const local: { w: PendingWrite; version?: number } = { w: { ...w, data: w.data && structuredClone(w.data) } };
+    this.locals.push(local);
+    this.notify(w.path);
+    const p = this.sendWrite(w);
+    p.then(
+      (r) => {
+        local.version = r.version;
+        this.prune();
+        this.notify(w.path);
+      },
+      () => {
+        this.locals = this.locals.filter((l) => l !== local);
+        this.notify(w.path);
+      },
+    );
+    return p;
+  }
+
+  /**
+   * @internal The snapshot a listener shows: its server state with this
+   * client's unconfirmed writes to the document applied on top.
+   */
+  overlay(server: DocumentSnapshot): DocumentSnapshot {
+    let data = server.data();
+    let pending = false;
+    for (const l of this.locals) {
+      if (l.w.path !== server.path || (l.version !== undefined && l.version <= server.version)) continue;
+      data = applyLocal(data, l.w);
+      pending = true;
+    }
+    return pending ? new DocumentSnapshot(server.path, data, server.version, server.fromCache, true) : server;
+  }
+
+  /** @internal The paths with unconfirmed writes. */
+  get localPaths(): Set<string> {
+    return new Set(this.locals.map((l) => l.w.path));
+  }
+
+  /** @internal Registers a listener to re-render on local writes. */
+  watch(w: Watcher): () => void {
+    this.watchers.add(w);
+    return () => {
+      this.watchers.delete(w);
+      this.prune();
+    };
+  }
+
+  /** @internal Called by a listener when its server state moved. */
+  serverMoved(): void {
+    this.prune();
+  }
+
+  private notify(path: string) {
+    for (const w of this.watchers) w.local(path);
+  }
+
+  /** Drops confirmed writes every listener on their document has caught up with. */
+  private prune() {
+    this.locals = this.locals.filter((l) => {
+      if (l.version === undefined) return true;
+      for (const w of this.watchers) {
+        const v = w.serverVersion(l.w.path);
+        if (v !== undefined && v < l.version) return true;
+      }
+      return false;
+    });
+  }
+
+  private sendWrite(w: PendingWrite & { ifVersion?: number }): Promise<WriteResult> {
     if (!this.queueing) return this.writeNow(w);
     // The chain waits until each write is sent or queued, not until a
     // queued write reaches the server.
@@ -523,23 +602,54 @@ export class DocumentReference {
     return this.db.write({ op: "delete", path: this.path, ifVersion: opts.ifVersion });
   }
 
-  /** Listens to the document. The first call has the current state. */
-  onSnapshot(next: (snap: DocumentSnapshot) => void, error?: (e: Error) => void): Unsubscribe {
+  /**
+   * Listens to the document. The first call has the current state. This
+   * client's own writes show at once, with hasPendingWrites, before the
+   * server confirms them (latency compensation); a refused write is rolled
+   * back. A call comes when the data changes; with includeMetadataChanges,
+   * also when only the version or hasPendingWrites does.
+   */
+  onSnapshot(
+    next: (snap: DocumentSnapshot) => void,
+    error?: (e: Error) => void,
+    opts: { includeMetadataChanges?: boolean } = {},
+  ): Unsubscribe {
     let current = new DocumentSnapshot(this.path, undefined, 0);
-    return listen(this.db, `doc=${encodeURIComponent(this.path)}`, {
+    let ready = false;
+    let shown: string | undefined;
+    // Emits the server state with local writes on top, skipping a repeat.
+    const emit = () => {
+      const snap = this.db.overlay(current);
+      const key = snapshotKey(snap, opts.includeMetadataChanges === true);
+      if (key === shown) return;
+      shown = key;
+      next(snap);
+    };
+    const unwatch = this.db.watch({
+      local: (path) => ready && path === this.path && emit(),
+      serverVersion: (path) => (path === this.path && ready ? current.version : undefined),
+    });
+    const stop = listen(this.db, `doc=${encodeURIComponent(this.path)}`, {
       snapshot: (docs, readAt) => {
         current = docs[0] ?? new DocumentSnapshot(this.path, undefined, readAt);
+        ready = true;
         void this.db.cached((c) => c.putDocs([toCached(current)]));
-        next(current);
+        this.db.serverMoved();
+        emit();
       },
       change: (c, _seq, _i, more) => {
         if (more) return;
         current = c.type === "removed" ? new DocumentSnapshot(this.path, undefined, c.doc.version) : c.doc;
         void this.db.cached((cache) => cache.putDocs([toCached(current)]));
-        next(current);
+        this.db.serverMoved();
+        emit();
       },
       error,
     });
+    return () => {
+      unwatch();
+      stop();
+    };
   }
 }
 
@@ -734,6 +844,32 @@ export class Transaction extends WriteBatch {
   override commit(): Promise<CommitResult> {
     const reads = [...this.reads].map(([path, version]) => ({ path, version }));
     return this.db.request("POST", "/v1/transactions/commit", { reads, writes: this.writes });
+  }
+}
+
+/** A listener, as latency compensation sees it. */
+interface Watcher {
+  /** A local write to path started, was confirmed or failed. */
+  local(path: string): void;
+  /** The server version the listener has for path; undefined if it has none. */
+  serverVersion(path: string): number | undefined;
+}
+
+/** What a listener compares to skip a repeat: the data, plus metadata if asked. */
+function snapshotKey(s: DocumentSnapshot, metadata: boolean): string {
+  return JSON.stringify(metadata ? [s.version, s.hasPendingWrites, s.fromCache, s.data() ?? null] : [s.data() ?? null]);
+}
+
+/** data after the local write w; undefined: the document does not exist. */
+function applyLocal(data: Data | undefined, w: PendingWrite): Data | undefined {
+  switch (w.op) {
+    case "create":
+    case "set":
+      return structuredClone(w.data);
+    case "update":
+      return data === undefined ? undefined : applyUpdate(data, w.data ?? {});
+    case "delete":
+      return undefined;
   }
 }
 
