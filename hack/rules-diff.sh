@@ -16,10 +16,14 @@ trap 'rm -rf "$bin"' EXIT
 go build -o "$bin/" ./cmd/flyerbase-rules
 
 changed=$(git diff --name-only "$base"...HEAD -- '*.cedar' '*.cedarschema' '*/replay/*' || true)
+# The ruleset of a changed file is the nearest directory at or above it with
+# a .cedarschema (policies may sit in subfolders, as cedar-check allows).
 dirs=$(for f in $changed; do
   d=$(dirname "$f")
-  [[ $(basename "$d") == replay ]] && d=$(dirname "$d")
-  ls "$d"/*.cedarschema >/dev/null 2>&1 && echo "$d"
+  while [[ $d != . && $d != / ]]; do
+    if ls "$d"/*.cedarschema >/dev/null 2>&1; then echo "$d"; break; fi
+    d=$(dirname "$d")
+  done
 done | sort -u)
 
 echo "<!-- flyerbase-rules-diff -->"

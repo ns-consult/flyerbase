@@ -5,7 +5,7 @@
 package golden
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -33,6 +33,12 @@ type Case struct {
 
 //go:embed cases.json
 var embedded []byte
+
+// Flyers holds the golden flyer images, as flyers/{id}.png. The hosted demo
+// (cmd/flyer-demo) offers them to visitors.
+//
+//go:embed flyers/*.png
+var Flyers embed.FS
 
 // Cases are the golden cases built into the binary, without image paths.
 func Cases() []Case {

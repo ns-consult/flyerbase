@@ -1,0 +1,48 @@
+# The publisher: the two Functions of
+# examples/flyer-triage/functions/publisher/function.yaml, running the image
+# .github/workflows/demo-images.yml builds from that source (its Dockerfile).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: publisher
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher
+spec:
+  image: flyer-publisher
+  serviceAccountName: publisher
+  scaling: { minScale: 1 }
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc.cluster.local:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://auth-api.identity.svc.cluster.local
+  trigger:
+    document:
+      path: events/{id}
+      events: [updated]
+  delivery:
+    timeout: 15s
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: publisher-approvals
+spec:
+  image: flyer-publisher
+  serviceAccountName: publisher
+  scaling: { minScale: 1 }
+  env:
+    - name: FLYERBASE_DATA_URL
+      value: http://flyerbase-data.fb-demo-dev.svc.cluster.local:8080
+    - name: FLYERBASE_AUTH_URL
+      value: http://auth-api.identity.svc.cluster.local
+  trigger:
+    document:
+      # Approvals are committed as approval.v1.granted or .denied, so take
+      # every type here.
+      path: approvals/{id}
+  delivery:
+    timeout: 15s

@@ -1,0 +1,49 @@
+# The hosted flyer triage demo at demo.flyer-base.com (deploy/demo): the
+# flyerbase-env chart for project demo, env dev, plus the demo's own
+# manifests. Functions need the Function CRD from the functions app.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: demo
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: git@github.com:ns-consult/flyerbase.git
+      targetRevision: main
+      path: deploy/charts/flyerbase-env
+      helm:
+        releaseName: demo-dev
+        valueFiles:
+          - $repo/deploy/demo/values.yaml
+          - $repo/deploy/demo/values-generated.yaml
+    - repoURL: git@github.com:ns-consult/flyerbase.git
+      targetRevision: main
+      path: deploy/demo
+    - repoURL: git@github.com:ns-consult/flyerbase.git
+      targetRevision: main
+      ref: repo
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: fb-demo-dev
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        flyerbase.dev/project: demo
+        flyerbase.dev/env: dev
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

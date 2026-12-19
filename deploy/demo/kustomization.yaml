@@ -1,0 +1,23 @@
+# The hosted flyer triage demo (#39) on GKE, beside the flyerbase-env Helm
+# release that Argo CD installs from values.yaml (deploy/argocd/demo.yaml):
+# the object store, the publisher functions and the demo's web host.
+# .github/workflows/demo-images.yml pins the two images below on main.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fb-demo-dev
+
+resources:
+  - seaweedfs.yaml
+  - publisher.yaml
+  - flyer-demo.yaml
+
+configurations:
+  - function-images.yaml
+
+images:
+  - name: flyer-triage
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage
+    newTag: main
+  - name: flyer-publisher
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-publisher
+    newTag: main

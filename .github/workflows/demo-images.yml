@@ -1,0 +1,85 @@
+name: demo-images
+
+# Builds the hosted flyer triage demo's two images (deploy/demo), pushes them
+# to Artifact Registry over GitHub OIDC, and pins each new digest in
+# deploy/demo, so Argo CD rolls out the agents, the publisher and the host.
+#   flyer-triage     deploy/demo/Dockerfile: both agents and the web host
+#   flyer-publisher  examples/flyer-triage/functions/publisher/Dockerfile
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/flyer-triage/**"
+      - "cmd/flyerbase-agent/**"
+      - "internal/**"
+      - "go.mod"
+      - "go.sum"
+      - "deploy/demo/Dockerfile"
+      - ".github/workflows/demo-images.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write # commit new digests
+  id-token: write # GitHub OIDC to Google Cloud
+
+concurrency:
+  group: demo-images
+  cancel-in-progress: false
+
+jobs:
+  image:
+    if: vars.GCP_IMAGE_REPOSITORY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      max-parallel: 1 # each job commits to main
+      matrix:
+        include:
+          - name: flyer-triage
+            dockerfile: deploy/demo/Dockerfile
+            context: .
+          - name: flyer-publisher
+            dockerfile: examples/flyer-triage/functions/publisher/Dockerfile
+            context: examples/flyer-triage/functions/publisher
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Main requires pull requests; the ruleset lets deploy keys bypass it.
+          ssh-key: ${{ secrets.ROLLOUT_DEPLOY_KEY }}
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Build and push
+        id: image
+        env:
+          REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
+          REGION: ${{ vars.GCP_REGION }}
+          NAME: ${{ matrix.name }}
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          image="$REPO/$NAME"
+          docker build -t "$image:$GITHUB_SHA" -t "$image:main" -f "${{ matrix.dockerfile }}" "${{ matrix.context }}"
+          docker push "$image:$GITHUB_SHA"
+          docker push "$image:main"
+          digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" --format='value(image_summary.digest)')
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pin the digest
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          NAME: ${{ matrix.name }}
+        run: |
+          # The kustomization's images: entry: newName, then digest or newTag.
+          sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s#^    (digest|newTag): .*#    digest: ${DIGEST}#;}" deploy/demo/kustomization.yaml
+          # The agents in the Helm values run the same image.
+          sed -i -E "s#^(    image: ).*/${NAME}[:@].*#\1${IMAGE}@${DIGEST}#" deploy/demo/values.yaml
+          if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -am "${NAME}: roll out ${DIGEST:7:12} [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main

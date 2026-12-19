@@ -49,7 +49,10 @@ menus:
     - { name: Architecture, pageRef: /docs/architecture/spec/, weight: 20 }
     - { name: Migrate, pageRef: /migrate/, weight: 25 }
     - { name: Sponsors, pageRef: /sponsors/, weight: 30 }
-    - { name: Demo, pageRef: /demo/, weight: 35 }
+    - name: Live demo
+      url: https://demo.flyer-base.com/
+      weight: 33
+    - { name: Sign-in demo, pageRef: /demo/, weight: 35 }
     - name: GitHub
       url: https://github.com/ns-consult/flyerbase
       weight: 40

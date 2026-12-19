@@ -1,0 +1,4 @@
+# Lets the kustomization's images: entries pin Function images too.
+images:
+  - path: spec/image
+    kind: Function
