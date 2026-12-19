@@ -46,10 +46,19 @@ func previewCmd(args []string, stdout io.Writer) error {
 	all := fs.Bool("all", false, "preview every function")
 	archive := fs.String("archive", "", "build from this .tar.gz URL instead of Git ({name}, {dir})")
 	out := fs.String("o", "yaml", "yaml or json")
-	if err := fs.Parse(args[1:]); err != nil {
-		return err
+	// Flags may come before or after the manifests.
+	var manifests []string
+	for rest := args[1:]; ; {
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		manifests = append(manifests, fs.Arg(0))
+		rest = fs.Args()[1:]
 	}
-	if fs.NArg() == 0 {
+	if len(manifests) == 0 {
 		return errors.New("name at least one manifest")
 	}
 	o := preview.Options{PR: *pr, SHA: *sha, Repo: *repo, All: *all, Archive: *archive}
@@ -71,7 +80,7 @@ func previewCmd(args []string, stdout io.Writer) error {
 		}
 	}
 	var fns []v1alpha1.Function
-	for _, m := range fs.Args() {
+	for _, m := range manifests {
 		raw, err := os.ReadFile(m)
 		if err != nil {
 			return err
