@@ -48,6 +48,7 @@ menus:
     - { name: Docs, pageRef: /docs/, weight: 10 }
     - { name: Architecture, pageRef: /docs/architecture/spec/, weight: 20 }
     - { name: Migrate, pageRef: /migrate/, weight: 25 }
+    - { name: Compare, pageRef: /compare/, weight: 27 }
     - { name: Sponsors, pageRef: /sponsors/, weight: 30 }
     - name: Live demo
       url: https://demo.flyer-base.com/
