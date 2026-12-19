@@ -78,7 +78,7 @@ function fakeBackend() {
       }
     }
   };
-  return { f, docs, deliver, ctl };
+  return { f, docs, outbox, deliver, ctl };
 }
 
 function collect<T>() {
@@ -157,6 +157,22 @@ test("by default only data changes call back; a confirmation alone does not", as
       [false, undefined, true],
     ],
   );
+  stop();
+});
+
+test("the server's key order does not count as a change", async () => {
+  const be = fakeBackend();
+  const db = new Flyerbase({ url: "http://x", fetch: be.f });
+  const c = collect<DocumentSnapshot>();
+  const stop = db.doc("posts/k").onSnapshot(c.push);
+  await c.until(1);
+  await db.doc("posts/k").set({ title: "t", owner: "alice", tags: { z: 1, a: 2 } });
+  // The Go server writes object keys sorted, unlike the order written.
+  be.docs.set("posts/k", { data: { owner: "alice", tags: { a: 2, z: 1 }, title: "t" }, version: be.docs.get("posts/k")!.version });
+  for (const ev of be.outbox) if (ev.path === "posts/k") ev.data = be.docs.get("posts/k")!.data;
+  be.deliver();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(c.got.map((s) => s.exists), [false, true]);
   stop();
 });
 

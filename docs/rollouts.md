@@ -250,6 +250,16 @@ arguments of `flyerbase replay -triggers ... -trigger ... -stable ...
 `kubectl delete fn -A -l flyerbase.dev/preview=pr-42`. Rulesets get their own
 per pull request check from the [rules-diff workflow](rules.md#replay-diff).
 
+In CI, the `e2e` workflow runs this on the kind cluster after the flyer
+triage demo (`make preview`, [`hack/preview.sh`](../hack/preview.sh)): it
+plans previews of the functions in
+[`hack/preview/functions.yaml`](../hack/preview/functions.yaml) that the pull
+request touches, builds them from the source archives the e2e source server
+serves (`-archive`), replays the demo's recorded events against each preview
+and its stable Function, posts the report as one pull request comment, and
+deletes the preview. The comment reports differences and doesn't fail the
+check; a difference is expected when a change means to write something new.
+
 ## Events
 
 | Type | When |

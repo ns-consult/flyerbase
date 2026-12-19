@@ -23,6 +23,9 @@ instance. It takes no production events or traffic.
   -changed FILE   the changed paths, one per line ('-' for stdin), such as
                   the output of git diff --name-only BASE...HEAD
   -all            preview every Function built from -repo
+  -archive URL    build each preview from a .tar.gz of its directory at URL
+                  instead of from Git; {name} is the Function, {dir} the last
+                  element of its source path
   -o yaml         the Functions, for kubectl apply -f - (default)
   -o json         the plan, with each preview's stable and preview URLs and
                   the trigger to replay (flyerbase replay -trigger)
@@ -41,14 +44,24 @@ func previewCmd(args []string, stdout io.Writer) error {
 	repo := fs.String("repo", "", "repository URL")
 	changed := fs.String("changed", "", "file of changed paths")
 	all := fs.Bool("all", false, "preview every function")
+	archive := fs.String("archive", "", "build from this .tar.gz URL instead of Git ({name}, {dir})")
 	out := fs.String("o", "yaml", "yaml or json")
-	if err := fs.Parse(args[1:]); err != nil {
-		return err
+	// Flags may come before or after the manifests.
+	var manifests []string
+	for rest := args[1:]; ; {
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		manifests = append(manifests, fs.Arg(0))
+		rest = fs.Args()[1:]
 	}
-	if fs.NArg() == 0 {
+	if len(manifests) == 0 {
 		return errors.New("name at least one manifest")
 	}
-	o := preview.Options{PR: *pr, SHA: *sha, Repo: *repo, All: *all}
+	o := preview.Options{PR: *pr, SHA: *sha, Repo: *repo, All: *all, Archive: *archive}
 	if *changed != "" {
 		var raw []byte
 		var err error
@@ -67,7 +80,7 @@ func previewCmd(args []string, stdout io.Writer) error {
 		}
 	}
 	var fns []v1alpha1.Function
-	for _, m := range fs.Args() {
+	for _, m := range manifests {
 		raw, err := os.ReadFile(m)
 		if err != nil {
 			return err

@@ -30,7 +30,7 @@ func TestPreviewPlanCommand(t *testing.T) {
 	}
 
 	var j strings.Builder
-	if err := previewCmd(append(args, "-o", "json", manifest), &j); err != nil {
+	if err := previewCmd(append(args, manifest, "-o", "json"), &j); err != nil {
 		t.Fatal(err)
 	}
 	var plan struct {
