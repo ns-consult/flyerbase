@@ -1,33 +1,53 @@
 # "Latest progress" on the home page, newest first. Add an entry when a track
 # lands something a visitor would notice. `link` is a site path (a docs page)
 # or empty; GitHub links stay out while the repository is private.
-updated: 2026-12-17
+updated: 2026-12-19
 demo:
   title: Flyer triage demo
-  done: 8
+  done: 9
   total: 9
-  note: Extractor and checker agents, human approval, and a TypeScript publisher are in. The end-to-end walkthrough is next.
+  note: The whole walkthrough runs end to end with one command, from a flyer upload to a published event, with flagged events held for human approval.
 items:
+  - date: 2026-12-19
+    area: Breadth
+    title: Feature flags and config
+    text: A Config API keeps flag sets as revisions on the log, and flagd serves them in every environment through OpenFeature.
+    link: /docs/guides/config/
+  - date: 2026-12-19
+    area: Functions
+    title: Schedules and task queues
+    text: Functions can now run on a schedule or pull from a task queue, both built on JetStream with no extra scheduler to run.
+    link: /docs/guides/functions/
+  - date: 2026-12-19
+    area: Safe change
+    title: Replay real events against a pull request
+    text: Recorded events are replayed from the log archive against two function revisions as dry runs, and a pull request gets preview functions of its own.
+    link: /docs/guides/rollouts/
+  - date: 2026-12-18
+    area: Database
+    title: Web SDK with an offline cache
+    text: Reads come from a local cache, writes made offline are queued, and listeners show local writes at once. A local emulator is included.
+    link: /docs/guides/data-api/
+  - date: 2026-12-18
+    area: Demo
+    title: Flyer triage runs end to end
+    text: One command brings up the whole demo on a local cluster, with the agents running as functions.
+    link: /docs/guides/demo/
+  - date: 2026-12-18
+    area: Agents
+    title: Gemini in the model gateway
+    text: The model gateway has a Gemini provider, and the flyer triage agents use it.
+    link: /docs/guides/agents/
   - date: 2026-12-17
     area: Functions
-    title: Functions in Go, Python and TypeScript
-    text: Function templates for all three languages, a Function resource and controller, and the flyer triage publisher in TypeScript.
+    title: Deploy functions from source
+    text: Push source and Cloud Native Buildpacks build it into a new Knative revision. A failed build keeps the last image serving. A Helm chart installs a whole project environment.
     link: /docs/guides/functions/
   - date: 2026-12-17
     area: Database
     title: Realtime over WebSockets, tested to 5,000 listeners
     text: Snapshot, resume and rules filtering on every listener, in-band token refresh, and 175 ms p99 at 5,000 listeners.
     link: /docs/guides/realtime/
-  - date: 2026-12-17
-    area: Database
-    title: Transactions that only conflict when they should
-    text: Atomic batches on the log, with per-document read checks instead of locking the whole stream.
-    link: /docs/guides/data-api/
-  - date: 2026-12-17
-    area: Database
-    title: Log archive in an Iceberg-ready layout
-    text: The commit log is copied to object storage as Parquet, so projections can be rebuilt from the first event.
-    link: /docs/guides/archive/
   - date: 2026-12-17
     area: Agents
     title: Flyer triage agents and prompt canary
