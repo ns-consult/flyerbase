@@ -276,4 +276,17 @@ func TestNotReadyReasons(t *testing.T) {
 			Document: &v1alpha1.DocumentTrigger{Path: "a/{id}"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}}}}); err == nil {
 		t.Fatal("two triggers accepted")
 	}
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "schedule-and-storage", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+			Schedule: &v1alpha1.ScheduleTrigger{Cron: "@daily"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}}}}); err == nil {
+		t.Fatal("a schedule and a storage trigger accepted")
+	}
+	if err := c.Create(ctx, &v1alpha1.Function{ObjectMeta: metav1.ObjectMeta{Name: "cron-and-every", Namespace: "plain"},
+		Spec: v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+			Schedule: &v1alpha1.ScheduleTrigger{Cron: "@daily", Every: "1m"}}}}); err == nil {
+		t.Fatal("cron and every both accepted")
+	}
+	create("fb-demo-dev", "too-often", v1alpha1.FunctionSpec{Image: "img", Trigger: &v1alpha1.FunctionTrigger{
+		Schedule: &v1alpha1.ScheduleTrigger{Every: "10ms"}}})
+	expect("fb-demo-dev", "too-often", "InvalidTrigger")
 }

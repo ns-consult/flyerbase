@@ -122,12 +122,32 @@ type Scaling struct {
 
 // FunctionTrigger is one kind of event source. Set exactly one member.
 //
-// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage)].exists_one(x, x)",message="set exactly one of document or storage"
+// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule)].exists_one(x, x)",message="set exactly one of document, storage or schedule"
 type FunctionTrigger struct {
 	// +optional
 	Document *DocumentTrigger `json:"document,omitempty"`
 	// +optional
 	Storage *StorageTrigger `json:"storage,omitempty"`
+	// +optional
+	Schedule *ScheduleTrigger `json:"schedule,omitempty"`
+}
+
+// ScheduleTrigger fires on a timetable (JetStream message schedules, issue
+// #137). Set exactly one of Cron and Every.
+//
+// +kubebuilder:validation:XValidation:rule="has(self.cron) != has(self.every)",message="set exactly one of cron or every"
+type ScheduleTrigger struct {
+	// Cron has six fields, seconds first, such as "0 0 9 * * MON-FRI", or
+	// is a shorthand: @yearly, @monthly, @weekly, @daily or @hourly.
+	// +optional
+	Cron string `json:"cron,omitempty"`
+	// Every is an interval of at least a second, such as 15m.
+	// +optional
+	Every string `json:"every,omitempty"`
+	// TimeZone is an IANA time zone for Cron, such as America/New_York.
+	// Default UTC.
+	// +optional
+	TimeZone string `json:"timeZone,omitempty"`
 }
 
 // DocumentTrigger fires on document writes matching a path pattern such as
@@ -221,6 +241,10 @@ type CompiledTrigger struct {
 	Filter string `json:"filter"`
 	// +optional
 	Types []string `json:"types,omitempty"`
+	// Schedule is set for a scheduled trigger; the dispatcher keeps the
+	// schedule that fires it.
+	// +optional
+	Schedule *ScheduleTrigger `json:"schedule,omitempty"`
 	// Since is when this trigger was first compiled. The dispatcher
 	// delivers events from then on, so writes made while the Function's
 	// service was starting are not missed.

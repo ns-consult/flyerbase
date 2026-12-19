@@ -26,6 +26,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/schedule"
 )
 
 // Labels on a project env's namespace that name the project and env.
@@ -165,7 +166,7 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	}
 	st.Image = image
 
-	ct, err := Compile(project, env, fn.Spec.Trigger)
+	ct, err := Compile(project, env, fn.Name, fn.Spec.Trigger)
 	if err != nil {
 		st.Trigger = nil
 		return notReady(st, fn, "InvalidTrigger", err.Error())
@@ -359,7 +360,7 @@ func (r *Reconciler) syncTriggers(ctx context.Context, namespace string) error {
 func FileTrigger(f *v1alpha1.Function) dispatch.FileTrigger {
 	d := f.Spec.Delivery
 	ft := dispatch.FileTrigger{
-		Name: "fn-" + f.Name, Stream: f.Status.Trigger.Stream, Filter: f.Status.Trigger.Filter,
+		Name: TriggerName(f.Name), Stream: f.Status.Trigger.Stream, Filter: f.Status.Trigger.Filter,
 		Types: f.Status.Trigger.Types, URL: f.Status.URL, MaxDeliver: d.MaxDeliver,
 		Concurrency: d.Concurrency, MaxAckPending: d.MaxInFlight, Ordered: d.Ordered,
 	}
@@ -372,6 +373,9 @@ func FileTrigger(f *v1alpha1.Function) dispatch.FileTrigger {
 	if s := f.Status.Trigger.Since; s != nil {
 		t := s.Time
 		ft.StartAt = &t
+	}
+	if s := f.Status.Trigger.Schedule; s != nil {
+		ft.Schedule = &schedule.Spec{Cron: s.Cron, Every: s.Every, TimeZone: s.TimeZone}
 	}
 	return ft
 }
