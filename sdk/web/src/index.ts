@@ -2,6 +2,7 @@
 // See sdk/web/README.md.
 
 import type { Cache, CachedDoc, PendingWrite } from "./cache.js";
+import { compare, matches, normalize } from "./match.js";
 import { readEvents } from "./sse.js";
 
 export {
@@ -140,6 +141,10 @@ export class QuerySnapshot {
     /** True when this came from the local cache, not the server. */
     readonly fromCache = false,
   ) {}
+  /** True when a document in it includes writes the server has not confirmed. */
+  get hasPendingWrites(): boolean {
+    return this.docs.some((d) => d.hasPendingWrites);
+  }
   get size(): number {
     return this.docs.length;
   }
@@ -332,9 +337,14 @@ export class Flyerbase {
     return pending ? new DocumentSnapshot(server.path, data, server.version, server.fromCache, true) : server;
   }
 
-  /** @internal The paths with unconfirmed writes. */
-  get localPaths(): Set<string> {
-    return new Set(this.locals.map((l) => l.w.path));
+  /**
+   * @internal This client's writes to documents of collection that a
+   * listener whose server state is as of readAt does not reflect yet.
+   */
+  localWrites(collection: string, readAt: number): PendingWrite[] {
+    return this.locals
+      .filter((l) => parentOf(l.w.path) === collection && (l.version === undefined || l.version > readAt))
+      .map((l) => l.w);
   }
 
   /** @internal Registers a listener to re-render on local writes. */
@@ -735,19 +745,97 @@ export class Query {
   /**
    * Listens to the query. The gateway keeps the query's limit window: a
    * document that falls out of it arrives as removed, the next one as added.
+   *
+   * This client's own writes show at once (latency compensation): the query
+   * is evaluated in the client, so a written document enters, leaves or
+   * moves in the window before the server confirms it, with
+   * hasPendingWrites. When the window is full, a document that would sort
+   * after its last server document is left out until the server says what
+   * comes before it. Queries with a startAt or startAfter cursor wait for
+   * the server. A call comes when the documents or their data change; with
+   * includeMetadataChanges, also when only versions or hasPendingWrites do.
    */
-  onSnapshot(next: (snap: QuerySnapshot) => void, error?: (e: Error) => void): Unsubscribe {
+  onSnapshot(
+    next: (snap: QuerySnapshot) => void,
+    error?: (e: Error) => void,
+    opts: { includeMetadataChanges?: boolean } = {},
+  ): Unsubscribe {
     let docs: DocumentSnapshot[] = [];
     let pending: { change: DocumentChange; newIndex: number }[] = [];
-    return listen(this.db, `query=${encodeURIComponent(JSON.stringify(this.q))}`, {
+    let ready = false;
+    let readAt = 0;
+    let shown: DocumentSnapshot[] = [];
+    let shownKey: string | undefined;
+    const meta = opts.includeMetadataChanges === true;
+    const q = this.q;
+    const compensate = !q.startAt && !q.startAfter;
+
+    /** The server window with this client's unconfirmed writes applied. */
+    const view = (): DocumentSnapshot[] => {
+      const local = compensate ? this.db.localWrites(q.collection, readAt) : [];
+      if (local.length === 0) return docs;
+      const server = new Map(docs.map((d) => [d.path, d]));
+      const touched = [...new Set(local.map((w) => w.path))];
+      const out = docs.filter((d) => !touched.includes(d.path));
+      for (const path of touched) {
+        const base = server.get(path);
+        let known = base !== undefined;
+        let data = base?.data();
+        for (const w of local) {
+          if (w.path !== path) continue;
+          if (w.op === "update" && !known) continue; // can't apply to a document not seen
+          data = applyLocal(data, w);
+          known = true;
+        }
+        if (known && matches(q, data)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, false, true));
+      }
+      let undecided = false;
+      const cmp = (a: DocumentSnapshot, b: DocumentSnapshot) => {
+        const c = compare(q, a.path, a.data()!, b.path, b.data()!);
+        if (c === undefined) undecided = true;
+        return c ?? 0;
+      };
+      out.sort(cmp);
+      if (undecided) return docs; // array or object order values: wait for the server
+      const limit = normalize(q).limit;
+      if (docs.length >= limit) {
+        // Past the last server document, the server may know documents
+        // this client doesn't: leave those positions to it.
+        const last = docs[docs.length - 1];
+        return out.filter((d) => d === last || cmp(d, last) <= 0).slice(0, limit);
+      }
+      return out.slice(0, limit);
+    };
+
+    const emit = (serverChanges?: DocumentChange[]) => {
+      const v = view();
+      const key = JSON.stringify(v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.data()] : [d.path, d.data()])));
+      if (key === shownKey) return;
+      const plain = !v.some((d) => d.hasPendingWrites) && !shown.some((d) => d.hasPendingWrites);
+      const changes = serverChanges && plain ? serverChanges : diff(shown, v);
+      shown = v;
+      shownKey = key;
+      next(new QuerySnapshot(v.slice(), readAt, changes));
+    };
+
+    const unwatch = this.db.watch({
+      local: (path) => ready && parentOf(path) === q.collection && emit(),
+      serverVersion: (path) => (ready && parentOf(path) === q.collection ? readAt : undefined),
+    });
+    const stop = listen(this.db, `query=${encodeURIComponent(JSON.stringify(q))}`, {
       snapshot: (d, at) => {
         docs = d;
         pending = [];
         void this.db.cached(async (c) => {
           await c.putDocs(d.map(toCached));
-          await c.putQuery(JSON.stringify(this.q), { paths: d.map((x) => x.path), readAt: at });
+          await c.putQuery(JSON.stringify(q), { paths: d.map((x) => x.path), readAt: at });
         });
-        next(new QuerySnapshot(docs.slice(), at, docs.map((doc) => ({ type: "added", doc }))));
+        ready = true;
+        readAt = at;
+        shown = [];
+        shownKey = undefined; // a new snapshot always calls back
+        this.db.serverMoved();
+        emit();
       },
       change: (c, at, newIndex, more) => {
         pending.push({ change: c, newIndex });
@@ -764,12 +852,24 @@ export class Query {
         const window = docs.slice();
         void this.db.cached(async (c) => {
           await c.putDocs(changes.map((ch) => toCached(ch.doc)));
-          await c.putQuery(JSON.stringify(this.q), { paths: window.map((x) => x.path), readAt: at });
+          await c.putQuery(JSON.stringify(q), { paths: window.map((x) => x.path), readAt: at });
         });
-        next(new QuerySnapshot(docs.slice(), at, changes));
+        readAt = at;
+        this.db.serverMoved();
+        emit(changes);
+      },
+      sync: (seq) => {
+        if (seq <= readAt) return;
+        readAt = seq;
+        this.db.serverMoved();
+        emit();
       },
       error,
     });
+    return () => {
+      unwatch();
+      stop();
+    };
   }
 }
 
@@ -855,6 +955,24 @@ interface Watcher {
   serverVersion(path: string): number | undefined;
 }
 
+/** The changes from a to b, matched by path. */
+function diff(a: DocumentSnapshot[], b: DocumentSnapshot[]): DocumentChange[] {
+  const before = new Map(a.map((d) => [d.path, d]));
+  const after = new Set(b.map((d) => d.path));
+  const out: DocumentChange[] = [];
+  for (const d of a) if (!after.has(d.path)) out.push({ type: "removed", doc: d });
+  for (const d of b) {
+    const prev = before.get(d.path);
+    if (!prev) out.push({ type: "added", doc: d });
+    else if (snapshotKey(prev, true) !== snapshotKey(d, true)) out.push({ type: "modified", doc: d });
+  }
+  return out;
+}
+
+function parentOf(path: string): string {
+  return path.slice(0, path.lastIndexOf("/"));
+}
+
 /** What a listener compares to skip a repeat: the data, plus metadata if asked. */
 function snapshotKey(s: DocumentSnapshot, metadata: boolean): string {
   return JSON.stringify(metadata ? [s.version, s.hasPendingWrites, s.fromCache, s.data() ?? null] : [s.data() ?? null]);
@@ -876,6 +994,8 @@ function applyLocal(data: Data | undefined, w: PendingWrite): Data | undefined {
 interface ListenHandlers {
   snapshot(docs: DocumentSnapshot[], readAt: number): void;
   change(c: DocumentChange, seq: number, newIndex: number, more: boolean): void;
+  /** The listener is idle and caught up with the log up to seq. */
+  sync?(seq: number): void;
   error?: (e: Error) => void;
 }
 
@@ -925,6 +1045,9 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
               );
               break;
             case "sync":
+              lastId = ev.id;
+              if (Number(ev.id) > 0) h.sync?.(Number(ev.id));
+              break;
             case "expired":
               lastId = ev.id;
               break;

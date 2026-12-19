@@ -1,0 +1,68 @@
+package query
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+type caseQuery struct {
+	Where   []Filter `json:"where"`
+	OrderBy []Order  `json:"orderBy"`
+}
+
+// TestSharedCases runs the case table that the web SDK's client-side
+// query evaluation (sdk/web/src/match.ts) is also tested against.
+func TestSharedCases(t *testing.T) {
+	b, err := os.ReadFile("testdata/match_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Match []struct {
+			caseQuery
+			Data map[string]any `json:"data"`
+			Want bool           `json:"want"`
+		} `json:"match"`
+		Compare []struct {
+			caseQuery
+			A    [2]json.RawMessage `json:"a"`
+			B    [2]json.RawMessage `json:"b"`
+			Want *int               `json:"want"`
+		} `json:"compare"`
+	}
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	norm := func(c caseQuery) Query {
+		q, err := Query{Collection: "c", Where: c.Where, OrderBy: c.OrderBy}.Normalize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	for i, c := range cases.Match {
+		if got := Match(norm(c.caseQuery), c.Data); got != c.Want {
+			t.Errorf("match %d: %v, want %v", i, got, c.Want)
+		}
+	}
+	doc := func(r [2]json.RawMessage) (string, map[string]any) {
+		var p string
+		var d map[string]any
+		if json.Unmarshal(r[0], &p) != nil || json.Unmarshal(r[1], &d) != nil {
+			t.Fatal("bad case")
+		}
+		return p, d
+	}
+	for i, c := range cases.Compare {
+		pa, a := doc(c.A)
+		pb, b := doc(c.B)
+		got, ok := Compare(norm(c.caseQuery), pa, a, pb, b)
+		switch {
+		case c.Want == nil && ok:
+			t.Errorf("compare %d: %d, want undecided", i, got)
+		case c.Want != nil && (!ok || got != *c.Want):
+			t.Errorf("compare %d: %d (ok %v), want %d", i, got, ok, *c.Want)
+		}
+	}
+}

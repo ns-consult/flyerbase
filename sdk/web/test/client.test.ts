@@ -35,6 +35,14 @@ function collector<T>() {
   };
 }
 
+/** Takes callbacks until one satisfies ok, and returns it. */
+async function until<T>(c: { next(ms?: number): Promise<T> }, ok: (v: T) => boolean): Promise<T> {
+  for (;;) {
+    const v = await c.next();
+    if (ok(v)) return v;
+  }
+}
+
 describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" }, () => {
   let emu: Emulator;
   let alice: Flyerbase;
@@ -132,6 +140,8 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     const ids = (s: QuerySnapshot) => s.docs.map((d) => d.id);
     try {
       assert.deepEqual(ids(await got.next()), ["wb", "wd", "wf"]);
+      // Local writes show before the server confirms them; the server's
+      // matching event then calls back only if something differs.
       await alice.doc("posts/wa").set(post("alice", { title: "wa" }));
       let s = await got.next();
       assert.deepEqual(ids(s), ["wa", "wb", "wd"]);
@@ -139,12 +149,15 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
         s.changes.map((c) => `${c.type} ${c.doc.id}`),
         ["removed wf", "added wa"],
       );
+      // Later states depend on whether the server's events or the client's
+      // own writes come first, so wait for the state each write leads to.
+      // wb moves past the window's end: the client leaves the last place to
+      // the server, which fills it with wf.
       await alice.doc("posts/wb").update({ title: "wz" });
-      s = await got.next();
-      assert.deepEqual(ids(s), ["wa", "wd", "wf"]);
+      await until(got, (s) => ids(s).join() === "wa,wd,wf");
       await alice.doc("posts/wf").update({ title: "wc" });
-      s = await got.next();
-      assert.deepEqual(ids(s), ["wa", "wf", "wd"]);
+      s = await until(got, (s) => ids(s).join() === "wa,wf,wd");
+      assert.equal(s.docs[1].get("title"), "wc");
     } finally {
       stop();
     }

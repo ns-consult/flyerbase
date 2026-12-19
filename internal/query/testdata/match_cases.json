@@ -1,0 +1,41 @@
+{
+  "_comment": "Shared by match_cases_test.go and sdk/web/test/match.test.ts, so the client's query evaluation matches the server's.",
+  "match": [
+    {"where": [{"field": "a", "op": "==", "value": 1}], "data": {"a": 1.0}, "want": true},
+    {"where": [{"field": "a", "op": "==", "value": 1}], "data": {"a": "1"}, "want": false},
+    {"where": [{"field": "a", "op": "==", "value": null}], "data": {"a": null}, "want": true},
+    {"where": [{"field": "a", "op": "==", "value": null}], "data": {}, "want": false},
+    {"where": [{"field": "a", "op": "!=", "value": 1}], "data": {"a": 2}, "want": true},
+    {"where": [{"field": "a", "op": "!=", "value": 1}], "data": {"a": null}, "want": false},
+    {"where": [{"field": "a", "op": "!=", "value": 1}], "data": {}, "want": false},
+    {"where": [{"field": "a", "op": "<", "value": 5}], "data": {"a": 4}, "want": true},
+    {"where": [{"field": "a", "op": "<", "value": 5}], "data": {"a": "4"}, "want": false},
+    {"where": [{"field": "a", "op": ">=", "value": "w"}], "data": {"a": "wa"}, "want": true},
+    {"where": [{"field": "a", "op": ">", "value": "Z"}], "data": {"a": "a"}, "want": true},
+    {"where": [{"field": "a", "op": "<=", "value": false}], "data": {"a": false}, "want": true},
+    {"where": [{"field": "a", "op": "in", "value": [1, "x"]}], "data": {"a": "x"}, "want": true},
+    {"where": [{"field": "a", "op": "in", "value": [1, "x"]}], "data": {"a": 2}, "want": false},
+    {"where": [{"field": "a", "op": "not-in", "value": [1]}], "data": {"a": 2}, "want": true},
+    {"where": [{"field": "a", "op": "not-in", "value": [1]}], "data": {}, "want": false},
+    {"where": [{"field": "t", "op": "array-contains", "value": "x"}], "data": {"t": ["y", "x"]}, "want": true},
+    {"where": [{"field": "t", "op": "array-contains", "value": "x"}], "data": {"t": "x"}, "want": false},
+    {"where": [{"field": "t", "op": "array-contains-any", "value": ["q", {"k": 1}]}], "data": {"t": [{"k": 1}]}, "want": true},
+    {"where": [{"field": "m.n", "op": "==", "value": {"b": [1, 2], "a": true}}], "data": {"m": {"n": {"a": true, "b": [1, 2]}}}, "want": true},
+    {"where": [{"field": "m.n", "op": "==", "value": 1}], "data": {"m": [1]}, "want": false},
+    {"orderBy": [{"field": "o"}], "data": {"x": 1}, "want": false},
+    {"orderBy": [{"field": "o"}], "data": {"o": null}, "want": true}
+  ],
+  "compare": [
+    {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": 1}], "b": ["c/y", {"n": 2}], "want": -1},
+    {"orderBy": [{"field": "n", "direction": "desc"}], "a": ["c/x", {"n": 1}], "b": ["c/y", {"n": 2}], "want": 1},
+    {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": "1"}], "b": ["c/y", {"n": 2}], "want": 1},
+    {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": null}], "b": ["c/y", {"n": false}], "want": -1},
+    {"orderBy": [{"field": "n"}], "a": ["c/b", {"n": 1}], "b": ["c/a", {"n": 1}], "want": 1},
+    {"orderBy": [{"field": "n", "direction": "desc"}], "a": ["c/b", {"n": 1}], "b": ["c/a", {"n": 1}], "want": -1},
+    {"orderBy": [{"field": "s"}], "a": ["c/x", {"s": "Z"}], "b": ["c/y", {"s": "a"}], "want": -1},
+    {"orderBy": [{"field": "s"}], "a": ["c/x", {"s": "\uffff"}], "b": ["c/y", {"s": "\ud83d\ude00"}], "want": -1},
+    {"orderBy": [], "where": [{"field": "n", "op": ">", "value": 0}], "a": ["c/x", {"n": 3}], "b": ["c/y", {"n": 2}], "want": 1},
+    {"orderBy": [], "a": ["c/b", {}], "b": ["c/a", {}], "want": 1},
+    {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": [1]}], "b": ["c/y", {"n": 2}], "want": null}
+  ]
+}
