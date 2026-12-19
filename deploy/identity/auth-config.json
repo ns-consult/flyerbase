@@ -8,7 +8,7 @@
      "tokenFile": "/var/run/secrets/kubernetes.io/serviceaccount/token"}
   ],
   "agents": [
-    {"name": "flyer-extractor", "revision": "flyer-extractor-7557e33650",
+    {"name": "flyer-extractor", "revision": "flyer-extractor-e264c14b6a",
      "workload": "system:serviceaccount:fb-demo-dev:flyer-extractor",
      "scopes": ["flyers:read", "events:write"], "triggers": ["dev.flyerbase.object.v1.finalized"]},
     {"name": "flyer-checker", "revision": "flyer-checker-31694607da",

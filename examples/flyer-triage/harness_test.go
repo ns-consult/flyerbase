@@ -198,7 +198,7 @@ func oracle(t *testing.T, bad map[string]any) *modelgw.Script {
 		case turn == 0 && bad != nil:
 			return call("call-bad", bad), nil
 		case turn == 0 || (turn == 1 && bad != nil):
-			return call("call-ok", want), nil
+			return call("call-ok", want.Answer()), nil
 		}
 		return modelgw.Response{StopReason: modelgw.EndTurn, Content: []modelgw.Part{{Type: modelgw.Text, Text: "Recorded."}}}, nil
 	}}

@@ -13,7 +13,8 @@ Fields:
   over several days, `start` is the first day's opening and `end` the last
   day.
 - `venue`: the venue's name only, not its address or the room. Null if the
-  flyer gives none.
+  flyer gives none, and then list `venue` in `lowConfidence`, so a person
+  checks where it is.
 - `description`: optional, one short sentence.
 - `lowConfidence`: every field you could not read with confidence. A
   relative date such as "next Friday" cannot be resolved: set `start` to
