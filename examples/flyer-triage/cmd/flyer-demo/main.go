@@ -3,7 +3,7 @@
 // a narrow same-origin proxy to the platform APIs it needs.
 //
 // A visitor is Alice, an anonymous user who uploads flyers from the golden
-// set. The host also signs in Carol and makes her an approver, so the
+// set or a flyer of their own (the browser shrinks it to a JPEG first). The host also signs in Carol and makes her an approver, so the
 // visitor can try approving a flagged event as both. Everything the page
 // does is checked by the platform's own rules: the proxy only limits which
 // routes a browser can reach.
@@ -60,9 +60,14 @@ func run() error {
 	maxAge := flag.Duration("max-age", 15*time.Minute, "delete events this long after the sweeper first sees them")
 	sweepEvery := flag.Duration("sweep", time.Minute, "how often the sweeper runs (0 disables it)")
 	sessionsPerMinute := flag.Int("sessions-per-minute", 30, "new demo sessions allowed per minute, across all visitors")
+	ownPerMinute := flag.Int("own-uploads-per-minute", 10, "visitors' own flyers (each one costs a model call) allowed per minute, across all visitors")
 	flag.Parse()
 
 	h, err := newHost(*authURL, *dataURL, *storageURL, *saToken, *maxAge, *sessionsPerMinute)
+	if err != nil {
+		return err
+	}
+	h.ownLimit = &limiter{max: *ownPerMinute}
 	if err != nil {
 		return err
 	}
@@ -91,6 +96,7 @@ type host struct {
 	hc                  *http.Client
 	maxAge              time.Duration
 	limit               *limiter
+	ownLimit            *limiter // visitors' own flyers
 
 	mu   sync.Mutex
 	seen map[string]time.Time // event path -> when the sweeper first saw it
@@ -98,11 +104,12 @@ type host struct {
 
 func newHost(authURL, dataURL, storageURL, saToken string, maxAge time.Duration, perMinute int) (*host, error) {
 	h := &host{
-		hc:     &http.Client{Timeout: 20 * time.Second},
-		maxAge: maxAge,
-		limit:  &limiter{max: perMinute},
-		seen:   map[string]time.Time{},
-		tokens: &agent.AuthTokens{URL: authURL, ServiceAccountTokenFile: saToken},
+		hc:       &http.Client{Timeout: 20 * time.Second},
+		maxAge:   maxAge,
+		limit:    &limiter{max: perMinute},
+		ownLimit: &limiter{max: perMinute},
+		seen:     map[string]time.Time{},
+		tokens:   &agent.AuthTokens{URL: authURL, ServiceAccountTokenFile: saToken},
 	}
 	for _, p := range []struct {
 		dst **url.URL
@@ -121,7 +128,13 @@ func newHost(authURL, dataURL, storageURL, saToken string, maxAge time.Duration,
 var (
 	dataRoute    = regexp.MustCompile(`^/v1/(query|documents/(events|approvals)/[A-Za-z0-9_-]+)$`)
 	storageRoute = regexp.MustCompile(`^/v1/buckets/uploads/objects/flyers/[A-Za-z0-9_-]+/[0-9]{2}-[a-z0-9-]+\.png$`)
+	// A visitor's own flyer, shrunk to a JPEG by the page.
+	ownRoute = regexp.MustCompile(`^/v1/buckets/uploads/objects/flyers/[A-Za-z0-9_-]+/own-[a-z0-9]{8,32}\.jpg$`)
 )
+
+// maxOwnFlyer is the largest own flyer the host passes on. The page sends
+// JPEGs at most 1600 px on the long side, well under this.
+const maxOwnFlyer = 2 << 20
 
 func (h *host) routes() http.Handler {
 	mux := http.NewServeMux()
@@ -150,11 +163,27 @@ func (h *host) routes() http.Handler {
 	}
 	storage := proxy(h.storage, "/api/storage")
 	mux.HandleFunc("PUT /api/storage/", func(w http.ResponseWriter, r *http.Request) {
-		if !storageRoute.MatchString(strings.TrimPrefix(r.URL.Path, "/api/storage")) {
+		p := strings.TrimPrefix(r.URL.Path, "/api/storage")
+		switch {
+		case storageRoute.MatchString(p):
+		case ownRoute.MatchString(p):
+			if r.Header.Get("Content-Type") != "image/jpeg" {
+				http.Error(w, "send your flyer as image/jpeg", http.StatusUnsupportedMediaType)
+				return
+			}
+			if r.ContentLength > maxOwnFlyer {
+				http.Error(w, "that flyer is too big (2 MiB at most)", http.StatusRequestEntityTooLarge)
+				return
+			}
+			if !h.ownLimit.allow(time.Now()) {
+				http.Error(w, "lots of people are reading flyers right now, try again in a minute", http.StatusTooManyRequests)
+				return
+			}
+		default:
 			http.Error(w, "not part of the demo", http.StatusNotFound)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		r.Body = http.MaxBytesReader(w, r.Body, maxOwnFlyer)
 		storage.ServeHTTP(w, r)
 	})
 	return securityHeaders(mux)
@@ -183,7 +212,7 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https://flyer-base.com; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://flyer-base.com; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
 }

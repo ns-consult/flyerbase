@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -139,6 +140,8 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/api/data/v1/documents/events/../users/x", 404},
 		{"PUT", "/api/storage/v1/buckets/uploads/objects/flyers/u1/01-jazz-night.png", 201},
 		{"PUT", "/api/storage/v1/buckets/uploads/objects/users/u1/x.png", 404},
+		{"PUT", "/api/storage/v1/buckets/uploads/objects/flyers/u1/own-ab12cd34ef.png", 404},
+		{"PUT", "/api/storage/v1/buckets/uploads/objects/flyers/u1/own-x.jpg", 404},
 		{"GET", "/api/storage/v1/buckets/uploads/objects/flyers/u1/01-jazz-night.png", 404},
 		{"GET", "/flyers/01-jazz-night.png", 200},
 		{"GET", "/api/flyers", 200},
@@ -179,5 +182,35 @@ func TestSweep(t *testing.T) {
 	}
 	if len(f.deleted) != 1 || f.deleted[0] != "events/a" {
 		t.Fatalf("deleted %v", f.deleted)
+	}
+}
+
+func TestOwnFlyer(t *testing.T) {
+	_, _, srv := setup(t) // two own flyers a minute here
+	path := srv.URL + "/api/storage/v1/buckets/uploads/objects/flyers/u1/own-ab12cd34ef.jpg"
+	put := func(typ string, size int) int {
+		req, _ := http.NewRequest(http.MethodPut, path, bytes.NewReader(make([]byte, size)))
+		req.Header.Set("Content-Type", typ)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	for i, c := range []struct {
+		typ  string
+		size int
+		want int
+	}{
+		{"image/png", 100, 415},
+		{"image/jpeg", maxOwnFlyer + 1, 413},
+		{"image/jpeg", 100, 201},
+		{"image/jpeg", 100, 201},
+		{"image/jpeg", 100, 429},
+	} {
+		if got := put(c.typ, c.size); got != c.want {
+			t.Errorf("upload %d (%s, %d bytes): %d, want %d", i, c.typ, c.size, got, c.want)
+		}
 	}
 }

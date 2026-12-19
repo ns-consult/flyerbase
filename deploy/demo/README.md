@@ -8,7 +8,11 @@ checker agent compares it with the calendar, and the publisher function
 publishes what passed. A flagged flyer waits until Carol, an approver, grants
 it. The agents run on Gemini (`gemini-3.8-flash` on Vertex AI, keyless: the
 gateway's service account `fb-demo-dev/modelgw` has `roles/aiplatform.user`).
-Visitors still pick from the ten golden flyers.
+Visitors pick from the ten golden flyers or upload their own: the page
+shrinks it to a JPEG (1600 px at most) and the host passes on at most
+`-own-uploads-per-minute` (default 10) of those across all visitors, since
+each one costs a model call. The sweeper deletes events, not the uploaded
+images.
 
 Argo CD installs it as the `demo` Application ([`deploy/argocd/demo.yaml`](../argocd/demo.yaml))
 into `fb-demo-dev`, from two sources:
