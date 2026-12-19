@@ -30,7 +30,8 @@ const (
 	headerSchedule  = "Nats-Schedule"
 	headerTarget    = "Nats-Schedule-Target"
 	headerTimeZone  = "Nats-Schedule-Time-Zone"
-	headerScheduler = "Nats-Scheduler" // on each fired copy: the definition's subject
+	headerScheduler = "Nats-Scheduler"     // on each fired copy: the definition's subject
+	headerNext      = "Nats-Schedule-Next" // on each fired copy: next time, or "purge" for a one-shot
 )
 
 // Retention keeps fired events this long, for replay and debugging.
@@ -207,11 +208,12 @@ func (e Env) definition(s Spec) (*nats.Msg, error) {
 	return m, nil
 }
 
-// Stamp gives a fired copy of a schedule definition its own id and time:
+// Stamp gives a fired copy of a repeating schedule its own id and time:
 // "{definition id}-{stream sequence}", so retries of one firing share an id
-// and different firings never do. Other messages are returned unchanged.
+// and different firings never do. Other messages, including the single
+// copy of a one-shot (@at) schedule, are returned unchanged.
 func Stamp(h nats.Header, raw []byte, seq uint64, at time.Time) []byte {
-	if h.Get(headerScheduler) == "" {
+	if h.Get(headerScheduler) == "" || h.Get(headerNext) == "purge" {
 		return raw
 	}
 	var ev map[string]json.RawMessage

@@ -28,6 +28,11 @@ type FileTrigger struct {
 	// Schedule makes a scheduled trigger; stream and filter are then
 	// derived (WithSchedules). Its name is the trigger's.
 	Schedule *schedule.Spec `json:"schedule,omitempty"`
+	// Queue makes a task queue trigger; stream and filter are then derived
+	// (WithQueues).
+	Queue string `json:"queue,omitempty"`
+	// RateLimit is deliveries per second per dispatcher replica.
+	RateLimit float64 `json:"rateLimit,omitempty"`
 }
 
 // ParseConfig reads {"triggers": [...]}.
@@ -42,7 +47,7 @@ func ParseConfig(raw []byte) ([]Trigger, error) {
 	for _, ft := range cfg.Triggers {
 		t := Trigger{Name: ft.Name, Stream: ft.Stream, Filter: ft.Filter, Types: ft.Types, URL: ft.URL,
 			MaxDeliver: ft.MaxDeliver, Concurrency: ft.Concurrency, MaxAckPending: ft.MaxAckPending, Ordered: ft.Ordered,
-			Schedule: ft.Schedule}
+			Schedule: ft.Schedule, Queue: ft.Queue, RateLimit: ft.RateLimit}
 		if ft.StartAt != nil {
 			t.StartAt = *ft.StartAt
 		}

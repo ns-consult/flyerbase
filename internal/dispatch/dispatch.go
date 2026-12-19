@@ -32,9 +32,11 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/time/rate"
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/schedule"
+	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -78,6 +80,29 @@ type Trigger struct {
 	// Schedule, if set, makes this a scheduled trigger: WithSchedules sets
 	// Stream and Filter to the schedule's fired events.
 	Schedule *schedule.Spec
+	// Queue, if set, makes this a task queue trigger: WithQueues sets
+	// Stream and Filter to the queue, and its consumer starts at the oldest
+	// waiting task.
+	Queue string
+	// RateLimit caps deliveries per second per dispatcher replica; 0 means
+	// no limit.
+	RateLimit float64
+}
+
+// WithQueues points each task queue trigger at its queue.
+func WithQueues(env tasks.Env, ts []Trigger) ([]Trigger, error) {
+	out := make([]Trigger, 0, len(ts))
+	for _, t := range ts {
+		if t.Queue != "" {
+			if err := tasks.ValidQueue(t.Queue); err != nil {
+				return nil, fmt.Errorf("trigger %s: %w", t.Name, err)
+			}
+			t.Stream, t.Filter = env.Stream(), env.QueueSubject(t.Queue)
+			t.Types, t.StartAt = []string{event.TaskDispatched}, time.Time{}
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // WithSchedules points each scheduled trigger at its schedule's fired
@@ -230,7 +255,8 @@ func equal(a, b Trigger) bool {
 	return a.Stream == b.Stream && a.Filter == b.Filter && slices.Equal(a.Types, b.Types) && a.URL == b.URL &&
 		a.MaxDeliver == b.MaxDeliver && slices.Equal(a.Backoff, b.Backoff) && a.Timeout == b.Timeout &&
 		a.RetryAfterMax == b.RetryAfterMax && a.Concurrency == b.Concurrency &&
-		a.MaxAckPending == b.MaxAckPending && a.Ordered == b.Ordered && a.StartAt.Equal(b.StartAt)
+		a.MaxAckPending == b.MaxAckPending && a.Ordered == b.Ordered && a.StartAt.Equal(b.StartAt) &&
+		a.Queue == b.Queue && a.RateLimit == b.RateLimit
 }
 
 func (d *Dispatcher) start(t Trigger) (*runner, error) {
@@ -246,7 +272,10 @@ func (d *Dispatcher) start(t Trigger) (*runner, error) {
 		MaxAckPending: t.MaxAckPending,
 		DeliverPolicy: jetstream.DeliverNewPolicy,
 	}
-	if !t.StartAt.IsZero() {
+	switch {
+	case t.Queue != "":
+		cc.DeliverPolicy = jetstream.DeliverAllPolicy // every waiting task
+	case !t.StartAt.IsZero():
 		cc.DeliverPolicy, cc.OptStartTime = jetstream.DeliverByStartTimePolicy, &t.StartAt
 	}
 	cons, err := d.JS.CreateOrUpdateConsumer(ctx, t.Stream, cc)
@@ -273,7 +302,14 @@ func (d *Dispatcher) start(t Trigger) (*runner, error) {
 		log = slog.Default()
 	}
 	w := &worker{t: t, d: d, client: client, log: log.With("trigger", t.Name), inflight: make(chan struct{}, t.Concurrency)}
+	var limiter *rate.Limiter
+	if t.RateLimit > 0 {
+		limiter = rate.NewLimiter(rate.Limit(t.RateLimit), max(1, int(t.RateLimit)))
+	}
 	cctx, err := cons.Consume(func(m jetstream.Msg) {
+		if limiter != nil {
+			_ = limiter.Wait(ctx) // holds the pull loop; returns at once when stopping
+		}
 		w.inflight <- struct{}{} // backpressure: blocks the pull loop when full
 		w.wg.Add(1)
 		go func() {
