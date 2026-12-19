@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flyer triage, live on Flyerbase</title>
+<meta name="description" content="Upload an event flyer and watch AI agents, rules and functions on Kubernetes turn it into a published event.">
+<link rel="icon" href="https://flyer-base.com/favicon-32x32.png">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="https://flyer-base.com/">Flyerbase</a>
+  <nav><a href="https://flyer-base.com/docs/">Docs</a><a href="https://github.com/ns-consult/flyerbase/tree/main/examples/flyer-triage">Source</a></nav>
+</header>
+
+<main>
+  <section class="intro">
+    <h1>Flyer triage, live</h1>
+    <p>Upload an event flyer. An agent reads it and writes an event, a second agent checks it against the calendar,
+      and a function publishes what passes. Rules hold anything flagged until an approver signs off.
+      It all runs on Kubernetes: Knative, NATS JetStream, Postgres and Cedar.</p>
+    <p class="note">The agents use a stand-in model that knows these ten flyers, so every run is free and repeatable.
+      Events are cleared out after 15 minutes.</p>
+    <button id="start" class="primary">Start the demo</button>
+    <p id="start-error" class="error" hidden></p>
+  </section>
+
+  <section id="people" class="people" hidden>
+    <div class="person"><span class="avatar a">A</span><div><strong>You are Alice</strong><br><code id="alice-uid"></code><br><small>an anonymous user who uploads flyers</small></div></div>
+    <div class="person"><span class="avatar c">C</span><div><strong>Carol</strong><br><code id="carol-uid"></code><br><small>an approver, made one by an admin workload</small></div></div>
+  </section>
+
+  <section id="story" class="story" hidden>
+    <h2>The story</h2>
+    <ol class="steps">
+      <li><button data-flyer="01-jazz-night" class="primary">1. Upload the Jazz Night flyer</button>
+        <span>A clean flyer: it should go all the way to published.</span></li>
+      <li><button data-flyer="08-overlap-same-venue" class="primary" disabled>2. Upload the Poetry Slam flyer</button>
+        <span>Same venue, same night as Jazz Night: the checker should flag it, and the rules hold it.</span></li>
+      <li><span>3. Approve the Poetry Slam: try it as Alice (the rules refuse), then as Carol.</span></li>
+    </ol>
+
+    <h2>Your events</h2>
+    <div id="events" class="events"><p class="empty">No events yet. Upload a flyer.</p></div>
+
+    <h2>Try any flyer</h2>
+    <p class="note">Some flyers are tricky on purpose: a date with no year, a missing venue, a festival over three days.</p>
+    <div id="gallery" class="gallery"></div>
+  </section>
+
+  <aside id="log-wrap" class="log-wrap" hidden>
+    <h2>What happened</h2>
+    <ol id="log" class="log"></ol>
+  </aside>
+</main>
+
+<footer class="foot">Open source, Apache 2.0. <a href="https://flyer-base.com/">flyer-base.com</a></footer>
+</body>
+</html>

@@ -7,7 +7,7 @@ name: images
 on:
   push:
     branches: [main]
-    paths: ["cmd/**", "internal/**", "go.mod", "go.sum", ".github/workflows/images.yml"]
+    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", ".github/workflows/images.yml"]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,8 @@ jobs:
       max-parallel: 1 # each job commits to main
       matrix:
         include:
+          # kustomization: an images: entry to pin; values: a Helm values
+          # file whose images.digests.<name> to pin (deploy/demo).
           - name: flyerbase-auth
             kustomization: deploy/identity/kustomization.yaml
           - name: flyerbase-rollouts
@@ -39,6 +41,15 @@ jobs:
             kustomization: deploy/functions/kustomization.yaml
           - name: flyerbase-dispatcher
             kustomization: deploy/functions/env/kustomization.yaml
+            values: deploy/demo/values.yaml
+          - name: flyerbase-data
+            values: deploy/demo/values.yaml
+          - name: flyerbase-rules
+            values: deploy/demo/values.yaml
+          - name: flyerbase-storage
+            values: deploy/demo/values.yaml
+          - name: flyerbase-modelgw
+            values: deploy/demo/values.yaml
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,7 +60,11 @@ jobs:
       - name: Check the service exists
         id: exists
         run: |
-          if [ -d "cmd/${{ matrix.name }}" ] && [ -f "${{ matrix.kustomization }}" ]; then
+          target=false
+          for f in "${{ matrix.kustomization }}" "${{ matrix.values }}"; do
+            if [ -n "$f" ] && [ -f "$f" ]; then target=true; fi
+          done
+          if [ -d "cmd/${{ matrix.name }}" ] && [ "$target" = true ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
             echo "Skipping ${{ matrix.name }}: not on this commit" >> "$GITHUB_STEP_SUMMARY"
@@ -92,11 +107,18 @@ jobs:
           IMAGE: ${{ steps.image.outputs.image }}
           DIGEST: ${{ steps.image.outputs.digest }}
           FILE: ${{ matrix.kustomization }}
+          VALUES: ${{ matrix.values }}
           NAME: ${{ matrix.name }}
         run: |
           # The images: entry for this name: newName on the next line, then a
           # digest (or a first-time newTag, which becomes the digest).
-          sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s#^    (digest|newTag): .*#    digest: ${DIGEST}#;}" "$FILE"
+          if [ -n "$FILE" ] && [ -f "$FILE" ]; then
+            sed -i -E "/^  - name: ${NAME}\$/{n;s|^(    newName: ).*|\1${IMAGE}|;n;s#^    (digest|newTag): .*#    digest: ${DIGEST}#;}" "$FILE"
+          fi
+          # The chart's images.digests.<name> line (the repository is the chart's).
+          if [ -n "$VALUES" ] && [ -f "$VALUES" ]; then
+            sed -i -E "s#^(    ${NAME}: ).*#\1\"${DIGEST}\"#" "$VALUES"
+          fi
           if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"

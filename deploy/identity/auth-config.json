@@ -1,6 +1,24 @@
 {
   "upstreams": [
-    {"issuer": "https://id.flyer-base.com/realms/demo-dev", "audience": "flyerbase-web", "kind": "user"}
+    {"issuer": "https://id.flyer-base.com/realms/demo-dev", "audience": "flyerbase-web", "kind": "user"},
+    {"issuer": "https://container.googleapis.com/v1/projects/flyer-base/locations/us-east1-b/clusters/flyerbase-dev",
+     "audience": "flyerbase-auth", "kind": "workload",
+     "jwksUrl": "https://kubernetes.default.svc/openid/v1/jwks",
+     "caFile": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+     "tokenFile": "/var/run/secrets/kubernetes.io/serviceaccount/token"}
   ],
+  "agents": [
+    {"name": "flyer-extractor", "revision": "flyer-extractor-7557e33650",
+     "workload": "system:serviceaccount:fb-demo-dev:flyer-extractor",
+     "scopes": ["flyers:read", "events:write"], "triggers": ["dev.flyerbase.object.v1.finalized"]},
+    {"name": "flyer-checker", "revision": "flyer-checker-31694607da",
+     "workload": "system:serviceaccount:fb-demo-dev:flyer-checker",
+     "scopes": ["events:read", "events:check"]}
+  ],
+  "workloads": [
+    {"name": "publisher", "workload": "system:serviceaccount:fb-demo-dev:publisher", "roles": ["publisher"]},
+    {"name": "demo-host", "workload": "system:serviceaccount:fb-demo-dev:flyer-demo", "roles": ["admin", "demo-host"]}
+  ],
+  "eventStreams": ["FB_DEMO_DEV_STORAGE"],
   "maxHops": 4
 }

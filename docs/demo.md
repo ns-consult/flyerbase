@@ -17,6 +17,9 @@ installs the model gateway and the two agents with
 [`hack/demo/values.yaml`](../hack/demo/values.yaml). CI runs it on every
 change to the platform or the demo (`.github/workflows/e2e.yml`).
 
+The same story runs in a browser at [demo.flyer-base.com](https://demo.flyer-base.com/),
+on the GKE dev cluster ([`deploy/demo`](../deploy/demo/README.md)).
+
 ## The pieces
 
 | Piece | What it is | Where |

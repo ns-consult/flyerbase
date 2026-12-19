@@ -1,0 +1,76 @@
+# The demo's host (examples/flyer-triage/cmd/flyer-demo): the web page and a
+# narrow proxy to the Data and Storage APIs, at demo.flyer-base.com. It signs
+# in as the workload "demo-host" (deploy/identity/auth-config.json) to make
+# Carol an approver and to sweep old events.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyer-demo
+---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: flyer-demo
+  labels:
+    app.kubernetes.io/name: flyer-demo
+    app.kubernetes.io/part-of: flyerbase
+spec:
+  template:
+    metadata:
+      annotations:
+        # One pod: the sweeper keeps its clock in memory.
+        autoscaling.knative.dev/min-scale: "1"
+        autoscaling.knative.dev/max-scale: "1"
+    spec:
+      serviceAccountName: flyer-demo
+      containers:
+        - name: flyer-demo
+          image: flyer-triage
+          command: ["/flyer-demo"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: flyerbase-token
+              mountPath: /var/run/secrets/flyerbase
+              readOnly: true
+      volumes:
+        - name: flyerbase-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: flyerbase-auth
+                  expirationSeconds: 3600
+                  path: token
+---
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: ClusterDomainClaim
+metadata:
+  name: demo.flyer-base.com
+spec:
+  namespace: fb-demo-dev
+---
+apiVersion: serving.knative.dev/v1beta1
+kind: DomainMapping
+metadata:
+  name: demo.flyer-base.com
+spec:
+  ref:
+    apiVersion: serving.knative.dev/v1
+    kind: Service
+    name: flyer-demo
