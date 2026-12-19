@@ -1,0 +1,222 @@
+{{ define "main" }}
+{{ $d := hugo.Data.compare }}
+{{/* The comparison page. Content comes from data/compare.yaml, behaviour from
+     assets/js/fb-compare.js. The whole matrix and every side-by-side panel are
+     rendered here, so the page reads without JavaScript; the script picks one
+     alternative at a time and animates the map and the marks. */}}
+{{ $marks := dict
+  "yes" (dict "icon" "fa-solid fa-circle-check" "label" "Yes")
+  "part" (dict "icon" "fa-solid fa-circle-half-stroke" "label" "Partly")
+  "no" (dict "icon" "fa-regular fa-circle" "label" "No")
+}}
+
+<section class="fb-hero fb-hero--short fc-hero" data-fc="map">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <div class="row align-items-center g-5">
+      <div class="col-lg-7">
+        <span class="fb-pill"><i class="fa-solid fa-scale-balanced"></i> How Flyerbase compares</span>
+        <h1 class="fb-hero__title">Same promise as Firebase. <span class="fb-grad">Different foundation.</span></h1>
+        <p class="fb-hero__lead">
+          Supabase, Appwrite, PocketBase and Convex all chase the Firebase
+          experience by putting a database at the centre. Flyerbase puts an
+          event log there instead, and runs it on your own Kubernetes. Here is
+          what that buys you, what it costs, and when to pick something else.
+        </p>
+        <div class="fb-hero__actions">
+          <a class="btn btn-lg fb-btn-primary" href="#matrix">Compare side by side <i class="fa-solid fa-arrow-down ms-1"></i></a>
+          <a class="btn btn-lg fb-btn-ghost" href="#catch">The honest catch</a>
+        </div>
+      </div>
+      <div class="col-lg-5">
+        {{/* Plot area: x 40..330, y 280..40 */}}
+        <figure class="fc-map-wrap">
+          <svg class="fc-map" viewBox="0 0 360 330" role="img" aria-label="A map with database at the core on the left and events at the core on the right, hosted for you at the bottom and your own Kubernetes at the top. Firebase, Supabase, PocketBase, Convex and Appwrite sit on the database side. Knative and Dapr sit top right as plumbing. Flyerbase sits top right as a full backend.">
+            <defs>
+              <radialGradient id="fcg" cx="50%" cy="50%" r="50%">
+                <stop offset="0" stop-color="#00c2ff" stop-opacity=".55"/><stop offset="1" stop-color="#5b3df5" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <rect class="fc-map__zone" x="185" y="40" width="145" height="120" rx="12"/>
+            <line class="fc-map__axis" x1="40" y1="280" x2="330" y2="280"/>
+            <line class="fc-map__axis" x1="40" y1="280" x2="40" y2="40"/>
+            <text class="fc-map__tick" x="40" y="300">Database at the core</text>
+            <text class="fc-map__tick" x="330" y="300" text-anchor="end">Events at the core</text>
+            <text class="fc-map__tick" x="30" y="280" transform="rotate(-90 30 280)">Hosted for you</text>
+            <text class="fc-map__tick" x="30" y="40" text-anchor="end" transform="rotate(-90 30 40)">Your Kubernetes</text>
+            {{ range $i, $p := $d.map }}
+            {{ $x := add 40 (mul $p.x 290) }}{{ $y := sub 280 (mul $p.y 240) }}
+            <g class="fc-dot{{ if $p.us }} fc-dot--us{{ end }}{{ if $p.parts }} fc-dot--parts{{ end }}" style="--fc-i: {{ $i }}" transform="translate({{ $x }} {{ $y }})">
+              {{ if $p.us }}<circle class="fc-dot__glow" r="30"/>{{ end }}
+              <circle class="fc-dot__core" r="{{ if $p.us }}9{{ else }}6{{ end }}"/>
+              <text y="{{ if $p.us }}26{{ else }}-12{{ end }}" text-anchor="{{ if gt $x 280 }}end{{ else }}middle{{ end }}" dx="{{ if gt $x 280 }}10{{ else }}0{{ end }}">{{ $p.name }}</text>
+            </g>
+            {{ end }}
+          </svg>
+          <figcaption class="fc-map__cap">Our reading of where each one sits, not a benchmark. The dashed ring is plumbing, not a backend.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{/* The five differences */}}
+<section class="fb-section">
+  <div class="container">
+    <h2 class="fb-section__title">Five things that set Flyerbase apart</h2>
+    <p class="fb-section__lead">
+      Each one follows from the same choice: every write is an event on a
+      durable log, and everything else is built by reading it.
+    </p>
+    <div class="row g-4 justify-content-center">
+      {{ range $d.edges }}
+      <div class="col-md-6 col-lg-4"><div class="fb-card h-100 fc-rise">
+        <div class="fb-card__icon"><i class="{{ .icon }}"></i></div>
+        <h3>{{ .title }}</h3>
+        <p>{{ .text }}</p>
+      </div></div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+{{/* The matrix and the side-by-side panels */}}
+<section class="fb-section fb-section--dark" id="matrix">
+  <div class="container">
+    <h2 class="fb-section__title">Side by side</h2>
+    <p class="fb-section__lead">
+      Pick one to hold up against Flyerbase. Select any mark to read why.
+      Facts about other projects were checked on {{ (time $d.checked).Format "2 January 2006" }}.
+    </p>
+
+    <div class="fc" data-fc="matrix">
+      <div class="fc-picks" role="tablist" aria-label="Compare Flyerbase with">
+        {{ range $i, $a := $d.alternatives }}
+        <button class="fc-pick{{ if eq $i 0 }} is-active{{ end }}" type="button" role="tab" id="fc-tab-{{ $a.key }}"
+                aria-selected="{{ if eq $i 0 }}true{{ else }}false{{ end }}" aria-controls="fc-panel-{{ $a.key }}"
+                tabindex="{{ if eq $i 0 }}0{{ else }}-1{{ end }}" data-alt="{{ $a.key }}">
+          <i class="{{ $a.icon }}" aria-hidden="true"></i><span>{{ $a.name }}</span>
+        </button>
+        {{ end }}
+      </div>
+
+      <div class="fc-table-wrap">
+        <table class="fc-table">
+          <caption class="visually-hidden">Capabilities of Flyerbase and the alternatives</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="fc-table__cap">Capability</th>
+              <th scope="col" class="fc-col--fb">Flyerbase</th>
+              {{ range $d.alternatives }}<th scope="col" data-alt="{{ .key }}">{{ .name }}</th>{{ end }}
+            </tr>
+          </thead>
+          <tbody>
+            {{ range $r := $d.rows }}
+            <tr>
+              <th scope="row" class="fc-table__cap">{{ $r.label }}</th>
+              {{ $fb := index $r "fb" }}{{ $m := index $marks (index $fb 0) }}
+              <td class="fc-col--fb"><span class="fc-mark fc-mark--{{ index $fb 0 }}" title="{{ index $fb 1 }}"><i class="{{ $m.icon }}" aria-hidden="true"></i><span class="visually-hidden">{{ $m.label }}: {{ index $fb 1 }}</span></span></td>
+              {{ range $a := $d.alternatives }}
+              {{ $c := index $r $a.key }}{{ $m := index $marks (index $c 0) }}
+              <td data-alt="{{ $a.key }}"><button type="button" class="fc-mark fc-mark--{{ index $c 0 }}" data-alt="{{ $a.key }}" data-row="{{ $r.key }}" title="{{ index $c 1 }}"><i class="{{ $m.icon }}" aria-hidden="true"></i><span class="visually-hidden">{{ $a.name }}, {{ $r.label }}: {{ $m.label }}</span></button></td>
+              {{ end }}
+            </tr>
+            {{ end }}
+          </tbody>
+        </table>
+        <p class="fc-legend" aria-hidden="true">
+          <span><i class="fa-solid fa-circle-check fc-mark--yes"></i> Yes</span>
+          <span><i class="fa-solid fa-circle-half-stroke fc-mark--part"></i> Partly</span>
+          <span><i class="fa-regular fa-circle fc-mark--no"></i> No</span>
+        </p>
+      </div>
+
+      {{ range $i, $a := $d.alternatives }}
+      <div class="fc-panel" role="tabpanel" id="fc-panel-{{ $a.key }}" aria-labelledby="fc-tab-{{ $a.key }}" data-alt="{{ $a.key }}">
+        <header class="fc-panel__head">
+          <div class="fc-panel__badge"><i class="{{ $a.icon }}" aria-hidden="true"></i></div>
+          <div>
+            <h3>Flyerbase and {{ $a.name }}</h3>
+            <p class="fc-panel__kind">{{ $a.name }}: {{ $a.kind }}</p>
+          </div>
+        </header>
+        <p class="fc-panel__blurb">{{ $a.blurb }}</p>
+        <div class="fc-vs">
+          <div class="fc-vs__head" aria-hidden="true"><span></span><span class="fc-vs__us">Flyerbase</span><span>{{ $a.name }}</span></div>
+          {{ range $r := $d.rows }}
+          {{ $fb := index $r "fb" }}{{ $c := index $r $a.key }}
+          <div class="fc-vs__row" data-row="{{ $r.key }}">
+            <div class="fc-vs__label">{{ $r.label }}</div>
+            <div class="fc-vs__cell fc-vs__cell--us"><span class="fc-vs__who">Flyerbase</span><i class="{{ (index $marks (index $fb 0)).icon }} fc-mark--{{ index $fb 0 }}" aria-hidden="true"></i> <span class="visually-hidden">{{ (index $marks (index $fb 0)).label }}.</span> {{ index $fb 1 }}</div>
+            <div class="fc-vs__cell"><span class="fc-vs__who">{{ $a.name }}</span><i class="{{ (index $marks (index $c 0)).icon }} fc-mark--{{ index $c 0 }}" aria-hidden="true"></i> <span class="visually-hidden">{{ (index $marks (index $c 0)).label }}.</span> {{ index $c 1 }}</div>
+          </div>
+          {{ end }}
+        </div>
+        <div class="row g-3 fc-verdict">
+          <div class="col-md-6"><div class="fc-verdict__card">
+            <h4><i class="{{ $a.icon }} me-1" aria-hidden="true"></i> Pick {{ $a.name }} if</h4>
+            <p>{{ $a.pick }}</p>
+          </div></div>
+          <div class="col-md-6"><div class="fc-verdict__card fc-verdict__card--us">
+            <h4><i class="fa-solid fa-paper-plane me-1" aria-hidden="true"></i> Pick Flyerbase if</h4>
+            <p>{{ $a.us }}</p>
+          </div></div>
+        </div>
+      </div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+{{/* The honest catch */}}
+<section class="fb-section" id="catch">
+  <div class="container">
+    <h2 class="fb-section__title">The honest catch</h2>
+    <p class="fb-section__lead">
+      A comparison that only lists wins isn't worth reading. These are the
+      reasons not to choose Flyerbase today.
+    </p>
+    <div class="row g-4">
+      <div class="col-md-4"><div class="fb-card h-100 fc-rise fc-catch">
+        <div class="fb-card__icon"><i class="fa-solid fa-seedling"></i></div>
+        <h3>It is days old</h3>
+        <p>The others have years of production use behind them. Flyerbase is pre-alpha: the design is written down and much of it runs, but nobody should bet a business on it yet.</p>
+      </div></div>
+      <div class="col-md-4"><div class="fb-card h-100 fc-rise fc-catch">
+        <div class="fb-card__icon"><i class="fa-solid fa-dharmachakra"></i></div>
+        <h3>It needs a cluster</h3>
+        <p>PocketBase starts in seconds and Supabase in minutes. Flyerbase needs Kubernetes. <code>make dev-up</code> builds one on your laptop, but production means running a cluster or paying for one.</p>
+      </div></div>
+      <div class="col-md-4"><div class="fb-card h-100 fc-rise fc-catch">
+        <div class="fb-card__icon"><i class="fa-solid fa-layer-group"></i></div>
+        <h3>More moving parts</h3>
+        <p>Assembling CNCF projects means more pieces to watch than one binary. GitOps and operators do the heavy lifting, but someone still owns the platform.</p>
+      </div></div>
+    </div>
+    <div class="text-center mt-5">
+      <a class="btn btn-lg fb-btn-primary" href="{{ relref . "/migrate" }}">See the way in from Firebase <i class="fa-solid fa-arrow-right ms-1"></i></a>
+      <a class="btn btn-lg fb-btn-outline ms-2" href="{{ relref . "/docs/architecture/spec" }}">Read the architecture</a>
+    </div>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt fc-sources">
+  <div class="container">
+    <h2 class="h5">Sources</h2>
+    <p>
+      Checked on {{ (time $d.checked).Format "2 January 2006" }}. Projects change
+      fast; if something here is out of date, please open an issue on
+      <a href="{{ site.Params.github_repo }}">GitHub</a>. Product names are
+      trademarks of their owners, and Flyerbase is not affiliated with any of them.
+    </p>
+    <ul>
+      {{ range $d.sources }}<li><a href="{{ .url }}" rel="noopener">{{ .name }}</a></li>{{ end }}
+    </ul>
+  </div>
+</section>
+
+{{ with resources.Get "js/fb-compare.js" }}
+  {{ $js := . | js.Build (dict "minify" true "target" "es2019") | fingerprint }}
+  <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" defer></script>
+{{ end }}
+{{ end }}

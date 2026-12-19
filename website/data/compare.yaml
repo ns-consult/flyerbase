@@ -1,0 +1,249 @@
+# The /compare/ page (layouts/compare/list.html, assets/js/fb-compare.js).
+# Marks: yes, part or no. Keep notes short and checkable, and keep `checked`
+# current: facts about other projects go stale. Sources are listed at the end.
+checked: 2026-12-19
+
+# The hero's positioning map: x runs from "database at the core" (0) to
+# "events at the core" (1), y from "hosted for you" (0) to "runs on your
+# Kubernetes" (1). It is a reading, not a measurement, and the page says so.
+map:
+  - { name: Firebase, x: 0.28, y: 0.08 }
+  - { name: Supabase, x: 0.12, y: 0.42 }
+  - { name: Appwrite, x: 0.4, y: 0.6 }
+  - { name: PocketBase, x: 0.16, y: 0.24 }
+  - { name: Convex, x: 0.5, y: 0.22 }
+  - { name: Knative + Dapr, x: 0.8, y: 0.96, parts: true }
+  - { name: Flyerbase, x: 0.92, y: 0.84, us: true }
+
+alternatives:
+  - key: firebase
+    name: Firebase
+    icon: fa-solid fa-fire
+    kind: Google's hosted app backend
+    blurb: >-
+      The product that set the bar: documents, realtime listeners, functions
+      on change and security rules outside your code. Flyerbase copies the
+      developer experience on purpose.
+    pick: >-
+      You want a fully managed backend today, you are happy on Google Cloud,
+      and you never need to run it yourself.
+    us: >-
+      You want the same model on your own cluster, a history of every write
+      you can replay, and rules and functions that roll out by canary
+      instead of straight to live.
+  - key: supabase
+    name: Supabase
+    icon: fa-solid fa-bolt
+    kind: Postgres development platform
+    blurb: >-
+      Postgres with auth, storage, Edge Functions and realtime around it. The
+      most popular open source Firebase alternative, and the database is the
+      centre of everything.
+    pick: >-
+      Your app is relational at heart, you want SQL and row level security,
+      and hosted Supabase or Docker Compose suits you.
+    us: >-
+      Your app is driven by events, you want Postgres as a view you can
+      rebuild rather than the source of truth, or you want Kubernetes as the native
+      home rather than a community port.
+  - key: appwrite
+    name: Appwrite
+    icon: fa-solid fa-cubes
+    kind: Self-hostable backend suite
+    blurb: >-
+      A broad Firebase-style feature set: databases, auth, storage, functions,
+      messaging and sites. Postgres became its default database in 2.0, and an
+      official Helm chart arrived in October 2026.
+    pick: >-
+      You want the widest set of ready-made features, a polished console,
+      and a single team's product to run yourself.
+    us: >-
+      You want events as the core rather than a notification on the side,
+      functions without a privileged executor pod, and safe rollouts for
+      rules and functions.
+  - key: pocketbase
+    name: PocketBase
+    icon: fa-solid fa-box
+    kind: Backend in one Go binary
+    blurb: >-
+      SQLite, auth, files, realtime and an admin UI in a single file you can
+      run in seconds. Hard to beat for small apps and prototypes.
+    pick: >-
+      One server is enough, you want almost nothing to operate, and you are
+      comfortable on a project before its 1.0.
+    us: >-
+      You need to scale out across nodes, keep state out of the serving
+      process, or run many teams' functions and agents on one platform.
+  - key: convex
+    name: Convex
+    icon: fa-solid fa-wave-square
+    kind: Reactive database with TypeScript functions
+    blurb: >-
+      Queries and mutations are TypeScript functions, and every query is
+      reactive. The backend is source available and self-hostable, but the
+      company recommends its cloud for high availability.
+    pick: >-
+      You build in TypeScript, love end-to-end reactivity, and are happy on
+      a hosted service.
+    us: >-
+      You want an Apache 2.0 stack you run yourself, any function language
+      that Buildpacks can build, and authorization kept outside function code.
+  - key: plumbing
+    name: Knative + Dapr
+    icon: fa-solid fa-diagram-project
+    kind: CNCF event and function plumbing
+    blurb: >-
+      Knative runs and scales functions and routes events; Dapr gives
+      services portable building blocks and durable workflows. OpenFunction
+      combines similar parts. None of them is an app backend.
+    pick: >-
+      You are building your own platform and want the parts, not the
+      opinions.
+    us: >-
+      You want those parts already assembled into a backend, with a document
+      API, listeners, rules, identity and an SDK. Flyerbase runs on Knative
+      and Dapr is an optional runtime inside your functions.
+
+# One row per capability. `fb` is Flyerbase; the others are keyed as above.
+rows:
+  - key: log
+    label: Every change kept as a replayable event
+    fb: [yes, "Writes go to an ordered NATS JetStream log first. Tables, listeners, triggers and audit all read that log, and any view can be rebuilt from it."]
+    firebase: [no, "Firestore keeps the latest version of each document. Triggers see a change once; there is no history to replay."]
+    supabase: [part, "The Postgres write-ahead log feeds Realtime and replication, but it is not kept as an app history you can replay."]
+    appwrite: [no, "Events go to functions, webhooks and Realtime when they happen, and are not kept."]
+    pocketbase: [no, "SQLite holds the current rows. Hooks see each change inside the process."]
+    convex: [part, "Built on a transaction log that powers reactive queries and streaming export, but not replay into your functions."]
+    plumbing: [part, "Knative Brokers and Dapr pub/sub carry events. History and replay depend on the broker you choose."]
+  - key: db
+    label: Document database with queries
+    fb: [yes, "Document API with queries, indexes and transactions, projected into Postgres on CloudNativePG."]
+    firebase: [yes, "Firestore, with queries, indexes and transactions."]
+    supabase: [yes, "Full Postgres and SQL, the strongest query story here."]
+    appwrite: [yes, "Databases API over Postgres (default since 2.0), MariaDB or MongoDB."]
+    pocketbase: [yes, "SQLite collections with filter and sort expressions."]
+    convex: [yes, "Document database queried from TypeScript functions."]
+    plumbing: [no, "No database. You bring your own."]
+  - key: realtime
+    label: Realtime listeners and offline cache
+    fb: [yes, "Listeners are fed from the log, and the web SDK reads from a local cache and queues writes made offline."]
+    firebase: [yes, "Realtime listeners and offline persistence, the model Flyerbase follows."]
+    supabase: [part, "Realtime for Postgres changes, broadcast and presence. Offline caching is left to the app."]
+    appwrite: [part, "Realtime subscriptions to events. Offline caching is left to the app."]
+    pocketbase: [part, "Realtime subscriptions over server-sent events, one server only."]
+    convex: [yes, "Every query is reactive by default."]
+    plumbing: [no, "Nothing for clients."]
+  - key: functions
+    label: Functions fired by data changes
+    fb: [yes, "Knative functions built from source with Buildpacks, fired by triggers on the log, with retries, dead letters, schedules and task queues."]
+    firebase: [yes, "Cloud Functions triggers on Firestore, Auth and Storage."]
+    supabase: [part, "Deno Edge Functions, called from Database Webhooks or Postgres triggers."]
+    appwrite: [yes, "Functions run on events, schedules or HTTP."]
+    pocketbase: [part, "Go or JavaScript hooks that run inside the one process."]
+    convex: [yes, "Mutations, actions and scheduled functions, in TypeScript."]
+    plumbing: [yes, "Knative Serving and Eventing do this well. Flyerbase is built on them."]
+  - key: rules
+    label: Authorization kept outside your code
+    fb: [yes, "Cedar policies plus OpenFGA relationships, stored as versioned rulesets and also used as query filters."]
+    firebase: [yes, "Security Rules, in their own language."]
+    supabase: [yes, "Postgres row level security, written in SQL."]
+    appwrite: [part, "Permissions and roles on collections and documents."]
+    pocketbase: [part, "API rules: one filter expression per collection and action."]
+    convex: [no, "Checks are written inside each function."]
+    plumbing: [part, "Dapr access policies cover service calls, not app data."]
+  - key: rollout
+    label: Canary, shadow runs and instant rollback
+    fb: [yes, "Functions, rules, flags and agent prompts roll out as revisions: blue-green, weighted canary, shadow dry runs and real events replayed against a pull request."]
+    firebase: [part, "Rules and functions deploy straight to live. Remote Config has percentage rollouts."]
+    supabase: [part, "Preview branches per pull request. Production deploys go straight to live."]
+    appwrite: [part, "You can switch a function back to an older deployment. No traffic split or dry run."]
+    pocketbase: [no, "Replace the binary or the hook files and restart."]
+    convex: [part, "Preview deployments. Pushes to production go straight to live."]
+    plumbing: [part, "Knative splits traffic between revisions. Everything else is yours to wire."]
+  - key: agents
+    label: Agents as first-class workers
+    fb: [yes, "An agent is an event consumer with its own identity. Delegated permissions can only narrow, rules can hold an action for human approval, and prompts roll out by canary."]
+    firebase: [part, "Genkit and Firebase AI Logic help your app call models. Agents are not principals in the rules."]
+    supabase: [part, "pgvector and an MCP server for tools. No agent identity in the platform."]
+    appwrite: [part, "An MCP server for tools. No agent identity in the platform."]
+    pocketbase: [no, "Nothing built in."]
+    convex: [part, "An Agent component for threads and tools inside your functions."]
+    plumbing: [part, "Dapr Agents 1.0 gives durable agent workflows, with no app backend around them."]
+  - key: k8s
+    label: Runs on your Kubernetes
+    fb: [yes, "Kubernetes native: CRDs, operators and GitOps with Argo CD, on any conformant cluster."]
+    firebase: [no, "Google hosted only. The Emulator Suite runs locally for tests."]
+    supabase: [part, "The official way to self-host is Docker Compose. Kubernetes charts are community maintained."]
+    appwrite: [part, "Official Helm chart since October 2026. The function executor needs a privileged pod."]
+    pocketbase: [part, "Runs in a pod, but as one replica. It does not scale out."]
+    convex: [part, "Self-host with Docker or a binary. The cloud is recommended for high availability."]
+    plumbing: [yes, "Native. These projects are Kubernetes."]
+  - key: license
+    label: Open source license
+    fb: [yes, "Apache 2.0, built from CNCF projects."]
+    firebase: [no, "A proprietary service. The SDKs are open source."]
+    supabase: [yes, "Apache 2.0."]
+    appwrite: [yes, "BSD 3-Clause."]
+    pocketbase: [yes, "MIT."]
+    convex: [part, "FSL-1.1-Apache-2.0: source available, and each release becomes Apache 2.0 after two years."]
+    plumbing: [yes, "Apache 2.0, CNCF Graduated."]
+  - key: start
+    label: Minutes to a first app
+    fb: [part, "Needs a Kubernetes cluster. One command, make dev-up, builds a local kind cluster with everything on it."]
+    firebase: [yes, "Minutes, in the console."]
+    supabase: [yes, "Minutes, hosted or with Docker."]
+    appwrite: [yes, "Minutes, hosted or with Docker."]
+    pocketbase: [yes, "Seconds: download one file and run it."]
+    convex: [yes, "Minutes, with npx convex dev."]
+    plumbing: [part, "Quick to install, but you still have to build the backend."]
+  - key: mature
+    label: Proven in production
+    fb: [no, "Pre-alpha. The design is complete and much of it runs, but it is days old. Not for production yet."]
+    firebase: [yes, "Since 2011, at Google scale."]
+    supabase: [yes, "In production since 2020, at large scale."]
+    appwrite: [yes, "In production since 2019."]
+    pocketbase: [part, "Widely used, but before 1.0, so upgrades can break."]
+    convex: [yes, "A production hosted service."]
+    plumbing: [yes, "Both are CNCF Graduated and widely run."]
+
+# The five differences, shown as cards.
+edges:
+  - icon: fa-solid fa-timeline
+    title: Events at the core
+    text: >-
+      The log is the source of truth and the database is a view of it. Replays,
+      audits, new indexes and dry runs come from the same stream, so they are
+      features, not projects.
+  - icon: fa-solid fa-code-branch
+    title: Safe change built in
+    text: >-
+      Functions, rules, flags and prompts ship as revisions. Shadow them on
+      real traffic, canary by percent, and roll back in one step.
+  - icon: fa-solid fa-robot
+    title: Built for agents
+    text: >-
+      Agents get identities, budgets and delegated permissions that can only
+      narrow. Risky actions wait in the rules for a person to approve.
+  - icon: fa-solid fa-shield-halved
+    title: Rules kept apart
+    text: >-
+      Cedar policies and OpenFGA relationships, versioned and tested on their
+      own, and turned into query filters so lists only return what you may read.
+  - icon: fa-solid fa-dharmachakra
+    title: CNCF all the way down
+    text: >-
+      NATS, Knative, Buildpacks, CloudNativePG, Envoy Gateway, Argo CD and
+      flagd. Every seam is an open protocol, on any cluster you like.
+
+sources:
+  - { name: "Supabase: self-hosting", url: "https://supabase.com/docs/guides/self-hosting" }
+  - { name: "Supabase: community Kubernetes project", url: "https://github.com/supabase-community/supabase-kubernetes" }
+  - { name: "Supabase: branching", url: "https://supabase.com/docs/guides/deployment/branching" }
+  - { name: "Appwrite: Helm chart announcement (October 2026)", url: "https://appwrite.io/blog/post/announcing-appwrite-helm-chart" }
+  - { name: "Appwrite 2.0: Postgres by default", url: "https://appwrite.io/blog/post/appwrite-2-0-postgres-by-default" }
+  - { name: "PocketBase: scaling discussion", url: "https://github.com/pocketbase/pocketbase/discussions/14" }
+  - { name: "Convex: self-hosting", url: "https://docs.convex.dev/self-hosting" }
+  - { name: "Convex: open source backend and license", url: "https://github.com/get-convex/convex-backend" }
+  - { name: "Firebase: manage and deploy Security Rules", url: "https://firebase.google.com/docs/rules/manage-deploy" }
+  - { name: "CNCF: OpenFunction", url: "https://www.cncf.io/projects/openfunction/" }
+  - { name: "CNCF: Dapr Agents 1.0", url: "https://www.cncf.io/announcements/2026/03/23/general-availability-of-dapr-agents-delivers-production-reliability-for-enterprise-ai/" }

@@ -1,0 +1,157 @@
+// The /compare/ page (layouts/compare/list.html, assets/js/fb-compare.js).
+$fc-yes: #34d399;
+$fc-part: #fbbf24;
+$fc-no: #7b8bb3;
+
+// ---------------------------------------------------------------------------
+// Hero map.
+.fc-map-wrap { margin: 0; }
+.fc-map { width: 100%; max-width: 440px; height: auto; display: block; margin: 0 auto; overflow: visible; }
+.fc-map__axis { stroke: rgba(143, 227, 255, 0.35); stroke-width: 1.5; }
+.fc-map__tick { fill: #8fa3cf; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }
+.fc-map__zone { fill: rgba(0, 194, 255, 0.06); stroke: rgba(0, 194, 255, 0.25); stroke-dasharray: 4 5; }
+.fc-map__cap { color: #8fa3cf; font-size: 0.85rem; text-align: center; margin-top: 0.5rem; }
+.fc-dot {
+  .fc-dot__core { fill: #c8d3ee; }
+  text { fill: #dbe5fb; font-size: 12px; font-weight: 600; }
+  &--parts .fc-dot__core { fill: transparent; stroke: #8fe3ff; stroke-width: 2; stroke-dasharray: 3 3; }
+  &--us {
+    .fc-dot__core { fill: #00c2ff; filter: drop-shadow(0 0 8px rgba(0, 194, 255, 0.9)); }
+    .fc-dot__glow { fill: url(#fcg); }
+    text { fill: #fff; font-size: 14px; font-weight: 800; }
+  }
+}
+// The dots start in the middle and drift out to their places. A CSS
+// transform on an SVG <g> replaces its transform attribute, so the motion is
+// on the children instead.
+.fc-hero.is-waiting .fc-dot > * { opacity: 0; }
+.fc-hero.is-playing .fc-dot > * {
+  animation: fc-in 0.7s cubic-bezier(.2, .8, .3, 1.2) both;
+  animation-delay: calc(var(--fc-i) * 0.22s);
+}
+.fc-hero.is-done .fc-dot--us .fc-dot__glow { animation: fc-pulse 2.8s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+@keyframes fc-in { from { opacity: 0; transform: scale(0.2); } to { opacity: 1; transform: none; } }
+@keyframes fc-pulse { 50% { opacity: 0.45; transform: scale(1.25); } }
+
+.fc-rise.is-waiting { opacity: 0; transform: translateY(18px); transition: opacity 0.5s ease, transform 0.5s ease; }
+.fc-rise.is-waiting.is-in { opacity: 1; transform: none; }
+
+// ---------------------------------------------------------------------------
+// Picks.
+.fc { color: #dbe5fb; }
+.fc-picks {
+  display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; margin-bottom: 1.5rem;
+  @media (max-width: 767.98px) { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; padding-bottom: 0.4rem; }
+}
+.fc-pick {
+  display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap;
+  background: rgba(255, 255, 255, 0.04); color: #9fb2da; border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px; padding: 0.5rem 1rem; font-weight: 600;
+  transition: background 0.2s, border-color 0.2s, color 0.2s, transform 0.2s;
+  &:hover { color: #fff; border-color: rgba(143, 227, 255, 0.5); transform: translateY(-1px); }
+  &:focus-visible { outline: 2px solid #00c2ff; outline-offset: 2px; }
+  &.is-active { color: #fff; background: rgba(0, 194, 255, 0.16); border-color: #00c2ff; box-shadow: 0 0 18px rgba(0, 194, 255, 0.25); }
+}
+
+// ---------------------------------------------------------------------------
+// Matrix.
+.fc-table-wrap { overflow-x: auto; margin-bottom: 2rem; }
+.fc-table {
+  width: 100%; border-collapse: separate; border-spacing: 0; min-width: 760px;
+  th, td { padding: 0.6rem 0.5rem; border-bottom: 1px solid rgba(255, 255, 255, 0.08); text-align: center; vertical-align: middle; }
+  thead th { color: #8fa3cf; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+  &__cap { text-align: left !important; color: #dbe5fb; font-weight: 600; font-size: 0.95rem; min-width: 14rem; }
+  thead .fc-table__cap { color: #8fa3cf; }
+  .fc-col--fb { background: rgba(0, 194, 255, 0.08); }
+  thead .fc-col--fb { color: #fff; border-radius: 0.6rem 0.6rem 0 0; }
+  td.is-sel, th.is-sel { background: rgba(255, 255, 255, 0.07); }
+  thead th.is-sel { color: #fff; }
+}
+// Without JavaScript the matrix shows every column. With it, a phone shows
+// Flyerbase and the picked alternative only.
+@media (max-width: 767.98px) {
+  .fc.is-js .fc-table { min-width: 0; }
+  .fc.is-js .fc-table th[data-alt]:not(.is-sel), .fc.is-js .fc-table td[data-alt]:not(.is-sel) { display: none; }
+  .fc.is-js .fc-table__cap { min-width: 0; }
+}
+.fc-mark {
+  display: inline-grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%;
+  background: transparent; border: 0; padding: 0; font-size: 1.2rem; line-height: 1;
+}
+button.fc-mark { cursor: pointer; transition: transform 0.15s, background 0.15s; }
+button.fc-mark:hover { transform: scale(1.2); background: rgba(255, 255, 255, 0.08); }
+button.fc-mark:focus-visible { outline: 2px solid #00c2ff; outline-offset: 1px; }
+.fc-mark--yes { color: $fc-yes; }
+.fc-mark--part { color: $fc-part; }
+.fc-mark--no { color: $fc-no; }
+.fc-table.is-waiting .fc-mark { opacity: 0; transform: scale(0.3); }
+.fc-table.is-waiting.is-in .fc-mark { opacity: 1; transform: none; transition: opacity 0.35s ease, transform 0.35s cubic-bezier(.2, .8, .3, 1.4); }
+@for $c from 2 through 8 {
+  .fc-table.is-waiting.is-in td:nth-child(#{$c}) .fc-mark { transition-delay: #{($c - 2) * 0.09}s; }
+}
+.fc-legend {
+  display: flex; gap: 1.25rem; justify-content: center; margin: 0.9rem 0 0; color: #8fa3cf; font-size: 0.85rem;
+  i { margin-right: 0.3rem; }
+}
+
+// ---------------------------------------------------------------------------
+// Side-by-side panel.
+.fc-panel {
+  background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(143, 227, 255, 0.15);
+  border-radius: 1.1rem; padding: 1.75rem; margin-bottom: 1.5rem;
+  &__head { display: flex; gap: 1rem; align-items: center; margin-bottom: 0.75rem;
+    h3 { color: #fff; font-weight: 800; margin: 0; font-size: 1.4rem; }
+  }
+  &__badge {
+    width: 3rem; height: 3rem; border-radius: 0.8rem; display: grid; place-items: center; flex: none;
+    background: $fb-grad; color: #fff; font-size: 1.25rem;
+  }
+  &__kind { color: #8fa3cf; margin: 0.15rem 0 0; font-size: 0.95rem; }
+  &__blurb { color: #c5d2ef; max-width: 52rem; margin-bottom: 1.25rem; }
+}
+.fc-vs {
+  &__head, &__row { display: grid; grid-template-columns: 13rem 1fr 1fr; gap: 1rem; }
+  &__head { color: #8fa3cf; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 0 0.6rem 0.5rem; }
+  &__us { color: #8fe3ff; }
+  &__row {
+    padding: 0.75rem 0.6rem; border-top: 1px solid rgba(255, 255, 255, 0.07); border-radius: 0.6rem;
+    transition: background 0.4s, box-shadow 0.4s;
+    &.is-hit { background: rgba(0, 194, 255, 0.12); box-shadow: inset 3px 0 0 #00c2ff; }
+  }
+  &__label { color: #fff; font-weight: 600; }
+  &__cell { color: #b8c6e6; font-size: 0.95rem; i { margin-right: 0.35rem; } }
+  &__cell--us { color: #dbe5fb; }
+  &__who { display: none; }
+  @media (max-width: 767.98px) {
+    &__head { display: none; }
+    &__row { grid-template-columns: 1fr; gap: 0.4rem; }
+    &__who { display: block; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #8fa3cf; }
+  }
+}
+.fc-panel.is-in .fc-vs__row { animation: fc-row 0.45s ease both; }
+@for $r from 1 through 12 {
+  .fc-panel.is-in .fc-vs__row:nth-child(#{$r + 1}) { animation-delay: #{$r * 0.04}s; }
+}
+@keyframes fc-row { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+
+.fc-verdict { margin-top: 1rem; }
+.fc-verdict__card {
+  height: 100%; border-radius: 0.9rem; padding: 1.1rem 1.25rem;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+  h4 { color: #fff; font-size: 1.05rem; font-weight: 700; }
+  p { color: #c5d2ef; margin: 0; }
+  &--us { background: rgba(0, 194, 255, 0.08); border-color: rgba(0, 194, 255, 0.4); }
+}
+
+// ---------------------------------------------------------------------------
+// Catch and sources.
+.fc-catch .fb-card__icon { background: linear-gradient(135deg, #f59e0b, #ef4444); }
+.fc-sources {
+  padding: 3rem 0;
+  p, li { color: #4a5875; font-size: 0.92rem; }
+  ul { columns: 2; @media (max-width: 767.98px) { columns: 1; } }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fc-dot > *, .fc-vs__row, .fc-mark, .fc-rise { animation: none !important; transition: none !important; }
+}
