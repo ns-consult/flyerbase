@@ -70,7 +70,7 @@ func TestHostedDemo(t *testing.T) {
 		t.Fatalf("hosted demo rules: %v", err)
 	}
 
-	model, err := os.ReadFile("../../hack/demo/models/vision.yaml")
+	model, err := os.ReadFile("models/vision.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

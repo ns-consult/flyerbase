@@ -173,6 +173,14 @@ modelgw:
   defaultBudget: 50000
   # Secret with provider credentials as env, such as ANTHROPIC_API_KEY.
   credentialsSecret: ""
+  # The gateway's own Kubernetes service account. On GKE, flyerbase-infra
+  # grants {namespace}/modelgw Vertex AI access through workload identity.
+  serviceAccount: modelgw
+  # Gemini on Vertex AI: the Google Cloud project, empty for none (then
+  # GEMINI_API_KEY from credentialsSecret is used, if set).
+  gemini:
+    project: ""
+    location: global
 
 # Agents, each run as a Function (templates/agents.yaml). The image holds
 # the program and its Agent manifest. For example, the flyer triage demo:
