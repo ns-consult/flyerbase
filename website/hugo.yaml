@@ -96,3 +96,7 @@ params:
         url: https://github.com/ns-consult/flyerbase
         icon: fa-brands fa-github
         desc: Code, issues and roadmap
+      - name: Infrastructure on GitHub
+        url: https://github.com/ns-consult/flyerbase-infra
+        icon: fa-solid fa-server
+        desc: OpenTofu for running Flyerbase on Google Cloud
