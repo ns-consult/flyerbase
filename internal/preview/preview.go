@@ -3,7 +3,7 @@
 // built from the pull request's head commit, with no trigger: the
 // dispatcher never delivers production events to it, and it takes no
 // production traffic. `flyerbase replay` then sends it recorded events as
-// dry runs next to the stable Function. Deleting the Functions labelled
+// dry runs next to the stable Function. Deleting the Functions labeled
 // with the pull request tears the preview down.
 package preview
 
