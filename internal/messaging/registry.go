@@ -40,7 +40,19 @@ var (
 	ErrNotFound = errors.New("not found")
 )
 
-var topicPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var (
+	topicPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	idPattern    = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	msgIDPattern = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
+)
+
+// validID checks a token id before it goes into a subject.
+func validID(id string) error {
+	if !idPattern.MatchString(id) {
+		return fmt.Errorf("%w: device id %q", ErrInvalid, id)
+	}
+	return nil
+}
 
 // MaxToken bounds a device token; a Web Push subscription is a small JSON
 // document.
@@ -242,6 +254,9 @@ func (e Env) unlinkUser(ctx context.Context, r *Registration, o event.Origin) er
 
 // Token reads a registration; tombstones read as ErrNotFound.
 func (e Env) Token(ctx context.Context, id string) (*Registration, error) {
+	if err := validID(id); err != nil {
+		return nil, err
+	}
 	r, err := decodeLast[Registration](ctx, e, e.tokenSubject(id))
 	if err != nil {
 		return nil, err
@@ -291,6 +306,9 @@ func (e Env) Subscribe(ctx context.Context, topic, tokenID string, o event.Origi
 // Unsubscribe removes a token from a topic.
 func (e Env) Unsubscribe(ctx context.Context, topic, tokenID string, o event.Origin) error {
 	if err := ValidTopic(topic); err != nil {
+		return err
+	}
+	if err := validID(tokenID); err != nil {
 		return err
 	}
 	_, err := e.publish(ctx, e.topicSubject(topic, tokenID), event.TopicUnsubscribed, o, Membership{TokenID: tokenID, Topic: topic, Removed: true})

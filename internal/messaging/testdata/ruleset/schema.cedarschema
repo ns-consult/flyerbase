@@ -1,0 +1,42 @@
+// Rules for the Messaging API tests.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Workload = {
+  roles: Set<String>,
+};
+entity Device = {
+  owner?: User,
+};
+entity Topic;
+entity Recipient = {
+  user: User,
+};
+entity Message;
+
+type RequestContext = {
+  now: datetime,
+};
+
+action registerDevice, manageDevice appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [Device],
+  context: RequestContext,
+};
+action subscribe appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [Topic],
+  context: RequestContext,
+};
+action send appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [Topic, Recipient, Device],
+  context: RequestContext,
+};
+action readReceipts appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [Message],
+  context: RequestContext,
+};

@@ -283,6 +283,9 @@ func (w *Worker) attempt(ctx context.Context, rc *Receipt, d Delivery) error {
 
 // Receipts reads a message's receipts so far.
 func (e Env) Receipts(ctx context.Context, messageID string) ([]Receipt, error) {
+	if !msgIDPattern.MatchString(messageID) {
+		return nil, fmt.Errorf("%w: message id %q", ErrInvalid, messageID)
+	}
 	st, err := e.JS.Stream(ctx, e.MessagesStream())
 	if err != nil {
 		return nil, err
