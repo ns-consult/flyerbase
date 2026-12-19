@@ -33,7 +33,7 @@ spec:
     maxScale: 10
     concurrency: 10
   trigger:
-    document:                   # or storage: {bucket: uploads, prefix: users}, schedule: {cron: "@daily"}, or task: {}
+    document:                   # or storage: {bucket: uploads, prefix: users}, schedule: {cron: "@daily"}, task: {}, or config: {set: web}
       path: events/{id}
       events: [created, updated]    # empty means every write
   delivery:

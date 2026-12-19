@@ -29,6 +29,10 @@ func TestCompile(t *testing.T) {
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_TASKS", Filter: "fb.demo.dev.task.q.f", Types: []string{event.TaskDispatched}}},
 		{"task queue", v1alpha1.FunctionTrigger{Task: &v1alpha1.TaskTrigger{Queue: "thumbnails"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_TASKS", Filter: "fb.demo.dev.task.q.thumbnails", Types: []string{event.TaskDispatched}}},
+		{"config set", v1alpha1.FunctionTrigger{Config: &v1alpha1.ConfigTrigger{Set: "web"}},
+			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_CONFIG", Filter: "fb.demo.dev.config.web", Types: []string{event.ConfigUpdated}}},
+		{"every config set", v1alpha1.FunctionTrigger{Config: &v1alpha1.ConfigTrigger{}},
+			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_CONFIG", Filter: "fb.demo.dev.config.*", Types: []string{event.ConfigUpdated}}},
 		{"whole bucket", v1alpha1.FunctionTrigger{Storage: &v1alpha1.StorageTrigger{Bucket: "uploads"}},
 			v1alpha1.CompiledTrigger{Stream: "FB_DEMO_DEV_STORAGE", Filter: "fb.demo.dev.bucket.uploads.obj.>", Types: []string{event.ObjectFinalized}}},
 	}
@@ -54,6 +58,8 @@ func TestCompile(t *testing.T) {
 		{Schedule: &v1alpha1.ScheduleTrigger{Cron: "@daily"}, Storage: &v1alpha1.StorageTrigger{Bucket: "b"}},
 		{Task: &v1alpha1.TaskTrigger{Queue: "Bad.Queue"}},
 		{Task: &v1alpha1.TaskTrigger{}, Schedule: &v1alpha1.ScheduleTrigger{Cron: "@daily"}},
+		{Config: &v1alpha1.ConfigTrigger{Set: "Web!"}},
+		{Config: &v1alpha1.ConfigTrigger{}, Task: &v1alpha1.TaskTrigger{}},
 	} {
 		if _, err := Compile("demo", "dev", "f", &bad); err == nil {
 			t.Errorf("%+v compiled", bad)

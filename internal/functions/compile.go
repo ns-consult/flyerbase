@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -28,15 +29,25 @@ func Compile(project, env, name string, t *v1alpha1.FunctionTrigger) (*v1alpha1.
 		return nil, nil
 	}
 	set := 0
-	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil} {
+	for _, ok := range []bool{t.Document != nil, t.Storage != nil, t.Schedule != nil, t.Task != nil, t.Config != nil} {
 		if ok {
 			set++
 		}
 	}
 	if set != 1 {
-		return nil, errors.New("set exactly one of document, storage, schedule or task")
+		return nil, errors.New("set exactly one of document, storage, schedule, task or config")
 	}
 	switch {
+	case t.Config != nil:
+		ce := config.Env{Project: project, Env: env}
+		filter := ce.Subject("*")
+		if t.Config.Set != "" {
+			if err := config.ValidSet(t.Config.Set); err != nil {
+				return nil, err
+			}
+			filter = ce.Subject(t.Config.Set)
+		}
+		return &v1alpha1.CompiledTrigger{Stream: ce.Stream(), Filter: filter, Types: []string{event.ConfigUpdated}}, nil
 	case t.Task != nil:
 		queue := t.Task.Queue
 		if queue == "" {

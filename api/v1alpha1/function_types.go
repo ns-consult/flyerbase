@@ -122,7 +122,7 @@ type Scaling struct {
 
 // FunctionTrigger is one kind of event source. Set exactly one member.
 //
-// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task)].exists_one(x, x)",message="set exactly one of document, storage, schedule or task"
+// +kubebuilder:validation:XValidation:rule="[has(self.document), has(self.storage), has(self.schedule), has(self.task), has(self.config)].exists_one(x, x)",message="set exactly one of document, storage, schedule, task or config"
 type FunctionTrigger struct {
 	// +optional
 	Document *DocumentTrigger `json:"document,omitempty"`
@@ -132,6 +132,19 @@ type FunctionTrigger struct {
 	Schedule *ScheduleTrigger `json:"schedule,omitempty"`
 	// +optional
 	Task *TaskTrigger `json:"task,omitempty"`
+	// +optional
+	Config *ConfigTrigger `json:"config,omitempty"`
+}
+
+// ConfigTrigger fires on each new revision of a flag set (issue #143), like
+// Firebase's onConfigUpdated. The event is config.v1.updated, whose data
+// lists the changed flag keys and carries the whole set.
+type ConfigTrigger struct {
+	// Set is the flag set's name; empty means every set.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=100
+	// +optional
+	Set string `json:"set,omitempty"`
 }
 
 // TaskTrigger delivers the tasks of a task queue (issue #140), like

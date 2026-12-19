@@ -342,6 +342,19 @@ spec:
                   Trigger selects the events delivered to the function. Without one the
                   function is only reachable over HTTP inside the cluster.
                 properties:
+                  config:
+                    description: |-
+                      ConfigTrigger fires on each new revision of a flag set (issue #143), like
+                      Firebase's onConfigUpdated. The event is config.v1.updated, whose data
+                      lists the changed flag keys and carries the whole set.
+                    properties:
+                      set:
+                        description: Set is the flag set's name; empty means every
+                          set.
+                        maxLength: 100
+                        pattern: ^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$
+                        type: string
+                    type: object
                   document:
                     description: |-
                       DocumentTrigger fires on document writes matching a path pattern such as
@@ -421,9 +434,10 @@ spec:
                     type: object
                 type: object
                 x-kubernetes-validations:
-                - message: set exactly one of document, storage, schedule or task
+                - message: set exactly one of document, storage, schedule, task or
+                    config
                   rule: '[has(self.document), has(self.storage), has(self.schedule),
-                    has(self.task)].exists_one(x, x)'
+                    has(self.task), has(self.config)].exists_one(x, x)'
             type: object
             x-kubernetes-validations:
             - message: set exactly one of image or source
