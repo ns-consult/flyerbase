@@ -69,6 +69,7 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 | Models and budgets | `model.v1.usage`, `budget.v1.exhausted` |
 | Swarms | `swarm.v1.loopDetected` |
 | Approvals | `approval.v1.requested`, `.granted`, `.denied` |
+| Schedules | `schedule.v1.fired` |
 
 All types are prefixed with `dev.flyerbase.`.
 

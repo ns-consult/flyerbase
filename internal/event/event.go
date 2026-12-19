@@ -64,6 +64,9 @@ const (
 	ApprovalRequested = TypePrefix + "approval.v1.requested"
 	ApprovalGranted   = TypePrefix + "approval.v1.granted"
 	ApprovalDenied    = TypePrefix + "approval.v1.denied"
+
+	// ScheduleFired: a schedule's time came (internal/schedule).
+	ScheduleFired = TypePrefix + "schedule.v1.fired"
 )
 
 // AuthType says what kind of principal caused an event.

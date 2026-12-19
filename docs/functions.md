@@ -226,6 +226,38 @@ ConfigMap; it can also be written by hand:
 Changing a trigger keeps its consumer's position; removing it deletes the
 consumer.
 
+### Schedules
+
+A trigger with `schedule` instead of `stream` and `filter` runs a function
+on a timetable, on JetStream message schedules
+([`internal/schedule`](../internal/schedule), issue #137):
+
+```json
+{"triggers": [{"name": "nightly-digest", "url": "http://digest.fb-demo-dev.svc.cluster.local",
+  "schedule": {"cron": "0 0 2 * * *", "timeZone": "America/New_York"}}]}
+```
+
+- `cron` has six fields, seconds first, or is a shorthand such as `@daily`
+  or `@hourly`; `timeZone` is an IANA zone (default UTC). Or set `every`, an
+  interval of at least `1s`, such as `"15m"`.
+- The dispatcher keeps one definition per schedule, named after the trigger,
+  on `fb.{p}.{e}.schedule.def.{name}` in the `FB_{P}_{E}_SCHEDULES` stream.
+  NATS publishes a `dev.flyerbase.schedule.v1.fired` event to
+  `fb.{p}.{e}.schedule.fired.{name}` each time it comes due, and the trigger
+  delivers it like any other event, with retries and dead letters. The data
+  is `{"schedule", "cron", "every", "timeZone"}`.
+- Each firing gets its own event id, `schedule-{name}-{sequence}`, and the
+  time it fired, so retries of one firing share an id and handlers can
+  deduplicate on it.
+- Every dispatcher replica applies the definitions after each reload. An
+  unchanged definition is left alone, so a reload does not restart an
+  interval. Removing the trigger removes its schedule. Fired events are kept
+  for 7 days.
+- A firing that comes due while the function is down is kept in the stream
+  and delivered once the function is back.
+
+A `trigger.schedule` on the `Function` resource is next.
+
 ## Metrics
 
 `flyerbase.dispatch.deliveries` and `flyerbase.dispatch.latency` by trigger

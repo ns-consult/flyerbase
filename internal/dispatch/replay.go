@@ -16,6 +16,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -188,7 +189,8 @@ func (r Replay) fromStream(ctx context.Context, t Trigger, each func(uint64, []b
 			return fmt.Errorf("replay: %w", err)
 		}
 		pending = md.NumPending
-		if md.Sequence.Stream > last || !each(md.Sequence.Stream, m.Data()) {
+		raw := schedule.Stamp(m.Headers(), m.Data(), md.Sequence.Stream, md.Timestamp)
+		if md.Sequence.Stream > last || !each(md.Sequence.Stream, raw) {
 			return nil
 		}
 	}

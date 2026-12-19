@@ -24,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/dispatch"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
+	"github.com/ns-consult/flyerbase/internal/schedule"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -67,6 +68,10 @@ func run() error {
 	dlqPrefix := fmt.Sprintf("%s.%s.%s.dlq", subject.Root, *project, *env)
 	if _, err := js.CreateOrUpdateStream(ctx, dispatch.DeadLetterConfig(dlqStream, dlqPrefix, *replicas)); err != nil {
 		return fmt.Errorf("dead letter stream: %w", err)
+	}
+	schedules := schedule.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
+	if err := schedules.Ensure(ctx); err != nil {
+		return fmt.Errorf("schedules stream: %w", err)
 	}
 	d := &dispatch.Dispatcher{JS: js, DeadLetterStream: dlqStream, DeadLetterPrefix: dlqPrefix}
 	defer d.Stop()
@@ -138,6 +143,13 @@ func run() error {
 		if err != nil {
 			slog.Error("parse config", "err", err)
 			return
+		}
+		// Scheduled triggers read their schedule's fired events; every
+		// replica applies the same definitions, which is a no-op when
+		// nothing changed.
+		ts, specs := dispatch.WithSchedules(schedules, ts)
+		if err := schedules.Apply(ctx, specs); err != nil {
+			slog.Error("apply schedules", "err", err)
 		}
 		if err := d.Apply(ctx, ts); err != nil {
 			slog.Error("apply triggers", "err", err)
