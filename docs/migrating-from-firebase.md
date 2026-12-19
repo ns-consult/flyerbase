@@ -1,0 +1,412 @@
+# Migrating from Firebase: the strangler fig
+
+How to move a live Firebase app to Flyerbase one slice at a time, with no big
+bang cutover and a way back at every step. There is an animated, interactive
+version of this guide at [flyer-base.com/migrate](https://flyer-base.com/migrate/).
+
+A strangler fig grows around a host tree until it can stand on its own. The
+migration does the same: Flyerbase grows around the Firebase project, takes one
+responsibility at a time, and Firebase is removed only when nothing leans on it.
+
+**Status.** Flyerbase is pre-alpha. This guide is the migration architecture.
+Everything it asks of Flyerbase itself runs today unless marked otherwise. The
+pieces that connect the two systems (the bridge, the backfill, the parity
+check) are a design, listed in [What still has to be built](#what-still-has-to-be-built).
+
+## Why Firebase needs its own strangler pattern
+
+The textbook strangler fig puts a proxy in front of the old system and moves
+routes behind it. Firebase does not allow that:
+
+- Clients talk straight to Google endpoints with proprietary protocols. You
+  cannot put your own proxy in front of Firestore listeners.
+- Mobile apps are not redeployed, they are replaced one user at a time. Old
+  builds keep writing to Firebase for months after you ship a new one.
+- Firestore triggers are at least once and unordered, so a naive copy of
+  changes can apply an old write over a new one.
+
+So the pattern has three parts instead of one proxy:
+
+| Part | Where it lives | What it does |
+|---|---|---|
+| **Seam** | In the app, one data-access module | Decides per feature and per cohort whether a call goes to Firebase or to Flyerbase. Driven by a flag, so a rollback is a flag flip, not an app release. |
+| **Edge** | Envoy Gateway in the cluster | The facade for everything that is plain HTTP: HTTP and callable functions, hosting rewrites, webhooks. Weighted routes move traffic between Cloud Functions and Knative. |
+| **Bridge** | A workload between the two systems | Copies changes from Firebase into the Flyerbase event log, and later from the log back to Firebase, so both sides stay whole while clients are split between them. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    NEW[New app builds]
+    OLD[Old app builds]
+  end
+
+  SEAM{{Seam in the app, flag driven}}
+  EDGE{{Envoy Gateway}}
+
+  subgraph Firebase["Firebase project"]
+    FAUTH[Authentication]
+    FS[(Firestore)]
+    FFN[Cloud Functions]
+    FST[(Cloud Storage)]
+    FRC[Remote Config]
+  end
+
+  subgraph Bridge["Bridge"]
+    FWD[Forward: Firebase to log]
+    REV[Reverse: log to Firebase]
+    PAR[Backfill and parity check]
+  end
+
+  subgraph Flyerbase["Flyerbase on Kubernetes"]
+    AUTH[Auth API and Keycloak]
+    DAPI[Data API]
+    LOG[(Event log, NATS JetStream)]
+    PROJ[(Projections, Postgres)]
+    FN[Functions on Knative]
+    SAPI[Storage API]
+    CFG[Config API and flagd]
+  end
+
+  OLD --> Firebase
+  NEW --> SEAM
+  SEAM -->|not moved yet| Firebase
+  SEAM -->|moved| EDGE
+  EDGE --> AUTH
+  EDGE --> DAPI
+  EDGE --> SAPI
+  EDGE --> CFG
+  EDGE -->|weighted| FN
+  EDGE -->|weighted| FFN
+  FS -->|document triggers| FWD
+  FST -->|object triggers| FWD
+  FWD --> DAPI
+  DAPI --> LOG
+  LOG --> PROJ
+  LOG --> FN
+  LOG --> REV
+  REV --> FS
+  REV --> FST
+  FAUTH -.->|ID token, exchanged| AUTH
+  PAR -.-> FS
+  PAR -.-> PROJ
+```
+
+Three things make this safe:
+
+1. **Each slice has one system of record at a time.** A slice is a collection
+   group, a bucket prefix, a function or a flag set. The other system holds a
+   copy that the bridge keeps current.
+2. **Identity moves first and stays the same.** A user has the same uid on both
+   sides from the first day, so rules, document paths and ownership fields never
+   have to be rewritten.
+3. **Every move is a rollout, not a deploy.** Shadow first, then a small
+   cohort, then everyone, with a check that can stop it. That is what Flyerbase
+   adds over Firebase ([rollouts](rollouts.md)), and the migration leans on it.
+
+## The stages
+
+Each stage leaves production in a state you could stay in for weeks. None
+needs the next one to be safe.
+
+| Stage | What changes | System of record | Way back |
+|---|---|---|---|
+| 0. Today | Nothing | Firebase | |
+| 1. Seam and edge | The app gets its seam, the cluster gets Flyerbase. No traffic moves. | Firebase | Remove the seam |
+| 2. Federate identity | Firebase ID tokens are exchanged for Flyerbase tokens. Same uid. | Firebase | Stop exchanging |
+| 3. Mirror | Forward bridge and backfill fill the event log. Candidate rules run in shadow. | Firebase | Turn the bridge off |
+| 4. Move triggers and functions | Event functions run from mirrored events, HTTP functions get weighted routes. | Firebase for data | Re-enable the Firebase function |
+| 5. Flip reads | A growing cohort reads from Flyerbase. Writes still go to Firebase. | Firebase | Flag to 0 percent |
+| 6. Flip writes | Slice by slice, writes go to Flyerbase. The reverse bridge keeps Firebase current for old builds. | Flyerbase, per slice | Flag back, Firebase is still current |
+| 7. Cut over identity | Keycloak becomes the identity provider. Sessions survive. | Flyerbase | Re-add Firebase as an upstream |
+| 8. Retire | Old builds are below the floor. Bridges off, Firebase read-only, then removed. | Flyerbase | Before deletion only |
+
+### 1. Seam and edge
+
+Put every Firebase SDK call behind one module in the app. It is a refactor
+with no behaviour change, and it is the only app change that has to ship
+before anything can move.
+
+```ts
+// data.ts: the only file that imports firebase/firestore or @flyerbase/web.
+import { flags } from "./flags";
+
+export function posts() {
+  return flags.boolean("fb.posts.read", false)
+    ? flyerbase.collection("posts")     // @flyerbase/web
+    : firestoreAdapter("posts");        // same surface over firebase/firestore
+}
+```
+
+The [web SDK](../sdk/web/README.md) has
+the Firestore shape (`collection`, `doc`, `where`, `orderBy`, `onSnapshot`,
+`runTransaction`), so the adapter is thin. Serve the flags from Remote Config
+for now. They move to OpenFeature in stage 6.
+
+In the cluster, install Flyerbase with the Helm chart and expose it through
+[the edge](edge.md). Build numbers matter from here on: record the first build
+that has the seam, because every build before it is an "old build" that can
+only ever talk to Firebase.
+
+### 2. Federate identity
+
+Firebase Authentication stays the identity provider. A Firebase ID token is a
+standard OIDC token (issuer `https://securetoken.google.com/{project}`,
+audience the project id), so the [Auth API](auth-api.md) can trust it as an
+upstream:
+
+```json
+{"upstreams": [
+  {"issuer": "https://securetoken.google.com/acme-prod", "audience": "acme-prod",
+   "kind": "user", "preserveSubject": true}
+]}
+```
+
+The seam exchanges the Firebase ID token at `POST /v1/token` (token exchange,
+RFC 8693) and gets a Flyerbase token and refresh token. With
+`preserveSubject` the Flyerbase uid is the Firebase uid.
+
+- **Custom claims.** A `beforeUserSignedIn` [blocking hook](auth-api.md#blocking-hooks)
+  looks the user up with the Firebase Admin SDK and returns its custom claims
+  as `roles` and `claims`.
+- **Anonymous users.** They exchange like anyone else, and keep their uid.
+- **Why first.** Nothing else can be tested without a principal, and this
+  stage is invisible to users.
+
+`preserveSubject` is not built yet. Today the Auth API gives a new uid on first
+sign-in with a provider.
+
+### 3. Mirror
+
+Firebase is still the system of record. The goal is a complete, current copy
+of the data in the Flyerbase log, and proof that it is complete.
+
+**Forward bridge.** One 2nd gen Cloud Function per collection group, on
+`onDocumentWrittenWithAuthContext`, forwards each change to the
+[Data API](data-api.md) as the workload `firebase-bridge`. Storage objects are
+forwarded the same way from `onObjectFinalized` and `onObjectDeleted`.
+
+Firestore triggers can arrive twice and out of order, so the bridge never
+applies a change blindly. One rule covers both directions and every race:
+**a mirrored change is applied only if it was committed later than the value
+the target holds.** The comparison uses the original commit times, which
+travel with mirrored writes in a ledger entry per document.
+
+```text
+on change(path, data, time, origin):
+  held = commit time of the value the target holds for path
+         # the ledger's time if the bridge wrote it, the document's own otherwise
+  if time <= held:
+    record a duplicate, or a conflict if the data differs
+    return
+  commit [write path = data, ledger(path) = {time, origin}]
+         only if path and ledger are unchanged since they were read   # else retry
+```
+
+On the Flyerbase side the document and its ledger entry (`_mirror/{hash(path)}`)
+commit in one [transaction](data-api.md#batches-and-transactions). On the
+Firestore side the reverse bridge uses a Firestore transaction.
+
+**Backfill.** A Kubernetes Job pages through each collection in document id
+order and sends every document through the same rule. Start the bridge before
+the backfill. Because both use the ledger, they can overlap and the newest
+write always wins.
+
+**Parity.** A parity job compares counts and content hashes per collection
+between Firestore and the live projection, and reports the paths that differ.
+Do not go further until it has reported zero for several days of real traffic.
+
+**Rules.** Translate Security Rules to Cedar by hand, collection by
+collection ([rules](rules.md), with a worked Storage example in
+[storage](storage.md#rules)). The bridge gets its own narrow policy:
+
+```cedar
+@id("bridge-mirror")
+permit (
+  principal is Workload,
+  action in [Action::"create", Action::"update", Action::"delete"],
+  resource
+)
+when { principal.roles.contains("firebase-bridge") };
+```
+
+No client reads from Flyerbase yet, so the client rules cannot be tested with
+live traffic. Record real requests on the Firebase side (the seam can log path,
+operation and uid), and run them through
+[`flyerbase-rules diff`](rules.md#replay-diff) to see each decision the Cedar
+rules would make differently.
+
+### 4. Move triggers and functions
+
+Mirrored writes are events on the Flyerbase log like any other, so an event
+function can move before its data does.
+
+- **Event functions.** Deploy the function as a [Function](functions.md) with a
+  document trigger. Deliver to it as a [dry run](functions.md#dry-run) first: it
+  reports the writes it would make and makes none. When those match what the
+  Firebase function did, disable the Firebase function and make the Flyerbase
+  one live. One function has one live side at any time, so no side effect
+  happens twice.
+- **Where its writes go.** While Firebase is the system of record for a
+  collection, a moved function still writes to Firestore with the Admin SDK.
+  It switches to the Data API when that collection flips in stage 6.
+- **HTTP and callable functions.** Put the function's public hostname on the
+  edge. An `HTTPRoute` splits traffic between the Cloud Functions URL (an Envoy
+  Gateway `Backend`) and the Knative revision. Move the weight with a
+  [rollout](rollouts.md) and its error-rate check.
+- **Scheduled functions and task queues.** [Schedules](functions.md#schedules)
+  and [task queues](functions.md#task-queues) have direct counterparts. Move a
+  schedule by disabling it on one side and enabling it on the other.
+
+Mirrored events carry the bridge as their author, not the end user. A function
+that needs the original uid reads it from the ledger entry.
+
+### 5. Flip reads
+
+Turn on `fb.{slice}.read` for staff, then 1, 10, 50 and 100 percent. The seam
+reads and listens through Flyerbase. Writes still go to Firestore and arrive
+through the bridge.
+
+The gap between a write and its mirrored copy is the bridge lag, normally
+under a second. A user must still see their own write at once:
+
+- the seam keeps a pending write in its local cache until the mirrored copy
+  arrives, the way both SDKs already do for offline writes; or
+- flip reads and writes for the slice together, for the same cohort, and skip
+  this stage. That is the better choice for data a user edits and re-reads
+  immediately. Read-mostly data (catalogues, feeds, profiles of other users)
+  benefits most from a read-only stage.
+
+Client rules now see real traffic. Run new rule revisions in
+[shadow, then canary](rules.md#shadow-and-canary-rulesets).
+
+### 6. Flip writes
+
+This is the stage where a slice changes its system of record. Do it one slice
+at a time, smallest and least connected first.
+
+1. Deploy the **reverse bridge** for the slice: a Function triggered by its
+   document events that writes each change to Firestore with the Admin SDK.
+2. Turn on `fb.{slice}.write` for a cohort. New builds in the cohort write to
+   the Data API. Everyone else, and every old build, still writes to Firestore.
+3. Grow the cohort to 100 percent of new builds.
+
+Both bridges run at once, so they must not feed each other:
+
+| Change arrives at | Made by | Bridge does |
+|---|---|---|
+| Forward bridge | A user (`authType` is not the bridge's service account) | Mirrors it to Flyerbase |
+| Forward bridge | The reverse bridge's service account | Drops it: an echo |
+| Reverse bridge | A user, function or agent | Mirrors it to Firestore |
+| Reverse bridge | Workload `firebase-bridge` | Drops it: an echo |
+
+**Conflicts.** An old build and a new build can change the same document
+within the bridge lag. Both bridges compare the same two commit times, so both
+reach the same answer and the later write wins on both sides, as it does
+between two Firestore clients today. Unlike Firestore, the losing write is not
+gone: the bridge records it on the log as a conflict event with its author, so
+it can be found and replayed. The two systems' clocks can differ by
+milliseconds, so "later" is only that precise. For documents where that is not
+good enough (balances, counters, inventory), raise the minimum build first so
+that only one side can write them.
+
+Also in this stage:
+
+- **Storage.** Copy existing objects into the Flyerbase bucket (Storage
+  Transfer Service, or `rclone` for other clouds), then flip uploads with the
+  seam. Download URLs with Firebase tokens that are stored in documents keep
+  working only while the old bucket exists, so rewrite them before stage 8.
+- **Remote Config.** Publish the parameters as a [flag set](config.md) and
+  point the seam's flag reader at an OpenFeature provider. Leave the migration
+  flags themselves on Remote Config until the last slice has moved: a system
+  should not carry the switch that turns it off.
+
+### 7. Cut over identity
+
+Until now Firebase Authentication has signed everyone in. Because of stage 2,
+every active client already holds a Flyerbase refresh token for the same uid,
+so moving the identity provider does not sign anyone out.
+
+| Sign-in method | How it moves |
+|---|---|
+| Google, Apple, OIDC, SAML | Configure the same provider in Keycloak. Import each user's provider link from `firebase auth:export`, so the same person gets the same uid. |
+| Email and password | Firebase hashes with a modified scrypt. Either add a Keycloak password hash provider for it and import the hashes, or migrate on first sign-in: check the password against Firebase once, then store it in Keycloak. |
+| Email link, phone | Keycloak needs an extension for each. Decide whether to keep them. |
+| Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
+| Custom tokens | The Auth API mints them. Change the server code that issues them. |
+| Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
+
+Ship the build that signs in through Keycloak, keep Firebase as an upstream
+until old builds are below the floor, then remove it.
+
+### 8. Retire
+
+1. Raise the minimum supported build to the first one with the seam, and wait
+   for the old-build write rate in Firestore to reach zero.
+2. Turn off the reverse bridge. Deploy Firebase rules that deny every write.
+3. Run the parity job one last time. Turn off the forward bridge.
+4. Take a final Firestore export and keep it with the [log archive](archive.md).
+5. Delete the functions, then the data, then the project.
+
+## Order of slices
+
+Dependencies decide the order across products:
+
+1. **Seam, edge, identity.** Everything else needs a principal.
+2. **A new feature.** Build the next feature on Flyerbase only. It proves the
+   path end to end with no migration risk.
+3. **Read-mostly collections**, then collections with one writer.
+4. **Event functions** of collections that are mirrored.
+5. **Storage**, with the collections that reference it.
+6. **Shared, write-heavy collections**, after the minimum build has been raised.
+7. **Config**, then **identity provider**, then **retire**.
+
+## Product by product
+
+| Firebase | Moves to | How it moves | State |
+|---|---|---|---|
+| Authentication | Auth API, Keycloak | Federate (stage 2), then import (stage 7) | Runs today. uid preservation and user import to build. |
+| Firestore | Data API, event log, Postgres projections | Mirror, flip reads, flip writes | Runs today. Bridge to build. |
+| Firestore indexes | Composite indexes | The Data API reads `firestore.indexes.json` as is ([queries](data-api.md#queries)) | Runs today |
+| Security Rules | Cedar rules, OpenFGA | Translate by hand, replay recorded requests, shadow, canary | Runs today |
+| Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
+| Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
+| Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
+| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today. Import with events to build. |
+| Remote Config | Config API, flagd, OpenFeature | Republish as flag sets | Runs today |
+| Hosting | Hosting server | Point DNS at the edge when it exists | On the roadmap |
+| Cloud Messaging | Messaging API | Delivery still passes through FCM and APNs. Only the token registry and fan-out move. | On the roadmap |
+| App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
+| Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |
+| Analytics, Crashlytics, Performance | Out of scope | Keep them, or export with OpenTelemetry | Stays |
+
+## What you can do after that you could not do before
+
+The migration is also the first use of what Firebase lacks
+([spec section 4](architecture/spec.md#4-what-firebase-does-not-do)):
+
+- the bridge's dead letters can be inspected and redriven;
+- any slice can be rebuilt from the log into a new projection and compared
+  before it serves reads ([projections](projections.md));
+- every rule change after the migration ships as shadow, canary and rollback.
+
+## What still has to be built
+
+| Piece | What it is |
+|---|---|
+| `preserveSubject` on an Auth API upstream | Use the upstream `sub` as the uid |
+| User import | Create users with given uids and provider links |
+| Forward bridge | Cloud Functions template: Firestore and Storage triggers to the Data API, with the ledger and conflict events |
+| Backfill Job | Pages through Firestore with the same rule as the bridge |
+| Parity job | Counts and hashes per collection, Firestore against the projection |
+| Reverse bridge | Function template: document events to Firestore, with echo suppression |
+| Storage import | Register copied objects so that each has its `object.v1.finalized` event |
+| Firestore adapter for the seam | The `@flyerbase/web` surface over `firebase/firestore` |
+
+## Rehearse it locally
+
+Run the Firebase Local Emulator Suite next to the Flyerbase
+[local cluster](dev.md). Point the bridge at both, replay a production export
+into the Firestore emulator, and walk through every stage, including each
+rollback, before touching production.
