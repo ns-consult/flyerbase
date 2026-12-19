@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -165,13 +166,15 @@ type Env struct {
 	Blobs        Blobs
 	Project, Env string
 	Replicas     int
-	// Prefix is the key prefix of hosting objects in the bucket.
+	// Prefix is the key prefix of hosting objects in the bucket. The
+	// default, _hosting, is not a valid Storage API bucket name, so the
+	// Storage API can never read or write release objects.
 	Prefix string
 }
 
 func (e Env) prefix() string {
 	if e.Prefix == "" {
-		return "hosting"
+		return "_hosting"
 	}
 	return e.Prefix
 }
@@ -382,4 +385,61 @@ func (e Env) move(ctx context.Context, site, channel, release string, o event.Or
 		return nil, err
 	}
 	return &Pointer{Released: r, Sequence: ack.Sequence, Event: ev}, nil
+}
+
+// History lists a channel's kept moves, oldest first.
+func (e Env) History(ctx context.Context, site, channel string) ([]Pointer, error) {
+	cur, err := e.Current(ctx, site, channel)
+	if err != nil {
+		return nil, err
+	}
+	c, err := e.JS.OrderedConsumer(ctx, e.Stream(), jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{e.Subject(site, channel)}, DeliverPolicy: jetstream.DeliverAllPolicy})
+	if err != nil {
+		return nil, err
+	}
+	var out []Pointer
+	for {
+		m, err := c.Next(jetstream.FetchMaxWait(5 * time.Second))
+		if err != nil {
+			return nil, err
+		}
+		md, err := m.Metadata()
+		if err != nil {
+			return nil, err
+		}
+		p, err := decode(m.Data(), md.Sequence.Stream)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *p)
+		if md.Sequence.Stream >= cur.Sequence {
+			return out, nil
+		}
+	}
+}
+
+// Channels lists a site's channels with their current release.
+func (e Env) Channels(ctx context.Context, site string) ([]Pointer, error) {
+	if err := ValidName("site", site); err != nil {
+		return nil, err
+	}
+	st, err := e.JS.Stream(ctx, e.Stream())
+	if err != nil {
+		return nil, err
+	}
+	info, err := st.Info(ctx, jetstream.WithSubjectFilter(e.Subject(site, "*")))
+	if err != nil {
+		return nil, err
+	}
+	prefix := e.Subject(site, "")
+	var out []Pointer
+	for _, subj := range slices.Sorted(maps.Keys(info.State.Subjects)) {
+		p, err := e.Current(ctx, site, strings.TrimPrefix(subj, prefix))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *p)
+	}
+	return out, nil
 }
