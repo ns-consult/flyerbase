@@ -52,3 +52,6 @@ the `flyerbase` CLI) and runs the same checks as CI.
   produces.
 - [The architecture spec](../architecture/spec/) explains why the platform is
   built this way.
+- [flyerbase-infra](https://github.com/ns-consult/flyerbase-infra) holds the
+  OpenTofu that provisions a production cluster on Google Cloud: GKE, Workload
+  Identity and the Argo CD bootstrap that syncs this repository.
