@@ -3,9 +3,9 @@
 Flyerbase's counterpart of Firebase Hosting (issue #152). A site is a tree of
 static files. Code is in [`internal/hosting`](../internal/hosting).
 
-Releases, channels, the hosting server and site config (redirects, rewrites
-and headers) are in place. The `flyerbase hosting` CLI, chart and edge route
-(part 3) follow.
+Releases, channels, the hosting server, site config (redirects, rewrites
+and headers), the `flyerbase hosting` CLI and the `flyerbase-hosting` server
+are in place. The chart, edge route and end-to-end test follow.
 
 ## Releases
 
@@ -18,10 +18,11 @@ the same files twice gives the same release.
 
 | Object | Key |
 | --- | --- |
-| File | `hosting/sites/{site}/blobs/{sha256}` |
-| Release manifest | `hosting/sites/{site}/releases/{release}.json` |
+| File | `_hosting/sites/{site}/blobs/{sha256}` |
+| Release manifest | `_hosting/sites/{site}/releases/{release}.json` |
 
-Files are limited to 32 MiB each. Site and channel names use lower case
+The `_hosting` prefix is not a valid Storage API bucket name, so the Storage
+API can't read or overwrite release objects. Files are limited to 32 MiB each. Site and channel names use lower case
 letters, digits and `-`, at most 63 characters.
 
 ## Channels
@@ -126,3 +127,34 @@ each kind winning:
 Static files are served for GET and HEAD only; other methods reach a site
 only through a function rewrite. Header rules add their headers to static
 responses, matched on the requested path.
+
+## CLI
+
+```sh
+export S3_ACCESS_KEY_ID=... S3_SECRET_ACCESS_KEY=...
+flyerbase hosting deploy www ./dist -config firebase.json   # upload, point live at it
+flyerbase hosting deploy www ./dist -channel pr-12          # a preview channel
+flyerbase hosting release www live 3f9c0a1d2b4e5f60         # promote a release
+flyerbase hosting rollback www live                         # back to the previous release
+flyerbase hosting channels www
+flyerbase hosting history www live
+```
+
+`deploy -no-release` uploads without moving a channel. Every command takes
+`-nats`, `-project`, `-env` and `-json`; deploy and the moves also take
+`-s3-endpoint`, `-s3-bucket` and `-s3-region`.
+
+## Server
+
+`flyerbase-hosting` serves sites on `-addr` and `/healthz` (ready once it
+has caught up with the stream) and `/metrics` on `-admin-addr`:
+
+```sh
+flyerbase-hosting -project demo -env dev \
+  -hosts www.example.com=www/live,example.com=www/live \
+  -preview-domain preview.example.com \
+  -function-url 'http://{name}.fb-demo-dev.svc.cluster.local'
+```
+
+`-function-url` is where function rewrites go, with `{name}` replaced by the
+Function's name; without it, function rewrites answer 502.
