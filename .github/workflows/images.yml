@@ -41,6 +41,11 @@ jobs:
             kustomization: deploy/functions/env/kustomization.yaml
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Main requires pull requests; the ruleset lets deploy keys bypass that,
+          # so the digest commit is pushed with one. Without the secret the push
+          # falls back to GITHUB_TOKEN, which the ruleset rejects.
+          ssh-key: ${{ secrets.ROLLOUT_DEPLOY_KEY }}
       - name: Check the service exists
         id: exists
         run: |
@@ -95,6 +100,6 @@ jobs:
           if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git commit -am "${NAME}: roll out ${DIGEST:7:12}"
+          git commit -am "${NAME}: roll out ${DIGEST:7:12} [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main
