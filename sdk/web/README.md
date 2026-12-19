@@ -118,8 +118,19 @@ void db.doc("posts/p1").update({ title: "Edited on a train" }); // resolves once
   given; `create` relies on the document not existing.
 - Batches and transactions are not queued: offline they fail as before.
 
-Not yet (#105): latency compensation, so listeners see your writes before
-the server confirms them.
+### Your own writes in listeners
+
+A document listener shows this client's writes at once, before the server
+confirms them, with `hasPendingWrites` true. It keeps showing a write until
+the listener's server state reaches the version the write produced, so it
+never flickers back to the old value; a refused write is rolled back. The
+callback runs when the data changes. Pass `{ includeMetadataChanges: true }`
+as the third argument to also hear when only the version or
+`hasPendingWrites` changes.
+
+Query listeners don't show local writes yet: that needs the query evaluated
+in the client, to know whether a written document enters, leaves or moves in
+the window.
 
 ## Development
 
