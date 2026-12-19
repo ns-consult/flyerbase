@@ -215,6 +215,10 @@ Name the events with `-document` (a document trigger in the project env),
 both URLs with `ce-flyerbasedryrun: true`, and the answers are compared the
 same way as a mirrored step's (`match`, `differ`, `unsupported`, `failed`).
 The replay stops at the last event that was in the stream when it started.
+With `-from-archive` it reads the [log archive](archive.md) instead, so it
+can replay events the stream's retention has already dropped; it takes the
+same `-s3-*` and `-archive-prefix` flags as `flyerbase-data`, and the slice
+ends where the archive does.
 `-markdown` prints a pull request comment that starts with
 `<!-- flyerbase-preview-replay -->`, `-json` the full report, and
 `-fail-on-diff` exits 3 when any event did not match. This is the replay step

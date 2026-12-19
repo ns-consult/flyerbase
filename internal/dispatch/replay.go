@@ -14,7 +14,9 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
 // Replay sends a recorded slice of a trigger's events to two revisions of a
@@ -35,6 +37,11 @@ type Replay struct {
 	// first event in the stream.
 	FromSeq  uint64
 	FromTime time.Time
+	// Archive, if set, is read instead of the stream: the log archive's
+	// Parquet segments under ArchivePrefix (see docs/archive.md), which
+	// keep events the stream's retention has dropped.
+	Archive       archive.Store
+	ArchivePrefix string
 	// Limit is the most events to replay. Default 100.
 	Limit int
 	// MaxExamples is the most differences kept with their writes. Default 10.
@@ -94,13 +101,64 @@ func (r Replay) Run(ctx context.Context) (*ReplayReport, error) {
 		client = &http.Client{}
 	}
 
+	rep := &ReplayReport{Trigger: t.Name, Results: map[string]int{}}
+	w := &worker{t: t, client: client, log: slog.New(slog.DiscardHandler)}
+	// each compares one recorded event; false stops the read.
+	each := func(seq uint64, raw []byte) bool {
+		var ev event.Event
+		if err := json.Unmarshal(raw, &ev); err != nil || ev.ID == "" {
+			return true
+		}
+		if len(t.Types) > 0 && !slices.Contains(t.Types, ev.Type) {
+			return true
+		}
+		if rep.FirstSeq == 0 {
+			rep.FirstSeq = seq
+		}
+		rep.LastSeq = seq
+		rep.Events++
+		md := &jetstream.MsgMetadata{Sequence: jetstream.SequencePair{Stream: seq}, NumDelivered: 1}
+
+		type answer struct {
+			res outcome
+			out []byte
+		}
+		stableC := make(chan answer, 1)
+		go func() {
+			res, _, _, out := w.deliver(ctx, r.StableURL, raw, md, true)
+			stableC <- answer{res, out}
+		}()
+		cRes, _, _, cOut := w.deliver(ctx, r.CandidateURL, raw, md, true)
+		st := <-stableC
+		result, sw, cw := compareDryRuns(st.res, st.out, cRes, cOut)
+		rep.Results[result]++
+		if result != comparisonMatch && len(rep.Examples) < maxEx {
+			rep.Examples = append(rep.Examples, ReplayDifference{
+				Seq: seq, EventID: ev.ID, Type: ev.Type, Subject: ev.Subject,
+				Result: result, Stable: sw, Candidate: cw,
+			})
+		}
+		return rep.Events < limit
+	}
+	var err error
+	if r.Archive != nil {
+		err = r.fromArchive(ctx, t, each)
+	} else {
+		err = r.fromStream(ctx, t, each)
+	}
+	return rep, err
+}
+
+// fromStream reads the slice from JetStream, up to the last event present
+// when it starts.
+func (r Replay) fromStream(ctx context.Context, t Trigger, each func(uint64, []byte) bool) error {
 	stream, err := r.JS.Stream(ctx, t.Stream)
 	if err != nil {
-		return nil, fmt.Errorf("replay: %w", err)
+		return fmt.Errorf("replay: %w", err)
 	}
 	sinfo, err := stream.Info(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("replay: %w", err)
+		return fmt.Errorf("replay: %w", err)
 	}
 	last := sinfo.State.LastSeq
 
@@ -114,63 +172,45 @@ func (r Replay) Run(ctx context.Context) (*ReplayReport, error) {
 	}
 	c, err := r.JS.OrderedConsumer(ctx, t.Stream, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("replay: %w", err)
+		return fmt.Errorf("replay: %w", err)
 	}
 	info, err := c.Info(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("replay: %w", err)
+		return fmt.Errorf("replay: %w", err)
 	}
-
-	rep := &ReplayReport{Trigger: t.Name, Results: map[string]int{}}
-	w := &worker{t: t, client: client, log: slog.New(slog.DiscardHandler)}
-	pending := info.NumPending
-	for pending > 0 && rep.Events < limit {
+	for pending := info.NumPending; pending > 0; {
 		m, err := c.Next(jetstream.FetchMaxWait(10 * time.Second))
 		if err != nil {
-			return rep, fmt.Errorf("replay: read: %w", err)
+			return fmt.Errorf("replay: read: %w", err)
 		}
 		md, err := m.Metadata()
 		if err != nil {
-			return rep, fmt.Errorf("replay: %w", err)
+			return fmt.Errorf("replay: %w", err)
 		}
 		pending = md.NumPending
-		if md.Sequence.Stream > last {
-			break
-		}
-		var ev event.Event
-		if err := json.Unmarshal(m.Data(), &ev); err != nil || ev.ID == "" {
-			continue
-		}
-		if len(t.Types) > 0 && !slices.Contains(t.Types, ev.Type) {
-			continue
-		}
-		if rep.FirstSeq == 0 {
-			rep.FirstSeq = md.Sequence.Stream
-		}
-		rep.LastSeq = md.Sequence.Stream
-		rep.Events++
-
-		type answer struct {
-			res outcome
-			out []byte
-		}
-		stableC := make(chan answer, 1)
-		go func() {
-			res, _, _, out := w.deliver(ctx, r.StableURL, m.Data(), md, true)
-			stableC <- answer{res, out}
-		}()
-		cRes, _, _, cOut := w.deliver(ctx, r.CandidateURL, m.Data(), md, true)
-		st := <-stableC
-		result, sw, cw := compareDryRuns(st.res, st.out, cRes, cOut)
-		rep.Results[result]++
-		if result != comparisonMatch && len(rep.Examples) < maxEx {
-			rep.Examples = append(rep.Examples, ReplayDifference{
-				Seq: md.Sequence.Stream, EventID: ev.ID, Type: ev.Type, Subject: ev.Subject,
-				Result: result, Stable: sw, Candidate: cw,
-			})
+		if md.Sequence.Stream > last || !each(md.Sequence.Stream, m.Data()) {
+			return nil
 		}
 	}
-	return rep, nil
+	return nil
+}
+
+// fromArchive reads the slice from the log archive's Parquet segments.
+func (r Replay) fromArchive(ctx context.Context, t Trigger, each func(uint64, []byte) bool) error {
+	from := max(r.FromSeq, 1)
+	err := archive.ReadFrom(ctx, r.Archive, r.ArchivePrefix, t.Stream, from, func(rec archive.Record) error {
+		if !subject.Matches(t.Filter, rec.Subject) || (!r.FromTime.IsZero() && rec.Time.Before(r.FromTime)) {
+			return nil
+		}
+		if !each(uint64(rec.Seq), []byte(rec.Event)) {
+			return archive.ErrStop
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("replay: archive: %w", err)
+	}
+	return nil
 }
 
 // ReplayCommentMarker starts the PR comment a preview posts, so a workflow
@@ -190,8 +230,12 @@ func (r *ReplayReport) WriteMarkdown(w io.Writer, title string) error {
 	if r.FirstSeq == r.LastSeq {
 		span = fmt.Sprintf("log sequence %d", r.FirstSeq)
 	}
-	fmt.Fprintf(&b, "Replayed %d events of trigger `%s` (%s) against stable and the candidate as dry runs.\n\n",
-		r.Events, r.Trigger, span)
+	events := "events"
+	if r.Events == 1 {
+		events = "event"
+	}
+	fmt.Fprintf(&b, "Replayed %d %s of trigger `%s` (%s) against stable and the candidate as dry runs.\n\n",
+		r.Events, events, r.Trigger, span)
 	b.WriteString("| Result | Events |\n|---|---|\n")
 	for _, k := range []string{comparisonMatch, comparisonDiffer, comparisonUnsupported, comparisonFailed} {
 		fmt.Fprintf(&b, "| %s | %d |\n", k, r.Results[k])

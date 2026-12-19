@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -38,7 +39,12 @@ Flags:
   -title T            the comment's heading
   -json               print the report as JSON
   -fail-on-diff       exit 3 when any event got a different or no comparable answer
-  -nats URL           default $FLYERBASE_NATS_URL`
+  -nats URL           default $FLYERBASE_NATS_URL
+
+Read the log archive instead of the stream, for events retention dropped:
+  -from-archive       with -s3-endpoint, -s3-bucket (default fb-{project}-{env}-log),
+                      -s3-region and -archive-prefix as for flyerbase-data;
+                      credentials from S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY`
 
 // errDiffers is returned for -fail-on-diff; main exits 3 for it.
 var errDiffers = errors.New("the candidate's writes differ from stable's")
@@ -66,6 +72,11 @@ func replayCmd(args []string) error {
 	title := fs.String("title", "", "comment heading")
 	asJSON := fs.Bool("json", false, "print JSON")
 	failOnDiff := fs.Bool("fail-on-diff", false, "exit 3 on any difference")
+	fromArchive := fs.Bool("from-archive", false, "read the log archive instead of the stream")
+	s3Endpoint := fs.String("s3-endpoint", "http://seaweedfs-s3:8333", "S3-compatible endpoint of the log archive")
+	s3Bucket := fs.String("s3-bucket", "", "archive bucket (default fb-{project}-{env}-log)")
+	s3Region := fs.String("s3-region", "us-east-1", "S3 region")
+	archivePrefix := fs.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -86,13 +97,23 @@ func replayCmd(args []string) error {
 		}
 	}
 
-	nc, err := nats.Connect(*natsURL)
-	if err != nil {
-		return fmt.Errorf("nats: %w", err)
-	}
-	defer nc.Close()
-	if r.JS, err = jetstream.New(nc); err != nil {
-		return err
+	if *fromArchive {
+		bucket := *s3Bucket
+		if bucket == "" {
+			bucket = fmt.Sprintf("fb-%s-%s-log", *project, *env)
+		}
+		r.Archive = storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
+			AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
+		r.ArchivePrefix = *archivePrefix
+	} else {
+		nc, err := nats.Connect(*natsURL)
+		if err != nil {
+			return fmt.Errorf("nats: %w", err)
+		}
+		defer nc.Close()
+		if r.JS, err = jetstream.New(nc); err != nil {
+			return err
+		}
 	}
 	rep, err := r.Run(context.Background())
 	if err != nil {

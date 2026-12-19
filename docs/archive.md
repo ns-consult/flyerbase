@@ -69,3 +69,7 @@ holds the log's first events, it replays them from the archive, then reads the
 stream from the next sequence ([projections](projections.md)). Atomic batches are
 never split during replay. If the archive ends before the stream begins, the
 generation does not start and the error says where the gap is.
+
+`flyerbase replay -from-archive` reads the archive too, to check a function
+candidate against events the stream no longer holds
+([rollouts](rollouts.md#replaying-recorded-events)).
