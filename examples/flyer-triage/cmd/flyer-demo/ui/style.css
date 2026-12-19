@@ -54,4 +54,7 @@ dt { color: var(--muted); } dd { margin: 0; }
 .log li.good { border-left-color: var(--good); } .log li.warn { border-left-color: var(--warn); } .log li.bad { border-left-color: var(--bad); }
 .log time { display: block; font-size: .75rem; color: var(--muted); }
 .empty { color: var(--muted); }
+.own { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 1rem; }
+.own .note { margin: .5rem 0 0; font-size: .9rem; }
+.file { display: inline-flex; gap: .6rem; align-items: center; cursor: pointer; flex-wrap: wrap; }
 .foot { text-align: center; color: var(--muted); padding: 2rem; font-size: .9rem; }

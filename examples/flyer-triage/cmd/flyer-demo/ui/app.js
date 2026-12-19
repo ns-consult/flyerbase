@@ -6,7 +6,7 @@
 const $ = (s) => document.querySelector(s);
 let alice = null, carol = null;
 let flyers = [];
-const uploads = new Map(); // flyer id -> {at, logged: Set}
+const uploads = new Map(); // flyer id -> {at, logged: Set, img}
 let polling = null;
 
 function el(tag, attrs, ...kids) {
@@ -55,7 +55,9 @@ async function start() {
   }
   btn.textContent = "Restart with new users";
   btn.disabled = false;
+  for (const u of uploads.values()) if (u.own) URL.revokeObjectURL(u.img);
   uploads.clear();
+  $("#own-file").value = "";
   $("#events").replaceChildren(el("p", { class: "empty" }, "No events yet. Upload a flyer."));
   $("#log").replaceChildren();
   $("#alice-uid").textContent = alice.uid;
@@ -85,6 +87,49 @@ function title(id) {
   return (f && f.title) || id;
 }
 
+// shrink turns any image the browser can read into a JPEG at most 1600 px
+// on its long side, so photos from a phone stay small.
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("could not encode the image"))), "image/jpeg", 0.85));
+}
+
+async function uploadOwn() {
+  const input = $("#own-file");
+  const file = input.files && input.files[0];
+  const err = $("#own-error");
+  err.hidden = true;
+  if (!file || !alice) return;
+  input.disabled = true;
+  try {
+    let blob;
+    try { blob = await shrink(file); } catch { throw new Error("that file doesn't look like an image this browser can read."); }
+    const rand = crypto.getRandomValues(new Uint8Array(8));
+    const id = "own-" + Array.from(rand, (b) => b.toString(16).padStart(2, "0")).join("");
+    const path = "/api/storage/v1/buckets/uploads/objects/flyers/" + alice.uid + "/" + id + ".jpg";
+    const r = await api("PUT", path, alice.token, blob, "image/jpeg");
+    if (!r.ok) throw new Error(r.status === 429 ? r.text : "the upload got " + r.status + ": " + r.text);
+    uploads.set(id, { at: Date.now(), logged: new Set(), img: URL.createObjectURL(blob), own: true });
+    log("Alice", "uploaded her own flyer (" + Math.round(blob.size / 1024) + " KB). Storage wrote it and put object.finalized on JetStream.");
+    poll();
+  } catch (e) {
+    err.textContent = "Could not upload: " + e.message;
+    err.hidden = false;
+  } finally {
+    input.disabled = false;
+    input.value = "";
+  }
+}
+
 async function upload(id) {
   const img = await fetch("/flyers/" + id + ".png");
   const blob = await img.blob();
@@ -94,7 +139,7 @@ async function upload(id) {
     log("Storage API", "refused the " + title(id) + " upload: " + r.status + " " + r.text, "bad");
     return;
   }
-  uploads.set(id, { at: Date.now(), logged: new Set() });
+  uploads.set(id, { at: Date.now(), logged: new Set(), img: "/flyers/" + id + ".png" });
   log("Alice", "uploaded the " + title(id) + " flyer. Storage wrote it and put object.finalized on JetStream.");
   const next = document.querySelector('.steps button[data-flyer="08-overlap-same-venue"]');
   if (id === "01-jazz-night" && next) next.disabled = false;
@@ -108,7 +153,7 @@ async function poll() {
   if (!r.ok) return;
   const byFlyer = new Map();
   for (const d of r.json.documents || []) {
-    const m = /flyers\/[^/]+\/([^/]+)\.png$/.exec(d.data.source || "");
+    const m = /flyers\/[^/]+\/([^/]+)\.(?:png|jpg)$/.exec(d.data.source || "");
     if (m) byFlyer.set(m[1], d);
   }
   renderEvents(byFlyer);
@@ -130,7 +175,8 @@ function renderEvents(byFlyer) {
     const doc = byFlyer.get(id);
     const d = doc ? doc.data : null;
     const status = !d ? "reading" : d.published ? "published" : d.status === "flagged" ? "flagged" : d.status === "ok" ? "checked" : "extracted";
-    if (d) note(id, "x", "Extractor agent", "read the " + title(id) + " flyer and wrote " + doc.path + ".");
+    const which = id.startsWith("own-") ? "your" : "the " + title(id);
+    if (d) note(id, "x", "Extractor agent", "read " + which + " flyer and wrote " + doc.path + ".");
     if (d && (d.status === "ok" || d.status === "flagged"))
       note(id, "c", "Checker agent", "compared " + doc.path + " with the calendar: " + d.status + ".", d.status === "flagged" ? "warn" : "");
     if (d && d.published) note(id, "p", "Publisher function", "published " + doc.path + ".", "good");
@@ -149,8 +195,8 @@ function renderEvents(byFlyer) {
       facts.append(el("p", { class: "muted" }, "The extractor agent is reading the flyer…"));
     }
     const card = el("article", { class: "event " + status },
-      el("img", { src: "/flyers/" + id + ".png", alt: "" }),
-      el("div", { class: "body" }, el("h3", {}, (d && d.title) || title(id)), bar, facts));
+      el("img", { src: uploads.get(id).img, alt: "" }),
+      el("div", { class: "body" }, el("h3", {}, (d && d.title) || (id.startsWith("own-") ? "Your flyer" : title(id))), bar, facts));
     if (d && d.flags && d.flags.length) {
       const fl = el("ul", { class: "flags" });
       for (const f of d.flags) fl.append(el("li", {}, el("b", {}, f.kind), " " + f.reason));
@@ -181,5 +227,6 @@ async function approve(eventId, who, name) {
 
 document.addEventListener("DOMContentLoaded", () => {
   $("#start").addEventListener("click", start);
+  $("#own-file").addEventListener("change", uploadOwn);
   document.querySelectorAll(".steps button").forEach((b) => b.addEventListener("click", () => upload(b.dataset.flyer)));
 });

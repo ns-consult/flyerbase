@@ -21,7 +21,7 @@
     <p>Upload an event flyer. An agent reads it and writes an event, a second agent checks it against the calendar,
       and a function publishes what passes. Rules hold anything flagged until an approver signs off.
       It all runs on Kubernetes: Knative, NATS JetStream, Postgres and Cedar.</p>
-    <p class="note">The agents use a stand-in model that knows these ten flyers, so every run is free and repeatable.
+    <p class="note">The agents run on Google's Gemini. Try the sample flyers, or upload a photo of a real one.
       Events are cleared out after 15 minutes.</p>
     <button id="start" class="primary">Start the demo</button>
     <p id="start-error" class="error" hidden></p>
@@ -45,7 +45,14 @@
     <h2>Your events</h2>
     <div id="events" class="events"><p class="empty">No events yet. Upload a flyer.</p></div>
 
-    <h2>Try any flyer</h2>
+    <h2>Upload your own flyer</h2>
+    <div class="own">
+      <label class="file"><input id="own-file" type="file" accept="image/*"> <span>Choose a photo or image of an event flyer</span></label>
+      <p class="note">It is shrunk in your browser and sent to Gemini to read. Please don't upload anything private.</p>
+      <p id="own-error" class="error" hidden></p>
+    </div>
+
+    <h2>Try any sample flyer</h2>
     <p class="note">Some flyers are tricky on purpose: a date with no year, a missing venue, a festival over three days.</p>
     <div id="gallery" class="gallery"></div>
   </section>
