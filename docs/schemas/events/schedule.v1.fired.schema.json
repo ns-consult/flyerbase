@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/schedule.v1.fired.schema.json",
+  "title": "dev.flyerbase.schedule.v1.fired data",
+  "description": "A schedule's time came (internal/schedule). The event is the schedule's template, fired as is.",
+  "type": "object",
+  "required": [
+    "schedule"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schedule": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cron": {
+      "type": "string"
+    },
+    "every": {
+      "type": "string"
+    },
+    "timeZone": {
+      "type": "string"
+    }
+  }
+}

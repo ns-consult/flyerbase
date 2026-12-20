@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/decision.v1.made.schema.json",
+  "title": "dev.flyerbase.decision.v1.made data",
+  "description": "An authorization decision, on the decision log (internal/rules).",
+  "type": "object",
+  "required": [
+    "subject",
+    "action",
+    "resource",
+    "decision",
+    "tookMicros"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "subject": {
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "description": "An entity reference only: decision logs carry no attribute values."
+    },
+    "action": {
+      "type": "string",
+      "minLength": 1
+    },
+    "resource": {
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "description": "An entity reference only: decision logs carry no attribute values."
+    },
+    "context": {
+      "type": "object"
+    },
+    "decision": {
+      "type": "boolean",
+      "description": "true: allowed."
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tookMicros": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
@@ -21,6 +22,7 @@ func setup(t *testing.T) (Env, jetstream.Consumer) {
 	if err := e.Ensure(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { eventtest.CheckStream(t, js, e.Stream(), nil) })
 	c, err := js.CreateOrUpdateConsumer(context.Background(), e.Stream(), jetstream.ConsumerConfig{
 		Durable: "q", FilterSubject: e.QueueSubject("emails"), AckPolicy: jetstream.AckExplicitPolicy})
 	if err != nil {

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/config.v1.updated.schema.json",
+  "title": "dev.flyerbase.config.v1.updated data",
+  "description": "A new revision of a flag set was published (internal/config).",
+  "type": "object",
+  "required": [
+    "set",
+    "revision",
+    "changed",
+    "flags"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "set": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "previousRevision": {
+      "type": "string"
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The flag keys that changed against the previous revision."
+    },
+    "flags": {
+      "type": "object",
+      "description": "The flag set in flagd's format."
+    },
+    "rolledBackTo": {
+      "type": "string",
+      "description": "Set when the publish restored an earlier revision."
+    }
+  }
+}

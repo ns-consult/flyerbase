@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
@@ -57,6 +59,15 @@ func TestApplyFiresReplacesAndRemoves(t *testing.T) {
 	if err := e.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Fired copies, as the dispatcher stamps them; definitions are templates.
+	t.Cleanup(func() {
+		eventtest.CheckStreamFunc(t, js, e.Stream(), func(m *jetstream.RawStreamMsg) ([]byte, bool) {
+			if !strings.HasPrefix(m.Subject, e.prefix()+".fired.") {
+				return nil, false
+			}
+			return Stamp(m.Header, m.Data, m.Sequence, m.Time), true
+		})
+	})
 	if err := e.Apply(ctx, []Spec{{Name: "tick", Every: "1s"}}); err != nil {
 		t.Fatal(err)
 	}

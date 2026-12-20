@@ -1,0 +1,21 @@
+{
+  "specversion": "1.0",
+  "id": "schedule-nightly-digest",
+  "type": "dev.flyerbase.schedule.v1.fired",
+  "source": "//flyerbase/schedules",
+  "subject": "schedules/nightly-digest",
+  "time": "2026-12-17T11:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "system",
+  "correlationid": "schedule-nightly-digest",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/schedule.v1.fired.schema.json",
+  "authid": "scheduler",
+  "data": {
+    "schedule": "nightly-digest",
+    "cron": "0 6 * * *",
+    "every": "",
+    "timeZone": "Europe/London"
+  }
+}

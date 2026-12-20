@@ -5,12 +5,18 @@
     "dev.flyerbase.auth.v1.userCreated": "events/auth.v1.userCreated.schema.json",
     "dev.flyerbase.auth.v1.userLinked": "events/auth.v1.userLinked.schema.json",
     "dev.flyerbase.auth.v1.userUpdated": "events/auth.v1.userUpdated.schema.json",
+    "dev.flyerbase.config.v1.updated": "events/config.v1.updated.schema.json",
+    "dev.flyerbase.decision.v1.diverged": "events/decision.v1.diverged.schema.json",
+    "dev.flyerbase.decision.v1.made": "events/decision.v1.made.schema.json",
     "dev.flyerbase.document.v1.created": "events/document.v1.created.schema.json",
     "dev.flyerbase.document.v1.deleted": "events/document.v1.deleted.schema.json",
     "dev.flyerbase.document.v1.updated": "events/document.v1.updated.schema.json",
+    "dev.flyerbase.hosting.v1.released": "events/hosting.v1.released.schema.json",
     "dev.flyerbase.object.v1.deleted": "events/object.v1.deleted.schema.json",
     "dev.flyerbase.object.v1.finalized": "events/object.v1.finalized.schema.json",
     "dev.flyerbase.relationship.v1.deleted": "events/relationship.v1.deleted.schema.json",
-    "dev.flyerbase.relationship.v1.written": "events/relationship.v1.written.schema.json"
+    "dev.flyerbase.relationship.v1.written": "events/relationship.v1.written.schema.json",
+    "dev.flyerbase.schedule.v1.fired": "events/schedule.v1.fired.schema.json",
+    "dev.flyerbase.task.v1.dispatched": "events/task.v1.dispatched.schema.json"
   }
 }

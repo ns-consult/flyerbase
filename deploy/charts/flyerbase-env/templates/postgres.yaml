@@ -7,6 +7,12 @@ metadata:
   name: {{ .Release.Name }}-pg
   labels:
     {{- include "fb.labels" (dict "root" . "name" "flyerbase-postgres") | nindent 4 }}
+  {{- if not .Values.postgres.hibernate.enabled }}
+  # With hibernation off nothing wakes the database, so turning it off must
+  # not leave it asleep. With it on, flyerbase-hibernate owns the annotation.
+  annotations:
+    cnpg.io/hibernation: "off"
+  {{- end }}
 spec:
   instances: {{ .Values.postgres.instances }}
   storage:

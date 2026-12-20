@@ -1,0 +1,22 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB8C2R4T6V8X0Z2B4D6F8GB",
+  "type": "dev.flyerbase.hosting.v1.released",
+  "source": "//flyerbase/projects/acme/envs/prod/hosting",
+  "subject": "sites/www/channels/live",
+  "time": "2026-12-17T11:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "operator",
+  "correlationid": "01JFB8C2R4T6V8X0Z2B4D6F8GB",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/hosting.v1.released.schema.json",
+  "authid": "flyerbase-cli",
+  "data": {
+    "site": "www",
+    "channel": "live",
+    "release": "r-20261220-01",
+    "previousRelease": "r-20261219-03",
+    "files": 42
+  }
+}

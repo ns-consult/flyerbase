@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 )
 
 type memPub struct {
@@ -27,6 +28,7 @@ func (m *memPub) Publish(_ context.Context, _ string, ev *event.Event) error {
 func TestHTTPEvaluationAndDecisionLog(t *testing.T) {
 	e := engine(t)
 	pub := &memPub{}
+	t.Cleanup(func() { pub.mu.Lock(); defer pub.mu.Unlock(); eventtest.Check(t, pub.evs...) })
 	e.Sink = LogSink{Pub: pub, Subject: "fb.acme.dev.decisions", Source: "//flyerbase/test"}
 	srv := httptest.NewServer(Handler(e))
 	defer srv.Close()
