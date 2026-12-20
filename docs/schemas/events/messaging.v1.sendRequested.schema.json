@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/messaging.v1.sendRequested.schema.json",
+  "title": "dev.flyerbase.messaging.v1.sendRequested data",
+  "description": "A push message was sent; exactly one of tokenId, topic and uid picks the devices.",
+  "type": "object",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "required": [
+        "tokenId"
+      ]
+    },
+    {
+      "required": [
+        "topic"
+      ]
+    },
+    {
+      "required": [
+        "uid"
+      ]
+    }
+  ],
+  "properties": {
+    "tokenId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1
+    },
+    "uid": {
+      "type": "string",
+      "minLength": 1
+    },
+    "notification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        }
+      }
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "ttlSeconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "priority": {
+      "enum": [
+        "high",
+        "normal"
+      ]
+    },
+    "collapseKey": {
+      "type": "string"
+    }
+  }
+}

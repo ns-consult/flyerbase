@@ -1,0 +1,28 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG0A1B2C3D4E5F6G7H8J9K4",
+  "type": "dev.flyerbase.messaging.v1.sendRequested",
+  "source": "//flyerbase/projects/acme/envs/prod/messaging",
+  "subject": "messages.send",
+  "time": "2026-12-20T23:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "workload",
+  "authid": "flyer-notifier",
+  "correlationid": "01JFG0A1B2C3D4E5F6G7H8J9K4",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/messaging.v1.sendRequested.schema.json",
+  "data": {
+    "topic": "gigs",
+    "notification": {
+      "title": "New gig",
+      "body": "Jazz at the Blue Room on Friday"
+    },
+    "data": {
+      "flyerId": "f42"
+    },
+    "ttlSeconds": 3600,
+    "priority": "high",
+    "collapseKey": "gigs"
+  }
+}

@@ -4,6 +4,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/ns-consult/flyerbase/docs/schemas"
 	"github.com/ns-consult/flyerbase/internal/event"
 )
 
@@ -36,6 +37,9 @@ func (a *API) domain(ev *event.Event, docPath string, doc map[string]any) {
 	v, _ := doc[d.Field].(string)
 	if typ, ok := d.Types[v]; ok {
 		ev.Type = typ
+		// The data is the document's, but its contract is the domain
+		// type's: retype dataschema with it.
+		ev.DataSchema = schemas.DataSchema(typ)
 		if d.SetApprovalID {
 			ev.ApprovalID = path.Base(docPath)
 		}

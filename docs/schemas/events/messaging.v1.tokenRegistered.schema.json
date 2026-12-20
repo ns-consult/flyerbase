@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/messaging.v1.tokenRegistered.schema.json",
+  "title": "dev.flyerbase.messaging.v1.tokenRegistered data",
+  "description": "A device token was registered: the registration, then one membership per signed-in user.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "id",
+        "provider",
+        "token"
+      ],
+      "additionalProperties": false,
+      "description": "A device registration (on a token subject).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Hash of provider and token (messaging.TokenID)."
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Push service: webpush, fcm or apns."
+        },
+        "token": {
+          "type": "string",
+          "description": "The provider's device token; empty on a tombstone."
+        },
+        "uid": {
+          "type": "string",
+          "description": "The signed-in user the device belongs to."
+        },
+        "removed": {
+          "type": "boolean",
+          "description": "Marks a tombstone."
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "tokenId",
+        "uid"
+      ],
+      "additionalProperties": false,
+      "description": "A device's membership of a user's devices (on a user subject).",
+      "properties": {
+        "tokenId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "topic": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      }
+    }
+  ]
+}

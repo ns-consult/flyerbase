@@ -50,10 +50,14 @@ of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.
 `event.New` sets `dataschema` to the type's schema URI when it has one.
 
 - The document, storage, identity, relationship, rules decision
-  (`decision.v1.made`, `.diverged`), schedule, task, config and hosting
-  families have schemas. `auth.v1.userDeleted` has none yet because nothing
-  emits it. Agents, approvals and messaging are next
+  (`decision.v1.made`, `.diverged`), schedule, task, config, hosting,
+  approval (`approval.v1.granted`, `.denied`) and messaging families have
+  schemas. `auth.v1.userDeleted` and `approval.v1.requested` have none yet
+  because nothing emits them. Agents and rollouts are next
   ([#151](https://github.com/ns-consult/flyerbase/issues/151)).
+- An approval event is a created approval document retyped by its
+  `decision` field (`dataapi.ApprovalEvents`), so its `dataschema` is the
+  approval schema, not the document one.
 - An event without `data` is checked as `null`, so a schema says whether
   `data` may be left out (`task.v1.dispatched` carries the caller's payload,
   any JSON or none).
