@@ -73,10 +73,10 @@ roadmap:
     left: [Argo CD app for the environment chart]
   - phase: "2"
     name: Database
-    status: now
+    status: done
     text: Queries, indexes, transactions, realtime listeners, a web SDK with an offline cache.
-    shipped: [Queries and indexes, Transactions with per-document conflicts, WebSocket realtime, Log archive, Projection rebuild, Web SDK with offline cache, Local emulator, Realtime and archive in the environment chart]
-    left: [Scale projection compute to zero]
+    shipped: [Queries and indexes, Transactions with per-document conflicts, WebSocket realtime, Log archive, Projection rebuild, Web SDK with offline cache, Local emulator, Realtime and archive in the environment chart, Idle databases scale to zero]
+    left: []
   - phase: "3"
     name: Safe change
     status: done

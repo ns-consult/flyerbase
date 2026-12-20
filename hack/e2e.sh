@@ -18,7 +18,7 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging)
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging flyerbase-hibernate)
 OUT=$ROOT/.dev/e2e
 mkdir -p "$OUT"
 cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
@@ -291,5 +291,41 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [ "${TRACED:-}" = 1 ] || fail "no flyerbase-data traces in Jaeger (services: ${SERVICES:-none})"
+
+log "hibernation"
+# Turn hibernation on with a short idle time: the projection database stops,
+# a write still lands in the log while it sleeps, and the read that follows
+# wakes it and sees the write.
+helm upgrade demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS -f "$ROOT/hack/e2e/values.yaml" \
+  --set postgres.hibernate.enabled=true --set postgres.hibernate.idle=1m --wait --timeout 5m >/dev/null
+kubectl -n $NS rollout status deploy/flyerbase-hibernate --timeout=3m
+forward $NS flyerbase-data 18091 8080
+sleep 3
+hibernated() { kubectl -n $NS get cluster.postgresql.cnpg.io demo-dev-pg -o jsonpath='{.status.conditions[?(@.type=="cnpg.io/hibernation")].status}' 2>/dev/null || true; }
+for _ in $(seq 1 60); do
+  [ "$(hibernated)" = True ] && [ -z "$(kubectl -n $NS get pods -l cnpg.io/cluster=demo-dev-pg -o name 2>/dev/null)" ] && break
+  sleep 5
+done
+[ "$(hibernated)" = True ] || { kubectl -n $NS logs deploy/flyerbase-hibernate --tail=30 || true; kubectl -n $NS get cluster.postgresql.cnpg.io demo-dev-pg -o yaml | tail -40 || true; fail "database never hibernated"; }
+echo "hibernated after $(kubectl -n $NS logs deploy/flyerbase-hibernate | grep -c hibernating) request(s): $(kubectl -n $NS get pods -l cnpg.io/cluster=demo-dev-pg -o name | wc -l) postgres pods"
+SLEPT=$ID-asleep
+WRITE=$(curl -sS -w '\n%{http_code}' -X POST "http://127.0.0.1:18091/v1/documents/events/$SLEPT" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"Written while asleep\"}")
+echo "write while asleep: $WRITE"
+[ "$(tail -1 <<<"$WRITE")" -lt 300 ] || fail "write while the database slept: $WRITE"
+VERSION=$(head -1 <<<"$WRITE" | jq -r .version)
+FIRST=$(curl -sS -o /dev/null -w '%{http_code} %header{retry-after}' "http://127.0.0.1:18091/v1/documents/events/$SLEPT" -H "Authorization: Bearer $TOKEN")
+echo "first read: $FIRST"
+START=$(date +%s)
+for _ in $(seq 1 60); do
+  READ=$(curl -fsS "http://127.0.0.1:18091/v1/documents/events/$SLEPT?minVersion=$VERSION" -H "Authorization: Bearer $TOKEN" 2>/dev/null || true)
+  [ "$(jq -r .data.title <<<"${READ:-null}" 2>/dev/null)" = "Written while asleep" ] && break
+  sleep 5
+done
+[ "$(jq -r .data.title <<<"${READ:-null}")" = "Written while asleep" ] ||
+  { kubectl -n $NS logs deploy/flyerbase-hibernate --tail=30 || true; kubectl -n $NS logs deploy/flyerbase-data --tail=40 || true; fail "database never woke: ${READ:-no reply}"; }
+echo "woke and read the write in $(( $(date +%s) - START ))s"
+[ "$(hibernated)" != True ] || fail "still reported hibernated after the read"
 
 log "PASS"

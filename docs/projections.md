@@ -63,3 +63,32 @@ A scratch generation replays only part of the log, so it holds the documents
 written from that point on, at their latest version. Query its table directly
 to see what changed. It can never go live. Drop it when done. A new active generation replays events the
 stream no longer holds from the [log archive](archive.md).
+
+## Hibernation
+
+An idle env doesn't need its projection database running. With
+`postgres.hibernate.enabled` in the env chart, `flyerbase-hibernate` stops
+the database pods once there have been no Data API or realtime requests for
+`postgres.hibernate.idle` (30 minutes by default). It starts them again on
+the next request ([#184](https://github.com/ns-consult/flyerbase/issues/184)).
+It uses CloudNativePG's declarative hibernation: the `cnpg.io/hibernation`
+annotation on the Cluster removes the pods and keeps the volumes.
+
+- **Activity.** The data and realtime services, run with `-hibernate`, stamp
+  the `activity` key of the `FB_{PROJECT}_{ENV}_HIBERNATE` bucket at most
+  every 15 s. Health checks, metrics and the materializer don't count.
+- **While it sleeps.** Writes still succeed, because they are checked
+  against the commit log and appended to it. Reads and queries answer `503`
+  with `Retry-After: 15`, and the request that got that answer wakes the
+  database. A pod that starts while the database sleeps serves at once and
+  migrates and starts its materializers when the database is back.
+- **Waking.** Postgres takes about as long as a pod start (tens of seconds
+  on kind). The materializer then catches up from the log, so a read with
+  `minVersion` sees every write made while the database slept.
+- **The controller** keeps no state of its own: a restart gives a running
+  env a full idle period and never wakes a sleeping one. Its Role can only
+  get and patch the release's own Cluster.
+
+The e2e test (`hack/e2e.sh`, step "hibernation") turns this on with a
+one-minute idle time. It waits for the database to stop, writes while it
+sleeps, then reads the write back after waking it.
