@@ -214,7 +214,8 @@ rule). On the
 Firestore side the reverse bridge uses a Firestore transaction.
 
 **Backfill.** A Kubernetes Job pages through each collection in document id
-order and sends every document through the same rule. Start the bridge before
+order and sends every document through the same rule
+([backfill](../migrate/firebase-bridge/README.md#backfill)). Start the bridge before
 the backfill. Because both use the ledger, they can overlap and the newest
 write always wins.
 
@@ -405,7 +406,6 @@ The migration is also the first use of what Firebase lacks
 | Piece | What it is |
 |---|---|
 | Forward bridge | Storage triggers. The ledger rule and the Firestore triggers are built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
-| Backfill Job | Pages through Firestore with the same rule as the bridge |
 | Parity job | Counts and hashes per collection, Firestore against the projection |
 | Reverse bridge | Function template: document events to Firestore, with echo suppression |
 | Storage import | Register copied objects so that each has its `object.v1.finalized` event |

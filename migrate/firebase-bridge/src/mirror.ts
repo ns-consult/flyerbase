@@ -149,7 +149,8 @@ export interface MirrorOptions {
 
 /** Mirror applies changes to one target under the rule. */
 export class Mirror {
-  private readonly db: Flyerbase;
+  /** The client the mirror writes with. */
+  readonly db: Flyerbase;
   private readonly ignore: Set<string>;
   private readonly onOutcome?: (change: Change, outcome: Outcome) => void;
 

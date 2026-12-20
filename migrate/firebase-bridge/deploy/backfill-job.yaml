@@ -1,0 +1,65 @@
+# The Firestore backfill as a Kubernetes Job (docs/migrating-from-firebase.md,
+# "3. Mirror"). Start the forward bridge first; the two can overlap.
+#
+# The service account reads Firestore through GKE workload identity: bind the
+# Kubernetes service account to a Google service account with
+# roles/datastore.viewer on the Firebase project, and register that Google
+# service account with the Auth API as a workload with the firebase-bridge
+# role. A failed pod is retried and resumes from _mirror_backfill/{name}.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: firebase-backfill
+  namespace: fb-acme-prod
+  annotations:
+    iam.gke.io/gcp-service-account: firebase-backfill@acme-prod.iam.gserviceaccount.com
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: firebase-backfill
+  namespace: fb-acme-prod
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: firebase-backfill
+    spec:
+      serviceAccountName: firebase-backfill
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backfill
+          image: ghcr.io/ns-consult/firebase-backfill:latest
+          env:
+            - name: FLYERBASE_URL
+              value: http://flyerbase-data.fb-acme-prod.svc
+            - name: FLYERBASE_AUTH_URL
+              value: http://flyerbase-auth.fb-acme-prod.svc
+            - name: FIRESTORE_PROJECT
+              value: acme-prod
+            - name: BACKFILL_NAME
+              value: initial
+            - name: BACKFILL_COLLECTIONS
+              value: ""          # empty: every root collection
+            - name: BACKFILL_PAGE_SIZE
+              value: "300"
+            - name: BACKFILL_CONCURRENCY
+              value: "8"
+            - name: BACKFILL_RATE
+              value: "200"       # applies a second; 0 for no limit
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

@@ -78,6 +78,37 @@ export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
 Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are the last part
 of #176, together with the storage import (#180).
 
+## Backfill
+
+`backfill({source, mirror, name})` copies the existing documents through the
+same rule, so it can run while the forward bridge is live. Start the bridge
+first. Each document's `updateTime` is its commit time, so a document the
+bridge already mirrored is a duplicate, and a newer bridge write wins.
+
+- It walks the root collections, or `collections`, in document id order,
+  `pageSize` at a time. With `subcollections` (the default) it walks each
+  document's subcollections too, depth first. Documents that exist only as
+  parents of subcollections are not found, as with `listCollections`.
+- After each page the cursor `{done, collection, lastId, counts}` is saved at
+  `_mirror_backfill/{name}`, so a restarted Job resumes after the last page it
+  finished. A repeated page only produces duplicates.
+- `concurrency` applies run at once, at most `ratePerSecond` a second.
+- `firestoreSource(getFirestore(), FieldPath.documentId())` reads with
+  firebase-admin. Tests use any object with `collections` and `page`.
+
+As a Kubernetes Job: build the image from the repository root with
+`docker build -f migrate/firebase-bridge/Dockerfile .`. Then adapt
+[deploy/backfill-job.yaml](deploy/backfill-job.yaml). Its environment
+variables are listed in [src/backfill-main.ts](src/backfill-main.ts). The pod
+reads Firestore and gets its Flyerbase token through GKE workload identity.
+Progress is logged as one JSON line per page.
+
+## Rules for the bridge's collections
+
+The bridge writes `_mirror`, `_mirror_conflicts` and `_mirror_backfill`
+besides the mirrored collections. Each needs an entity type in the project's
+schema and the bridge policy. [test/rules](test/rules) has both, to copy from.
+
 ## Development
 
 ```sh
