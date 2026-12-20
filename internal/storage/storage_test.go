@@ -74,6 +74,13 @@ func (m *memBlobs) ListPage(_ context.Context, prefix, after string, limit int) 
 	return keys[:min(limit, len(keys))], nil
 }
 
+func (m *memBlobs) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.objs, key)
+	return nil
+}
+
 func (m *memBlobs) Mark(_ context.Context, key, ctype, gen string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -414,6 +421,64 @@ func TestImport(t *testing.T) {
 	}
 }
 
+func (f fixture) delete(t *testing.T, who, name string) (int, map[string]any) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodDelete, f.srv.URL+"/v1/buckets/uploads/objects/"+name, nil)
+	if who != "" {
+		req.Header.Set(caller.PayloadHeader, claims(who))
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestDelete(t *testing.T) {
+	f := setup(t)
+	gif := []byte("GIF89a to delete")
+	code, up := f.put(t, "alice", "users/alice/gone.gif", "image/gif", gif)
+	if code != 201 {
+		t.Fatal(code)
+	}
+	if code, _ := f.delete(t, "bob", "users/alice/gone.gif"); code != http.StatusForbidden {
+		t.Fatalf("bob deletes alice's object: %d", code)
+	}
+	if code, _ := f.delete(t, "", "users/alice/gone.gif"); code != http.StatusForbidden {
+		t.Fatalf("unauthenticated delete: %d", code)
+	}
+	code, out := f.delete(t, "alice", "users/alice/gone.gif")
+	if code != http.StatusOK || out["generation"] != up["generation"] || out["eventId"] == "" || out["size"].(float64) != float64(len(gif)) {
+		t.Fatalf("delete: %d %v (upload %v)", code, out, up)
+	}
+	if _, ok := f.blobs.objs["uploads/users/alice/gone.gif"]; ok {
+		t.Fatal("bytes still stored")
+	}
+	evs := f.events(t)
+	if len(evs) != 2 || evs[1].Type != event.ObjectDeleted || evs[1].ID != out["eventId"] || evs[1].AuthID != "alice" ||
+		evs[1].Subject != "buckets/uploads/objects/users/alice/gone.gif" || evs[1].RulesetRevision == "" {
+		t.Fatalf("events: %+v", evs)
+	}
+	var data event.ObjectData
+	_ = json.Unmarshal(evs[1].Data, &data)
+	if data.Generation != up["generation"] || data.ContentType != "image/gif" || data.MD5Hash != up["md5Hash"] {
+		t.Fatalf("data: %+v", data)
+	}
+	// Gone: 404 for the owner, 403 for anyone who could not delete it anyway.
+	if code, _ := f.delete(t, "alice", "users/alice/gone.gif"); code != http.StatusNotFound {
+		t.Fatalf("second delete: %d", code)
+	}
+	if code, _ := f.delete(t, "bob", "users/alice/gone.gif"); code != http.StatusForbidden {
+		t.Fatalf("bob, missing: %d", code)
+	}
+	if n := len(f.events(t)); n != 2 {
+		t.Fatalf("%d events after refused deletes, want 2", n)
+	}
+}
+
 func TestUploadRules(t *testing.T) {
 	f := setup(t)
 	img := []byte("GIF89a....")
@@ -553,6 +618,15 @@ func TestS3(t *testing.T) {
 	if info, err = s.Stat(ctx, "uploads/rclone.gif"); err != nil || info.Generation != "01RC" ||
 		!info.Modified.Equal(time.Date(2024, 3, 1, 10, 0, 0, 250000000, time.UTC)) {
 		t.Fatalf("stat rclone copy: %+v %v", info, err)
+	}
+	if err := s.Delete(ctx, "uploads/rclone.gif"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Stat(ctx, "uploads/rclone.gif"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stat after delete: %v", err)
+	}
+	if err := s.Delete(ctx, "uploads/rclone.gif"); err != nil {
+		t.Fatalf("delete missing: %v", err)
 	}
 	keys, err := s.ListPage(ctx, "uploads/users/alice/", "", 1)
 	if err != nil || !slices.Equal(keys, []string{"uploads/users/alice/f.png"}) {

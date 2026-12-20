@@ -64,6 +64,12 @@ type Registry interface {
 	ListPage(ctx context.Context, prefix, startAfter string, limit int) ([]string, error)
 }
 
+// Deleter is a store that can delete objects.
+type Deleter interface {
+	// Delete removes the object; a missing one is not an error.
+	Delete(ctx context.Context, key string) error
+}
+
 // generationKey is the user metadata key of the generation.
 const generationKey = "fb-generation"
 
@@ -258,6 +264,15 @@ func notFound(err error) bool {
 	var ae smithy.APIError
 	return errors.As(err, &re) && re.HTTPStatusCode() == http.StatusNotFound ||
 		errors.As(err, &ae) && (ae.ErrorCode() == "NotFound" || ae.ErrorCode() == "NoSuchKey")
+}
+
+// Delete implements Deleter.
+func (s *S3) Delete(ctx context.Context, key string) error {
+	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &key})
+	if err != nil && notFound(err) {
+		return nil
+	}
+	return err
 }
 
 // ListPage implements Registry.

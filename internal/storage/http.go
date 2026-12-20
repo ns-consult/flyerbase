@@ -21,11 +21,13 @@ import (
 //	GET /v1/buckets/{bucket}/objects/{name...}            307 to a signed URL
 //	GET /v1/buckets/{bucket}/objects/{name...}?alt=url    the signed URL as JSON
 //	POST /v1/buckets/{bucket}/objects/{name...}           register an object copied into the store
+//	DELETE /v1/buckets/{bucket}/objects/{name...}         delete
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/buckets/{bucket}/objects/{name...}", a.put)
 	mux.HandleFunc("GET /v1/buckets/{bucket}/objects/{name...}", a.get)
 	mux.HandleFunc("POST /v1/buckets/{bucket}/objects/{name...}", a.register)
+	mux.HandleFunc("DELETE /v1/buckets/{bucket}/objects/{name...}", a.delete)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "storage")
@@ -74,6 +76,20 @@ func (a *API) register(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	reply(w, status, obj)
+}
+
+func (a *API) delete(w http.ResponseWriter, r *http.Request) {
+	p, err := a.Auth.Principal(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	obj, err := a.Delete(r.Context(), p, r.PathValue("bucket"), r.PathValue("name"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, obj)
 }
 
 func (a *API) get(w http.ResponseWriter, r *http.Request) {

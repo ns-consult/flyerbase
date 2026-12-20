@@ -14,6 +14,7 @@ Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)).
 | `PUT /v1/buckets/{bucket}/objects/{name}` | Upload. `Content-Length` and `Content-Type` are required. Returns 201 with size, content type, `md5Hash`, the event id and its sequence. |
 | `GET /v1/buckets/{bucket}/objects/{name}` | 307 to a signed URL valid for 15 minutes. |
 | `GET /v1/buckets/{bucket}/objects/{name}?alt=url` | The signed URL and its expiry as JSON. |
+| `DELETE /v1/buckets/{bucket}/objects/{name}` | Delete. Returns 200 with what the object was, the event id and its sequence. |
 | `POST /v1/buckets/{bucket}/objects/{name}` | Register an object that was copied into the store directly. Returns 201 when it was registered now, 200 when it was known already. See [Registering copied objects](#registering-copied-objects). |
 
 | Status | When |
@@ -51,7 +52,12 @@ when {
 ```
 
 Uploads check `writeObject` against the declared size and type before any
-bytes are read; downloads check `readObject` against the stored object.
+bytes are read; downloads check `readObject` and deletes `deleteObject`
+against the stored object. Firebase's `allow write` also covers deletes;
+in Cedar the delete is its own action, so translate such a rule into both
+(`action in [Action::"writeObject", Action::"deleteObject"]`) or allow the
+delete separately. A schema without the `deleteObject` action denies every
+delete.
 Rules apply to every bucket alike for now.
 
 ## Events
@@ -71,6 +77,12 @@ segment, so a trigger can filter on a prefix such as
 
 A [registered](#registering-copied-objects) object's event also has
 `timeCreated` when it was given.
+
+A delete appends `dev.flyerbase.object.v1.deleted` on the same subject before
+the bytes are removed. Its data describes the object that was deleted,
+including the `generation` it had. If the store fails after the event, the
+object is still there and a retry deletes it and appends the event again, so
+consumers see a delete at least once.
 
 The envelope carries the uploader (`authtype`, `authid`, and for agents
 `onbehalfof` and `agentrevision`), the ruleset revision that allowed it, and

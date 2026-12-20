@@ -167,7 +167,8 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 	return obj, nil
 }
 
-// newFinalized makes the object.v1.finalized event for an object, without data.
+// newFinalized makes the object.v1.finalized event for an object, without
+// data; Delete changes its type.
 func (a *API) newFinalized(ctx context.Context, p caller.Principal, bucket, name, revision string) (*event.Event, error) {
 	ev, err := event.New(event.ObjectFinalized, "buckets/"+bucket+"/objects/"+name, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: telemetry.TraceParent(ctx),
@@ -196,6 +197,74 @@ func (a *API) publish(ctx context.Context, natsSubj string, ev *event.Event, dat
 		return 0, fmt.Errorf("append: %w", err)
 	}
 	return ack.Sequence, nil
+}
+
+// Delete removes an object and appends object.v1.deleted with what the
+// object was (size, type, MD5, and the generation that was deleted). The
+// caller needs deleteObject, checked against the stored object. The event
+// is appended before the bytes go: a crash in between leaves the object,
+// and the retry deletes it and appends the event again, so a trigger sees
+// the delete at least once.
+func (a *API) Delete(ctx context.Context, p caller.Principal, bucket, name string) (_ Object, err error) {
+	ctx, span := tracer.Start(ctx, "storage.delete")
+	span.SetAttributes(attribute.String("flyerbase.bucket", bucket), attribute.String("flyerbase.object", name))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
+	natsSubj, err := a.check(bucket, name)
+	if err != nil {
+		return Object{}, err
+	}
+	del, ok := a.Blobs.(Deleter)
+	if !ok {
+		return Object{}, fmt.Errorf("%w: this store cannot delete objects", ErrBadInput)
+	}
+	var info Info
+	if reg, ok := a.Blobs.(Registry); ok {
+		info, err = reg.Stat(ctx, key(bucket, name))
+	} else {
+		info.Size, info.ContentType, err = a.Blobs.Head(ctx, key(bucket, name))
+	}
+	if errors.Is(err, ErrNotFound) {
+		guess := mime.TypeByExtension(path.Ext(name))
+		if guess == "" {
+			guess = "application/octet-stream"
+		}
+		if _, derr := a.authorize(ctx, p, "deleteObject", name, 0, guess); derr != nil {
+			return Object{}, derr
+		}
+		return Object{}, ErrNotFound
+	}
+	if err != nil {
+		return Object{}, err
+	}
+	ctype := info.ContentType
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	dec, err := a.authorize(ctx, p, "deleteObject", name, info.Size, ctype)
+	if err != nil {
+		return Object{}, err
+	}
+	ev, err := a.newFinalized(ctx, p, bucket, name, dec.Revision)
+	if err != nil {
+		return Object{}, err
+	}
+	ev.Type = event.ObjectDeleted
+	seq, err := a.publish(ctx, natsSubj, ev, event.ObjectData{Bucket: bucket, Name: name, Size: info.Size,
+		ContentType: ctype, MD5Hash: info.MD5Hash, Generation: info.Generation})
+	if err != nil {
+		return Object{}, err
+	}
+	if err := del.Delete(ctx, key(bucket, name)); err != nil {
+		return Object{}, fmt.Errorf("store: %w", err)
+	}
+	return Object{Bucket: bucket, Name: name, Size: info.Size, ContentType: ctype, MD5Hash: info.MD5Hash,
+		Generation: info.Generation, EventID: ev.ID, Sequence: seq, Revision: dec.Revision}, nil
 }
 
 // RegisterOptions are the options of Register.
