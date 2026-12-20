@@ -13,6 +13,7 @@ entity Collection;
 entity Item in [Collection] = {
   name?: String,
   n?: Long,
+  text?: String,               // items/{id}/comments/{id}: rules go by the top collection
 };
 entity MirrorEntry in [Collection] = {
   path?: String,
@@ -31,6 +32,15 @@ entity MirrorConflict in [Collection] = {
   heldHash?: String,
 };
 
+// The backfill's cursor, _mirror_backfill/{name}.
+type BackfillCounts = { applied: Long, duplicate: Long, conflict: Long, echo: Long };
+entity MirrorBackfill in [Collection] = {
+  done?: Set<String>,
+  collection?: String,
+  lastId?: String,
+  counts?: BackfillCounts,
+};
+
 type RequestContext = {
   now: datetime,
   updateMask?: Set<String>,
@@ -39,11 +49,11 @@ type RequestContext = {
 
 action get, list appliesTo {
   principal: [User, Workload, Guest],
-  resource: [Item, MirrorEntry, MirrorConflict],
+  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill],
   context: RequestContext,
 };
 action create, update, delete appliesTo {
   principal: [User, Workload],
-  resource: [Item, MirrorEntry, MirrorConflict],
+  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill],
   context: RequestContext,
 };

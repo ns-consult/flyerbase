@@ -1,0 +1,197 @@
+// The backfill: copies existing Firestore documents into Flyerbase through
+// the same mirror rule as the forward bridge, so the two can run at once and
+// the newest write always wins (docs/migrating-from-firebase.md, "3. Mirror").
+
+import type { Data } from "@flyerbase/web";
+import { toFlyerbase, timestampString, type TimestampLike } from "./firestore.js";
+import type { Mirror, Outcome } from "./mirror.js";
+
+/** One source document. */
+export interface SourceDoc {
+  /** Full path, e.g. posts/p1 or posts/p1/comments/c1. */
+  path: string;
+  data: Record<string, unknown>;
+  /** Last commit time of the document. */
+  updateTime: TimestampLike | string;
+}
+
+/** Where the backfill reads from: Firestore, or a fake in tests. */
+export interface Source {
+  /** Collection paths under parent (a document path), or the root collections without one. */
+  collections(parent?: string): Promise<string[]>;
+  /** Up to limit documents of collection, in document id order, after afterId. */
+  page(collection: string, afterId: string | undefined, limit: number): Promise<SourceDoc[]>;
+}
+
+/** Progress of a backfill, stored at _mirror_backfill/{name} so a restart resumes. */
+export interface Cursor {
+  /** Collections finished, in the order they were walked. */
+  done: string[];
+  /** The collection in progress and the last document id applied in it. */
+  collection?: string;
+  lastId?: string;
+  counts: Record<Outcome, number>;
+}
+
+export interface BackfillOptions {
+  source: Source;
+  mirror: Mirror;
+  /** Names the run; its cursor is _mirror_backfill/{name}. */
+  name: string;
+  /** Collections to copy; default every root collection. */
+  collections?: string[];
+  /** Also walk each document's subcollections. Default true. */
+  subcollections?: boolean;
+  /** Documents per page. Default 300. */
+  pageSize?: number;
+  /** Applies in flight. Default 8. */
+  concurrency?: number;
+  /** At most this many applies a second; 0 for no limit. Default 0. */
+  ratePerSecond?: number;
+  /** Called after each page. */
+  onProgress?: (c: Cursor & { page: number }) => void;
+}
+
+export const backfillCollection = "_mirror_backfill";
+export const backfillOrigin = "backfill";
+
+const zero = (): Record<Outcome, number> => ({ applied: 0, duplicate: 0, conflict: 0, echo: 0 });
+
+/** A token bucket: wait() resolves when the next apply may start. */
+class Limiter {
+  private next = 0;
+  constructor(private readonly perSecond: number) {}
+  async wait(): Promise<void> {
+    if (this.perSecond <= 0) return;
+    const now = Date.now();
+    const at = Math.max(now, this.next);
+    this.next = at + 1000 / this.perSecond;
+    if (at > now) await new Promise((r) => setTimeout(r, at - now));
+  }
+}
+
+/**
+ * backfill copies every document of the chosen collections, depth first,
+ * resuming from its cursor. Each page is applied, then the cursor is saved,
+ * so a crash repeats at most one page, which the rule turns into duplicates.
+ * It returns the final cursor.
+ */
+export async function backfill(opts: BackfillOptions): Promise<Cursor> {
+  const db = opts.mirror.db;
+  const cref = db.doc(`${backfillCollection}/${opts.name}`);
+  const pageSize = opts.pageSize ?? 300;
+  const concurrency = Math.max(1, opts.concurrency ?? 8);
+  const sub = opts.subcollections ?? true;
+  const limiter = new Limiter(opts.ratePerSecond ?? 0);
+  const snap = await cref.get();
+  const cur: Cursor = (snap.data() as unknown as Cursor | undefined) ?? { done: [], counts: zero() };
+  cur.counts = { ...zero(), ...cur.counts };
+  let pages = 0;
+  const save = () => cref.set(cur as unknown as Data);
+
+  const roots = opts.collections ?? (await opts.source.collections());
+  // A stack of collections still to walk; subcollections go on top so the
+  // walk is depth first and the cursor stays one collection plus a list.
+  const stack = [...roots].reverse();
+  while (stack.length > 0) {
+    const coll = stack.pop()!;
+    if (cur.done.includes(coll)) {
+      if (sub) for (const c of (await childCollectionsOf(opts.source, coll)).reverse()) stack.push(c);
+      continue;
+    }
+    let after = cur.collection === coll ? cur.lastId : undefined;
+    const children: string[] = [];
+    if (sub && after !== undefined) children.push(...(await childCollectionsOf(opts.source, coll, after)));
+    for (;;) {
+      const docs = await opts.source.page(coll, after, pageSize);
+      if (docs.length === 0) break;
+      await pool(docs, concurrency, async (d) => {
+        await limiter.wait();
+        const { outcome } = await opts.mirror.apply({
+          path: d.path,
+          data: toFlyerbase(d.data) as Data,
+          time: typeof d.updateTime === "string" ? d.updateTime : timestampString(d.updateTime),
+          origin: backfillOrigin,
+        });
+        cur.counts[outcome]++;
+      });
+      if (sub) for (const d of docs) for (const c of await opts.source.collections(d.path)) children.push(c);
+      after = docs[docs.length - 1].path.slice(coll.length + 1);
+      cur.collection = coll;
+      cur.lastId = after;
+      await save();
+      pages++;
+      opts.onProgress?.({ ...cur, page: pages });
+      if (docs.length < pageSize) break;
+    }
+    cur.done.push(coll);
+    cur.collection = undefined;
+    cur.lastId = undefined;
+    await save();
+    for (const c of children.reverse()) stack.push(c);
+  }
+  return cur;
+}
+
+/**
+ * The subcollections of documents in coll, for a resumed or finished
+ * collection whose pages are not read again. With upTo, only documents up
+ * to that id.
+ */
+async function childCollectionsOf(src: Source, coll: string, upTo?: string): Promise<string[]> {
+  const out: string[] = [];
+  let after: string | undefined;
+  for (;;) {
+    const docs = await src.page(coll, after, 300);
+    for (const d of docs) {
+      const id = d.path.slice(coll.length + 1);
+      if (upTo !== undefined && id > upTo) return out;
+      out.push(...(await src.collections(d.path)));
+    }
+    if (docs.length < 300) return out;
+    after = docs[docs.length - 1].path.slice(coll.length + 1);
+  }
+}
+
+/** Runs fn over items with at most n in flight; the first error stops it. */
+async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Promise<void> {
+  let i = 0;
+  const worker = async () => {
+    while (i < items.length) await fn(items[i++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+}
+
+/** A firebase-admin Query, as far as the source uses it. */
+export interface QueryLike {
+  startAfter(id: string): QueryLike;
+  limit(n: number): QueryLike;
+  get(): Promise<{ docs: { ref: { path: string }; data(): Record<string, unknown>; updateTime: TimestampLike }[] }>;
+}
+
+/** The parts of firebase-admin's Firestore the source uses. */
+export interface FirestoreLike {
+  listCollections(): Promise<{ path: string }[]>;
+  doc(path: string): { listCollections(): Promise<{ path: string }[]> };
+  collection(path: string): { orderBy(field: never): QueryLike };
+}
+
+/**
+ * firestoreSource reads with firebase-admin. documentId is
+ * FieldPath.documentId() from firebase-admin/firestore, passed in so this
+ * module needs no Firebase import.
+ */
+export function firestoreSource(fs: FirestoreLike, documentId: unknown): Source {
+  return {
+    async collections(parent) {
+      const cs = parent ? await fs.doc(parent).listCollections() : await fs.listCollections();
+      return cs.map((c) => c.path).sort();
+    },
+    async page(collection, afterId, limit) {
+      let q = fs.collection(collection).orderBy(documentId as never);
+      if (afterId !== undefined) q = q.startAfter(afterId);
+      const res = await q.limit(limit).get();
+      return res.docs.map((d) => ({ path: d.ref.path, data: d.data(), updateTime: d.updateTime }));
+    },
+  };
+}
