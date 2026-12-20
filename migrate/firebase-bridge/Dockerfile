@@ -1,4 +1,4 @@
-# The backfill Job's image. Build from the repository root:
+# The image of the backfill Job and the parity CronJob. Build from the repository root:
 #   docker build -f migrate/firebase-bridge/Dockerfile -t firebase-backfill .
 FROM node:22-bookworm AS build
 WORKDIR /src
