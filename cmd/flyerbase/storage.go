@@ -1,0 +1,150 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/storage"
+)
+
+const storageUsage = `usage: flyerbase storage [flags] import <bucket> [prefix]
+
+Registers objects that were copied into the env's store directly (Storage
+Transfer Service, rclone) so each one is known as if uploaded, with its
+object.v1.finalized event (docs/storage.md#registering-copied-objects).
+Objects that are registered already, or were uploaded, are skipped, so a
+re-run only picks up what is new. It talks to the store and NATS directly,
+as the operator flyerbase-cli; with -rules it also checks writeObject.
+
+flags:
+  -project P -env E -nats URL -replicas N
+  -s3-endpoint URL -s3-bucket B -s3-region R
+  -rules URL      check each object against the rules engine (default: no check)
+  -no-event       register without events, for buckets whose triggers must not run
+  -dry-run        report what would be registered and change nothing
+  -start-after N  resume after the object name N (the last line of a stopped run)
+  -json           one JSON line per object, then the report`
+
+// allowAll stands in for the rules when the operator imports: whoever runs
+// this holds the store's keys already.
+type allowAll struct{}
+
+func (allowAll) Evaluate(context.Context, rules.Request) (rules.Decision, error) {
+	return rules.Decision{Allow: true}, nil
+}
+
+// storageCmd runs the storage CLI. blobs and js replace the S3 store and
+// NATS in tests.
+func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstream.JetStream) error {
+	fs := flag.NewFlagSet("storage", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, storageUsage) }
+	natsURL := fs.String("nats", envOr("FLYERBASE_NATS_URL", nats.DefaultURL), "NATS URL")
+	project := fs.String("project", "demo", "project")
+	env := fs.String("env", "dev", "environment")
+	replicas := fs.Int("replicas", 1, "storage stream replicas, if this creates the stream")
+	s3Endpoint := fs.String("s3-endpoint", envOr("FLYERBASE_S3_ENDPOINT", "http://localhost:8333"), "S3-compatible endpoint")
+	s3Bucket := fs.String("s3-bucket", "", "physical bucket (default fb-{project}-{env})")
+	s3Region := fs.String("s3-region", "us-east-1", "S3 region")
+	rulesURL := fs.String("rules", "", "rules engine URL; default no check")
+	noEvent := fs.Bool("no-event", false, "register without events")
+	dryRun := fs.Bool("dry-run", false, "change nothing")
+	startAfter := fs.String("start-after", "", "resume after this object name")
+	asJSON := fs.Bool("json", false, "print JSON")
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	if len(pos) < 2 || len(pos) > 3 || pos[0] != "import" {
+		fs.Usage()
+		return errors.New("missing or wrong arguments")
+	}
+	bucket, prefix := pos[1], ""
+	if len(pos) == 3 {
+		prefix = pos[2]
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+	defer cancel()
+	if js == nil {
+		nc, err := nats.Connect(*natsURL)
+		if err != nil {
+			return fmt.Errorf("nats: %w", err)
+		}
+		defer nc.Close()
+		if js, err = jetstream.New(nc); err != nil {
+			return err
+		}
+	}
+	if blobs == nil {
+		key, secret := os.Getenv("S3_ACCESS_KEY_ID"), os.Getenv("S3_SECRET_ACCESS_KEY")
+		if key == "" || secret == "" {
+			return errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set")
+		}
+		if *s3Bucket == "" {
+			*s3Bucket = fmt.Sprintf("fb-%s-%s", *project, *env)
+		}
+		blobs = storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: *s3Bucket,
+			AccessKey: key, SecretKey: secret})
+	}
+	var az storage.Authorizer = allowAll{}
+	if *rulesURL != "" {
+		az = &rules.Client{BaseURL: *rulesURL}
+	}
+	api := &storage.API{Blobs: blobs, Rules: az, JS: js, Project: *project, Env: *env,
+		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/cli", *project, *env)}
+	if !*dryRun {
+		if err := api.Ensure(ctx, *replicas); err != nil {
+			return fmt.Errorf("storage stream: %w", err)
+		}
+	}
+	p := caller.Principal{AuthType: event.AuthOperator, ID: "flyerbase-cli"}
+	enc := json.NewEncoder(stdout)
+	rep, err := api.Import(ctx, p, bucket, prefix, storage.ImportOptions{
+		NoEvent: *noEvent, DryRun: *dryRun, StartAfter: *startAfter,
+		OnObject: func(r storage.ImportResult) {
+			switch {
+			case *asJSON:
+				_ = enc.Encode(r)
+			case r.Error != "":
+				_, _ = fmt.Fprintf(stdout, "%-14s %s: %s\n", r.Outcome, r.Name, r.Error)
+			default:
+				_, _ = fmt.Fprintf(stdout, "%-14s %s\n", r.Outcome, r.Name)
+			}
+		},
+	})
+	if *asJSON {
+		_ = enc.Encode(rep)
+	} else {
+		_, _ = fmt.Fprintf(stdout, "registered %d, known %d, failed %d", rep.Registered, rep.Known, rep.Failed)
+		if *dryRun {
+			_, _ = fmt.Fprintf(stdout, ", would register %d", rep.WouldRegister)
+		}
+		_, _ = fmt.Fprintln(stdout)
+	}
+	if err != nil {
+		return fmt.Errorf("%w (resume with -start-after %q)", err, rep.Last)
+	}
+	if rep.Failed > 0 {
+		return fmt.Errorf("%d objects failed", rep.Failed)
+	}
+	return nil
+}

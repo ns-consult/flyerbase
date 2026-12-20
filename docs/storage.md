@@ -107,6 +107,30 @@ Content-Type: application/json
   the object unmarked, and the next run registers it again: one event too
   many, never one too few.
 
+### Importing a prefix
+
+`flyerbase storage import` registers every object under a prefix, in name
+order, after a bulk copy:
+
+```sh
+rclone copy firebase:acme-prod.appspot.com seaweed:fb-acme-prod/uploads
+flyerbase storage import -project acme -env prod -dry-run uploads users/
+flyerbase storage import -project acme -env prod uploads users/
+```
+
+- It talks to the store and NATS directly, like `flyerbase hosting`, as the
+  operator `flyerbase-cli`. Whoever runs it holds the store's keys already, so
+  it checks no rules unless `-rules` names the rules engine.
+- Each object's `timeCreated` is rclone's `mtime` metadata when the copy kept
+  it, otherwise when the store wrote the object. Registering keeps the other
+  metadata.
+- Objects registered before, or uploaded, are reported as `known`, so a
+  re-run only registers what is new. A failed object is reported and the walk
+  goes on; the command then exits non-zero. `-start-after NAME` resumes after
+  an object name.
+- `-no-event` registers without events, and `-json` prints one line per
+  object and then the counts.
+
 ## Configuration
 
 | Flag | Default | |

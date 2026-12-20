@@ -9,8 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +44,9 @@ type Info struct {
 	// Generation is the id of the event that registered the object; empty
 	// for an object copied into the store that is not registered yet.
 	Generation string
+	// Modified is when the object was last written at its source: rclone's
+	// mtime metadata when it kept one, else when the store wrote it.
+	Modified time.Time
 }
 
 // Registry is a store that keeps a generation on each object, so objects
@@ -50,9 +56,12 @@ type Registry interface {
 	Stat(ctx context.Context, key string) (Info, error)
 	// PutGeneration is Put that also stores the generation.
 	PutGeneration(ctx context.Context, key string, body io.Reader, size int64, contentType, generation string) error
-	// Mark stores the generation on an existing object, keeping its bytes
-	// and content type.
+	// Mark stores the generation on an existing object, keeping its bytes,
+	// content type and other metadata.
 	Mark(ctx context.Context, key, contentType, generation string) error
+	// ListPage returns up to limit keys under prefix, in key order, after
+	// the key startAfter.
+	ListPage(ctx context.Context, prefix, startAfter string, limit int) ([]string, error)
 }
 
 // generationKey is the user metadata key of the generation.
@@ -197,20 +206,40 @@ func (s *S3) Stat(ctx context.Context, key string) (Info, error) {
 	return Info{
 		Size: aws.ToInt64(out.ContentLength), ContentType: aws.ToString(out.ContentType),
 		MD5Hash: etagMD5(aws.ToString(out.ETag)), Generation: out.Metadata[generationKey],
+		Modified: modified(out.Metadata["mtime"], aws.ToTime(out.LastModified)),
 	}, nil
 }
 
-// Mark copies the object onto itself with the generation in its metadata.
+// modified prefers rclone's mtime metadata (Unix seconds with a fraction).
+func modified(mtime string, last time.Time) time.Time {
+	if f, err := strconv.ParseFloat(mtime, 64); err == nil && f > 0 {
+		sec, frac := math.Modf(f)
+		return time.Unix(int64(sec), int64(frac*1e9)).UTC()
+	}
+	return last.UTC()
+}
+
+// Mark copies the object onto itself with the generation added to its metadata.
 func (s *S3) Mark(ctx context.Context, key, contentType, generation string) error {
+	head, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key})
+	if err != nil {
+		if notFound(err) {
+			return ErrNotFound
+		}
+		return err
+	}
+	md := map[string]string{}
+	maps.Copy(md, head.Metadata)
+	maps.Copy(md, meta(generation))
 	segs := strings.Split(key, "/")
 	for i, seg := range segs {
 		segs[i] = url.PathEscape(seg)
 	}
 	src := s.bucket + "/" + strings.Join(segs, "/")
-	_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
+	_, err = s.client.CopyObject(ctx, &s3.CopyObjectInput{
 		Bucket: &s.bucket, Key: &key, CopySource: &src,
 		MetadataDirective: s3types.MetadataDirectiveReplace,
-		ContentType:       aws.String(contentType), Metadata: meta(generation),
+		ContentType:       aws.String(contentType), Metadata: md,
 	})
 	return err
 }
@@ -229,6 +258,23 @@ func notFound(err error) bool {
 	var ae smithy.APIError
 	return errors.As(err, &re) && re.HTTPStatusCode() == http.StatusNotFound ||
 		errors.As(err, &ae) && (ae.ErrorCode() == "NotFound" || ae.ErrorCode() == "NoSuchKey")
+}
+
+// ListPage implements Registry.
+func (s *S3) ListPage(ctx context.Context, prefix, startAfter string, limit int) ([]string, error) {
+	in := &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &prefix, MaxKeys: aws.Int32(int32(min(max(limit, 1), 1000)))} //nolint:gosec // clamped to 1000
+	if startAfter != "" {
+		in.StartAfter = &startAfter
+	}
+	out, err := s.client.ListObjectsV2(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(out.Contents))
+	for _, o := range out.Contents {
+		keys = append(keys, aws.ToString(o.Key))
+	}
+	return keys, nil
 }
 
 // SignGet implements Blobs.

@@ -72,7 +72,7 @@ services:
     gotcha: >-
       Download URLs with Firebase tokens that are saved inside documents only
       work while the old bucket exists. Rewrite them before you retire it.
-    state: Runs today. Importing copied objects with their events is still to build.
+    state: Runs today, including registering copied objects with their events. Storage triggers for the bridge are still to build.
     anchor: 6-flip-writes
   - id: config
     fb: Remote Config

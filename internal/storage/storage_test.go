@@ -11,10 +11,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -55,6 +59,19 @@ func (m *memBlobs) Stat(_ context.Context, key string) (Info, error) {
 	}
 	sum := md5.Sum(o.data) //nolint:gosec // test
 	return Info{Size: int64(len(o.data)), ContentType: o.ctype, MD5Hash: base64.StdEncoding.EncodeToString(sum[:]), Generation: o.gen}, nil
+}
+
+func (m *memBlobs) ListPage(_ context.Context, prefix, after string, limit int) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var keys []string
+	for k := range m.objs {
+		if strings.HasPrefix(k, prefix) && k > after {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys[:min(limit, len(keys))], nil
 }
 
 func (m *memBlobs) Mark(_ context.Context, key, ctype, gen string) error {
@@ -336,6 +353,67 @@ func TestRegisterRefusals(t *testing.T) {
 	}
 }
 
+func TestImport(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	gif := []byte("GIF89a")
+	copied := func(name string) {
+		if err := f.blobs.Put(ctx, "uploads/"+name, bytes.NewReader(gif), 6, "image/gif"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"users/alice/a.gif", "users/alice/b.gif", "users/alice/c.gif", "users/bob/x.gif", "public/p.gif"} {
+		copied(n)
+	}
+	if code, _ := f.put(t, "alice", "users/alice/up.gif", "image/gif", gif); code != 201 {
+		t.Fatal(code)
+	}
+	alice := caller.Principal{AuthType: event.AuthUser, ID: "alice"}
+
+	dry, err := f.api.Import(ctx, alice, "uploads", "users/", ImportOptions{DryRun: true})
+	if err != nil || dry.WouldRegister != 4 || dry.Known != 1 || dry.Registered != 0 {
+		t.Fatalf("dry run: %+v %v", dry, err)
+	}
+	if n := len(f.events(t)); n != 1 {
+		t.Fatalf("dry run appended events: %d", n)
+	}
+
+	var seen []ImportResult
+	rep, err := f.api.Import(ctx, alice, "uploads", "users/", ImportOptions{PageSize: 2, OnObject: func(r ImportResult) { seen = append(seen, r) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// bob's folder is not alice's to write: reported, and the walk goes on.
+	if rep.Registered != 3 || rep.Known != 1 || rep.Failed != 1 || rep.Last != "users/bob/x.gif" {
+		t.Fatalf("report: %+v", rep)
+	}
+	names := make([]string, len(seen))
+	for i, r := range seen {
+		names[i] = r.Name + "=" + r.Outcome
+	}
+	want := []string{"users/alice/a.gif=registered", "users/alice/b.gif=registered", "users/alice/c.gif=registered",
+		"users/alice/up.gif=known", "users/bob/x.gif=failed"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("objects: %v", names)
+	}
+	if n := len(f.events(t)); n != 4 {
+		t.Fatalf("%d events, want 4 (one upload, three registered)", n)
+	}
+
+	// A re-run registers nothing new; resuming skips what came before.
+	again, err := f.api.Import(ctx, alice, "uploads", "users/alice/", ImportOptions{})
+	if err != nil || again.Registered != 0 || again.Known != 4 {
+		t.Fatalf("re-run: %+v %v", again, err)
+	}
+	resumed, err := f.api.Import(ctx, alice, "uploads", "users/", ImportOptions{StartAfter: "users/alice/c.gif"})
+	if err != nil || resumed.Known+resumed.Failed != 2 {
+		t.Fatalf("resume: %+v %v", resumed, err)
+	}
+	if _, err := f.api.Import(ctx, alice, "Bad Bucket", "", ImportOptions{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("bad bucket: %v", err)
+	}
+}
+
 func TestUploadRules(t *testing.T) {
 	f := setup(t)
 	img := []byte("GIF89a....")
@@ -462,6 +540,26 @@ func TestS3(t *testing.T) {
 	}
 	if _, err := s.Stat(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("stat missing: %v", err)
+	}
+	// rclone keeps the source's mtime as metadata; Mark keeps it and Stat reports it.
+	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{Bucket: &s.bucket, Key: aws.String("uploads/rclone.gif"),
+		Body: bytes.NewReader(body), ContentType: aws.String("image/gif"), Metadata: map[string]string{"mtime": "1709287200.25"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Mark(ctx, "uploads/rclone.gif", "image/gif", "01RC"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = s.Stat(ctx, "uploads/rclone.gif"); err != nil || info.Generation != "01RC" ||
+		!info.Modified.Equal(time.Date(2024, 3, 1, 10, 0, 0, 250000000, time.UTC)) {
+		t.Fatalf("stat rclone copy: %+v %v", info, err)
+	}
+	keys, err := s.ListPage(ctx, "uploads/users/alice/", "", 1)
+	if err != nil || !slices.Equal(keys, []string{"uploads/users/alice/f.png"}) {
+		t.Fatalf("list page 1: %v %v", keys, err)
+	}
+	if keys, err = s.ListPage(ctx, "uploads/users/alice/", keys[0], 10); err != nil || !slices.Equal(keys, []string{"uploads/users/alice/g b.png"}) {
+		t.Fatalf("list page 2: %v %v", keys, err)
 	}
 	u, err := s.SignGet(ctx, "uploads/users/alice/f.png", time.Minute)
 	if err != nil {
