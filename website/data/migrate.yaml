@@ -316,10 +316,10 @@ plan:
   - {stage: 1, needs: [always], state: today, text: "Put every Firebase SDK call behind one seam module, driven by flags."}
   - {stage: 1, needs: [always], state: today, text: "Install Flyerbase with the Helm chart and expose it through Envoy Gateway."}
   - {stage: 1, needs: [mobile], state: today, text: "Record the first build number that has the seam. Everything before it is an old build."}
-  - {stage: 2, needs: [always], state: kit, text: "Add Firebase as an Auth API upstream that keeps the uid, and exchange ID tokens in the seam."}
-  - {stage: 2, needs: [anonymous], state: kit, text: "Check that anonymous users exchange and keep their uid."}
-  - {stage: 3, needs: [firestore], state: kit, text: "Deploy the forward bridge per collection group, then run the backfill."}
-  - {stage: 3, needs: [firestore], state: kit, text: "Run the parity job until it reports zero differences for several days."}
+  - {stage: 2, needs: [always], state: today, text: "Add Firebase as an Auth API upstream that keeps the uid, and exchange ID tokens in the seam."}
+  - {stage: 2, needs: [anonymous], state: today, text: "Check that anonymous users exchange and keep their uid."}
+  - {stage: 3, needs: [firestore], state: today, text: "Deploy the forward bridge per collection group, then run the backfill."}
+  - {stage: 3, needs: [firestore], state: today, text: "Run the parity job until it reports zero differences for several days."}
   - {stage: 3, needs: [firestore], state: today, text: "Pass firestore.indexes.json to the Data API as is."}
   - {stage: 3, needs: [rules], state: today, text: "Translate Security Rules to Cedar, record real requests, and read the replay diff."}
   - {stage: 3, needs: [storage], state: kit, text: "Copy existing objects and mirror new uploads through the bridge."}
@@ -328,7 +328,7 @@ plan:
   - {stage: 4, needs: [fnSchedule], state: today, text: "Move schedules and task queues by disabling one side and enabling the other."}
   - {stage: 5, needs: [firestore], state: today, text: "Flip reads per slice: staff, then 1, 10, 50 and 100 percent."}
   - {stage: 5, needs: [rules], state: today, text: "Ship every rule change from here on as shadow, then canary."}
-  - {stage: 6, needs: [firestore], state: kit, text: "Deploy the reverse bridge, then flip writes per slice, least connected first."}
+  - {stage: 6, needs: [firestore], state: today, text: "Deploy the reverse bridge, then flip writes per slice, least connected first."}
   - {stage: 6, needs: [mobile], state: today, text: "For balances, counters and inventory, raise the minimum build before flipping writes."}
   - {stage: 6, needs: [storage], state: today, text: "Flip uploads, and rewrite download URLs that are saved inside documents."}
   - {stage: 6, needs: [config], state: today, text: "Republish Remote Config as a flag set. Keep the migration's own flags where they are."}

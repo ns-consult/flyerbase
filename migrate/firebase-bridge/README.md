@@ -1,7 +1,8 @@
 # Firebase bridge
 
 The mirror rule of the [strangler fig migration](../../docs/migrating-from-firebase.md#3-mirror),
-shared by the forward bridge, the backfill Job and the reverse bridge:
+shared by the forward bridge, the backfill Job, the parity check and the
+reverse bridge:
 **a mirrored change is applied only if it was committed later than the value
 the target holds.**
 
@@ -132,6 +133,51 @@ As a CronJob: [deploy/parity-cronjob.yaml](deploy/parity-cronjob.yaml) runs
 [src/parity-main.ts](src/parity-main.ts) from the backfill's image with its
 service account. It prints the report as one JSON line. With
 `PARITY_PUSHGATEWAY` set, it pushes the gauges to a Prometheus Pushgateway.
+
+## Reverse bridge
+
+When a slice's writes flip to Flyerbase, the reverse bridge writes each of
+its document changes back to Firestore, so old app builds keep seeing
+current data ([6. Flip writes](../../docs/migrating-from-firebase.md#6-flip-writes)).
+
+```ts
+import { FirestoreMirror, ReverseBridge } from "@flyerbase/firebase-bridge";
+
+const bridge = new ReverseBridge({
+  db, // signed in as the firebase-bridge workload
+  firestore: new FirestoreMirror({ firestore: getFirestore(), conflicts: db }),
+});
+await bridge.handle(event); // a document.v1.* CloudEvent
+```
+
+- `FirestoreMirror.apply` uses the same rule. The document and its ledger
+  entry (`_mirror/{hash}` in Firestore) commit in one Firestore transaction.
+  A document an old build wrote has its own `updateTime`, so a Flyerbase
+  change wins only if it is later. Losing changes go to Flyerbase's
+  `_mirror_conflicts`, on the log with their author.
+- Changes by the `firebase-bridge` workload are echoes of the forward bridge
+  and are dropped. Register the reverse bridge's Google service account as
+  that workload too, and put its Firestore identity in the forward bridge's
+  `ignoreOrigins`.
+- Flyerbase writes made by new builds are not in the Flyerbase ledger, so
+  the forward bridge would treat them as newer than anything. The reverse
+  bridge therefore adopts each one into the Flyerbase ledger with the
+  event's time. If Firestore already holds a later write, it copies that
+  value back to Flyerbase through the rule, for the case where the forward
+  bridge delivered it before the adoption. Either way both sides end at the
+  later write.
+- A native Firestore delete leaves no commit time. The ledger's time stands
+  in for it, so a Flyerbase change made after the last mirrored value wins.
+- `toFirestore(path, data)` turns JSON back into Firestore types, such as
+  RFC 3339 strings into Timestamps for the fields that held them. It must
+  undo `toFlyerbase`, or the hashes on the two sides never match.
+
+As a Flyerbase Function: [deploy/reverse-function.yaml](deploy/reverse-function.yaml)
+runs [src/reverse-main.ts](src/reverse-main.ts) from the backfill's image,
+with one Function per document pattern of the slice. `reverseServer` takes
+binary-mode CloudEvents. It answers 204 when an event is handled, 400 for an
+event that is not a document event, and 500 when the dispatcher should
+deliver again.
 
 ## Rules for the bridge's collections
 

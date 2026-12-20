@@ -11,7 +11,7 @@ responsibility at a time, and Firebase is removed only when nothing leans on it.
 **Status.** Flyerbase is pre-alpha. This guide is the migration architecture.
 Everything it asks of Flyerbase itself runs today unless marked otherwise. Of
 the pieces that connect the two systems, the forward bridge's Firestore
-triggers, the backfill and the parity check are built in
+triggers, the backfill, the parity check and the reverse bridge are built in
 [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md). The rest is
 a design, listed in [What still has to be built](#what-still-has-to-be-built).
 
@@ -297,7 +297,8 @@ This is the stage where a slice changes its system of record. Do it one slice
 at a time, smallest and least connected first.
 
 1. Deploy the **reverse bridge** for the slice: a Function triggered by its
-   document events that writes each change to Firestore with the Admin SDK.
+   document events that writes each change to Firestore with the Admin SDK
+   ([reverse bridge](../migrate/firebase-bridge/README.md#reverse-bridge)).
 2. Turn on `fb.{slice}.write` for a cohort. New builds in the cohort write to
    the Data API. Everyone else, and every old build, still writes to Firestore.
 3. Grow the cohort to 100 percent of new builds.
@@ -410,7 +411,6 @@ The migration is also the first use of what Firebase lacks
 | Piece | What it is |
 |---|---|
 | Forward bridge | Storage triggers. The ledger rule and the Firestore triggers are built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
-| Reverse bridge | Function template: document events to Firestore, with echo suppression |
 | Storage import | Register copied objects so that each has its `object.v1.finalized` event |
 | Firestore adapter for the seam | The `@flyerbase/web` surface over `firebase/firestore` |
 

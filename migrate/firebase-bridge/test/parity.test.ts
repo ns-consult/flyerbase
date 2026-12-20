@@ -75,7 +75,12 @@ describe("parity against the emulator", { skip: pg ? false : "set FLYERBASE_TEST
     assert.equal(r.collections[root].flyerbase, 7);
     assert.equal(r.collections[`${root}/d1/notes`].matched, 1);
 
-    const stored = (await db.doc(`${parityCollection}/zero`).get()).data() as Record<string, unknown>;
+    let stored: Record<string, unknown> | undefined;
+    for (let i = 0; i < 100 && !stored; i++) {
+      stored = (await db.doc(`${parityCollection}/zero`).get()).data(); // the projection may lag the write
+      if (!stored) await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(stored);
     assert.equal(stored.total, 0);
     assert.deepEqual((stored.collections as { collection: string }[]).map((c) => c.collection), [root, `${root}/d1/notes`]);
   });
