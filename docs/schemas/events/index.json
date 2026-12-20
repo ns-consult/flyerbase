@@ -1,0 +1,10 @@
+{
+  "_comment": "Event type to the schema of its data. Every type listed has a golden fixture in internal/event/testdata. Inside a version only additive, optional changes are allowed (docs/events.md).",
+  "types": {
+    "dev.flyerbase.document.v1.created": "events/document.v1.created.schema.json",
+    "dev.flyerbase.document.v1.updated": "events/document.v1.updated.schema.json",
+    "dev.flyerbase.document.v1.deleted": "events/document.v1.deleted.schema.json",
+    "dev.flyerbase.object.v1.finalized": "events/object.v1.finalized.schema.json",
+    "dev.flyerbase.object.v1.deleted": "events/object.v1.deleted.schema.json"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/object.v1.deleted.schema.json",
+  "title": "dev.flyerbase.object.v1.deleted data",
+  "description": "An object was deleted. The fields describe the deleted generation.",
+  "type": "object",
+  "required": [
+    "bucket",
+    "name",
+    "size",
+    "contentType"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "bucket": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "contentType": {
+      "type": "string"
+    },
+    "md5Hash": {
+      "type": "string",
+      "description": "Base64 MD5 of the bytes."
+    },
+    "generation": {
+      "type": "string",
+      "description": "The object's generation: the id of the event that wrote it."
+    },
+    "timeCreated": {
+      "type": "string",
+      "format": "date-time",
+      "description": "The original creation time of an imported object."
+    }
+  }
+}

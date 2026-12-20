@@ -38,6 +38,7 @@ func setup(t *testing.T) fixture {
 	if err := l.Ensure(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { checkLogEvents(t, js, scope) })
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}

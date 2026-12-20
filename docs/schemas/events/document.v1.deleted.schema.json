@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/document.v1.deleted.schema.json",
+  "title": "dev.flyerbase.document.v1.deleted data",
+  "description": "A document was deleted. old holds its last fields.",
+  "type": "object",
+  "required": [
+    "old"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "old": {
+      "type": "object",
+      "description": "A document's fields."
+    },
+    "new": {
+      "type": "object",
+      "description": "A document's fields."
+    },
+    "updateMask": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The dotted field paths an update named."
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/document.v1.updated.schema.json",
+  "title": "dev.flyerbase.document.v1.updated data",
+  "description": "A document was written over (set) or updated. old and new hold the fields before and after; updateMask is set for an update.",
+  "type": "object",
+  "required": [
+    "old",
+    "new"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "old": {
+      "type": "object",
+      "description": "A document's fields."
+    },
+    "new": {
+      "type": "object",
+      "description": "A document's fields."
+    },
+    "updateMask": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The dotted field paths an update named."
+    }
+  }
+}

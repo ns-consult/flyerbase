@@ -22,6 +22,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
@@ -194,6 +195,7 @@ func TestUploadEmitsFinalizedEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	eventtest.CheckRaw(t, raw.Data)
 	var ev event.Event
 	if err := json.Unmarshal(raw.Data, &ev); err != nil {
 		t.Fatal(err)
@@ -249,6 +251,7 @@ func (f fixture) events(t *testing.T) []event.Event {
 		if err != nil {
 			t.Fatal(err)
 		}
+		eventtest.CheckRaw(t, m.Data)
 		var ev event.Event
 		if err := json.Unmarshal(m.Data, &ev); err != nil {
 			t.Fatal(err)

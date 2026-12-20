@@ -136,3 +136,21 @@ func TestNewIDIsSortableULID(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestNewSetsDataSchema(t *testing.T) {
+	o := Origin{Source: "//s", AuthType: AuthSystem}
+	e, err := New(ObjectFinalized, "objects/b/n", o, ObjectData{Bucket: "b", Name: "n", ContentType: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.DataSchema != "https://flyerbase.dev/schemas/events/object.v1.finalized.schema.json" {
+		t.Errorf("dataschema %q", e.DataSchema)
+	}
+	c, err := CausedBy(e, ScheduleFired, "schedules/x", o, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DataSchema != "" {
+		t.Errorf("a type without a schema got dataschema %q", c.DataSchema)
+	}
+}

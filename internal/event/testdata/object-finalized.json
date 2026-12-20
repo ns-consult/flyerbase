@@ -1,0 +1,28 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB6Y3M0X9T7QH2K4W8ZC5RV",
+  "type": "dev.flyerbase.object.v1.finalized",
+  "source": "//flyerbase/projects/acme/envs/prod/storage",
+  "subject": "objects/flyers/alice/f1.jpg",
+  "time": "2026-12-17T11:40:02.118Z",
+  "datacontenttype": "application/json",
+  "sequence": "912",
+  "partitionkey": "flyers/alice/f1.jpg",
+  "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "authtype": "user",
+  "authid": "alice",
+  "rulesetrevision": "rs-0042",
+  "correlationid": "01JFB6Y3M0X9T7QH2K4W8ZC5RN",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/object.v1.finalized.schema.json",
+  "data": {
+    "bucket": "flyers",
+    "name": "alice/f1.jpg",
+    "size": 204811,
+    "contentType": "image/jpeg",
+    "md5Hash": "1B2M2Y8AsgTpgAmY7PhCfg==",
+    "generation": "01JFB6Y3M0X9T7QH2K4W8ZC5RV",
+    "timeCreated": "2024-03-01T09:30:00Z"
+  }
+}
