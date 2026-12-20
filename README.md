@@ -67,7 +67,9 @@ The full reasoning, alternatives and trade-offs are in the
 
 ## Roadmap
 
-Flyerbase is in the design stage. No code exists yet.
+Flyerbase is pre-alpha. Phases 0 to 4 are done, and phase 5 and the Firebase
+migration tooling are in progress. Current status is on
+[flyer-base.com](https://flyer-base.com/#progress).
 
 | Phase | Outcome |
 |---|---|

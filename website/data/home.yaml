@@ -94,6 +94,12 @@ roadmap:
     status: started
     text: Agent principals, delegation, tools over MCP, a model gateway, budgets.
     shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary, Gemini provider]
+  - phase: "M"
+    name: Firebase migration
+    status: now
+    text: Move an app off Firebase one piece at a time, with both sides running until you cut over.
+    shipped: [Migration guide, Firebase uids kept on sign-in, Bulk user import]
+    left: [Forward bridge from Firestore and Storage]
   - phase: "6"
     name: Scale
     status: next

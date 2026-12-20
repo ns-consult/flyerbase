@@ -1,13 +1,53 @@
 # "Latest progress" on the home page, newest first. Add an entry when a track
 # lands something a visitor would notice. `link` is a site path (a docs page)
-# or empty; GitHub links stay out while the repository is private.
-updated: 2026-12-19
+# or empty; keep it to pages on this site.
+updated: 2026-12-20
 demo:
   title: Flyer triage demo
   done: 9
   total: 9
-  note: The whole walkthrough runs end to end with one command, from a flyer upload to a published event, with flagged events held for human approval.
+  note: The whole walkthrough runs end to end, and it is hosted at demo.flyer-base.com, where you can upload a flyer of your own and watch the agents work.
 items:
+  - date: 2026-12-20
+    area: Migration
+    title: Bring your Firebase users with their uids
+    text: Import a Firebase Auth export in bulk, and sign-in keeps each person's Firebase uid, so existing documents and rules keep working. This is the first part of the migration tooling.
+    link: /docs/guides/migrating-from-firebase/
+  - date: 2026-12-20
+    area: Breadth
+    title: Remote Config in the Web SDK
+    text: The Web SDK reads flags and config over OFREP, the OpenFeature remote evaluation protocol.
+    link: /docs/guides/config/
+  - date: 2026-12-19
+    area: Roadmap
+    title: Phases 1 to 4 are done
+    text: The walking skeleton, database, safe change and breadth phases are all complete. Agents and the Firebase migration tooling are in progress.
+    link: ""
+  - date: 2026-12-19
+    area: Database
+    title: Idle databases scale to zero
+    text: A project's Postgres hibernates when nobody is using it. The Data API keeps answering and wakes it on the next request.
+    link: /docs/guides/projections/
+  - date: 2026-12-19
+    area: Breadth
+    title: Push messaging
+    text: Device tokens, topics and fan-out with delivery receipts, sent through Web Push, FCM and APNs, all under the same rules.
+    link: /docs/guides/messaging/
+  - date: 2026-12-19
+    area: Breadth
+    title: Hosting with preview channels
+    text: Immutable releases, channels for previews, and redirects, rewrites and headers, deployed with the flyerbase CLI.
+    link: /docs/guides/hosting/
+  - date: 2026-12-19
+    area: Demo
+    title: The flyer triage demo is hosted
+    text: Upload your own flyer at demo.flyer-base.com and watch the agents extract, check and publish it in about ten seconds.
+    link: https://demo.flyer-base.com/
+  - date: 2026-12-19
+    area: Safe change
+    title: Rollouts checked against Prometheus
+    text: Canary steps on the cluster are judged on live metrics, and installs are GitOps per environment.
+    link: /docs/guides/rollouts/
   - date: 2026-12-19
     area: Breadth
     title: Feature flags and config
@@ -28,38 +68,3 @@ items:
     title: Web SDK with an offline cache
     text: Reads come from a local cache, writes made offline are queued, and listeners show local writes at once. A local emulator is included.
     link: /docs/guides/data-api/
-  - date: 2026-12-18
-    area: Demo
-    title: Flyer triage runs end to end
-    text: One command brings up the whole demo on a local cluster, with the agents running as functions.
-    link: /docs/guides/demo/
-  - date: 2026-12-18
-    area: Agents
-    title: Gemini in the model gateway
-    text: The model gateway has a Gemini provider, and the flyer triage agents use it.
-    link: /docs/guides/agents/
-  - date: 2026-12-17
-    area: Functions
-    title: Deploy functions from source
-    text: Push source and Cloud Native Buildpacks build it into a new Knative revision. A failed build keeps the last image serving. A Helm chart installs a whole project environment.
-    link: /docs/guides/functions/
-  - date: 2026-12-17
-    area: Database
-    title: Realtime over WebSockets, tested to 5,000 listeners
-    text: Snapshot, resume and rules filtering on every listener, in-band token refresh, and 175 ms p99 at 5,000 listeners.
-    link: /docs/guides/realtime/
-  - date: 2026-12-17
-    area: Agents
-    title: Flyer triage agents and prompt canary
-    text: The extractor reads flyers, the checker flags calendar clashes, a Cedar rule holds flagged events for approval, and prompt changes roll out as canaries.
-    link: /docs/guides/agents/
-  - date: 2026-12-17
-    area: Safe change
-    title: Releases, rules diffs and rollouts on GKE
-    text: Several revisions roll out together, every rules change gets a replay diff on its pull request, and the rollouts service runs on the live cluster.
-    link: /docs/guides/rollouts/
-  - date: 2026-12-17
-    area: Identity
-    title: Sign in with Google, live
-    text: Keycloak behind the Flyerbase Auth API on GKE. Try it and inspect the tokens on the demo page.
-    link: /demo/
