@@ -1,0 +1,35 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB8C2R4T6V8X0Z2B4D6F8GE",
+  "type": "dev.flyerbase.decision.v1.made",
+  "source": "//flyerbase/projects/acme/envs/prod/rules",
+  "subject": "01JFB8C2R4T6V8X0Z2B4D6F8GE",
+  "time": "2026-12-17T11:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "system",
+  "correlationid": "01JFB8C2R4T6V8X0Z2B4D6F8GE",
+  "hops": 0,
+  "sensitivity": "confidential",
+  "dataschema": "https://flyerbase.dev/schemas/events/decision.v1.made.schema.json",
+  "data": {
+    "subject": {
+      "type": "User",
+      "id": "alice"
+    },
+    "action": "update",
+    "resource": {
+      "type": "Post",
+      "id": "posts/p123"
+    },
+    "context": {
+      "updateMask": [
+        "title"
+      ]
+    },
+    "decision": true,
+    "reasons": [
+      "owner-edit"
+    ],
+    "tookMicros": 118
+  }
+}

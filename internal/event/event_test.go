@@ -146,7 +146,7 @@ func TestNewSetsDataSchema(t *testing.T) {
 	if e.DataSchema != "https://flyerbase.dev/schemas/events/object.v1.finalized.schema.json" {
 		t.Errorf("dataschema %q", e.DataSchema)
 	}
-	c, err := CausedBy(e, ScheduleFired, "schedules/x", o, nil)
+	c, err := CausedBy(e, SwarmLoopDetected, "swarms/x", o, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

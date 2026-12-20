@@ -1,0 +1,35 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB8C2R4T6V8X0Z2B4D6F8GA",
+  "type": "dev.flyerbase.config.v1.updated",
+  "source": "//flyerbase/projects/acme/envs/prod/config",
+  "subject": "config/app",
+  "time": "2026-12-17T11:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "operator",
+  "correlationid": "01JFB8C2R4T6V8X0Z2B4D6F8GA",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/config.v1.updated.schema.json",
+  "authid": "flyerbase-cli",
+  "data": {
+    "set": "app",
+    "revision": "cfg-9f2c",
+    "previousRevision": "cfg-41aa",
+    "changed": [
+      "checkout.newFlow"
+    ],
+    "flags": {
+      "flags": {
+        "checkout.newFlow": {
+          "state": "ENABLED",
+          "variants": {
+            "on": true,
+            "off": false
+          },
+          "defaultVariant": "on"
+        }
+      }
+    }
+  }
+}

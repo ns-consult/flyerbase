@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/decision.v1.diverged.schema.json",
+  "title": "dev.flyerbase.decision.v1.diverged data",
+  "description": "A shadow ruleset decided differently from the enforced one (rules canary).",
+  "type": "object",
+  "required": [
+    "subject",
+    "action",
+    "resource",
+    "enforced",
+    "shadow"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "subject": {
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "description": "An entity reference only: decision logs carry no attribute values."
+    },
+    "action": {
+      "type": "string",
+      "minLength": 1
+    },
+    "resource": {
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "description": "An entity reference only: decision logs carry no attribute values."
+    },
+    "enforced": {
+      "type": "object",
+      "required": [
+        "rulesetRevision",
+        "decision"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rulesetRevision": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "shadow": {
+      "type": "object",
+      "required": [
+        "rulesetRevision",
+        "decision"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rulesetRevision": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

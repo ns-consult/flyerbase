@@ -21,6 +21,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/docs/schemas"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -187,6 +188,7 @@ func (e Env) definition(s Spec) (*nats.Msg, error) {
 		SpecVersion: event.SpecVersion, ID: "schedule-" + s.Name, Type: event.ScheduleFired,
 		Source: "//flyerbase/schedules", Subject: "schedules/" + s.Name, DataContentType: "application/json",
 		AuthType: event.AuthSystem, AuthID: "scheduler", CorrelationID: "schedule-" + s.Name,
+		DataSchema: schemas.DataSchema(event.ScheduleFired),
 	}
 	data, err := json.Marshal(map[string]string{"schedule": s.Name, "cron": s.Cron, "every": s.Every, "timeZone": s.TimeZone})
 	if err != nil {

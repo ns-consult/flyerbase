@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
@@ -84,6 +85,7 @@ func setup(t *testing.T) Env {
 	if err := e.Ensure(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { eventtest.CheckStream(t, js, e.Stream(), nil) })
 	return e
 }
 

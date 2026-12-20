@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/hosting.v1.released.schema.json",
+  "title": "dev.flyerbase.hosting.v1.released data",
+  "description": "A hosting channel now serves a release (internal/hosting).",
+  "type": "object",
+  "required": [
+    "site",
+    "channel",
+    "release",
+    "files"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "site": {
+      "type": "string",
+      "minLength": 1
+    },
+    "channel": {
+      "type": "string",
+      "minLength": 1
+    },
+    "release": {
+      "type": "string",
+      "minLength": 1
+    },
+    "previousRelease": {
+      "type": "string"
+    },
+    "files": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rolledBackTo": {
+      "type": "string",
+      "description": "Set when the move restored an earlier release."
+    }
+  }
+}

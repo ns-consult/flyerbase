@@ -49,17 +49,23 @@ The envelope is described by
 of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.json).
 `event.New` sets `dataschema` to the type's schema URI when it has one.
 
-- The document (`document.v1.*`), storage (`object.v1.*`), identity
-  (`auth.v1.*`) and relationship (`relationship.v1.*`) families have schemas.
-  `auth.v1.userDeleted` has none yet because nothing emits it. The other
-  families are next ([#151](https://github.com/ns-consult/flyerbase/issues/151)).
+- The document, storage, identity, relationship, rules decision
+  (`decision.v1.made`, `.diverged`), schedule, task, config and hosting
+  families have schemas. `auth.v1.userDeleted` has none yet because nothing
+  emits it. Agents, approvals and messaging are next
+  ([#151](https://github.com/ns-consult/flyerbase/issues/151)).
+- An event without `data` is checked as `null`, so a schema says whether
+  `data` may be left out (`task.v1.dispatched` carries the caller's payload,
+  any JSON or none).
 - Each type with a schema has a golden event in `internal/event/testdata`, kept
   forever: a change to a schema inside one version must still accept every
   golden event, so only additive, optional fields can be added. Anything else
   is a new version of the type (`document.v2.updated`).
-- Tests check what they emit with `eventtest`: the Data API, Auth API and
-  relationship tests validate every event on their streams at cleanup
-  (`eventtest.CheckStream`), and the Storage tests every object event.
+- Tests check what they emit with `eventtest`: the Data API, Auth API,
+  relationship, config, hosting, task and schedule tests validate every event
+  on their streams at cleanup (`eventtest.CheckStream`; fired schedules as the
+  dispatcher stamps them), and the Storage and decision log tests every event
+  they publish.
 - Schemas are checked in CI and tests only. The platform does not validate
   its own events at runtime.
 

@@ -67,14 +67,14 @@ func TestValidateRefuses(t *testing.T) {
 		"unknown data field":     `{` + ok + `,"type":"dev.flyerbase.document.v1.created","data":{"new":{},"extra":1}}`,
 		"size as string":         `{` + ok + `,"type":"dev.flyerbase.object.v1.finalized","data":{"bucket":"b","name":"n","size":"1","contentType":"x"}}`,
 		"wrong dataschema":       `{` + ok + `,"type":"dev.flyerbase.object.v1.deleted","dataschema":"https://flyerbase.dev/schemas/events/object.v1.finalized.schema.json","data":{"bucket":"b","name":"n","size":1,"contentType":"x"}}`,
-		"dataschema without one": `{` + ok + `,"type":"dev.flyerbase.schedule.v1.fired","dataschema":"https://example.com/s.json","data":{}}`,
+		"dataschema without one": `{` + ok + `,"type":"dev.flyerbase.swarm.v1.loopDetected","dataschema":"https://example.com/s.json","data":{}}`,
 	} {
 		if err := schemas.Validate([]byte(c)); !errors.Is(err, schemas.ErrInvalid) {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
 	// A type without a schema yet passes on its envelope alone.
-	if err := schemas.Validate([]byte(`{` + ok + `,"type":"dev.flyerbase.schedule.v1.fired","data":{"any":1}}`)); err != nil {
+	if err := schemas.Validate([]byte(`{` + ok + `,"type":"dev.flyerbase.swarm.v1.loopDetected","data":{"any":1}}`)); err != nil {
 		t.Error(err)
 	}
 }

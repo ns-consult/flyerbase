@@ -123,11 +123,9 @@ func Validate(raw []byte) error {
 	if ds != "" && ds != s.uris[typ] {
 		return fmt.Errorf("%w: dataschema %s, want %s", ErrInvalid, ds, s.uris[typ])
 	}
-	data, ok := inst["data"]
-	if !ok {
-		return fmt.Errorf("%w: %s: no data", ErrInvalid, typ)
-	}
-	if err := r.Validate(data); err != nil {
+	// An event without data is checked as null, so a schema says whether
+	// data may be left out.
+	if err := r.Validate(inst["data"]); err != nil {
 		return fmt.Errorf("%w: %s data: %w", ErrInvalid, typ, err)
 	}
 	return nil

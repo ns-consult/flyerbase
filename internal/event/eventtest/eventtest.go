@@ -52,6 +52,15 @@ func CheckRaw(t testing.TB, raws ...[]byte) {
 // t.Cleanup after the stream exists, so it sees what the whole test wrote.
 func CheckStream(t testing.TB, js jetstream.JetStream, stream string, skip func(subject string) bool) {
 	t.Helper()
+	CheckStreamFunc(t, js, stream, func(m *jetstream.RawStreamMsg) ([]byte, bool) {
+		return m.Data, skip == nil || !skip(m.Subject)
+	})
+}
+
+// CheckStreamFunc is CheckStream with a function that turns each stream
+// message into the event consumers see, or says it is not one (false).
+func CheckStreamFunc(t testing.TB, js jetstream.JetStream, stream string, as func(*jetstream.RawStreamMsg) ([]byte, bool)) {
+	t.Helper()
 	ctx := context.Background()
 	st, err := js.Stream(ctx, stream)
 	if err != nil {
@@ -66,10 +75,14 @@ func CheckStream(t testing.TB, js jetstream.JetStream, stream string, skip func(
 	n := 0
 	for seq := info.State.FirstSeq; info.State.Msgs > 0 && seq <= info.State.LastSeq; seq++ {
 		m, err := st.GetMsg(ctx, seq)
-		if err != nil || (skip != nil && skip(m.Subject)) {
-			continue // deleted, or not an event
+		if err != nil {
+			continue // deleted
 		}
-		CheckRaw(t, m.Data)
+		raw, ok := as(m)
+		if !ok {
+			continue
+		}
+		CheckRaw(t, raw)
 		n++
 	}
 	t.Logf("%s: checked %d events against their schemas", stream, n)

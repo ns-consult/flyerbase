@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/task.v1.dispatched.schema.json",
+  "title": "dev.flyerbase.task.v1.dispatched data",
+  "description": "A task was enqueued on a queue (internal/tasks). The data is the caller's payload, any JSON, or absent."
+}
