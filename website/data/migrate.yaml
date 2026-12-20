@@ -41,7 +41,7 @@ services:
     gotcha: >-
       Firestore triggers arrive twice and out of order. The bridge applies a
       change only if it was committed later than the value the target holds.
-    state: Runs today. The Firestore bridge, backfill and parity job are built; Storage triggers are still to build.
+    state: Runs today. The bridge (Firestore and Storage), backfill and parity job are built.
     anchor: 3-mirror
   - id: functions
     fb: Cloud Functions
@@ -72,7 +72,7 @@ services:
     gotcha: >-
       Download URLs with Firebase tokens that are saved inside documents only
       work while the old bucket exists. Rewrite them before you retire it.
-    state: Runs today, including registering copied objects with their events. Storage triggers for the bridge are still to build.
+    state: Runs today, including registering copied objects and mirroring uploads. Rewriting stored download URLs is still to build.
     anchor: 6-flip-writes
   - id: config
     fb: Remote Config
@@ -322,7 +322,7 @@ plan:
   - {stage: 3, needs: [firestore], state: today, text: "Run the parity job until it reports zero differences for several days."}
   - {stage: 3, needs: [firestore], state: today, text: "Pass firestore.indexes.json to the Data API as is."}
   - {stage: 3, needs: [rules], state: today, text: "Translate Security Rules to Cedar, record real requests, and read the replay diff."}
-  - {stage: 3, needs: [storage], state: kit, text: "Copy existing objects and mirror new uploads through the bridge."}
+  - {stage: 3, needs: [storage], state: today, text: "Copy existing objects and mirror new uploads through the bridge."}
   - {stage: 4, needs: [fnEvent], state: today, text: "Deploy each event function to Knative, compare dry runs, then switch the live side."}
   - {stage: 4, needs: [fnHttp], state: today, text: "Put function hostnames on the edge and move route weight with a rollout."}
   - {stage: 4, needs: [fnSchedule], state: today, text: "Move schedules and task queues by disabling one side and enabling the other."}

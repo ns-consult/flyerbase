@@ -8,3 +8,4 @@ export * from "./backfill.js";
 export * from "./parity.js";
 export * from "./reverse.js";
 export * from "./reverse-server.js";
+export * from "./storage.js";

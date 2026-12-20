@@ -190,7 +190,8 @@ of the data in the Flyerbase log, and proof that it is complete.
 **Forward bridge.** One 2nd gen Cloud Function per collection group, on
 `onDocumentWrittenWithAuthContext`, forwards each change to the
 [Data API](data-api.md) as the workload `firebase-bridge`. Storage objects are
-forwarded the same way from `onObjectFinalized` and `onObjectDeleted`.
+forwarded the same way from `onObjectFinalized` and `onObjectDeleted`
+([Cloud Storage](../migrate/firebase-bridge/README.md#cloud-storage)).
 
 Firestore triggers can arrive twice and out of order, so the bridge never
 applies a change blindly. One rule covers both directions and every race:
@@ -389,7 +390,7 @@ Dependencies decide the order across products:
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
 | Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
-| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`. Mirroring uploads (Storage triggers) to build. |
+| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import` and the bridge's Storage triggers. URL rewrite to build. |
 | Remote Config | Config API, flagd, OpenFeature | Republish as flag sets | Runs today |
 | Hosting | Hosting server | Point DNS at the edge when it exists | On the roadmap |
 | Cloud Messaging | Messaging API | Delivery still passes through FCM and APNs. Only the token registry and fan-out move. | On the roadmap |
@@ -411,8 +412,7 @@ The migration is also the first use of what Firebase lacks
 
 | Piece | What it is |
 |---|---|
-| Forward bridge | Storage triggers. The ledger rule and the Firestore triggers are built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
-| Storage import | Rewriting Firebase download URLs stored in documents. Registering copied objects is built: [storage](storage.md#importing-a-prefix) |
+| Storage URLs | Rewriting Firebase download URLs stored in documents. Copying and mirroring objects is built: [storage](storage.md#importing-a-prefix), [bridge](../migrate/firebase-bridge/README.md#cloud-storage) |
 | Firestore adapter for the seam | The `@flyerbase/web` surface over `firebase/firestore` |
 
 ## Rehearse it locally

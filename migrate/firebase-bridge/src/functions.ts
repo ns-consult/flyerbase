@@ -4,7 +4,9 @@
 
 import { logger } from "firebase-functions";
 import { onDocumentWrittenWithAuthContext, type DocumentOptions } from "firebase-functions/v2/firestore";
+import { onObjectDeleted, onObjectFinalized, type StorageEvent, type StorageOptions } from "firebase-functions/v2/storage";
 import { changeFromEvent, type WrittenEventLike } from "./firestore.js";
+import type { StorageMirror, StorageOutcome } from "./storage.js";
 import type { Mirror, Outcome } from "./mirror.js";
 
 export interface MirrorDocumentsOptions {
@@ -28,4 +30,31 @@ export function mirrorDocuments(pattern: string, opts: MirrorDocumentsOptions) {
     logger.info("mirrored", { path: change.path, outcome, version, origin: change.origin });
     return outcome;
   });
+}
+
+export interface MirrorObjectsOptions {
+  /** The storage mirror; build it once per instance. */
+  mirror: StorageMirror | (() => StorageMirror);
+  /** The Firebase bucket to watch; default the project's default bucket. */
+  bucket?: string;
+  /** Extra trigger options (region, retry and so on). */
+  trigger?: Omit<StorageOptions, "bucket">;
+}
+
+/**
+ * mirrorObjects returns two triggers, for uploads and for deletes, that
+ * mirror a Firebase bucket into Flyerbase. Export both. Each reconciles the
+ * object's current state, so the two may arrive in any order.
+ */
+export function mirrorObjects(opts: MirrorObjectsOptions) {
+  let mirror: StorageMirror | undefined;
+  const get = () => (mirror ??= typeof opts.mirror === "function" ? opts.mirror() : opts.mirror);
+  const options: StorageOptions = { retry: true, ...opts.trigger, ...(opts.bucket ? { bucket: opts.bucket } : {}) };
+  const handler = async (event: StorageEvent): Promise<StorageOutcome> => {
+    const name = event.data.name;
+    const outcome = await get().sync(name, event.type);
+    logger.info("mirrored object", { name, outcome, generation: event.data.generation });
+    return outcome;
+  };
+  return { finalized: onObjectFinalized(options, handler), deleted: onObjectDeleted(options, handler) };
 }
