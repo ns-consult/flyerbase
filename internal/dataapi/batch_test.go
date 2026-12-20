@@ -148,3 +148,43 @@ func TestTransaction(t *testing.T) {
 		t.Fatalf("%d %v", st, out)
 	}
 }
+
+// A deleted document reads as missing (version 0), so creating it again and
+// transactions that read it as missing must work, while a write in between
+// still conflicts.
+func TestDeletedDocumentIsMissing(t *testing.T) {
+	f := setup(t)
+	if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w("create", "posts/d1", post("alice", "private", false))}}); st != 200 {
+		t.Fatalf("%d %v", st, out)
+	}
+	if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w("delete", "posts/d1", nil)}}); st != 200 {
+		t.Fatalf("%d %v", st, out)
+	}
+	// Read posts/d1 as missing, write posts/d2: commits.
+	tx := map[string]any{
+		"reads":  []any{map[string]any{"path": "posts/d1", "version": 0}},
+		"writes": []any{w("create", "posts/d2", post("alice", "private", false))},
+	}
+	if st, out := f.post(t, "alice", "/v1/transactions/commit", tx); st != 200 {
+		t.Fatalf("read of a deleted document: %d %v", st, out)
+	}
+	// Read as missing and create it again in the same transaction.
+	again := map[string]any{
+		"reads":  []any{map[string]any{"path": "posts/d1", "version": 0}},
+		"writes": []any{w("set", "posts/d1", post("alice", "private", false))},
+	}
+	if st, out := f.post(t, "alice", "/v1/transactions/commit", again); st != 200 {
+		t.Fatalf("re-create of a deleted document: %d %v", st, out)
+	}
+	// Now it exists: the same transaction conflicts.
+	if st, out := f.post(t, "alice", "/v1/transactions/commit", again); st != 409 {
+		t.Fatalf("stale missing read: %d %v", st, out)
+	}
+	// create (ifVersion 0) after a delete works too.
+	if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w("delete", "posts/d2", nil)}}); st != 200 {
+		t.Fatalf("%d %v", st, out)
+	}
+	if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w("create", "posts/d2", post("alice", "private", false))}}); st != 200 {
+		t.Fatalf("create after delete: %d %v", st, out)
+	}
+}

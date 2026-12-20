@@ -1,0 +1,225 @@
+// The mirror rule of the strangler fig migration (docs/migrating-from-firebase.md,
+// "3. Mirror"): a mirrored change is applied only if it was committed later
+// than the value the target holds. The original commit times travel in a
+// ledger entry per document, written in the same transaction as the document.
+
+import { createHash } from "node:crypto";
+import { FlyerbaseError, Transaction, type Data, type DocumentSnapshot, type Flyerbase } from "@flyerbase/web";
+
+/** One change read from the source side, such as a Firestore trigger. */
+export interface Change {
+  /** Document path, e.g. posts/p1. */
+  path: string;
+  /** The document after the change; null for a delete. */
+  data: Data | null;
+  /** The source's commit time: an RFC 3339 string (nanoseconds kept) or a Date. */
+  time: string | Date;
+  /** Who made the change on the source side, e.g. "user:abc" or "sa:reverse-bridge@...". */
+  origin: string;
+}
+
+/** What apply did with a change. */
+export type Outcome =
+  /** Written to the target. */
+  | "applied"
+  /** The target already holds this value or a later one with the same data. */
+  | "duplicate"
+  /** The target holds a later value with different data; recorded as a conflict. */
+  | "conflict"
+  /** Made by the other bridge direction: dropped, never mirrored back. */
+  | "echo";
+
+/** The outcome of apply and the log version it is based on. */
+export interface Result {
+  outcome: Outcome;
+  /**
+   * The document's version after the write, or the highest version the
+   * decision read; pass it as minVersion to read what the decision saw.
+   * 0 for an echo.
+   */
+  version: number;
+}
+
+/** The ledger entry for one document, stored at ledgerPath(path). */
+export interface LedgerEntry {
+  path: string;
+  /** Commit time on the source side, normalized by normTime. */
+  time: string;
+  origin: string;
+  /** hashData of the data written, or "" for a delete. */
+  hash: string;
+  deleted: boolean;
+}
+
+/** A losing change, stored in conflictCollection for someone to look at. */
+export interface ConflictRecord {
+  path: string;
+  time: string;
+  origin: string;
+  hash: string;
+  deleted: boolean;
+  /** The commit time the target held, or "native" for a write the ledger never saw. */
+  heldTime: string;
+  heldHash: string;
+}
+
+export const ledgerCollection = "_mirror";
+export const conflictCollection = "_mirror_conflicts";
+
+/** The ledger document's path for a document path: _mirror/{hash}. */
+export function ledgerPath(path: string): string {
+  return `${ledgerCollection}/${createHash("sha256").update(path).digest("hex").slice(0, 32)}`;
+}
+
+/** JSON with sorted keys, so equal data hashes equal whatever the key order. */
+export function canonicalJSON(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJSON).join(",")}]`;
+  if (v !== null && typeof v === "object" && !(v instanceof Date)) {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJSON(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v);
+}
+
+/** A content hash of a document's data; "" for no document. */
+export function hashData(d: Data | null | undefined): string {
+  return d == null ? "" : createHash("sha256").update(canonicalJSON(d)).digest("hex");
+}
+
+const rfc3339 = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * A commit time as UTC with nine fraction digits, so times compare as
+ * strings without losing Firestore's microseconds.
+ */
+export function normTime(t: string | Date): string {
+  if (t instanceof Date) {
+    if (Number.isNaN(t.getTime())) throw new Error("invalid commit time");
+    return t.toISOString().replace(/\.(\d{3})Z$/, ".$1000000Z");
+  }
+  const m = rfc3339.exec(t);
+  if (!m) throw new Error(`commit time ${JSON.stringify(t)} is not RFC 3339`);
+  const frac = (m[2] ?? "").padEnd(9, "0");
+  if (m[3] === "Z") return `${m[1]}.${frac}Z`;
+  const whole = new Date(`${m[1]}${m[3]}`); // shift to UTC, then put the fraction back
+  return `${whole.toISOString().slice(0, 19)}.${frac}Z`;
+}
+
+/** What the target holds for a path, as the rule sees it. */
+export interface Held {
+  /** Commit time of the held value; "native" when a write bypassed the ledger. */
+  time?: string;
+  hash: string;
+}
+
+/**
+ * held works out the commit time of the value the target holds. The
+ * ledger's time counts only while the document is still what the bridge
+ * wrote: a document that changed without the ledger (a write made on the
+ * target directly) is newer than anything mirrored, so it wins.
+ */
+export function held(doc: DocumentSnapshot, ledger: LedgerEntry | undefined): Held {
+  const hash = doc.exists ? hashData(doc.data()) : "";
+  if (ledger && ledger.hash === hash && ledger.deleted === !doc.exists) return { time: ledger.time, hash };
+  if (!doc.exists && !ledger) return { hash };
+  return { time: "native", hash };
+}
+
+/** decide applies the rule: newer wins, an older or equal change loses. */
+export function decide(h: Held, time: string, hash: string): "apply" | "duplicate" | "conflict" {
+  if (h.time === undefined || (h.time !== "native" && time > h.time)) return "apply";
+  return hash === h.hash ? "duplicate" : "conflict";
+}
+
+export interface MirrorOptions {
+  /** The client to write with, signed in as the bridge workload. */
+  db: Flyerbase;
+  /**
+   * Origins to drop: the other direction's bridge account, so a change it
+   * mirrored is not sent back.
+   */
+  ignoreOrigins?: string[];
+  /** Called for each outcome, for logs and metrics. */
+  onOutcome?: (change: Change, outcome: Outcome) => void;
+}
+
+/** Mirror applies changes to one target under the rule. */
+export class Mirror {
+  private readonly db: Flyerbase;
+  private readonly ignore: Set<string>;
+  private readonly onOutcome?: (change: Change, outcome: Outcome) => void;
+
+  constructor(opts: MirrorOptions) {
+    this.db = opts.db;
+    this.ignore = new Set(opts.ignoreOrigins ?? []);
+    this.onOutcome = opts.onOutcome;
+  }
+
+  /**
+   * apply writes the change and its ledger entry in one transaction if it
+   * is newer than what the target holds. A lost race (another delivery
+   * committed in between) reruns the transaction, which then sees the
+   * winner. A losing change with different data is stored in
+   * _mirror_conflicts. Only an applied change commits, so a losing
+   * decision rests on a consistent read of the document and its ledger.
+   */
+  async apply(change: Change): Promise<Result> {
+    const out = await this.run(change);
+    this.onOutcome?.(change, out.outcome);
+    return out;
+  }
+
+  private async run(change: Change): Promise<Result> {
+    if (this.ignore.has(change.origin)) return { outcome: "echo", version: 0 };
+    const time = normTime(change.time);
+    const hash = hashData(change.data);
+    const ref = this.db.doc(change.path);
+    const lref = this.db.doc(ledgerPath(change.path));
+    for (let attempt = 1; ; attempt++) {
+      // Reads come from a projection that may lag the log, and two reads
+      // are not one snapshot. The ledger is written with every mirrored
+      // write, so: read it, read the document at least as new, then check
+      // the ledger did not move. The pair is then consistent.
+      const tx = new Transaction(this.db);
+      const lsnap = await tx.get(lref);
+      const doc = await tx.get(ref, { minVersion: lsnap.version });
+      const again = await lref.get({ minVersion: doc.version, source: "server" });
+      if (again.version !== lsnap.version) {
+        if (attempt >= 50) throw new Error(`mirror ${change.path}: the ledger keeps moving`);
+        continue;
+      }
+      const read = Math.max(doc.version, lsnap.version);
+      const h = held(doc, lsnap.data() as LedgerEntry | undefined);
+      const d = decide(h, time, hash);
+      if (d !== "apply") {
+        if (d === "conflict") {
+          const c: ConflictRecord = {
+            path: change.path, time, origin: change.origin, hash,
+            deleted: change.data === null, heldTime: h.time ?? "", heldHash: h.hash,
+          };
+          await this.db.collection(conflictCollection).doc().create(c as unknown as Data);
+        }
+        return { outcome: d, version: read };
+      }
+      if (change.data === null) {
+        if (doc.exists) tx.delete(ref);
+      } else {
+        tx.set(ref, change.data);
+      }
+      const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
+      tx.set(lref, entry as unknown as Data);
+      try {
+        const res = await tx.commit();
+        return { outcome: "applied", version: Math.max(...res.writes.map((w) => w.version)) };
+      } catch (e) {
+        // Lost a race, or read a projection that lagged the log: read again.
+        if (!(e instanceof FlyerbaseError) || !e.conflict || attempt >= 10) throw e;
+        await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));
+      }
+    }
+  }
+}

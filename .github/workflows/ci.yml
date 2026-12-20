@@ -92,6 +92,40 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  firebase-bridge:
+    name: Firebase bridge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: fb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
+      FLYERBASE_EMULATOR: ${{ github.workspace }}/bin/flyerbase-emulator
+    defaults:
+      run:
+        working-directory: migrate/firebase-bridge
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go build -o ../../bin/flyerbase-emulator ../../cmd/flyerbase-emulator
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build the web SDK it depends on
+        working-directory: sdk/web
+        run: npm ci && npm run build
+      - run: npm ci
+      - run: npm test
+
   docs:
     name: Markdown lint and links
     runs-on: ubuntu-latest
@@ -108,13 +142,14 @@ jobs:
             deploy/**/*.md
             templates/**/*.md
             sdk/*/README.md
+            migrate/*/README.md
       # Relative links and #anchors only, so PRs never fail on someone else's
       # website. External links are checked weekly by links.yml.
       - uses: lycheeverse/lychee-action@v2
         with:
           args: >-
             --offline --include-fragments --no-progress
-            README.md CONTRIBUTING.md 'docs/**/*.md' 'spikes/**/*.md' 'deploy/**/*.md' 'templates/**/*.md' 'sdk/*/README.md'
+            README.md CONTRIBUTING.md 'docs/**/*.md' 'spikes/**/*.md' 'deploy/**/*.md' 'templates/**/*.md' 'sdk/*/README.md' 'migrate/*/README.md'
           fail: true
 
   cedar:

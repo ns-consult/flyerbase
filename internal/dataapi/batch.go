@@ -97,7 +97,19 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	}
 	reads := make([]commitlog.Read, len(others))
 	for i, r := range others {
-		reads[i] = commitlog.Read{Path: r.Path, Version: r.Version}
+		v := r.Version
+		if v == 0 {
+			// Read as missing: a deleted document is missing too, at the
+			// delete's version, so check against that.
+			_, cur, exists, err := a.Log.Current(ctx, r.Path)
+			if err != nil {
+				return CommitResult{}, err
+			}
+			if !exists {
+				v = cur
+			}
+		}
+		reads[i] = commitlog.Read{Path: r.Path, Version: v}
 	}
 
 	txID := event.NewID()

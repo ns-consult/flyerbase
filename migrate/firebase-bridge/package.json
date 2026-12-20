@@ -1,0 +1,24 @@
+{
+  "name": "@flyerbase/firebase-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mirrors Firebase changes into Flyerbase for a strangler fig migration: the commit-time ledger shared by the forward bridge, the backfill Job and the reverse bridge.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test --test-concurrency=1 --test-timeout=60000 \"dist/test/*.test.js\""
+  },
+  "dependencies": {
+    "@flyerbase/web": "file:../../sdk/web"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
+  }
+}

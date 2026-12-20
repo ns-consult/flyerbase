@@ -958,15 +958,17 @@ export class WriteBatch {
 export class Transaction extends WriteBatch {
   private readonly reads = new Map<string, number>();
 
-  async get(ref: DocumentReference): Promise<DocumentSnapshot> {
+  /** minVersion waits until the server's projection has applied that version, as for DocumentReference.get. */
+  async get(ref: DocumentReference, opts: { minVersion?: number } = {}): Promise<DocumentSnapshot> {
     if (this.writes.length > 0) throw new Error("read every document before the first write");
-    const snap = await ref.get();
+    const snap = await ref.get({ minVersion: opts.minVersion, source: "server" });
     this.reads.set(ref.path, snap.version);
     return snap;
   }
 
-  /** @internal */
+  /** @internal A transaction with no writes commits nothing: its reads were consistent when made. */
   override commit(): Promise<CommitResult> {
+    if (this.writes.length === 0) return Promise.resolve({ transactionId: "", writes: [] });
     const reads = [...this.reads].map(([path, version]) => ({ path, version }));
     return this.db.request("POST", "/v1/transactions/commit", { reads, writes: this.writes });
   }

@@ -208,7 +208,9 @@ on change(path, data, time, origin):
 ```
 
 On the Flyerbase side the document and its ledger entry (`_mirror/{hash(path)}`)
-commit in one [transaction](data-api.md#batches-and-transactions). On the
+commit in one [transaction](data-api.md#batches-and-transactions)
+([`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) implements the
+rule). On the
 Firestore side the reverse bridge uses a Firestore transaction.
 
 **Backfill.** A Kubernetes Job pages through each collection in document id
@@ -402,7 +404,7 @@ The migration is also the first use of what Firebase lacks
 
 | Piece | What it is |
 |---|---|
-| Forward bridge | Cloud Functions template: Firestore and Storage triggers to the Data API, with the ledger and conflict events |
+| Forward bridge | Cloud Functions template: Firestore and Storage triggers to the Data API. The ledger and conflict rule it uses is built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
 | Backfill Job | Pages through Firestore with the same rule as the bridge |
 | Parity job | Counts and hashes per collection, Firestore against the projection |
 | Reverse bridge | Function template: document events to Firestore, with echo suppression |

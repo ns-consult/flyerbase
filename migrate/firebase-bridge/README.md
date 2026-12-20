@@ -1,0 +1,65 @@
+# Firebase bridge
+
+The mirror rule of the [strangler fig migration](../../docs/migrating-from-firebase.md#3-mirror),
+shared by the forward bridge, the backfill Job and the reverse bridge:
+**a mirrored change is applied only if it was committed later than the value
+the target holds.**
+
+```ts
+import { Flyerbase } from "@flyerbase/web";
+import { Mirror } from "@flyerbase/firebase-bridge";
+
+const mirror = new Mirror({
+  db: new Flyerbase({ url, token: bridgeToken }), // the firebase-bridge workload
+  ignoreOrigins: ["sa:reverse-bridge@acme-prod.iam.gserviceaccount.com"],
+});
+
+const { outcome, version } = await mirror.apply({
+  path: "posts/p1",
+  data: { title: "Hello" }, // null for a delete
+  time: "2026-12-20T08:00:00.123456Z", // the Firestore commit time
+  origin: "user:abc",
+});
+// outcome: applied | duplicate | conflict | echo
+```
+
+## How it decides
+
+- Each mirrored document has a ledger entry at `_mirror/{sha256(path)[:32]}`
+  with the source commit time (normalized to nanoseconds), the origin and a
+  hash of the data. The document and its entry commit in one
+  [transaction](../../docs/data-api.md#batches-and-transactions).
+- The held time is the ledger's while the document still matches the ledger.
+  A document that changed without the ledger, a write made on Flyerbase
+  directly, counts as newer than anything mirrored, so it always wins.
+- A delete leaves its ledger entry as a tombstone, so a create delivered late
+  loses to it.
+- A change that is not newer is a **duplicate** when its data equals what is
+  held, and a **conflict** otherwise. Conflicts are stored in
+  `_mirror_conflicts` with the losing change's time, origin and hash, and the
+  held time and hash.
+- A change whose origin is in `ignoreOrigins` is an **echo** and is dropped.
+- Reads come from a projection that may lag the log. `apply` reads the ledger,
+  then the document at least as new, then checks that the ledger did not move.
+  A lost race (409) runs the decision again, so concurrent and out-of-order
+  deliveries converge on the newest change.
+
+The bridge workload needs a narrow policy on the mirrored collections and on
+`_mirror` and `_mirror_conflicts`; [test/rules](test/rules) has one.
+
+## Next
+
+The Cloud Functions template (`onDocumentWrittenWithAuthContext`, Storage
+`onObjectFinalized` and `onObjectDeleted`) and Firestore value conversion are
+the next part of #176.
+
+## Development
+
+```sh
+(cd ../../sdk/web && npm ci && npm run build)
+npm ci
+FLYERBASE_TEST_PG=postgres://... npm test
+```
+
+Without `FLYERBASE_TEST_PG` only the rule tests run. `FLYERBASE_EMULATOR` can
+name a built `flyerbase-emulator`; otherwise the tests `go run` it.

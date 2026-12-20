@@ -225,7 +225,10 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	if err != nil {
 		return prepared{}, err
 	}
-	if op.expect != commitlog.Any && op.expect != version {
+	// Version 0 means "does not exist", which a deleted document satisfies
+	// too: its version is the delete's, which readers never see.
+	missingOK := op.expect == 0 && !exists
+	if op.expect != commitlog.Any && op.expect != version && !missingOK {
 		return prepared{}, fmt.Errorf("%w: %s is at version %d, not %d", ErrConflict, docPath, version, op.expect)
 	}
 	var old map[string]any
