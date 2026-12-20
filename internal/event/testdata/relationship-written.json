@@ -1,0 +1,32 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB7A0Q2N8D4K6M1V3X5Z7AE",
+  "type": "dev.flyerbase.relationship.v1.written",
+  "source": "//flyerbase/projects/acme/envs/prod/relationships",
+  "subject": "relationships/project:apollo",
+  "time": "2026-12-17T11:40:02.118Z",
+  "datacontenttype": "application/json",
+  "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "authtype": "user",
+  "authid": "alice",
+  "correlationid": "01JFB7A0Q2N8D4K6M1V3X5Z7AE",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/relationship.v1.written.schema.json",
+  "data": {
+    "add": [
+      {
+        "user": "user:bob",
+        "relation": "editor",
+        "object": "project:apollo"
+      }
+    ],
+    "remove": [
+      {
+        "user": "user:carol",
+        "relation": "editor",
+        "object": "project:apollo"
+      }
+    ]
+  }
+}

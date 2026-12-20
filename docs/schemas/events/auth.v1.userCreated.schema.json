@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/auth.v1.userCreated.schema.json",
+  "title": "dev.flyerbase.auth.v1.userCreated data",
+  "description": "A user was created. The data is the whole user record.",
+  "type": "object",
+  "required": [
+    "uid",
+    "anonymous",
+    "createdAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "uid": {
+      "type": "string",
+      "minLength": 1
+    },
+    "anonymous": {
+      "type": "boolean"
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "issuer",
+          "sub"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sub": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "description": "The upstream identities linked to the user."
+    },
+    "email": {
+      "type": "string"
+    },
+    "emailVerified": {
+      "type": "boolean"
+    },
+    "displayName": {
+      "type": "string"
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "claims": {
+      "type": "object",
+      "description": "Custom claims."
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "upgradedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When an anonymous user was upgraded."
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/relationship.v1.deleted.schema.json",
+  "title": "dev.flyerbase.relationship.v1.deleted data",
+  "description": "Relationship tuples were removed, with none added.",
+  "type": "object",
+  "required": [
+    "remove"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "remove": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "user",
+          "relation",
+          "object"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "user": {
+            "type": "string",
+            "minLength": 1
+          },
+          "relation": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "minItems": 1
+    }
+  }
+}

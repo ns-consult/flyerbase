@@ -49,14 +49,17 @@ The envelope is described by
 of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.json).
 `event.New` sets `dataschema` to the type's schema URI when it has one.
 
-- The document (`document.v1.*`) and storage (`object.v1.*`) families have
-  schemas. The other families are next ([#151](https://github.com/ns-consult/flyerbase/issues/151)).
+- The document (`document.v1.*`), storage (`object.v1.*`), identity
+  (`auth.v1.*`) and relationship (`relationship.v1.*`) families have schemas.
+  `auth.v1.userDeleted` has none yet because nothing emits it. The other
+  families are next ([#151](https://github.com/ns-consult/flyerbase/issues/151)).
 - Each type with a schema has a golden event in `internal/event/testdata`, kept
   forever: a change to a schema inside one version must still accept every
   golden event, so only additive, optional fields can be added. Anything else
   is a new version of the type (`document.v2.updated`).
-- Tests check what they emit with `eventtest.Check`: the Data API tests
-  validate every event in the log, and the Storage tests every object event.
+- Tests check what they emit with `eventtest`: the Data API, Auth API and
+  relationship tests validate every event on their streams at cleanup
+  (`eventtest.CheckStream`), and the Storage tests every object event.
 - Schemas are checked in CI and tests only. The platform does not validate
   its own events at runtime.
 

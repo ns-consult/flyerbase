@@ -10,6 +10,7 @@ import (
 	"github.com/cedar-policy/cedar-go/types"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
@@ -37,6 +38,7 @@ func setup(t *testing.T) fixture {
 	if err := l.Ensure(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { eventtest.CheckStream(t, js, l.Stream(), nil) })
 	f := fixture{client: c, log: l, applied: make(chan uint64, 100)}
 	f.startApplier(t, "openfga-applier")
 	return f

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/relationship.v1.written.schema.json",
+  "title": "dev.flyerbase.relationship.v1.written data",
+  "description": "Relationship tuples were written to OpenFGA through the log: add, and optionally remove, in one change.",
+  "type": "object",
+  "required": [
+    "add"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "add": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "user",
+          "relation",
+          "object"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "user": {
+            "type": "string",
+            "minLength": 1
+          },
+          "relation": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "remove": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "user",
+          "relation",
+          "object"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "user": {
+            "type": "string",
+            "minLength": 1
+          },
+          "relation": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

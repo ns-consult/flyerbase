@@ -12,6 +12,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -38,7 +39,9 @@ func setup(t *testing.T) fixture {
 	if err := l.Ensure(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { checkLogEvents(t, js, scope) })
+	t.Cleanup(func() {
+		eventtest.CheckStream(t, js, scope.Stream(), func(s string) bool { return s == scope.ReadCheckPrefix() })
+	})
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
