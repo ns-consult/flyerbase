@@ -47,11 +47,36 @@ const { outcome, version } = await mirror.apply({
 The bridge workload needs a narrow policy on the mirrored collections and on
 `_mirror` and `_mirror_conflicts`; [test/rules](test/rules) has one.
 
-## Next
+## Cloud Functions
 
-The Cloud Functions template (`onDocumentWrittenWithAuthContext`, Storage
-`onObjectFinalized` and `onObjectDeleted`) and Firestore value conversion are
-the next part of #176.
+`@flyerbase/firebase-bridge/functions` has the forward bridge as 2nd gen
+triggers. [examples/index.ts](examples/index.ts) is the shape to deploy, one
+export per collection group:
+
+```ts
+export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
+```
+
+- `mirrorDocuments(pattern, {mirror, trigger})` runs on
+  `onDocumentWrittenWithAuthContext` with retries on. A failed apply throws,
+  so Functions delivers the event again, which the rule makes safe.
+- `changeFromEvent` uses the new snapshot's `updateTime` to the nanosecond as
+  the commit time, or the event time for a delete. The origin is
+  `{authType}:{authId}`, so the reverse bridge's writes arrive as
+  `service_account:{its email}` and go in `ignoreOrigins`.
+- `toFlyerbase` turns Firestore values into JSON. A Timestamp becomes an
+  RFC 3339 string with nanoseconds, a GeoPoint becomes
+  `{latitude, longitude}`, a reference becomes its path, bytes become base64,
+  and NaN or Infinity become null. Rules and the reverse bridge read those
+  fields by name.
+- `googleWorkloadToken({authUrl, audience})` gets the function's Google ID
+  token from the metadata server and exchanges it at the Auth API for a
+  workload token. The Auth API needs `https://accounts.google.com` as a
+  `workload` upstream with that audience, and the function's service account
+  registered as a workload with the `firebase-bridge` role.
+
+Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are the last part
+of #176, together with the storage import (#180).
 
 ## Development
 
