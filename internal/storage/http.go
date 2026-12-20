@@ -2,6 +2,9 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -17,10 +20,12 @@ import (
 //	PUT /v1/buckets/{bucket}/objects/{name...}            upload (Content-Length and Content-Type required)
 //	GET /v1/buckets/{bucket}/objects/{name...}            307 to a signed URL
 //	GET /v1/buckets/{bucket}/objects/{name...}?alt=url    the signed URL as JSON
+//	POST /v1/buckets/{bucket}/objects/{name...}           register an object copied into the store
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/buckets/{bucket}/objects/{name...}", a.put)
 	mux.HandleFunc("GET /v1/buckets/{bucket}/objects/{name...}", a.get)
+	mux.HandleFunc("POST /v1/buckets/{bucket}/objects/{name...}", a.register)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "storage")
@@ -40,6 +45,35 @@ func (a *API) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusCreated, obj)
+}
+
+// register takes an optional JSON body of RegisterOptions. 201 when the
+// object was registered now, 200 when it was known already.
+func (a *API) register(w http.ResponseWriter, r *http.Request) {
+	p, err := a.Auth.Principal(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	var opts RegisterOptions
+	if r.ContentLength != 0 {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&opts); err != nil && !errors.Is(err, io.EOF) {
+			fail(w, fmt.Errorf("%w: body: %w", ErrBadInput, err))
+			return
+		}
+	}
+	obj, err := a.Register(r.Context(), p, r.PathValue("bucket"), r.PathValue("name"), opts)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	status := http.StatusOK
+	if obj.Registered {
+		status = http.StatusCreated
+	}
+	reply(w, status, obj)
 }
 
 func (a *API) get(w http.ResponseWriter, r *http.Request) {

@@ -325,8 +325,9 @@ that only one side can write them.
 Also in this stage:
 
 - **Storage.** Copy existing objects into the Flyerbase bucket (Storage
-  Transfer Service, or `rclone` for other clouds), then flip uploads with the
-  seam. Download URLs with Firebase tokens that are stored in documents keep
+  Transfer Service, or `rclone` for other clouds), and
+  [register](storage.md#registering-copied-objects) each one so it has its
+  `object.v1.finalized` event. Then flip uploads with the seam. Download URLs with Firebase tokens that are stored in documents keep
   working only while the old bucket exists, so rewrite them before stage 8.
 - **Remote Config.** Publish the parameters as a [flag set](config.md) and
   point the seam's flag reader at an OpenFeature provider. Leave the migration
@@ -411,7 +412,7 @@ The migration is also the first use of what Firebase lacks
 | Piece | What it is |
 |---|---|
 | Forward bridge | Storage triggers. The ledger rule and the Firestore triggers are built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
-| Storage import | Register copied objects so that each has its `object.v1.finalized` event |
+| Storage import | Walk a copied prefix and register each object. Registering one object is built: [storage](storage.md#registering-copied-objects) |
 | Firestore adapter for the seam | The `@flyerbase/web` surface over `firebase/firestore` |
 
 ## Rehearse it locally

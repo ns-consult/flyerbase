@@ -14,6 +14,7 @@ Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)).
 | `PUT /v1/buckets/{bucket}/objects/{name}` | Upload. `Content-Length` and `Content-Type` are required. Returns 201 with size, content type, `md5Hash`, the event id and its sequence. |
 | `GET /v1/buckets/{bucket}/objects/{name}` | 307 to a signed URL valid for 15 minutes. |
 | `GET /v1/buckets/{bucket}/objects/{name}?alt=url` | The signed URL and its expiry as JSON. |
+| `POST /v1/buckets/{bucket}/objects/{name}` | Register an object that was copied into the store directly. Returns 201 when it was registered now, 200 when it was known already. See [Registering copied objects](#registering-copied-objects). |
 
 | Status | When |
 |---|---|
@@ -68,10 +69,43 @@ segment, so a trigger can filter on a prefix such as
  "generation": "01MA26QH58CQ8NBNTF9KGEM51Z"}
 ```
 
+A [registered](#registering-copied-objects) object's event also has
+`timeCreated` when it was given.
+
 The envelope carries the uploader (`authtype`, `authid`, and for agents
 `onbehalfof` and `agentrevision`), the ruleset revision that allowed it, and
 the trace context. A consumer fetches the bytes with a signed URL from the
 `GET` endpoint, using its own token.
+
+## Registering copied objects
+
+During a migration, existing objects are copied into the store directly, with
+Storage Transfer Service or `rclone`, under `{bucket}/{name}` in the physical
+bucket. Such an object has bytes but has never been uploaded: no rule allowed
+it and no event announced it. Registering it does both.
+
+```http
+POST /v1/buckets/uploads/objects/users/alice/flyers/jazz.png
+Content-Type: application/json
+
+{"timeCreated": "2024-03-01T10:00:00.123456Z"}
+```
+
+- The caller needs `writeObject` on the path, checked against the stored size
+  and content type.
+- It appends `object.v1.finalized` as an upload does. The data also has
+  `timeCreated`, the original creation time, when the body gives one.
+  `"noEvent": true` registers the object without an event, for buckets whose
+  triggers should not run on old objects.
+- The event id becomes the object's generation, stored in the object's
+  metadata (`x-amz-meta-fb-generation`). Uploads store theirs the same way.
+  Registering an object that has a generation does nothing and returns 200,
+  so a re-run, or an object the bridge already uploaded, is skipped.
+- `md5Hash` comes from the store's ETag and is left out for objects copied in
+  as multipart uploads.
+- The event is appended before the mark is written. A crash in between leaves
+  the object unmarked, and the next run registers it again: one event too
+  many, never one too few.
 
 ## Configuration
 

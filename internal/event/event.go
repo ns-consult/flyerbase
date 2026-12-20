@@ -361,4 +361,6 @@ type ObjectData struct {
 	ContentType string `json:"contentType"`
 	MD5Hash     string `json:"md5Hash,omitempty"`
 	Generation  string `json:"generation,omitempty"`
+	// TimeCreated is the original creation time of an imported object.
+	TimeCreated string `json:"timeCreated,omitempty"`
 }

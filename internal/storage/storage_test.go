@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/md5" //nolint:gosec // test
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,42 @@ type memBlobs struct {
 type memObj struct {
 	data  []byte
 	ctype string
+	gen   string
+}
+
+func (m *memBlobs) PutGeneration(ctx context.Context, key string, body io.Reader, size int64, ctype, gen string) error {
+	if err := m.Put(ctx, key, body, size, ctype); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o := m.objs[key]
+	o.gen = gen
+	m.objs[key] = o
+	return nil
+}
+
+func (m *memBlobs) Stat(_ context.Context, key string) (Info, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.objs[key]
+	if !ok {
+		return Info{}, ErrNotFound
+	}
+	sum := md5.Sum(o.data) //nolint:gosec // test
+	return Info{Size: int64(len(o.data)), ContentType: o.ctype, MD5Hash: base64.StdEncoding.EncodeToString(sum[:]), Generation: o.gen}, nil
+}
+
+func (m *memBlobs) Mark(_ context.Context, key, ctype, gen string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.objs[key]
+	if !ok {
+		return ErrNotFound
+	}
+	o.ctype, o.gen = ctype, gen
+	m.objs[key] = o
+	return nil
 }
 
 func (m *memBlobs) Put(_ context.Context, key string, body io.Reader, _ int64, ctype string) error {
@@ -42,7 +79,7 @@ func (m *memBlobs) Put(_ context.Context, key string, body io.Reader, _ int64, c
 	if m.objs == nil {
 		m.objs = map[string]memObj{}
 	}
-	m.objs[key] = memObj{b, ctype}
+	m.objs[key] = memObj{data: b, ctype: ctype}
 	return nil
 }
 
@@ -151,6 +188,154 @@ func TestUploadEmitsFinalizedEvent(t *testing.T) {
 	}
 }
 
+func (f fixture) register(t *testing.T, who, name, body string) (int, map[string]any) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, f.srv.URL+"/v1/buckets/uploads/objects/"+name, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if who != "" {
+		req.Header.Set(caller.PayloadHeader, claims(who))
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+// events returns the finalized events on the uploads bucket's stream, oldest first.
+func (f fixture) events(t *testing.T) []event.Event {
+	t.Helper()
+	ctx := context.Background()
+	st, err := f.api.JS.Stream(ctx, "FB_DEMO_DEV_STORAGE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := st.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []event.Event
+	for seq := info.State.FirstSeq; info.State.Msgs > 0 && seq <= info.State.LastSeq; seq++ {
+		m, err := st.GetMsg(ctx, seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ev event.Event
+		if err := json.Unmarshal(m.Data, &ev); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
+func TestRegisterCopiedObject(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	gif := []byte("GIF89a copied by rclone")
+	// Copied into the store directly: bytes, no generation, no event.
+	if err := f.blobs.Put(ctx, "uploads/users/alice/old.gif", bytes.NewReader(gif), int64(len(gif)), "image/gif"); err != nil {
+		t.Fatal(err)
+	}
+	code, out := f.register(t, "alice", "users/alice/old.gif", `{"timeCreated":"2024-03-01T10:00:00.123456Z"}`)
+	if code != http.StatusCreated || out["registered"] != true || out["generation"] == "" || out["generation"] != out["eventId"] {
+		t.Fatalf("register: %d %v", code, out)
+	}
+	sum := md5.Sum(gif) //nolint:gosec // test
+	if out["size"].(float64) != float64(len(gif)) || out["contentType"] != "image/gif" || out["md5Hash"] != base64.StdEncoding.EncodeToString(sum[:]) {
+		t.Fatalf("object: %v", out)
+	}
+	evs := f.events(t)
+	if len(evs) != 1 {
+		t.Fatalf("%d events, want 1", len(evs))
+	}
+	var data event.ObjectData
+	_ = json.Unmarshal(evs[0].Data, &data)
+	if evs[0].Type != event.ObjectFinalized || evs[0].AuthID != "alice" || evs[0].ID != out["generation"] ||
+		data.TimeCreated != "2024-03-01T10:00:00.123456Z" || data.Generation != evs[0].ID || data.Size != int64(len(gif)) {
+		t.Fatalf("event %+v data %+v", evs[0], data)
+	}
+
+	// Again: known, no second event.
+	code, again := f.register(t, "alice", "users/alice/old.gif", "")
+	if code != http.StatusOK || again["registered"] != nil || again["generation"] != out["generation"] {
+		t.Fatalf("second register: %d %v", code, again)
+	}
+	// An uploaded object is registered already.
+	if code, _ := f.put(t, "alice", "users/alice/new.gif", "image/gif", gif); code != 201 {
+		t.Fatal(code)
+	}
+	if code, up := f.register(t, "alice", "users/alice/new.gif", ""); code != http.StatusOK || up["registered"] != nil {
+		t.Fatalf("register uploaded: %d %v", code, up)
+	}
+	if n := len(f.events(t)); n != 2 {
+		t.Fatalf("%d events, want 2 (one register, one upload)", n)
+	}
+}
+
+func TestRegisterWithoutEvent(t *testing.T) {
+	f := setup(t)
+	gif := []byte("GIF89a")
+	if err := f.blobs.Put(context.Background(), "uploads/users/alice/quiet.gif", bytes.NewReader(gif), 6, "image/gif"); err != nil {
+		t.Fatal(err)
+	}
+	code, out := f.register(t, "alice", "users/alice/quiet.gif", `{"noEvent":true}`)
+	if code != http.StatusCreated || out["eventId"] != nil || out["generation"] == "" {
+		t.Fatalf("register: %d %v", code, out)
+	}
+	if n := len(f.events(t)); n != 0 {
+		t.Fatalf("%d events, want none", n)
+	}
+	if code, _ := f.register(t, "alice", "users/alice/quiet.gif", ""); code != http.StatusOK {
+		t.Fatalf("second register: %d", code)
+	}
+}
+
+func TestRegisterRefusals(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	pdf := []byte("%PDF-1.7")
+	for _, k := range []string{"uploads/users/alice/a.gif", "uploads/users/alice/notes.pdf"} {
+		ctype := "image/gif"
+		if strings.HasSuffix(k, ".pdf") {
+			ctype = "application/pdf"
+		}
+		if err := f.blobs.Put(ctx, k, bytes.NewReader(pdf), int64(len(pdf)), ctype); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name, who, path, body string
+		want                  int
+	}{
+		{"someone else's folder", "bob", "users/alice/a.gif", "", 403},
+		{"the stored type breaks the rules", "alice", "users/alice/notes.pdf", "", 403},
+		{"missing, may write there", "alice", "users/alice/none.gif", "", 404},
+		{"missing, may not write there", "bob", "users/alice/none.gif", "", 403},
+		{"bad time", "alice", "users/alice/a.gif", `{"timeCreated":"yesterday"}`, 400},
+		{"unknown option", "alice", "users/alice/a.gif", `{"events":false}`, 400},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if code, out := f.register(t, c.who, c.path, c.body); code != c.want {
+				t.Fatalf("got %d %v, want %d", code, out, c.want)
+			}
+		})
+	}
+	p := caller.Principal{AuthType: event.AuthUser, ID: "alice"}
+	if _, err := f.api.Register(ctx, p, "uploads", "users/alice/../x.gif", RegisterOptions{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("bad name: %v", err)
+	}
+	if n := len(f.events(t)); n != 0 {
+		t.Fatalf("%d events, want none", n)
+	}
+}
+
 func TestUploadRules(t *testing.T) {
 	f := setup(t)
 	img := []byte("GIF89a....")
@@ -252,6 +437,31 @@ func TestS3(t *testing.T) {
 	}
 	if _, _, err := s.Head(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("head missing: %v", err)
+	}
+	// Registry: no generation on a plain Put, Mark keeps bytes and type,
+	// PutGeneration stores it with the upload.
+	sum := md5.Sum(body) //nolint:gosec // test
+	info, err := s.Stat(ctx, "uploads/users/alice/f.png")
+	if err != nil || info.Generation != "" || info.Size != int64(len(body)) || info.MD5Hash != base64.StdEncoding.EncodeToString(sum[:]) {
+		t.Fatalf("stat: %+v %v", info, err)
+	}
+	if err := s.Mark(ctx, "uploads/users/alice/f.png", "image/png", "01GEN"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = s.Stat(ctx, "uploads/users/alice/f.png"); err != nil || info.Generation != "01GEN" || info.ContentType != "image/png" || info.Size != int64(len(body)) {
+		t.Fatalf("stat after mark: %+v %v", info, err)
+	}
+	if err := s.PutGeneration(ctx, "uploads/users/alice/g b.png", bytes.NewReader(body), int64(len(body)), "image/png", "01UP"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = s.Stat(ctx, "uploads/users/alice/g b.png"); err != nil || info.Generation != "01UP" {
+		t.Fatalf("stat after put: %+v %v", info, err)
+	}
+	if err := s.Mark(ctx, "uploads/users/alice/g b.png", "image/png", "01UP2"); err != nil {
+		t.Fatalf("mark a key with a space: %v", err)
+	}
+	if _, err := s.Stat(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stat missing: %v", err)
 	}
 	u, err := s.SignGet(ctx, "uploads/users/alice/f.png", time.Minute)
 	if err != nil {
