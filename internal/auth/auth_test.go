@@ -72,6 +72,7 @@ type env struct {
 	t       *testing.T
 	api     *httptest.Server
 	idp     *fakeIssuer
+	fb      *fakeIssuer // a Firebase project's securetoken issuer, preserveSubject
 	cluster *fakeIssuer
 	svc     *auth.Service
 	js      jetstream.JetStream
@@ -88,7 +89,7 @@ const (
 func setup(t *testing.T) *env {
 	t.Helper()
 	_, js := testenv.NATS(t)
-	e := &env{t: t, idp: newFakeIssuer(t), cluster: newFakeIssuer(t), js: js}
+	e := &env{t: t, idp: newFakeIssuer(t), fb: newFakeIssuer(t), cluster: newFakeIssuer(t), js: js}
 	hooks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req auth.HookRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -104,6 +105,7 @@ func setup(t *testing.T) *env {
 	cfg := &auth.Config{
 		Upstreams: []auth.Upstream{
 			{Issuer: e.idp.srv.URL, Audience: "flyerbase-app", Kind: auth.KindUser},
+			{Issuer: e.fb.srv.URL, Audience: "acme-firebase", Kind: auth.KindUser, PreserveSubject: true},
 			{Issuer: e.cluster.srv.URL, Audience: "flyerbase-auth", Kind: auth.KindWorkload},
 		},
 		Agents: []auth.Agent{

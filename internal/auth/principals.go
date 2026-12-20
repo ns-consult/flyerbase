@@ -62,6 +62,11 @@ func LoadConfig(path string) (*Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	for _, u := range c.Upstreams {
+		if u.PreserveSubject && u.Kind != KindUser {
+			return nil, fmt.Errorf("%s: upstream %q: preserveSubject is only for kind %q", path, u.Issuer, KindUser)
+		}
+	}
 	seen := map[string]bool{}
 	for _, a := range c.Agents {
 		if a.Name == "" || a.Workload == "" || seen[a.Workload] {

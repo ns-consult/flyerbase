@@ -36,6 +36,10 @@ type Upstream struct {
 	// bundle to trust and a bearer token file, read on each fetch.
 	CAFile    string `json:"caFile,omitempty"`
 	TokenFile string `json:"tokenFile,omitempty"`
+	// PreserveSubject makes a user's first sign-in through this upstream
+	// create the user under the token's sub instead of a new uid, so users
+	// migrating from Firebase Auth keep their uid. Only for kind "user".
+	PreserveSubject bool `json:"preserveSubject,omitempty"`
 }
 
 // UpstreamClaims is what the Auth API reads from upstream tokens.
@@ -44,6 +48,18 @@ type UpstreamClaims struct {
 	Email         string `json:"email,omitempty"`
 	EmailVerified bool   `json:"email_verified,omitempty"`
 	Name          string `json:"name,omitempty"`
+	// Firebase is set on Firebase Auth ID tokens.
+	Firebase *FirebaseClaims `json:"firebase,omitempty"`
+}
+
+// FirebaseClaims is the firebase claim of a Firebase Auth ID token.
+type FirebaseClaims struct {
+	SignInProvider string `json:"sign_in_provider,omitempty"`
+}
+
+// Anonymous reports a Firebase anonymous sign-in.
+func (c *UpstreamClaims) Anonymous() bool {
+	return c.Firebase != nil && c.Firebase.SignInProvider == "anonymous"
 }
 
 // Verifier checks upstream tokens against their issuers' JWKS, fetched lazily

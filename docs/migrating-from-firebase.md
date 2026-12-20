@@ -170,12 +170,15 @@ RFC 8693) and gets a Flyerbase token and refresh token. With
 - **Custom claims.** A `beforeUserSignedIn` [blocking hook](auth-api.md#blocking-hooks)
   looks the user up with the Firebase Admin SDK and returns its custom claims
   as `roles` and `claims`.
-- **Anonymous users.** They exchange like anyone else, and keep their uid.
+- **Anonymous users.** They exchange like anyone else and keep their uid. The
+  Flyerbase token is anonymous while `firebase.sign_in_provider` is
+  `anonymous`. When the user links a provider in Firebase, the next exchange
+  marks them upgraded.
 - **Why first.** Nothing else can be tested without a principal, and this
   stage is invisible to users.
 
-`preserveSubject` is not built yet. Today the Auth API gives a new uid on first
-sign-in with a provider.
+A Firebase uid that already belongs to another Flyerbase user is refused with
+409 `uid_already_in_use`. See [keeping upstream uids](auth-api.md#keeping-upstream-uids).
 
 ### 3. Mirror
 
@@ -395,7 +398,6 @@ The migration is also the first use of what Firebase lacks
 
 | Piece | What it is |
 |---|---|
-| `preserveSubject` on an Auth API upstream | Use the upstream `sub` as the uid |
 | User import | Create users with given uids and provider links |
 | Forward bridge | Cloud Functions template: Firestore and Storage triggers to the Data API, with the ledger and conflict events |
 | Backfill Job | Pages through Firestore with the same rule as the bridge |

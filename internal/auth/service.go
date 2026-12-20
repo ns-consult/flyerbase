@@ -71,6 +71,10 @@ func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
 	link := ProviderLink{Issuer: up.Issuer, Subject: c.Subject}
 	u, err := s.Dir.ByProvider(ctx, link)
 	switch {
+	case errors.Is(err, ErrNotFound) && up.PreserveSubject:
+		if u, err = s.createPreserved(ctx, c, link); err != nil {
+			return nil, err
+		}
 	case errors.Is(err, ErrNotFound):
 		u = &User{UID: event.NewID(), Providers: []ProviderLink{link}, Email: c.Email, CreatedAt: time.Now().UTC()}
 		res, herr := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
@@ -91,8 +95,35 @@ func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
 		}
 	case err != nil:
 		return nil, err
+	case up.PreserveSubject && u.Anonymous && !c.Anonymous():
+		// Upgraded upstream, as Firebase does when an anonymous user links
+		// a provider: same sub, no longer anonymous.
+		if u, err = s.Dir.Upgrade(ctx, u.UID, c.Email, s.origin(event.AuthUser, u.UID)); err != nil {
+			return nil, err
+		}
 	}
 	return s.signedIn(ctx, u, &link)
+}
+
+// createPreserved creates a user under the upstream's sub, for an upstream
+// with preserveSubject.
+func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link ProviderLink) (*User, error) {
+	if len(c.Subject) > 128 || strings.ContainsAny(c.Subject, "/") {
+		return nil, fmt.Errorf("%w: sub %q can't be a uid (at most 128 characters, no /)", ErrBadRequest, c.Subject)
+	}
+	at := event.AuthUser
+	if c.Anonymous() {
+		at = event.AuthAnonymous
+	}
+	u := &User{UID: c.Subject, Anonymous: c.Anonymous(), Providers: []ProviderLink{link}, Email: c.Email, CreatedAt: time.Now().UTC()}
+	res, err := s.Hooks.Call(ctx, HookRequest{Hook: BeforeUserCreated, Project: s.Project, Env: s.Env, User: u, Provider: &link})
+	if err != nil {
+		return nil, err
+	}
+	if res != nil {
+		u.Roles, u.Custom = res.Roles, res.Claims
+	}
+	return s.Dir.CreateWithUID(ctx, u, s.origin(at, u.UID))
 }
 
 // Link upgrades the caller (an anonymous or signed-in user) by attaching an

@@ -177,6 +177,8 @@ func (s *Service) write(w http.ResponseWriter, t *Token, err error) {
 		status, code = http.StatusUnauthorized, "invalid_grant"
 	case errors.Is(err, ErrAlreadyInUse):
 		status, code = http.StatusConflict, "credential_already_in_use"
+	case errors.Is(err, ErrUIDInUse):
+		status, code = http.StatusConflict, "uid_already_in_use"
 	case errors.Is(err, ErrHookDenied), errors.Is(err, ErrForbidden):
 		status, code = http.StatusForbidden, "access_denied"
 	}
