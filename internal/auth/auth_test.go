@@ -22,6 +22,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
@@ -123,6 +124,7 @@ func setup(t *testing.T) *env {
 	if err := dir.Ensure(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { eventtest.CheckStream(t, js, dir.Stream(), nil) })
 	e.svc = &auth.Service{
 		Project: "acme", Env: "dev",
 		Issuer:   &auth.Issuer{URL: "https://auth.acme-dev.test", Audience: "fb-acme-dev", Keys: keys, TTL: 15 * time.Minute, RefreshTTL: time.Hour},

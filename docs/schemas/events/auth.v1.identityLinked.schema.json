@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/auth.v1.identityLinked.schema.json",
+  "title": "dev.flyerbase.auth.v1.identityLinked data",
+  "description": "The uniqueness record for one upstream identity: which user holds it. The event subject names the identity.",
+  "type": "object",
+  "required": [
+    "uid"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "uid": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

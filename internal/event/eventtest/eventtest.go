@@ -4,8 +4,11 @@
 package eventtest
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/docs/schemas"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -42,4 +45,32 @@ func CheckRaw(t testing.TB, raws ...[]byte) {
 		}
 		Check(t, &e)
 	}
+}
+
+// CheckStream validates every message on a JetStream stream as an event,
+// skipping subjects that skip says are not events (nil: none). Call it in
+// t.Cleanup after the stream exists, so it sees what the whole test wrote.
+func CheckStream(t testing.TB, js jetstream.JetStream, stream string, skip func(subject string) bool) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := js.Stream(ctx, stream)
+	if err != nil {
+		t.Errorf("stream %s: %v", stream, err)
+		return
+	}
+	info, err := st.Info(ctx)
+	if err != nil {
+		t.Errorf("stream %s: %v", stream, err)
+		return
+	}
+	n := 0
+	for seq := info.State.FirstSeq; info.State.Msgs > 0 && seq <= info.State.LastSeq; seq++ {
+		m, err := st.GetMsg(ctx, seq)
+		if err != nil || (skip != nil && skip(m.Subject)) {
+			continue // deleted, or not an event
+		}
+		CheckRaw(t, m.Data)
+		n++
+	}
+	t.Logf("%s: checked %d events against their schemas", stream, n)
 }

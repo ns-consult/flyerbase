@@ -1,0 +1,21 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB7A0Q2N8D4K6M1V3X5Z7AA",
+  "type": "dev.flyerbase.auth.v1.userCreated",
+  "source": "//flyerbase/projects/acme/envs/prod/auth",
+  "subject": "users/u_7Kq2",
+  "time": "2026-12-17T11:40:02.118Z",
+  "datacontenttype": "application/json",
+  "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "authtype": "anonymous",
+  "authid": "u_7Kq2",
+  "correlationid": "01JFB7A0Q2N8D4K6M1V3X5Z7AA",
+  "hops": 0,
+  "sensitivity": "confidential",
+  "dataschema": "https://flyerbase.dev/schemas/events/auth.v1.userCreated.schema.json",
+  "data": {
+    "uid": "u_7Kq2",
+    "anonymous": true,
+    "createdAt": "2026-12-17T11:40:02Z"
+  }
+}
