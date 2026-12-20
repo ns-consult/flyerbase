@@ -18,15 +18,19 @@ import (
 // identity event on the user's subject: the log is the source of truth and
 // there is no separate user table.
 type User struct {
-	UID        string         `json:"uid"`
-	Anonymous  bool           `json:"anonymous"`
-	Providers  []ProviderLink `json:"providers,omitempty"`
-	Email      string         `json:"email,omitempty"`
-	Roles      []string       `json:"roles,omitempty"`
-	Custom     map[string]any `json:"claims,omitempty"`
-	Disabled   bool           `json:"disabled,omitempty"`
-	CreatedAt  time.Time      `json:"createdAt"`
-	UpgradedAt *time.Time     `json:"upgradedAt,omitempty"`
+	UID       string         `json:"uid"`
+	Anonymous bool           `json:"anonymous"`
+	Providers []ProviderLink `json:"providers,omitempty"`
+	Email     string         `json:"email,omitempty"`
+	// EmailVerified and DisplayName come from an import (Firebase's
+	// emailVerified and displayName).
+	EmailVerified bool           `json:"emailVerified,omitempty"`
+	DisplayName   string         `json:"displayName,omitempty"`
+	Roles         []string       `json:"roles,omitempty"`
+	Custom        map[string]any `json:"claims,omitempty"`
+	Disabled      bool           `json:"disabled,omitempty"`
+	CreatedAt     time.Time      `json:"createdAt"`
+	UpgradedAt    *time.Time     `json:"upgradedAt,omitempty"`
 }
 
 // ProviderLink ties a user to one upstream identity.

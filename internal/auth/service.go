@@ -108,7 +108,7 @@ func (s *Service) SignIn(ctx context.Context, idpToken string) (*Token, error) {
 // createPreserved creates a user under the upstream's sub, for an upstream
 // with preserveSubject.
 func (s *Service) createPreserved(ctx context.Context, c *UpstreamClaims, link ProviderLink) (*User, error) {
-	if len(c.Subject) > 128 || strings.ContainsAny(c.Subject, "/") {
+	if !validUID(c.Subject) {
 		return nil, fmt.Errorf("%w: sub %q can't be a uid (at most 128 characters, no /)", ErrBadRequest, c.Subject)
 	}
 	at := event.AuthUser

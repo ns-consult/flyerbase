@@ -333,12 +333,16 @@ so moving the identity provider does not sign anyone out.
 
 | Sign-in method | How it moves |
 |---|---|
-| Google, Apple, OIDC, SAML | Configure the same provider in Keycloak. Import each user's provider link from `firebase auth:export`, so the same person gets the same uid. |
+| Google, Apple, OIDC, SAML | Configure the same provider in Keycloak. Import each user's provider link from `firebase auth:export` with [`flyerbase users import`](auth-api.md#importing-users), so the same person gets the same uid. |
 | Email and password | Firebase hashes with a modified scrypt. Either add a Keycloak password hash provider for it and import the hashes, or migrate on first sign-in: check the password against Firebase once, then store it in Keycloak. |
 | Email link, phone | Keycloak needs an extension for each. Decide whether to keep them. |
 | Anonymous | Nothing to import. The uid already exists on the Flyerbase side. |
 | Custom tokens | The Auth API mints them. Change the server code that issues them. |
 | Blocking functions | Become [blocking hooks](auth-api.md#blocking-hooks). |
+
+`flyerbase users import` does not import password hashes, so the password
+choice above is still open. Run it with `-dry-run` first; re-running it later
+only applies what changed.
 
 Ship the build that signs in through Keycloak, keep Firebase as an upstream
 until old builds are below the floor, then remove it.
@@ -369,7 +373,7 @@ Dependencies decide the order across products:
 
 | Firebase | Moves to | How it moves | State |
 |---|---|---|---|
-| Authentication | Auth API, Keycloak | Federate (stage 2), then import (stage 7) | Runs today. uid preservation and user import to build. |
+| Authentication | Auth API, Keycloak | Federate (stage 2), then import (stage 7) | Runs today, with uid preservation and user import. |
 | Firestore | Data API, event log, Postgres projections | Mirror, flip reads, flip writes | Runs today. Bridge to build. |
 | Firestore indexes | Composite indexes | The Data API reads `firestore.indexes.json` as is ([queries](data-api.md#queries)) | Runs today |
 | Security Rules | Cedar rules, OpenFGA | Translate by hand, replay recorded requests, shadow, canary | Runs today |
@@ -398,7 +402,6 @@ The migration is also the first use of what Firebase lacks
 
 | Piece | What it is |
 |---|---|
-| User import | Create users with given uids and provider links |
 | Forward bridge | Cloud Functions template: Firestore and Storage triggers to the Data API, with the ledger and conflict events |
 | Backfill Job | Pages through Firestore with the same rule as the bridge |
 | Parity job | Counts and hashes per collection, Firestore against the projection |
