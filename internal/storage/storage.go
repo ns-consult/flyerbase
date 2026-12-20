@@ -413,3 +413,116 @@ func Status(err error) int {
 	}
 	return http.StatusInternalServerError
 }
+
+// ImportOptions are the options of Import.
+type ImportOptions struct {
+	// NoEvent registers without events, as RegisterOptions.NoEvent.
+	NoEvent bool
+	// DryRun reports what would be registered and changes nothing.
+	DryRun bool
+	// StartAfter resumes after this object name.
+	StartAfter string
+	// PageSize is how many names are listed at a time. Default 500.
+	PageSize int
+	// OnObject is called for each object, after it is handled.
+	OnObject func(ImportResult)
+}
+
+// ImportResult is what Import did with one object.
+type ImportResult struct {
+	Name string `json:"name"`
+	// Outcome is registered, known (registered before, or uploaded),
+	// would_register (dry run) or failed.
+	Outcome string `json:"outcome"`
+	Error   string `json:"error,omitempty"`
+}
+
+// ImportReport counts the outcomes of an Import.
+type ImportReport struct {
+	Registered    int    `json:"registered"`
+	Known         int    `json:"known"`
+	WouldRegister int    `json:"wouldRegister,omitempty"`
+	Failed        int    `json:"failed"`
+	Last          string `json:"last,omitempty"`
+}
+
+// Import registers every object under prefix in bucket, in name order. The
+// original creation time is the store's idea of when the object was last
+// written at its source (Info.Modified). Objects that fail are counted and
+// reported and the walk goes on; a store error while listing stops it.
+// Report.Last can be passed back as StartAfter to resume.
+func (a *API) Import(ctx context.Context, p caller.Principal, bucket, prefix string, opts ImportOptions) (ImportReport, error) {
+	var rep ImportReport
+	reg, ok := a.Blobs.(Registry)
+	if !ok {
+		return rep, fmt.Errorf("%w: this store cannot register objects", ErrBadInput)
+	}
+	if _, err := subject.Object(a.Project, a.Env, bucket, "x"); err != nil {
+		return rep, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	size := opts.PageSize
+	if size <= 0 {
+		size = 500
+	}
+	base := key(bucket, "")
+	after := ""
+	if opts.StartAfter != "" {
+		after = key(bucket, opts.StartAfter)
+	}
+	for {
+		keys, err := reg.ListPage(ctx, base+prefix, after, size)
+		if err != nil {
+			return rep, fmt.Errorf("list: %w", err)
+		}
+		for _, k := range keys {
+			name := strings.TrimPrefix(k, base)
+			res := a.importOne(ctx, p, reg, bucket, name, k, opts)
+			switch res.Outcome {
+			case "registered":
+				rep.Registered++
+			case "known":
+				rep.Known++
+			case "would_register":
+				rep.WouldRegister++
+			default:
+				rep.Failed++
+			}
+			rep.Last = name
+			if opts.OnObject != nil {
+				opts.OnObject(res)
+			}
+		}
+		if len(keys) < size {
+			return rep, nil
+		}
+		after = keys[len(keys)-1]
+	}
+}
+
+func (a *API) importOne(ctx context.Context, p caller.Principal, reg Registry, bucket, name, k string, opts ImportOptions) ImportResult {
+	info, err := reg.Stat(ctx, k)
+	if err != nil {
+		return ImportResult{Name: name, Outcome: "failed", Error: err.Error()}
+	}
+	if info.Generation != "" {
+		return ImportResult{Name: name, Outcome: "known"}
+	}
+	if opts.DryRun {
+		if _, err := a.check(bucket, name); err != nil {
+			return ImportResult{Name: name, Outcome: "failed", Error: err.Error()}
+		}
+		return ImportResult{Name: name, Outcome: "would_register"}
+	}
+	ro := RegisterOptions{NoEvent: opts.NoEvent}
+	if !info.Modified.IsZero() {
+		ro.TimeCreated = info.Modified.Format(time.RFC3339Nano)
+	}
+	obj, err := a.Register(ctx, p, bucket, name, ro)
+	if err != nil {
+		return ImportResult{Name: name, Outcome: "failed", Error: err.Error()}
+	}
+	if !obj.Registered {
+		return ImportResult{Name: name, Outcome: "known"}
+	}
+	return ImportResult{Name: name, Outcome: "registered"}
+}

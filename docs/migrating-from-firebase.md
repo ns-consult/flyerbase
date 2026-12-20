@@ -326,8 +326,8 @@ Also in this stage:
 
 - **Storage.** Copy existing objects into the Flyerbase bucket (Storage
   Transfer Service, or `rclone` for other clouds), and
-  [register](storage.md#registering-copied-objects) each one so it has its
-  `object.v1.finalized` event. Then flip uploads with the seam. Download URLs with Firebase tokens that are stored in documents keep
+  [register them](storage.md#importing-a-prefix) with `flyerbase storage
+  import` so each has its `object.v1.finalized` event. Then flip uploads with the seam. Download URLs with Firebase tokens that are stored in documents keep
   working only while the old bucket exists, so rewrite them before stage 8.
 - **Remote Config.** Publish the parameters as a [flag set](config.md) and
   point the seam's flag reader at an OpenFeature provider. Leave the migration
@@ -389,7 +389,7 @@ Dependencies decide the order across products:
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
 | Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
-| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today. Import with events to build. |
+| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`. Mirroring uploads (Storage triggers) to build. |
 | Remote Config | Config API, flagd, OpenFeature | Republish as flag sets | Runs today |
 | Hosting | Hosting server | Point DNS at the edge when it exists | On the roadmap |
 | Cloud Messaging | Messaging API | Delivery still passes through FCM and APNs. Only the token registry and fan-out move. | On the roadmap |
@@ -412,7 +412,7 @@ The migration is also the first use of what Firebase lacks
 | Piece | What it is |
 |---|---|
 | Forward bridge | Storage triggers. The ledger rule and the Firestore triggers are built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
-| Storage import | Walk a copied prefix and register each object. Registering one object is built: [storage](storage.md#registering-copied-objects) |
+| Storage import | Rewriting Firebase download URLs stored in documents. Registering copied objects is built: [storage](storage.md#importing-a-prefix) |
 | Firestore adapter for the seam | The `@flyerbase/web` surface over `firebase/firestore` |
 
 ## Rehearse it locally
