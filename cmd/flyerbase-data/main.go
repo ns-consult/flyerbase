@@ -23,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -61,6 +62,7 @@ func run() error {
 	s3Bucket := flag.String("s3-bucket", "", "archive bucket (default fb-{project}-{env}-log)")
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
+	hibernateOn := flag.Bool("hibernate", false, "stamp projection activity so an idle database can hibernate, and start without the database (internal/hibernate)")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
@@ -104,9 +106,6 @@ func run() error {
 		return fmt.Errorf("stream: %w", err)
 	}
 	store := &projection.Store{Pool: pool}
-	if err := store.Migrate(ctx); err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
 	var indexes []query.Index
 	if *indexFile != "" {
 		f, err := os.Open(*indexFile)
@@ -119,45 +118,74 @@ func run() error {
 			return err
 		}
 	}
-	if *materialize {
-		// One materializer per active generation, so a rebuild started with
-		// `flyerbase projection rebuild` is picked up here, and the previous
-		// generation keeps running for rollback until it is dropped.
-		sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes}
-		if *archiveOn {
-			bucket := *s3Bucket
-			if bucket == "" {
-				bucket = fmt.Sprintf("fb-%s-%s-log", *project, *env)
-			}
-			s3 := storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
-				AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
-			sup.Archive, sup.ArchivePrefix = s3, *archivePrefix
-			arc := &archive.Archiver{JS: js, Scope: scope, Store: s3, Prefix: *archivePrefix}
-			go func() {
-				for ctx.Err() == nil {
-					if err := arc.Run(ctx); err != nil {
-						slog.Error("archiver stopped; restarting", "err", err)
-						time.Sleep(5 * time.Second)
+	// startProjection migrates the database and starts the materializers.
+	startProjection := func() error {
+		if err := store.Migrate(ctx); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+		if *materialize {
+			// One materializer per active generation, so a rebuild started with
+			// `flyerbase projection rebuild` is picked up here, and the previous
+			// generation keeps running for rollback until it is dropped.
+			sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes}
+			if *archiveOn {
+				bucket := *s3Bucket
+				if bucket == "" {
+					bucket = fmt.Sprintf("fb-%s-%s-log", *project, *env)
+				}
+				s3 := storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
+					AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
+				sup.Archive, sup.ArchivePrefix = s3, *archivePrefix
+				arc := &archive.Archiver{JS: js, Scope: scope, Store: s3, Prefix: *archivePrefix}
+				go func() {
+					for ctx.Err() == nil {
+						if err := arc.Run(ctx); err != nil {
+							slog.Error("archiver stopped; restarting", "err", err)
+							time.Sleep(5 * time.Second)
+						}
 					}
+				}()
+			}
+			go func() {
+				if err := sup.Run(ctx); err != nil {
+					slog.Error("projection supervisor stopped", "err", err)
+					stop()
 				}
 			}()
-		}
-		go func() {
-			if err := sup.Run(ctx); err != nil {
-				slog.Error("projection supervisor stopped", "err", err)
-				stop()
+		} else {
+			gen, err := store.Live(ctx)
+			if err != nil {
+				return err
 			}
-		}()
-	} else {
-		gen, err := store.Live(ctx)
-		if err != nil {
+			if err := store.EnsureIndexes(ctx, gen, indexes, true); err != nil {
+				slog.Error("indexes", "err", err)
+			}
+		}
+		return nil
+	}
+	if err := startProjection(); err != nil {
+		if !*hibernateOn || !dataapi.Unavailable(err) {
 			return err
 		}
-		if err := store.EnsureIndexes(ctx, gen, indexes, true); err != nil {
-			slog.Error("indexes", "err", err)
-		}
+		// The database is hibernated: serve now (reads answer 503 and wake
+		// it) and start the projection once it is back.
+		slog.Warn("projection database unavailable; waiting for it", "err", err)
+		go func() {
+			for ctx.Err() == nil {
+				time.Sleep(5 * time.Second)
+				err := startProjection()
+				if err == nil {
+					slog.Info("projection database is back")
+					return
+				}
+				if !dataapi.Unavailable(err) {
+					slog.Error("projection", "err", err)
+					stop()
+					return
+				}
+			}
+		}()
 	}
-
 	api := &dataapi.API{
 		Log: log, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types,
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
@@ -169,6 +197,13 @@ func run() error {
 	}
 	if *issuer != "" {
 		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
+	}
+	if *hibernateOn {
+		kv, err := hibernate.Ensure(ctx, js, *project, *env, *replicas)
+		if err != nil {
+			return fmt.Errorf("hibernate bucket: %w", err)
+		}
+		api.Activity = &hibernate.Tracker{KV: kv}
 	}
 	// Task queues: POST /v1/queues/{queue}/tasks, beside the documents.
 	queues := tasks.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}
