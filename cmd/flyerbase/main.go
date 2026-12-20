@@ -17,7 +17,8 @@ const usage = `usage: flyerbase <command>
   preview     plan a pull request's preview Functions (flyerbase preview -h)
   replay      replay recorded events against two function revisions as dry runs (flyerbase replay -h)
   config      publish, inspect and roll back flag sets (flyerbase config -h)
-  hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)`
+  hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
+  users       import users from a Firebase Auth export (flyerbase users -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -58,6 +59,11 @@ func main() {
 	case "hosting":
 		if err := hostingCmd(os.Args[2:], os.Stdout, nil); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase hosting:", err)
+			os.Exit(1)
+		}
+	case "users":
+		if err := usersCmd(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase users:", err)
 			os.Exit(1)
 		}
 	default:

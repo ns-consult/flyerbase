@@ -25,7 +25,7 @@ services:
       Email and password users are hashed with Firebase's modified scrypt.
       Import the hashes with a Keycloak hash provider, or migrate each user on
       their first sign-in.
-    state: Runs today, uid included. Importing users is still to build.
+    state: Runs today, uid and user import included.
     anchor: 2-federate-identity
   - id: data
     fb: Firestore

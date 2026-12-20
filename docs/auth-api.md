@@ -199,3 +199,39 @@ Firebase uid keep working:
   anonymous user. When a later token for the same `sub` is not anonymous (the
   user linked a provider in Firebase), the user is marked upgraded.
 - Other upstreams are unchanged: their first sign-in mints a new uid.
+
+### Importing users
+
+`flyerbase users import` creates users with the uids, emails, provider links
+and custom claims from a Firebase Auth export, so an identity provider can
+change without anyone signing up again:
+
+```sh
+firebase auth:export users.json --format=json --project acme-prod
+flyerbase users import users.json -firebase-project acme-prod -project acme -env prod -dry-run
+flyerbase users import users.json -firebase-project acme-prod -project acme -env prod
+```
+
+- Each user is linked to `https://securetoken.google.com/{firebase-project}`
+  under their uid, so a `preserveSubject` sign-in finds them. `google.com` and
+  `apple.com` providers are linked under `https://accounts.google.com` and
+  `https://appleid.apple.com` with the provider's `rawId`. Other providers
+  (password, phone, facebook.com and so on) are counted and left out.
+- `customAttributes` become `claims`, except a `roles` array of strings, which
+  becomes `roles`. `email`, `emailVerified`, `displayName`, `disabled` and
+  `createdAt` are kept. A user with no email, phone or provider is anonymous.
+- It is idempotent. An existing user, including one who already signed in
+  through the seam, is merged: links are added, and the export's profile,
+  roles, claims and disabled flag win. Nothing is written for an unchanged
+  user. Created users get `auth.v1.userCreated`, changed ones
+  `auth.v1.userUpdated`.
+- A user is skipped as a conflict, with nothing written, when one of their
+  links belongs to another user or the uid is not valid. The command exits
+  non-zero when any user was skipped.
+- **Password hashes are not imported.** Flyerbase has no email and password
+  sign-in, so the report only counts them. Those users keep signing in through
+  Firebase until the identity cutover moves passwords (see the
+  [migration guide](migrating-from-firebase.md#7-cut-over-identity)).
+
+It writes to the environment's `FB_{P}_{E}_AUTH` stream over NATS, which the
+Auth API must already have created.
