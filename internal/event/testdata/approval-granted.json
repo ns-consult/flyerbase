@@ -1,0 +1,26 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG0A1B2C3D4E5F6G7H8J9K7",
+  "type": "dev.flyerbase.approval.v1.granted",
+  "source": "//flyerbase/projects/acme/envs/prod/databases/default",
+  "subject": "documents/approvals/ap-7",
+  "time": "2026-12-20T23:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "user",
+  "authid": "nick",
+  "correlationid": "01JFG0A1B2C3D4E5F6G7H8J9K7",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/approval.v1.granted.schema.json",
+  "sequence": "48390",
+  "partitionkey": "approvals/ap-7",
+  "approvalid": "ap-7",
+  "rulesetrevision": "rs-0042",
+  "data": {
+    "new": {
+      "decision": "granted",
+      "request": "tool-call-01JFG",
+      "note": "checked the venue"
+    }
+  }
+}

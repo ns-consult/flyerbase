@@ -1,6 +1,8 @@
 {
   "_comment": "Event type to the schema of its data. Every type listed has a golden fixture in internal/event/testdata. Inside a version only additive, optional changes are allowed (docs/events.md).",
   "types": {
+    "dev.flyerbase.approval.v1.denied": "events/approval.v1.denied.schema.json",
+    "dev.flyerbase.approval.v1.granted": "events/approval.v1.granted.schema.json",
     "dev.flyerbase.auth.v1.identityLinked": "events/auth.v1.identityLinked.schema.json",
     "dev.flyerbase.auth.v1.userCreated": "events/auth.v1.userCreated.schema.json",
     "dev.flyerbase.auth.v1.userLinked": "events/auth.v1.userLinked.schema.json",
@@ -12,6 +14,13 @@
     "dev.flyerbase.document.v1.deleted": "events/document.v1.deleted.schema.json",
     "dev.flyerbase.document.v1.updated": "events/document.v1.updated.schema.json",
     "dev.flyerbase.hosting.v1.released": "events/hosting.v1.released.schema.json",
+    "dev.flyerbase.messaging.v1.delivered": "events/messaging.v1.delivered.schema.json",
+    "dev.flyerbase.messaging.v1.failed": "events/messaging.v1.failed.schema.json",
+    "dev.flyerbase.messaging.v1.sendRequested": "events/messaging.v1.sendRequested.schema.json",
+    "dev.flyerbase.messaging.v1.subscribed": "events/messaging.v1.subscribed.schema.json",
+    "dev.flyerbase.messaging.v1.tokenRegistered": "events/messaging.v1.tokenRegistered.schema.json",
+    "dev.flyerbase.messaging.v1.tokenUnregistered": "events/messaging.v1.tokenUnregistered.schema.json",
+    "dev.flyerbase.messaging.v1.unsubscribed": "events/messaging.v1.unsubscribed.schema.json",
     "dev.flyerbase.object.v1.deleted": "events/object.v1.deleted.schema.json",
     "dev.flyerbase.object.v1.finalized": "events/object.v1.finalized.schema.json",
     "dev.flyerbase.relationship.v1.deleted": "events/relationship.v1.deleted.schema.json",

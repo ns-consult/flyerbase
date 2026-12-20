@@ -67,6 +67,10 @@ func TestValidateRefuses(t *testing.T) {
 		"unknown data field":     `{` + ok + `,"type":"dev.flyerbase.document.v1.created","data":{"new":{},"extra":1}}`,
 		"size as string":         `{` + ok + `,"type":"dev.flyerbase.object.v1.finalized","data":{"bucket":"b","name":"n","size":"1","contentType":"x"}}`,
 		"wrong dataschema":       `{` + ok + `,"type":"dev.flyerbase.object.v1.deleted","dataschema":"https://flyerbase.dev/schemas/events/object.v1.finalized.schema.json","data":{"bucket":"b","name":"n","size":1,"contentType":"x"}}`,
+		"send with two targets":  `{` + ok + `,"type":"dev.flyerbase.messaging.v1.sendRequested","data":{"topic":"t","uid":"u"}}`,
+		"send with no target":    `{` + ok + `,"type":"dev.flyerbase.messaging.v1.sendRequested","data":{"priority":"high"}}`,
+		"failed without error":   `{` + ok + `,"type":"dev.flyerbase.messaging.v1.failed","data":{"messageId":"m","tokenId":"t","attempts":1}}`,
+		"granted as denied":      `{` + ok + `,"type":"dev.flyerbase.approval.v1.granted","data":{"new":{"decision":"denied"}}}`,
 		"dataschema without one": `{` + ok + `,"type":"dev.flyerbase.swarm.v1.loopDetected","dataschema":"https://example.com/s.json","data":{}}`,
 	} {
 		if err := schemas.Validate([]byte(c)); !errors.Is(err, schemas.ErrInvalid) {

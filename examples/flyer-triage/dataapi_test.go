@@ -13,6 +13,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -52,6 +53,11 @@ func dataStack(t *testing.T) stack {
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
+	// Approvals are retyped document events: check they carry their own
+	// contract (dataschema and data), as every other event on the log.
+	t.Cleanup(func() {
+		eventtest.CheckStream(t, js, scope.Stream(), func(s string) bool { return s == scope.ReadCheckPrefix() })
+	})
 	rs, err := rules.LoadDir("rules")
 	if err != nil {
 		t.Fatal(err)

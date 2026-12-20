@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/approval.v1.granted.schema.json",
+  "title": "dev.flyerbase.approval.v1.granted data",
+  "description": "An approval document with decision \"granted\" was created (dataapi.ApprovalEvents); approvalid names it.",
+  "type": "object",
+  "required": [
+    "new"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "new": {
+      "type": "object",
+      "required": [
+        "decision"
+      ],
+      "description": "The approval document's fields.",
+      "properties": {
+        "decision": {
+          "const": "granted"
+        }
+      }
+    }
+  }
+}

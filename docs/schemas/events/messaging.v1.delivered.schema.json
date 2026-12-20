@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/messaging.v1.delivered.schema.json",
+  "title": "dev.flyerbase.messaging.v1.delivered data",
+  "description": "A message reached one device's push service.",
+  "type": "object",
+  "required": [
+    "messageId",
+    "tokenId",
+    "attempts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The id of the messaging.v1.sendRequested event."
+    },
+    "tokenId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider": {
+      "type": "string"
+    },
+    "uid": {
+      "type": "string"
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "error": {
+      "type": "string"
+    },
+    "unregistered": {
+      "type": "boolean",
+      "description": "The provider said the token is gone and it was unregistered."
+    }
+  }
+}

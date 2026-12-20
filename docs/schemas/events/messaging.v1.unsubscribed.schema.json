@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/messaging.v1.unsubscribed.schema.json",
+  "title": "dev.flyerbase.messaging.v1.unsubscribed data",
+  "description": "A device token left a topic.",
+  "type": "object",
+  "required": [
+    "tokenId",
+    "topic"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "tokenId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1
+    },
+    "uid": {
+      "type": "string"
+    },
+    "removed": {
+      "type": "boolean"
+    }
+  }
+}
