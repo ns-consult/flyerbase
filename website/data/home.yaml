@@ -96,10 +96,9 @@ roadmap:
     shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary, Gemini provider]
   - phase: "M"
     name: Firebase migration
-    status: now
+    status: done
     text: Move an app off Firebase one piece at a time, with both sides running until you cut over.
-    shipped: [Migration guide, Firebase uids kept on sign-in, Bulk user import]
-    left: [Forward bridge from Firestore and Storage]
+    shipped: [Migration guide, Firebase uids kept on sign-in, Bulk user import, Firestore and Storage bridge, Backfill and parity check, Reverse bridge, Storage import and link rewrite, Firestore adapter for the Web SDK]
   - phase: "6"
     name: Scale
     status: next

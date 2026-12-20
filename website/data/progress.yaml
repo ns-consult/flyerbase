@@ -10,8 +10,28 @@ demo:
 items:
   - date: 2026-12-20
     area: Migration
+    title: The Firebase migration kit is complete
+    text: Every piece of the strangler fig is built. A bridge mirrors Firestore and Storage into Flyerbase, a backfill and parity check prove the copy, a reverse bridge keeps Firebase current while you flip writes, and you can roll back at each stage.
+    link: /docs/guides/migrating-from-firebase/
+  - date: 2026-12-20
+    area: Migration
+    title: Swap the SDK without rewriting your queries
+    text: A Firestore adapter gives your app one seam to switch stores behind a flag. A shared table of queries is run against both Firestore and Flyerbase to prove they answer the same way.
+    link: /docs/guides/migrating-from-firebase/
+  - date: 2026-12-20
+    area: Migration
+    title: Bring your files across too
+    text: Copy a Cloud Storage bucket across and register its objects with one command, mirror new uploads and deletes as they happen, and rewrite the Firebase download links stored in your documents.
+    link: /docs/guides/storage/
+  - date: 2026-12-20
+    area: Contracts
+    title: Published schemas for events
+    text: Document and storage events now have JSON Schemas, the first step toward contract tests that stop a breaking change before it ships.
+    link: /docs/guides/events/
+  - date: 2026-12-20
+    area: Migration
     title: Bring your Firebase users with their uids
-    text: Import a Firebase Auth export in bulk, and sign-in keeps each person's Firebase uid, so existing documents and rules keep working. This is the first part of the migration tooling.
+    text: Import a Firebase Auth export in bulk, and sign-in keeps each person's Firebase uid, so existing documents and rules keep working.
     link: /docs/guides/migrating-from-firebase/
   - date: 2026-12-20
     area: Breadth
@@ -21,7 +41,7 @@ items:
   - date: 2026-12-19
     area: Roadmap
     title: Phases 1 to 4 are done
-    text: The walking skeleton, database, safe change and breadth phases are all complete. Agents and the Firebase migration tooling are in progress.
+    text: The walking skeleton, database, safe change and breadth phases are all complete. Agents are in progress.
     link: ""
   - date: 2026-12-19
     area: Database
@@ -48,23 +68,3 @@ items:
     title: Rollouts checked against Prometheus
     text: Canary steps on the cluster are judged on live metrics, and installs are GitOps per environment.
     link: /docs/guides/rollouts/
-  - date: 2026-12-19
-    area: Breadth
-    title: Feature flags and config
-    text: A Config API keeps flag sets as revisions on the log, and flagd serves them in every environment through OpenFeature.
-    link: /docs/guides/config/
-  - date: 2026-12-19
-    area: Functions
-    title: Schedules and task queues
-    text: Functions can now run on a schedule or pull from a task queue, both built on JetStream with no extra scheduler to run.
-    link: /docs/guides/functions/
-  - date: 2026-12-19
-    area: Safe change
-    title: Replay real events against a pull request
-    text: Recorded events are replayed from the log archive against two function revisions as dry runs, and a pull request gets preview functions of its own.
-    link: /docs/guides/rollouts/
-  - date: 2026-12-18
-    area: Database
-    title: Web SDK with an offline cache
-    text: Reads come from a local cache, writes made offline are queued, and listeners show local writes at once. A local emulator is included.
-    link: /docs/guides/data-api/
