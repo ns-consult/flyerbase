@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -38,6 +39,7 @@ type ProviderLink struct {
 var (
 	ErrNotFound     = errors.New("user not found")
 	ErrAlreadyInUse = errors.New("credential already linked to another user")
+	ErrUIDInUse     = errors.New("uid already belongs to another user")
 )
 
 // Directory stores users as identity events in the project environment's
@@ -143,6 +145,52 @@ func (d *Directory) Create(ctx context.Context, u *User, by event.Origin) error 
 	return d.put(ctx, event.UserCreated, u, 0, by)
 }
 
+// CreateWithUID records a new user whose uid came from outside, such as a
+// Firebase uid kept by an upstream with preserveSubject. The user is written
+// before its link is claimed: claiming first could leave the link pointing
+// at a uid that turns out to be someone else's. It returns the user the
+// identity belongs to, which is an existing one when a concurrent first
+// sign-in of the same identity won, and ErrUIDInUse when the uid is taken
+// by a user without this link.
+func (d *Directory) CreateWithUID(ctx context.Context, u *User, by event.Origin) (*User, error) {
+	if len(u.Providers) != 1 {
+		return nil, errors.New("auth: CreateWithUID needs exactly one provider link")
+	}
+	l := u.Providers[0]
+	if err := d.put(ctx, event.UserCreated, u, 0, by); err != nil {
+		if !errors.Is(err, errConcurrent) {
+			return nil, err
+		}
+		cur, gerr := d.Get(ctx, u.UID)
+		if gerr != nil {
+			return nil, gerr
+		}
+		if !slices.Contains(cur.Providers, l) {
+			return nil, fmt.Errorf("%w: %s", ErrUIDInUse, u.UID)
+		}
+		u = cur // the winner of a race between two first sign-ins
+	}
+	if err := d.claim(ctx, l, u.UID, by); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// Upgrade clears the anonymous flag, for a user whose upstream upgraded
+// the account itself (a Firebase anonymous user who linked a provider).
+func (d *Directory) Upgrade(ctx context.Context, uid string, email string, by event.Origin) (*User, error) {
+	u, seq, err := d.get(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	u.Anonymous, u.UpgradedAt = false, &now
+	if u.Email == "" {
+		u.Email = email
+	}
+	return u, d.put(ctx, event.UserLinked, u, seq, by)
+}
+
 // Link adds an upstream identity to an existing user and clears the
 // anonymous flag: the account upgrade.
 func (d *Directory) Link(ctx context.Context, uid string, l ProviderLink, email string, by event.Origin) (*User, error) {
@@ -201,10 +249,12 @@ func (d *Directory) put(ctx context.Context, typ string, u *User, expect uint64,
 	_, err = d.JS.Publish(ctx, subject.AuthUser(d.Project, d.Env, u.UID), b,
 		jetstream.WithExpectLastSequencePerSubject(expect), jetstream.WithMsgID(ev.ID))
 	if isWrongSeq(err) {
-		return fmt.Errorf("auth: concurrent update of user %s, retry", u.UID)
+		return fmt.Errorf("%w of user %s, retry", errConcurrent, u.UID)
 	}
 	return err
 }
+
+var errConcurrent = errors.New("auth: concurrent update")
 
 func (d *Directory) event(typ, uid string, by event.Origin, data any) (*event.Event, error) {
 	by.Source = d.Source

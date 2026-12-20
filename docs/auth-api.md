@@ -177,3 +177,25 @@ Flags: `-addr`, `-nats`, `-project`, `-env`, `-issuer`, `-keys` (a directory of
 P-256 PEM keys; without it an in-memory key is generated, for development only),
 `-config`, `-ttl`, `-refresh-ttl`, `-hook-timeout`, `-replicas`, `-cors-origins` (comma-separated
 browser origins allowed to call the API directly, such as a web app's origin).
+
+### Keeping upstream uids
+
+An upstream with `"preserveSubject": true` (kind `user` only) creates each new
+user under the token's `sub` instead of a new uid. That is for a migration from
+Firebase Authentication, so documents, rules and storage paths that name a
+Firebase uid keep working:
+
+```json
+{"issuer": "https://securetoken.google.com/acme-prod", "audience": "acme-prod",
+ "kind": "user", "preserveSubject": true}
+```
+
+- The `sub` must be at most 128 characters with no `/`, else 400.
+- The user is written before the provider link is claimed. If the uid already
+  belongs to a user without this link, such as another preserving upstream with
+  the same `sub`, sign-in fails with 409 `uid_already_in_use` and nothing is
+  linked.
+- A Firebase token whose `firebase.sign_in_provider` is `anonymous` creates an
+  anonymous user. When a later token for the same `sub` is not anonymous (the
+  user linked a provider in Firebase), the user is marked upgraded.
+- Other upstreams are unchanged: their first sign-in mints a new uid.
