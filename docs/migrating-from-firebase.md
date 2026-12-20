@@ -329,7 +329,9 @@ Also in this stage:
   Transfer Service, or `rclone` for other clouds), and
   [register them](storage.md#importing-a-prefix) with `flyerbase storage
   import` so each has its `object.v1.finalized` event. Then flip uploads with the seam. Download URLs with Firebase tokens that are stored in documents keep
-  working only while the old bucket exists, so rewrite them before stage 8.
+  working only while the old bucket exists, so rewrite them with the bridge's
+  [`rewriteCollection`](../migrate/firebase-bridge/README.md#download-urls)
+  once the reverse bridge is off, before the bucket goes.
 - **Remote Config.** Publish the parameters as a [flag set](config.md) and
   point the seam's flag reader at an OpenFeature provider. Leave the migration
   flags themselves on Remote Config until the last slice has moved: a system
@@ -390,7 +392,7 @@ Dependencies decide the order across products:
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
 | Cloud Functions, HTTP and callable | Function on Knative | Weighted route at the edge | Runs today |
 | Scheduler, Cloud Tasks | Schedules, task queues | Disable one side, enable the other | Runs today |
-| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import` and the bridge's Storage triggers. URL rewrite to build. |
+| Cloud Storage | Storage API on any S3 store | Copy, mirror, flip uploads | Runs today, including `flyerbase storage import`, the bridge's Storage triggers and download URL rewrite. |
 | Remote Config | Config API, flagd, OpenFeature | Republish as flag sets | Runs today |
 | Hosting | Hosting server | Point DNS at the edge when it exists | On the roadmap |
 | Cloud Messaging | Messaging API | Delivery still passes through FCM and APNs. Only the token registry and fan-out move. | On the roadmap |
@@ -412,7 +414,6 @@ The migration is also the first use of what Firebase lacks
 
 | Piece | What it is |
 |---|---|
-| Storage URLs | Rewriting Firebase download URLs stored in documents. Copying and mirroring objects is built: [storage](storage.md#importing-a-prefix), [bridge](../migrate/firebase-bridge/README.md#cloud-storage) |
 | Firestore adapter for the seam | The `@flyerbase/web` surface over `firebase/firestore` |
 
 ## Rehearse it locally
