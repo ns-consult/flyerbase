@@ -36,6 +36,7 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | 404 | The document does not exist |
 | 409 | Version conflict |
 | 503 | `minVersion` was not reached in time |
+| 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
 
 ## Queries
 

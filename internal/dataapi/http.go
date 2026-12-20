@@ -59,7 +59,16 @@ func (a *API) Handler() http.Handler {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
-	return otelhttp.NewHandler(mux, "dataapi")
+	var h http.Handler = mux
+	if a.Activity != nil {
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/v1/") {
+				a.Activity.Touch(r.Context())
+			}
+			mux.ServeHTTP(w, r)
+		})
+	}
+	return otelhttp.NewHandler(h, "dataapi")
 }
 
 func (a *API) serve(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +211,11 @@ func fail(w http.ResponseWriter, err error) {
 	case http.StatusUnauthorized:
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		msg = "invalid token"
+	case http.StatusServiceUnavailable:
+		if Unavailable(err) {
+			w.Header().Set("Retry-After", strconv.Itoa(RetryAfter))
+			msg = "the database is starting; retry"
+		}
 	}
 	reply(w, status, map[string]string{"error": msg})
 }

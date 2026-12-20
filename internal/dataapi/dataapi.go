@@ -18,8 +18,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -79,6 +81,9 @@ type API struct {
 	// Verifier and TrustPayloadHeader configure caller.Authenticator.
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
+	// Activity, if set, is touched on every API request, so a hibernated
+	// projection database wakes on demand (internal/hibernate).
+	Activity interface{ Touch(context.Context) }
 }
 
 // Principal is the caller, as verified at the edge and again here.
@@ -92,7 +97,21 @@ var (
 	ErrBadInput        = errors.New("bad request")
 	ErrNotLatest       = projection.ErrNotCaughtUp
 	ErrUnauthenticated = caller.ErrUnauthenticated
+	// ErrUnavailable is a projection database that can't be reached, such
+	// as one that is hibernated and waking. Callers retry.
+	ErrUnavailable = errors.New("projection database unavailable")
 )
+
+// RetryAfter is the Retry-After, in seconds, of an ErrUnavailable reply:
+// about how long a hibernated database takes to start.
+const RetryAfter = 15
+
+// Unavailable reports whether err means the projection database can't be
+// reached at all, as opposed to a failing query.
+func Unavailable(err error) bool {
+	var ce *pgconn.ConnectError
+	return errors.Is(err, ErrUnavailable) || errors.As(err, &ce) || errors.Is(err, syscall.ECONNREFUSED)
+}
 
 // Doc is a document as the API returns it.
 type Doc struct {
@@ -381,7 +400,7 @@ func Status(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, ErrConflict):
 		return http.StatusConflict
-	case errors.Is(err, ErrNotLatest):
+	case errors.Is(err, ErrNotLatest), Unavailable(err):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, event.ErrTooDeep):
 		return http.StatusUnprocessableEntity
