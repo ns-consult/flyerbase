@@ -138,7 +138,7 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 
 	// The event is made first so its id, the object's generation, can be
 	// stored with the bytes; its data is filled in once the MD5 is known.
-	ev, err := a.newFinalized(ctx, p, bucket, name, dec.Revision)
+	ev, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, name, dec.Revision)
 	if err != nil {
 		return Object{}, err
 	}
@@ -167,10 +167,10 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 	return obj, nil
 }
 
-// newFinalized makes the object.v1.finalized event for an object, without
-// data; Delete changes its type.
-func (a *API) newFinalized(ctx context.Context, p caller.Principal, bucket, name, revision string) (*event.Event, error) {
-	ev, err := event.New(event.ObjectFinalized, "buckets/"+bucket+"/objects/"+name, event.Origin{
+// newObjectEvent makes an object.v1.* event (typ) for an object, without
+// data.
+func (a *API) newObjectEvent(ctx context.Context, p caller.Principal, typ, bucket, name, revision string) (*event.Event, error) {
+	ev, err := event.New(typ, "buckets/"+bucket+"/objects/"+name, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: telemetry.TraceParent(ctx),
 		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
 	}, nil)
@@ -250,11 +250,10 @@ func (a *API) Delete(ctx context.Context, p caller.Principal, bucket, name strin
 	if err != nil {
 		return Object{}, err
 	}
-	ev, err := a.newFinalized(ctx, p, bucket, name, dec.Revision)
+	ev, err := a.newObjectEvent(ctx, p, event.ObjectDeleted, bucket, name, dec.Revision)
 	if err != nil {
 		return Object{}, err
 	}
-	ev.Type = event.ObjectDeleted
 	seq, err := a.publish(ctx, natsSubj, ev, event.ObjectData{Bucket: bucket, Name: name, Size: info.Size,
 		ContentType: ctype, MD5Hash: info.MD5Hash, Generation: info.Generation})
 	if err != nil {
@@ -336,7 +335,7 @@ func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name str
 	if info.Generation != "" {
 		return obj, nil
 	}
-	ev, err := a.newFinalized(ctx, p, bucket, name, dec.Revision)
+	ev, err := a.newObjectEvent(ctx, p, event.ObjectFinalized, bucket, name, dec.Revision)
 	if err != nil {
 		return Object{}, err
 	}

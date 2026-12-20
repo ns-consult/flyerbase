@@ -1,0 +1,80 @@
+package schemas_test
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ns-consult/flyerbase/docs/schemas"
+)
+
+// The golden events are kept forever: an event written today must still
+// validate after any later schema change inside its version.
+func goldens(t *testing.T) map[string][]byte {
+	t.Helper()
+	files, _ := filepath.Glob("../../internal/event/testdata/*.json")
+	out := map[string][]byte{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[filepath.Base(f)] = b
+	}
+	if len(out) == 0 {
+		t.Fatal("no golden events")
+	}
+	return out
+}
+
+func TestGoldenEventsValidate(t *testing.T) {
+	for name, b := range goldens(t) {
+		if err := schemas.Validate(b); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestEveryTypeHasAGoldenEvent(t *testing.T) {
+	seen := map[string]bool{}
+	for _, b := range goldens(t) {
+		var e struct{ Type string }
+		_ = json.Unmarshal(b, &e)
+		seen[e.Type] = true
+	}
+	if len(schemas.Types()) < 5 {
+		t.Fatalf("types: %v", schemas.Types())
+	}
+	for _, typ := range schemas.Types() {
+		if !seen[typ] {
+			t.Errorf("%s has a schema but no golden event in internal/event/testdata", typ)
+		}
+		if want := schemas.Base + "events/" + strings.TrimPrefix(typ, "dev.flyerbase.") + ".schema.json"; schemas.DataSchema(typ) != want {
+			t.Errorf("%s: $id %s, want %s", typ, schemas.DataSchema(typ), want)
+		}
+	}
+}
+
+func TestValidateRefuses(t *testing.T) {
+	ok := `"specversion":"1.0","id":"x","source":"//s","time":"2026-12-17T11:40:02Z","authtype":"system","correlationid":"x","hops":0`
+	for name, c := range map[string]string{
+		"unknown envelope field": `{` + ok + `,"type":"dev.flyerbase.document.v1.created","bogus":1,"data":{"new":{}}}`,
+		"missing data":           `{` + ok + `,"type":"dev.flyerbase.document.v1.created"}`,
+		"created without new":    `{` + ok + `,"type":"dev.flyerbase.document.v1.created","data":{"old":{}}}`,
+		"unknown data field":     `{` + ok + `,"type":"dev.flyerbase.document.v1.created","data":{"new":{},"extra":1}}`,
+		"size as string":         `{` + ok + `,"type":"dev.flyerbase.object.v1.finalized","data":{"bucket":"b","name":"n","size":"1","contentType":"x"}}`,
+		"wrong dataschema":       `{` + ok + `,"type":"dev.flyerbase.object.v1.deleted","dataschema":"https://flyerbase.dev/schemas/events/object.v1.finalized.schema.json","data":{"bucket":"b","name":"n","size":1,"contentType":"x"}}`,
+		"dataschema without one": `{` + ok + `,"type":"dev.flyerbase.schedule.v1.fired","dataschema":"https://example.com/s.json","data":{}}`,
+	} {
+		if err := schemas.Validate([]byte(c)); !errors.Is(err, schemas.ErrInvalid) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	// A type without a schema yet passes on its envelope alone.
+	if err := schemas.Validate([]byte(`{` + ok + `,"type":"dev.flyerbase.schedule.v1.fired","data":{"any":1}}`)); err != nil {
+		t.Error(err)
+	}
+}

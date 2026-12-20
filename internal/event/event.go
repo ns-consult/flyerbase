@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/ns-consult/flyerbase/docs/schemas"
 )
 
 // SpecVersion is the only CloudEvents version Flyerbase emits.
@@ -273,7 +275,7 @@ func New(typ, subject string, o Origin, data any) (*Event, error) {
 	id := NewID()
 	return &Event{
 		SpecVersion: SpecVersion, ID: id, Source: o.Source, Type: typ, Subject: subject,
-		Time: time.Now().UTC(), DataContentType: "application/json",
+		Time: time.Now().UTC(), DataContentType: "application/json", DataSchema: schemas.DataSchema(typ),
 		TraceParent: o.TraceParent, AuthType: o.AuthType, AuthID: o.AuthID,
 		CorrelationID: id, Hops: 0, Sensitivity: o.Sensitivity,
 		OnBehalfOf: o.OnBehalfOf, AgentRevision: o.AgentRevision,

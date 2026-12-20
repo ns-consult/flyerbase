@@ -25,6 +25,8 @@
     "causationid": { "type": "string" },
     "hops": { "type": "integer", "minimum": 0, "maximum": 16 },
     "sensitivity": { "enum": ["public", "internal", "confidential", "restricted"] },
+    "transactionid": { "type": "string", "minLength": 1, "description": "Set on every event of an atomic batch or transaction" },
+    "transactionsize": { "type": "integer", "minimum": 1, "description": "The number of events in the batch" },
     "onbehalfof": { "type": "string" },
     "agentrevision": { "type": "string" },
     "approvalid": { "type": "string" },

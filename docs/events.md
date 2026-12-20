@@ -42,6 +42,24 @@ CloudEvents extension values cannot be lists, so `taint` is comma separated.
   all zeros.
 - `data` must be valid JSON.
 
+## Schemas
+
+The envelope is described by
+[`schemas/event-v1.schema.json`](schemas/event-v1.schema.json), and the `data`
+of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.json).
+`event.New` sets `dataschema` to the type's schema URI when it has one.
+
+- The document (`document.v1.*`) and storage (`object.v1.*`) families have
+  schemas. The other families are next ([#151](https://github.com/ns-consult/flyerbase/issues/151)).
+- Each type with a schema has a golden event in `internal/event/testdata`, kept
+  forever: a change to a schema inside one version must still accept every
+  golden event, so only additive, optional fields can be added. Anything else
+  is a new version of the type (`document.v2.updated`).
+- Tests check what they emit with `eventtest.Check`: the Data API tests
+  validate every event in the log, and the Storage tests every object event.
+- Schemas are checked in CI and tests only. The platform does not validate
+  its own events at runtime.
+
 ## Making events
 
 ```go

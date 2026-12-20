@@ -1,0 +1,134 @@
+// Package schemas holds the JSON Schemas of Flyerbase's event contracts:
+// the envelope (event-v1.schema.json) and the data of each event type
+// (events/, listed in events/index.json). The files are the contract and
+// are reviewed like code; this package embeds them so Go code can set
+// dataschema and tests can validate every event they emit (issue #151).
+package schemas
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"sync"
+
+	"github.com/google/jsonschema-go/jsonschema"
+)
+
+//go:embed event-v1.schema.json events/*.json
+var files embed.FS
+
+// Base is the URI prefix of the schemas' $id values.
+const Base = "https://flyerbase.dev/schemas/"
+
+// ErrInvalid wraps every validation failure.
+var ErrInvalid = errors.New("event does not match its schema")
+
+type set struct {
+	envelope *jsonschema.Resolved
+	data     map[string]*jsonschema.Resolved // event type -> data schema
+	uris     map[string]string               // event type -> $id
+}
+
+var load = sync.OnceValues(func() (*set, error) {
+	s := &set{data: map[string]*jsonschema.Resolved{}, uris: map[string]string{}}
+	env, _, err := compile("event-v1.schema.json")
+	if err != nil {
+		return nil, err
+	}
+	s.envelope = env
+	var idx struct {
+		Types map[string]string `json:"types"`
+	}
+	b, err := files.ReadFile("events/index.json")
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &idx); err != nil {
+		return nil, fmt.Errorf("events/index.json: %w", err)
+	}
+	for typ, file := range idx.Types {
+		r, id, err := compile(file)
+		if err != nil {
+			return nil, err
+		}
+		s.data[typ], s.uris[typ] = r, id
+	}
+	return s, nil
+})
+
+func compile(name string) (*jsonschema.Resolved, string, error) {
+	b, err := files.ReadFile(name)
+	if err != nil {
+		return nil, "", err
+	}
+	var sc jsonschema.Schema
+	if err := json.Unmarshal(b, &sc); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", name, err)
+	}
+	r, err := sc.Resolve(nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", name, err)
+	}
+	return r, sc.ID, nil
+}
+
+func mustLoad() *set {
+	s, err := load()
+	if err != nil {
+		panic("schemas: embedded schemas do not load: " + err.Error())
+	}
+	return s
+}
+
+// DataSchema is the URI of the schema of typ's data, or "" when typ has
+// none yet. event.New sets it as the dataschema attribute.
+func DataSchema(typ string) string {
+	return mustLoad().uris[typ]
+}
+
+// Types lists the event types that have a data schema, sorted.
+func Types() []string {
+	s := mustLoad()
+	out := make([]string, 0, len(s.uris))
+	for t := range s.uris {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Validate checks a structured-mode JSON event against the envelope schema
+// and, when its type has one, its data against the data schema. It also
+// checks that dataschema, when set, names the type's schema.
+func Validate(raw []byte) error {
+	s := mustLoad()
+	var inst map[string]any
+	if err := json.Unmarshal(raw, &inst); err != nil {
+		return fmt.Errorf("%w: not a JSON object: %w", ErrInvalid, err)
+	}
+	if err := s.envelope.Validate(inst); err != nil {
+		return fmt.Errorf("%w: envelope: %w", ErrInvalid, err)
+	}
+	typ, _ := inst["type"].(string)
+	ds, _ := inst["dataschema"].(string)
+	r, ok := s.data[typ]
+	if !ok {
+		if ds != "" {
+			return fmt.Errorf("%w: %s has no schema but dataschema is %s", ErrInvalid, typ, ds)
+		}
+		return nil
+	}
+	if ds != "" && ds != s.uris[typ] {
+		return fmt.Errorf("%w: dataschema %s, want %s", ErrInvalid, ds, s.uris[typ])
+	}
+	data, ok := inst["data"]
+	if !ok {
+		return fmt.Errorf("%w: %s: no data", ErrInvalid, typ)
+	}
+	if err := r.Validate(data); err != nil {
+		return fmt.Errorf("%w: %s data: %w", ErrInvalid, typ, err)
+	}
+	return nil
+}
