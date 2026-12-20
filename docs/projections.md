@@ -88,6 +88,9 @@ annotation on the Cluster removes the pods and keeps the volumes.
 - **The controller** keeps no state of its own: a restart gives a running
   env a full idle period and never wakes a sleeping one. Its Role can only
   get and patch the release's own Cluster.
+- **Turning it off.** With `postgres.hibernate.enabled` false the chart sets
+  `cnpg.io/hibernation: "off"` on the Cluster, so a database that was asleep
+  when hibernation was turned off starts again.
 
 The e2e test (`hack/e2e.sh`, step "hibernation") turns this on with a
 one-minute idle time. It waits for the database to stop, writes while it
