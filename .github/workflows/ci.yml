@@ -129,6 +129,60 @@ jobs:
         working-directory: .
         run: docker build -f migrate/firebase-bridge/Dockerfile -t firebase-backfill .
 
+  web-firestore:
+    name: Firestore adapter
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: fb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
+      FLYERBASE_EMULATOR: ${{ github.workspace }}/bin/flyerbase-emulator
+      FIRESTORE_EMULATOR_HOST: 127.0.0.1:8085
+      # The jar firebase-tools 16.0.1 downloads; it needs Java 25.
+      FIRESTORE_EMULATOR_JAR: cloud-firestore-emulator-v1.23.0.jar
+      FIRESTORE_EMULATOR_SHA256: 05fc86a1b77fd2c2cb145b54a23755a48fdd990699aff2916b8d560bff55867a
+    defaults:
+      run:
+        working-directory: sdk/web-firestore
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go build -o ../../bin/flyerbase-emulator ../../cmd/flyerbase-emulator
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/firestore-emulator
+          key: ${{ env.FIRESTORE_EMULATOR_JAR }}
+      - name: Start the Firestore emulator
+        run: |
+          mkdir -p ~/.cache/firestore-emulator && cd ~/.cache/firestore-emulator
+          [ -f "$FIRESTORE_EMULATOR_JAR" ] || curl -sSfLO "https://storage.googleapis.com/firebase-preview-drop/emulator/$FIRESTORE_EMULATOR_JAR"
+          echo "$FIRESTORE_EMULATOR_SHA256  $FIRESTORE_EMULATOR_JAR" | sha256sum -c -
+          nohup java -jar "$FIRESTORE_EMULATOR_JAR" --host=127.0.0.1 --port=8085 > /tmp/firestore.log 2>&1 &
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8085/ && exit 0; sleep 1; done
+          cat /tmp/firestore.log; exit 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build the web SDK it depends on
+        working-directory: sdk/web
+        run: npm ci && npm run build
+      - run: npm ci
+      - run: npm test
+
   docs:
     name: Markdown lint and links
     runs-on: ubuntu-latest

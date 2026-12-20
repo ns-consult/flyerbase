@@ -1,0 +1,35 @@
+// Rules for the adapter tests: one collection (posts) that the test
+// workload may read and write.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Workload = {
+  roles: Set<String>,
+};
+entity Collection;
+
+entity Post in [Collection] = {
+  title?: String,
+  n?: Long,
+  tags?: Set<String>,
+  at?: String,
+};
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+};
+
+action get, list appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [Post],
+  context: RequestContext,
+};
+action create, update, delete appliesTo {
+  principal: [User, Workload],
+  resource: [Post],
+  context: RequestContext,
+};
