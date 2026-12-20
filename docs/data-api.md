@@ -145,8 +145,10 @@ ones, without asking for either. Firestore rejects such a query instead.
 ```
 
 `op` is `create`, `set`, `update` (with optional `updateMask`) or `delete`.
-`ifVersion` is the per-write precondition, as `If-Match` is for single writes. A
-document may appear once per batch. The reply is
+`ifVersion` is the per-write precondition, as `If-Match` is for single writes.
+Version 0 means the document does not exist, which a deleted document satisfies
+too, in `ifVersion` and in transaction `reads`. A document may appear once per
+batch. The reply is
 `{transactionId, writes: [{path, version, eventId, rulesetRevision}]}` in request
 order.
 

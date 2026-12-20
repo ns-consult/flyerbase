@@ -1,0 +1,49 @@
+// Rules for the Firebase bridge tests: one mirrored collection (items) and
+// the bridge's own collections, the ledger (_mirror) and conflicts.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Workload = {
+  roles: Set<String>,
+};
+entity Collection;
+
+entity Item in [Collection] = {
+  name?: String,
+  n?: Long,
+};
+entity MirrorEntry in [Collection] = {
+  path?: String,
+  time?: String,
+  origin?: String,
+  hash?: String,
+  deleted?: Bool,
+};
+entity MirrorConflict in [Collection] = {
+  path?: String,
+  time?: String,
+  origin?: String,
+  hash?: String,
+  deleted?: Bool,
+  heldTime?: String,
+  heldHash?: String,
+};
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+};
+
+action get, list appliesTo {
+  principal: [User, Workload, Guest],
+  resource: [Item, MirrorEntry, MirrorConflict],
+  context: RequestContext,
+};
+action create, update, delete appliesTo {
+  principal: [User, Workload],
+  resource: [Item, MirrorEntry, MirrorConflict],
+  context: RequestContext,
+};

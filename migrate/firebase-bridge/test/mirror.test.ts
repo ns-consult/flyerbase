@@ -1,0 +1,140 @@
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { Flyerbase } from "@flyerbase/web";
+import {
+  Mirror,
+  canonicalJSON,
+  conflictCollection,
+  decide,
+  hashData,
+  ledgerPath,
+  normTime,
+  type Change,
+  type LedgerEntry,
+} from "../src/index.js";
+import { pg, startEmulator, token, type Emulator } from "./emulator.js";
+
+describe("rule", () => {
+  test("normTime keeps nanoseconds and compares as strings", () => {
+    assert.equal(normTime("2026-12-20T08:00:00.123456Z"), "2026-12-20T08:00:00.123456000Z");
+    assert.equal(normTime("2026-12-20T03:00:00.5-05:00"), "2026-12-20T08:00:00.500000000Z");
+    assert.equal(normTime(new Date("2026-12-20T08:00:00.007Z")), "2026-12-20T08:00:00.007000000Z");
+    assert.ok(normTime("2026-12-20T08:00:00.000001Z") > normTime("2026-12-20T08:00:00Z"));
+    assert.throws(() => normTime("yesterday"));
+  });
+
+  test("hashes ignore key order", () => {
+    assert.equal(canonicalJSON({ b: 1, a: { d: [1, { z: 1, y: 2 }], c: null } }), '{"a":{"c":null,"d":[1,{"y":2,"z":1}]},"b":1}');
+    assert.equal(hashData({ a: 1, b: 2 }), hashData({ b: 2, a: 1 }));
+    assert.equal(hashData(null), "");
+  });
+
+  test("decide: newer applies, older or equal loses", () => {
+    const t1 = normTime("2026-12-20T08:00:00Z");
+    const t2 = normTime("2026-12-20T08:00:01Z");
+    assert.equal(decide({ hash: "" }, t1, "h"), "apply");
+    assert.equal(decide({ time: t1, hash: "h" }, t2, "x"), "apply");
+    assert.equal(decide({ time: t2, hash: "h" }, t1, "h"), "duplicate");
+    assert.equal(decide({ time: t2, hash: "h" }, t1, "x"), "conflict");
+    assert.equal(decide({ time: t1, hash: "h" }, t1, "x"), "conflict");
+    assert.equal(decide({ time: "native", hash: "h" }, t2, "x"), "conflict");
+  });
+
+  test("ledger paths are stable and safe", () => {
+    assert.equal(ledgerPath("items/a"), ledgerPath("items/a"));
+    assert.notEqual(ledgerPath("items/a"), ledgerPath("items/b"));
+    assert.match(ledgerPath("items/a/sub/b"), /^_mirror\/[0-9a-f]{32}$/);
+  });
+});
+
+describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" }, () => {
+  let emu: Emulator;
+  let db: Flyerbase;
+  let mirror: Mirror;
+  const outcomes: string[] = [];
+  before(async () => {
+    emu = await startEmulator();
+    db = new Flyerbase({ url: emu.url, token: token({ sub: "firebase-bridge", kind: "workload", roles: ["firebase-bridge"] }) });
+    mirror = new Mirror({ db, ignoreOrigins: ["sa:reverse-bridge"], onOutcome: (_c, o) => outcomes.push(o) });
+  });
+  after(async () => emu?.stop());
+
+  const at = (s: number) => `2026-12-20T08:00:${String(s).padStart(2, "0")}.000001Z`;
+  let seen = 0;
+  const apply = async (c: Change) => {
+    const r = await mirror.apply(c);
+    seen = Math.max(seen, r.version);
+    return r.outcome;
+  };
+  const get = (path: string) => db.doc(path).get({ minVersion: seen });
+  const change = (path: string, data: Change["data"], s: number, origin = "user:u1"): Change => ({ path, data, time: at(s), origin });
+
+  test("applies in order and keeps the ledger", async () => {
+    assert.equal(await apply(change("items/a", { name: "one", n: 1 }, 1)), "applied");
+    assert.equal(await apply(change("items/a", { name: "two", n: 2 }, 2)), "applied");
+    assert.deepEqual((await get("items/a")).data(), { name: "two", n: 2 });
+    const l = (await get(ledgerPath("items/a"))).data() as unknown as LedgerEntry;
+    assert.equal(l.time, normTime(at(2)));
+    assert.equal(l.origin, "user:u1");
+    assert.equal(l.hash, hashData({ name: "two", n: 2 }));
+  });
+
+  test("duplicates and out-of-order deliveries change nothing", async () => {
+    assert.equal(await apply(change("items/a", { n: 2, name: "two" }, 2)), "duplicate");
+    assert.equal(await apply(change("items/a", { name: "one", n: 1 }, 1)), "conflict");
+    assert.deepEqual((await get("items/a")).data(), { name: "two", n: 2 });
+    let conflicts = await db.collection(conflictCollection).where("path", "==", "items/a").get();
+    for (let i = 0; i < 50 && conflicts.docs.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 20)); // the conflict record's projection
+      conflicts = await db.collection(conflictCollection).where("path", "==", "items/a").get();
+    }
+    assert.equal(conflicts.docs.length, 1);
+    assert.equal(conflicts.docs[0].get("heldTime"), normTime(at(2)));
+    assert.equal(conflicts.docs[0].get("origin"), "user:u1");
+  });
+
+  test("deletes leave a tombstone that older writes lose to", async () => {
+    await apply(change("items/d", { name: "x" }, 10));
+    assert.equal(await apply(change("items/d", null, 12)), "applied");
+    assert.equal((await get("items/d")).exists, false);
+    // The create from before the delete arrives late.
+    assert.equal(await apply(change("items/d", { name: "x" }, 11)), "conflict");
+    assert.equal((await get("items/d")).exists, false);
+    assert.equal(await apply(change("items/d", null, 12)), "duplicate");
+    // A delete of a document the target never had still records its time.
+    assert.equal(await apply(change("items/never", null, 20)), "applied");
+    assert.equal(await apply(change("items/never", { name: "late" }, 19)), "conflict");
+    // And a newer create after a delete applies.
+    assert.equal(await apply(change("items/d", { name: "back" }, 13)), "applied");
+    assert.equal((await get("items/d")).get("name"), "back");
+  });
+
+  test("a write made on Flyerbase directly wins over mirrored changes", async () => {
+    await apply(change("items/n", { name: "mirrored" }, 30));
+    const alice = new Flyerbase({ url: emu.url, token: token({ sub: "alice" }) });
+    const w = await alice.doc("items/n").set({ name: "native" });
+    seen = Math.max(seen, w.version);
+    assert.equal(await apply(change("items/n", { name: "newer in firestore" }, 31)), "conflict");
+    assert.equal((await get("items/n")).get("name"), "native");
+  });
+
+  test("echoes from the reverse bridge are dropped", async () => {
+    assert.equal(await apply(change("items/e", { name: "back again" }, 40, "sa:reverse-bridge")), "echo");
+    assert.equal((await get("items/e")).exists, false);
+  });
+
+  test("concurrent deliveries: the newest wins, whatever the order", async () => {
+    const changes = Array.from({ length: 6 }, (_, i) => change("items/race", { name: `v${i}`, n: i }, 50 + i));
+    const shuffled = [changes[3], changes[5], changes[0], changes[4], changes[1], changes[2], changes[5]];
+    const results = await Promise.all(shuffled.map((c) => apply(c)));
+    assert.ok(results.includes("applied"));
+    assert.deepEqual((await get("items/race")).data(), { name: "v5", n: 5 });
+    const l = (await get(ledgerPath("items/race"))).data() as unknown as LedgerEntry;
+    assert.equal(l.time, normTime(at(55)));
+  });
+
+  test("onOutcome sees every change", () => {
+    assert.ok(outcomes.length >= 15);
+    assert.ok(outcomes.includes("echo") && outcomes.includes("duplicate"));
+  });
+});
