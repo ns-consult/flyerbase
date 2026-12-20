@@ -2,8 +2,16 @@
 // See sdk/web/README.md.
 
 import type { Cache, CachedDoc, PendingWrite } from "./cache.js";
+export {
+  RemoteConfig,
+  type ConfigUpdate,
+  type EvaluationContext,
+  type FlagDetails,
+  type RemoteConfigOptions,
+} from "./config.js";
 import { compare, matches, normalize } from "./match.js";
 import { readEvents } from "./sse.js";
+import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
 
 export {
   indexedDBCache,
@@ -507,6 +515,23 @@ export class Flyerbase {
         await sleep(Math.min(50 * 2 ** i, 1000) * Math.random());
       }
     }
+  }
+
+  /**
+   * Flags from the Config API for this caller, read over OFREP at
+   * {url}/ofrep/ with the client's token. Each call returns a new
+   * RemoteConfig; keep one per page.
+   */
+  remoteConfig(opts?: RemoteConfigOptions): RemoteConfig {
+    return new RemoteConfig(
+      {
+        url: this.url,
+        fetcher: this.fetchFn,
+        headers: (extra) => this.headers(extra),
+        error: (status, message) => new FlyerbaseError(status, message),
+      },
+      opts,
+    );
   }
 
   /** @internal */
