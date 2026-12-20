@@ -76,8 +76,30 @@ export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
   `workload` upstream with that audience, and the function's service account
   registered as a workload with the `firebase-bridge` role.
 
-Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are the last part
-of #176, together with the storage import (#180).
+Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are in
+[Cloud Storage](#cloud-storage).
+
+## Cloud Storage
+
+`StorageMirror` mirrors a Firebase bucket into a Flyerbase bucket through the
+[Storage API](../../docs/storage.md), so each mirrored upload and delete has
+its `object.v1.*` event. `mirrorObjects({mirror, bucket})` returns the two
+triggers, `finalized` and `deleted`; export both (see
+[examples/index.ts](examples/index.ts)).
+
+- Objects are not merged like documents, so the bridge does not apply what an
+  event describes. On any event for a name it reads the object's current
+  state in Cloud Storage and makes Flyerbase match: it uploads the current
+  bytes, or deletes. Redelivered and out-of-order events all converge on the
+  latest state.
+- The ledger entry `_mirror/{hash("objects/{bucket}/{name}")}` records the
+  generation mirrored, so a redelivery is a duplicate. If another instance
+  recorded a newer state while an upload ran, the bridge mirrors the current
+  state once more, since its upload may have landed last.
+- `rename` maps Firebase names to Flyerbase names.
+- The bridge workload needs `writeObject` and `deleteObject` on the mirrored
+  paths, as well as `_mirror`. Objects that were there before the bridge are
+  registered with [`flyerbase storage import`](../../docs/storage.md#importing-a-prefix).
 
 ## Backfill
 
@@ -183,7 +205,8 @@ deliver again.
 
 The bridge writes `_mirror`, `_mirror_conflicts`, `_mirror_backfill` and
 `_mirror_parity` besides the mirrored collections. Each needs an entity type
-in the project's schema and the bridge policy. [test/rules](test/rules) has both, to copy from.
+in the project's schema and the bridge policy. [test/rules](test/rules) has
+both, to copy from.
 
 ## Development
 
