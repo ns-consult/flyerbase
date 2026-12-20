@@ -101,6 +101,36 @@ triggers, `finalized` and `deleted`; export both (see
   paths, as well as `_mirror`. Objects that were there before the bridge are
   registered with [`flyerbase storage import`](../../docs/storage.md#importing-a-prefix).
 
+### Download URLs
+
+Documents often hold Firebase download URLs
+(`https://firebasestorage.googleapis.com/v0/b/{bucket}/o/{name}?alt=media&token=...`),
+`https://storage.googleapis.com/{bucket}/{name}` or `gs://{bucket}/{name}`.
+They work only while the Firebase bucket exists. `rewriteCollection` rewrites
+them, at any depth of a document, to Storage API paths
+(`/v1/buckets/{bucket}/objects/{name}`), which the client fetches with its
+own token:
+
+```ts
+import { rewriteCollection } from "@flyerbase/firebase-bridge";
+
+const report = await rewriteCollection({
+  db,
+  collection: "users/u1/posts",
+  buckets: { "acme.appspot.com": "uploads" },
+  dryRun: true,
+});
+```
+
+- Only buckets listed in `buckets` are rewritten. `rename` maps names as in
+  the mirror, and `to` builds another form of link.
+- Each write carries the version read (`ifVersion`), so a document written
+  meanwhile is left alone and counted under `changed`; run again for those.
+- Run it in stage 8, after the reverse bridge is off. While the bridge runs,
+  a rewritten document flows back to Firestore, where old clients still
+  expect Firebase URLs. `rewriteURLs(data, opts)` is the pure function, for
+  use in your own jobs.
+
 ## Backfill
 
 `backfill({source, mirror, name})` copies the existing documents through the

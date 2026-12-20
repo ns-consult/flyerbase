@@ -72,7 +72,7 @@ services:
     gotcha: >-
       Download URLs with Firebase tokens that are saved inside documents only
       work while the old bucket exists. Rewrite them before you retire it.
-    state: Runs today, including registering copied objects and mirroring uploads. Rewriting stored download URLs is still to build.
+    state: Runs today, including registering copied objects, mirroring uploads and rewriting stored download URLs.
     anchor: 6-flip-writes
   - id: config
     fb: Remote Config
