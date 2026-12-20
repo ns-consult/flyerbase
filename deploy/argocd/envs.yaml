@@ -1,0 +1,63 @@
+# One flyerbase-env release per folder under deploy/envs (see its README):
+# add deploy/envs/{project}-{env}/env.yaml and values.yaml, merge, and Argo CD
+# installs the env in namespace fb-{project}-{env}. The hosted demo keeps its
+# own Application (demo.yaml) because it also ships its functions and site.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: envs
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: git@github.com:ns-consult/flyerbase.git
+        revision: main
+        files:
+          - path: deploy/envs/*/env.yaml
+  template:
+    metadata:
+      name: "env-{{ .project }}-{{ .env }}"
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: default
+      sources:
+        - repoURL: git@github.com:ns-consult/flyerbase.git
+          targetRevision: main
+          path: deploy/charts/flyerbase-env
+          helm:
+            releaseName: "{{ .project }}-{{ .env }}"
+            valueFiles:
+              - "$repo/{{ .path.path }}/values.yaml"
+            parameters:
+              - name: project
+                value: "{{ .project }}"
+              - name: env
+                value: "{{ .env }}"
+        - repoURL: git@github.com:ns-consult/flyerbase.git
+          targetRevision: main
+          ref: repo
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "fb-{{ .project }}-{{ .env }}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        managedNamespaceMetadata:
+          labels:
+            flyerbase.dev/project: "{{ .project }}"
+            flyerbase.dev/env: "{{ .env }}"
+        syncOptions:
+          - CreateNamespace=true
+          - SkipDryRunOnMissingResource=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 5m

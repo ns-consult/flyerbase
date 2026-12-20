@@ -14,10 +14,11 @@ Application at this folder; Argo CD then syncs every Application here.
 | `rollouts` | [`deploy/rollouts`](../rollouts) | The rollouts service: release pointers, canaries and rollbacks ([ADR-0011](../../docs/adr/0011-rollout-engine.md)) |
 | `functions` | [`deploy/functions`](../functions) | The Function CRD and controller ([docs](../../docs/functions.md)) |
 | `demo` | [`deploy/demo`](../demo) | The hosted flyer triage demo at demo.flyer-base.com: a `flyerbase-env` release plus the demo's functions and host |
+| `envs` (ApplicationSet) | [`deploy/envs`](../envs) | One `flyerbase-env` release per folder, in `fb-{project}-{env}` |
 | `website` | [`deploy/website`](../website) | The project website as a Knative Service, mapped to flyer-base.com |
 
 Sync waves order them: cert-manager, NATS and CloudNativePG (0), Knative and Prometheus (1),
-identity, rollouts, functions and the website (2), the demo (3).
+identity, rollouts, functions and the website (2), the demo and the envs (3).
 
 Versions match `deploy/dev/versions.env`, so the local cluster and GKE run the same
 Knative and cert-manager.

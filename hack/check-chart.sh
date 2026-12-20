@@ -42,3 +42,13 @@ render -f "$ROOT/hack/e2e/values.yaml" --set postgres.hibernate.enabled=true | c
 if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.hibernate.enabled=true --set postgres.create=false --set postgres.existingSecret=pg >/dev/null 2>&1; then
   echo "rendered hibernation without the chart's own Cluster" >&2; exit 1
 fi
+echo "-- envs (deploy/envs)"
+for dir in "$ROOT"/deploy/envs/*/; do
+  [ -f "$dir/env.yaml" ] || continue
+  project=$(sed -n 's/^project: *//p' "$dir/env.yaml")
+  env=$(sed -n 's/^env: *//p' "$dir/env.yaml")
+  [ "$(basename "$dir")" = "$project-$env" ] || { echo "$dir: folder must be named $project-$env" >&2; exit 1; }
+  echo "$project-$env"
+  helm template "$project-$env" "$CHART" -n "fb-$project-$env" -f "$dir/values.yaml" \
+    --set "project=$project" --set "env=$env" | check
+done

@@ -67,10 +67,10 @@ roadmap:
     shipped: [Cedar kept over Rego, JetStream commit path at 4 ms p99, Thin trigger dispatcher]
   - phase: "1"
     name: Walking skeleton
-    status: now
+    status: done
     text: A document write through the log into Postgres, rules enforced, a trigger firing a function, all traced.
-    shipped: [Data API, Cedar rules engine, Postgres projection, Auth API with Google sign-in, Function resource and templates, Tracing, Helm install and end-to-end test, Functions built from source, Flyer triage demo end to end]
-    left: [Argo CD app for the environment chart]
+    shipped: [Data API, Cedar rules engine, Postgres projection, Auth API with Google sign-in, Function resource and templates, Tracing, Helm install and end-to-end test, Functions built from source, Flyer triage demo end to end, GitOps installs per environment]
+    left: []
   - phase: "2"
     name: Database
     status: done
