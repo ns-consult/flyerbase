@@ -26,3 +26,13 @@ when {
   resource.size < 5242880 &&
   resource.contentType like "image/*"
 };
+
+// Firebase's write also covers deletes (request.resource == null). Flyerbase
+// names the delete on its own, so a rule can allow one without the other.
+@id("storage-user-delete")
+permit (
+  principal is User,
+  action == Action::"deleteObject",
+  resource in Folder::"users"
+)
+when { resource has owner && resource.owner == principal };

@@ -65,7 +65,7 @@ action create, update, delete appliesTo {
   resource: [Post, Project, Task, Order],
   context: RequestContext,
 };
-action readObject, writeObject appliesTo {
+action readObject, writeObject, deleteObject appliesTo {
   principal: [User, Guest],
   resource: [StorageObject],
   context: RequestContext,
