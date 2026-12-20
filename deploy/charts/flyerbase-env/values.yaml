@@ -51,6 +51,13 @@ postgres:
   storage: 5Gi
   # Otherwise, a Secret with the connection URI under key "uri".
   existingSecret: ""
+  # Stop the database pods of an idle env and start them on the next
+  # request (CloudNativePG hibernation, #184). The volumes stay; writes keep
+  # landing in the commit log while it sleeps. Needs postgres.create.
+  hibernate:
+    enabled: false
+    # How long without data or realtime requests before hibernating.
+    idle: 30m
 
 rules:
   replicas: 2

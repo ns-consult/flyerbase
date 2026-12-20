@@ -1,0 +1,87 @@
+{{- if .Values.postgres.hibernate.enabled }}
+{{- if not .Values.postgres.create }}{{ fail "postgres.hibernate needs postgres.create: it hibernates the chart's own Cluster" }}{{ end -}}
+{{- $ctx := dict "root" . "name" "flyerbase-hibernate" -}}
+# Hibernation (#184): stops the projection database after postgres.hibernate.idle
+# without data or realtime requests, and starts it on the next. It may only
+# read and annotate this release's Cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyerbase-hibernate
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flyerbase-hibernate
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters"]
+    resourceNames: ["{{ .Release.Name }}-pg"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-hibernate
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flyerbase-hibernate
+subjects:
+  - kind: ServiceAccount
+    name: flyerbase-hibernate
+    namespace: {{ .Release.Namespace }}
+---
+# One replica: the controller is stateless, but two would only race to
+# write the same annotation.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-hibernate
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        {{- include "fb.scrape" "8080" | nindent 8 }}
+    spec:
+      serviceAccountName: flyerbase-hibernate
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: hibernate
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            - -namespace={{ .Release.Namespace }}
+            - -cluster={{ .Release.Name }}-pg
+            - -idle={{ .Values.postgres.hibernate.idle }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-hibernate") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+{{- end }}
