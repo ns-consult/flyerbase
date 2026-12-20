@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -78,6 +80,10 @@ type Object struct {
 	EventID     string `json:"eventId,omitempty"`
 	Sequence    uint64 `json:"sequence,omitempty"`
 	Revision    string `json:"rulesetRevision,omitempty"`
+	// Generation is the id of the event that made the object known.
+	Generation string `json:"generation,omitempty"`
+	// Registered is true when Register registered the object just now.
+	Registered bool `json:"registered,omitempty"`
 }
 
 // StreamConfig is the stream for storage events in one project env.
@@ -130,9 +136,20 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 		return Object{}, err
 	}
 
+	// The event is made first so its id, the object's generation, can be
+	// stored with the bytes; its data is filled in once the MD5 is known.
+	ev, err := a.newFinalized(ctx, p, bucket, name, dec.Revision)
+	if err != nil {
+		return Object{}, err
+	}
 	h := md5.New() //nolint:gosec // see import
 	counted := &countingReader{r: io.TeeReader(io.LimitReader(body, size), h)}
-	if err := a.Blobs.Put(ctx, key(bucket, name), counted, size, contentType); err != nil {
+	if reg, ok := a.Blobs.(Registry); ok {
+		err = reg.PutGeneration(ctx, key(bucket, name), counted, size, contentType, ev.ID)
+	} else {
+		err = a.Blobs.Put(ctx, key(bucket, name), counted, size, contentType)
+	}
+	if err != nil {
 		return Object{}, fmt.Errorf("store: %w", err)
 	}
 	if counted.n != size {
@@ -141,29 +158,135 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 
 	obj := Object{Bucket: bucket, Name: name, Size: size, ContentType: contentType,
 		MD5Hash: base64.StdEncoding.EncodeToString(h.Sum(nil)), Revision: dec.Revision}
+	seq, err := a.publish(ctx, natsSubj, ev, event.ObjectData{Bucket: bucket, Name: name, Size: size,
+		ContentType: contentType, MD5Hash: obj.MD5Hash, Generation: ev.ID})
+	if err != nil {
+		return Object{}, err
+	}
+	obj.EventID, obj.Sequence, obj.Generation = ev.ID, seq, ev.ID
+	return obj, nil
+}
+
+// newFinalized makes the object.v1.finalized event for an object, without data.
+func (a *API) newFinalized(ctx context.Context, p caller.Principal, bucket, name, revision string) (*event.Event, error) {
 	ev, err := event.New(event.ObjectFinalized, "buckets/"+bucket+"/objects/"+name, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: telemetry.TraceParent(ctx),
 		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
-	}, event.ObjectData{Bucket: bucket, Name: name, Size: size, ContentType: contentType, MD5Hash: obj.MD5Hash})
+	}, nil)
 	if err != nil {
-		return Object{}, err
+		return nil, err
 	}
-	ev.RulesetRevision = dec.Revision
+	ev.RulesetRevision = revision
 	ev.PartitionKey = bucket + "/" + name
-	ev.Data, _ = json.Marshal(event.ObjectData{Bucket: bucket, Name: name, Size: size,
-		ContentType: contentType, MD5Hash: obj.MD5Hash, Generation: ev.ID})
+	return ev, nil
+}
+
+// publish sets the event's data and appends it, returning its sequence.
+func (a *API) publish(ctx context.Context, natsSubj string, ev *event.Event, data event.ObjectData) (uint64, error) {
+	ev.Data, _ = json.Marshal(data)
 	if err := ev.Validate(); err != nil {
-		return Object{}, err
+		return 0, err
 	}
 	raw, err := json.Marshal(ev)
 	if err != nil {
-		return Object{}, err
+		return 0, err
 	}
 	ack, err := a.JS.Publish(ctx, natsSubj, raw, jetstream.WithMsgID(ev.ID))
 	if err != nil {
-		return Object{}, fmt.Errorf("append: %w", err)
+		return 0, fmt.Errorf("append: %w", err)
 	}
-	obj.EventID, obj.Sequence = ev.ID, ack.Sequence
+	return ack.Sequence, nil
+}
+
+// RegisterOptions are the options of Register.
+type RegisterOptions struct {
+	// NoEvent registers the object without appending object.v1.finalized,
+	// for buckets whose triggers should not run on old objects.
+	NoEvent bool `json:"noEvent,omitempty"`
+	// TimeCreated is the object's original creation time, RFC 3339, kept
+	// in the event data.
+	TimeCreated string `json:"timeCreated,omitempty"`
+}
+
+// Register makes an object that was copied into the store directly (by
+// Storage Transfer Service or rclone) known as if it had been uploaded: it
+// authorizes writeObject against the stored size and type, appends
+// object.v1.finalized (unless NoEvent), and stores the event id as the
+// object's generation. An object that already has a generation, uploaded
+// or registered before, is left alone: Register returns it with
+// Registered false.
+func (a *API) Register(ctx context.Context, p caller.Principal, bucket, name string, opts RegisterOptions) (_ Object, err error) {
+	ctx, span := tracer.Start(ctx, "storage.register")
+	span.SetAttributes(attribute.String("flyerbase.bucket", bucket), attribute.String("flyerbase.object", name))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
+	natsSubj, err := a.check(bucket, name)
+	if err != nil {
+		return Object{}, err
+	}
+	if opts.TimeCreated != "" {
+		if _, perr := time.Parse(time.RFC3339Nano, opts.TimeCreated); perr != nil {
+			return Object{}, fmt.Errorf("%w: timeCreated %q is not RFC 3339", ErrBadInput, opts.TimeCreated)
+		}
+	}
+	reg, ok := a.Blobs.(Registry)
+	if !ok {
+		return Object{}, fmt.Errorf("%w: this store cannot register objects", ErrBadInput)
+	}
+	info, err := reg.Stat(ctx, key(bucket, name))
+	if errors.Is(err, ErrNotFound) {
+		// As for reads: a path the caller may not write is 403 either way.
+		// The type is guessed from the name, since there is nothing stored.
+		guess := mime.TypeByExtension(path.Ext(name))
+		if guess == "" {
+			guess = "application/octet-stream"
+		}
+		if _, derr := a.authorize(ctx, p, "writeObject", name, 0, guess); derr != nil {
+			return Object{}, derr
+		}
+		return Object{}, ErrNotFound
+	}
+	if err != nil {
+		return Object{}, err
+	}
+	ctype := info.ContentType
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	dec, err := a.authorize(ctx, p, "writeObject", name, info.Size, ctype)
+	if err != nil {
+		return Object{}, err
+	}
+	obj := Object{Bucket: bucket, Name: name, Size: info.Size, ContentType: ctype, MD5Hash: info.MD5Hash,
+		Revision: dec.Revision, Generation: info.Generation}
+	if info.Generation != "" {
+		return obj, nil
+	}
+	ev, err := a.newFinalized(ctx, p, bucket, name, dec.Revision)
+	if err != nil {
+		return Object{}, err
+	}
+	// The event goes first and the mark after it: a crash in between
+	// leaves an unmarked object, which a re-run registers again (one event
+	// too many, never one too few). Triggers see events at least once anyway.
+	var seq uint64
+	if !opts.NoEvent {
+		seq, err = a.publish(ctx, natsSubj, ev, event.ObjectData{Bucket: bucket, Name: name, Size: info.Size,
+			ContentType: ctype, MD5Hash: info.MD5Hash, Generation: ev.ID, TimeCreated: opts.TimeCreated})
+		if err != nil {
+			return Object{}, err
+		}
+		obj.EventID, obj.Sequence = ev.ID, seq
+	}
+	if err := reg.Mark(ctx, key(bucket, name), ctype, ev.ID); err != nil {
+		return Object{}, fmt.Errorf("store: %w", err)
+	}
+	obj.Generation, obj.Registered = ev.ID, true
 	return obj, nil
 }
 

@@ -3,10 +3,15 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/md5" //nolint:gosec // GCS-style md5Hash from the ETag, not security
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -25,6 +30,33 @@ type Blobs interface {
 	// SignGet returns a URL anyone can GET until it expires.
 	SignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
+
+// Info is what the store holds about an object.
+type Info struct {
+	Size        int64
+	ContentType string
+	// MD5Hash is base64, as in events; empty when the store's ETag is not
+	// an MD5 (multipart uploads).
+	MD5Hash string
+	// Generation is the id of the event that registered the object; empty
+	// for an object copied into the store that is not registered yet.
+	Generation string
+}
+
+// Registry is a store that keeps a generation on each object, so objects
+// copied in from elsewhere can be registered once. S3 implements it with
+// user metadata (x-amz-meta-fb-generation).
+type Registry interface {
+	Stat(ctx context.Context, key string) (Info, error)
+	// PutGeneration is Put that also stores the generation.
+	PutGeneration(ctx context.Context, key string, body io.Reader, size int64, contentType, generation string) error
+	// Mark stores the generation on an existing object, keeping its bytes
+	// and content type.
+	Mark(ctx context.Context, key, contentType, generation string) error
+}
+
+// generationKey is the user metadata key of the generation.
+const generationKey = "fb-generation"
 
 // S3Config points at any S3-compatible store: SeaweedFS locally, or Google
 // Cloud Storage through its XML API with HMAC keys.
@@ -107,6 +139,11 @@ const retryableSize = 16 << 20
 
 // Put implements Blobs.
 func (s *S3) Put(ctx context.Context, key string, body io.Reader, size int64, contentType string) error {
+	return s.PutGeneration(ctx, key, body, size, contentType, "")
+}
+
+// PutGeneration uploads like Put and stores generation as user metadata.
+func (s *S3) PutGeneration(ctx context.Context, key string, body io.Reader, size int64, contentType, generation string) error {
 	if _, seekable := body.(io.Seeker); !seekable && size >= 0 && size <= retryableSize {
 		buf := make([]byte, size)
 		n, err := io.ReadFull(body, buf)
@@ -120,7 +157,7 @@ func (s *S3) Put(ctx context.Context, key string, body io.Reader, size int64, co
 	}
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: &s.bucket, Key: &key, Body: body,
-		ContentLength: aws.Int64(size), ContentType: aws.String(contentType),
+		ContentLength: aws.Int64(size), ContentType: aws.String(contentType), Metadata: meta(generation),
 	}, // The body is a stream; sign it as UNSIGNED-PAYLOAD instead of hashing it first.
 		s3.WithAPIOptions(v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware))
 	return err
@@ -139,6 +176,59 @@ func (s *S3) Head(ctx context.Context, key string) (int64, string, error) {
 		return 0, "", err
 	}
 	return aws.ToInt64(out.ContentLength), aws.ToString(out.ContentType), nil
+}
+
+func meta(generation string) map[string]string {
+	if generation == "" {
+		return nil
+	}
+	return map[string]string{generationKey: generation}
+}
+
+// Stat reads an object's size, content type, MD5 and generation.
+func (s *S3) Stat(ctx context.Context, key string) (Info, error) {
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key})
+	if err != nil {
+		if notFound(err) {
+			return Info{}, ErrNotFound
+		}
+		return Info{}, err
+	}
+	return Info{
+		Size: aws.ToInt64(out.ContentLength), ContentType: aws.ToString(out.ContentType),
+		MD5Hash: etagMD5(aws.ToString(out.ETag)), Generation: out.Metadata[generationKey],
+	}, nil
+}
+
+// Mark copies the object onto itself with the generation in its metadata.
+func (s *S3) Mark(ctx context.Context, key, contentType, generation string) error {
+	segs := strings.Split(key, "/")
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	src := s.bucket + "/" + strings.Join(segs, "/")
+	_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket: &s.bucket, Key: &key, CopySource: &src,
+		MetadataDirective: s3types.MetadataDirectiveReplace,
+		ContentType:       aws.String(contentType), Metadata: meta(generation),
+	})
+	return err
+}
+
+// etagMD5 turns a single-part ETag (the hex MD5 in quotes) into base64.
+func etagMD5(etag string) string {
+	b, err := hex.DecodeString(strings.Trim(etag, `"`))
+	if err != nil || len(b) != md5.Size {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+func notFound(err error) bool {
+	var re interface{ HTTPStatusCode() int }
+	var ae smithy.APIError
+	return errors.As(err, &re) && re.HTTPStatusCode() == http.StatusNotFound ||
+		errors.As(err, &ae) && (ae.ErrorCode() == "NotFound" || ae.ErrorCode() == "NoSuchKey")
 }
 
 // SignGet implements Blobs.
