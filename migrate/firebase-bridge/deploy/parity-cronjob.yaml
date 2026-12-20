@@ -1,0 +1,62 @@
+# The parity check as a Kubernetes CronJob (docs/migrating-from-firebase.md,
+# "3. Mirror"). It uses the backfill's image and service account: it reads
+# Firestore and lists the mirrored collections as the firebase-bridge
+# workload. Do not flip reads until it has reported zero for several days.
+#
+# Each run prints its report as one JSON line, stores it at
+# _mirror_parity/{PARITY_NAME}, and pushes firebase_parity_* gauges when
+# PARITY_PUSHGATEWAY is set (alert on firebase_parity_total > 0).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: firebase-parity
+  namespace: fb-acme-prod
+spec:
+  schedule: "17 */6 * * *"     # every six hours
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: firebase-parity
+        spec:
+          serviceAccountName: firebase-backfill
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: parity
+              image: ghcr.io/ns-consult/firebase-backfill:latest
+              args: ["dist/src/parity-main.js"]
+              env:
+                - name: FLYERBASE_URL
+                  value: http://flyerbase-data.fb-acme-prod.svc
+                - name: FLYERBASE_AUTH_URL
+                  value: http://flyerbase-auth.fb-acme-prod.svc
+                - name: FIRESTORE_PROJECT
+                  value: acme-prod
+                - name: PARITY_NAME
+                  value: daily
+                - name: PARITY_COLLECTIONS
+                  value: ""          # empty: every root collection
+                - name: PARITY_LAG_SECONDS
+                  value: "60"        # at least the bridge's worst lag
+                - name: PARITY_PUSHGATEWAY
+                  value: ""          # e.g. http://pushgateway.monitoring.svc:9091
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 256Mi
+                limits:
+                  memory: 1Gi        # holds one collection's ids and hashes
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]

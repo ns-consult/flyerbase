@@ -94,7 +94,8 @@ bridge already mirrored is a duplicate, and a newer bridge write wins.
   finished. A repeated page only produces duplicates.
 - `concurrency` applies run at once, at most `ratePerSecond` a second.
 - `firestoreSource(getFirestore(), FieldPath.documentId())` reads with
-  firebase-admin. Tests use any object with `collections` and `page`.
+  firebase-admin. Tests use any object with `collections` and `page`; the
+  parity check also needs `get`.
 
 As a Kubernetes Job: build the image from the repository root with
 `docker build -f migrate/firebase-bridge/Dockerfile .`. Then adapt
@@ -103,11 +104,40 @@ variables are listed in [src/backfill-main.ts](src/backfill-main.ts). The pod
 reads Firestore and gets its Flyerbase token through GKE workload identity.
 Progress is logged as one JSON line per page.
 
+## Parity
+
+`parity({source, db, name, lagSeconds})` proves the mirror is complete. Run
+it until it reports zero for several days before reads flip, and once more
+before the forward bridge is turned off.
+
+- It walks the same collections as the backfill. For each one it reads the
+  Flyerbase collection into a map of id to content hash, then pages Firestore
+  against it. Each Firestore document is hashed after the same conversion
+  the bridge applies (`toFlyerbase`), so equal data hashes equal.
+- Documents changed in Firestore within `lagSeconds` (default 60) are
+  counted as skipped. Every other difference is read again on both sides
+  after the lag window, and reported only if it still differs. A write or a
+  delete the bridge was still applying does not show up.
+- The report has counts per collection (`firestore`, `flyerbase`, `matched`,
+  `skipped`, `missing_in_flyerbase`, `missing_in_firestore`,
+  `content_differs`), the total, and up to `maxPaths` differing paths. It is
+  stored at `_mirror_parity/{name}`.
+- `parityMetrics(report)` renders `firebase_parity_*` gauges in the
+  Prometheus text format. Alert on `firebase_parity_total > 0`.
+- Memory grows with the largest collection, at about 100 bytes a document.
+  A subcollection that exists only in Flyerbase is not found, because the
+  Data API does not list collections.
+
+As a CronJob: [deploy/parity-cronjob.yaml](deploy/parity-cronjob.yaml) runs
+[src/parity-main.ts](src/parity-main.ts) from the backfill's image with its
+service account. It prints the report as one JSON line. With
+`PARITY_PUSHGATEWAY` set, it pushes the gauges to a Prometheus Pushgateway.
+
 ## Rules for the bridge's collections
 
-The bridge writes `_mirror`, `_mirror_conflicts` and `_mirror_backfill`
-besides the mirrored collections. Each needs an entity type in the project's
-schema and the bridge policy. [test/rules](test/rules) has both, to copy from.
+The bridge writes `_mirror`, `_mirror_conflicts`, `_mirror_backfill` and
+`_mirror_parity` besides the mirrored collections. Each needs an entity type
+in the project's schema and the bridge policy. [test/rules](test/rules) has both, to copy from.
 
 ## Development
 

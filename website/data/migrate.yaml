@@ -41,7 +41,7 @@ services:
     gotcha: >-
       Firestore triggers arrive twice and out of order. The bridge applies a
       change only if it was committed later than the value the target holds.
-    state: Runs today. The bridge, backfill and parity job are still to build.
+    state: Runs today. The Firestore bridge, backfill and parity job are built; Storage triggers are still to build.
     anchor: 3-mirror
   - id: functions
     fb: Cloud Functions

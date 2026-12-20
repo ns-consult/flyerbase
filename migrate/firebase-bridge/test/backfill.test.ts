@@ -1,38 +1,9 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { Flyerbase } from "@flyerbase/web";
-import { Mirror, backfill, backfillCollection, firestoreSource, type Cursor, type FirestoreLike, type Source, type SourceDoc } from "../src/index.js";
+import { Mirror, backfill, backfillCollection, firestoreSource, type Cursor, type FirestoreLike } from "../src/index.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
-
-/** An in-memory Firestore: documents by path, each with data and a commit time. */
-class FakeSource implements Source {
-  docs = new Map<string, SourceDoc>();
-  reads = 0;
-  failAfterPages = Infinity;
-  put(path: string, data: Record<string, unknown>, second: number) {
-    this.docs.set(path, { path, data, updateTime: `2026-12-20T10:00:${String(second).padStart(2, "0")}.000001Z` });
-  }
-  async collections(parent?: string) {
-    const depth = parent ? parent.split("/").length + 1 : 1;
-    const out = new Set<string>();
-    for (const p of this.docs.keys()) {
-      const segs = p.split("/");
-      if (segs.length <= depth) continue;
-      const c = segs.slice(0, depth).join("/");
-      if (!parent || c.startsWith(parent + "/")) out.add(c);
-    }
-    return [...out].sort();
-  }
-  async page(collection: string, afterId: string | undefined, limit: number) {
-    if (this.reads++ >= this.failAfterPages) throw new Error("source went away");
-    const depth = collection.split("/").length + 1;
-    return [...this.docs.values()]
-      .filter((d) => d.path.startsWith(collection + "/") && d.path.split("/").length === depth)
-      .sort((a, b) => (a.path < b.path ? -1 : 1))
-      .filter((d) => afterId === undefined || d.path.slice(collection.length + 1) > afterId)
-      .slice(0, limit);
-  }
-}
+import { FakeSource } from "./fake.js";
 
 describe("firestoreSource", () => {
   test("pages in document id order with startAfter", async () => {

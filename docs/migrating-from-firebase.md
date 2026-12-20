@@ -9,9 +9,11 @@ migration does the same: Flyerbase grows around the Firebase project, takes one
 responsibility at a time, and Firebase is removed only when nothing leans on it.
 
 **Status.** Flyerbase is pre-alpha. This guide is the migration architecture.
-Everything it asks of Flyerbase itself runs today unless marked otherwise. The
-pieces that connect the two systems (the bridge, the backfill, the parity
-check) are a design, listed in [What still has to be built](#what-still-has-to-be-built).
+Everything it asks of Flyerbase itself runs today unless marked otherwise. Of
+the pieces that connect the two systems, the forward bridge's Firestore
+triggers, the backfill and the parity check are built in
+[`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md). The rest is
+a design, listed in [What still has to be built](#what-still-has-to-be-built).
 
 ## Why Firebase needs its own strangler pattern
 
@@ -220,8 +222,10 @@ the backfill. Because both use the ledger, they can overlap and the newest
 write always wins.
 
 **Parity.** A parity job compares counts and content hashes per collection
-between Firestore and the live projection, and reports the paths that differ.
-Do not go further until it has reported zero for several days of real traffic.
+between Firestore and the live projection, and reports the paths that differ
+([parity](../migrate/firebase-bridge/README.md#parity)). It skips documents
+changed inside the bridge's lag window and reads every difference again after
+it, so writes in flight are not reported. Do not go further until it has reported zero for several days of real traffic.
 
 **Rules.** Translate Security Rules to Cedar by hand, collection by
 collection ([rules](rules.md), with a worked Storage example in
@@ -406,7 +410,6 @@ The migration is also the first use of what Firebase lacks
 | Piece | What it is |
 |---|---|
 | Forward bridge | Storage triggers. The ledger rule and the Firestore triggers are built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
-| Parity job | Counts and hashes per collection, Firestore against the projection |
 | Reverse bridge | Function template: document events to Firestore, with echo suppression |
 | Storage import | Register copied objects so that each has its `object.v1.finalized` event |
 | Firestore adapter for the seam | The `@flyerbase/web` surface over `firebase/firestore` |

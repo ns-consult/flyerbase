@@ -41,6 +41,29 @@ entity MirrorBackfill in [Collection] = {
   counts?: BackfillCounts,
 };
 
+// The parity check's last report, _mirror_parity/{name}.
+type ParityCounts = {
+  collection: String,
+  firestore: Long,
+  flyerbase: Long,
+  matched: Long,
+  skipped: Long,
+  missing_in_flyerbase: Long,
+  missing_in_firestore: Long,
+  content_differs: Long,
+};
+type ParityDifference = { path: String, kind: String };
+entity MirrorParity in [Collection] = {
+  name?: String,
+  startedAt?: String,
+  finishedAt?: String,
+  lagSeconds?: Long,
+  total?: Long,
+  collections?: Set<ParityCounts>,
+  differences?: Set<ParityDifference>,
+  truncated?: Bool,
+};
+
 type RequestContext = {
   now: datetime,
   updateMask?: Set<String>,
@@ -49,11 +72,11 @@ type RequestContext = {
 
 action get, list appliesTo {
   principal: [User, Workload, Guest],
-  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill],
+  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity],
   context: RequestContext,
 };
 action create, update, delete appliesTo {
   principal: [User, Workload],
-  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill],
+  resource: [Item, MirrorEntry, MirrorConflict, MirrorBackfill, MirrorParity],
   context: RequestContext,
 };

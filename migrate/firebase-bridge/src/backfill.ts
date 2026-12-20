@@ -172,7 +172,10 @@ export interface QueryLike {
 /** The parts of firebase-admin's Firestore the source uses. */
 export interface FirestoreLike {
   listCollections(): Promise<{ path: string }[]>;
-  doc(path: string): { listCollections(): Promise<{ path: string }[]> };
+  doc(path: string): {
+    listCollections(): Promise<{ path: string }[]>;
+    get(): Promise<{ exists: boolean; data(): Record<string, unknown> | undefined; updateTime?: TimestampLike }>;
+  };
   collection(path: string): { orderBy(field: never): QueryLike };
 }
 
@@ -181,8 +184,13 @@ export interface FirestoreLike {
  * FieldPath.documentId() from firebase-admin/firestore, passed in so this
  * module needs no Firebase import.
  */
-export function firestoreSource(fs: FirestoreLike, documentId: unknown): Source {
+export function firestoreSource(fs: FirestoreLike, documentId: unknown): Source & { get(path: string): Promise<SourceDoc | undefined> } {
   return {
+    async get(path) {
+      const d = await fs.doc(path).get();
+      if (!d.exists || !d.updateTime) return undefined;
+      return { path, data: d.data() ?? {}, updateTime: d.updateTime };
+    },
     async collections(parent) {
       const cs = parent ? await fs.doc(parent).listCollections() : await fs.listCollections();
       return cs.map((c) => c.path).sort();
