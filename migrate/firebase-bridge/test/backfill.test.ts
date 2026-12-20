@@ -81,7 +81,13 @@ describe("backfill against the emulator", { skip: pg ? false : "set FLYERBASE_TE
     const mirror = new Mirror({ db });
     src.failAfterPages = 2;
     await assert.rejects(backfill({ source: src, mirror, name: "resume", pageSize: 3, subcollections: false }), /went away/);
-    const mid = (await db.doc(`${backfillCollection}/resume`).get()).data() as unknown as Cursor;
+    // The projection can lag the cursor's last save; wait for it, as a
+    // restarted pod (seconds later) would see it.
+    let mid = (await db.doc(`${backfillCollection}/resume`).get()).data() as unknown as Cursor;
+    for (let i = 0; i < 100 && mid.lastId !== "r5"; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      mid = (await db.doc(`${backfillCollection}/resume`).get()).data() as unknown as Cursor;
+    }
     assert.equal(mid.collection, "items");
     assert.equal(mid.lastId, "r5");
     src.failAfterPages = Infinity;

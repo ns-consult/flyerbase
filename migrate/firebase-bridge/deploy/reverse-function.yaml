@@ -1,0 +1,42 @@
+# The reverse bridge for one slice as a Flyerbase Function
+# (docs/migrating-from-firebase.md, "6. Flip writes"). Deploy it before the
+# slice's write flag turns on. One Function per document pattern of the
+# slice: add one for each subcollection, e.g. posts/{id}/comments/{cid}.
+#
+# It runs the backfill's image with the reverse bridge's entry point, and
+# its service account needs, through GKE workload identity, a Google service
+# account with roles/datastore.user on the Firebase project. That Google
+# service account is registered with the Auth API as the firebase-bridge
+# workload, so the bridge's own Flyerbase writes come back as echoes and are
+# dropped. Put its Firestore identity, service_account:{email}, in the
+# forward bridge's ignoreOrigins.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: firebase-reverse-bridge
+  namespace: fb-acme-prod
+  annotations:
+    iam.gke.io/gcp-service-account: reverse-bridge@acme-prod.iam.gserviceaccount.com
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: reverse-bridge-posts
+  namespace: fb-acme-prod
+spec:
+  image: ghcr.io/ns-consult/firebase-backfill:latest
+  args: ["dist/src/reverse-main.js"]
+  serviceAccountName: firebase-reverse-bridge
+  env:
+    - name: FLYERBASE_URL
+      value: http://flyerbase-data.fb-acme-prod.svc
+    - name: FLYERBASE_AUTH_URL
+      value: http://flyerbase-auth.fb-acme-prod.svc
+    - name: FIRESTORE_PROJECT
+      value: acme-prod
+  trigger:
+    document:
+      path: posts/{id}
+      events: [created, updated, deleted]
+  delivery:
+    timeout: 30s
