@@ -62,7 +62,9 @@ call, so a flag change applies to the next one.
 ## Development
 
 Tests run the same scenarios against Flyerbase and against Firestore through
-the adapter. They need Postgres, the Flyerbase emulator and the Firestore
+the adapter. They include the shared query table
+(`internal/query/testdata/match_cases.json`, which the server and the web
+SDK's client-side matching use too), run as real queries on both stores. They need Postgres, the Flyerbase emulator and the Firestore
 emulator jar (Java 25):
 
 ```sh

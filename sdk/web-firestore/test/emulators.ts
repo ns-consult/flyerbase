@@ -28,7 +28,7 @@ export async function startEmulator(): Promise<Emulator> {
     "-rules",
     path.join(pkg, "test/rules"),
     "-types",
-    "posts=Post",
+    "posts=Post,table=Row",
   ];
   const child: ChildProcess = bin
     ? spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"] })
