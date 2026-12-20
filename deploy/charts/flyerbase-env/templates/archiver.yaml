@@ -35,6 +35,9 @@ spec:
             - -replicas={{ .Values.nats.replicas }}
             - -rules=http://flyerbase-rules:8181
             - -pg=$(PG_URI)
+            {{- if .Values.postgres.hibernate.enabled }}
+            - -hibernate
+            {{- end }}
             - -materialize
             - -archive
             - -s3-endpoint={{ .Values.archive.s3.endpoint | default .Values.storage.s3.endpoint }}

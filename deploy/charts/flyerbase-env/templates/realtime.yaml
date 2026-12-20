@@ -49,6 +49,10 @@ spec:
             - -nats={{ .Values.nats.url }}
             - -rules=http://flyerbase-rules:8181
             - -pg=$(PG_URI)
+            - -replicas={{ .Values.nats.replicas }}
+            {{- if .Values.postgres.hibernate.enabled }}
+            - -hibernate
+            {{- end }}
             {{- with .Values.data.types }}
             - -types={{ range $i, $k := keys . | sortAlpha }}{{ if $i }},{{ end }}{{ $k }}={{ index $.Values.data.types $k }}{{ end }}
             {{- end }}

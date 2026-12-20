@@ -14,7 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -205,4 +207,15 @@ func maxTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
+}
+
+// Middleware touches t on every API request (paths under /v1/), so traffic
+// to h wakes a hibernated database. Health and metrics don't count.
+func Middleware(t *Tracker, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			t.Touch(r.Context())
+		}
+		h.ServeHTTP(w, r)
+	})
 }

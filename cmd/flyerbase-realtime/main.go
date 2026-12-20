@@ -24,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -42,6 +43,8 @@ func run() error {
 	addr := flag.String("addr", ":8080", "listen address")
 	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
 	pgURL := flag.String("pg", "", "Postgres URL of the projection (read only)")
+	replicas := flag.Int("replicas", 1, "replicas of the hibernation bucket, if it has to create it")
+	hibernateOn := flag.Bool("hibernate", false, "stamp projection activity, so listeners wake a hibernated database (internal/hibernate)")
 	rulesURL := flag.String("rules", "http://flyerbase-rules:8181", "rules engine base URL")
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "dev", "environment")
@@ -114,7 +117,15 @@ func run() error {
 	if *origins != "" {
 		gw.OriginPatterns = strings.Split(*origins, ",")
 	}
-	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(otelhttp.NewHandler(gw.Handler(), "realtime")), ReadHeaderTimeout: 5 * time.Second}
+	h := otelhttp.NewHandler(gw.Handler(), "realtime")
+	if *hibernateOn {
+		kv, err := hibernate.Ensure(ctx, js, *project, *env, *replicas)
+		if err != nil {
+			return fmt.Errorf("hibernate bucket: %w", err)
+		}
+		h = hibernate.Middleware(&hibernate.Tracker{KV: kv}, h)
+	}
+	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(h), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

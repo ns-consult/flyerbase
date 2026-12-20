@@ -15,6 +15,7 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | `flyerbase-messaging` | [Messaging](../../../docs/messaging.md): devices, topics and push delivery over Web Push (`messaging.webPush`), FCM (`messaging.fcm`) and APNs (`messaging.apns`) | `messaging.enabled` |
 | `flyerbase-dispatcher` | The [trigger dispatcher](../../../docs/functions.md) for this env's functions | `dispatcher.enabled` |
 | `flyerbase-auth` | The [Auth API](../../../docs/auth-api.md), for tests and small installs | `auth.deploy` |
+| `flyerbase-hibernate` | Hibernates the projection database of an idle env and wakes it on demand ([#184](https://github.com/ns-consult/flyerbase/issues/184)) | `postgres.hibernate.enabled` |
 | Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |
 | RoleBinding | Lets the [rollouts service](../../../docs/rollouts.md) shift traffic between function revisions | `rollouts.bindRole` |
 

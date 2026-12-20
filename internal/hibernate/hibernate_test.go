@@ -2,6 +2,8 @@ package hibernate
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -165,5 +167,26 @@ func TestCNPGCluster(t *testing.T) {
 	}
 	if _, err := (CNPGCluster{Client: client, Namespace: "fb-demo-dev", Name: "nope"}).Hibernating(ctx); err == nil {
 		t.Fatal("missing cluster")
+	}
+}
+
+func TestMiddleware(t *testing.T) {
+	ctx := context.Background()
+	_, js := testenv.NATS(t)
+	kv, _ := Ensure(ctx, js, "demo", "dev", 1)
+	h := Middleware(&Tracker{KV: kv}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	for _, path := range []string{"/healthz", "/metrics"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusTeapot {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+	}
+	if _, ok, _ := LastActivity(ctx, kv); ok {
+		t.Fatal("health check counted as activity")
+	}
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/v1/listen", nil))
+	if _, ok, _ := LastActivity(ctx, kv); !ok {
+		t.Fatal("API request not counted")
 	}
 }
