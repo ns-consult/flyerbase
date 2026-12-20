@@ -404,7 +404,7 @@ The migration is also the first use of what Firebase lacks
 
 | Piece | What it is |
 |---|---|
-| Forward bridge | Cloud Functions template: Firestore and Storage triggers to the Data API. The ledger and conflict rule it uses is built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
+| Forward bridge | Storage triggers. The ledger rule and the Firestore triggers are built: [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md) |
 | Backfill Job | Pages through Firestore with the same rule as the bridge |
 | Parity job | Counts and hashes per collection, Firestore against the projection |
 | Reverse bridge | Function template: document events to Firestore, with echo suppression |

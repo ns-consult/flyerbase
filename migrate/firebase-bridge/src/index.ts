@@ -1,3 +1,6 @@
 // Flyerbase Firebase bridge: the mirror rule and ledger shared by the
 // forward bridge, the backfill Job and the reverse bridge. See README.md.
+// The Cloud Functions triggers are in "@flyerbase/firebase-bridge/functions".
 export * from "./mirror.js";
+export * from "./firestore.js";
+export * from "./token.js";
