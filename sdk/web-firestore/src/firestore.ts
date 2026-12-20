@@ -1,0 +1,494 @@
+// firestoreAdapter: the DataStore surface over firebase/firestore, so the
+// app's call sites already speak the Flyerbase shape before a slice moves.
+import {
+  Bytes,
+  DocumentReference as FsDocRef,
+  FirestoreError,
+  GeoPoint,
+  Timestamp,
+  collection as fsCollection,
+  deleteDoc,
+  deleteField,
+  doc as fsDoc,
+  getDoc,
+  getDocs,
+  limit as fsLimit,
+  onSnapshot as fsOnSnapshot,
+  orderBy as fsOrderBy,
+  query as fsQuery,
+  runTransaction as fsRunTransaction,
+  setDoc,
+  startAfter as fsStartAfter,
+  startAt as fsStartAt,
+  updateDoc,
+  where as fsWhere,
+  writeBatch,
+  type DocumentData,
+  type DocumentSnapshot as FsDocSnap,
+  type Firestore,
+  type Query as FsQuery,
+  type QueryConstraint,
+  type QuerySnapshot as FsQuerySnap,
+  type Transaction as FsTx,
+} from "firebase/firestore";
+import { FlyerbaseError, newId } from "@flyerbase/web";
+import type {
+  Batch,
+  CollRef,
+  Data,
+  DataStore,
+  DocChange,
+  DocRef,
+  DocSnap,
+  ListenOptions,
+  QueryRef,
+  QuerySnap,
+  Tx,
+  Unsubscribe,
+  WhereOp,
+  WriteAck,
+  WriteOptions,
+} from "./store.js";
+
+export interface FirestoreAdapterOptions {
+  /**
+   * Maps a document read from Firestore to Flyerbase data. Default:
+   * fromFirestore, the mapping the Firebase bridge uses.
+   */
+  fromFirestore?: (path: string, data: DocumentData) => Data;
+  /** Maps data before it is written to Firestore. Default: as is. */
+  toFirestore?: (path: string, data: Data) => DocumentData;
+}
+
+/**
+ * fromFirestore maps Firestore values to the JSON Flyerbase stores, as the
+ * Firebase bridge does: Timestamp to an RFC 3339 string with nanoseconds,
+ * GeoPoint to {latitude, longitude}, a reference to its path, Bytes to
+ * base64.
+ */
+export function fromFirestore(v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v !== "object") return v;
+  if (v instanceof Timestamp) {
+    const whole = new Date(v.seconds * 1000).toISOString().slice(0, 19);
+    return `${whole}.${String(v.nanoseconds).padStart(9, "0")}Z`;
+  }
+  if (v instanceof GeoPoint) return { latitude: v.latitude, longitude: v.longitude };
+  if (v instanceof FsDocRef) return v.path;
+  if (v instanceof Bytes) return v.toBase64();
+  if (v instanceof Date) return v.toISOString();
+  if (Array.isArray(v)) return v.map(fromFirestore);
+  const out: Data = {};
+  for (const [k, x] of Object.entries(v)) out[k] = fromFirestore(x);
+  return out;
+}
+
+/** The Flyerbase status for a Firestore error code, so callers check e.conflict either way. */
+const statusOf: Record<string, number> = {
+  "already-exists": 409,
+  aborted: 409,
+  "not-found": 404,
+  "permission-denied": 403,
+  unauthenticated: 401,
+  "invalid-argument": 400,
+  "failed-precondition": 400,
+  "resource-exhausted": 429,
+  unavailable: 503,
+  "deadline-exceeded": 504,
+};
+
+/** toFlyerbaseError turns a FirestoreError into a FlyerbaseError with the matching status. */
+export function toFlyerbaseError(e: unknown): unknown {
+  // Checked by shape: the SDK's errors are not always instances of the
+  // exported FirestoreError class.
+  if (e instanceof FirestoreError || (e instanceof Error && e.name === "FirebaseError" && typeof (e as { code?: unknown }).code === "string")) {
+    const code = (e as FirestoreError).code;
+    return new FlyerbaseError(statusOf[code] ?? 500, `firestore ${code}: ${e.message}`);
+  }
+  return e;
+}
+
+async function wrap<T>(p: () => Promise<T>): Promise<T> {
+  try {
+    return await p();
+  } catch (e) {
+    throw toFlyerbaseError(e);
+  }
+}
+
+const unsupportedVersion = () =>
+  new Error("ifVersion other than 0 is not supported over Firestore (the web SDK has no update time); use runTransaction");
+
+class Snap implements DocSnap {
+  constructor(
+    readonly path: string,
+    private readonly fields: Data | undefined,
+    readonly fromCache = false,
+    readonly hasPendingWrites = false,
+  ) {}
+  get id(): string {
+    return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+  get exists(): boolean {
+    return this.fields !== undefined;
+  }
+  get version(): number {
+    return this.exists ? 1 : 0;
+  }
+  data(): Data | undefined {
+    return this.fields === undefined ? undefined : structuredClone(this.fields);
+  }
+  get(field: string): unknown {
+    let cur: unknown = this.fields;
+    for (const seg of field.split(".")) {
+      if (cur === null || typeof cur !== "object") return undefined;
+      cur = (cur as Data)[seg];
+    }
+    return cur;
+  }
+}
+
+class QSnap implements QuerySnap {
+  constructor(
+    readonly docs: DocSnap[],
+    readonly changes: DocChange[],
+    readonly nextCursor: string | undefined,
+    readonly fromCache: boolean,
+  ) {}
+  get size(): number {
+    return this.docs.length;
+  }
+  get empty(): boolean {
+    return this.docs.length === 0;
+  }
+}
+
+/** The Firestore update for Flyerbase fields: an undefined value removes the field. */
+function updateFields(fields: Data): DocumentData {
+  const out: DocumentData = {};
+  for (const [k, v] of Object.entries(fields)) out[k] = v === undefined ? deleteField() : v;
+  return out;
+}
+
+class Adapter implements DataStore {
+  constructor(
+    readonly firestore: Firestore,
+    readonly from: (path: string, data: DocumentData) => Data,
+    readonly to: (path: string, data: Data) => DocumentData,
+  ) {}
+
+  snap(s: FsDocSnap): DocSnap {
+    const d = s.data();
+    return new Snap(s.ref.path, d === undefined ? undefined : this.from(s.ref.path, d), s.metadata.fromCache, s.metadata.hasPendingWrites);
+  }
+
+  doc(path: string): DocRef {
+    return new FsDoc(this, fsDoc(this.firestore, trim(path)));
+  }
+  collection(path: string): CollRef {
+    return new FsColl(this, trim(path), []);
+  }
+  batch(): Batch {
+    return new FsBatch(this);
+  }
+  runTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return wrap(() => fsRunTransaction(this.firestore, (t) => fn(new FsTxn(this, t))));
+  }
+}
+
+/** firestoreAdapter gives the Flyerbase data surface over a Firestore instance. */
+export function firestoreAdapter(firestore: Firestore, opts: FirestoreAdapterOptions = {}): DataStore {
+  return new Adapter(
+    firestore,
+    opts.fromFirestore ?? ((_, d) => fromFirestore(d) as Data),
+    opts.toFirestore ?? ((_, d) => d),
+  );
+}
+
+function trim(p: string): string {
+  return p.replace(/^\/+|\/+$/g, "");
+}
+
+function refOf(a: Adapter, r: DocRef): FsDocRef {
+  if (r instanceof FsDoc && r.a === a) return r.ref;
+  throw new Error(`${r.path}: a reference from another store; use this store's doc()`);
+}
+
+class FsDoc implements DocRef {
+  constructor(
+    readonly a: Adapter,
+    readonly ref: FsDocRef,
+  ) {}
+  get path(): string {
+    return this.ref.path;
+  }
+  get id(): string {
+    return this.ref.id;
+  }
+  get(): Promise<DocSnap> {
+    return wrap(async () => this.a.snap(await getDoc(this.ref)));
+  }
+  create(data: Data): Promise<WriteAck> {
+    return wrap(() =>
+      fsRunTransaction(this.a.firestore, async (t) => {
+        if ((await t.get(this.ref)).exists()) throw new FlyerbaseError(409, `${this.path} already exists`);
+        t.set(this.ref, this.a.to(this.path, data));
+        return { path: this.path, version: 1 };
+      }),
+    );
+  }
+  set(data: Data, opts: WriteOptions = {}): Promise<WriteAck> {
+    if (opts.ifVersion === 0) return this.create(data);
+    if (opts.ifVersion !== undefined) return Promise.reject(unsupportedVersion());
+    return wrap(async () => {
+      await setDoc(this.ref, this.a.to(this.path, data));
+      return { path: this.path, version: 1 };
+    });
+  }
+  update(fields: Data, opts: WriteOptions = {}): Promise<WriteAck> {
+    if (opts.ifVersion !== undefined) return Promise.reject(unsupportedVersion());
+    return wrap(async () => {
+      await updateDoc(this.ref, updateFields(this.a.to(this.path, fields)));
+      return { path: this.path, version: 1 };
+    });
+  }
+  delete(opts: WriteOptions = {}): Promise<WriteAck> {
+    if (opts.ifVersion !== undefined) return Promise.reject(unsupportedVersion());
+    return wrap(async () => {
+      await deleteDoc(this.ref);
+      return { path: this.path, version: 0 };
+    });
+  }
+  onSnapshot(next: (snap: DocSnap) => void, error?: (e: Error) => void, opts: ListenOptions = {}): Unsubscribe {
+    return fsOnSnapshot(
+      this.ref,
+      { includeMetadataChanges: opts.includeMetadataChanges === true },
+      (s) => next(this.a.snap(s)),
+      (e) => error?.(toFlyerbaseError(e) as Error),
+    );
+  }
+}
+
+type Step =
+  | { kind: "where"; field: string; op: WhereOp; value: unknown }
+  | { kind: "orderBy"; field: string; direction: "asc" | "desc" }
+  | { kind: "limit"; n: number }
+  | { kind: "startAfter" | "startAt"; cursor: string };
+
+class FsQueryRef implements QueryRef {
+  constructor(
+    readonly a: Adapter,
+    readonly path: string,
+    readonly steps: Step[],
+  ) {}
+  protected with(s: Step): QueryRef {
+    return new FsQueryRef(this.a, this.path, [...this.steps, s]);
+  }
+  where(field: string, op: WhereOp, value: unknown): QueryRef {
+    return this.with({ kind: "where", field, op, value });
+  }
+  orderBy(field: string, direction: "asc" | "desc" = "asc"): QueryRef {
+    return this.with({ kind: "orderBy", field, direction });
+  }
+  limit(n: number): QueryRef {
+    return this.with({ kind: "limit", n });
+  }
+  /** cursor is a document path, as nextCursor gives it. */
+  startAfter(cursor: string): QueryRef {
+    return this.with({ kind: "startAfter", cursor });
+  }
+  startAt(cursor: string): QueryRef {
+    return this.with({ kind: "startAt", cursor });
+  }
+
+  private limitOf(): number | undefined {
+    let n: number | undefined;
+    for (const s of this.steps) if (s.kind === "limit") n = s.n;
+    return n;
+  }
+
+  /** The Firestore query; a cursor reads its document first. */
+  private async build(): Promise<FsQuery> {
+    const cs: QueryConstraint[] = [];
+    let cursor: QueryConstraint | undefined;
+    for (const s of this.steps) {
+      switch (s.kind) {
+        case "where":
+          cs.push(fsWhere(s.field, s.op, s.value));
+          break;
+        case "orderBy":
+          cs.push(fsOrderBy(s.field, s.direction));
+          break;
+        case "limit":
+          break;
+        default: {
+          const at = await getDoc(fsDoc(this.a.firestore, trim(s.cursor)));
+          if (!at.exists()) throw new FlyerbaseError(400, `cursor ${s.cursor}: no such document`);
+          cursor = s.kind === "startAfter" ? fsStartAfter(at) : fsStartAt(at);
+        }
+      }
+    }
+    if (cursor) cs.push(cursor);
+    const n = this.limitOf();
+    if (n !== undefined) cs.push(fsLimit(n));
+    return fsQuery(fsCollection(this.a.firestore, this.path), ...cs);
+  }
+
+  private qsnap(s: FsQuerySnap, first: boolean): QuerySnap {
+    const docs = s.docs.map((d) => this.a.snap(d));
+    const changes: DocChange[] = s.docChanges().map((c) => ({ type: first ? "added" : c.type, doc: this.a.snap(c.doc) }));
+    const n = this.limitOf();
+    const next = n !== undefined && docs.length === n && docs.length > 0 ? docs[docs.length - 1].path : undefined;
+    return new QSnap(docs, changes, next, s.metadata.fromCache);
+  }
+
+  get(): Promise<QuerySnap> {
+    return wrap(async () => this.qsnap(await getDocs(await this.build()), true));
+  }
+
+  onSnapshot(next: (snap: QuerySnap) => void, error?: (e: Error) => void, opts: ListenOptions = {}): Unsubscribe {
+    let stop: Unsubscribe | undefined;
+    let stopped = false;
+    let first = true;
+    const fail = (e: unknown) => error?.(toFlyerbaseError(e) as Error);
+    this.build().then((q) => {
+      if (stopped) return;
+      stop = fsOnSnapshot(
+        q,
+        { includeMetadataChanges: opts.includeMetadataChanges === true },
+        (s) => {
+          const snap = this.qsnap(s, first);
+          first = false;
+          next(snap);
+        },
+        fail,
+      );
+    }, fail);
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  }
+}
+
+class FsColl extends FsQueryRef implements CollRef {
+  get id(): string {
+    return this.path.slice(this.path.lastIndexOf("/") + 1);
+  }
+  doc(id?: string): DocRef {
+    return new FsDoc(this.a, fsDoc(this.a.firestore, `${this.path}/${id ?? newId()}`));
+  }
+}
+
+type Op =
+  | { kind: "create" | "set"; ref: FsDocRef; data: Data }
+  | { kind: "update"; ref: FsDocRef; data: Data }
+  | { kind: "delete"; ref: FsDocRef };
+
+function checkVersion(kind: string, opts: WriteOptions): void {
+  if (opts.ifVersion !== undefined && !(kind === "set" && opts.ifVersion === 0)) throw unsupportedVersion();
+}
+
+/**
+ * A batch. A web SDK batch has no create, so a batch with a create (or a
+ * set with ifVersion 0) commits as a transaction that checks first.
+ */
+class FsBatch implements Batch {
+  private readonly ops: Op[] = [];
+  constructor(private readonly a: Adapter) {}
+  create(ref: DocRef, data: Data): this {
+    this.ops.push({ kind: "create", ref: refOf(this.a, ref), data });
+    return this;
+  }
+  set(ref: DocRef, data: Data, opts: WriteOptions = {}): this {
+    checkVersion("set", opts);
+    this.ops.push({ kind: opts.ifVersion === 0 ? "create" : "set", ref: refOf(this.a, ref), data });
+    return this;
+  }
+  update(ref: DocRef, fields: Data, opts: WriteOptions = {}): this {
+    checkVersion("update", opts);
+    this.ops.push({ kind: "update", ref: refOf(this.a, ref), data: fields });
+    return this;
+  }
+  delete(ref: DocRef, opts: WriteOptions = {}): this {
+    checkVersion("delete", opts);
+    this.ops.push({ kind: "delete", ref: refOf(this.a, ref) });
+    return this;
+  }
+  commit(): Promise<WriteAck[]> {
+    const acks = this.ops.map((o) => ({ path: o.ref.path, version: o.kind === "delete" ? 0 : 1 }));
+    if (!this.ops.some((o) => o.kind === "create")) {
+      const b = writeBatch(this.a.firestore);
+      for (const o of this.ops) apply(this.a, b, o);
+      return wrap(async () => {
+        await b.commit();
+        return acks;
+      });
+    }
+    return wrap(() =>
+      fsRunTransaction(this.a.firestore, async (t) => {
+        for (const o of this.ops) {
+          if (o.kind === "create" && (await t.get(o.ref)).exists()) throw new FlyerbaseError(409, `${o.ref.path} already exists`);
+        }
+        for (const o of this.ops) apply(this.a, t, o);
+        return acks;
+      }),
+    );
+  }
+}
+
+interface Writer {
+  set(ref: FsDocRef, data: DocumentData): unknown;
+  update(ref: FsDocRef, data: DocumentData): unknown;
+  delete(ref: FsDocRef): unknown;
+}
+
+function apply(a: Adapter, w: Writer, o: Op): void {
+  if (o.kind === "delete") w.delete(o.ref);
+  else if (o.kind === "update") w.update(o.ref, updateFields(a.to(o.ref.path, o.data)));
+  else w.set(o.ref, a.to(o.ref.path, o.data));
+}
+
+/** A transaction: Firestore's own, so reads are checked at commit. */
+class FsTxn implements Tx {
+  private readonly read = new Map<string, boolean>();
+  constructor(
+    private readonly a: Adapter,
+    private readonly t: FsTx,
+  ) {}
+  async get(ref: DocRef): Promise<DocSnap> {
+    const s = await this.t.get(refOf(this.a, ref));
+    this.read.set(s.ref.path, s.exists());
+    return this.a.snap(s);
+  }
+  /** A create in a transaction needs the document read first, as Firestore wants reads before writes. */
+  private mustNotExist(r: FsDocRef): void {
+    const seen = this.read.get(r.path);
+    if (seen === undefined) throw new Error(`${r.path}: get() it in the transaction before create`);
+    if (seen) throw new FlyerbaseError(409, `${r.path} already exists`);
+  }
+  create(ref: DocRef, data: Data): this {
+    const r = refOf(this.a, ref);
+    this.mustNotExist(r);
+    apply(this.a, this.t, { kind: "set", ref: r, data });
+    return this;
+  }
+  set(ref: DocRef, data: Data, opts: WriteOptions = {}): this {
+    checkVersion("set", opts);
+    const r = refOf(this.a, ref);
+    if (opts.ifVersion === 0) this.mustNotExist(r);
+    apply(this.a, this.t, { kind: "set", ref: r, data });
+    return this;
+  }
+  update(ref: DocRef, fields: Data, opts: WriteOptions = {}): this {
+    checkVersion("update", opts);
+    apply(this.a, this.t, { kind: "update", ref: refOf(this.a, ref), data: fields });
+    return this;
+  }
+  delete(ref: DocRef, opts: WriteOptions = {}): this {
+    checkVersion("delete", opts);
+    apply(this.a, this.t, { kind: "delete", ref: refOf(this.a, ref) });
+    return this;
+  }
+}

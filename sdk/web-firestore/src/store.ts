@@ -1,0 +1,95 @@
+// The data surface an app's seam module codes against. @flyerbase/web's
+// Flyerbase client satisfies it as is, and firestoreAdapter provides it over
+// firebase/firestore, so call sites stay the same while a slice moves.
+import type { Data, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
+
+export type { Data, Unsubscribe, WhereOp, WriteOptions };
+
+export interface DocSnap {
+  readonly path: string;
+  readonly id: string;
+  readonly exists: boolean;
+  /**
+   * Flyerbase: the log sequence of the document's last change. Firestore:
+   * 1 when it exists, 0 when not (the web SDK has no update time).
+   */
+  readonly version: number;
+  readonly fromCache: boolean;
+  readonly hasPendingWrites: boolean;
+  data(): Data | undefined;
+  get(field: string): unknown;
+}
+
+export interface DocChange {
+  type: "added" | "modified" | "removed";
+  doc: DocSnap;
+}
+
+export interface QuerySnap {
+  readonly docs: DocSnap[];
+  readonly changes: DocChange[];
+  /** Pass to startAfter for the next page. */
+  readonly nextCursor?: string;
+  readonly size: number;
+  readonly empty: boolean;
+  readonly fromCache: boolean;
+}
+
+export interface WriteAck {
+  path: string;
+  version: number;
+}
+
+export interface ListenOptions {
+  includeMetadataChanges?: boolean;
+}
+
+export interface DocRef {
+  readonly path: string;
+  readonly id: string;
+  get(): Promise<DocSnap>;
+  create(data: Data): Promise<WriteAck>;
+  set(data: Data, opts?: WriteOptions): Promise<WriteAck>;
+  update(fields: Data, opts?: WriteOptions): Promise<WriteAck>;
+  delete(opts?: WriteOptions): Promise<WriteAck>;
+  onSnapshot(next: (snap: DocSnap) => void, error?: (e: Error) => void, opts?: ListenOptions): Unsubscribe;
+}
+
+export interface QueryRef {
+  where(field: string, op: WhereOp, value: unknown): QueryRef;
+  orderBy(field: string, direction?: "asc" | "desc"): QueryRef;
+  limit(n: number): QueryRef;
+  startAfter(cursor: string): QueryRef;
+  startAt(cursor: string): QueryRef;
+  get(): Promise<QuerySnap>;
+  onSnapshot(next: (snap: QuerySnap) => void, error?: (e: Error) => void, opts?: ListenOptions): Unsubscribe;
+}
+
+export interface CollRef extends QueryRef {
+  readonly id: string;
+  doc(id?: string): DocRef;
+}
+
+export interface Batch {
+  create(ref: DocRef, data: Data): this;
+  set(ref: DocRef, data: Data, opts?: WriteOptions): this;
+  update(ref: DocRef, fields: Data, opts?: WriteOptions): this;
+  delete(ref: DocRef, opts?: WriteOptions): this;
+  commit(): Promise<unknown>;
+}
+
+export interface Tx {
+  get(ref: DocRef): Promise<DocSnap>;
+  create(ref: DocRef, data: Data): this;
+  set(ref: DocRef, data: Data, opts?: WriteOptions): this;
+  update(ref: DocRef, fields: Data, opts?: WriteOptions): this;
+  delete(ref: DocRef, opts?: WriteOptions): this;
+}
+
+/** What a seam module hands out: a Flyerbase client, a firestoreAdapter, or a seam store. */
+export interface DataStore {
+  doc(path: string): DocRef;
+  collection(path: string): CollRef;
+  batch(): Batch;
+  runTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+}

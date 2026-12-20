@@ -1,0 +1,35 @@
+{
+  "name": "@flyerbase/web-firestore",
+  "version": "0.1.0",
+  "description": "The @flyerbase/web data surface over firebase/firestore, and a seam that switches each slice of an app between them with flags.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "files": [
+    "dist/src"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test --test-concurrency=1 --test-timeout=60000 \"dist/test/*.test.js\""
+  },
+  "peerDependencies": {
+    "@flyerbase/web": "0.1.0",
+    "firebase": "^13.5.1"
+  },
+  "devDependencies": {
+    "@flyerbase/web": "file:../web",
+    "@types/node": "22.20.8",
+    "firebase": "13.5.1",
+    "typescript": "5.9.3"
+  }
+}

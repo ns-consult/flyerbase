@@ -143,7 +143,10 @@ export function posts() {
 
 The [web SDK](../sdk/web/README.md) has
 the Firestore shape (`collection`, `doc`, `where`, `orderBy`, `onSnapshot`,
-`runTransaction`), so the adapter is thin. Serve the flags from Remote Config
+`runTransaction`), so the adapter is thin:
+[`@flyerbase/web-firestore`](../sdk/web-firestore/README.md) provides it,
+with a `seam` that picks the store per slice from `fb.{slice}.read` and
+`fb.{slice}.write`. Serve the flags from Remote Config
 for now. They move to OpenFeature in stage 6.
 
 In the cluster, install Flyerbase with the Helm chart and expose it through
@@ -414,7 +417,7 @@ The migration is also the first use of what Firebase lacks
 
 | Piece | What it is |
 |---|---|
-| Firestore adapter for the seam | The `@flyerbase/web` surface over `firebase/firestore` |
+| Firestore adapter for the seam | [Built](../sdk/web-firestore/README.md) with the `seam` helper. Left: run the shared query table through both stores |
 
 ## Rehearse it locally
 
