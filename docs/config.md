@@ -120,6 +120,18 @@ It compiles to stream `FB_{P}_{E}_CONFIG` and filter
 act on the keys in `changed` without fetching anything. The dispatcher creates
 the stream if it is missing, so a trigger works before the first publish.
 
-## Next
+## Reading flags in the browser
 
-The web SDK on the OpenFeature web provider.
+The [web SDK](../sdk/web/README.md#remote-config) reads flags over OFREP's
+bulk endpoint with the token the client already holds, like Firebase's
+`getValue` and `onConfigUpdate`:
+
+```ts
+const rc = db.remoteConfig({ context: { targetingKey: deviceId } });
+await rc.fetchAndActivate();
+rc.getBoolean("banner", false);
+rc.onUpdate(({ changed }) => rerender(changed));
+```
+
+Any OpenFeature OFREP web provider works too: point it at `{url}/ofrep/` and
+send the bearer token in its headers.

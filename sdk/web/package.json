@@ -1,7 +1,7 @@
 {
   "name": "@flyerbase/web",
   "version": "0.1.0",
-  "description": "Flyerbase database client for the browser: documents, queries, batches, transactions and realtime listeners.",
+  "description": "Flyerbase client for the browser: documents, queries, batches, transactions, realtime listeners and remote config.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/src/index.js",

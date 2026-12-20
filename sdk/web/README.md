@@ -1,10 +1,10 @@
 # @flyerbase/web
 
 The browser client for a Flyerbase database: documents, queries, batches,
-transactions and realtime listeners. It talks to the
-[Data API](../../docs/data-api.md) and the
-[realtime gateway](../../docs/realtime.md) over HTTP, with no runtime
-dependencies.
+transactions and realtime listeners, plus [Remote Config](#remote-config)
+flags. It talks to the [Data API](../../docs/data-api.md), the
+[realtime gateway](../../docs/realtime.md) and the
+[Config API](../../docs/config.md) over HTTP, with no runtime dependencies.
 
 ```ts
 import { Flyerbase } from "@flyerbase/web";
@@ -136,6 +136,35 @@ after its last server document is left out until the server says what comes
 before it, so the window can briefly be one short. An update to a document
 the listener has never seen can't be applied locally and waits for the
 server, as do queries with a `startAt` or `startAfter` cursor.
+
+## Remote Config
+
+Flags from the [Config API](../../docs/config.md), evaluated for the caller
+over OFREP (`POST /ofrep/v1/evaluate/flags`), like Firebase Remote Config:
+
+```ts
+const rc = db.remoteConfig({ context: { targetingKey: deviceId, plan: "pro" } });
+await rc.fetchAndActivate(); // true when a value changed
+
+rc.getBoolean("banner", false);
+rc.getString("greeting", "hi");
+rc.getNumber("pageSize", 20);
+rc.getObject("theme", { color: "blue" });
+rc.getDetails("banner"); // {value, variant, reason, errorCode?}
+
+const stop = rc.onUpdate(({ changed }) => rerender(changed)); // polls every 60 s
+```
+
+- The server sets a signed-in caller's `targetingKey` and the `flyerbase`
+  attribute (uid, authType, roles) from the token. You send only your own
+  context, such as a device id for a guest's sticky rollouts.
+- Getters are synchronous and never throw. A flag that is missing, failed to
+  evaluate or has another type returns the default.
+- Fetches send `If-None-Match`, so an unchanged set costs a 304. A failed
+  fetch keeps the last values. A 429 waits out its `Retry-After`.
+- `onUpdate` polls every `refreshInterval` seconds (default 60), skips fetches
+  while the page is hidden, and calls back only when a value, variant or error
+  changed. `setContext(ctx)` fetches again for the new context.
 
 ## Development
 
