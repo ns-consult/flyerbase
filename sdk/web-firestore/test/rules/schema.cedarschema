@@ -1,5 +1,5 @@
-// Rules for the adapter tests: one collection (posts) that the test
-// workload may read and write.
+// Rules for the adapter tests: the collections (posts, table) that the
+// test workload may read and write.
 entity User = {
   roles: Set<String>,
   emailVerified: Bool,
@@ -17,6 +17,10 @@ entity Post in [Collection] = {
   at?: String,
 };
 
+// The shared query table's documents (test/query-table.test.ts): any
+// fields, which the rules never read.
+entity Row in [Collection];
+
 type RequestContext = {
   now: datetime,
   updateMask?: Set<String>,
@@ -25,11 +29,11 @@ type RequestContext = {
 
 action get, list appliesTo {
   principal: [User, Workload, Guest],
-  resource: [Post],
+  resource: [Post, Row],
   context: RequestContext,
 };
 action create, update, delete appliesTo {
   principal: [User, Workload],
-  resource: [Post],
+  resource: [Post, Row],
   context: RequestContext,
 };

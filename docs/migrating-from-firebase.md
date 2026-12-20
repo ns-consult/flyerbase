@@ -10,10 +10,11 @@ responsibility at a time, and Firebase is removed only when nothing leans on it.
 
 **Status.** Flyerbase is pre-alpha. This guide is the migration architecture.
 Everything it asks of Flyerbase itself runs today unless marked otherwise. Of
-the pieces that connect the two systems, the forward bridge's Firestore
-triggers, the backfill, the parity check and the reverse bridge are built in
-[`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md). The rest is
-a design, listed in [What still has to be built](#what-still-has-to-be-built).
+the pieces that connect the two systems, the forward and reverse bridges
+(documents and Storage), the backfill, the parity check and the URL rewrite
+are built in [`migrate/firebase-bridge`](../migrate/firebase-bridge/README.md),
+and the app seam in [`@flyerbase/web-firestore`](../sdk/web-firestore/README.md).
+What is left is listed in [What still has to be built](#what-still-has-to-be-built).
 
 ## Why Firebase needs its own strangler pattern
 
@@ -415,9 +416,10 @@ The migration is also the first use of what Firebase lacks
 
 ## What still has to be built
 
-| Piece | What it is |
-|---|---|
-| Firestore adapter for the seam | [Built](../sdk/web-firestore/README.md) with the `seam` helper. Left: run the shared query table through both stores |
+The bridge kit is complete. Stage 7 still asks for setup in Keycloak that
+Flyerbase does not script: configuring the same sign-in providers, and
+deciding what to do about Firebase password hashes, which `flyerbase users
+import` does not import ([Auth API](auth-api.md)).
 
 ## Rehearse it locally
 
