@@ -19,6 +19,7 @@ single-pod `flyerbase-archiver` Deployment when `archive.enabled` is set.
 | `-s3-endpoint` | `http://seaweedfs-s3:8333` | Any S3-compatible store: SeaweedFS locally, Cloud Storage on GKE ([ADR-0007](adr/0007-object-store.md)). |
 | `-s3-bucket` | `fb-{project}-{env}-log` | The archive bucket. Keep it apart from user files. |
 | `-archive-prefix` | `log` | Key prefix inside the bucket. |
+| `-iceberg` | off | Also register each segment in an Iceberg table (below). |
 
 A segment is cut every 10,000 events or 5 minutes, whichever comes first. The
 gauge `flyerbase.archive.archived_sequence` is the highest archived sequence;
@@ -56,11 +57,28 @@ Every segment is Parquet, compressed with zstd, with one row per event:
 
 ## Analytics with Apache Iceberg
 
-The files are a stable, append-only Parquet dataset, so an Iceberg table can
-adopt them without copying. With PyIceberg, create a table with the schema above
-and register each new segment with `table.add_files([...])`. Engines that read
-Hive-partitioned directories (DuckDB, Trino, Spark) can also query the prefix
-directly. Analytics never touches the serving path.
+With `-iceberg` (chart `archive.iceberg.enabled`), the archiver registers every
+segment it writes in an [Apache Iceberg](https://iceberg.apache.org/) table,
+and at start every archived segment the table does not hold yet, so turning it
+on later adopts the whole history. Analytics never touches the serving path.
+
+- **Catalog:** Iceberg's SQL catalog in the projection's own Postgres (tables
+  `iceberg_tables` and `iceberg_namespace_properties`, created on first use),
+  so there is no catalog service to run and the catalog is backed up with the
+  database. Table metadata goes under `s3://{bucket}/iceberg`.
+- **Table:** `{project}_{env}.log_{database}`, for example `demo_dev.log_default`,
+  with the columns of the schema above. Segments are added in place, with no
+  copy, through [iceberg-go](https://github.com/apache/iceberg-go)'s
+  `AddDataFilesByPath`. One segment is one commit, so the table gets a snapshot
+  every few minutes at most, not one per event.
+- **Reading it:** any engine that speaks Iceberg's JDBC (SQL) catalog, such as
+  Spark or Trino, pointed at the same Postgres and bucket. DuckDB's `iceberg`
+  extension can read a table's current metadata file directly with
+  `iceberg_scan('s3://{bucket}/iceberg/.../metadata/{n}.metadata.json')`; the
+  path is in `iceberg_tables.metadata_location`.
+
+Engines that read Hive-partitioned directories can also query the archive
+prefix directly, without the table.
 
 ## Replay
 

@@ -198,6 +198,10 @@ archive:
   # Empty means fb-{project}-{env}-log. The bucket must exist.
   bucket: ""
   prefix: log
+  # Register each segment in an Iceberg table (SQL catalog in the projection's
+  # Postgres, metadata under s3://{bucket}/iceberg), for DuckDB, Spark and Trino.
+  iceberg:
+    enabled: false
   # Each empty field falls back to storage.s3.
   s3:
     endpoint: ""
