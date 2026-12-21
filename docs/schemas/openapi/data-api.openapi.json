@@ -1,0 +1,1038 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Flyerbase Data API",
+    "version": "v1",
+    "description": "Reads and writes documents, runs queries, and commits batches and transactions. docs/data-api.md explains the behaviour; this file is the contract. The Data API tests check every request and response they make against it (internal/openapi)."
+  },
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/v1/documents/{path}": {
+      "get": {
+        "summary": "Read a document",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DocPath"
+          },
+          {
+            "name": "minVersion",
+            "in": "query",
+            "description": "Wait until the projection has applied this version (read-your-writes).",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Document"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/TooDeep"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a document",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DocPath"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Correlation"
+          },
+          {
+            "$ref": "#/components/parameters/Causation"
+          },
+          {
+            "$ref": "#/components/parameters/Hops"
+          },
+          {
+            "$ref": "#/components/parameters/Taint"
+          },
+          {
+            "$ref": "#/components/parameters/Approval"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The write is in the log.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/TooDeep"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "description": "The path is {collection}/{id}. Returns 409 if the document already exists.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentData"
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Set a document: replace it, or create it",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DocPath"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Correlation"
+          },
+          {
+            "$ref": "#/components/parameters/Causation"
+          },
+          {
+            "$ref": "#/components/parameters/Hops"
+          },
+          {
+            "$ref": "#/components/parameters/Taint"
+          },
+          {
+            "$ref": "#/components/parameters/Approval"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The write is in the log.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/TooDeep"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentData"
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update the listed fields",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DocPath"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "name": "updateMask",
+            "in": "query",
+            "description": "Comma-separated field paths. A field in the mask but missing from the body is removed.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Correlation"
+          },
+          {
+            "$ref": "#/components/parameters/Causation"
+          },
+          {
+            "$ref": "#/components/parameters/Hops"
+          },
+          {
+            "$ref": "#/components/parameters/Taint"
+          },
+          {
+            "$ref": "#/components/parameters/Approval"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The write is in the log.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/TooDeep"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentData"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a document",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DocPath"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Correlation"
+          },
+          {
+            "$ref": "#/components/parameters/Causation"
+          },
+          {
+            "$ref": "#/components/parameters/Hops"
+          },
+          {
+            "$ref": "#/components/parameters/Taint"
+          },
+          {
+            "$ref": "#/components/parameters/Approval"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The write is in the log.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/TooDeep"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/query": {
+      "post": {
+        "summary": "Run a structured query over one collection",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One page of results.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/batch": {
+      "post": {
+        "summary": "Commit up to 500 writes, all or none",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Every write committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/TooDeep"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/transactions/commit": {
+      "post": {
+        "summary": "Commit writes if the documents read are still at the versions seen",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Every write committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/TooDeep"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "summary": "Liveness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Serving."
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Prometheus metrics",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Metrics in the Prometheus text format.",
+            "content": {
+              "text/plain": {}
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "A token from the Auth API. The edge or the service verifies it (docs/edge.md)."
+      }
+    },
+    "parameters": {
+      "DocPath": {
+        "name": "path",
+        "in": "path",
+        "required": true,
+        "x-flyerbase-slashes": true,
+        "description": "A document path: collection/id, then collection/id pairs for subcollections. It contains slashes, unescaped, so it matches the rest of the URL path.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "description": "Write only if the document is at this version; 0 means it must not exist.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Correlation": {
+        "name": "Ce-Correlationid",
+        "in": "header",
+        "description": "Correlation id carried onto the write's event.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Causation": {
+        "name": "Ce-Causationid",
+        "in": "header",
+        "description": "Id of the event that caused this write.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Hops": {
+        "name": "Ce-Hops",
+        "in": "header",
+        "description": "How many events led here; too many gives 422.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Taint": {
+        "name": "Ce-Taint",
+        "in": "header",
+        "description": "Taint carried from the cause.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Approval": {
+        "name": "Ce-Approvalid",
+        "in": "header",
+        "description": "Approval the write acts on.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "required": true,
+        "description": "The document's version, quoted.",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"[0-9]+\"$"
+        }
+      },
+      "RetryAfter": {
+        "description": "Seconds to wait when the database is starting.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "WWWAuthenticate": {
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "The path, the body or the query is not valid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The bearer token is invalid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "WWW-Authenticate": {
+            "$ref": "#/components/headers/WWWAuthenticate"
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The rules deny the request, or no rules cover the collection.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The document does not exist.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "A version did not match.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooDeep": {
+        "description": "The chain of events that led to this write is too long.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "Something failed on the server.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "minVersion was not reached in time, or the database is starting.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "Version": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "A document's version: the log sequence of its last write (0: it does not exist)."
+      },
+      "DocumentData": {
+        "type": "object",
+        "description": "A document's fields."
+      },
+      "Document": {
+        "type": "object",
+        "required": [
+          "path",
+          "data",
+          "version"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DocumentData"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        }
+      },
+      "WriteResult": {
+        "type": "object",
+        "required": [
+          "path",
+          "version",
+          "eventId",
+          "rulesetRevision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "eventId": {
+            "type": "string"
+          },
+          "rulesetRevision": {
+            "type": "string",
+            "description": "The ruleset revision that allowed the write."
+          }
+        }
+      },
+      "Filter": {
+        "type": "object",
+        "required": [
+          "field",
+          "op"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "==",
+              "!=",
+              "<",
+              "<=",
+              ">",
+              ">=",
+              "in",
+              "not-in",
+              "array-contains",
+              "array-contains-any"
+            ]
+          },
+          "value": {
+            "description": "A list of 1 to 30 values for in, not-in and array-contains-any."
+          }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "",
+              "asc",
+              "desc"
+            ]
+          }
+        }
+      },
+      "QueryRequest": {
+        "type": "object",
+        "required": [
+          "collection"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "where": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "orderBy": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "0 means the default, 100."
+          },
+          "startAt": {
+            "type": "string",
+            "description": "A nextCursor from a previous page."
+          },
+          "startAfter": {
+            "type": "string",
+            "description": "A nextCursor from a previous page."
+          },
+          "minVersion": {
+            "$ref": "#/components/schemas/Version"
+          }
+        }
+      },
+      "QueryResult": {
+        "type": "object",
+        "required": [
+          "documents",
+          "readAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Document"
+            }
+          },
+          "readAt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The log sequence the results are consistent with."
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "omittedRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Permit rules that could not become a filter; documents only they allow are missing."
+          }
+        }
+      },
+      "BatchWrite": {
+        "type": "object",
+        "required": [
+          "op",
+          "path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "enum": [
+              "create",
+              "set",
+              "update",
+              "delete"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DocumentData"
+          },
+          "updateMask": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ifVersion": {
+            "$ref": "#/components/schemas/Version"
+          }
+        }
+      },
+      "ReadVersion": {
+        "type": "object",
+        "required": [
+          "path",
+          "version"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        }
+      },
+      "BatchRequest": {
+        "type": "object",
+        "required": [
+          "writes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "writes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/BatchWrite"
+            }
+          }
+        }
+      },
+      "CommitRequest": {
+        "type": "object",
+        "required": [
+          "writes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "reads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadVersion"
+            }
+          },
+          "writes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/BatchWrite"
+            }
+          }
+        }
+      },
+      "CommitResult": {
+        "type": "object",
+        "required": [
+          "transactionId",
+          "writes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "transactionId": {
+            "type": "string"
+          },
+          "writes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WriteResult"
+            }
+          }
+        }
+      }
+    }
+  }
+}

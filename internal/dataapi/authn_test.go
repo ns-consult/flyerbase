@@ -9,6 +9,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/openapi/openapitest"
 )
 
 // fakeVerifier accepts the token "good" for an agent and rejects the rest.
@@ -45,7 +46,7 @@ func TestPrincipalFromBearer(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	a.Handler().ServeHTTP(rec, req("Bearer forged", ""))
+	openapitest.DataAPI(t, a.Handler()).ServeHTTP(rec, req("Bearer forged", ""))
 	if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
 		t.Fatalf("bad token: %d %q", rec.Code, rec.Header().Get("WWW-Authenticate"))
 	}

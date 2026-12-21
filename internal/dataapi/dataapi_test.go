@@ -13,6 +13,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/event/eventtest"
+	"github.com/ns-consult/flyerbase/internal/openapi/openapitest"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -59,7 +60,7 @@ func setup(t *testing.T) fixture {
 	eng := rules.New(rs)
 	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Post": "posts", "Project": "projects", "Task": "tasks", "Order": "orders"}}
 	api := &API{Log: l, Store: st, Rules: eng, Types: types, Source: "//flyerbase/projects/acme/envs/dev/databases/default", TrustPayloadHeader: true}
-	srv := httptest.NewServer(api.Handler())
+	srv := httptest.NewServer(openapitest.DataAPI(t, api.Handler()))
 	t.Cleanup(srv.Close)
 	return fixture{srv: srv, log: l, api: api}
 }

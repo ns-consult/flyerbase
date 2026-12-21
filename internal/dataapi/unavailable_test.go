@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/openapi/openapitest"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -43,7 +44,7 @@ func TestDatabaseUnavailable(t *testing.T) {
 	act := &touches{}
 	api := &API{Log: l, Store: &projection.Store{Pool: pool}, Rules: rules.New(rs), Types: types,
 		Source: "//test", TrustPayloadHeader: true, Activity: act}
-	srv := httptest.NewServer(api.Handler())
+	srv := httptest.NewServer(openapitest.DataAPI(t, api.Handler()))
 	defer srv.Close()
 	f := fixture{srv: srv, log: l, api: api}
 
