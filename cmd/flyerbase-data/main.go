@@ -63,7 +63,8 @@ func run() error {
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	hibernateOn := flag.Bool("hibernate", false, "stamp projection activity so an idle database can hibernate, and start without the database (internal/hibernate)")
-	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) to keep up to date from the log; run in one replica (internal/vectors)")
+	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) that POST /v1/search reads; the first Spec listed for a collection serves it (internal/vectors)")
+	indexVectors := flag.Bool("index-vectors", false, "also keep the -vectors indexes up to date from the log; run in exactly one replica")
 	modelgwURL := flag.String("modelgw", "http://flyerbase-modelgw:8080", "model gateway base URL, for -vectors embeddings")
 	authURL := flag.String("auth", "", "Auth API base URL, where -vectors exchanges the service account token for a workload token")
 	saToken := flag.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth), for -vectors")
@@ -171,11 +172,19 @@ func run() error {
 		}
 		return nil
 	}
+	var search *dataapi.Search
 	if len(specs) > 0 {
 		vo := vectorOpts{modelgwURL: *modelgwURL, authURL: *authURL, saToken: *saToken, trustHeader: *trustHeader}
-		if err := startVectors(ctx, js, scope, pool, specs, vo); err != nil {
+		if search, err = searchFor(pool, specs, vo); err != nil {
 			return err
 		}
+		if *indexVectors {
+			if err := startVectors(ctx, js, scope, pool, specs, vo); err != nil {
+				return err
+			}
+		}
+	} else if *indexVectors {
+		return errors.New("-index-vectors needs -vectors")
 	}
 	if err := startProjection(); err != nil {
 		if !*hibernateOn || !dataapi.Unavailable(err) {
@@ -205,6 +214,7 @@ func run() error {
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
+		Vectors: search,
 	}
 	if *approvals != "" {
 		api.Domain = map[string]dataapi.DomainEvents{*approvals: dataapi.ApprovalEvents}

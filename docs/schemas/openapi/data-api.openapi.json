@@ -421,7 +421,7 @@
     "/v1/search": {
       "post": {
         "summary": "Semantic search: the documents of one collection closest in meaning to a text",
-        "description": "Needs a vector index for the collection (flyerbase-data -vectors). Results are the closest documents the caller may list, closest first; each passes the list rule with context.search = true.",
+        "description": "Needs a vector index for the collection (flyerbase-data -vectors; the first Spec listed for a collection serves it). Results are the closest documents the caller may list, closest first; each passes the list rule with context.search = true.",
         "requestBody": {
           "required": true,
           "content": {

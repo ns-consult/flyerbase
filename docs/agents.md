@@ -260,8 +260,10 @@ collection, the fields whose text is embedded and the embedding Model:
 - The table has an HNSW index for cosine distance. `Store.Nearest` returns the
   closest documents.
 
-**Running it.** `flyerbase-data -vectors specs.json` runs one indexer per Spec
-in the file, a JSON list of Specs. It needs these flags:
+**Running it.** `flyerbase-data -vectors specs.json` reads a JSON list of Specs
+and serves [search](data-api.md#search) from them: the first Spec listed for a collection
+serves that collection. Add `-index-vectors` to also run one indexer per Spec.
+Both embed through the model gateway as a workload, so they need these flags:
 
 - `-modelgw`, the model gateway (default `http://flyerbase-modelgw:8080`);
 - `-auth`, the Auth API, where it exchanges its projected service account token
@@ -269,8 +271,9 @@ in the file, a JSON list of Specs. It needs these flags:
   `-trust-payload-header` and no `-auth`, it sends unsigned workload claims
   instead, for local development.
 
-Run it in exactly one pod, because each generation has one durable consumer.
-The Helm chart does that with `vectors.enabled`:
+Run `-index-vectors` in exactly one pod, because each generation has one
+durable consumer; every Data API replica can serve search. The Helm chart does
+that with `vectors.enabled`:
 
 ```yaml
 modelgw:
@@ -283,8 +286,9 @@ vectors:
     - {collection: events, fields: [title, venue.name], model: embeddings, dimensions: 768}
 ```
 
-The chart runs the Deployment `flyerbase-vectors` as the service account
-`flyerbase-vectors`. List `system:serviceaccount:{namespace}:flyerbase-vectors`
+The chart runs the indexer as the Deployment `flyerbase-vectors`, and gives
+`flyerbase-data` the same specs and identity for search. Both run as the
+service account `flyerbase-vectors`. List `system:serviceaccount:{namespace}:flyerbase-vectors`
 under `workloads` in the Auth API config. pgvector is not a trusted extension,
 so the chart installs it with the cluster (`postInitApplicationSQL`). CloudNativePG's
 `standard` images include it; its `minimal` ones do not. On a cluster created
@@ -296,9 +300,8 @@ text with the index's Model (task `query`) and ranks the documents by cosine
 distance. Each one then passes the `list` rule, so an agent acting for a user
 recalls only what that user can read.
 
-Coming next in #227: running search from `flyerbase-data` and the chart (the
-first Spec listed for a collection will serve its search), the web SDK's
-`search()`, a `data.search` platform tool, and `data_search` over MCP.
+Coming next in #227: the web SDK's `search()`, a `data.search` platform tool,
+and `data_search` over MCP.
 
 ## Prompt and model changes
 

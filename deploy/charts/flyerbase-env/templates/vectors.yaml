@@ -1,7 +1,8 @@
 {{- /*
 The vector indexer (semantic memory, docs/agents.md): flyerbase-data with
--vectors, in exactly one pod, since each index generation has one durable
-consumer. It embeds through the model gateway as the workload
+-vectors -index-vectors, in exactly one pod, since each index generation has
+one durable consumer. flyerbase-data (data.yaml) reads the same specs to
+serve POST /v1/search, as the same service account. It embeds through the model gateway as the workload
 system:serviceaccount:{namespace}:{vectors.serviceAccount}, which the Auth
 API's config must list under workloads.
 */}}
@@ -71,6 +72,7 @@ spec:
             {{- end }}
             - -materialize=false
             - -vectors=/etc/flyerbase/vectors/vectors.json
+            - -index-vectors
             - -modelgw=http://flyerbase-modelgw:8080
             - -auth={{ $authURL }}
             - -sa-token=/var/run/secrets/flyerbase/token
