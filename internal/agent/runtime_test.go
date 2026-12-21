@@ -14,6 +14,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 	"github.com/ns-consult/flyerbase/internal/testenv"
 )
@@ -107,6 +108,9 @@ func setup(t *testing.T, fail func() error) (*Runtime, *modelgw.Script, func() [
 		Models:    map[string]v1alpha1.ModelSpec{"test": {Provider: "fake", Model: "fake-1"}},
 		Providers: map[string]modelgw.Provider{"fake": sc},
 		Budget:    &modelgw.MemoryBudget{}, DefaultBudget: 1000,
+		// Usage and budget events land on the agents stream too, so the
+		// stream check below covers them.
+		JS: js, Project: "demo", Env: "dev", Source: "//test/models",
 	}
 	a := writer()
 	tools, err := BuildTools(a, nil)
@@ -118,6 +122,7 @@ func setup(t *testing.T, fail func() error) (*Runtime, *modelgw.Script, func() [
 	if err := rt.Ensure(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { eventtest.CheckStream(t, js, StreamConfig("demo", "dev", 1).Name, nil) })
 	return rt, sc, calls
 }
 

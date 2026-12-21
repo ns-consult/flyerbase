@@ -1,0 +1,24 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG1B2C3D4E5F6G7H8J9KM08",
+  "type": "dev.flyerbase.swarm.v1.loopDetected",
+  "source": "//flyerbase/projects/acme/envs/prod/agents/flyer-extractor",
+  "subject": "agents/flyer-extractor/sessions/01JFG1B2C3D4E5F6G7H8J9KM00",
+  "time": "2026-12-21T00:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "agent",
+  "authid": "flyer-extractor",
+  "correlationid": "01JFG1B2C3D4E5F6G7H8J9KM00",
+  "hops": 9,
+  "sensitivity": "internal",
+  "agentrevision": "flyer-extractor-r3",
+  "causationid": "01JFG1B2C3D4E5F6G7H8J9KM00",
+  "onbehalfof": "alice",
+  "dataschema": "https://flyerbase.dev/schemas/events/swarm.v1.loopDetected.schema.json",
+  "data": {
+    "agent": "flyer-extractor",
+    "hops": 9,
+    "limit": 8,
+    "trigger": "01JFG1B2C3D4E5F6G7H8J9KM00"
+  }
+}

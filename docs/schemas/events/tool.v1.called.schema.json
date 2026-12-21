@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/tool.v1.called.schema.json",
+  "title": "dev.flyerbase.tool.v1.called data",
+  "description": "An agent called a tool.",
+  "type": "object",
+  "required": [
+    "session",
+    "callId",
+    "tool"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "callId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool": {
+      "type": "string",
+      "minLength": 1
+    },
+    "input": {
+      "description": "The model's input, any JSON."
+    }
+  }
+}

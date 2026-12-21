@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/agent.v1.sessionEnded.schema.json",
+  "title": "dev.flyerbase.agent.v1.sessionEnded data",
+  "description": "An agent session ended (agent.Ended).",
+  "type": "object",
+  "required": [
+    "session",
+    "outcome",
+    "turns",
+    "tokens"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "outcome": {
+      "enum": [
+        "done",
+        "budget",
+        "turns",
+        "loop",
+        "refused",
+        "denied",
+        "ignored"
+      ]
+    },
+    "turns": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "reason": {
+      "type": "string"
+    },
+    "shadow": {
+      "type": "boolean"
+    }
+  }
+}

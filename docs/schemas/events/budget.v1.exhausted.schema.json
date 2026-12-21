@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/budget.v1.exhausted.schema.json",
+  "title": "dev.flyerbase.budget.v1.exhausted data",
+  "description": "A session asked the model gateway for more after using its token budget.",
+  "type": "object",
+  "required": [
+    "session",
+    "used",
+    "limit"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "used": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

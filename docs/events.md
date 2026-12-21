@@ -51,9 +51,11 @@ of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.
 
 - The document, storage, identity, relationship, rules decision
   (`decision.v1.made`, `.diverged`), schedule, task, config, hosting,
-  approval (`approval.v1.granted`, `.denied`) and messaging families have
-  schemas. `auth.v1.userDeleted` and `approval.v1.requested` have none yet
-  because nothing emits them. Agents and rollouts are next
+  approval (`approval.v1.granted`, `.denied`), messaging, agent
+  (`agent.v1.step`, `.shadowStep`, `.sessionEnded`), tool, model usage,
+  budget and swarm families have schemas. `auth.v1.userDeleted` and
+  `approval.v1.requested` have none yet because nothing emits them. Rollout
+  and function dry-run events are next
   ([#151](https://github.com/ns-consult/flyerbase/issues/151)).
 - An approval event is a created approval document retyped by its
   `decision` field (`dataapi.ApprovalEvents`), so its `dataschema` is the

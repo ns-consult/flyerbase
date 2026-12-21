@@ -333,6 +333,10 @@ func (rt *Runtime) stepType() string {
 }
 
 func (rt *Runtime) commitStep(ctx context.Context, s *Session, st Step) error {
+	if st.Content == nil {
+		// An empty turn is [] in the event, never null.
+		st.Content = []modelgw.Part{}
+	}
 	if err := rt.publishErr(ctx, s, rt.stepType(), "step-"+strconv.Itoa(st.Turn), st); err != nil {
 		return err
 	}
