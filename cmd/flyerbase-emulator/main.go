@@ -58,6 +58,7 @@ func run() error {
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "emulator", "environment")
 	db := flag.String("database", "default", "database")
+	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) to index and serve at POST /v1/search, embedded in process with the hash provider")
 	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
 	flag.Parse()
 	if *pgURL == "" || *rulesDir == "" {
@@ -165,6 +166,11 @@ func run() error {
 		Source:         fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		Verifier:       unsignedTokens{},
 		AllowUnindexed: true,
+	}
+	if *vectorsFile != "" {
+		if api.Vectors, err = startSearch(ctx, *vectorsFile, js, scope, pool); err != nil {
+			return err
+		}
 	}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
 	defer gw.Close()

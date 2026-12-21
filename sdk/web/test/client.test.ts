@@ -175,6 +175,26 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
 
   // Runs last: everything the tests above sent and received must match the
   // Data API's OpenAPI document (the emulator runs with -check-openapi).
+  test("search by meaning follows the rules", async () => {
+    await alice.doc("posts/s-jazz").set(post("alice", { title: "jazz night at the blue lantern" }));
+    await alice.doc("posts/s-poetry").set(post("alice", { title: "poetry slam in the library" }));
+    const w = await bob.doc("posts/s-bob").set(post("bob", { title: "jazz night at the blue lantern" }));
+    // The index follows the log on its own: poll until it has caught up.
+    const posts = alice.collection("posts");
+    let res = await posts.search("jazz at the blue lantern", { minVersion: w.version, limit: 5 });
+    for (let i = 0; i < 50 && !res.hits.some((h) => h.doc.id === "s-poetry"); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      res = await posts.search("jazz at the blue lantern", { limit: 5 });
+    }
+    assert.equal(res.model, "embeddings");
+    assert.equal(res.hits[0].doc.id, "s-jazz");
+    assert.equal(res.hits[0].doc.get("title"), "jazz night at the blue lantern");
+    assert.ok(res.hits[0].distance <= res.hits[1].distance);
+    // bob's post is as close as alice's, but alice may not list it.
+    assert.ok(!res.hits.some((h) => h.doc.id === "s-bob"));
+    await assert.rejects(alice.collection("comments").search("jazz"), (e: FlyerbaseError) => e.status === 404);
+  });
+
   test("Data API traffic matches the OpenAPI document", async () => {
     assert.deepEqual(await emu.mismatches(), []);
   });

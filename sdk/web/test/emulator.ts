@@ -5,6 +5,8 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 
@@ -15,6 +17,13 @@ export interface Emulator {
   /** Data API exchanges so far that did not match docs/schemas/openapi/data-api.openapi.json. */
   mismatches(): Promise<string[]>;
   stop(): Promise<void>;
+}
+
+function vectorSpecs(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "flyerbase-sdk-"));
+  const file = path.join(dir, "vectors.json");
+  writeFileSync(file, JSON.stringify([{ collection: "posts", fields: ["title"], model: "embeddings", dimensions: 64 }]));
+  return file;
 }
 
 export async function startEmulator(): Promise<Emulator> {
@@ -31,6 +40,9 @@ export async function startEmulator(): Promise<Emulator> {
     // Every Data API exchange is checked against the OpenAPI document
     // (issue #151); mismatches() lists the ones that did not match.
     "-check-openapi",
+    // A vector index of posts, embedded in process (issue #227).
+    "-vectors",
+    vectorSpecs(),
   ];
   const child: ChildProcess = bin
     ? spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"] })

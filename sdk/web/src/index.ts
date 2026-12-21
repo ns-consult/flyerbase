@@ -911,6 +911,43 @@ export class CollectionReference extends Query {
   doc(id?: string): DocumentReference {
     return new DocumentReference(this.db, `${this.path}/${id ?? newId()}`);
   }
+
+  /**
+   * Finds the documents closest in meaning to text, closest first, from the
+   * collection's vector index (semantic memory). Each one has passed the
+   * list rule, so the caller sees only what it may read. The index follows
+   * the log on its own, so a document written moments ago may not be found
+   * yet; minVersion waits for the projection, like a query.
+   */
+  async search(text: string, opts: SearchOptions = {}): Promise<SearchResult> {
+    const res = await this.db.request<{ documents: (DocJSON & { distance: number })[]; model: string }>(
+      "POST",
+      "/v1/search",
+      { collection: this.path, text, limit: opts.limit, minVersion: opts.minVersion },
+    );
+    return {
+      hits: res.documents.map((d) => ({ doc: toSnapshot(d), distance: d.distance })),
+      model: res.model,
+    };
+  }
+}
+
+export interface SearchOptions {
+  /** At most 50; the server's default is 10. */
+  limit?: number;
+  minVersion?: number;
+}
+
+export interface SearchHit {
+  doc: DocumentSnapshot;
+  /** Cosine distance: 0 is the same direction, 2 the opposite. */
+  distance: number;
+}
+
+export interface SearchResult {
+  hits: SearchHit[];
+  /** The embedding Model of the index that answered. */
+  model: string;
 }
 
 interface BatchWriteJSON {
