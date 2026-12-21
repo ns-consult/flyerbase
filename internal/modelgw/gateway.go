@@ -41,7 +41,11 @@ type Gateway struct {
 	// agents not listed. 0 means unlimited.
 	Budgets       map[string]int
 	DefaultBudget int
-	Budget        BudgetStore
+	// CorrelationBudget is tokens shared by every agent call in one causal
+	// chain (the trigger's correlation id), so agents reacting to each
+	// other's results cannot spend without bound. 0 means unlimited.
+	CorrelationBudget int
+	Budget            BudgetStore
 	// JS, when set, receives a model.v1.usage event per call and a
 	// budget.v1.exhausted event when a session runs out.
 	JS           jetstream.JetStream
@@ -72,36 +76,25 @@ func (g *Gateway) Complete(ctx context.Context, p caller.Principal, r Request) (
 	span.SetAttributes(attribute.String("gen_ai.request.model", spec.Model),
 		attribute.String("gen_ai.system", spec.Provider), attribute.String("flyerbase.agent", p.ID))
 
-	limit := g.DefaultBudget
-	if b, ok := g.Budgets[p.ID]; ok {
-		limit = b
-	}
-	key := p.ID + "/" + r.Session
-	used, err := g.Budget.Used(ctx, key)
+	lines := g.budgetLines(p, r.Session, r.Correlation)
+	left, err := g.check(ctx, p, r.Session, r.Correlation, lines)
 	if err != nil {
 		return Response{}, err
 	}
-	if limit > 0 && used >= limit {
-		g.emit(ctx, p, event.BudgetExhausted, r.Session, map[string]any{"session": r.Session, "used": used, "limit": limit})
-		return Response{}, fmt.Errorf("%w: session %s used %d of %d tokens", ErrBudget, r.Session, used, limit)
-	}
-	if limit > 0 && (r.MaxTokens == 0 || r.MaxTokens > limit-used) {
+	if left >= 0 && (r.MaxTokens == 0 || r.MaxTokens > left) {
 		// Never let one answer blow far past the budget.
-		r.MaxTokens = limit - used
+		r.MaxTokens = left
 	}
 
 	res, err := prov.Complete(ctx, spec, r)
 	if err != nil {
 		return Response{}, fmt.Errorf("provider: %w", err)
 	}
-	total, err := g.Budget.Add(ctx, key, res.Usage.Total())
+	total, remaining, err := g.spend(ctx, lines, res.Usage.Total())
 	if err != nil {
 		return Response{}, err
 	}
-	res.BudgetRemaining = -1
-	if limit > 0 {
-		res.BudgetRemaining = max(limit-total, 0)
-	}
+	res.BudgetRemaining = remaining
 	span.SetAttributes(attribute.Int("gen_ai.usage.input_tokens", res.Usage.InputTokens),
 		attribute.Int("gen_ai.usage.output_tokens", res.Usage.OutputTokens))
 	g.emit(ctx, p, event.ModelUsage, r.Session, map[string]any{
@@ -110,6 +103,75 @@ func (g *Gateway) Complete(ctx context.Context, p caller.Principal, r Request) (
 		"sessionTokens": total, "stopReason": res.StopReason,
 	})
 	return res, nil
+}
+
+// budgetLine is one counter an agent call draws on.
+type budgetLine struct {
+	key   string
+	limit int // 0: counted, not limited
+	scope string
+}
+
+// budgetLines are the session's counter, always first, and, with
+// CorrelationBudget and a correlation, the causal chain's.
+func (g *Gateway) budgetLines(p caller.Principal, session, correlation string) []budgetLine {
+	limit := g.DefaultBudget
+	if b, ok := g.Budgets[p.ID]; ok {
+		limit = b
+	}
+	lines := []budgetLine{{key: p.ID + "/" + session, limit: limit, scope: "session"}}
+	if g.CorrelationBudget > 0 && correlation != "" {
+		lines = append(lines, budgetLine{key: "correlation/" + correlation, limit: g.CorrelationBudget, scope: "correlation"})
+	}
+	return lines
+}
+
+// check refuses a call when any limited line is used up, and returns the
+// tokens left on the tightest one (-1: unlimited).
+func (g *Gateway) check(ctx context.Context, p caller.Principal, session, correlation string, lines []budgetLine) (int, error) {
+	left := -1
+	for _, l := range lines {
+		if l.limit <= 0 {
+			continue
+		}
+		used, err := g.Budget.Used(ctx, l.key)
+		if err != nil {
+			return 0, err
+		}
+		if used >= l.limit {
+			data := map[string]any{"session": session, "used": used, "limit": l.limit, "scope": l.scope}
+			what := "session " + session
+			if l.scope == "correlation" {
+				data["correlation"] = correlation
+				what = "correlation " + correlation
+			}
+			g.emit(ctx, p, event.BudgetExhausted, session, data)
+			return 0, fmt.Errorf("%w: %s used %d of %d tokens", ErrBudget, what, used, l.limit)
+		}
+		if left < 0 || l.limit-used < left {
+			left = l.limit - used
+		}
+	}
+	return left, nil
+}
+
+// spend counts n tokens on every line. It returns the session's total and
+// what is left on the tightest limited line (-1: unlimited).
+func (g *Gateway) spend(ctx context.Context, lines []budgetLine, n int) (session, left int, err error) {
+	left = -1
+	for i, l := range lines {
+		total, err := g.Budget.Add(ctx, l.key, n)
+		if err != nil {
+			return 0, 0, err
+		}
+		if i == 0 {
+			session = total
+		}
+		if l.limit > 0 && (left < 0 || max(l.limit-total, 0) < left) {
+			left = max(l.limit-total, 0)
+		}
+	}
+	return session, left, nil
 }
 
 func (g *Gateway) emit(ctx context.Context, p caller.Principal, typ, session string, data any) {

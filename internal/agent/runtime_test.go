@@ -217,6 +217,30 @@ func TestBudgetEndsTheSession(t *testing.T) {
 	}
 }
 
+// Sessions started by events of one chain share the gateway's correlation
+// budget: the runtime sends the trigger's correlation id with each call.
+func TestCorrelationBudgetSpansSessions(t *testing.T) {
+	rt, sc, _ := setup(t, nil)
+	rt.Model.(direct).g.CorrelationBudget = 50 // one session uses 40
+	ctx := context.Background()
+	first := trigger(t, 0)
+	if ended, err := rt.Handle(ctx, first); err != nil || ended.Outcome != Done {
+		t.Fatalf("first: %+v %v", ended, err)
+	}
+	if sc.Calls[0].Correlation == "" || sc.Calls[0].Correlation != first.CorrelationID {
+		t.Fatalf("model call correlation %q, trigger's %q", sc.Calls[0].Correlation, first.CorrelationID)
+	}
+	// A later event in the same chain starts a new session on what is left.
+	next := trigger(t, 1)
+	next.CorrelationID = first.CorrelationID
+	if ended, err := rt.Handle(ctx, next); err != nil || ended.Outcome != Budget {
+		t.Fatalf("same chain: %+v %v", ended, err)
+	}
+	if ended, err := rt.Handle(ctx, trigger(t, 0)); err != nil || ended.Outcome != Done {
+		t.Fatalf("new chain: %+v %v", ended, err)
+	}
+}
+
 func TestGrantsLimitTools(t *testing.T) {
 	rt, _, calls := setup(t, nil)
 	rt.Model.(direct).g.Providers["fake"] = &modelgw.Script{Reply: func(r modelgw.Request) (modelgw.Response, error) {

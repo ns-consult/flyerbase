@@ -182,8 +182,13 @@ token whose audience is the Auth API; it never holds a user's token.
 - accepts agent tokens only (embeddings also take workload tokens);
 - enforces a token budget per agent session, shared across replicas in a
   JetStream key-value bucket, and caps each answer at what is left;
+- with `-correlation-budget` (chart `modelgw.correlationBudget`), also caps
+  the tokens of every session caused by one event chain. The runtime sends the
+  trigger's correlation id with each call, so agents that react to each other's
+  results share one budget instead of each starting fresh. An answer is capped
+  at what is left on the tighter of the two;
 - records `model.v1.usage` per call and `budget.v1.exhausted` when a session
-  runs out, on `fb.{p}.{e}.agent.{agent}.usage`, so cost per step, session,
+  or a chain runs out (`scope` `session` or `correlation`), on `fb.{p}.{e}.agent.{agent}.usage`, so cost per step, session,
   agent and user is a query over events;
 - traces calls with the OpenTelemetry generative AI attribute names.
 

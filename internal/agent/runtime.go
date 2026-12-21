@@ -207,7 +207,7 @@ func (rt *Runtime) Handle(ctx context.Context, trigger *event.Event) (_ *Ended, 
 	for turn := len(s.Steps); turn < maxTurns; turn++ {
 		res, err := rt.Model.Complete(ctx, creds, modelgw.Request{
 			Model: rt.Agent.Spec.Model.Ref, System: rt.Agent.Spec.Prompt.Text,
-			Messages: msgs, Tools: defs, Session: s.ID,
+			Messages: msgs, Tools: defs, Session: s.ID, Correlation: s.Trigger.CorrelationID,
 		})
 		if StatusOf(err) == http.StatusPaymentRequired {
 			return rt.end(ctx, s, Budget, err.Error())

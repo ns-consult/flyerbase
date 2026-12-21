@@ -44,6 +44,7 @@ func run() error {
 	models := flag.String("models", "/etc/flyerbase/models", "directory of Model manifests (*.yaml)")
 	budgets := flag.String("budgets", "", `JSON object of tokens per session by agent, e.g. {"flyer-extractor": 40000}`)
 	defBudget := flag.Int("default-budget", 50000, "tokens per session for agents not in -budgets (0: unlimited)")
+	corrBudget := flag.Int("correlation-budget", 0, "tokens shared by every agent session caused by one event chain (its correlation id), so agents reacting to each other cannot spend without bound (0: unlimited)")
 	issuer := flag.String("issuer", "", "token issuer; agent bearer tokens are verified against its JWKS")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload unverified (tests and local development only)")
 	replicas := flag.Int("replicas", 1, "agents stream and budget bucket replicas")
@@ -63,7 +64,7 @@ func run() error {
 	defer func() { _ = shutdown(context.Background()) }()
 
 	g := &modelgw.Gateway{
-		Models: map[string]v1alpha1.ModelSpec{}, Budgets: map[string]int{}, DefaultBudget: *defBudget,
+		Models: map[string]v1alpha1.ModelSpec{}, Budgets: map[string]int{}, DefaultBudget: *defBudget, CorrelationBudget: *corrBudget,
 		Providers: map[string]modelgw.Provider{"anthropic": modelgw.NewAnthropic(), "hash": modelgw.Hash{}, stub.ProviderName: stub.Provider()},
 		Project:   *project, Env: *env, Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/modelgw", *project, *env),
 		Auth: caller.Authenticator{TrustPayloadHeader: *trustHeader},

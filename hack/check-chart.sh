@@ -27,6 +27,14 @@ render -f "$ROOT/hack/e2e/values.yaml" | check
 echo "-- demo"
 render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-file auth.config=<(echo '{}') \
   --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' | check
+echo "-- correlation budget"
+CORR=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-file auth.config=<(echo '{}') \
+  --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' --set modelgw.correlationBudget=200000)
+grep -qF -- '-correlation-budget=200000' <<<"$CORR" || { echo "modelgw lacks -correlation-budget" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-file auth.config=<(echo '{}') \
+  --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' | grep -qF -- '-correlation-budget'; then
+  echo "correlation budget rendered while off" >&2; exit 1
+fi
 echo "-- missing rules must fail"
 if render --set storage.bucket=b >/dev/null 2>&1; then echo "rendered without rules" >&2; exit 1; fi
 echo "-- hosting without hosts must fail"

@@ -58,6 +58,10 @@ type Request struct {
 	// Session groups calls for budgeting; the agent runtime uses the
 	// session id. Required.
 	Session string `json:"session"`
+	// Correlation is the correlation id of the event that started the
+	// session; calls with the same one share the gateway's
+	// CorrelationBudget. Optional.
+	Correlation string `json:"correlation,omitempty"`
 	// MaxTokens bounds this response, within the Model's own limit.
 	MaxTokens int `json:"maxTokens,omitempty"`
 }

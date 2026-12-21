@@ -61,6 +61,9 @@ spec:
             - -replicas={{ .Values.nats.replicas }}
             - -models=/etc/flyerbase/models
             - -default-budget={{ .Values.modelgw.defaultBudget }}
+            {{- with .Values.modelgw.correlationBudget }}
+            - -correlation-budget={{ . }}
+            {{- end }}
             {{- with .Values.modelgw.gemini.project }}
             - -gemini-project={{ . }}
             - -gemini-location={{ $.Values.modelgw.gemini.location }}
