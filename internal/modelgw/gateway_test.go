@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -77,5 +78,56 @@ func TestBudgetAndUsage(t *testing.T) {
 	}
 	if counts[event.ModelUsage] != 4 || counts[event.BudgetExhausted] != 1 {
 		t.Fatalf("events: %v", counts)
+	}
+}
+
+// Sessions caused by one event share the correlation budget, so a chain of
+// agents reacting to each other cannot spend without bound.
+func TestCorrelationBudget(t *testing.T) {
+	ctx := context.Background()
+	sc := &Script{Reply: func(Request) (Response, error) {
+		return Response{StopReason: EndTurn, Usage: Usage{InputTokens: 30, OutputTokens: 10}, Content: []Part{{Type: Text, Text: "ok"}}}, nil
+	}}
+	g := &Gateway{
+		Models: map[string]v1alpha1.ModelSpec{"vision": {Provider: "fake", Model: "fake-1"},
+			"embeddings": {Provider: "hash", Model: "hash-1", Dimensions: 8}},
+		Providers: map[string]Provider{"fake": sc, "hash": Hash{}},
+		Budgets:   map[string]int{"extractor": 100}, CorrelationBudget: 70, Budget: &MemoryBudget{},
+	}
+	extractor := caller.Principal{AuthType: event.AuthAgent, ID: "extractor"}
+	checker := caller.Principal{AuthType: event.AuthAgent, ID: "checker"}
+	msgs := []Message{{Role: "user", Content: []Part{{Type: Text, Text: "hi"}}}}
+	call := func(p caller.Principal, session, corr string) (Response, error) {
+		return g.Complete(ctx, p, Request{Model: "vision", Session: session, Correlation: corr, Messages: msgs})
+	}
+
+	// The tighter budget sets what is left: the chain's 30, not the session's 60.
+	if res, err := call(extractor, "s1", "c1"); err != nil || res.BudgetRemaining != 30 {
+		t.Fatalf("first: %+v %v", res, err)
+	}
+	// Another agent's session in the same chain draws on it, capped to what is left.
+	if res, err := call(checker, "s2", "c1"); err != nil || res.BudgetRemaining != 0 || sc.Calls[1].MaxTokens != 30 {
+		t.Fatalf("second: %+v %v (max tokens %d)", res, err, sc.Calls[1].MaxTokens)
+	}
+	if _, err := call(extractor, "s3", "c1"); !errors.Is(err, ErrBudget) || !strings.Contains(err.Error(), "correlation c1") {
+		t.Fatalf("chain over budget: %v", err)
+	}
+	// Another chain, and a call without a correlation, are not affected.
+	if _, err := call(extractor, "s4", "c2"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := call(extractor, "s5", ""); err != nil || res.BudgetRemaining != 60 {
+		t.Fatalf("no correlation: %+v %v", res, err)
+	}
+	// Embeddings in a session count against the chain too.
+	er := EmbedRequest{Model: "embeddings", Input: []string{strings.Repeat("word ", 200)}, Session: "s6", Correlation: "c3"}
+	if _, err := g.Embed(ctx, extractor, er); err != nil {
+		t.Fatal(err)
+	}
+	if used, _ := g.Budget.Used(ctx, "correlation/c3"); used == 0 {
+		t.Error("embedding tokens were not counted on the chain")
+	}
+	if _, err := call(checker, "s7", "c3"); !errors.Is(err, ErrBudget) {
+		t.Errorf("chain spent by embeddings: %v", err)
 	}
 }

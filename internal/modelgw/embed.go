@@ -39,6 +39,9 @@ type EmbedRequest struct {
 	// Session, for an agent, counts the call against that session's
 	// budget. Workloads (the vector indexer) send none.
 	Session string `json:"session,omitempty"`
+	// Correlation, with Session, also counts the call against the causal
+	// chain's budget (Gateway.CorrelationBudget).
+	Correlation string `json:"correlation,omitempty"`
 }
 
 // EmbedResponse holds the vectors, in input order.
@@ -91,19 +94,11 @@ func (g *Gateway) Embed(ctx context.Context, p caller.Principal, r EmbedRequest)
 		attribute.String("gen_ai.system", spec.Provider), attribute.String("gen_ai.operation.name", "embeddings"))
 
 	budgeted := p.AuthType == event.AuthAgent && r.Session != ""
-	limit := g.DefaultBudget
-	if b, ok := g.Budgets[p.ID]; ok {
-		limit = b
-	}
-	key := p.ID + "/" + r.Session
-	if budgeted && limit > 0 {
-		used, err := g.Budget.Used(ctx, key)
-		if err != nil {
+	var lines []budgetLine
+	if budgeted {
+		lines = g.budgetLines(p, r.Session, r.Correlation)
+		if _, err := g.check(ctx, p, r.Session, r.Correlation, lines); err != nil {
 			return EmbedResponse{}, err
-		}
-		if used >= limit {
-			g.emit(ctx, p, event.BudgetExhausted, r.Session, map[string]any{"session": r.Session, "used": used, "limit": limit})
-			return EmbedResponse{}, fmt.Errorf("%w: session %s used %d of %d tokens", ErrBudget, r.Session, used, limit)
 		}
 	}
 
@@ -121,7 +116,7 @@ func (g *Gateway) Embed(ctx context.Context, p caller.Principal, r EmbedRequest)
 		res.Dimensions = len(res.Vectors[0])
 	}
 	if budgeted {
-		if _, err := g.Budget.Add(ctx, key, res.Usage.InputTokens); err != nil {
+		if _, _, err := g.spend(ctx, lines, res.Usage.InputTokens); err != nil {
 			return EmbedResponse{}, err
 		}
 	}
