@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 )
 
 type fakeRouter struct {
@@ -51,6 +52,18 @@ type events []*event.Event
 
 func (e *events) Emit(_ context.Context, ev *event.Event) error { *e = append(*e, ev); return nil }
 
+// checked validates every event against its schema before recording it.
+type checked struct {
+	t  testing.TB
+	ev *events
+}
+
+func (c checked) Emit(ctx context.Context, ev *event.Event) error {
+	c.t.Helper()
+	eventtest.Check(c.t, ev)
+	return c.ev.Emit(ctx, ev)
+}
+
 func (e events) types() []string {
 	var out []string
 	for _, ev := range e {
@@ -64,12 +77,12 @@ type clock struct{ t time.Time }
 func (c *clock) now() time.Time      { return c.t }
 func (c *clock) add(d time.Duration) { c.t = c.t.Add(d) }
 func ptr(f float64) *float64         { return &f }
-func newRig() (*Controller, *fakeRouter, *fakeMetrics, *events, *clock) {
+func newRig(t testing.TB) (*Controller, *fakeRouter, *fakeMetrics, *events, *clock) {
 	rt := &fakeRouter{}
 	m := &fakeMetrics{vals: map[string]float64{}}
 	ev := &events{}
 	ck := &clock{t: time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)}
-	c := &Controller{Routers: map[Kind]Router{KindFunction: rt}, Metrics: m, Emitter: ev, Source: "//test", Now: ck.now}
+	c := &Controller{Routers: map[Kind]Router{KindFunction: rt}, Metrics: m, Emitter: checked{t, ev}, Source: "//test", Now: ck.now}
 	return c, rt, m, ev, ck
 }
 
@@ -102,7 +115,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestCanaryPromotes(t *testing.T) {
-	c, rt, m, ev, ck := newRig()
+	c, rt, m, ev, ck := newRig(t)
 	st := Canary(time.Minute, Check{Name: "errors", Query: `err{rev="{{candidate}}"}`, Max: ptr(0.01)})
 	st.Interval = 20 * time.Second
 	r := &Rollout{Spec: spec(st)}
@@ -142,7 +155,7 @@ func TestCanaryPromotes(t *testing.T) {
 }
 
 func TestBreachRollsBack(t *testing.T) {
-	c, rt, m, ev, ck := newRig()
+	c, rt, m, ev, ck := newRig(t)
 	st := Canary(time.Minute, Check{Name: "errors", Query: "err", Max: ptr(0.01), FailureLimit: 1})
 	r := &Rollout{Spec: spec(st)}
 	ctx := context.Background()
@@ -177,7 +190,7 @@ func TestBreachRollsBack(t *testing.T) {
 }
 
 func TestBreachResetsOnPass(t *testing.T) {
-	c, _, m, _, ck := newRig()
+	c, _, m, _, ck := newRig(t)
 	r := &Rollout{Spec: spec(Canary(time.Hour, Check{Name: "e", Query: "q", Max: ptr(1), FailureLimit: 1}))}
 	ctx := context.Background()
 	_, _ = c.Reconcile(ctx, r)
@@ -194,7 +207,7 @@ func TestBreachResetsOnPass(t *testing.T) {
 }
 
 func TestMetricsOutageHolds(t *testing.T) {
-	c, _, m, _, ck := newRig()
+	c, _, m, _, ck := newRig(t)
 	r := &Rollout{Spec: spec(Strategy{Steps: []Step{{Weight: 10, Hold: time.Minute}}, Checks: []Check{{Name: "e", Query: "q", Max: ptr(1), RequireData: true}}})}
 	ctx := context.Background()
 	_, _ = c.Reconcile(ctx, r)
@@ -210,7 +223,7 @@ func TestMetricsOutageHolds(t *testing.T) {
 }
 
 func TestRequireData(t *testing.T) {
-	c, _, _, _, ck := newRig()
+	c, _, _, _, ck := newRig(t)
 	r := &Rollout{Spec: spec(Strategy{Steps: []Step{{Weight: 10, Hold: time.Minute}}, Checks: []Check{{Name: "e", Query: "q", Max: ptr(1), RequireData: true}}})}
 	_, _ = c.Reconcile(context.Background(), r)
 	ck.add(time.Second)
@@ -221,7 +234,7 @@ func TestRequireData(t *testing.T) {
 }
 
 func TestBlueGreenPausesForResume(t *testing.T) {
-	c, rt, _, _, ck := newRig()
+	c, rt, _, _, ck := newRig(t)
 	r := &Rollout{Spec: spec(BlueGreen())}
 	ctx := context.Background()
 	for range 3 {
@@ -239,7 +252,7 @@ func TestBlueGreenPausesForResume(t *testing.T) {
 }
 
 func TestAbort(t *testing.T) {
-	c, rt, _, _, _ := newRig()
+	c, rt, _, _, _ := newRig(t)
 	r := &Rollout{Spec: spec(Canary(time.Minute))}
 	_, _ = c.Reconcile(context.Background(), r)
 	if err := c.Abort(context.Background(), r, "looks wrong"); err != nil {
@@ -251,7 +264,7 @@ func TestAbort(t *testing.T) {
 }
 
 func TestRouterErrorRetries(t *testing.T) {
-	c, rt, _, _, _ := newRig()
+	c, rt, _, _, _ := newRig(t)
 	r := &Rollout{Spec: spec(Canary(time.Minute))}
 	rt.fail = errors.New("api down")
 	if _, err := c.Reconcile(context.Background(), r); err == nil {
@@ -290,7 +303,7 @@ func TestPickSticky(t *testing.T) {
 }
 
 func TestManager(t *testing.T) {
-	c, rt, _, _, ck := newRig()
+	c, rt, _, _, ck := newRig(t)
 	m := NewManager(c)
 	ctx := context.Background()
 	s := spec(Strategy{Steps: []Step{{Weight: 50, Hold: time.Minute}}})

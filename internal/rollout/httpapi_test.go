@@ -9,7 +9,7 @@ import (
 )
 
 func TestHTTPAPI(t *testing.T) {
-	c, rt, _, _, _ := newRig()
+	c, rt, _, _, _ := newRig(t)
 	srv := httptest.NewServer(Handler(NewManager(c)))
 	defer srv.Close()
 	post := func(path, body string) (int, map[string]any) {

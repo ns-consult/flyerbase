@@ -53,10 +53,12 @@ of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.
   (`decision.v1.made`, `.diverged`), schedule, task, config, hosting,
   approval (`approval.v1.granted`, `.denied`), messaging, agent
   (`agent.v1.step`, `.shadowStep`, `.sessionEnded`), tool, model usage,
-  budget and swarm families have schemas. `auth.v1.userDeleted` and
-  `approval.v1.requested` have none yet because nothing emits them. Rollout
-  and function dry-run events are next
-  ([#151](https://github.com/ns-consult/flyerbase/issues/151)).
+  budget, swarm and rollout (`rollout.v1.progressed`, `revision.v1.promoted`,
+  `.rolledBack`) families have schemas: every event Flyerbase writes to a log.
+  `auth.v1.userDeleted` and `approval.v1.requested` have none yet because
+  nothing emits them. `function.v1.dryrun` is a function's answer to the
+  dispatcher, not a log event; the function conformance kit checks it
+  ([#151](https://github.com/ns-consult/flyerbase/issues/151) part 3).
 - An approval event is a created approval document retyped by its
   `decision` field (`dataapi.ApprovalEvents`), so its `dataschema` is the
   approval schema, not the document one.

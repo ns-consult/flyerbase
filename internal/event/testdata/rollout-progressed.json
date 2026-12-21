@@ -1,0 +1,25 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG2C3D4E5F6G7H8J9KMNP01",
+  "type": "dev.flyerbase.rollout.v1.progressed",
+  "source": "//flyerbase/projects/acme/envs/prod/rollouts",
+  "subject": "ro-publisher-00002",
+  "time": "2026-12-21T01:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "system",
+  "correlationid": "01JFG2C3D4E5F6G7H8J9KMNP01",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/rollout.v1.progressed.schema.json",
+  "data": {
+    "kind": "function",
+    "target": "publisher",
+    "stable": "publisher-00001",
+    "candidate": "publisher-00002",
+    "phase": "Progressing",
+    "step": 0,
+    "weight": 0,
+    "mirror": true,
+    "message": "step 0: 0% + mirror"
+  }
+}

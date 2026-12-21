@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/rollout.v1.progressed.schema.json",
+  "title": "dev.flyerbase.rollout.v1.progressed data",
+  "description": "A rollout entered a step: the candidate now serves weight percent (rollout.Controller).",
+  "type": "object",
+  "required": [
+    "kind",
+    "target",
+    "stable",
+    "candidate",
+    "phase",
+    "step",
+    "weight"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "enum": [
+        "ruleset",
+        "function",
+        "agent",
+        "site",
+        "config",
+        "release"
+      ]
+    },
+    "target": {
+      "type": "string"
+    },
+    "stable": {
+      "type": "string",
+      "description": "The revision serving before the rollout."
+    },
+    "candidate": {
+      "type": "string"
+    },
+    "phase": {
+      "const": "Progressing"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Index of the strategy step."
+    },
+    "weight": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "mirror": {
+      "type": "boolean"
+    },
+    "message": {
+      "type": "string"
+    },
+    "members": {
+      "type": "array",
+      "description": "The targets a release moves together.",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "target",
+          "stable",
+          "candidate"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "ruleset",
+              "function",
+              "agent",
+              "site",
+              "config",
+              "release"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "stable": {
+            "type": "string"
+          },
+          "candidate": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

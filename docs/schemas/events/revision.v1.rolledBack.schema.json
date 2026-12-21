@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/revision.v1.rolledBack.schema.json",
+  "title": "dev.flyerbase.revision.v1.rolledBack data",
+  "description": "A rollout was rolled back (failed check or abort); message says why.",
+  "type": "object",
+  "required": [
+    "kind",
+    "target",
+    "stable",
+    "candidate",
+    "phase",
+    "step",
+    "weight"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "enum": [
+        "ruleset",
+        "function",
+        "agent",
+        "site",
+        "config",
+        "release"
+      ]
+    },
+    "target": {
+      "type": "string"
+    },
+    "stable": {
+      "type": "string",
+      "description": "The revision serving before the rollout."
+    },
+    "candidate": {
+      "type": "string"
+    },
+    "phase": {
+      "const": "RolledBack"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Index of the strategy step."
+    },
+    "weight": {
+      "const": 0
+    },
+    "mirror": {
+      "type": "boolean"
+    },
+    "message": {
+      "type": "string"
+    },
+    "members": {
+      "type": "array",
+      "description": "The targets a release moves together.",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "target",
+          "stable",
+          "candidate"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "ruleset",
+              "function",
+              "agent",
+              "site",
+              "config",
+              "release"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "stable": {
+            "type": "string"
+          },
+          "candidate": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
