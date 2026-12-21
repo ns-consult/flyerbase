@@ -105,3 +105,38 @@ func TestValidateAnswer(t *testing.T) {
 		t.Errorf("unknown answer type: %v", err)
 	}
 }
+
+func TestCheckReads(t *testing.T) {
+	for _, c := range []struct {
+		typ    string
+		fields []string
+	}{
+		{"document.v1.updated", []string{"new.status", "old.status", "updateMask"}}, // document fields are free-form
+		{"dev.flyerbase.approval.v1.granted", []string{"new.decision", "new.event"}},
+		{"object.v1.finalized", []string{"bucket", "name", "size"}},
+		{"messaging.v1.sendRequested", []string{"topic", "notification.title", "data.flyerId"}},
+		{"agent.v1.step", []string{"content.*.text", "usage.inputTokens"}},
+		{"messaging.v1.tokenRegistered", []string{"id", "tokenId"}}, // one oneOf branch each
+		{"task.v1.dispatched", nil},
+	} {
+		if err := schemas.CheckReads(c.typ, c.fields); err != nil {
+			t.Errorf("%s %v: %v", c.typ, c.fields, err)
+		}
+	}
+	for _, c := range []struct {
+		typ    string
+		fields []string
+		want   string
+	}{
+		{"document.v1.create", nil, "has no schema"},
+		{"object.v1.finalized", []string{"bucket", "owner"}, "no field owner"},
+		{"messaging.v1.sendRequested", []string{"notification.subtitle"}, "no field notification.subtitle"},
+		{"agent.v1.step", []string{"usage.cachedTokens"}, "no field usage.cachedTokens"},
+		{"config.v1.updated", []string{""}, "no field"},
+	} {
+		err := schemas.CheckReads(c.typ, c.fields)
+		if !errors.Is(err, schemas.ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s %v: %v, want %q", c.typ, c.fields, err, c.want)
+		}
+	}
+}

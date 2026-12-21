@@ -55,6 +55,9 @@ type AgentSpec struct {
 	Budget Budget `json:"budget,omitempty"`
 	// Input shapes the first message of a session.
 	Input AgentInput `json:"input,omitempty"`
+	// Reads declares the events the agent reads and the data fields it
+	// relies on, checked against the event schemas.
+	Reads []EventRead `json:"reads,omitempty"`
 }
 
 // Ref names another resource.

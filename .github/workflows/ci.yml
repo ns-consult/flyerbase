@@ -59,6 +59,8 @@ jobs:
           go run ./cmd/flyerbase schema diff \
             -old-goldens "$RUNNER_TEMP/base/internal/event/testdata" -new-goldens internal/event/testdata \
             "$RUNNER_TEMP/base/docs/schemas" docs/schemas
+      - name: Declared event reads match the schemas
+        run: go run ./cmd/flyerbase schema consumers examples deploy hack/e2e
       - name: Generated code, CRDs and RBAC are up to date
         run: make generate && git diff --exit-code
       - name: API server binaries for controller tests

@@ -63,3 +63,51 @@ func TestSchemaDiff(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaConsumers(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, s string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ok.yaml", `apiVersion: v1
+kind: ServiceAccount
+metadata: {name: x}
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata: {name: good}
+spec:
+  reads:
+    - type: approval.v1.granted
+      fields: [new.decision]
+`)
+	write("chart.yaml", "kind: Function\n{{ .Values.x }}\n")
+	var out strings.Builder
+	if err := schemaCmd([]string{"consumers", dir}, &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "1 Functions and Agents") {
+		t.Fatalf("output %q", out.String())
+	}
+	write("bad.yaml", `apiVersion: flyerbase.dev/v1alpha1
+kind: Agent
+metadata: {name: typo}
+spec:
+  reads:
+    - type: object.v1.finalised
+    - type: object.v1.finalized
+      fields: [bucket, owner]
+`)
+	out.Reset()
+	err := schemaCmd([]string{"consumers", dir}, &out)
+	if !errors.Is(err, errBreaking) {
+		t.Fatalf("err %v\n%s", err, out.String())
+	}
+	for _, want := range []string{"Agent/typo: event does not match its schema: dev.flyerbase.object.v1.finalised has no schema", "data has no field owner"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output %q, want %q", out.String(), want)
+		}
+	}
+}

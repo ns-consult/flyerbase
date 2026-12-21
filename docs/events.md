@@ -78,6 +78,27 @@ of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.
 - Schemas are checked in CI and tests only. The platform does not validate
   its own events at runtime.
 
+### Consumers
+
+A Function or Agent can declare what it reads under `spec.reads`: event
+types (with or without the `dev.flyerbase.` prefix) and dotted paths into
+their data, with `*` for array items.
+
+```yaml
+reads:
+  - type: approval.v1.granted
+    fields: [new.decision, new.event]
+```
+
+`flyerbase schema consumers <file|dir>...` checks every declaration
+(`schemas.CheckReads`): the type must have a schema, and each field must be
+one the schema allows. A document's fields are free-form, so `new.status`
+passes; a property that an `additionalProperties: false` object doesn't
+list fails. CI runs it over `examples/`, `deploy/` and `hack/e2e/`. The
+flyer publisher declares its reads. The controller and the rollout engine
+will check the same declarations next
+([#151](https://github.com/ns-consult/flyerbase/issues/151) part 4b).
+
 ### Evolving a schema
 
 Inside a version a schema may only gain optional properties and change its

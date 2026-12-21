@@ -262,6 +262,31 @@ spec:
               image:
                 description: Image is a built image, ideally pinned by digest.
                 type: string
+              reads:
+                description: |-
+                  Reads declares the events the function reads and the data fields it
+                  relies on, checked against the event schemas (docs/events.md#consumers).
+                items:
+                  description: EventRead is a consumer's declaration of one event
+                    type it reads.
+                  properties:
+                    fields:
+                      description: |-
+                        Fields are dotted paths into the event's data that the consumer
+                        relies on, such as new.status.
+                      items:
+                        type: string
+                      type: array
+                    type:
+                      description: |-
+                        Type is the event type, with or without the dev.flyerbase. prefix,
+                        such as document.v1.updated.
+                      minLength: 1
+                      type: string
+                  required:
+                  - type
+                  type: object
+                type: array
               runtime:
                 default: knative
                 description: |-
