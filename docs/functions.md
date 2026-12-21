@@ -185,7 +185,6 @@ anything that is not the Data API. Reads from elsewhere are fine. The flyer
 [publisher](../examples/flyer-triage/functions/publisher) records its update
 and skips its webhook this way.
 
-
 ## Conformance
 
 `flyerbase functions conformance <url>` checks a running function against
