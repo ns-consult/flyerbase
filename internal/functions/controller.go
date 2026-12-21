@@ -174,6 +174,19 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 		st.Trigger = nil
 		return notReady(st, fn, "InvalidTrigger", err.Error())
 	}
+	// Declared reads the schemas don't serve keep the running revision:
+	// the Service is not changed until they match.
+	if len(fn.Spec.Reads) == 0 {
+		meta.RemoveStatusCondition(&st.Conditions, "ReadsValid")
+	} else if err := v1alpha1.CheckReads(fn.Spec.Reads); err != nil {
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: "ReadsValid", Status: metav1.ConditionFalse,
+			Reason: "InvalidReads", Message: err.Error(), ObservedGeneration: fn.Generation})
+		return notReady(st, fn, "InvalidReads", err.Error())
+	} else {
+		meta.SetStatusCondition(&st.Conditions, metav1.Condition{Type: "ReadsValid", Status: metav1.ConditionTrue,
+			Reason: "ReadsValid", Message: fmt.Sprintf("%d declared reads match the event schemas", len(fn.Spec.Reads)),
+			ObservedGeneration: fn.Generation})
+	}
 	if ct != nil {
 		if prev := st.Trigger; prev != nil && prev.Since != nil && prev.Stream == ct.Stream &&
 			prev.Filter == ct.Filter && slices.Equal(prev.Types, ct.Types) {

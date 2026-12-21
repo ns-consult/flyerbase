@@ -1,8 +1,10 @@
 package v1alpha1
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +47,22 @@ spec:
 	a.Spec.Prompt.Text += " Carefully."
 	if a.Revision() == r1 {
 		t.Fatal("prompt change must change the revision")
+	}
+
+	// Reads must match the event schemas, or the revision is refused.
+	a.Spec.Reads = []EventRead{{Type: "object.v1.finalized", Fields: []string{"bucket", "name"}}}
+	if err := a.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r2 := a.Revision()
+	a.Spec.Reads = []EventRead{{Type: "object.v1.finalised"}, {Type: "object.v1.finalized", Fields: []string{"owner"}}}
+	err = a.Validate()
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "spec.reads[0]") ||
+		!strings.Contains(err.Error(), "spec.reads[1]") || !strings.Contains(err.Error(), "no field owner") {
+		t.Fatalf("bad reads: %v", err)
+	}
+	if a.Revision() == r2 {
+		t.Fatal("a reads change must change the revision")
 	}
 
 	bad := write("bad.yaml", "apiVersion: flyerbase.dev/v1alpha1\nkind: Agent\nmetadata: {name: x}\nspec: {surprise: 1}\n")

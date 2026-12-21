@@ -223,6 +223,11 @@ func (a *Agent) Validate() error {
 			errs = append(errs, fmt.Sprintf("spec.tools[%d]: platform is required", i))
 		}
 	}
+	// A revision whose declared reads the schemas don't serve is refused,
+	// so a rollout candidate with them never starts.
+	if err := CheckReads(a.Spec.Reads); err != nil {
+		errs = append(errs, "spec."+strings.ReplaceAll(err.Error(), "\n", "; spec."))
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%w: agent %s: %s", ErrInvalid, a.Metadata.Name, strings.Join(errs, "; "))
 	}

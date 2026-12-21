@@ -320,4 +320,18 @@ func TestNotReadyReasons(t *testing.T) {
 	create("fb-demo-dev", "zero-rate", v1alpha1.FunctionSpec{Image: "img", Delivery: v1alpha1.Delivery{RateLimit: "0/s"},
 		Trigger: &v1alpha1.FunctionTrigger{Task: &v1alpha1.TaskTrigger{}}})
 	expect("fb-demo-dev", "zero-rate", "InvalidTrigger")
+
+	// Declared reads must match the event schemas.
+	create("fb-demo-dev", "bad-reads", v1alpha1.FunctionSpec{Image: "img", Reads: []v1alpha1.EventRead{
+		{Type: "object.v1.finalized", Fields: []string{"bucket", "owner"}}}})
+	expect("fb-demo-dev", "bad-reads", "InvalidReads")
+	eventually(t, "bad-reads ReadsValid false", func() bool {
+		var f v1alpha1.Function
+		_ = c.Get(ctx, client.ObjectKey{Namespace: "fb-demo-dev", Name: "bad-reads"}, &f)
+		cond := meta.FindStatusCondition(f.Status.Conditions, "ReadsValid")
+		return cond != nil && cond.Status == metav1.ConditionFalse && strings.Contains(cond.Message, "no field owner")
+	})
+	create("fb-demo-dev", "good-reads", v1alpha1.FunctionSpec{Image: "img", Reads: []v1alpha1.EventRead{
+		{Type: "object.v1.finalized", Fields: []string{"bucket", "name"}}}})
+	expect("fb-demo-dev", "good-reads", "ServiceNotReady")
 }
