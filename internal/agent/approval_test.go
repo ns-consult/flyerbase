@@ -216,7 +216,15 @@ func TestMCPCallCarriesTheApproval(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	p := &proxied{base: proxy.URL, server: "https://crm.example/mcp"}
 	s := &Session{ID: "s1", Trigger: granted("ap-1", nil)}
-	if _, err := p.Call(context.Background(), Env{Session: s, Creds: Bearer("t")}, "refund", json.RawMessage(`{}`)); err != nil {
+	// A call the runtime did not gate sends no approval, even when the
+	// session has one.
+	if _, err := p.Call(context.Background(), Env{Session: s, Creds: Bearer("t")}, "lookup", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("ungated call sent Ce-Approvalid %q", got)
+	}
+	if _, err := p.Call(context.Background(), Env{Session: s, Creds: Bearer("t"), Approval: "ap-1"}, "refund", json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	if got != "ap-1" {

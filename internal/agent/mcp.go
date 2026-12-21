@@ -123,8 +123,11 @@ func (p *proxied) Call(ctx context.Context, env Env, tool string, args json.RawM
 	var res mcp.CallToolResult
 	c := httpClient{base: p.base, http: p.http, creds: env.Creds}
 	if env.Session != nil {
-		// The proxy hands the approval a call runs under to the rules.
+		// The proxy hands the approval a call runs under to the rules. Only
+		// a checked approval of a risk: high call is sent: a project whose
+		// callTool context declares no approval is not affected otherwise.
 		cause := env.Session.Cause()
+		cause.ApprovalID = env.Approval
 		c.cause = &cause
 	}
 	err := c.do(ctx, http.MethodPost, "/v1/tools/call",

@@ -292,6 +292,7 @@ func (rt *Runtime) call(ctx context.Context, env Env, tools map[string]Tool, use
 		if err := rt.approved(ctx, env, use); err != nil {
 			return result(nil, err)
 		}
+		env.Approval = env.Session.Trigger.ApprovalID
 	}
 	if rt.Shadow && t.Writes {
 		return result(map[string]any{"dryRun": true, "note": "shadow revision: not written"}, nil)

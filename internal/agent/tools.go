@@ -26,6 +26,9 @@ type Env struct {
 	HTTP       *http.Client
 	Creds      Credentials
 	Session    *Session
+	// Approval is the granted approval the current call runs under, set
+	// only for a risk: high tool once the runtime has checked it.
+	Approval string
 }
 
 // Data calls the Data API with the session's credentials and cause, for
