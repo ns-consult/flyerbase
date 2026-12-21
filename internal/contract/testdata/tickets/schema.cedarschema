@@ -1,0 +1,13 @@
+// Schema for the example tickets contract's rules (docs/contracts.md).
+entity User = {
+  roles: Set<String>,
+};
+entity Collection;
+entity Ticket in [Collection] = {
+  owner: User,
+  status: String,
+};
+action get appliesTo {
+  principal: [User],
+  resource: [Ticket],
+};

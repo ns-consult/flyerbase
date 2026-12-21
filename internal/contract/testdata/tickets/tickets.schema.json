@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["title", "status"],
+  "properties": {
+    "title": { "type": "string" },
+    "body": { "type": "string" },
+    "status": { "enum": ["open", "pending", "closed"] },
+    "createdAt": { "type": "string", "format": "date-time" }
+  }
+}

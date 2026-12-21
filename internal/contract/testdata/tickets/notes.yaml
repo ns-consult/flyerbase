@@ -1,0 +1,8 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: notes }
+spec:
+  owner: platform
+  storage: { collection: notes, entityType: Note }
+  serving: { api: true }
+  share: [{ project: other, env: prod }]

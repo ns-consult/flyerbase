@@ -35,6 +35,13 @@ if render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set
   --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' | grep -qF -- '-correlation-budget'; then
   echo "correlation budget rendered while off" >&2; exit 1
 fi
+echo "-- contract values (internal/contract golden)"
+CON=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/internal/contract/testdata/tickets.golden.yaml" \
+  --set rules.existingConfigMap= --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/schema.cedarschema')
+check <<<"$CON"
+for want in 'notes=Note,tickets=Ticket' 'tickets.cedar: |' '"collectionGroup": "tickets"' 'name: flyerbase-tools'; do
+  grep -qF -- "$want" <<<"$CON" || { echo "contract values did not render $want" >&2; exit 1; }
+done
 echo "-- missing rules must fail"
 if render --set storage.bucket=b >/dev/null 2>&1; then echo "rendered without rules" >&2; exit 1; fi
 echo "-- hosting without hosts must fail"
