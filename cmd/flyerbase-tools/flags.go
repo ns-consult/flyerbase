@@ -9,6 +9,7 @@ import (
 type flags struct {
 	set                       *flag.FlagSet
 	addr, servers, rulesURL   *string
+	dataURL                   *string
 	project, env              *string
 	issuer, audience, jwksURL *string
 	trustHeader               *bool
@@ -20,6 +21,7 @@ func newFlags() *flags {
 		set:         fs,
 		addr:        fs.String("addr", ":8080", "listen address"),
 		servers:     fs.String("servers", "", "MCP server endpoint URLs agents may call, comma separated"),
+		dataURL:     fs.String("data", "", "Data API base URL; when set, the platform data tools are served over MCP at /mcp"),
 		rulesURL:    fs.String("rules", "http://flyerbase-rules:8181", "rules engine base URL"),
 		project:     fs.String("project", "demo", "project"),
 		env:         fs.String("env", "dev", "environment"),
@@ -33,6 +35,9 @@ func newFlags() *flags {
 func (f *flags) parse(args []string) error {
 	if err := f.set.Parse(args); err != nil {
 		return err
+	}
+	if *f.servers == "" && *f.dataURL == "" {
+		return errors.New("set -servers, -data or both: there is nothing to serve")
 	}
 	if *f.issuer == "" && !*f.trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")

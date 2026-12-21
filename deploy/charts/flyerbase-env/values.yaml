@@ -222,12 +222,14 @@ modelgw:
 
 # The tool proxy (cmd/flyerbase-tools): agents reach MCP servers only
 # through it, and the rules decide each call (action callTool on
-# Tool::"{server}#{tool}"). When enabled, agents get -tools-url.
+# Tool::"{server}#{tool}"). When enabled, agents get -tools-url. It also
+# serves the platform data tools over MCP at http://flyerbase-tools:8080/mcp
+# for agents not built on the Flyerbase runtime.
 tools:
   enabled: false
   replicas: 1
   # MCP server endpoint URLs agents may call; the same URLs as in the
-  # Agent manifests' spec.tools[].mcp.server.
+  # Agent manifests' spec.tools[].mcp.server. Empty: only /mcp is served.
   servers: []
   # Agent pods may then open connections only inside the cluster (and DNS),
   # so an MCP server is reachable only through the proxy. Add rules for

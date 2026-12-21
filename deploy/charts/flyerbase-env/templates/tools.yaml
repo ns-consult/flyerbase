@@ -1,13 +1,11 @@
 {{- /*
 The tool proxy: agents list and call MCP tools through it, and it asks the
-rules engine before every call. With tools.restrictAgentEgress, agent pods
+rules engine before every call. It also serves the platform data tools over
+MCP at http://flyerbase-tools:8080/mcp, decided by the Data API's rules. With tools.restrictAgentEgress, agent pods
 can't reach anything outside the cluster themselves.
 */}}
 {{- if .Values.tools.enabled }}
 {{- $ctx := dict "root" . "name" "flyerbase-tools" -}}
-{{- if not .Values.tools.servers }}
-{{- fail "tools.servers is required when tools.enabled is true" }}
-{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -47,7 +45,10 @@ spec:
             - -project={{ .Values.project }}
             - -env={{ .Values.env }}
             - -rules=http://flyerbase-rules:8181
-            - -servers={{ join "," .Values.tools.servers }}
+            - -data=http://flyerbase-data:8080
+            {{- with .Values.tools.servers }}
+            - -servers={{ join "," . }}
+            {{- end }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-tools") .) | trim | nindent 12 }}

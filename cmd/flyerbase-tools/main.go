@@ -1,6 +1,7 @@
 // Command flyerbase-tools is the egress point for agents' MCP tools: it
 // authenticates the caller, asks the rules engine (action callTool on a
 // Tool entity), and only then forwards the call to an allowed MCP server.
+// With -data it also serves the platform data tools over MCP at /mcp.
 // See docs/agents.md, "MCP tools".
 package main
 
@@ -18,10 +19,12 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/datamcp"
 	"github.com/ns-consult/flyerbase/internal/mcpclient"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 	"github.com/ns-consult/flyerbase/internal/toolproxy"
+	"github.com/ns-consult/flyerbase/internal/version"
 )
 
 func main() {
@@ -54,6 +57,11 @@ func run() error {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", p.Handler())
+	if *fs.dataURL != "" {
+		// The platform data tools as an MCP server, for agents that are not
+		// built on the Flyerbase runtime. The Data API decides every call.
+		mux.Handle("/mcp", (&datamcp.Server{DataURL: *fs.dataURL, Version: version.Version}).Handler())
+	}
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	srv := &http.Server{Addr: *fs.addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	errc := make(chan error, 1)
@@ -62,7 +70,7 @@ func run() error {
 			errc <- err
 		}
 	}()
-	slog.Info("listening", "addr", *fs.addr, "servers", len(servers))
+	slog.Info("listening", "addr", *fs.addr, "servers", len(servers), "data", *fs.dataURL)
 	select {
 	case <-ctx.Done():
 	case err := <-errc:
@@ -89,9 +97,6 @@ func allowlist(s string) (map[string]*mcpclient.Server, error) {
 			return nil, fmt.Errorf("-servers: %q is not an http(s) URL", raw)
 		}
 		out[raw] = &mcpclient.Server{Endpoint: raw, Client: "flyerbase-tools"}
-	}
-	if len(out) == 0 {
-		return nil, errors.New("-servers: list at least one MCP server URL")
 	}
 	return out, nil
 }
