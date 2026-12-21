@@ -95,9 +95,16 @@ reads:
 one the schema allows. A document's fields are free-form, so `new.status`
 passes; a property that an `additionalProperties: false` object doesn't
 list fails. CI runs it over `examples/`, `deploy/` and `hack/e2e/`. The
-flyer publisher declares its reads. The controller and the rollout engine
-will check the same declarations next
-([#151](https://github.com/ns-consult/flyerbase/issues/151) part 4b).
+flyer publisher declares its reads.
+
+The same check runs where the declarations are used:
+
+- The Function controller sets a `ReadsValid` condition. While it is false
+  the Function is not Ready (reason `InvalidReads`) and its Knative Service
+  is left as it was, so the revision already running keeps serving.
+- The agent runtime refuses a manifest whose reads don't match
+  (`Agent.Validate`), the stable revision's or a rollout candidate's, so a
+  candidate whose inputs are not served never starts.
 
 ### Evolving a schema
 
