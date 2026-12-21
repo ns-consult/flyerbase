@@ -22,8 +22,8 @@ alternatives:
     kind: Google's hosted app backend
     blurb: >-
       The product that set the bar: documents, realtime listeners, functions
-      on change and security rules outside your code. Flyerbase copies the
-      developer experience on purpose.
+      on change and security rules outside your code. Flyerbase covers the
+      same ground on purpose.
     pick: >-
       You want a fully managed backend today, you are happy on Google Cloud,
       and you never need to run it yourself.

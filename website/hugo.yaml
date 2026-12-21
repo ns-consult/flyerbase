@@ -61,8 +61,8 @@ menus:
 
 params:
   description: >-
-    The Firebase developer experience, rebuilt on events. Open source and
-    Kubernetes native, assembled from CNCF projects.
+    The AI native backend: documents, functions, rules and agents that your
+    agents can build on and run inside. Open source and Kubernetes native.
   github_repo: https://github.com/ns-consult/flyerbase
   privacy_policy: /privacy/
   github_branch: main

@@ -13,16 +13,17 @@
       <div class="col-lg-6">
         {{ $p := hugo.Data.progress }}
         <a class="fb-pill" href="#progress"><i class="fa-solid fa-flask"></i> Pre-alpha · {{ len $p.items }} updates this week · <span class="fb-pill__go">See progress <i class="fa-solid fa-arrow-down"></i></span></a>
-        <h1 class="fb-hero__title">The Firebase developer experience, <span class="fb-grad">rebuilt on events.</span></h1>
-        <p class="fb-hero__tagline" aria-label="Event-driven backend. Open source. Kubernetes native.">
-          <span class="fb-tw">Event-driven backend.</span>
+        <h1 class="fb-hero__title">The backend your agents can <span class="fb-grad">build on and run inside.</span></h1>
+        <p class="fb-hero__tagline" aria-label="AI native backend. Open source. Kubernetes native.">
+          <span class="fb-tw">AI native backend.</span>
           <span class="fb-tw">Open source.</span>
           <span class="fb-tw">Kubernetes native.</span>
         </p>
         <p class="fb-hero__lead">
           Documents, functions, rules and agents on your own Kubernetes. Every
-          write is a replayable event, every rule ships like code, and every
-          piece is a CNCF project you already trust.
+          API and event has a contract a model can read, every agent works
+          under the rules of the person it acts for, and every change rolls
+          out as a canary you can undo.
         </p>
         <div class="fb-hero__actions">
           <a class="btn btn-lg fb-btn-primary" href="{{ relref . "/docs/getting-started" }}">Get started <i class="fa-solid fa-arrow-right ms-1"></i></a>
@@ -71,7 +72,7 @@
 <section class="fb-section">
   <div class="container">
     <h2 class="fb-section__title">Why Flyerbase</h2>
-    <p class="fb-section__lead">Firebase made backends feel easy. Flyerbase keeps that, and fixes what Firebase can't, because it is built on a log.</p>
+    <p class="fb-section__lead">Backends were designed for a person at a keyboard. More and more, the one writing the code and making the calls is a model. Flyerbase is built for that: agents do the work, and people set the rules.</p>
     <div class="row g-4">
       {{ range $d.features }}
       <div class="col-md-6 col-lg-4">
@@ -90,7 +91,7 @@
 <section class="fb-section fb-section--alt">
   <div class="container">
     <h2 class="fb-section__title">One write, one log, many consumers</h2>
-    <p class="fb-section__lead">A write is checked by the rules engine, committed to JetStream, and only then fanned out. The log is the source of truth: every store downstream can be rebuilt from it.</p>
+    <p class="fb-section__lead">A write is checked by the rules engine, committed to JetStream, and only then fanned out. Functions, agents and listeners all read the same log, so everything an agent did is on the record and can be replayed.</p>
     <div class="row g-4 align-items-stretch">
       <div class="col-lg-8">
         <div class="fb-panel" data-anim="fanout">
@@ -153,7 +154,7 @@
     <div class="row g-5 align-items-center">
       <div class="col-lg-5">
         <h2 class="fb-section__title text-start">The demo: flyer triage</h2>
-        <p>The first end-to-end app shows every idea at once. Upload a photo of an event flyer and watch it flow:</p>
+        <p>The first end-to-end app is run by agents, with a person in the loop only where a rule asks for one. Upload a photo of an event flyer and watch it flow:</p>
         <ol class="fb-steps">
           <li><strong>Storage event.</strong> The upload commits an <code>object.v1.finalized</code> event to the log.</li>
           <li><strong>Extractor agent.</strong> Reads the flyer and writes a structured event document.</li>
@@ -198,7 +199,7 @@
 <section class="fb-section fb-section--alt">
   <div class="container">
     <h2 class="fb-section__title">Rules that guard every request</h2>
-    <p class="fb-section__lead">Every read and write is checked against Cedar policies by a separate decision service. Rules are versioned, tested and rolled out like code, never buried in your handlers.</p>
+    <p class="fb-section__lead">Every read, write and tool call is checked against Cedar policies by a separate decision service, whether a person or an agent made it. Rules are versioned, tested and rolled out like code, never left to a prompt.</p>
     <div class="fb-gate" data-anim="gate">
       <div class="fb-gate__lane" aria-hidden="true">
         <div class="fb-gate__shield"><i class="fa-solid fa-shield-halved"></i><span>Cedar</span></div>
@@ -222,8 +223,8 @@
   <div class="container">
     <div class="row g-5 align-items-center">
       <div class="col-lg-5">
-        <h2 class="fb-section__title text-start">Blue-green for everything</h2>
-        <p>Functions, rules, sites and agents roll out as revisions. Traffic moves in steps, metrics are checked at each one, and a bad revision rolls itself back before most users ever see it. Every step is an event on the log.</p>
+        <h2 class="fb-section__title text-start">Let an AI propose the change</h2>
+        <p>Functions, rules, prompts and agents are declared as resources and roll out as revisions, so a change written by a model is safe to try. Traffic moves in steps, metrics are checked at each one, and a bad revision rolls itself back before most users ever see it. Every step is an event on the log.</p>
         <a class="fb-link" href="{{ relref . "/docs/adr/0011-rollout-engine" }}">How the rollout engine works <i class="fa-solid fa-arrow-right"></i></a>
       </div>
       <div class="col-lg-7">
@@ -432,7 +433,7 @@
     <div class="row g-5 align-items-center">
       <div class="col-lg-6">
         <h2 class="fb-section__title text-start">Run it locally</h2>
-        <p>One command builds a kind cluster with NATS JetStream, Knative, CloudNativePG and cert-manager, all pinned.</p>
+        <p>One command builds a kind cluster with NATS JetStream, Knative, CloudNativePG and cert-manager, all pinned. Point your coding agent at <a href="{{ "llms.txt" | relURL }}">llms.txt</a> and it has the docs and the API contracts to build against.</p>
         <a class="fb-link" href="{{ relref . "/docs/getting-started" }}">Full getting started guide <i class="fa-solid fa-arrow-right"></i></a>
         <p class="mt-3">Or <a href="{{ "demo/" | relURL }}">try the live demo</a>: sign in with Google and inspect the tokens Flyerbase issues.</p>
         <p>Running it for real? <a href="https://github.com/ns-consult/flyerbase-infra">flyerbase-infra</a> holds the OpenTofu that provisions GKE, Workload Identity and Argo CD on Google Cloud.</p>

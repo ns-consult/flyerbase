@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>The Firebase developer experience, rebuilt on events, open source and running on your own Kubernetes.</strong>
+  <strong>The AI native backend your agents can build on and run inside. Open source, event-driven and running on your own Kubernetes.</strong>
 </p>
 
 <p align="center">
@@ -33,6 +33,10 @@ Firebase made backends feel easy: documents, realtime listeners, functions that 
 on change and security rules that live outside your code. Flyerbase keeps that
 experience and fixes what Firebase can't, because it is built differently underneath.
 
+- **AI native.** Agents are first-class users under the same rules as the people
+  they act for. Every API and event has a machine-readable contract (OpenAPI,
+  AsyncAPI, JSON Schema), tools are reached over MCP with a rules decision before
+  every call, and semantic search returns only what the caller may see.
 - **Events first.** Every write is a durable, ordered, replayable event. Triggers,
   realtime listeners, indexes, audit and replication all consume the same log.
 - **Storage decoupled from compute.** Durable state lives in the log and in object
