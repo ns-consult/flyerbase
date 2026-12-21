@@ -1,0 +1,23 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG1B2C3D4E5F6G7H8J9KM07",
+  "type": "dev.flyerbase.model.v1.embedded",
+  "source": "//flyerbase/projects/acme/envs/prod/models",
+  "subject": "agents/flyerbase-data/sessions/embeddings",
+  "time": "2026-12-21T14:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "system",
+  "correlationid": "01JFG1B2C3D4E5F6G7H8J9KM07",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/model.v1.embedded.schema.json",
+  "data": {
+    "model": "embeddings",
+    "providerModel": "gemini-embedding-001",
+    "provider": "gemini",
+    "task": "document",
+    "inputs": 12,
+    "inputTokens": 2210,
+    "dimensions": 768
+  }
+}

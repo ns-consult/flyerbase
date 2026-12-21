@@ -143,25 +143,51 @@ func (g *Gateway) Handler() http.Handler {
 			return
 		}
 		res, err := g.Complete(r.Context(), p, req)
-		switch {
-		case err == nil:
+		if err == nil {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(res)
-		case errors.Is(err, ErrBadInput), errors.Is(err, ErrUnknownModel):
-			fail(w, http.StatusBadRequest, err)
-		case errors.Is(err, ErrForbidden):
-			fail(w, http.StatusForbidden, err)
-		case errors.Is(err, ErrBudget):
-			// Not retryable: a new session is needed, so not 429.
-			fail(w, http.StatusPaymentRequired, err)
-		default:
-			slog.Error("model call failed", "err", err)
-			fail(w, http.StatusBadGateway, errors.New("model provider failed"))
+			return
 		}
+		g.failCall(w, err)
+	})
+	mux.HandleFunc("POST /v1/embed", func(w http.ResponseWriter, r *http.Request) {
+		p, err := g.Auth.Principal(r)
+		if err != nil {
+			fail(w, http.StatusUnauthorized, err)
+			return
+		}
+		var req EmbedRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		res, err := g.Embed(r.Context(), p, req)
+		if err == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(res)
+			return
+		}
+		g.failCall(w, err)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "modelgw")
+}
+
+// failCall answers a failed call with the status its error maps to.
+func (g *Gateway) failCall(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrBadInput), errors.Is(err, ErrUnknownModel):
+		fail(w, http.StatusBadRequest, err)
+	case errors.Is(err, ErrForbidden):
+		fail(w, http.StatusForbidden, err)
+	case errors.Is(err, ErrBudget):
+		// Not retryable: a new session is needed, so not 429.
+		fail(w, http.StatusPaymentRequired, err)
+	default:
+		slog.Error("model call failed", "err", err)
+		fail(w, http.StatusBadGateway, errors.New("model provider failed"))
+	}
 }
 
 func fail(w http.ResponseWriter, status int, err error) {

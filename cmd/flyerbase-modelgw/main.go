@@ -64,7 +64,7 @@ func run() error {
 
 	g := &modelgw.Gateway{
 		Models: map[string]v1alpha1.ModelSpec{}, Budgets: map[string]int{}, DefaultBudget: *defBudget,
-		Providers: map[string]modelgw.Provider{"anthropic": modelgw.NewAnthropic(), stub.ProviderName: stub.Provider()},
+		Providers: map[string]modelgw.Provider{"anthropic": modelgw.NewAnthropic(), "hash": modelgw.Hash{}, stub.ProviderName: stub.Provider()},
 		Project:   *project, Env: *env, Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/modelgw", *project, *env),
 		Auth: caller.Authenticator{TrustPayloadHeader: *trustHeader},
 	}

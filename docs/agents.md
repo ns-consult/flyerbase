@@ -177,7 +177,7 @@ token whose audience is the Auth API; it never holds a user's token.
 
 - resolves the Model name to a provider and model, so agents never name
   providers and provider keys exist only in the gateway's pod;
-- accepts agent tokens only;
+- accepts agent tokens only (embeddings also take workload tokens);
 - enforces a token budget per agent session, shared across replicas in a
   JetStream key-value bucket, and caps each answer at what is left;
 - records `model.v1.usage` per call and `budget.v1.exhausted` when a session
@@ -191,6 +191,7 @@ Providers:
 |---|---|---|
 | `gemini` | Gemini through the official Go SDK (`google.golang.org/genai`) | Vertex AI with `-gemini-project` (or `GOOGLE_CLOUD_PROJECT`) and the pod's workload identity; otherwise the Gemini API with `GEMINI_API_KEY` |
 | `anthropic` | The Claude Messages API through the official Go SDK | `ANTHROPIC_API_KEY` |
+| `hash` | Embeddings only: deterministic hashed bag of words, for tests and offline demos | none |
 | `fake` | A script, for tests | none |
 
 The flyer triage demo's `vision` Model runs on `gemini-3.8-flash` for now;
@@ -206,6 +207,31 @@ The `live-model` workflow runs the extractor's golden set and the checker
 against the real model when the agents or the gateway change. The
 in-house gateway is deliberately small; decision A2 (Agent Router or
 agentgateway) remains open and the HTTP contract is what would move.
+
+**Embeddings.** `POST /v1/embed {model, input, task, session}` returns one
+vector per input text (`{vectors, dimensions, model, usage}`), for the
+semantic memory of [#227](https://github.com/ns-consult/flyerbase/issues/227).
+`task` is `document` (default) for text that gets stored and `query` for text
+that is searched with. Gemini tunes its vectors for each. A Model sets the
+vector length with `dimensions`:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Model
+metadata:
+  name: embeddings
+spec:
+  provider: gemini
+  model: gemini-embedding-001
+  dimensions: 768
+```
+
+Agents and workloads may call it, such as the vector indexer, which runs as a
+workload; users may not. A call takes 1 to 100 inputs of up to 32 KiB each.
+An agent's call with a `session` counts its input tokens against that
+session's budget. Every call records `model.v1.embedded` on the caller's
+usage subject. The Gemini API reports no token counts for embeddings, so
+there the gateway estimates four bytes a token.
 
 ## Prompt and model changes
 

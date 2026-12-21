@@ -87,3 +87,23 @@ func TestMatchPath(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadModelDimensions(t *testing.T) {
+	dir := t.TempDir()
+	load := func(dims string) (*Model, error) {
+		p := filepath.Join(dir, "m.yaml")
+		s := "apiVersion: flyerbase.dev/v1alpha1\nkind: Model\nmetadata: { name: embeddings }\nspec: { provider: hash, model: hash-1" + dims + " }\n"
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadModel(p)
+	}
+	if m, err := load(", dimensions: 768"); err != nil || m.Spec.Dimensions != 768 {
+		t.Fatalf("%v %v", m, err)
+	}
+	for _, bad := range []string{", dimensions: -1", ", dimensions: 20000"} {
+		if _, err := load(bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

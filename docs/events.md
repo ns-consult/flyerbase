@@ -180,7 +180,7 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 | Relationships | `relationship.v1.written`, `.deleted` |
 | Rules | `decision.v1.diverged` |
 | Agents | `agent.v1.step`, `.shadowStep`, `.sessionEnded`, `tool.v1.called`, `.returned` |
-| Models and budgets | `model.v1.usage`, `budget.v1.exhausted` |
+| Models and budgets | `model.v1.usage`, `model.v1.embedded`, `budget.v1.exhausted` |
 | Swarms | `swarm.v1.loopDetected` |
 | Approvals | `approval.v1.requested`, `.granted`, `.denied` |
 | Schedules | `schedule.v1.fired` |

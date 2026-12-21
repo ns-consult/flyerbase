@@ -25,6 +25,7 @@
     "dev.flyerbase.messaging.v1.tokenRegistered": "events/messaging.v1.tokenRegistered.schema.json",
     "dev.flyerbase.messaging.v1.tokenUnregistered": "events/messaging.v1.tokenUnregistered.schema.json",
     "dev.flyerbase.messaging.v1.unsubscribed": "events/messaging.v1.unsubscribed.schema.json",
+    "dev.flyerbase.model.v1.embedded": "events/model.v1.embedded.schema.json",
     "dev.flyerbase.model.v1.usage": "events/model.v1.usage.schema.json",
     "dev.flyerbase.object.v1.deleted": "events/object.v1.deleted.schema.json",
     "dev.flyerbase.object.v1.finalized": "events/object.v1.finalized.schema.json",

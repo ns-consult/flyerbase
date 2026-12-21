@@ -255,3 +255,43 @@ func NewGemini(project, location string) (*Gemini, error) {
 	}
 	return nil, ErrNoGeminiBackend
 }
+
+// geminiTasks maps embedding tasks onto Gemini task types.
+var geminiTasks = map[string]string{TaskDocument: "RETRIEVAL_DOCUMENT", TaskQuery: "RETRIEVAL_QUERY"}
+
+// Embed implements Embedder. The Gemini API reports no token counts for
+// embeddings, so input tokens are estimated at four bytes a token there.
+func (g *Gemini) Embed(ctx context.Context, m v1alpha1.ModelSpec, r EmbedRequest) (EmbedResponse, error) {
+	cfg := &genai.EmbedContentConfig{TaskType: geminiTasks[r.Task]}
+	if m.Dimensions > 0 {
+		d := int32(m.Dimensions) //nolint:gosec // validated by LoadModel
+		cfg.OutputDimensionality = &d
+	}
+	contents := make([]*genai.Content, 0, len(r.Input))
+	for _, in := range r.Input {
+		contents = append(contents, genai.NewContentFromText(in, genai.RoleUser))
+	}
+	models, err := g.models(ctx)
+	if err != nil {
+		return EmbedResponse{}, err
+	}
+	res, err := models.EmbedContent(ctx, m.Model, contents, cfg)
+	if err != nil {
+		return EmbedResponse{}, err
+	}
+	out := EmbedResponse{Model: m.Model}
+	counted := false
+	for _, e := range res.Embeddings {
+		out.Vectors = append(out.Vectors, e.Values)
+		if e.Statistics != nil {
+			out.Usage.InputTokens += int(e.Statistics.TokenCount)
+			counted = true
+		}
+	}
+	if !counted {
+		for _, in := range r.Input {
+			out.Usage.InputTokens += (len(in) + 3) / 4
+		}
+	}
+	return out, nil
+}
