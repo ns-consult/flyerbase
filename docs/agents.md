@@ -233,6 +233,38 @@ session's budget. Every call records `model.v1.embedded` on the caller's
 usage subject. The Gemini API reports no token counts for embeddings, so
 there the gateway estimates four bytes a token.
 
+## Semantic memory
+
+Agents recall documents by meaning through a vector index built from the
+commit log ([#227](https://github.com/ns-consult/flyerbase/issues/227)).
+[`internal/vectors`](../internal/vectors) keeps it in Postgres with
+[pgvector](https://github.com/pgvector/pgvector). A **Spec** names a top-level
+collection, the fields whose text is embedded and the embedding Model:
+
+```json
+{"collection": "events", "fields": ["title", "venue.name", "tags"], "model": "embeddings", "dimensions": 768}
+```
+
+- The **Indexer** reads the collection's document events from the start of the
+  log. It joins the fields into text: strings, numbers and lists of them, with
+  dotted paths reaching into maps. It embeds the text through the model
+  gateway's `POST /v1/embed` as a workload, and upserts one row per document
+  behind a sequence guard, so a redelivered older event changes nothing.
+- An update that leaves the embedded fields as they were is not embedded again.
+- A delete, or a document with none of the fields, becomes a tombstone that
+  search skips.
+- Each Spec is its own generation: the table `fb_vectors_{id}` and the durable
+  consumer `vectors-{id}`, where the id is a hash of the Spec. A new Model or a
+  new field list builds a new index beside the old one, which keeps serving
+  until it is switched.
+- The table has an HNSW index for cosine distance. `Store.Nearest` returns the
+  closest documents.
+
+Coming next in #227: running the indexer in `flyerbase-data` and the Helm chart,
+then search. Search will rank by cosine distance and filter by the rules, like a
+query, so an agent acting for a user cannot recall what that user cannot read.
+CI's Postgres is `pgvector/pgvector:0.8.1-pg16`.
+
 ## Prompt and model changes
 
 A change to an Agent's prompt, model, tools or budget is a new revision

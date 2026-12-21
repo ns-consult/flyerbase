@@ -1,0 +1,254 @@
+package vectors
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/testenv"
+)
+
+var scope = subject.Scope{Project: "demo", Env: "dev", Database: "default"}
+
+func TestSpec(t *testing.T) {
+	s := Spec{Collection: "events", Fields: []string{"title", "venue.name", "tags"}, Model: "embeddings", Dimensions: 64}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	doc := map[string]any{"title": " Jazz night ", "venue": map[string]any{"name": "Blue Lantern"},
+		"tags": []any{"music", 3.5, map[string]any{"x": 1}}, "owner": "alice"}
+	if got := s.Text(doc); got != "Jazz night\nBlue Lantern\nmusic, 3.5" {
+		t.Errorf("text %q", got)
+	}
+	if got := s.Text(map[string]any{"venue": "not a map"}); got != "" {
+		t.Errorf("text of nothing %q", got)
+	}
+	other := s
+	other.Model = "embeddings-v2"
+	if s.ID() == other.ID() || s.Table() == other.Table() {
+		t.Error("a new model must be a new generation")
+	}
+	for _, bad := range []Spec{
+		{Collection: "a/b", Fields: []string{"t"}, Model: "m", Dimensions: 1},
+		{Collection: "e", Model: "m", Dimensions: 1},
+		{Collection: "e", Fields: []string{"t;drop"}, Model: "m", Dimensions: 1},
+		{Collection: "e", Fields: []string{"t"}, Dimensions: 1},
+		{Collection: "e", Fields: []string{"t"}, Model: "m"},
+	} {
+		if bad.Validate() == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	if Literal([]float32{1, -0.5, 0.25}) != "[1,-0.5,0.25]" {
+		t.Error(Literal([]float32{1, -0.5, 0.25}))
+	}
+}
+
+// gateway is the real model gateway with the hash provider, behind HTTP,
+// counting the texts it embeds.
+func gateway(t *testing.T, dims int) (*GatewayEmbedder, *atomic.Int32) {
+	g := &modelgw.Gateway{
+		Models:    map[string]v1alpha1.ModelSpec{"embeddings": {Provider: "hash", Model: "hash-1", Dimensions: dims}},
+		Providers: map[string]modelgw.Provider{"hash": modelgw.Hash{}}, Budget: &modelgw.MemoryBudget{},
+		Auth: caller.Authenticator{TrustPayloadHeader: true},
+	}
+	var texts atomic.Int32
+	h := g.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body struct{ Input []string }
+		_ = json.Unmarshal(raw, &body)
+		texts.Add(int32(len(body.Input))) //nolint:gosec // small
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	claims, _ := json.Marshal(caller.Claims{Sub: "system:serviceaccount:fb-demo-dev:flyerbase-data", Kind: "workload"})
+	return &GatewayEmbedder{URL: srv.URL, Model: "embeddings", Auth: func(r *http.Request) error {
+		r.Header.Set(caller.PayloadHeader, base64.RawURLEncoding.EncodeToString(claims))
+		return nil
+	}}, &texts
+}
+
+type env struct {
+	log   *commitlog.Log
+	store *Store
+	emb   *GatewayEmbedder
+	texts *atomic.Int32
+	t     *testing.T
+}
+
+func setup(t *testing.T) *env {
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	l := &commitlog.Log{JS: js, Scope: scope}
+	if err := l.Ensure(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	emb, texts := gateway(t, 64)
+	return &env{log: l, store: &Store{Pool: pool}, emb: emb, texts: texts, t: t}
+}
+
+// run starts an indexer and returns a function that waits until it has
+// applied seq.
+func (e *env) run(spec Spec) func(seq uint64) {
+	var mu sync.Mutex
+	var applied uint64
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	ix := &Indexer{JS: e.log.JS, Scope: scope, Store: e.store, Spec: spec, Embed: e.emb,
+		OnApplied: func(seq uint64, _ int) { mu.Lock(); applied = max(applied, seq); mu.Unlock() }}
+	go func() { done <- ix.Run(ctx) }()
+	e.t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			e.t.Error(err)
+		}
+	})
+	return func(seq uint64) {
+		e.t.Helper()
+		for range 200 {
+			mu.Lock()
+			a := applied
+			mu.Unlock()
+			if a >= seq {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		e.t.Fatalf("indexer did not reach %d", seq)
+	}
+}
+
+func (e *env) write(typ, path string, expect uint64, data map[string]any) uint64 {
+	e.t.Helper()
+	ev, _ := event.New(typ, "documents/"+path, event.Origin{Source: "//test", AuthType: event.AuthUser, AuthID: "alice"},
+		event.DocumentData{New: data})
+	seq, err := e.log.Append(context.Background(), path, expect, ev)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return seq
+}
+
+func (e *env) nearest(spec Spec, q string) []Hit {
+	e.t.Helper()
+	// Straight to the hash provider, so queries are not counted as indexing.
+	res, err := modelgw.Hash{}.Embed(context.Background(), v1alpha1.ModelSpec{Dimensions: spec.Dimensions},
+		modelgw.EmbedRequest{Input: []string{q}})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	hits, err := e.store.Nearest(context.Background(), spec, res.Vectors[0], 10)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return hits
+}
+
+func paths(h []Hit) []string {
+	out := make([]string, len(h))
+	for i := range h {
+		out[i] = h[i].Path
+	}
+	return out
+}
+
+func TestIndexer(t *testing.T) {
+	e := setup(t)
+	spec := Spec{Collection: "events", Fields: []string{"title", "venue"}, Model: "embeddings", Dimensions: 64}
+	e.write(event.DocumentCreated, "events/jazz", 0, map[string]any{"title": "Jazz night", "venue": "Blue Lantern"})
+	e.write(event.DocumentCreated, "events/poetry", 0, map[string]any{"title": "Poetry slam", "venue": "Library"})
+	e.write(event.DocumentCreated, "events/empty", 0, map[string]any{"owner": "alice"})
+	e.write(event.DocumentCreated, "venues/jazz", 0, map[string]any{"title": "Jazz night"})
+	last := e.write(event.DocumentCreated, "events/market", 0, map[string]any{"title": "Farmers market", "venue": "Town square"})
+	wait := e.run(spec)
+	wait(last)
+
+	if got := paths(e.nearest(spec, "jazz at the blue lantern")); len(got) != 3 || got[0] != "events/jazz" {
+		t.Fatalf("nearest %v: want 3 events docs, events/jazz first", got)
+	}
+	if n := e.texts.Load(); n != 3 {
+		t.Errorf("embedded %d texts, want 3", n)
+	}
+
+	// An update that leaves the embedded fields alone is not re-embedded;
+	// one that changes them is.
+	seq := e.write(event.DocumentUpdated, "events/jazz", 1, map[string]any{"title": "Jazz night", "venue": "Blue Lantern", "status": "ok"})
+	wait(seq)
+	if n := e.texts.Load(); n != 3 {
+		t.Errorf("unchanged text re-embedded: %d", n)
+	}
+	seq = e.write(event.DocumentUpdated, "events/poetry", 2, map[string]any{"title": "Jazz brunch", "venue": "Blue Lantern"})
+	wait(seq)
+	if got := paths(e.nearest(spec, "jazz brunch")); got[0] != "events/poetry" {
+		t.Errorf("after update: %v", got)
+	}
+
+	// A delete leaves a tombstone that search skips.
+	seq = e.write(event.DocumentDeleted, "events/jazz", seq-1, nil)
+	wait(seq)
+	for _, p := range paths(e.nearest(spec, "jazz night")) {
+		if p == "events/jazz" {
+			t.Error("deleted document still found")
+		}
+	}
+	applied, _ := e.store.Applied(context.Background(), spec)
+	if applied < seq {
+		t.Errorf("applied %d, want %d", applied, seq)
+	}
+
+	// A changed spec is a new generation, built from the start of the log
+	// beside the old one, which is untouched.
+	v2 := Spec{Collection: "events", Fields: []string{"title"}, Model: "embeddings", Dimensions: 64}
+	e.run(v2)(seq)
+	if got := paths(e.nearest(v2, "farmers market")); len(got) != 2 || got[0] != "events/market" {
+		t.Errorf("v2: %v", got)
+	}
+	if got := e.nearest(spec, "farmers market"); len(got) != 2 {
+		t.Errorf("v1 changed: %v", got)
+	}
+}
+
+func TestReplayIsHarmless(t *testing.T) {
+	e := setup(t)
+	spec := Spec{Collection: "events", Fields: []string{"title"}, Model: "embeddings", Dimensions: 64}
+	if err := e.store.Migrate(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	embed := func(texts []string) ([][]float32, error) { return e.emb.Embed(context.Background(), texts) }
+	ctx := context.Background()
+	if _, err := e.store.apply(ctx, spec, []row{{path: "events/a", seq: 5, text: "new title"}}, 5, embed); err != nil {
+		t.Fatal(err)
+	}
+	// An older event for the same path, redelivered, changes nothing.
+	if _, err := e.store.apply(ctx, spec, []row{{path: "events/a", seq: 3, text: "old title"}}, 3, embed); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.nearest(spec, "new title"); len(got) != 1 || got[0].Distance > 1e-4 {
+		t.Errorf("replay overwrote the newer row: %+v", got)
+	}
+	if _, err := e.store.apply(ctx, spec, []row{{path: "events/a", seq: 4}}, 4, embed); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.nearest(spec, "new title"); len(got) != 1 {
+		t.Errorf("an older delete removed the newer row: %+v", got)
+	}
+	if _, err := e.store.Nearest(ctx, spec, []float32{1}, 1); err == nil {
+		t.Error("a query vector of the wrong length was accepted")
+	}
+}
