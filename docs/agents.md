@@ -61,10 +61,27 @@ text; an error result goes back to the model as an error. A session the server
 dropped is reopened once on the next call.
 
 A tool counts as a write unless the server marks it `readOnlyHint`, so shadow
-revisions and replays do not call it. Rules decisions per call and routing
-through the egress gateway are not done yet
-([#221](https://github.com/ns-consult/flyerbase/issues/221)); grant only
-servers you trust with the agent's inputs.
+revisions and replays do not call it.
+
+**Tool proxy.** [`flyerbase-tools`](../cmd/flyerbase-tools) is the egress point
+for MCP calls. `POST /v1/tools/list {server}` and
+`POST /v1/tools/call {server, tool, arguments}` take the caller's bearer token,
+reach only the servers in `-servers`, and ask the rules engine before every
+call: action `callTool` on `Tool::"{server}#{tool}"`, with attributes
+`server`, `name` and `readOnly`. An agent acting for a person is evaluated as
+the agent and as the person, as everywhere ([rules](rules.md#agents)). A
+denied call never reaches the server. A ruleset that allows agents read-only
+CRM tools:
+
+```cedar
+permit (principal is Agent, action == Action::"callTool", resource is Tool)
+when { principal.scopes.contains("crm:read") && resource.readOnly };
+```
+
+The runtime does not send its calls through the proxy yet, and agent pods can
+still reach MCP servers directly
+([#221](https://github.com/ns-consult/flyerbase/issues/221) part 2b); until
+then grant only servers you trust with the agent's inputs.
 
 ## Runtime
 
