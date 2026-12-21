@@ -11,7 +11,7 @@ images:
   digests:
     flyerbase-data: "sha256:e8523c50712539fd6fc055cc2b6c42f94ac689395199c7040de52cc647ed0f1e"
     flyerbase-dispatcher: "sha256:ac3d47658c4a27ca11617bdc3a1b30b728b9af7e180a858bf5dfdb9dcb70903b"
-    flyerbase-modelgw: "sha256:4157964ea726eac85e54efb1b99348f0f9b12ca697b8f25eca84ff586fdf9214"
+    flyerbase-modelgw: "sha256:df04f2689b7c429162852f01bd1ff9f767cbeab22c9f07a102f2ec991d2507b0"
     flyerbase-rules: "sha256:c9dbfd885efeb9041815f3a3fdb710f36be8b2bf88218b85a011b70eb4c5c148"
     flyerbase-storage: "sha256:35c8022092fbd743eddc6ffe4f9782c1e9959f327731b0949189e970ab87ddce"
 
