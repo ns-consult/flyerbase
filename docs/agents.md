@@ -78,10 +78,14 @@ permit (principal is Agent, action == Action::"callTool", resource is Tool)
 when { principal.scopes.contains("crm:read") && resource.readOnly };
 ```
 
-The runtime does not send its calls through the proxy yet, and agent pods can
-still reach MCP servers directly
-([#221](https://github.com/ns-consult/flyerbase/issues/221) part 2b); until
-then grant only servers you trust with the agent's inputs.
+Start `flyerbase-agent` with `-tools-url http://flyerbase-tools` to send MCP
+traffic through the proxy. It lists tools with the agent's own token and makes
+each call with the session's token, so the rules see the agent and the person it
+acts for. A denied call goes back to the model as an error result with the
+reason. Without `-tools-url` the runtime connects to the servers directly and no
+rules decision is made. The Helm chart does not run the proxy yet, and nothing
+stops agent pods from reaching MCP servers directly
+([#221](https://github.com/ns-consult/flyerbase/issues/221) part 2c).
 
 ## Runtime
 
