@@ -36,6 +36,8 @@ func (f *fakeData) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Header.Get("Authorization") != "Bearer good":
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"error":"denied by rule owner-only"}`))
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/search":
+		_, _ = w.Write([]byte(`{"documents":[{"path":"events/e1","distance":0.1}],"model":"embeddings"}`))
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/query":
 		_, _ = w.Write([]byte(`{"documents":[{"path":"events/e1"}]}`))
 	default:
@@ -108,7 +110,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range list.Tools {
 		ro[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 	}
-	want := map[string]bool{"data_get": true, "data_query": true, "data_create": false, "data_update": false}
+	want := map[string]bool{"data_get": true, "data_query": true, "data_search": true, "data_create": false, "data_update": false}
 	if len(ro) != len(want) {
 		t.Fatalf("tools %v, want %v", ro, want)
 	}
@@ -129,6 +131,8 @@ func TestTools(t *testing.T) {
 		{"data_get", map[string]any{"path": "events/e1"}, "GET", "/v1/documents/events/e1", nil, "events/e1"},
 		{"data_query", map[string]any{"collection": "events", "where": []any{map[string]any{"field": "owner", "op": "==", "value": "alice"}}, "limit": 5},
 			"POST", "/v1/query", map[string]any{"collection": "events", "where": []any{map[string]any{"field": "owner", "op": "==", "value": "alice"}}, "limit": float64(5)}, ""},
+		{"data_search", map[string]any{"collection": "events", "text": "jazz by the river", "limit": 3},
+			"POST", "/v1/search", map[string]any{"collection": "events", "text": "jazz by the river", "limit": float64(3)}, "events/e1"},
 		{"data_create", map[string]any{"collection": "events", "id": "e2", "data": map[string]any{"title": "Jazz"}},
 			"POST", "/v1/documents/events/e2", map[string]any{"title": "Jazz"}, "events/e2"},
 		{"data_update", map[string]any{"path": "events/e2", "fields": map[string]any{"title": "Blues", "status": "ok"}},
@@ -183,6 +187,11 @@ func TestRefusals(t *testing.T) {
 	}
 	if res := call(t, cs, "data_update", map[string]any{"path": "events/e1", "fields": map[string]any{}}); !res.IsError {
 		t.Error("empty update accepted")
+	}
+	for _, args := range []map[string]any{{"collection": "events", "text": "  "}, {"text": "jazz"}} {
+		if res := call(t, cs, "data_search", args); !res.IsError {
+			t.Errorf("search %v accepted", args)
+		}
 	}
 	if len(f.reqs) != n {
 		t.Errorf("bad input reached the Data API: %v", f.reqs[n:])

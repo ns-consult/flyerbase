@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,6 +55,7 @@ type Tool struct {
 const (
 	ToolDataGet    = "data.get"
 	ToolDataQuery  = "data.query"
+	ToolDataSearch = "data.search"
 	ToolDataCreate = "data.create"
 	ToolDataUpdate = "data.update"
 )
@@ -73,6 +75,8 @@ func BuildTools(a *v1alpha1.Agent, custom Custom) ([]Tool, error) {
 			t = dataGet(g)
 		case ToolDataQuery:
 			t = dataQuery(g)
+		case ToolDataSearch:
+			t = dataSearch(g)
 		case ToolDataCreate, ToolDataUpdate:
 			sh, err := compileShape(g)
 			if err != nil {
@@ -154,6 +158,38 @@ func dataQuery(g v1alpha1.ToolGrant) Tool {
 			}
 			var out map[string]any
 			err := env.data().do(ctx, http.MethodPost, "/v1/query", q, &out)
+			return out, err
+		},
+	}
+}
+
+// dataSearch finds documents by meaning through the Data API's search,
+// which applies the list rule to each one for the agent's caller.
+func dataSearch(g v1alpha1.ToolGrant) Tool {
+	return Tool{
+		Def: modelgw.Tool{Name: toolName(ToolDataSearch),
+			Description: "Find the documents of a collection closest in meaning to a text, closest first, each with its distance (0 is closest). Use it to recall by topic rather than by exact field values.",
+			InputSchema: schema(`{"type":"object","properties":{
+"collection":` + collectionsSchema(g) + `,
+"text":{"type":"string","description":"what to look for, in words"},
+"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["collection","text"]}`)},
+		Run: func(ctx context.Context, env Env, _ string, in json.RawMessage) (any, error) {
+			var a struct {
+				Collection string `json:"collection"`
+				Text       string `json:"text"`
+				Limit      int    `json:"limit,omitempty"`
+			}
+			if err := json.Unmarshal(in, &a); err != nil {
+				return nil, err
+			}
+			if a.Collection == "" || strings.Contains(a.Collection, "/") || strings.TrimSpace(a.Text) == "" {
+				return nil, errors.New("collection (a top-level collection) and text are required")
+			}
+			if err := collectionAllowed(g, a.Collection+"/x"); err != nil {
+				return nil, err
+			}
+			var out map[string]any
+			err := env.data().do(ctx, http.MethodPost, "/v1/search", a, &out)
 			return out, err
 		},
 	}

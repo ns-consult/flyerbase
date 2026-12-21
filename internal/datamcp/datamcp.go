@@ -77,6 +77,13 @@ type Order struct {
 	Direction string `json:"direction,omitempty" jsonschema:"asc (default) or desc"`
 }
 
+// SearchIn finds documents by meaning (POST /v1/search).
+type SearchIn struct {
+	Collection string `json:"collection"`
+	Text       string `json:"text" jsonschema:"what to look for, in words"`
+	Limit      int    `json:"limit,omitempty" jsonschema:"at most 50; default 10"`
+}
+
 // CreateIn creates a document.
 type CreateIn struct {
 	Collection string         `json:"collection"`
@@ -107,6 +114,14 @@ func (s *Server) mcpServer() *mcp.Server {
 				return nil, nil, fmt.Errorf("collection is required")
 			}
 			out, err := s.call(ctx, req, http.MethodPost, "/v1/query", in)
+			return nil, out, err
+		})
+	mcp.AddTool(srv, &mcp.Tool{Name: "data_search", Description: "Find the documents of a collection closest in meaning to a text, closest first, each with its distance. Needs a vector index for the collection.", Annotations: ro},
+		func(ctx context.Context, req *mcp.CallToolRequest, in SearchIn) (*mcp.CallToolResult, Doc, error) {
+			if in.Collection == "" || strings.TrimSpace(in.Text) == "" {
+				return nil, nil, fmt.Errorf("collection and text are required")
+			}
+			out, err := s.call(ctx, req, http.MethodPost, "/v1/search", in)
 			return nil, out, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "data_create", Description: "Create a document in a collection. Returns it, with its path."},
