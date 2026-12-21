@@ -41,6 +41,31 @@ Platform tools: `data.get`, `data.query` (the [Query API](data-api.md)),
 and, for `data.update`, to `fields`. Programs can register custom tools by
 name beside these.
 
+### MCP tools
+
+A grant can name one tool of a remote [MCP](https://modelcontextprotocol.io/)
+server, reached over streamable HTTP:
+
+```yaml
+  tools:
+    - mcp: { server: https://crm.internal/mcp, tool: lookup_customer }
+    - mcp: { server: https://crm.internal/mcp, tool: add_note, name: crm_note }
+```
+
+At start the runtime opens one session per server, takes each granted tool's
+description and input schema from the server's `tools/list`, and refuses to
+start if a granted tool is missing. The model calls it as `name` (default
+`mcp_{tool}`). Calls are bracketed by `tool.v1.called` and `tool.v1.returned`
+like every tool. The answer is the result's structured content, or else its
+text; an error result goes back to the model as an error. A session the server
+dropped is reopened once on the next call.
+
+A tool counts as a write unless the server marks it `readOnlyHint`, so shadow
+revisions and replays do not call it. Rules decisions per call and routing
+through the egress gateway are not done yet
+([#221](https://github.com/ns-consult/flyerbase/issues/221)); grant only
+servers you trust with the agent's inputs.
+
 ## Runtime
 
 `flyerbase-agent` serves binary-mode CloudEvents from the trigger
@@ -72,7 +97,8 @@ denials go back to the model as error results with the reason, so it can
 correct itself.
 
 **Shadow mode** runs a revision on the same events without effects: tools
-that write are not called, and steps are recorded as `agent.v1.shadowStep`
+that write (`data.create`, `data.update`, MCP tools not marked read-only) are
+not called, and steps are recorded as `agent.v1.shadowStep`
 for comparison with the live revision. `-shadow` runs a whole replica that
 way; the rollout router below shadows one revision next to another.
 

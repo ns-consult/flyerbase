@@ -108,15 +108,19 @@ func replayOne(ctx context.Context, rt *Runtime, trg *event.Event) Run {
 		r.Error = err.Error()
 		return r
 	}
-	r.Writes = writesOf(s.Steps)
+	r.Writes = writesOf(s.Steps, rt.Tools)
 	return r
 }
 
-func writesOf(steps []Step) []Write {
+func writesOf(steps []Step, tools []Tool) []Write {
+	writes := map[string]bool{}
+	for _, t := range tools {
+		writes[t.Def.Name] = t.Writes
+	}
 	var out []Write
 	for _, st := range steps {
 		for _, p := range st.Content {
-			if p.Type == modelgw.ToolUse && writes(p.Name) {
+			if p.Type == modelgw.ToolUse && writes[p.Name] {
 				out = append(out, Write{Tool: p.Name, Input: p.Input})
 			}
 		}

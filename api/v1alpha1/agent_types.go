@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -78,10 +80,13 @@ type Trigger struct {
 	Subject string `json:"subject,omitempty"`
 }
 
-// ToolGrant grants one tool.
+// ToolGrant grants one tool: a platform or custom tool by name, or one
+// tool of a remote MCP server.
 type ToolGrant struct {
 	// Platform names a built-in tool, such as data.get or data.query.
 	Platform string `json:"platform,omitempty"`
+	// MCP grants one tool of a remote MCP server.
+	MCP *MCPTool `json:"mcp,omitempty"`
 	// Collections limits data tools to these collections.
 	Collections []string `json:"collections,omitempty"`
 	// Fields limits data.update to these fields.
@@ -97,6 +102,41 @@ type ToolGrant struct {
 	// ${trigger.id}, ${trigger.subject}, ${object.bucket}, ${object.name}
 	// and ${now}.
 	Set map[string]string `json:"set,omitempty"`
+}
+
+// MCPTool names one tool of an MCP server reached over streamable HTTP.
+type MCPTool struct {
+	// Server is the server's endpoint URL.
+	Server string `json:"server"`
+	// Tool is the tool's name on the server.
+	Tool string `json:"tool"`
+	// Name is what the model calls it (default mcp_{tool}). Letters,
+	// digits, _ and - only.
+	Name string `json:"name,omitempty"`
+}
+
+// ToolName is the name the model sees for this MCP tool.
+func (m MCPTool) ToolName() string {
+	if m.Name != "" {
+		return m.Name
+	}
+	return "mcp_" + m.Tool
+}
+
+var modelToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func (m MCPTool) validate() []string {
+	var errs []string
+	if u, err := url.Parse(m.Server); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		errs = append(errs, fmt.Sprintf("mcp.server %q must be an http(s) URL", m.Server))
+	}
+	if m.Tool == "" {
+		errs = append(errs, "mcp.tool is required")
+	}
+	if !modelToolName.MatchString(m.ToolName()) {
+		errs = append(errs, fmt.Sprintf("mcp tool name %q: letters, digits, _ and - only, at most 64", m.ToolName()))
+	}
+	return errs
 }
 
 // Delegation modes.
@@ -219,8 +259,15 @@ func (a *Agent) Validate() error {
 		errs = append(errs, fmt.Sprintf("spec.delegation.mode must be %q or %q", OnBehalfOf, Self))
 	}
 	for i, t := range a.Spec.Tools {
-		if t.Platform == "" {
-			errs = append(errs, fmt.Sprintf("spec.tools[%d]: platform is required", i))
+		switch {
+		case t.Platform == "" && t.MCP == nil:
+			errs = append(errs, fmt.Sprintf("spec.tools[%d]: platform or mcp is required", i))
+		case t.Platform != "" && t.MCP != nil:
+			errs = append(errs, fmt.Sprintf("spec.tools[%d]: platform and mcp are exclusive", i))
+		case t.MCP != nil:
+			for _, e := range t.MCP.validate() {
+				errs = append(errs, fmt.Sprintf("spec.tools[%d]: %s", i, e))
+			}
 		}
 	}
 	// A revision whose declared reads the schemas don't serve is refused,

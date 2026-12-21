@@ -285,14 +285,10 @@ func (rt *Runtime) call(ctx context.Context, env Env, tools map[string]Tool, use
 		return result(nil, fmt.Errorf("no tool %q is granted to this agent", use.Name))
 	case overBudget:
 		return result(nil, errors.New("tool call budget for this session is used up; finish with what you have"))
-	case rt.Shadow && writes(use.Name):
+	case rt.Shadow && t.Writes:
 		return result(map[string]any{"dryRun": true, "note": "shadow revision: not written"}, nil)
 	}
 	return result(t.Run(ctx, env, use.ID, use.Input))
-}
-
-func writes(name string) bool {
-	return name == toolName(ToolDataCreate) || name == toolName(ToolDataUpdate)
 }
 
 // firstMessage describes the trigger to the model. Event content is data,
