@@ -16,7 +16,7 @@ func releaseSpec() Spec {
 }
 
 func TestReleaseMovesMembersTogether(t *testing.T) {
-	c, fnRouter, m, _, ck := newRig()
+	c, fnRouter, m, _, ck := newRig(t)
 	rules := &fakeRouter{}
 	c.Routers[KindRuleSet] = rules
 	r := &Rollout{Spec: releaseSpec()}
@@ -34,7 +34,7 @@ func TestReleaseMovesMembersTogether(t *testing.T) {
 }
 
 func TestReleaseRouteErrorStillMovesOthers(t *testing.T) {
-	c, fnRouter, _, _, _ := newRig()
+	c, fnRouter, _, _, _ := newRig(t)
 	rules := &fakeRouter{fail: errors.New("down")}
 	c.Routers[KindRuleSet] = rules
 	r := &Rollout{Spec: releaseSpec()}
@@ -63,7 +63,7 @@ func TestReleaseValidationAndBusy(t *testing.T) {
 		t.Fatal("members on a non-release")
 	}
 
-	c, _, _, _, _ := newRig()
+	c, _, _, _, _ := newRig(t)
 	c.Routers[KindRuleSet] = &fakeRouter{}
 	m := NewManager(c)
 	if _, err := m.Start(context.Background(), releaseSpec()); err != nil {
