@@ -19,10 +19,18 @@ entity Tool = {
   readOnly: Bool,
 };
 
+// A person's decision on a risk: high tool call (docs/agents.md, Approvals).
+entity Approval = {
+  decision: String,
+  agent: String,
+  tool: String,
+};
+
 type RequestContext = {
   now: datetime,
   hops?: Long,
   onBehalfOf?: String,
+  approval?: Approval,         // the approval the call runs under
 };
 
 action callTool appliesTo {

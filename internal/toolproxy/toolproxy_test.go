@@ -11,9 +11,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cedar-policy/cedar-go/types"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/mcpclient"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
@@ -23,9 +25,10 @@ type in struct {
 }
 
 type fixture struct {
-	proxy *httptest.Server
-	crm   string
-	notes atomic.Int32
+	proxy   *httptest.Server
+	crm     string
+	notes   atomic.Int32
+	refunds atomic.Int32
 }
 
 func setup(t *testing.T) *fixture {
@@ -41,6 +44,11 @@ func setup(t *testing.T) *fixture {
 			f.notes.Add(1)
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "noted"}}}, nil, nil
 		})
+	mcp.AddTool(s, &mcp.Tool{Name: "refund"},
+		func(_ context.Context, _ *mcp.CallToolRequest, _ in) (*mcp.CallToolResult, any, error) {
+			f.refunds.Add(1)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "refunded"}}}, nil, nil
+		})
 	mcp.AddTool(s, &mcp.Tool{Name: "fails", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		func(context.Context, *mcp.CallToolRequest, in) (*mcp.CallToolResult, any, error) {
 			return nil, nil, errors.New("closed today")
@@ -55,7 +63,15 @@ func setup(t *testing.T) *fixture {
 	}
 	srv := &mcpclient.Server{Endpoint: crm.URL}
 	t.Cleanup(srv.Close)
-	p := &Proxy{Servers: map[string]*mcpclient.Server{crm.URL: srv}, Rules: rules.New(rs), TrustPayloadHeader: true}
+	eng := rules.New(rs)
+	approval := func(decision string) rules.Loaded {
+		return rules.Loaded{Attrs: map[string]any{"decision": decision, "agent": "triage", "tool": "mcp_refund"}}
+	}
+	eng.Loader = rules.MapLoader{
+		types.NewEntityUID("Approval", "ap-ok"):     approval("granted"),
+		types.NewEntityUID("Approval", "ap-denied"): approval("denied"),
+	}
+	p := &Proxy{Servers: map[string]*mcpclient.Server{crm.URL: srv}, Rules: eng, TrustPayloadHeader: true}
 	f.proxy = httptest.NewServer(p.Handler())
 	t.Cleanup(f.proxy.Close)
 	return f
@@ -76,10 +92,18 @@ var (
 
 func (f *fixture) post(t *testing.T, who *caller.Claims, path string, body any) (int, map[string]any) {
 	t.Helper()
+	return f.postWith(t, who, "", path, body)
+}
+
+func (f *fixture) postWith(t *testing.T, who *caller.Claims, approval, path string, body any) (int, map[string]any) {
+	t.Helper()
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequest(http.MethodPost, f.proxy.URL+path, bytes.NewReader(b))
 	if who != nil {
 		req.Header.Set(caller.PayloadHeader, token(*who))
+	}
+	if approval != "" {
+		req.Header.Set(dataapi.HeaderApproval, approval)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -134,10 +158,42 @@ func TestCall(t *testing.T) {
 	}
 }
 
+// A refund runs only under a granted approval the rules engine can load.
+func TestCallUnderApproval(t *testing.T) {
+	f := setup(t)
+	refunder := caller.Claims{Sub: "triage", Kind: "agent", Scope: "crm:refund", ActOnBehalf: "sam", OboRoles: []string{"sales"}}
+	refund := map[string]any{"server": f.crm, "tool": "refund", "arguments": map[string]string{"customer": "c1"}}
+	for approval, want := range map[string]int{
+		"":           403, // no approval
+		"ap-denied":  403,
+		"ap-made-up": 403, // loads nothing
+		"bad id!":    400,
+	} {
+		if code, out := f.postWith(t, &refunder, approval, "/v1/tools/call", refund); code != want {
+			t.Errorf("approval %q: %d %v, want %d", approval, code, out, want)
+		}
+	}
+	if f.refunds.Load() != 0 {
+		t.Fatalf("an unapproved refund reached the server %d times", f.refunds.Load())
+	}
+	// Both halves see the approval: the agent's grant and the salesperson's.
+	if code, out := f.postWith(t, &refunder, "ap-ok", "/v1/tools/call", refund); code != 200 || f.refunds.Load() != 1 {
+		t.Fatalf("approved refund: %d %v", code, out)
+	}
+	// A person calling directly is held to the same forbid.
+	if code, _ := f.post(t, &salesHuman, "/v1/tools/call", refund); code != 403 {
+		t.Fatalf("unapproved refund by a person: %d", code)
+	}
+	// An approval does not widen the grant: without crm:refund, no refund.
+	if code, _ := f.postWith(t, &reader, "ap-ok", "/v1/tools/call", refund); code != 403 {
+		t.Fatalf("approved refund without the scope: %d", code)
+	}
+}
+
 func TestList(t *testing.T) {
 	f := setup(t)
 	code, out := f.post(t, &reader, "/v1/tools/list", map[string]any{"server": f.crm})
-	if tools, _ := out["tools"].([]any); code != 200 || len(tools) != 3 {
+	if tools, _ := out["tools"].([]any); code != 200 || len(tools) != 4 {
 		t.Fatalf("list: %d %v", code, out)
 	}
 	if code, _ := f.post(t, nil, "/v1/tools/list", map[string]any{"server": f.crm}); code != 401 {
