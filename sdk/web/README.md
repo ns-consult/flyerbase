@@ -45,6 +45,7 @@ const stop = db
 | `doc(p).get({minVersion})` | `GET /v1/documents/{p}`; a missing document is a snapshot with `exists` false. |
 | `create`, `set`, `update`, `delete` | `POST`, `PUT`, `PATCH ?updateMask=`, `DELETE`; `{ifVersion}` sends `If-Match`. |
 | `query.get()` | `POST /v1/query`; `nextCursor` and `startAfter` page through results. |
+| `collection(c).search(text, {limit, minVersion})` | `POST /v1/search`: the documents closest in meaning, as `{hits: [{doc, distance}], model}`; needs a [vector index](../../docs/agents.md#semantic-memory) of the collection. |
 | `batch().commit()` | `POST /v1/batch`: all writes or none. |
 | `runTransaction(fn)` | Reads record their versions; `POST /v1/transactions/commit`; `fn` runs again on 409 (5 attempts). |
 | `onSnapshot` | `GET /v1/listen` over server-sent events, read with `fetch` so the token goes in the `Authorization` header. |
@@ -176,7 +177,9 @@ npm test   # unit tests; integration tests run with FLYERBASE_TEST_PG set
 The integration tests start `flyerbase-emulator`
 ([`cmd/flyerbase-emulator`](../../cmd/flyerbase-emulator)): embedded NATS, the
 projection, the rules engine, the Data API and the realtime gateway in one
-process, with unsigned tokens accepted. Set `FLYERBASE_EMULATOR` to a built
+process, with unsigned tokens accepted. With `-vectors specs.json` it also
+indexes those collections and serves search, embedding with the deterministic
+`hash` provider in process, so no model is needed. Set `FLYERBASE_EMULATOR` to a built
 binary, or the tests use `go run`. It needs a Postgres; each run gets a fresh
 schema.
 

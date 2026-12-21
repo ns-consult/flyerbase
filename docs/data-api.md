@@ -178,6 +178,8 @@ see. `limit` is 10 by default and at most 50, and about four candidates are
 ranked per result asked for. When the rules deny most of a collection, a page
 can come back short.
 
+The web SDK calls it as `collection("events").search(text, {limit})`.
+
 The index follows the log on its own. `minVersion` waits for the projection
 like a query does, but a document written moments ago may not be indexed yet.
 

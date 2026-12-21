@@ -304,7 +304,9 @@ recalls only what that user can read.
 
 Agents search with the `data.search` platform tool, which a grant can limit to
 `collections`, and agents outside the runtime with `data_search` over
-[MCP](#mcp-tools). Coming next in #227: the web SDK's `search()`.
+[MCP](#mcp-tools). Apps call it with the web SDK's `collection(c).search(text)`, and
+`flyerbase-emulator -vectors specs.json` serves it locally with the `hash`
+provider.
 
 ## Prompt and model changes
 
