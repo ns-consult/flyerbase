@@ -30,6 +30,7 @@ var (
 type stack struct {
 	srv *httptest.Server
 	log *commitlog.Log
+	api *dataapi.API
 }
 
 // dataStack runs the Data API with the demo rules over an embedded NATS and
@@ -70,7 +71,7 @@ func dataStack(t *testing.T) stack {
 		Domain: map[string]dataapi.DomainEvents{"approvals": dataapi.ApprovalEvents}}
 	srv := httptest.NewServer(openapitest.DataAPI(t, api.Handler()))
 	t.Cleanup(srv.Close)
-	return stack{srv: srv, log: l}
+	return stack{srv: srv, log: l, api: api}
 }
 
 func (s stack) do(t *testing.T, claims caller.Claims, method, path string, body any, cause *dataapi.Cause) (int, map[string]any) {

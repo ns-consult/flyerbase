@@ -418,6 +418,52 @@
         }
       }
     },
+    "/v1/search": {
+      "post": {
+        "summary": "Semantic search: the documents of one collection closest in meaning to a text",
+        "description": "Needs a vector index for the collection (flyerbase-data -vectors). Results are the closest documents the caller may list, closest first; each passes the list rule with context.search = true.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The closest documents the caller may list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/v1/batch": {
       "post": {
         "summary": "Commit up to 500 writes, all or none",
@@ -1032,6 +1078,84 @@
             }
           }
         }
+      },
+      "SearchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "collection",
+          "text"
+        ],
+        "properties": {
+          "collection": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192,
+            "description": "What to search for, embedded with the index's Model."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50,
+            "description": "Results to return; 0 or absent means 10."
+          },
+          "minVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Wait until the projection has applied this version (read-your-writes)."
+          }
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "required": [
+          "documents",
+          "model"
+        ],
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            }
+          },
+          "model": {
+            "type": "string",
+            "description": "The embedding Model of the index that answered."
+          }
+        }
+      },
+      "SearchHit": {
+        "type": "object",
+        "required": [
+          "path",
+          "data",
+          "version",
+          "distance"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DocumentData"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "distance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "description": "Cosine distance to the text: 0 is the same direction."
+          }
+        },
+        "description": "A document with its distance to the search text."
       }
     }
   }

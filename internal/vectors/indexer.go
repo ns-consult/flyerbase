@@ -162,8 +162,8 @@ func (ix *Indexer) consumer(ctx context.Context) (jetstream.Consumer, error) {
 	})
 }
 
-// GatewayEmbedder calls the model gateway's POST /v1/embed with task
-// document.
+// GatewayEmbedder calls the model gateway's POST /v1/embed: task document
+// for indexing (Model), task query for search (EmbedQuery).
 type GatewayEmbedder struct {
 	// URL is the gateway's base URL, such as http://flyerbase-modelgw:8080.
 	URL   string
@@ -175,7 +175,24 @@ type GatewayEmbedder struct {
 
 // Embed implements Embedder.
 func (g *GatewayEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	body, _ := json.Marshal(map[string]any{"model": g.Model, "input": texts, "task": "document"})
+	return g.embed(ctx, g.Model, "document", texts)
+}
+
+// EmbedQuery embeds search text with model (task query), for the Data
+// API's search.
+func (g *GatewayEmbedder) EmbedQuery(ctx context.Context, model, text string) ([]float32, error) {
+	out, err := g.embed(ctx, model, "query", []string{text})
+	if err != nil {
+		return nil, err
+	}
+	if len(out) != 1 {
+		return nil, fmt.Errorf("model gateway: %d vectors for 1 text", len(out))
+	}
+	return out[0], nil
+}
+
+func (g *GatewayEmbedder) embed(ctx context.Context, model, task string, texts []string) ([][]float32, error) {
+	body, _ := json.Marshal(map[string]any{"model": model, "input": texts, "task": task})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(g.URL, "/")+"/v1/embed", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
