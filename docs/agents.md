@@ -83,9 +83,17 @@ traffic through the proxy. It lists tools with the agent's own token and makes
 each call with the session's token, so the rules see the agent and the person it
 acts for. A denied call goes back to the model as an error result with the
 reason. Without `-tools-url` the runtime connects to the servers directly and no
-rules decision is made. The Helm chart does not run the proxy yet, and nothing
-stops agent pods from reaching MCP servers directly
-([#221](https://github.com/ns-consult/flyerbase/issues/221) part 2c).
+rules decision is made.
+
+In the Helm chart, set `tools.enabled` and list the MCP endpoints in
+`tools.servers`. The chart then runs `flyerbase-tools`, starts every agent with
+`-tools-url=http://flyerbase-tools:8080`, and adds the NetworkPolicy
+`flyerbase-agents-egress`: agent pods may open connections inside the cluster
+and to DNS only, so an MCP server outside the cluster is reachable only through
+the proxy. If the agents reach something else outside the cluster, such as the
+Auth API by its public URL, add egress rules for it in `tools.extraAgentEgress`,
+or turn the policy off with `tools.restrictAgentEgress: false`. The policy needs
+a network plugin that enforces NetworkPolicy.
 
 ## Runtime
 

@@ -18,7 +18,7 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging flyerbase-hibernate)
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging flyerbase-hibernate flyerbase-tools)
 OUT=$ROOT/.dev/e2e
 mkdir -p "$OUT"
 cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"

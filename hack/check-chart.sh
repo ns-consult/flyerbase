@@ -42,6 +42,20 @@ render -f "$ROOT/hack/e2e/values.yaml" --set postgres.hibernate.enabled=true | c
 if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.hibernate.enabled=true --set postgres.create=false --set postgres.existingSecret=pg >/dev/null 2>&1; then
   echo "rendered hibernation without the chart's own Cluster" >&2; exit 1
 fi
+echo "-- tools proxy with agents"
+TOOLS=(-f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set 'tools.servers={https://crm.example.com/mcp}'
+  --set 'agents[0].name=a' --set 'agents[0].image=i' --set 'agents[0].program=/p' --set 'agents[0].manifest=/m'
+  --set 'agents[0].trigger.storage.bucket=b')
+render "${TOOLS[@]}" | check
+render "${TOOLS[@]}" | grep -q -- '-tools-url=http://flyerbase-tools:8080' || { echo "agents miss -tools-url" >&2; exit 1; }
+render "${TOOLS[@]}" | grep -q 'name: flyerbase-agents-egress' || { echo "no agent egress policy" >&2; exit 1; }
+if render "${TOOLS[@]}" --set tools.restrictAgentEgress=false | grep -q 'kind: NetworkPolicy'; then
+  echo "egress policy rendered with restrictAgentEgress=false" >&2; exit 1
+fi
+echo "-- tools without servers must fail"
+if render -f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set tools.servers=null >/dev/null 2>&1; then
+  echo "rendered tools without servers" >&2; exit 1
+fi
 echo "-- envs (deploy/envs)"
 for dir in "$ROOT"/deploy/envs/*/; do
   [ -f "$dir/env.yaml" ] || continue
