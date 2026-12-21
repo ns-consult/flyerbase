@@ -84,6 +84,8 @@ type API struct {
 	// Activity, if set, is touched on every API request, so a hibernated
 	// projection database wakes on demand (internal/hibernate).
 	Activity interface{ Touch(context.Context) }
+	// Vectors, if set, serves POST /v1/search over the vector indexes.
+	Vectors *Search
 }
 
 // Principal is the caller, as verified at the edge and again here.

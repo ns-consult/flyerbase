@@ -155,6 +155,32 @@ ones, without asking for either. Firestore rejects such a query instead.
 - A rules service without the plan endpoint gets Firestore's behaviour: a query
   that could return a document the caller may not list is rejected with 403.
 
+## Search
+
+`POST /v1/search {collection, text, limit, minVersion}` returns the documents
+of a collection closest in meaning to `text`, closest first, each with its
+cosine `distance` (0 is the same direction, 2 the opposite). It needs a vector
+index for the collection ([semantic memory](agents.md#semantic-memory)); without
+one it answers 404.
+
+```json
+{"collection": "events", "text": "jazz at the blue lantern", "limit": 5}
+```
+
+```json
+{"documents": [{"path": "events/a1", "data": {"title": "Jazz night"}, "version": 42, "distance": 0.08}], "model": "embeddings"}
+```
+
+Retrieval is authorized like any read. Each candidate passes the `list` rule,
+with `context.limit` and `context.search` set, and documents the caller may not
+list are left out. An agent acting for a user finds only what that user may
+see. `limit` is 10 by default and at most 50, and about four candidates are
+ranked per result asked for. When the rules deny most of a collection, a page
+can come back short.
+
+The index follows the log on its own. `minVersion` waits for the projection
+like a query does, but a document written moments ago may not be indexed yet.
+
 ## Batches and transactions
 
 ```json

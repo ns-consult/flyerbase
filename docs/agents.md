@@ -291,9 +291,14 @@ so the chart installs it with the cluster (`postInitApplicationSQL`). CloudNativ
 before vectors were enabled, run `CREATE EXTENSION vector` once as the
 superuser. CI's Postgres is `pgvector/pgvector:0.8.1-pg16`.
 
-Coming next in #227: search. It will rank by cosine distance and filter by the
-rules, like a query, so an agent acting for a user cannot recall what that user
-cannot read.
+**Search.** The Data API's [`POST /v1/search`](data-api.md#search) embeds the
+text with the index's Model (task `query`) and ranks the documents by cosine
+distance. Each one then passes the `list` rule, so an agent acting for a user
+recalls only what that user can read.
+
+Coming next in #227: running search from `flyerbase-data` and the chart (the
+first Spec listed for a collection will serve its search), the web SDK's
+`search()`, a `data.search` platform tool, and `data_search` over MCP.
 
 ## Prompt and model changes
 
