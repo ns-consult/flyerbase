@@ -16,6 +16,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/vectors"
 )
@@ -42,7 +43,8 @@ func loadVectorSpecs(path string) ([]vectors.Spec, error) {
 // embedAuth is how the indexers prove who they are to the model gateway:
 // the workload's own token from the Auth API, exchanged for its service
 // account token; or, in local development (-trust-payload-header), unsigned
-// workload claims.
+// workload claims. The same identity embeds documents (indexers) and
+// search queries (the Data API).
 func embedAuth(o vectorOpts) (func(*http.Request) error, error) {
 	if o.trustHeader && o.authURL == "" {
 		claims, _ := json.Marshal(caller.Claims{Sub: "flyerbase-vectors", Kind: "workload"})
@@ -61,6 +63,24 @@ func embedAuth(o vectorOpts) (func(*http.Request) error, error) {
 		c.Apply(r)
 		return nil
 	}, nil
+}
+
+// searchFor is the Data API's search over specs: the first Spec listed for
+// a collection serves it, and queries are embedded through the model
+// gateway as this workload.
+func searchFor(pool *pgxpool.Pool, specs []vectors.Spec, o vectorOpts) (*dataapi.Search, error) {
+	auth, err := embedAuth(o)
+	if err != nil {
+		return nil, err
+	}
+	s := &dataapi.Search{Store: &vectors.Store{Pool: pool}, Specs: map[string]vectors.Spec{},
+		Embed: &vectors.GatewayEmbedder{URL: o.modelgwURL, Auth: auth}}
+	for _, spec := range specs {
+		if _, ok := s.Specs[spec.Collection]; !ok {
+			s.Specs[spec.Collection] = spec
+		}
+	}
+	return s, nil
 }
 
 // startVectors runs one indexer per Spec, each restarted if it stops.

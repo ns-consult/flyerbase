@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ns-consult/flyerbase/internal/vectors"
 )
 
 func TestLoadVectorSpecs(t *testing.T) {
@@ -72,5 +74,26 @@ func TestEmbedAuth(t *testing.T) {
 	bad, _ := embedAuth(vectorOpts{authURL: authAPI.URL, saToken: filepath.Join(t.TempDir(), "none")})
 	if err := bad(httptest.NewRequest(http.MethodPost, "/v1/embed", nil)); err == nil {
 		t.Error("a missing service account token was accepted")
+	}
+}
+
+func TestSearchFor(t *testing.T) {
+	specs := []vectors.Spec{
+		{Collection: "events", Fields: []string{"title"}, Model: "embeddings", Dimensions: 768},
+		{Collection: "events", Fields: []string{"title", "venue"}, Model: "embeddings-v2", Dimensions: 768},
+		{Collection: "venues", Fields: []string{"name"}, Model: "embeddings", Dimensions: 768},
+	}
+	s, err := searchFor(nil, specs, vectorOpts{trustHeader: true, modelgwURL: "http://modelgw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Specs) != 2 || s.Specs["events"].Model != "embeddings" || s.Specs["venues"].Model != "embeddings" {
+		t.Fatalf("the first Spec per collection must serve search: %+v", s.Specs)
+	}
+	if s.Store == nil || s.Embed == nil {
+		t.Fatal("search without a store or an embedder")
+	}
+	if _, err := searchFor(nil, specs, vectorOpts{}); err == nil {
+		t.Fatal("search without -auth or -trust-payload-header was accepted")
 	}
 }

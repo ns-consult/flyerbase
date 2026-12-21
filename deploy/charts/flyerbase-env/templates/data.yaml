@@ -42,7 +42,15 @@ spec:
         {{- include "fb.labels" $ctx | nindent 8 }}
       annotations:
         {{- include "fb.scrape" "8080" | nindent 8 }}
+        {{- if .Values.vectors.enabled }}
+        checksum/vector-specs: {{ toJson .Values.vectors.specs | sha256sum }}
+        {{- end }}
     spec:
+      {{- if .Values.vectors.enabled }}
+      # Search embeds queries through the model gateway as the vector
+      # indexer's workload (templates/vectors.yaml).
+      serviceAccountName: {{ .Values.vectors.serviceAccount }}
+      {{- end }}
       {{- include "fb.podSecurity" . | nindent 6 }}
       containers:
         - name: data
@@ -68,6 +76,12 @@ spec:
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}
+            {{- if .Values.vectors.enabled }}
+            - -vectors=/etc/flyerbase/vectors/vectors.json
+            - -modelgw=http://flyerbase-modelgw:8080
+            - -auth={{ .Values.auth.url | default .Values.auth.issuer }}
+            - -sa-token=/var/run/secrets/flyerbase/token
+            {{- end }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
           env:
             - name: PG_URI
@@ -86,15 +100,39 @@ spec:
           resources:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if .Values.data.indexes }}
+          {{- if or .Values.data.indexes .Values.vectors.enabled }}
           volumeMounts:
+            {{- if .Values.data.indexes }}
             - name: indexes
               mountPath: /etc/flyerbase/indexes
               readOnly: true
+            {{- end }}
+            {{- if .Values.vectors.enabled }}
+            - name: vector-specs
+              mountPath: /etc/flyerbase/vectors
+              readOnly: true
+            - name: flyerbase-token
+              mountPath: /var/run/secrets/flyerbase
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if .Values.data.indexes }}
+      {{- if or .Values.data.indexes .Values.vectors.enabled }}
       volumes:
+        {{- if .Values.data.indexes }}
         - name: indexes
           configMap:
             name: {{ .Release.Name }}-indexes
+        {{- end }}
+        {{- if .Values.vectors.enabled }}
+        - name: vector-specs
+          configMap:
+            name: {{ .Release.Name }}-vectors
+        - name: flyerbase-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: flyerbase-auth
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
       {{- end }}

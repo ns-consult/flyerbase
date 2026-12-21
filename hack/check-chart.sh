@@ -66,6 +66,22 @@ for want in '-vectors=/etc/flyerbase/vectors/vectors.json' 'CREATE EXTENSION IF 
   'imageName: ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm' '"collection":"events"'; do
   grep -qF -- "$want" <<<"$VOUT" || { echo "vectors render lacks $want" >&2; exit 1; }
 done
+# The indexer runs in one pod; every Data API replica serves search from the
+# same specs, as the same workload.
+INDEXER=$(awk '/^# Source: .*templates\/vectors.yaml/{p=1} /^# Source: /&&!/vectors.yaml/{p=0} p' <<<"$VOUT")
+DATA=$(awk '/^# Source: .*templates\/data.yaml/{p=1} /^# Source: /&&!/data.yaml/{p=0} p' <<<"$VOUT")
+grep -qF -- '-index-vectors' <<<"$INDEXER" || { echo "vectors indexer lacks -index-vectors" >&2; exit 1; }
+if grep -qF -- '-index-vectors' <<<"$DATA"; then echo "flyerbase-data indexes vectors in every replica" >&2; exit 1; fi
+for want in '-vectors=/etc/flyerbase/vectors/vectors.json' '-sa-token=/var/run/secrets/flyerbase/token' \
+  'serviceAccountName: flyerbase-vectors' 'audience: flyerbase-auth'; do
+  grep -qF -- "$want" <<<"$DATA" || { echo "flyerbase-data search lacks $want" >&2; exit 1; }
+done
+# Composite indexes and vector specs mount side by side.
+render "${VECTORS[@]}" --set-json 'data.indexes="{\"indexes\":[]}"' | check
+IOUT=$(render "${VECTORS[@]}" --set-json 'data.indexes="{\"indexes\":[]}"')
+for want in 'mountPath: /etc/flyerbase/indexes' 'mountPath: /etc/flyerbase/vectors' '-indexes=/etc/flyerbase/indexes/indexes.json'; do
+  grep -qF -- "$want" <<<"$IOUT" || { echo "indexes and vectors render lacks $want" >&2; exit 1; }
+done
 if render -f "$ROOT/hack/e2e/values.yaml" --set vectors.enabled=true >/dev/null 2>&1; then
   echo "rendered vectors without specs" >&2; exit 1
 fi
