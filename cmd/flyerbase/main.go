@@ -19,7 +19,8 @@ const usage = `usage: flyerbase <command>
   config      publish, inspect and roll back flag sets (flyerbase config -h)
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
   users       import users from a Firebase Auth export (flyerbase users -h)
-  storage     register objects copied into the store (flyerbase storage -h)`
+  storage     register objects copied into the store (flyerbase storage -h)
+  schema      check event schema changes against a base (flyerbase schema diff -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -65,6 +66,11 @@ func main() {
 	case "storage":
 		if err := storageCmd(os.Args[2:], os.Stdout, nil, nil); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase storage:", err)
+			os.Exit(1)
+		}
+	case "schema":
+		if err := schemaCmd(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase schema:", err)
 			os.Exit(1)
 		}
 	case "users":

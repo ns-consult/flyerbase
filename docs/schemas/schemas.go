@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 	"sync"
 
@@ -25,41 +26,57 @@ const Base = "https://flyerbase.dev/schemas/"
 // ErrInvalid wraps every validation failure.
 var ErrInvalid = errors.New("event does not match its schema")
 
-type set struct {
+// Set is a loaded set of schemas: the envelope and the data schema of
+// each event type in events/index.json.
+type Set struct {
 	envelope *jsonschema.Resolved
 	data     map[string]*jsonschema.Resolved // event type -> data schema
 	uris     map[string]string               // event type -> $id
 }
 
-var load = sync.OnceValues(func() (*set, error) {
-	s := &set{data: map[string]*jsonschema.Resolved{}, uris: map[string]string{}}
-	env, _, err := compile("event-v1.schema.json")
+var load = sync.OnceValues(func() (*Set, error) { return Load(files) })
+
+// Load reads a schema set laid out like this directory: event-v1.schema.json
+// and events/index.json with the files it names. flyerbase schema diff uses
+// it to check events against a set other than the embedded one.
+func Load(fsys fs.FS) (*Set, error) {
+	s := &Set{data: map[string]*jsonschema.Resolved{}, uris: map[string]string{}}
+	env, _, err := compile(fsys, "event-v1.schema.json")
 	if err != nil {
 		return nil, err
 	}
 	s.envelope = env
-	var idx struct {
-		Types map[string]string `json:"types"`
-	}
-	b, err := files.ReadFile("events/index.json")
+	idx, err := readIndex(fsys)
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &idx); err != nil {
-		return nil, fmt.Errorf("events/index.json: %w", err)
-	}
-	for typ, file := range idx.Types {
-		r, id, err := compile(file)
+	for typ, file := range idx {
+		r, id, err := compile(fsys, file)
 		if err != nil {
 			return nil, err
 		}
 		s.data[typ], s.uris[typ] = r, id
 	}
 	return s, nil
-})
+}
 
-func compile(name string) (*jsonschema.Resolved, string, error) {
-	b, err := files.ReadFile(name)
+// readIndex returns events/index.json's map of event type to file.
+func readIndex(fsys fs.FS) (map[string]string, error) {
+	var idx struct {
+		Types map[string]string `json:"types"`
+	}
+	b, err := fs.ReadFile(fsys, "events/index.json")
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &idx); err != nil {
+		return nil, fmt.Errorf("events/index.json: %w", err)
+	}
+	return idx.Types, nil
+}
+
+func compile(fsys fs.FS, name string) (*jsonschema.Resolved, string, error) {
+	b, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		return nil, "", err
 	}
@@ -74,7 +91,7 @@ func compile(name string) (*jsonschema.Resolved, string, error) {
 	return r, sc.ID, nil
 }
 
-func mustLoad() *set {
+func mustLoad() *Set {
 	s, err := load()
 	if err != nil {
 		panic("schemas: embedded schemas do not load: " + err.Error())
@@ -84,13 +101,16 @@ func mustLoad() *set {
 
 // DataSchema is the URI of the schema of typ's data, or "" when typ has
 // none yet. event.New sets it as the dataschema attribute.
-func DataSchema(typ string) string {
-	return mustLoad().uris[typ]
-}
+func DataSchema(typ string) string { return mustLoad().DataSchema(typ) }
+
+// DataSchema is the URI of the schema of typ's data in the set, or "".
+func (s *Set) DataSchema(typ string) string { return s.uris[typ] }
 
 // Types lists the event types that have a data schema, sorted.
-func Types() []string {
-	s := mustLoad()
+func Types() []string { return mustLoad().Types() }
+
+// Types lists the event types in the set that have a data schema, sorted.
+func (s *Set) Types() []string {
 	out := make([]string, 0, len(s.uris))
 	for t := range s.uris {
 		out = append(out, t)
@@ -102,8 +122,11 @@ func Types() []string {
 // Validate checks a structured-mode JSON event against the envelope schema
 // and, when its type has one, its data against the data schema. It also
 // checks that dataschema, when set, names the type's schema.
-func Validate(raw []byte) error {
-	s := mustLoad()
+func Validate(raw []byte) error { return mustLoad().Validate(raw) }
+
+// Validate checks a structured-mode JSON event against the set, as the
+// package's Validate does against the embedded schemas.
+func (s *Set) Validate(raw []byte) error {
 	var inst map[string]any
 	if err := json.Unmarshal(raw, &inst); err != nil {
 		return fmt.Errorf("%w: not a JSON object: %w", ErrInvalid, err)

@@ -70,12 +70,37 @@ of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.
   golden event, so only additive, optional fields can be added. Anything else
   is a new version of the type (`document.v2.updated`).
 - Tests check what they emit with `eventtest`: the Data API, Auth API,
-  relationship, config, hosting, task and schedule tests validate every event
-  on their streams at cleanup (`eventtest.CheckStream`; fired schedules as the
-  dispatcher stamps them), and the Storage and decision log tests every event
-  they publish.
+  relationship, config, hosting, task, schedule, messaging and agent tests
+  validate every event on their streams at cleanup (`eventtest.CheckStream`;
+  fired schedules as the dispatcher stamps them), and the Storage, decision
+  log and rollout tests every event they publish.
 - Schemas are checked in CI and tests only. The platform does not validate
   its own events at runtime.
+
+### Evolving a schema
+
+Inside a version a schema may only gain optional properties and change its
+documentation (`title`, `description`, `$comment`, `examples`). Everything
+else is breaking and needs a new version of the type: removing a type or a
+property, a new `required` field, and any change to `type`, `enum`, `const`,
+bounds, `pattern`, `format`, `additionalProperties` or a `oneOf` branch.
+Widening counts too (a new enum value, `null` allowed), because a consumer
+written against v1 may rely on what a field can hold.
+
+CI enforces this on every pull request with
+
+```sh
+flyerbase schema diff -old-goldens base/internal/event/testdata -new-goldens internal/event/testdata \
+  base/docs/schemas docs/schemas
+```
+
+against the base branch (`schemas.Diff`). The same run replays the base's
+golden events: each must still exist byte for byte and validate against the
+new schemas (`schemas.CheckGoldens`). Add a golden for a new field rather
+than editing an old one.
+
+A consumer that validates events itself should accept unknown properties:
+a schema with `additionalProperties: false` can still gain optional ones.
 
 ## Making events
 

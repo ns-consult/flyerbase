@@ -48,6 +48,17 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go build ./...
+      # Inside v1 event schemas only gain optional fields, and golden events
+      # are kept forever (docs/events.md#evolving-a-schema).
+      - name: Event schemas stay compatible with the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+          mkdir -p "$RUNNER_TEMP/base"
+          git archive FETCH_HEAD docs/schemas internal/event/testdata | tar -x -C "$RUNNER_TEMP/base"
+          go run ./cmd/flyerbase schema diff \
+            -old-goldens "$RUNNER_TEMP/base/internal/event/testdata" -new-goldens internal/event/testdata \
+            "$RUNNER_TEMP/base/docs/schemas" docs/schemas
       - name: Generated code, CRDs and RBAC are up to date
         run: make generate && git diff --exit-code
       - name: API server binaries for controller tests
