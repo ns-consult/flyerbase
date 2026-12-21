@@ -71,7 +71,7 @@ var Channels = []Channel{
 	{Name: "agentSessions", Address: "fb.{project}.{env}.agent.{agent}.session.{session}",
 		Stream: "FB_{PROJECT}_{ENV}_AGENTS", Description: "One agent session: steps, tool calls and how it ended.",
 		Params: params("agent", "Agent name."+escaped, "session", "Session id."+escaped),
-		Types:  []string{"agent.v1.step", "agent.v1.shadowStep", "agent.v1.sessionEnded", "tool.v1.called", "tool.v1.returned", "swarm.v1.loopDetected"}},
+		Types:  []string{"agent.v1.step", "agent.v1.shadowStep", "agent.v1.sessionEnded", "tool.v1.called", "tool.v1.returned", "approval.v1.requested", "swarm.v1.loopDetected"}},
 	{Name: "agentUsage", Address: "fb.{project}.{env}.agent.{agent}.usage",
 		Stream: "FB_{PROJECT}_{ENV}_AGENTS", Description: "Model usage and budgets of one agent, and embeddings made for an agent or a workload.",
 		Params: params("agent", "Agent or workload name."+escaped),

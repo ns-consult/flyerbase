@@ -70,6 +70,9 @@ type Runtime struct {
 	Shadow bool
 	// Revision overrides Agent.Revision(), e.g. when a token names it.
 	Revision string
+	// Approvals is the collection holding approvals of risk: high tool
+	// calls (default "approvals").
+	Approvals string
 }
 
 // Step is the payload of agent.v1.step and agent.v1.shadowStep: one model
@@ -285,7 +288,12 @@ func (rt *Runtime) call(ctx context.Context, env Env, tools map[string]Tool, use
 		return result(nil, fmt.Errorf("no tool %q is granted to this agent", use.Name))
 	case overBudget:
 		return result(nil, errors.New("tool call budget for this session is used up; finish with what you have"))
-	case rt.Shadow && t.Writes:
+	case t.NeedsApproval:
+		if err := rt.approved(ctx, env, use); err != nil {
+			return result(nil, err)
+		}
+	}
+	if rt.Shadow && t.Writes {
 		return result(map[string]any{"dryRun": true, "note": "shadow revision: not written"}, nil)
 	}
 	return result(t.Run(ctx, env, use.ID, use.Input))

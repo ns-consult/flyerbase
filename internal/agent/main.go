@@ -65,6 +65,7 @@ type options struct {
 	natsURL, project, env           *string
 	dataURL, storageURL, gatewayURL *string
 	authURL, saToken, toolsURL      *string
+	approvals                       *string
 	replicas                        *int
 }
 
@@ -81,6 +82,7 @@ func newOptions(name string) *options {
 		authURL:    fs.String("auth", "http://flyerbase-auth", "Auth API base URL"),
 		saToken:    fs.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience: the Auth API)"),
 		toolsURL:   fs.String("tools-url", "", "tool proxy (flyerbase-tools) base URL; MCP tools go through it, with a rules decision per call. Empty: connect to MCP servers directly"),
+		approvals:  fs.String("approvals", DefaultApprovals, "collection holding approvals of risk: high tool calls"),
 		replicas:   fs.Int("replicas", 1, "agents stream replicas"),
 	}
 	fs.Var(&o.candidates, "candidate", "another revision's Agent manifest (repeatable)")
@@ -116,7 +118,7 @@ func (o *options) runtimes(ctx context.Context, custom Custom, js jetstream.JetS
 			Source:  fmt.Sprintf("//flyerbase/projects/%s/envs/%s/agents/%s", *o.project, *o.env, a.Metadata.Name),
 			DataURL: *o.dataURL, StorageURL: *o.storageURL,
 			Model:  Gateway{URL: *o.gatewayURL},
-			Tokens: tokens,
+			Tokens: tokens, Approvals: *o.approvals,
 		}
 		if err := rt.Ensure(ctx, *o.replicas); err != nil {
 			return nil, err

@@ -92,7 +92,8 @@ type ToolGrant struct {
 	Collections []string `json:"collections,omitempty"`
 	// Fields limits data.update to these fields.
 	Fields []string `json:"fields,omitempty"`
-	// Risk "high" marks a tool that needs a recorded human approval.
+	// Risk "high" marks a tool that runs only under a recorded human
+	// approval of that call (see docs/agents.md, "Approvals").
 	Risk string `json:"risk,omitempty"`
 	// Schema is a JSON Schema for what a data tool writes (data.create's
 	// data, data.update's fields). The model is shown it, and a write that
@@ -104,6 +105,9 @@ type ToolGrant struct {
 	// and ${now}.
 	Set map[string]string `json:"set,omitempty"`
 }
+
+// RiskHigh is the risk of a tool that needs a person's approval per call.
+const RiskHigh = "high"
 
 // MCPTool names one tool of an MCP server reached over streamable HTTP.
 type MCPTool struct {
@@ -276,6 +280,9 @@ func (a *Agent) Validate() error {
 			for _, e := range t.MCP.validate() {
 				errs = append(errs, fmt.Sprintf("spec.tools[%d]: %s", i, e))
 			}
+		}
+		if t.Risk != "" && t.Risk != RiskHigh {
+			errs = append(errs, fmt.Sprintf("spec.tools[%d]: risk must be empty or %q", i, RiskHigh))
 		}
 	}
 	// A revision whose declared reads the schemas don't serve is refused,
