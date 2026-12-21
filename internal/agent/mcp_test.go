@@ -83,7 +83,7 @@ func mcpAgent(url string, tools ...string) *v1alpha1.Agent {
 
 func mcpTools(t *testing.T, a *v1alpha1.Agent) map[string]Tool {
 	t.Helper()
-	custom, closeAll, err := ConnectMCP(context.Background(), a, nil)
+	custom, closeAll, err := ConnectMCP(context.Background(), a, MCPOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestMCPTools(t *testing.T) {
 
 func TestMCPGrantsAreChecked(t *testing.T) {
 	c := newCRM(t)
-	if _, _, err := ConnectMCP(context.Background(), mcpAgent(c.srv.URL, "nope"), nil); err == nil ||
+	if _, _, err := ConnectMCP(context.Background(), mcpAgent(c.srv.URL, "nope"), MCPOptions{}); err == nil ||
 		!strings.Contains(err.Error(), `has no tool "nope"`) {
 		t.Fatalf("an unknown tool must refuse the agent: %v", err)
 	}

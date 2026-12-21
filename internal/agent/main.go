@@ -64,7 +64,7 @@ type options struct {
 	candidates                      files
 	natsURL, project, env           *string
 	dataURL, storageURL, gatewayURL *string
-	authURL, saToken                *string
+	authURL, saToken, toolsURL      *string
 	replicas                        *int
 }
 
@@ -80,6 +80,7 @@ func newOptions(name string) *options {
 		gatewayURL: fs.String("gateway", "http://flyerbase-modelgw", "model gateway base URL"),
 		authURL:    fs.String("auth", "http://flyerbase-auth", "Auth API base URL"),
 		saToken:    fs.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience: the Auth API)"),
+		toolsURL:   fs.String("tools-url", "", "tool proxy (flyerbase-tools) base URL; MCP tools go through it, with a rules decision per call. Empty: connect to MCP servers directly"),
 		replicas:   fs.Int("replicas", 1, "agents stream replicas"),
 	}
 	fs.Var(&o.candidates, "candidate", "another revision's Agent manifest (repeatable)")
@@ -94,7 +95,8 @@ func (o *options) runtimes(ctx context.Context, custom Custom, js jetstream.JetS
 		if err != nil {
 			return nil, err
 		}
-		mcpTools, _, err := ConnectMCP(ctx, a, nil)
+		tokens := &AuthTokens{URL: *o.authURL, ServiceAccountTokenFile: *o.saToken}
+		mcpTools, _, err := ConnectMCP(ctx, a, MCPOptions{ProxyURL: *o.toolsURL, Tokens: tokens})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
@@ -114,7 +116,7 @@ func (o *options) runtimes(ctx context.Context, custom Custom, js jetstream.JetS
 			Source:  fmt.Sprintf("//flyerbase/projects/%s/envs/%s/agents/%s", *o.project, *o.env, a.Metadata.Name),
 			DataURL: *o.dataURL, StorageURL: *o.storageURL,
 			Model:  Gateway{URL: *o.gatewayURL},
-			Tokens: &AuthTokens{URL: *o.authURL, ServiceAccountTokenFile: *o.saToken},
+			Tokens: tokens,
 		}
 		if err := rt.Ensure(ctx, *o.replicas); err != nil {
 			return nil, err
