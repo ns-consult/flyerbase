@@ -63,7 +63,7 @@ dispatcher:
 agents:
   # demo-images.yml pins both images to the flyer-triage digest on main.
   - name: flyer-extractor
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:f407d409e5024769094bde8350a9c8a964e2f989b9ed8cb9ddc0554440ee6af6
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:4a9dc7a1de0447b138c02cf6d5bd134d020f14cd56bab12bdfbda85273723fe3
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/extractor/agent.yaml
     scaling: { minScale: 1 }
@@ -71,7 +71,7 @@ agents:
       storage: { bucket: uploads, prefix: flyers/ }
     delivery: { timeout: 2m }
   - name: flyer-checker
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:f407d409e5024769094bde8350a9c8a964e2f989b9ed8cb9ddc0554440ee6af6
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:4a9dc7a1de0447b138c02cf6d5bd134d020f14cd56bab12bdfbda85273723fe3
     program: /flyer-checker
     manifest: /flyer-triage/agents/checker/agent.yaml
     scaling: { minScale: 1 }
