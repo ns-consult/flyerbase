@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -27,7 +28,29 @@ var (
 		metric.WithDescription("Agent sessions ended, by agent, revision, outcome and whether they ran in shadow"))
 	sessionTokens, _ = meter.Int64Counter("flyerbase.agent.session_tokens",
 		metric.WithDescription("Model tokens used by ended agent sessions, by agent, revision and shadow"))
+	// shadowComparisons counts mirrored sessions by whether the candidate's
+	// shadow asked for the same writes as the stable revision, for a
+	// divergence gate:
+	//
+	//	sum(rate(flyerbase_agent_shadow_comparisons_total{candidate="{{candidate}}",diverged!="false"}[10m]))
+	//	/ sum(rate(flyerbase_agent_shadow_comparisons_total{candidate="{{candidate}}"}[10m]))
+	shadowComparisons, _ = meter.Int64Counter("flyerbase.agent.shadow_comparisons",
+		metric.WithDescription("Mirrored agent sessions compared with the candidate's shadow, by agent, stable, candidate and diverged (true, false or error)"))
 )
+
+// Comparison is one mirrored session: what the stable revision did against
+// what the candidate's shadow asked for, compared like Replay does.
+type Comparison struct {
+	Agent     string   `json:"agent"`
+	Trigger   string   `json:"trigger"`
+	Stable    string   `json:"stable"`
+	Candidate string   `json:"candidate"`
+	Diverged  bool     `json:"diverged"`
+	Diff      []string `json:"diff,omitempty"`
+	// Error is set when the shadow failed or a session could not be read;
+	// it counts as diverged="error".
+	Error string `json:"error,omitempty"`
+}
 
 // Router serves every loaded revision of one agent and splits sessions
 // between them as the agent's release pointer says. It is the rollout
@@ -48,6 +71,8 @@ type Router struct {
 	Live    string
 	rollout string
 	traffic *rollout.Traffic
+	// OnCompare, when set, hears each mirrored session's comparison.
+	OnCompare func(Comparison)
 }
 
 // NewRouter serves runtimes, the first one live until a pointer says
@@ -142,12 +167,58 @@ func (r *Router) Handle(ctx context.Context, trigger *event.Event) (*Ended, erro
 	if err != nil || shadow == nil {
 		return ended, err
 	}
-	// The shadow never decides the outcome: its failures are logged, and a
-	// retry of the live session reruns it from its own committed steps.
-	if _, err := shadow.Handle(ctx, trigger); err != nil {
-		slog.Warn("shadow session failed", "agent", shadow.name(), "revision", shadow.revision(), "trigger", trigger.ID, "err", err)
+	// The shadow never decides the outcome: its failures are logged and
+	// counted, and a retry of the live session reruns it from its own
+	// committed steps.
+	_, serr := shadow.Handle(ctx, trigger)
+	if serr != nil {
+		slog.Warn("shadow session failed", "agent", shadow.name(), "revision", shadow.revision(), "trigger", trigger.ID, "err", serr)
 	}
+	r.record(ctx, compareMirrored(ctx, trigger, live, ended, shadow, serr))
 	return ended, nil
+}
+
+// compareMirrored compares a live session with its shadow: the outcome,
+// then the writes each asked for.
+func compareMirrored(ctx context.Context, trigger *event.Event, live *Runtime, ended *Ended, shadow *Runtime, serr error) Comparison {
+	c := Comparison{Agent: live.name(), Trigger: trigger.ID, Stable: live.revision(), Candidate: shadow.revision()}
+	fail := func(err error) Comparison { c.Diverged, c.Error = true, err.Error(); return c }
+	if serr != nil {
+		return fail(serr)
+	}
+	ls, err := live.load(ctx, trigger)
+	if err != nil {
+		return fail(err)
+	}
+	ss, err := shadow.load(ctx, trigger)
+	if err != nil {
+		return fail(err)
+	}
+	if ss.Ended == nil {
+		return fail(errors.New("shadow session did not end"))
+	}
+	c.Diff = DiffWrites(writesOf(ls.Steps, live.Tools), writesOf(ss.Steps, shadow.Tools))
+	if ended.Outcome != ss.Ended.Outcome {
+		c.Diff = append([]string{fmt.Sprintf("outcome: %s -> %s", ended.Outcome, ss.Ended.Outcome)}, c.Diff...)
+	}
+	c.Diverged = len(c.Diff) > 0
+	return c
+}
+
+func (r *Router) record(ctx context.Context, c Comparison) {
+	label := "false"
+	switch {
+	case c.Error != "":
+		label = "error"
+	case c.Diverged:
+		label = "true"
+		slog.Info("shadow diverged", "agent", c.Agent, "trigger", c.Trigger, "stable", c.Stable, "candidate", c.Candidate, "diff", c.Diff)
+	}
+	shadowComparisons.Add(ctx, 1, metric.WithAttributes(attribute.String("agent", c.Agent),
+		attribute.String("stable", c.Stable), attribute.String("candidate", c.Candidate), attribute.String("diverged", label)))
+	if r.OnCompare != nil {
+		r.OnCompare(c)
+	}
 }
 
 // started finds another served revision that already began this trigger's

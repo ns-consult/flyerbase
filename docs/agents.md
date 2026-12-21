@@ -364,4 +364,16 @@ sum(rate(flyerbase_agent_sessions_total{revision="{{candidate}}",outcome!~"done|
 / sum(rate(flyerbase_agent_sessions_total{revision="{{candidate}}"}[10m]))
 ```
 
+In `mirror` mode the router also compares each stable session with the
+candidate's shadow as soon as both end, the way a replay does: the outcome,
+then the writes each asked for, field by field. It counts the result in
+`flyerbase_agent_shadow_comparisons_total{agent, stable, candidate, diverged}`,
+where `diverged` is `true`, `false` or `error` (the shadow failed), and logs the
+diff of a session that diverged. A divergence gate before any traffic moves:
+
+```promql
+sum(rate(flyerbase_agent_shadow_comparisons_total{candidate="{{candidate}}",diverged!="false"}[10m]))
+/ sum(rate(flyerbase_agent_shadow_comparisons_total{candidate="{{candidate}}"}[10m]))
+```
+
 A prompt that depends on a rules change ships with it as one `release`.

@@ -186,6 +186,60 @@ func TestMirrorShadowsTheCandidate(t *testing.T) {
 	}
 }
 
+// In mirror mode each stable session is compared with the candidate's
+// shadow as it happens, so a rollout can gate on the divergence rate.
+func TestMirrorComparesShadowWrites(t *testing.T) {
+	st, ca, _ := twoRevisions(t, nil)
+	ctx := context.Background()
+	var got []Comparison
+	mirror := func(stable, candidate *Runtime) *Router {
+		r, err := NewRouter(stable, candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.OnCompare = func(c Comparison) { got = append(got, c) }
+		sp := spec(stable, candidate)
+		if err := r.Route(ctx, sp, rollout.Traffic{Stable: sp.Stable, Candidate: sp.Candidate, Mirror: true}); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	// The candidate's prompt writes "hello" where the stable one writes "hi".
+	trg := trigger(t, 0)
+	if _, err := mirror(st, ca).Handle(ctx, trg); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].Diverged || got[0].Error != "" || got[0].Trigger != trg.ID ||
+		got[0].Stable != st.revision() || got[0].Candidate != ca.revision() ||
+		len(got[0].Diff) != 1 || !strings.Contains(got[0].Diff[0], "data.text: \"hi\" -> \"hello\"") {
+		t.Fatalf("diverging candidate: %+v", got)
+	}
+
+	// A candidate that differs only in a way that changes no write agrees.
+	same := *st
+	a := *st.Agent
+	a.Spec.Prompt.Text += " Be brief."
+	same.Agent = &a
+	got = nil
+	if _, err := mirror(st, &same).Handle(ctx, trigger(t, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Diverged || len(got[0].Diff) != 0 {
+		t.Fatalf("agreeing candidate: %+v", got)
+	}
+	// A shadow that fails is counted, not hidden; the live session still ends.
+	broken := same
+	broken.Model = direct{g: st.Model.(direct).g, fail: func() error { return errors.New("model down") }}
+	got = nil
+	if ended, err := mirror(st, &broken).Handle(ctx, trigger(t, 0)); err != nil || ended.Outcome != Done {
+		t.Fatalf("live session with a failing shadow: %+v %v", ended, err)
+	}
+	if len(got) != 1 || !got[0].Diverged || got[0].Error == "" {
+		t.Fatalf("failing shadow: %+v", got)
+	}
+}
+
 func TestReplayDiffsRevisions(t *testing.T) {
 	st, ca, writes := twoRevisions(t, nil)
 	ctx := context.Background()
