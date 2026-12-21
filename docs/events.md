@@ -131,6 +131,31 @@ than editing an old one.
 A consumer that validates events itself should accept unknown properties:
 a schema with `additionalProperties: false` can still gain optional ones.
 
+### AsyncAPI
+
+[`docs/schemas/asyncapi/events.asyncapi.json`](schemas/asyncapi/events.asyncapi.json)
+is an AsyncAPI 3.1 document of every event Flyerbase itself publishes: one
+channel per subject family (address, stream, parameters), one message per
+event type, and as payload the structured CloudEvent with `type`,
+`dataschema` and `data` pinned to the files above. Use it to generate
+consumers or browse the events in AsyncAPI tools.
+
+It is generated from the channel table in
+[`docs/schemas/channels.go`](schemas/channels.go) and `events/index.json`.
+After changing either, run
+
+```sh
+go test ./docs/schemas -run TestAsyncAPI -update
+```
+
+The test fails while the file is out of date, or while a type with a schema is
+on no channel. The table is checked against real traffic too:
+`eventtest.CheckStream` fails a test whose events are on a subject that no
+channel of their type matches (`schemas.CheckSubject`). A channel's last
+parameter may span several tokens (`x-flyerbase-tokens`), as a document path
+does. User topics (`fb.{project}.{env}.topic.{name}`) carry the app's own
+events and are not in the document.
+
 ## Making events
 
 ```go

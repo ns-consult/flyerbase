@@ -148,6 +148,7 @@ func setup(t *testing.T) fixture {
 	if err := api.Ensure(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { eventtest.CheckStream(t, js, "FB_DEMO_DEV_STORAGE", nil) })
 	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)
 	return fixture{api, srv, blobs}

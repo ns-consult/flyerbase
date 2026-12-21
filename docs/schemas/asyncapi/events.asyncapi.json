@@ -1,0 +1,2000 @@
+{
+  "asyncapi": "3.1.0",
+  "channels": {
+    "agentSessions": {
+      "address": "fb.{project}.{env}.agent.{agent}.session.{session}",
+      "description": "One agent session: steps, tool calls and how it ended.",
+      "messages": {
+        "agent.v1.sessionEnded": {
+          "$ref": "#/components/messages/agent.v1.sessionEnded"
+        },
+        "agent.v1.shadowStep": {
+          "$ref": "#/components/messages/agent.v1.shadowStep"
+        },
+        "agent.v1.step": {
+          "$ref": "#/components/messages/agent.v1.step"
+        },
+        "swarm.v1.loopDetected": {
+          "$ref": "#/components/messages/swarm.v1.loopDetected"
+        },
+        "tool.v1.called": {
+          "$ref": "#/components/messages/tool.v1.called"
+        },
+        "tool.v1.returned": {
+          "$ref": "#/components/messages/tool.v1.returned"
+        }
+      },
+      "parameters": {
+        "agent": {
+          "description": "Agent name. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        },
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "session": {
+          "description": "Session id. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_AGENTS"
+    },
+    "agentUsage": {
+      "address": "fb.{project}.{env}.agent.{agent}.usage",
+      "description": "Model usage and budgets of one agent.",
+      "messages": {
+        "budget.v1.exhausted": {
+          "$ref": "#/components/messages/budget.v1.exhausted"
+        },
+        "model.v1.usage": {
+          "$ref": "#/components/messages/model.v1.usage"
+        }
+      },
+      "parameters": {
+        "agent": {
+          "description": "Agent name. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        },
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_AGENTS"
+    },
+    "authLinks": {
+      "address": "fb.{project}.{env}.auth.link.{issuer}.{sub}",
+      "description": "Which user an upstream identity belongs to; the last message per subject is the link.",
+      "messages": {
+        "auth.v1.identityLinked": {
+          "$ref": "#/components/messages/auth.v1.identityLinked"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "issuer": {
+          "description": "Upstream issuer URL. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "sub": {
+          "description": "Upstream subject. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_AUTH"
+    },
+    "authUsers": {
+      "address": "fb.{project}.{env}.auth.user.{uid}",
+      "description": "Identity events about one user.",
+      "messages": {
+        "auth.v1.userCreated": {
+          "$ref": "#/components/messages/auth.v1.userCreated"
+        },
+        "auth.v1.userLinked": {
+          "$ref": "#/components/messages/auth.v1.userLinked"
+        },
+        "auth.v1.userUpdated": {
+          "$ref": "#/components/messages/auth.v1.userUpdated"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "uid": {
+          "description": "User id. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_AUTH"
+    },
+    "config": {
+      "address": "fb.{project}.{env}.config.{set}",
+      "description": "Config API releases; the last message per subject is the live config.",
+      "messages": {
+        "config.v1.updated": {
+          "$ref": "#/components/messages/config.v1.updated"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "set": {
+          "description": "Config set, such as web or mobile."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_CONFIG"
+    },
+    "decisions": {
+      "address": "fb.system.{env}.decisions",
+      "description": "The rules service's decision log, and divergences of a shadow ruleset.",
+      "messages": {
+        "decision.v1.diverged": {
+          "$ref": "#/components/messages/decision.v1.diverged"
+        },
+        "decision.v1.made": {
+          "$ref": "#/components/messages/decision.v1.made"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        }
+      }
+    },
+    "deploys": {
+      "address": "fb.{project}.{env}.deploy.{rollout}",
+      "description": "Rollout progress and revision changes of one rollout.",
+      "messages": {
+        "revision.v1.promoted": {
+          "$ref": "#/components/messages/revision.v1.promoted"
+        },
+        "revision.v1.rolledBack": {
+          "$ref": "#/components/messages/revision.v1.rolledBack"
+        },
+        "rollout.v1.progressed": {
+          "$ref": "#/components/messages/rollout.v1.progressed"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "rollout": {
+          "description": "Rollout id. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_DEPLOY"
+    },
+    "documents": {
+      "address": "fb.{project}.{env}.db.{database}.doc.{path}",
+      "description": "A database's commit log: one event per document write, in commit order.",
+      "messages": {
+        "approval.v1.denied": {
+          "$ref": "#/components/messages/approval.v1.denied"
+        },
+        "approval.v1.granted": {
+          "$ref": "#/components/messages/approval.v1.granted"
+        },
+        "document.v1.created": {
+          "$ref": "#/components/messages/document.v1.created"
+        },
+        "document.v1.deleted": {
+          "$ref": "#/components/messages/document.v1.deleted"
+        },
+        "document.v1.updated": {
+          "$ref": "#/components/messages/document.v1.updated"
+        }
+      },
+      "parameters": {
+        "database": {
+          "description": "Database name."
+        },
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "path": {
+          "description": "Document path, one token per segment (collection, id, ...). Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX.",
+          "x-flyerbase-tokens": "one or more"
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_DB_{DATABASE}"
+    },
+    "hosting": {
+      "address": "fb.{project}.{env}.hosting.{site}.{channel}",
+      "description": "Hosting releases; the last message per subject is what a channel serves.",
+      "messages": {
+        "hosting.v1.released": {
+          "$ref": "#/components/messages/hosting.v1.released"
+        }
+      },
+      "parameters": {
+        "channel": {
+          "description": "Channel, such as live or a preview."
+        },
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "site": {
+          "description": "Site name."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_HOSTING"
+    },
+    "messageReceipts": {
+      "address": "fb.{project}.{env}.messages.receipt.{message}",
+      "description": "What happened to each sent message.",
+      "messages": {
+        "messaging.v1.delivered": {
+          "$ref": "#/components/messages/messaging.v1.delivered"
+        },
+        "messaging.v1.failed": {
+          "$ref": "#/components/messages/messaging.v1.failed"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "message": {
+          "description": "Message id: the sendRequested event's id."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_MESSAGES"
+    },
+    "messageSends": {
+      "address": "fb.{project}.{env}.messages.send",
+      "description": "Requests to send a message; the sender consumes them.",
+      "messages": {
+        "messaging.v1.sendRequested": {
+          "$ref": "#/components/messages/messaging.v1.sendRequested"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_MESSAGES"
+    },
+    "messagingTokens": {
+      "address": "fb.{project}.{env}.messaging.token.{token}",
+      "description": "Device token registry, by token.",
+      "messages": {
+        "messaging.v1.tokenRegistered": {
+          "$ref": "#/components/messages/messaging.v1.tokenRegistered"
+        },
+        "messaging.v1.tokenUnregistered": {
+          "$ref": "#/components/messages/messaging.v1.tokenUnregistered"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "token": {
+          "description": "Token id: a hash of provider and token."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_MESSAGING"
+    },
+    "messagingTopics": {
+      "address": "fb.{project}.{env}.messaging.topic.{topic}.{token}",
+      "description": "Topic subscriptions, by topic and token.",
+      "messages": {
+        "messaging.v1.subscribed": {
+          "$ref": "#/components/messages/messaging.v1.subscribed"
+        },
+        "messaging.v1.unsubscribed": {
+          "$ref": "#/components/messages/messaging.v1.unsubscribed"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "token": {
+          "description": "Token id."
+        },
+        "topic": {
+          "description": "Topic name."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_MESSAGING"
+    },
+    "messagingUsers": {
+      "address": "fb.{project}.{env}.messaging.user.{uid}.{token}",
+      "description": "Device token registry, by user.",
+      "messages": {
+        "messaging.v1.tokenRegistered": {
+          "$ref": "#/components/messages/messaging.v1.tokenRegistered"
+        },
+        "messaging.v1.tokenUnregistered": {
+          "$ref": "#/components/messages/messaging.v1.tokenUnregistered"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "token": {
+          "description": "Token id."
+        },
+        "uid": {
+          "description": "User id. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_MESSAGING"
+    },
+    "objects": {
+      "address": "fb.{project}.{env}.bucket.{bucket}.obj.{name}",
+      "description": "Storage object changes.",
+      "messages": {
+        "object.v1.deleted": {
+          "$ref": "#/components/messages/object.v1.deleted"
+        },
+        "object.v1.finalized": {
+          "$ref": "#/components/messages/object.v1.finalized"
+        }
+      },
+      "parameters": {
+        "bucket": {
+          "description": "Bucket name."
+        },
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "name": {
+          "description": "Object name, one token per segment. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX.",
+          "x-flyerbase-tokens": "one or more"
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_STORAGE"
+    },
+    "relationships": {
+      "address": "fb.{project}.{env}.rel.{objectType}.{objectId}",
+      "description": "Relationship tuple writes and deletes, by object.",
+      "messages": {
+        "relationship.v1.deleted": {
+          "$ref": "#/components/messages/relationship.v1.deleted"
+        },
+        "relationship.v1.written": {
+          "$ref": "#/components/messages/relationship.v1.written"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "objectId": {
+          "description": "Object id. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        },
+        "objectType": {
+          "description": "Object type. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_REL"
+    },
+    "schedules": {
+      "address": "fb.{project}.{env}.schedule.fired.{schedule}",
+      "description": "One event each time a schedule comes due.",
+      "messages": {
+        "schedule.v1.fired": {
+          "$ref": "#/components/messages/schedule.v1.fired"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "schedule": {
+          "description": "Schedule name."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_SCHEDULES"
+    },
+    "taskDelays": {
+      "address": "fb.{project}.{env}.task.delay.{queue}.{task}",
+      "description": "Tasks waiting for their time, one subject each.",
+      "messages": {
+        "task.v1.dispatched": {
+          "$ref": "#/components/messages/task.v1.dispatched"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "queue": {
+          "description": "Queue name."
+        },
+        "task": {
+          "description": "Task event id. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_TASKS"
+    },
+    "taskQueues": {
+      "address": "fb.{project}.{env}.task.q.{queue}",
+      "description": "Tasks ready to run, by queue.",
+      "messages": {
+        "task.v1.dispatched": {
+          "$ref": "#/components/messages/task.v1.dispatched"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "queue": {
+          "description": "Queue name."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_TASKS"
+    }
+  },
+  "components": {
+    "messages": {
+      "agent.v1.sessionEnded": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.agent.v1.sessionEnded",
+        "payload": {
+          "$ref": "#/components/schemas/agent.v1.sessionEnded"
+        },
+        "title": "agent.v1.sessionEnded"
+      },
+      "agent.v1.shadowStep": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.agent.v1.shadowStep",
+        "payload": {
+          "$ref": "#/components/schemas/agent.v1.shadowStep"
+        },
+        "title": "agent.v1.shadowStep"
+      },
+      "agent.v1.step": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.agent.v1.step",
+        "payload": {
+          "$ref": "#/components/schemas/agent.v1.step"
+        },
+        "title": "agent.v1.step"
+      },
+      "approval.v1.denied": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.approval.v1.denied",
+        "payload": {
+          "$ref": "#/components/schemas/approval.v1.denied"
+        },
+        "title": "approval.v1.denied"
+      },
+      "approval.v1.granted": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.approval.v1.granted",
+        "payload": {
+          "$ref": "#/components/schemas/approval.v1.granted"
+        },
+        "title": "approval.v1.granted"
+      },
+      "auth.v1.identityLinked": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.auth.v1.identityLinked",
+        "payload": {
+          "$ref": "#/components/schemas/auth.v1.identityLinked"
+        },
+        "title": "auth.v1.identityLinked"
+      },
+      "auth.v1.userCreated": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.auth.v1.userCreated",
+        "payload": {
+          "$ref": "#/components/schemas/auth.v1.userCreated"
+        },
+        "title": "auth.v1.userCreated"
+      },
+      "auth.v1.userLinked": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.auth.v1.userLinked",
+        "payload": {
+          "$ref": "#/components/schemas/auth.v1.userLinked"
+        },
+        "title": "auth.v1.userLinked"
+      },
+      "auth.v1.userUpdated": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.auth.v1.userUpdated",
+        "payload": {
+          "$ref": "#/components/schemas/auth.v1.userUpdated"
+        },
+        "title": "auth.v1.userUpdated"
+      },
+      "budget.v1.exhausted": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.budget.v1.exhausted",
+        "payload": {
+          "$ref": "#/components/schemas/budget.v1.exhausted"
+        },
+        "title": "budget.v1.exhausted"
+      },
+      "config.v1.updated": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.config.v1.updated",
+        "payload": {
+          "$ref": "#/components/schemas/config.v1.updated"
+        },
+        "title": "config.v1.updated"
+      },
+      "decision.v1.diverged": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.decision.v1.diverged",
+        "payload": {
+          "$ref": "#/components/schemas/decision.v1.diverged"
+        },
+        "title": "decision.v1.diverged"
+      },
+      "decision.v1.made": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.decision.v1.made",
+        "payload": {
+          "$ref": "#/components/schemas/decision.v1.made"
+        },
+        "title": "decision.v1.made"
+      },
+      "document.v1.created": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.document.v1.created",
+        "payload": {
+          "$ref": "#/components/schemas/document.v1.created"
+        },
+        "title": "document.v1.created"
+      },
+      "document.v1.deleted": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.document.v1.deleted",
+        "payload": {
+          "$ref": "#/components/schemas/document.v1.deleted"
+        },
+        "title": "document.v1.deleted"
+      },
+      "document.v1.updated": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.document.v1.updated",
+        "payload": {
+          "$ref": "#/components/schemas/document.v1.updated"
+        },
+        "title": "document.v1.updated"
+      },
+      "hosting.v1.released": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.hosting.v1.released",
+        "payload": {
+          "$ref": "#/components/schemas/hosting.v1.released"
+        },
+        "title": "hosting.v1.released"
+      },
+      "messaging.v1.delivered": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.messaging.v1.delivered",
+        "payload": {
+          "$ref": "#/components/schemas/messaging.v1.delivered"
+        },
+        "title": "messaging.v1.delivered"
+      },
+      "messaging.v1.failed": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.messaging.v1.failed",
+        "payload": {
+          "$ref": "#/components/schemas/messaging.v1.failed"
+        },
+        "title": "messaging.v1.failed"
+      },
+      "messaging.v1.sendRequested": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.messaging.v1.sendRequested",
+        "payload": {
+          "$ref": "#/components/schemas/messaging.v1.sendRequested"
+        },
+        "title": "messaging.v1.sendRequested"
+      },
+      "messaging.v1.subscribed": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.messaging.v1.subscribed",
+        "payload": {
+          "$ref": "#/components/schemas/messaging.v1.subscribed"
+        },
+        "title": "messaging.v1.subscribed"
+      },
+      "messaging.v1.tokenRegistered": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.messaging.v1.tokenRegistered",
+        "payload": {
+          "$ref": "#/components/schemas/messaging.v1.tokenRegistered"
+        },
+        "title": "messaging.v1.tokenRegistered"
+      },
+      "messaging.v1.tokenUnregistered": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.messaging.v1.tokenUnregistered",
+        "payload": {
+          "$ref": "#/components/schemas/messaging.v1.tokenUnregistered"
+        },
+        "title": "messaging.v1.tokenUnregistered"
+      },
+      "messaging.v1.unsubscribed": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.messaging.v1.unsubscribed",
+        "payload": {
+          "$ref": "#/components/schemas/messaging.v1.unsubscribed"
+        },
+        "title": "messaging.v1.unsubscribed"
+      },
+      "model.v1.usage": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.model.v1.usage",
+        "payload": {
+          "$ref": "#/components/schemas/model.v1.usage"
+        },
+        "title": "model.v1.usage"
+      },
+      "object.v1.deleted": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.object.v1.deleted",
+        "payload": {
+          "$ref": "#/components/schemas/object.v1.deleted"
+        },
+        "title": "object.v1.deleted"
+      },
+      "object.v1.finalized": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.object.v1.finalized",
+        "payload": {
+          "$ref": "#/components/schemas/object.v1.finalized"
+        },
+        "title": "object.v1.finalized"
+      },
+      "relationship.v1.deleted": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.relationship.v1.deleted",
+        "payload": {
+          "$ref": "#/components/schemas/relationship.v1.deleted"
+        },
+        "title": "relationship.v1.deleted"
+      },
+      "relationship.v1.written": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.relationship.v1.written",
+        "payload": {
+          "$ref": "#/components/schemas/relationship.v1.written"
+        },
+        "title": "relationship.v1.written"
+      },
+      "revision.v1.promoted": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.revision.v1.promoted",
+        "payload": {
+          "$ref": "#/components/schemas/revision.v1.promoted"
+        },
+        "title": "revision.v1.promoted"
+      },
+      "revision.v1.rolledBack": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.revision.v1.rolledBack",
+        "payload": {
+          "$ref": "#/components/schemas/revision.v1.rolledBack"
+        },
+        "title": "revision.v1.rolledBack"
+      },
+      "rollout.v1.progressed": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.rollout.v1.progressed",
+        "payload": {
+          "$ref": "#/components/schemas/rollout.v1.progressed"
+        },
+        "title": "rollout.v1.progressed"
+      },
+      "schedule.v1.fired": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.schedule.v1.fired",
+        "payload": {
+          "$ref": "#/components/schemas/schedule.v1.fired"
+        },
+        "title": "schedule.v1.fired"
+      },
+      "swarm.v1.loopDetected": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.swarm.v1.loopDetected",
+        "payload": {
+          "$ref": "#/components/schemas/swarm.v1.loopDetected"
+        },
+        "title": "swarm.v1.loopDetected"
+      },
+      "task.v1.dispatched": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.task.v1.dispatched",
+        "payload": {
+          "$ref": "#/components/schemas/task.v1.dispatched"
+        },
+        "title": "task.v1.dispatched"
+      },
+      "tool.v1.called": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.tool.v1.called",
+        "payload": {
+          "$ref": "#/components/schemas/tool.v1.called"
+        },
+        "title": "tool.v1.called"
+      },
+      "tool.v1.returned": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.tool.v1.returned",
+        "payload": {
+          "$ref": "#/components/schemas/tool.v1.returned"
+        },
+        "title": "tool.v1.returned"
+      }
+    },
+    "schemas": {
+      "agent.v1.sessionEnded": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/agent.v1.sessionEnded.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/agent.v1.sessionEnded.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.agent.v1.sessionEnded"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "agent.v1.shadowStep": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/agent.v1.shadowStep.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/agent.v1.shadowStep.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.agent.v1.shadowStep"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "agent.v1.step": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/agent.v1.step.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/agent.v1.step.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.agent.v1.step"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "approval.v1.denied": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/approval.v1.denied.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/approval.v1.denied.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.approval.v1.denied"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "approval.v1.granted": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/approval.v1.granted.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/approval.v1.granted.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.approval.v1.granted"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "auth.v1.identityLinked": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/auth.v1.identityLinked.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/auth.v1.identityLinked.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.auth.v1.identityLinked"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "auth.v1.userCreated": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/auth.v1.userCreated.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/auth.v1.userCreated.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.auth.v1.userCreated"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "auth.v1.userLinked": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/auth.v1.userLinked.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/auth.v1.userLinked.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.auth.v1.userLinked"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "auth.v1.userUpdated": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/auth.v1.userUpdated.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/auth.v1.userUpdated.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.auth.v1.userUpdated"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "budget.v1.exhausted": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/budget.v1.exhausted.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/budget.v1.exhausted.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.budget.v1.exhausted"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "config.v1.updated": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/config.v1.updated.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/config.v1.updated.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.config.v1.updated"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "decision.v1.diverged": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/decision.v1.diverged.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/decision.v1.diverged.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.decision.v1.diverged"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "decision.v1.made": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/decision.v1.made.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/decision.v1.made.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.decision.v1.made"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "document.v1.created": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/document.v1.created.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/document.v1.created.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.document.v1.created"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "document.v1.deleted": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/document.v1.deleted.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/document.v1.deleted.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.document.v1.deleted"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "document.v1.updated": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/document.v1.updated.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/document.v1.updated.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.document.v1.updated"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "hosting.v1.released": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/hosting.v1.released.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/hosting.v1.released.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.hosting.v1.released"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "messaging.v1.delivered": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/messaging.v1.delivered.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/messaging.v1.delivered.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.messaging.v1.delivered"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "messaging.v1.failed": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/messaging.v1.failed.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/messaging.v1.failed.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.messaging.v1.failed"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "messaging.v1.sendRequested": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/messaging.v1.sendRequested.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/messaging.v1.sendRequested.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.messaging.v1.sendRequested"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "messaging.v1.subscribed": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/messaging.v1.subscribed.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/messaging.v1.subscribed.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.messaging.v1.subscribed"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "messaging.v1.tokenRegistered": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/messaging.v1.tokenRegistered.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/messaging.v1.tokenRegistered.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.messaging.v1.tokenRegistered"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "messaging.v1.tokenUnregistered": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/messaging.v1.tokenUnregistered.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/messaging.v1.tokenUnregistered.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.messaging.v1.tokenUnregistered"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "messaging.v1.unsubscribed": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/messaging.v1.unsubscribed.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/messaging.v1.unsubscribed.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.messaging.v1.unsubscribed"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "model.v1.usage": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/model.v1.usage.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/model.v1.usage.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.model.v1.usage"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "object.v1.deleted": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/object.v1.deleted.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/object.v1.deleted.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.object.v1.deleted"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "object.v1.finalized": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/object.v1.finalized.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/object.v1.finalized.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.object.v1.finalized"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "relationship.v1.deleted": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/relationship.v1.deleted.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/relationship.v1.deleted.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.relationship.v1.deleted"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "relationship.v1.written": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/relationship.v1.written.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/relationship.v1.written.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.relationship.v1.written"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "revision.v1.promoted": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/revision.v1.promoted.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/revision.v1.promoted.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.revision.v1.promoted"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "revision.v1.rolledBack": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/revision.v1.rolledBack.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/revision.v1.rolledBack.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.revision.v1.rolledBack"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "rollout.v1.progressed": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/rollout.v1.progressed.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/rollout.v1.progressed.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.rollout.v1.progressed"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "schedule.v1.fired": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/schedule.v1.fired.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/schedule.v1.fired.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.schedule.v1.fired"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "swarm.v1.loopDetected": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/swarm.v1.loopDetected.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/swarm.v1.loopDetected.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.swarm.v1.loopDetected"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "task.v1.dispatched": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/task.v1.dispatched.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/task.v1.dispatched.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.task.v1.dispatched"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "tool.v1.called": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/tool.v1.called.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/tool.v1.called.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.tool.v1.called"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "tool.v1.returned": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/tool.v1.returned.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/tool.v1.returned.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.tool.v1.returned"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    }
+  },
+  "defaultContentType": "application/cloudevents+json",
+  "info": {
+    "description": "Every event Flyerbase itself publishes, by NATS subject. Generated from docs/schemas/channels.go and events/index.json; do not edit by hand. docs/events.md explains subjects, streams and versioning.",
+    "title": "Flyerbase events",
+    "version": "v1"
+  },
+  "operations": {
+    "receiveAgentSessions": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/agentSessions"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/agentSessions/messages/agent.v1.step"
+        },
+        {
+          "$ref": "#/channels/agentSessions/messages/agent.v1.shadowStep"
+        },
+        {
+          "$ref": "#/channels/agentSessions/messages/agent.v1.sessionEnded"
+        },
+        {
+          "$ref": "#/channels/agentSessions/messages/tool.v1.called"
+        },
+        {
+          "$ref": "#/channels/agentSessions/messages/tool.v1.returned"
+        },
+        {
+          "$ref": "#/channels/agentSessions/messages/swarm.v1.loopDetected"
+        }
+      ]
+    },
+    "receiveAgentUsage": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/agentUsage"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/agentUsage/messages/model.v1.usage"
+        },
+        {
+          "$ref": "#/channels/agentUsage/messages/budget.v1.exhausted"
+        }
+      ]
+    },
+    "receiveAuthLinks": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/authLinks"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/authLinks/messages/auth.v1.identityLinked"
+        }
+      ]
+    },
+    "receiveAuthUsers": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/authUsers"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/authUsers/messages/auth.v1.userCreated"
+        },
+        {
+          "$ref": "#/channels/authUsers/messages/auth.v1.userLinked"
+        },
+        {
+          "$ref": "#/channels/authUsers/messages/auth.v1.userUpdated"
+        }
+      ]
+    },
+    "receiveConfig": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/config"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/config/messages/config.v1.updated"
+        }
+      ]
+    },
+    "receiveDecisions": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/decisions"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/decisions/messages/decision.v1.made"
+        },
+        {
+          "$ref": "#/channels/decisions/messages/decision.v1.diverged"
+        }
+      ]
+    },
+    "receiveDeploys": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/deploys"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/deploys/messages/rollout.v1.progressed"
+        },
+        {
+          "$ref": "#/channels/deploys/messages/revision.v1.promoted"
+        },
+        {
+          "$ref": "#/channels/deploys/messages/revision.v1.rolledBack"
+        }
+      ]
+    },
+    "receiveDocuments": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/documents"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/documents/messages/document.v1.created"
+        },
+        {
+          "$ref": "#/channels/documents/messages/document.v1.updated"
+        },
+        {
+          "$ref": "#/channels/documents/messages/document.v1.deleted"
+        },
+        {
+          "$ref": "#/channels/documents/messages/approval.v1.granted"
+        },
+        {
+          "$ref": "#/channels/documents/messages/approval.v1.denied"
+        }
+      ]
+    },
+    "receiveHosting": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/hosting"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/hosting/messages/hosting.v1.released"
+        }
+      ]
+    },
+    "receiveMessageReceipts": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/messageReceipts"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/messageReceipts/messages/messaging.v1.delivered"
+        },
+        {
+          "$ref": "#/channels/messageReceipts/messages/messaging.v1.failed"
+        }
+      ]
+    },
+    "receiveMessageSends": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/messageSends"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/messageSends/messages/messaging.v1.sendRequested"
+        }
+      ]
+    },
+    "receiveMessagingTokens": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/messagingTokens"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/messagingTokens/messages/messaging.v1.tokenRegistered"
+        },
+        {
+          "$ref": "#/channels/messagingTokens/messages/messaging.v1.tokenUnregistered"
+        }
+      ]
+    },
+    "receiveMessagingTopics": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/messagingTopics"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/messagingTopics/messages/messaging.v1.subscribed"
+        },
+        {
+          "$ref": "#/channels/messagingTopics/messages/messaging.v1.unsubscribed"
+        }
+      ]
+    },
+    "receiveMessagingUsers": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/messagingUsers"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/messagingUsers/messages/messaging.v1.tokenRegistered"
+        },
+        {
+          "$ref": "#/channels/messagingUsers/messages/messaging.v1.tokenUnregistered"
+        }
+      ]
+    },
+    "receiveObjects": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/objects"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/objects/messages/object.v1.finalized"
+        },
+        {
+          "$ref": "#/channels/objects/messages/object.v1.deleted"
+        }
+      ]
+    },
+    "receiveRelationships": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/relationships"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/relationships/messages/relationship.v1.written"
+        },
+        {
+          "$ref": "#/channels/relationships/messages/relationship.v1.deleted"
+        }
+      ]
+    },
+    "receiveSchedules": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/schedules"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/schedules/messages/schedule.v1.fired"
+        }
+      ]
+    },
+    "receiveTaskDelays": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/taskDelays"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/taskDelays/messages/task.v1.dispatched"
+        }
+      ]
+    },
+    "receiveTaskQueues": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/taskQueues"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/taskQueues/messages/task.v1.dispatched"
+        }
+      ]
+    }
+  },
+  "servers": {
+    "nats": {
+      "description": "The NATS JetStream backbone. Each project environment is the NATS account fb-{project}-{env}.",
+      "host": "nats:4222",
+      "protocol": "nats"
+    }
+  }
+}

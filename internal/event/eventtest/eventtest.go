@@ -48,6 +48,7 @@ func CheckRaw(t testing.TB, raws ...[]byte) {
 }
 
 // CheckStream validates every message on a JetStream stream as an event,
+// and checks that its subject is on a channel of its type (schemas.Channels),
 // skipping subjects that skip says are not events (nil: none). Call it in
 // t.Cleanup after the stream exists, so it sees what the whole test wrote.
 func CheckStream(t testing.TB, js jetstream.JetStream, stream string, skip func(subject string) bool) {
@@ -83,6 +84,14 @@ func CheckStreamFunc(t testing.TB, js jetstream.JetStream, stream string, as fun
 			continue
 		}
 		CheckRaw(t, raw)
+		var e struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(raw, &e) == nil {
+			if err := schemas.CheckSubject(e.Type, m.Subject); err != nil {
+				t.Errorf("%s seq %d: %v", stream, seq, err)
+			}
+		}
 		n++
 	}
 	t.Logf("%s: checked %d events against their schemas", stream, n)
