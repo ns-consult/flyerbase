@@ -293,3 +293,9 @@ jobs:
       - name: Flyer publisher
         working-directory: examples/flyer-triage/functions/publisher
         run: npm ci && npm test
+      # The conformance kit is built with the main module's Go.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Templates pass the conformance kit
+        run: hack/function-conformance.sh

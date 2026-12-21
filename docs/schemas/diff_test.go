@@ -98,6 +98,12 @@ func TestDiff(t *testing.T) {
 		"envelope attribute removed": {change: func(m fstest.MapFS) {
 			edit(t, m, "event-v1.schema.json", func(s map[string]any) { delete(props(s), "approvalid") })
 		}, breaking: true, want: "envelope /properties/approvalid: property removed"},
+		"answer field made required": {change: func(m fstest.MapFS) {
+			edit(t, m, "answers/function.v1.dryrun.schema.json", func(s map[string]any) {
+				w := props(s)["writes"].(map[string]any)["items"].(map[string]any)
+				w["required"] = append(w["required"].([]any), "body")
+			})
+		}, breaking: true, want: "dev.flyerbase.function.v1.dryrun /properties/writes/items/required"},
 		"type removed from the index": {change: func(m fstest.MapFS) {
 			var idx map[string]map[string]string
 			_ = json.Unmarshal(m["events/index.json"].Data, &idx)

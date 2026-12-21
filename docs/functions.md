@@ -185,6 +185,29 @@ anything that is not the Data API. Reads from elsewhere are fine. The flyer
 [publisher](../examples/flyer-triage/functions/publisher) records its update
 and skips its webhook this way.
 
+
+## Conformance
+
+`flyerbase functions conformance <url>` checks a running function against
+the protocol above, in any language. It sends binary-mode CloudEvents with
+the dispatcher's own request builder and checks that:
+
+- a valid `document.v1.created` event is acknowledged with a 2xx, and again
+  when it is delivered a second time (delivery is at least once);
+- a dry run is answered `200` with a `dev.flyerbase.function.v1.dryrun`
+  event carrying the trigger's id, source and subject, whose data validates
+  against [`answers/function.v1.dryrun.schema.json`](schemas/answers/function.v1.dryrun.schema.json);
+- a request that is not a CloudEvent gets a 4xx, so it is dead-lettered;
+- an event whose JSON data does not parse never gets a 5xx, which the
+  dispatcher would retry.
+
+```sh
+PORT=8081 go run . &
+flyerbase functions conformance http://localhost:8081/
+```
+
+CI runs it against the three templates (`hack/function-conformance.sh`).
+
 ## Dead letters
 
 An event is dead-lettered when the function rejects it, when retries run out

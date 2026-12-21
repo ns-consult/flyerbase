@@ -20,7 +20,8 @@ const usage = `usage: flyerbase <command>
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
   users       import users from a Firebase Auth export (flyerbase users -h)
   storage     register objects copied into the store (flyerbase storage -h)
-  schema      check event schema changes against a base (flyerbase schema diff -h)`
+  schema      check event schema changes against a base (flyerbase schema diff -h)
+  functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -71,6 +72,11 @@ func main() {
 	case "schema":
 		if err := schemaCmd(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase schema:", err)
+			os.Exit(1)
+		}
+	case "functions":
+		if err := functionsCmd(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase functions:", err)
 			os.Exit(1)
 		}
 	case "users":

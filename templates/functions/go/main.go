@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 	cehttp "github.com/cloudevents/sdk-go/v2/protocol/http"
@@ -43,7 +44,12 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)).With(
 		"project", os.Getenv("FLYERBASE_PROJECT"), "env", os.Getenv("FLYERBASE_ENV"),
 		"function", os.Getenv("FLYERBASE_FUNCTION")))
-	c, err := cloudevents.NewClientHTTP() // listens on $PORT, default 8080
+	port := 8080
+	if p, err := strconv.Atoi(os.Getenv("PORT")); err == nil {
+		port = p
+	}
+	// The SDK does not read $PORT itself; Knative sets it.
+	c, err := cloudevents.NewClientHTTP(cehttp.WithPort(port))
 	if err != nil {
 		slog.Error("client", "err", err)
 		os.Exit(1)

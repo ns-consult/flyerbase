@@ -57,8 +57,9 @@ of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.
   `.rolledBack`) families have schemas: every event Flyerbase writes to a log.
   `auth.v1.userDeleted` and `approval.v1.requested` have none yet because
   nothing emits them. `function.v1.dryrun` is a function's answer to the
-  dispatcher, not a log event; the function conformance kit checks it
-  ([#151](https://github.com/ns-consult/flyerbase/issues/151) part 3).
+  dispatcher, not a log event: its data schema is in
+  [`schemas/answers/`](schemas/answers/function.v1.dryrun.schema.json) and the
+  [function conformance kit](functions.md#conformance) checks it.
 - An approval event is a created approval document retyped by its
   `decision` field (`dataapi.ApprovalEvents`), so its `dataschema` is the
   approval schema, not the document one.
