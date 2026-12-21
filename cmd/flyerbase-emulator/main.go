@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -30,8 +31,10 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/docs/schemas"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/openapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -55,6 +58,7 @@ func run() error {
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "emulator", "environment")
 	db := flag.String("database", "default", "database")
+	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
 	flag.Parse()
 	if *pgURL == "" || *rulesDir == "" {
 		return errors.New("set -pg and -rules")
@@ -169,7 +173,13 @@ func run() error {
 	rt := gw.Handler()
 	mux.Handle("/v1/listen", rt)
 	mux.Handle("/v1/connect", rt)
-	mux.Handle("/", api.Handler())
+	data := api.Handler()
+	if *checkOpenAPI {
+		if data, err = checked(mux, data); err != nil {
+			return err
+		}
+	}
+	mux.Handle("/", data)
 	srv := &http.Server{Handler: cors(mux), ReadHeaderTimeout: 5 * time.Second}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -221,4 +231,31 @@ func cors(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// mismatchesPath lists, with -check-openapi, the exchanges that did not
+// match the Data API's OpenAPI document.
+const mismatchesPath = "/_emulator/openapi-mismatches"
+
+// checked wraps the Data API handler with the OpenAPI check and serves the
+// mismatches it found on mux.
+func checked(mux *http.ServeMux, h http.Handler) (http.Handler, error) {
+	spec, err := openapi.Load(schemas.DataAPI)
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	found := []string{}
+	mux.HandleFunc("GET "+mismatchesPath, func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"mismatches": found})
+	})
+	return openapi.Middleware(spec, h, func(err error) {
+		slog.Error("openapi", "err", err)
+		mu.Lock()
+		found = append(found, err.Error())
+		mu.Unlock()
+	}), nil
 }

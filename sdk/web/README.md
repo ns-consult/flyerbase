@@ -179,3 +179,10 @@ projection, the rules engine, the Data API and the realtime gateway in one
 process, with unsigned tokens accepted. Set `FLYERBASE_EMULATOR` to a built
 binary, or the tests use `go run`. It needs a Postgres; each run gets a fresh
 schema.
+
+The emulator runs with `-check-openapi`: it checks every Data API exchange
+against
+[`docs/schemas/openapi/data-api.openapi.json`](../../docs/schemas/openapi/data-api.openapi.json)
+and lists mismatches at `GET /_emulator/openapi-mismatches`. The last
+integration test fails if there are any, so the SDK and the server are held to
+the same contract.
