@@ -9,4 +9,4 @@ resources:
 images:
   - name: flyerbase-functions
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-functions
-    digest: sha256:ff4f2ad5554b91bb2c0fbd15c78c023affc3c541c83f55b881de239eafa68ac3
+    digest: sha256:ab68fade48551a7f293ff9f2019a63ef0d5f21338ee014a87d9694f31f6d4d61
