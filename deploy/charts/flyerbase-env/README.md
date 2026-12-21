@@ -17,6 +17,7 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | `flyerbase-auth` | The [Auth API](../../../docs/auth-api.md), for tests and small installs | `auth.deploy` |
 | `flyerbase-hibernate` | Hibernates the projection database of an idle env and wakes it on demand ([#184](https://github.com/ns-consult/flyerbase/issues/184)) | `postgres.hibernate.enabled` |
 | `flyerbase-tools` | [Tool proxy](../../../docs/agents.md#mcp-tools): agents reach MCP servers (`tools.servers`) through it, with a rules decision per call, and serves the platform data tools over MCP at `/mcp`; agent pods get an in-cluster-only egress policy | `tools.enabled` |
+| `flyerbase-vectors` | The vector index of [semantic memory](../../../docs/agents.md#semantic-memory): `flyerbase-data -vectors` in one pod, embedding through the model gateway | `vectors.enabled` |
 | Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |
 | RoleBinding | Lets the [rollouts service](../../../docs/rollouts.md) shift traffic between function revisions | `rollouts.bindRole` |
 

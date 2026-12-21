@@ -15,10 +15,20 @@ metadata:
   {{- end }}
 spec:
   instances: {{ .Values.postgres.instances }}
+  {{- with .Values.postgres.imageName }}
+  imageName: {{ . }}
+  {{- end }}
   storage:
     size: {{ .Values.postgres.storage }}
   bootstrap:
     initdb:
       database: flyerbase
       owner: flyerbase
+      {{- if .Values.vectors.enabled }}
+      # pgvector is not a trusted extension, so the app user cannot install
+      # it; this runs as the superuser when the cluster is created. For an
+      # existing cluster, run it once by hand.
+      postInitApplicationSQL:
+        - CREATE EXTENSION IF NOT EXISTS vector
+      {{- end }}
 {{- end }}

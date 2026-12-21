@@ -63,6 +63,10 @@ func run() error {
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	hibernateOn := flag.Bool("hibernate", false, "stamp projection activity so an idle database can hibernate, and start without the database (internal/hibernate)")
+	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) to keep up to date from the log; run in one replica (internal/vectors)")
+	modelgwURL := flag.String("modelgw", "http://flyerbase-modelgw:8080", "model gateway base URL, for -vectors embeddings")
+	authURL := flag.String("auth", "", "Auth API base URL, where -vectors exchanges the service account token for a workload token")
+	saToken := flag.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth), for -vectors")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
@@ -74,6 +78,10 @@ func run() error {
 	}
 
 	types, err := parseTypes(*typeMap)
+	if err != nil {
+		return err
+	}
+	specs, err := loadVectorSpecs(*vectorsFile)
 	if err != nil {
 		return err
 	}
@@ -162,6 +170,12 @@ func run() error {
 			}
 		}
 		return nil
+	}
+	if len(specs) > 0 {
+		vo := vectorOpts{modelgwURL: *modelgwURL, authURL: *authURL, saToken: *saToken, trustHeader: *trustHeader}
+		if err := startVectors(ctx, js, scope, pool, specs, vo); err != nil {
+			return err
+		}
 	}
 	if err := startProjection(); err != nil {
 		if !*hibernateOn || !dataapi.Unavailable(err) {

@@ -1,0 +1,114 @@
+{{- /*
+The vector indexer (semantic memory, docs/agents.md): flyerbase-data with
+-vectors, in exactly one pod, since each index generation has one durable
+consumer. It embeds through the model gateway as the workload
+system:serviceaccount:{namespace}:{vectors.serviceAccount}, which the Auth
+API's config must list under workloads.
+*/}}
+{{- if .Values.vectors.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-vectors" -}}
+{{- if not .Values.vectors.specs }}
+{{- fail "vectors.specs is required when vectors.enabled is true" }}
+{{- end }}
+{{- if not .Values.modelgw.enabled }}
+{{- fail "vectors needs the model gateway: set modelgw.enabled" }}
+{{- end }}
+{{- $authURL := .Values.auth.url | default .Values.auth.issuer }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-vectors
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+data:
+  vectors.json: |
+    {{- toJson .Values.vectors.specs | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.vectors.serviceAccount }}
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-vectors
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    # Never two indexers on one consumer, even during a rollout.
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        checksum/specs: {{ toJson .Values.vectors.specs | sha256sum }}
+    spec:
+      serviceAccountName: {{ .Values.vectors.serviceAccount }}
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: vectors
+          image: {{ include "fb.image" (dict "root" . "name" "flyerbase-data") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -database={{ .Values.database }}
+            - -nats={{ .Values.nats.url }}
+            - -replicas={{ .Values.nats.replicas }}
+            - -rules=http://flyerbase-rules:8181
+            - -pg=$(PG_URI)
+            {{- if .Values.postgres.hibernate.enabled }}
+            - -hibernate
+            {{- end }}
+            - -materialize=false
+            - -vectors=/etc/flyerbase/vectors/vectors.json
+            - -modelgw=http://flyerbase-modelgw:8080
+            - -auth={{ $authURL }}
+            - -sa-token=/var/run/secrets/flyerbase/token
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+          env:
+            - name: PG_URI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fb.pgSecret" . }}
+                  key: uri
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-vectors") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: specs
+              mountPath: /etc/flyerbase/vectors
+              readOnly: true
+            - name: flyerbase-token
+              mountPath: /var/run/secrets/flyerbase
+              readOnly: true
+      volumes:
+        - name: specs
+          configMap:
+            name: {{ .Release.Name }}-vectors
+        # The token the Auth API exchanges for the workload's own token.
+        - name: flyerbase-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: flyerbase-auth
+                  expirationSeconds: 3600
+                  path: token
+{{- end }}
