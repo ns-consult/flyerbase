@@ -172,4 +172,10 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     const e = await got.next();
     assert.ok(e instanceof FlyerbaseError && e.status === 403);
   });
+
+  // Runs last: everything the tests above sent and received must match the
+  // Data API's OpenAPI document (the emulator runs with -check-openapi).
+  test("Data API traffic matches the OpenAPI document", async () => {
+    assert.deepEqual(await emu.mismatches(), []);
+  });
 });

@@ -49,7 +49,9 @@ contains unescaped slashes, marked `x-flyerbase-slashes`.
 The tests keep it honest. [`internal/openapi`](../internal/openapi) checks an
 exchange against the document, and `openapitest.DataAPI(t, handler)` wraps the
 handler in the Data API and flyer demo tests, so every request they make is
-checked. A test fails when:
+checked. The web SDK's integration tests are checked too: they run
+`flyerbase-emulator -check-openapi`, and their last test fails if any exchange
+did not match. A test fails when:
 
 - the route or method is not declared;
 - the status is not one the operation lists, or a required header is missing;

@@ -12,6 +12,8 @@ export const pg = process.env.FLYERBASE_TEST_PG;
 
 export interface Emulator {
   url: string;
+  /** Data API exchanges so far that did not match docs/schemas/openapi/data-api.openapi.json. */
+  mismatches(): Promise<string[]>;
   stop(): Promise<void>;
 }
 
@@ -26,6 +28,9 @@ export async function startEmulator(): Promise<Emulator> {
     path.join(repo, "internal/rules/testdata/ruleset"),
     "-types",
     "posts=Post",
+    // Every Data API exchange is checked against the OpenAPI document
+    // (issue #151); mismatches() lists the ones that did not match.
+    "-check-openapi",
   ];
   const child: ChildProcess = bin
     ? spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"] })
@@ -39,6 +44,10 @@ export async function startEmulator(): Promise<Emulator> {
   ])) as [string];
   return {
     url,
+    async mismatches() {
+      const res = await fetch(`${url}/_emulator/openapi-mismatches`);
+      return ((await res.json()) as { mismatches: string[] }).mismatches;
+    },
     async stop() {
       if (child.exitCode === null) {
         child.kill("SIGTERM");
