@@ -1,0 +1,54 @@
+data:
+  indexes: |
+    {
+      "indexes": [
+        {
+          "collectionGroup": "tickets",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "status",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        }
+      ]
+    }
+  types:
+    notes: Note
+    tickets: Ticket
+modelgw:
+  enabled: true
+realtime:
+  enabled: true
+rules:
+  files:
+    tickets.cedar: |
+      // Support staff read and update tickets; the reporter reads their own.
+      permit (principal, action == Action::"get", resource is Ticket)
+      when { principal.roles.contains("support") || resource.owner == principal };
+tools:
+  enabled: true
+vectors:
+  enabled: true
+  specs:
+  - collection: tickets
+    dimensions: 768
+    fields:
+    - title
+    - body
+    model: embed
+x-contracts:
+- collection: notes
+  name: notes
+  owner: platform
+- collection: tickets
+  name: tickets
+  owner: support-team
+  purpose:
+  - support
+  sensitivity: internal

@@ -1,0 +1,19 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: tickets }
+spec:
+  owner: support-team
+  schema: { ref: tickets.schema.json, compatibility: backward }
+  storage:
+    collection: tickets
+    entityType: Ticket
+    indexes:
+      - [status, createdAt desc]
+  events: { replay: true, retention: 90d }
+  serving:
+    api: true
+    realtime: true
+    mcp: true
+    search: { fields: [title, body], model: embed, dimensions: 768 }
+  governance: { rules: tickets.cedar, lineage: required, audit: required }
+  metadata: { sensitivity: internal, purpose: [support], context: customer-support }
