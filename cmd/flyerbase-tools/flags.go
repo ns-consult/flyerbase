@@ -1,0 +1,44 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+)
+
+type flags struct {
+	set                       *flag.FlagSet
+	addr, servers, rulesURL   *string
+	project, env              *string
+	issuer, audience, jwksURL *string
+	trustHeader               *bool
+}
+
+func newFlags() *flags {
+	fs := flag.NewFlagSet("flyerbase-tools", flag.ContinueOnError)
+	return &flags{
+		set:         fs,
+		addr:        fs.String("addr", ":8080", "listen address"),
+		servers:     fs.String("servers", "", "MCP server endpoint URLs agents may call, comma separated"),
+		rulesURL:    fs.String("rules", "http://flyerbase-rules:8181", "rules engine base URL"),
+		project:     fs.String("project", "demo", "project"),
+		env:         fs.String("env", "dev", "environment"),
+		issuer:      fs.String("issuer", "", "token issuer (the Auth API's -issuer)"),
+		audience:    fs.String("audience", "", "token audience (default fb-{project}-{env})"),
+		jwksURL:     fs.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)"),
+		trustHeader: fs.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)"),
+	}
+}
+
+func (f *flags) parse(args []string) error {
+	if err := f.set.Parse(args); err != nil {
+		return err
+	}
+	if *f.issuer == "" && !*f.trustHeader {
+		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	if *f.audience == "" {
+		*f.audience = fmt.Sprintf("fb-%s-%s", *f.project, *f.env)
+	}
+	return nil
+}

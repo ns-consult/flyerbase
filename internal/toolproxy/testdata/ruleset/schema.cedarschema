@@ -1,0 +1,32 @@
+// Tool proxy tests: who may call which MCP tool.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Agent = {
+  roles: Set<String>,
+  scopes: Set<String>,
+  hops: Long,
+  revision: String,
+  onBehalfOf?: String,
+};
+entity Guest;
+
+// One tool of one MCP server: id "{server}#{tool}".
+entity Tool = {
+  server: String,
+  name: String,
+  readOnly: Bool,
+};
+
+type RequestContext = {
+  now: datetime,
+  hops?: Long,
+  onBehalfOf?: String,
+};
+
+action callTool appliesTo {
+  principal: [User, Agent],
+  resource: [Tool],
+  context: RequestContext,
+};
