@@ -62,6 +62,7 @@ func run() error {
 	s3Bucket := flag.String("s3-bucket", "", "archive bucket (default fb-{project}-{env}-log)")
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
+	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
 	hibernateOn := flag.Bool("hibernate", false, "stamp projection activity so an idle database can hibernate, and start without the database (internal/hibernate)")
 	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) that POST /v1/search reads; the first Spec listed for a collection serves it (internal/vectors)")
 	indexVectors := flag.Bool("index-vectors", false, "also keep the -vectors indexes up to date from the log; run in exactly one replica")
@@ -146,6 +147,14 @@ func run() error {
 					AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
 				sup.Archive, sup.ArchivePrefix = s3, *archivePrefix
 				arc := &archive.Archiver{JS: js, Scope: scope, Store: s3, Prefix: *archivePrefix}
+				if *icebergOn {
+					tbl, err := logTable(ctx, *pgURL, bucket, scope, s3Config{endpoint: *s3Endpoint, region: *s3Region,
+						key: os.Getenv("S3_ACCESS_KEY_ID"), secret: os.Getenv("S3_SECRET_ACCESS_KEY")})
+					if err != nil {
+						return err
+					}
+					arc.Table = tbl
+				}
 				go func() {
 					for ctx.Err() == nil {
 						if err := arc.Run(ctx); err != nil {
@@ -173,6 +182,9 @@ func run() error {
 		return nil
 	}
 	var search *dataapi.Search
+	if *icebergOn && (!*archiveOn || !*materialize) {
+		return errors.New("-iceberg needs -archive (and -materialize)")
+	}
 	if len(specs) > 0 {
 		vo := vectorOpts{modelgwURL: *modelgwURL, authURL: *authURL, saToken: *saToken, trustHeader: *trustHeader}
 		if search, err = searchFor(pool, specs, vo); err != nil {

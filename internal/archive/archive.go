@@ -13,7 +13,9 @@
 // range writes the same key. Every segment has the same Parquet schema
 // (Record), so an Iceberg table can adopt the files as they are, for
 // example with PyIceberg's add_files, and query engines can read the
-// directory as a Hive-partitioned dataset.
+// directory as a Hive-partitioned dataset. With Archiver.Table set, the
+// archiver registers each segment in an Iceberg table itself
+// (internal/archive/lakehouse).
 package archive
 
 import (
@@ -136,6 +138,16 @@ type Archiver struct {
 	Logger     *slog.Logger
 	// OnSegment, if set, is called after each segment is written.
 	OnSegment func(Segment)
+	// Table, if set, registers each segment after it is written, and at
+	// start every archived segment it does not hold yet (an Iceberg table,
+	// internal/archive/lakehouse).
+	Table Registrar
+}
+
+// Registrar adds archived segments, by key, to a table. Adding a segment
+// it already holds is a no-op.
+type Registrar interface {
+	Register(ctx context.Context, keys []string) (int, error)
 }
 
 var archived, _ = otel.Meter("github.com/ns-consult/flyerbase/archive").
@@ -160,6 +172,19 @@ func (a *Archiver) Run(ctx context.Context) error {
 		return fmt.Errorf("list archive: %w", err)
 	}
 	hw := HighWater(segs)
+	if a.Table != nil && len(segs) > 0 {
+		keys := make([]string, len(segs))
+		for i, sg := range segs {
+			keys[i] = sg.Key
+		}
+		n, err := a.Table.Register(ctx, keys)
+		if err != nil {
+			return fmt.Errorf("register archived segments: %w", err)
+		}
+		if n > 0 {
+			log.Info("archive: registered segments in the table", "stream", stream, "segments", n)
+		}
+	}
 	s, err := a.JS.Stream(ctx, stream)
 	if err != nil {
 		return err
@@ -205,6 +230,13 @@ func (a *Archiver) Run(ctx context.Context) error {
 			return err
 		}
 		archived.Record(ctx, int64(seg.Last), attrs)
+		if a.Table != nil {
+			// A failure here restarts the archiver, which registers the
+			// segment at start.
+			if _, err := a.Table.Register(ctx, []string{seg.Key}); err != nil {
+				return fmt.Errorf("register %s: %w", seg.Key, err)
+			}
+		}
 		if a.OnSegment != nil {
 			a.OnSegment(seg)
 		}

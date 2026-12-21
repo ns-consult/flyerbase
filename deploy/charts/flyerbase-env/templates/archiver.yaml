@@ -46,6 +46,9 @@ spec:
             - -s3-bucket={{ . }}
             {{- end }}
             - -archive-prefix={{ .Values.archive.prefix }}
+            {{- if .Values.archive.iceberg.enabled }}
+            - -iceberg
+            {{- end }}
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}
