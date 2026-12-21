@@ -9,9 +9,11 @@
 package contract
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -274,4 +276,47 @@ func loadSchema(file string) (map[string]bool, error) {
 		props[k] = true
 	}
 	return props, nil
+}
+
+// LoadPaths reads every Contract manifest in the given files and
+// directories (walked; YAML and JSON files of other kinds, Helm templates
+// and node_modules skipped).
+func LoadPaths(paths ...string) ([]Loaded, error) {
+	var out []Loaded
+	for _, p := range paths {
+		err := filepath.WalkDir(p, func(f string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if d.Name() == "node_modules" || d.Name() == "templates" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			switch filepath.Ext(f) {
+			case ".yaml", ".yml", ".json":
+			default:
+				return nil
+			}
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return err
+			}
+			var tm v1alpha1.TypeMeta
+			if bytes.Contains(b, []byte("{{")) || yaml.Unmarshal(b, &tm) != nil || tm.Kind != "Contract" {
+				return nil
+			}
+			c, err := Load(f)
+			if err != nil {
+				return err
+			}
+			out = append(out, c)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
