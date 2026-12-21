@@ -42,6 +42,9 @@ func (e Env) data() httpClient {
 // Tool is one callable capability.
 type Tool struct {
 	Def modelgw.Tool
+	// Writes marks a tool that changes something. A shadow revision does
+	// not call it and gets a dry-run answer instead.
+	Writes bool
 	// Run executes a call. callID is stable across retries of the same
 	// step, so tools use it as an idempotency key.
 	Run func(ctx context.Context, env Env, callID string, input json.RawMessage) (any, error)
@@ -80,6 +83,15 @@ func BuildTools(a *v1alpha1.Agent, custom Custom) ([]Tool, error) {
 			} else {
 				t = dataUpdate(g, sh)
 			}
+		case "":
+			if g.MCP == nil {
+				return nil, fmt.Errorf("agent %s: a tool grant names no tool", a.Metadata.Name)
+			}
+			c, ok := custom[MCPKey(*g.MCP)]
+			if !ok {
+				return nil, fmt.Errorf("agent %s: mcp tool %q of %s is not connected (ConnectMCP)", a.Metadata.Name, g.MCP.Tool, g.MCP.Server)
+			}
+			t = c
 		default:
 			c, ok := custom[g.Platform]
 			if !ok {
@@ -164,6 +176,7 @@ func collectionsSchema(g v1alpha1.ToolGrant) string {
 
 func dataCreate(g v1alpha1.ToolGrant, sh *shape) Tool {
 	return Tool{
+		Writes: true,
 		Def: modelgw.Tool{Name: toolName(ToolDataCreate),
 			Description: "Create a document in a collection. Returns its path." + setNote(g),
 			InputSchema: schema(`{"type":"object","properties":{"collection":` + collectionsSchema(g) +
@@ -209,6 +222,7 @@ func setNote(g v1alpha1.ToolGrant) string {
 
 func dataUpdate(g v1alpha1.ToolGrant, sh *shape) Tool {
 	return Tool{
+		Writes: true,
 		Def: modelgw.Tool{Name: toolName(ToolDataUpdate),
 			Description: "Set fields on an existing document. Only the fields given change." + fieldsNote(g) + setNote(g),
 			InputSchema: schema(`{"type":"object","properties":{"path":{"type":"string"},"fields":` + string(sh.raw) + `},"required":["path","fields"]}`)},

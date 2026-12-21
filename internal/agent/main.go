@@ -94,7 +94,18 @@ func (o *options) runtimes(ctx context.Context, custom Custom, js jetstream.JetS
 		if err != nil {
 			return nil, err
 		}
-		tools, err := BuildTools(a, custom)
+		mcpTools, _, err := ConnectMCP(ctx, a, nil)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		all := Custom{}
+		for k, v := range custom {
+			all[k] = v
+		}
+		for k, v := range mcpTools {
+			all[k] = v
+		}
+		tools, err := BuildTools(a, all)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
