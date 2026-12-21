@@ -1,6 +1,6 @@
 ---
 title: Flyerbase
 description: >-
-  The Firebase developer experience, rebuilt on events. Open source, Kubernetes
-  native, and assembled from CNCF projects.
+  The AI native backend: documents, functions, rules and agents that your agents
+  can build on and run inside. Open source and Kubernetes native.
 ---

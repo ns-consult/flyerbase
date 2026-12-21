@@ -1,34 +1,40 @@
 features:
-  - icon: fa-solid fa-bolt
-    title: Events first
-    text: >-
-      Every write is a durable, ordered, replayable CloudEvent. Triggers,
-      realtime listeners, indexes, audit and replication all read the same log.
-  - icon: fa-solid fa-database
-    title: Storage decoupled from compute
-    text: >-
-      Durable state lives in the log and in object storage. Everything that
-      serves requests is stateless or can be rebuilt from the log.
-  - icon: fa-solid fa-shield-halved
-    title: Rules you can ship safely
-    text: >-
-      Authorization is its own versioned artifact: Cedar policies and OpenFGA
-      relationships, with shadow evaluation, canary and instant rollback.
-  - icon: fa-solid fa-code-branch
-    title: Blue-green everything
-    text: >-
-      Functions, rules and even data shape roll out as revisions, with preview
-      URLs and weighted traffic. The part Firebase never did.
   - icon: fa-solid fa-robot
-    title: Built for agents
+    title: Agents are first-class users
     text: >-
-      An agent is an event consumer with an identity. Swarms get delegated,
-      narrowing authority, budgets and full audit from the same backbone.
-  - icon: fa-brands fa-kubernetes
-    title: Yours to run
+      An agent has its own identity and acts for a person with a subset of
+      their access. Delegation only narrows, budgets cap spend, and every step
+      is in the audit log.
+  - icon: fa-solid fa-file-code
+    title: Contracts a model can read
     text: >-
-      Open protocols at every seam, on any conformant cluster, from a laptop
-      kind cluster to multi-region.
+      The Data API has an OpenAPI document, the events have an AsyncAPI
+      document and JSON Schemas, and CI checks them against real traffic. An AI
+      builds against the spec, not against guesswork.
+  - icon: fa-solid fa-screwdriver-wrench
+    title: Tools the rules check
+    text: >-
+      Agents reach tools over MCP, and the platform's own data is served as MCP
+      tools. A rules decision comes before every call, so a denied call never
+      reaches the server.
+  - icon: fa-solid fa-brain
+    title: Memory with permissions
+    text: >-
+      Semantic search runs over a vector index built from the event log.
+      Results pass the same rules as any read, so an agent finds only what its
+      user may see.
+  - icon: fa-solid fa-code-branch
+    title: Safe for an AI to change
+    text: >-
+      Functions, rules and prompts are declared resources that roll out as
+      revisions. Shadow runs, canaries and replay against real events catch a
+      bad change, and rollback is instant.
+  - icon: fa-solid fa-bolt
+    title: One log, yours to run
+    text: >-
+      Every write is a durable, replayable CloudEvent, and everything else is
+      rebuilt from that log. It runs on any Kubernetes cluster, assembled from
+      CNCF projects.
 
 flow:
   - { name: Client, sub: SDK or curl, icon: fa-solid fa-mobile-screen }

@@ -4,13 +4,13 @@ linkTitle: Docs
 weight: 1
 ---
 
-Flyerbase is an open source, event-driven application platform with the
-developer experience of Firebase. It runs entirely on Kubernetes and is assembled
-from CNCF and other open source projects.
+Flyerbase is an open source, event-driven application platform built for AI
+agents to build on and run inside. It covers what Firebase covers, runs entirely
+on Kubernetes, and is assembled from CNCF and other open source projects.
 
 {{% alert title="Early development" color="warning" %}}
-Phase 0 spikes are done and the phase 1 walking skeleton is being built. APIs
-will change. Follow progress on
+Flyerbase is pre-alpha and APIs will change. Current status is on the
+[home page](/#progress), and the work is tracked on
 [GitHub](https://github.com/ns-consult/flyerbase/issues).
 {{% /alert %}}
 
