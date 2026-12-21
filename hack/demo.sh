@@ -92,7 +92,9 @@ fi
 
 say "install the demo on top of the e2e release"
 kubectl -n $NS create serviceaccount demo-admin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
+# The e2e run leaves hibernation on, so flyerbase-hibernate may own the
+# Cluster's cnpg.io/hibernation annotation; turning it off takes it back.
+helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS --force-conflicts \
   -f "$ROOT/hack/e2e/values.yaml" -f "$DEMO/values.yaml" \
   --set-file auth.config="$OUT/auth-config.json" \
   --set-file 'modelgw.models.vision\.yaml'="$MODEL" "${EXTRA[@]}" --wait --timeout 10m >/dev/null

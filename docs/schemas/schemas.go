@@ -11,13 +11,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-//go:embed event-v1.schema.json events/*.json
+//go:embed event-v1.schema.json events/*.json answers/*.json
 var files embed.FS
 
 // Base is the URI prefix of the schemas' $id values.
@@ -30,6 +32,7 @@ var ErrInvalid = errors.New("event does not match its schema")
 // each event type in events/index.json.
 type Set struct {
 	envelope *jsonschema.Resolved
+	answers  map[string]*jsonschema.Resolved // answer type -> data schema
 	data     map[string]*jsonschema.Resolved // event type -> data schema
 	uris     map[string]string               // event type -> $id
 }
@@ -40,7 +43,7 @@ var load = sync.OnceValues(func() (*Set, error) { return Load(files) })
 // and events/index.json with the files it names. flyerbase schema diff uses
 // it to check events against a set other than the embedded one.
 func Load(fsys fs.FS) (*Set, error) {
-	s := &Set{data: map[string]*jsonschema.Resolved{}, uris: map[string]string{}}
+	s := &Set{data: map[string]*jsonschema.Resolved{}, uris: map[string]string{}, answers: map[string]*jsonschema.Resolved{}}
 	env, _, err := compile(fsys, "event-v1.schema.json")
 	if err != nil {
 		return nil, err
@@ -57,7 +60,24 @@ func Load(fsys fs.FS) (*Set, error) {
 		}
 		s.data[typ], s.uris[typ] = r, id
 	}
+	answers, err := fs.Glob(fsys, "answers/*.schema.json")
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range answers {
+		r, _, err := compile(fsys, file)
+		if err != nil {
+			return nil, err
+		}
+		s.answers[answerType(file)] = r
+	}
 	return s, nil
+}
+
+// answerType is the CloudEvents type an answers/ file describes:
+// answers/function.v1.dryrun.schema.json is dev.flyerbase.function.v1.dryrun.
+func answerType(file string) string {
+	return "dev.flyerbase." + strings.TrimSuffix(path.Base(file), ".schema.json")
 }
 
 // readIndex returns events/index.json's map of event type to file.
@@ -117,6 +137,27 @@ func (s *Set) Types() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ValidateAnswer checks the data of an answer a function sends back to
+// the dispatcher, such as dev.flyerbase.function.v1.dryrun. Answers are
+// not log events and have no envelope schema.
+func ValidateAnswer(typ string, data []byte) error { return mustLoad().ValidateAnswer(typ, data) }
+
+// ValidateAnswer checks an answer's data against the set.
+func (s *Set) ValidateAnswer(typ string, data []byte) error {
+	r, ok := s.answers[typ]
+	if !ok {
+		return fmt.Errorf("%w: no answer schema for %s", ErrInvalid, typ)
+	}
+	var inst any
+	if err := json.Unmarshal(data, &inst); err != nil {
+		return fmt.Errorf("%w: %s data is not JSON: %w", ErrInvalid, typ, err)
+	}
+	if err := r.Validate(inst); err != nil {
+		return fmt.Errorf("%w: %s data: %w", ErrInvalid, typ, err)
+	}
+	return nil
 }
 
 // Validate checks a structured-mode JSON event against the envelope schema

@@ -90,7 +90,10 @@ annotation on the Cluster removes the pods and keeps the volumes.
   get and patch the release's own Cluster.
 - **Turning it off.** With `postgres.hibernate.enabled` false the chart sets
   `cnpg.io/hibernation: "off"` on the Cluster, so a database that was asleep
-  when hibernation was turned off starts again.
+  when hibernation was turned off starts again. The annotation is then owned
+  by `flyerbase-hibernate` (its field manager), so a `helm upgrade` that turns
+  hibernation off while the database sleeps needs `--force-conflicts` to
+  take it back.
 
 The e2e test (`hack/e2e.sh`, step "hibernation") turns this on with a
 one-minute idle time. It waits for the database to stop, writes while it

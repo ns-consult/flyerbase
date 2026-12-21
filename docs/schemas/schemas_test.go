@@ -82,3 +82,26 @@ func TestValidateRefuses(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestValidateAnswer(t *testing.T) {
+	const typ = "dev.flyerbase.function.v1.dryrun"
+	ok := `{"writes": [{"method": "PATCH", "path": "summaries/e1", "updateMask": "seen,title", "body": {"seen": true, "title": "Jazz night"}}]}`
+	if err := schemas.ValidateAnswer(typ, []byte(ok)); err != nil {
+		t.Fatal(err)
+	}
+	if err := schemas.ValidateAnswer(typ, []byte(`{"writes": []}`)); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]string{
+		"no writes":       `{}`,
+		"GET is no write": `{"writes": [{"method": "GET", "path": "a/b"}]}`,
+		"not JSON":        `{"writes":`,
+	} {
+		if err := schemas.ValidateAnswer(typ, []byte(c)); !errors.Is(err, schemas.ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := schemas.ValidateAnswer("dev.flyerbase.nothing.v1.here", []byte(`{}`)); !errors.Is(err, schemas.ErrInvalid) {
+		t.Errorf("unknown answer type: %v", err)
+	}
+}

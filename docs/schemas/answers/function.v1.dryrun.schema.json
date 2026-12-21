@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/answers/function.v1.dryrun.schema.json",
+  "title": "dev.flyerbase.function.v1.dryrun data",
+  "description": "A function's answer to a dry-run delivery: the Data API writes it would have made (docs/functions.md#dry-run). Not a log event: the answer is a binary-mode CloudEvent with the trigger's id, source and subject.",
+  "type": "object",
+  "required": [
+    "writes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "writes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "method",
+          "path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The document path, such as summaries/e1."
+          },
+          "updateMask": {
+            "type": "string",
+            "description": "Comma-separated field paths of a PATCH."
+          },
+          "body": {
+            "type": "object",
+            "description": "The document fields a PUT or PATCH sends."
+          }
+        }
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@ package schemas
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"reflect"
@@ -87,6 +88,27 @@ func Diff(base, next fs.FS) ([]Change, error) {
 		if _, ok := oi[typ]; !ok {
 			out = append(out, Change{Type: typ, Message: "schema added"})
 		}
+	}
+	// Answers (answers/*.schema.json) follow the same rules.
+	oa, err := fs.Glob(base, "answers/*.schema.json")
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range oa {
+		typ := answerType(file)
+		was, err := readJSON(base, file)
+		if err != nil {
+			return nil, err
+		}
+		is, err := readJSON(next, file)
+		if errors.Is(err, fs.ErrNotExist) {
+			out = append(out, Change{Type: typ, Breaking: true, Message: "answer schema removed"})
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		walk(typ, "", was, is, &out)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Type != out[j].Type {

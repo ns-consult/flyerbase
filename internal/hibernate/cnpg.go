@@ -47,6 +47,11 @@ func (c CNPGCluster) Hibernating(ctx context.Context) (bool, error) {
 	return u.GetAnnotations()[Annotation] == "on", nil
 }
 
+// FieldManager owns the hibernation annotation once the controller has set
+// it. A server-side apply that sets it too (helm upgrade turning
+// hibernation off) must pass --force-conflicts to take it back.
+const FieldManager = "flyerbase-hibernate"
+
 // SetHibernating sets the annotation to on or off.
 func (c CNPGCluster) SetHibernating(ctx context.Context, on bool) error {
 	v := "off"
@@ -54,7 +59,8 @@ func (c CNPGCluster) SetHibernating(ctx context.Context, on bool) error {
 		v = "on"
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{Annotation: v}}})
-	_, err := c.Client.Resource(ClusterResource).Namespace(c.Namespace).Patch(ctx, c.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err := c.Client.Resource(ClusterResource).Namespace(c.Namespace).Patch(ctx, c.Name, types.MergePatchType, patch,
+		metav1.PatchOptions{FieldManager: FieldManager})
 	if err != nil {
 		return fmt.Errorf("cluster %s/%s: %w", c.Namespace, c.Name, err)
 	}
