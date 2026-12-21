@@ -35,6 +35,7 @@ type Set struct {
 	answers  map[string]*jsonschema.Resolved // answer type -> data schema
 	data     map[string]*jsonschema.Resolved // event type -> data schema
 	uris     map[string]string               // event type -> $id
+	raw      map[string]any                  // event type -> decoded data schema
 }
 
 var load = sync.OnceValues(func() (*Set, error) { return Load(files) })
@@ -43,7 +44,7 @@ var load = sync.OnceValues(func() (*Set, error) { return Load(files) })
 // and events/index.json with the files it names. flyerbase schema diff uses
 // it to check events against a set other than the embedded one.
 func Load(fsys fs.FS) (*Set, error) {
-	s := &Set{data: map[string]*jsonschema.Resolved{}, uris: map[string]string{}, answers: map[string]*jsonschema.Resolved{}}
+	s := &Set{data: map[string]*jsonschema.Resolved{}, uris: map[string]string{}, answers: map[string]*jsonschema.Resolved{}, raw: map[string]any{}}
 	env, _, err := compile(fsys, "event-v1.schema.json")
 	if err != nil {
 		return nil, err
@@ -59,6 +60,9 @@ func Load(fsys fs.FS) (*Set, error) {
 			return nil, err
 		}
 		s.data[typ], s.uris[typ] = r, id
+		if s.raw[typ], err = readJSON(fsys, file); err != nil {
+			return nil, err
+		}
 	}
 	answers, err := fs.Glob(fsys, "answers/*.schema.json")
 	if err != nil {

@@ -36,6 +36,11 @@ spec:
       events: [updated]
   delivery:
     timeout: 15s
+  # What the handler reads, checked against the event schemas in CI
+  # (flyerbase schema consumers).
+  reads:
+    - type: document.v1.updated
+      fields: [new.status]
 ---
 apiVersion: flyerbase.dev/v1alpha1
 kind: Function
@@ -65,3 +70,6 @@ spec:
       path: approvals/{id}
   delivery:
     timeout: 15s
+  reads:
+    - type: approval.v1.granted
+      fields: [new.decision, new.event]

@@ -68,6 +68,11 @@ type FunctionSpec struct {
 
 	// +optional
 	Delivery Delivery `json:"delivery,omitempty"`
+
+	// Reads declares the events the function reads and the data fields it
+	// relies on, checked against the event schemas (docs/events.md#consumers).
+	// +optional
+	Reads []EventRead `json:"reads,omitempty"`
 }
 
 // FunctionSource is code to build with Cloud Native Buildpacks: a Git
@@ -118,6 +123,18 @@ type Scaling struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Concurrency *int64 `json:"concurrency,omitempty"`
+}
+
+// EventRead is a consumer's declaration of one event type it reads.
+type EventRead struct {
+	// Type is the event type, with or without the dev.flyerbase. prefix,
+	// such as document.v1.updated.
+	// +kubebuilder:validation:MinLength=1
+	Type string `json:"type"`
+	// Fields are dotted paths into the event's data that the consumer
+	// relies on, such as new.status.
+	// +optional
+	Fields []string `json:"fields,omitempty"`
 }
 
 // FunctionTrigger is one kind of event source. Set exactly one member.
