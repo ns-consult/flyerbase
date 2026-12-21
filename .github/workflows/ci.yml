@@ -23,7 +23,8 @@ jobs:
     services:
       # Integration tests (projection, Data API) use it; NATS is embedded.
       postgres:
-        image: postgres:16
+        # Postgres 16 with pgvector for the vector index (internal/vectors).
+        image: pgvector/pgvector:0.8.1-pg16
         env:
           POSTGRES_PASSWORD: pg
           POSTGRES_DB: fb
@@ -78,7 +79,8 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16
+        # Postgres 16 with pgvector for the vector index (internal/vectors).
+        image: pgvector/pgvector:0.8.1-pg16
         env:
           POSTGRES_PASSWORD: pg
           POSTGRES_DB: fb
@@ -111,7 +113,8 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16
+        # Postgres 16 with pgvector for the vector index (internal/vectors).
+        image: pgvector/pgvector:0.8.1-pg16
         env:
           POSTGRES_PASSWORD: pg
           POSTGRES_DB: fb
@@ -148,7 +151,8 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16
+        # Postgres 16 with pgvector for the vector index (internal/vectors).
+        image: pgvector/pgvector:0.8.1-pg16
         env:
           POSTGRES_PASSWORD: pg
           POSTGRES_DB: fb
