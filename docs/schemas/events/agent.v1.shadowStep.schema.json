@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/agent.v1.shadowStep.schema.json",
+  "title": "dev.flyerbase.agent.v1.shadowStep data",
+  "description": "One model turn of a shadow (mirror or replay) session; nothing it called was written.",
+  "type": "object",
+  "required": [
+    "session",
+    "turn",
+    "model",
+    "stopReason",
+    "content",
+    "usage"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "turn": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stopReason": {
+      "type": "string",
+      "description": "end_turn, tool_use, max_tokens or refusal (provider-specific values pass through)."
+    },
+    "content": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "enum": [
+              "text",
+              "image",
+              "tool_use",
+              "tool_result"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string",
+            "description": "Base64 image bytes."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "input": {
+            "description": "A tool call's input, any JSON."
+          },
+          "isError": {
+            "type": "boolean"
+          },
+          "signature": {
+            "type": "string",
+            "description": "Opaque provider state (Gemini thought signatures)."
+          }
+        },
+        "description": "One part of a model turn (modelgw.Part)."
+      },
+      "description": "The model's parts. An empty turn is []; events written before 2026-12-21 carry null."
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "enum": [
+              "text",
+              "image",
+              "tool_use",
+              "tool_result"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string",
+            "description": "Base64 image bytes."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "input": {
+            "description": "A tool call's input, any JSON."
+          },
+          "isError": {
+            "type": "boolean"
+          },
+          "signature": {
+            "type": "string",
+            "description": "Opaque provider state (Gemini thought signatures)."
+          }
+        },
+        "description": "One part of a model turn (modelgw.Part)."
+      }
+    },
+    "usage": {
+      "type": "object",
+      "required": [
+        "inputTokens",
+        "outputTokens"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "inputTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outputTokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

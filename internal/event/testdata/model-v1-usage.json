@@ -1,0 +1,24 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG1B2C3D4E5F6G7H8J9KM06",
+  "type": "dev.flyerbase.model.v1.usage",
+  "source": "//flyerbase/projects/acme/envs/prod/models",
+  "subject": "agents/flyer-extractor/sessions/01JFG1B2C3D4E5F6G7H8J9KM00",
+  "time": "2026-12-21T00:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "system",
+  "correlationid": "01JFG1B2C3D4E5F6G7H8J9KM00",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/model.v1.usage.schema.json",
+  "data": {
+    "session": "01JFG1B2C3D4E5F6G7H8J9KM00",
+    "model": "gemini-flash",
+    "providerModel": "gemini-3-flash",
+    "provider": "gemini",
+    "inputTokens": 1830,
+    "outputTokens": 96,
+    "sessionTokens": 1926,
+    "stopReason": "tool_use"
+  }
+}

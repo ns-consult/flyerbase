@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/tool.v1.returned.schema.json",
+  "title": "dev.flyerbase.tool.v1.returned data",
+  "description": "A tool call returned; errors and denials go back to the model as error results.",
+  "type": "object",
+  "required": [
+    "session",
+    "callId",
+    "tool",
+    "isError",
+    "result"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "callId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool": {
+      "type": "string",
+      "minLength": 1
+    },
+    "isError": {
+      "type": "boolean"
+    },
+    "result": {
+      "type": "string",
+      "description": "The result as JSON text, or the error message."
+    }
+  }
+}

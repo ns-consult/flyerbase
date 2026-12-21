@@ -71,14 +71,14 @@ func TestValidateRefuses(t *testing.T) {
 		"send with no target":    `{` + ok + `,"type":"dev.flyerbase.messaging.v1.sendRequested","data":{"priority":"high"}}`,
 		"failed without error":   `{` + ok + `,"type":"dev.flyerbase.messaging.v1.failed","data":{"messageId":"m","tokenId":"t","attempts":1}}`,
 		"granted as denied":      `{` + ok + `,"type":"dev.flyerbase.approval.v1.granted","data":{"new":{"decision":"denied"}}}`,
-		"dataschema without one": `{` + ok + `,"type":"dev.flyerbase.swarm.v1.loopDetected","dataschema":"https://example.com/s.json","data":{}}`,
+		"dataschema without one": `{` + ok + `,"type":"dev.flyerbase.auth.v1.userDeleted","dataschema":"https://example.com/s.json","data":{}}`,
 	} {
 		if err := schemas.Validate([]byte(c)); !errors.Is(err, schemas.ErrInvalid) {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
 	// A type without a schema yet passes on its envelope alone.
-	if err := schemas.Validate([]byte(`{` + ok + `,"type":"dev.flyerbase.swarm.v1.loopDetected","data":{"any":1}}`)); err != nil {
+	if err := schemas.Validate([]byte(`{` + ok + `,"type":"dev.flyerbase.auth.v1.userDeleted","data":{"any":1}}`)); err != nil {
 		t.Error(err)
 	}
 }

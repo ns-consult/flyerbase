@@ -1,12 +1,16 @@
 {
   "_comment": "Event type to the schema of its data. Every type listed has a golden fixture in internal/event/testdata. Inside a version only additive, optional changes are allowed (docs/events.md).",
   "types": {
+    "dev.flyerbase.agent.v1.sessionEnded": "events/agent.v1.sessionEnded.schema.json",
+    "dev.flyerbase.agent.v1.shadowStep": "events/agent.v1.shadowStep.schema.json",
+    "dev.flyerbase.agent.v1.step": "events/agent.v1.step.schema.json",
     "dev.flyerbase.approval.v1.denied": "events/approval.v1.denied.schema.json",
     "dev.flyerbase.approval.v1.granted": "events/approval.v1.granted.schema.json",
     "dev.flyerbase.auth.v1.identityLinked": "events/auth.v1.identityLinked.schema.json",
     "dev.flyerbase.auth.v1.userCreated": "events/auth.v1.userCreated.schema.json",
     "dev.flyerbase.auth.v1.userLinked": "events/auth.v1.userLinked.schema.json",
     "dev.flyerbase.auth.v1.userUpdated": "events/auth.v1.userUpdated.schema.json",
+    "dev.flyerbase.budget.v1.exhausted": "events/budget.v1.exhausted.schema.json",
     "dev.flyerbase.config.v1.updated": "events/config.v1.updated.schema.json",
     "dev.flyerbase.decision.v1.diverged": "events/decision.v1.diverged.schema.json",
     "dev.flyerbase.decision.v1.made": "events/decision.v1.made.schema.json",
@@ -21,11 +25,15 @@
     "dev.flyerbase.messaging.v1.tokenRegistered": "events/messaging.v1.tokenRegistered.schema.json",
     "dev.flyerbase.messaging.v1.tokenUnregistered": "events/messaging.v1.tokenUnregistered.schema.json",
     "dev.flyerbase.messaging.v1.unsubscribed": "events/messaging.v1.unsubscribed.schema.json",
+    "dev.flyerbase.model.v1.usage": "events/model.v1.usage.schema.json",
     "dev.flyerbase.object.v1.deleted": "events/object.v1.deleted.schema.json",
     "dev.flyerbase.object.v1.finalized": "events/object.v1.finalized.schema.json",
     "dev.flyerbase.relationship.v1.deleted": "events/relationship.v1.deleted.schema.json",
     "dev.flyerbase.relationship.v1.written": "events/relationship.v1.written.schema.json",
     "dev.flyerbase.schedule.v1.fired": "events/schedule.v1.fired.schema.json",
-    "dev.flyerbase.task.v1.dispatched": "events/task.v1.dispatched.schema.json"
+    "dev.flyerbase.swarm.v1.loopDetected": "events/swarm.v1.loopDetected.schema.json",
+    "dev.flyerbase.task.v1.dispatched": "events/task.v1.dispatched.schema.json",
+    "dev.flyerbase.tool.v1.called": "events/tool.v1.called.schema.json",
+    "dev.flyerbase.tool.v1.returned": "events/tool.v1.returned.schema.json"
   }
 }

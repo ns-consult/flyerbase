@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/model.v1.usage.schema.json",
+  "title": "dev.flyerbase.model.v1.usage data",
+  "description": "The model gateway answered one call (modelgw.Gateway).",
+  "type": "object",
+  "required": [
+    "session",
+    "model",
+    "providerModel",
+    "provider",
+    "inputTokens",
+    "outputTokens",
+    "sessionTokens",
+    "stopReason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The Model resource."
+    },
+    "providerModel": {
+      "type": "string"
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "inputTokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "outputTokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sessionTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Tokens the session has used so far."
+    },
+    "stopReason": {
+      "type": "string",
+      "description": "end_turn, tool_use, max_tokens or refusal (provider-specific values pass through)."
+    }
+  }
+}

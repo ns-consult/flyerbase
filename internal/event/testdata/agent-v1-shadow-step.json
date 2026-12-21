@@ -1,0 +1,53 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG1B2C3D4E5F6G7H8J9KM02",
+  "type": "dev.flyerbase.agent.v1.shadowStep",
+  "source": "//flyerbase/projects/acme/envs/prod/agents/flyer-extractor",
+  "subject": "agents/flyer-extractor/sessions/01JFG1B2C3D4E5F6G7H8J9KM00",
+  "time": "2026-12-21T00:40:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "agent",
+  "authid": "flyer-extractor",
+  "correlationid": "01JFG1B2C3D4E5F6G7H8J9KM00",
+  "hops": 1,
+  "sensitivity": "internal",
+  "agentrevision": "flyer-extractor-r4",
+  "causationid": "01JFG1B2C3D4E5F6G7H8J9KM00",
+  "onbehalfof": "alice",
+  "dataschema": "https://flyerbase.dev/schemas/events/agent.v1.shadowStep.schema.json",
+  "data": {
+    "session": "01JFG1B2C3D4E5F6G7H8J9KM00",
+    "turn": 0,
+    "model": "gemini-flash",
+    "stopReason": "tool_use",
+    "content": [
+      {
+        "type": "text",
+        "text": "This is a jazz night flyer."
+      },
+      {
+        "type": "tool_use",
+        "id": "call-1",
+        "name": "data_create",
+        "input": {
+          "collection": "events",
+          "document": {
+            "title": "Jazz night"
+          }
+        },
+        "signature": "c2ln"
+      }
+    ],
+    "results": [
+      {
+        "type": "tool_result",
+        "id": "call-1",
+        "text": "{\"dryRun\":true,\"note\":\"shadow revision: not written\"}"
+      }
+    ],
+    "usage": {
+      "inputTokens": 1830,
+      "outputTokens": 96
+    }
+  }
+}
