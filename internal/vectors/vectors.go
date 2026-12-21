@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -320,4 +321,27 @@ func latest(rows []row) []row {
 	}
 	slices.SortStableFunc(out, func(a, b row) int { return strings.Compare(a.path, b.path) })
 	return out
+}
+
+// LoadSpecs reads a JSON list of Specs (flyerbase-data -vectors) and
+// checks each. Two Specs may index the same collection, as old and new
+// generations do while one replaces the other.
+func LoadSpecs(r io.Reader) ([]Spec, error) {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	var specs []Spec
+	if err := dec.Decode(&specs); err != nil {
+		return nil, fmt.Errorf("vectors: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, s := range specs {
+		if err := s.Validate(); err != nil {
+			return nil, err
+		}
+		if seen[s.ID()] {
+			return nil, fmt.Errorf("vectors: %s is listed twice", s.Collection)
+		}
+		seen[s.ID()] = true
+	}
+	return specs, nil
 }

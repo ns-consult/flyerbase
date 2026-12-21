@@ -260,10 +260,40 @@ collection, the fields whose text is embedded and the embedding Model:
 - The table has an HNSW index for cosine distance. `Store.Nearest` returns the
   closest documents.
 
-Coming next in #227: running the indexer in `flyerbase-data` and the Helm chart,
-then search. Search will rank by cosine distance and filter by the rules, like a
-query, so an agent acting for a user cannot recall what that user cannot read.
-CI's Postgres is `pgvector/pgvector:0.8.1-pg16`.
+**Running it.** `flyerbase-data -vectors specs.json` runs one indexer per Spec
+in the file, a JSON list of Specs. It needs these flags:
+
+- `-modelgw`, the model gateway (default `http://flyerbase-modelgw:8080`);
+- `-auth`, the Auth API, where it exchanges its projected service account token
+  (`-sa-token`, audience `flyerbase-auth`) for its own workload token. With
+  `-trust-payload-header` and no `-auth`, it sends unsigned workload claims
+  instead, for local development.
+
+Run it in exactly one pod, because each generation has one durable consumer.
+The Helm chart does that with `vectors.enabled`:
+
+```yaml
+modelgw:
+  enabled: true      # with an embedding Model, such as the one above
+postgres:
+  imageName: ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm
+vectors:
+  enabled: true
+  specs:
+    - {collection: events, fields: [title, venue.name], model: embeddings, dimensions: 768}
+```
+
+The chart runs the Deployment `flyerbase-vectors` as the service account
+`flyerbase-vectors`. List `system:serviceaccount:{namespace}:flyerbase-vectors`
+under `workloads` in the Auth API config. pgvector is not a trusted extension,
+so the chart installs it with the cluster (`postInitApplicationSQL`). CloudNativePG's
+`standard` images include it; its `minimal` ones do not. On a cluster created
+before vectors were enabled, run `CREATE EXTENSION vector` once as the
+superuser. CI's Postgres is `pgvector/pgvector:0.8.1-pg16`.
+
+Coming next in #227: search. It will rank by cosine distance and filter by the
+rules, like a query, so an agent acting for a user cannot recall what that user
+cannot read.
 
 ## Prompt and model changes
 

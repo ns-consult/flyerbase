@@ -58,6 +58,11 @@ postgres:
     enabled: false
     # How long without data or realtime requests before hibernating.
     idle: 30m
+  # The Postgres image; empty is the CloudNativePG operator's default. The
+  # vector index (vectors.enabled) needs pgvector, which CloudNativePG's
+  # "standard" images have and its "minimal" ones do not, for example
+  # ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm.
+  imageName: ""
 
 rules:
   replicas: 2
@@ -237,6 +242,17 @@ tools:
   # API that is reached by its public URL: NetworkPolicy egress rules.
   restrictAgentEgress: true
   extraAgentEgress: []
+
+# Semantic memory (docs/agents.md): vector indexes built from the log and
+# embedded through the model gateway (modelgw.enabled). Each spec is
+# {collection, fields, model, dimensions}; changing one builds a new index
+# beside the old one. Needs pgvector in Postgres (postgres.imageName), and
+# the Auth API must list system:serviceaccount:{namespace}:{serviceAccount}
+# under workloads.
+vectors:
+  enabled: false
+  specs: []
+  serviceAccount: flyerbase-vectors
 
 # Agents, each run as a Function (templates/agents.yaml). The image holds
 # the program and its Agent manifest. For example, the flyer triage demo:

@@ -56,6 +56,22 @@ echo "-- tools without servers serve only the data tools"
 NOSERVERS=$(render -f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set tools.servers=null -s templates/tools.yaml)
 grep -q -- '-data=http://flyerbase-data:8080' <<<"$NOSERVERS" || { echo "tools miss -data" >&2; exit 1; }
 if grep -q -- '-servers=' <<<"$NOSERVERS"; then echo "empty -servers rendered" >&2; exit 1; fi
+echo "-- vectors"
+VECTORS=(-f "$ROOT/hack/e2e/values.yaml" --set-file 'modelgw.models.e\.yaml=hack/demo/models/vision.yaml' --set modelgw.enabled=true
+  --set vectors.enabled=true --set postgres.imageName=ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm
+  --set-json 'vectors.specs=[{"collection":"events","fields":["title","venue"],"model":"embeddings","dimensions":768}]')
+render "${VECTORS[@]}" | check
+VOUT=$(render "${VECTORS[@]}")
+for want in '-vectors=/etc/flyerbase/vectors/vectors.json' 'CREATE EXTENSION IF NOT EXISTS vector' 'audience: flyerbase-auth' \
+  'imageName: ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm' '"collection":"events"'; do
+  grep -qF -- "$want" <<<"$VOUT" || { echo "vectors render lacks $want" >&2; exit 1; }
+done
+if render -f "$ROOT/hack/e2e/values.yaml" --set vectors.enabled=true >/dev/null 2>&1; then
+  echo "rendered vectors without specs" >&2; exit 1
+fi
+if render "${VECTORS[@]}" --set modelgw.enabled=false >/dev/null 2>&1; then
+  echo "rendered vectors without the model gateway" >&2; exit 1
+fi
 echo "-- envs (deploy/envs)"
 for dir in "$ROOT"/deploy/envs/*/; do
   [ -f "$dir/env.yaml" ] || continue

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -250,5 +251,24 @@ func TestReplayIsHarmless(t *testing.T) {
 	}
 	if _, err := e.store.Nearest(ctx, spec, []float32{1}, 1); err == nil {
 		t.Error("a query vector of the wrong length was accepted")
+	}
+}
+
+func TestLoadSpecs(t *testing.T) {
+	specs, err := LoadSpecs(strings.NewReader(`[
+		{"collection": "events", "fields": ["title"], "model": "embeddings", "dimensions": 768},
+		{"collection": "events", "fields": ["title", "venue"], "model": "embeddings", "dimensions": 768}]`))
+	if err != nil || len(specs) != 2 {
+		t.Fatalf("%v %v", specs, err)
+	}
+	for _, bad := range []string{
+		`{"collection": "events"}`,
+		`[{"collection": "events", "fields": ["title"], "model": "m", "dimensions": 8, "extra": 1}]`,
+		`[{"collection": "events", "fields": [], "model": "m", "dimensions": 8}]`,
+		`[{"collection": "e", "fields": ["t"], "model": "m", "dimensions": 8}, {"collection": "e", "fields": ["t"], "model": "m", "dimensions": 8}]`,
+	} {
+		if _, err := LoadSpecs(strings.NewReader(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
 	}
 }
