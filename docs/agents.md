@@ -95,6 +95,27 @@ Auth API by its public URL, add egress rules for it in `tools.extraAgentEgress`,
 or turn the policy off with `tools.restrictAgentEgress: false`. The policy needs
 a network plugin that enforces NetworkPolicy.
 
+**Platform tools over MCP.** An agent that is not built on the Flyerbase
+runtime, such as one written with another framework, can use the platform data
+tools as an MCP server. `flyerbase-tools -data http://flyerbase-data:8080`
+serves them at `/mcp` over streamable HTTP; the chart always sets `-data`, so
+inside the cluster the endpoint is `http://flyerbase-tools:8080/mcp`.
+
+| Tool | Read-only | Data API call |
+| --- | --- | --- |
+| `data_get {path}` | yes | `GET /v1/documents/{path}` |
+| `data_query {collection, where, orderBy, limit}` | yes | `POST /v1/query` |
+| `data_create {collection, id?, data}` | no | `POST /v1/documents/{collection}/{id}` |
+| `data_update {path, fields}` | no | `PATCH /v1/documents/{path}?updateMask=...` |
+
+Each call goes to the Data API with the MCP request's own `Authorization`
+header and cause headers (`Ce-Causationid` and the rest), so the Data API's
+rules decide it exactly as they decide any other request from that caller. A
+refused call comes back as an error result with the status and the reason.
+`data_create` without an `id` picks a random one; send the same `id` when you
+retry, so the document is written once. Unlike `spec.tools` grants, these tools
+are not narrowed to collections or fields; the rules are the only limit.
+
 ## Runtime
 
 `flyerbase-agent` serves binary-mode CloudEvents from the trigger

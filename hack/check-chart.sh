@@ -52,10 +52,10 @@ render "${TOOLS[@]}" | grep -q 'name: flyerbase-agents-egress' || { echo "no age
 if render "${TOOLS[@]}" --set tools.restrictAgentEgress=false | grep -q 'kind: NetworkPolicy'; then
   echo "egress policy rendered with restrictAgentEgress=false" >&2; exit 1
 fi
-echo "-- tools without servers must fail"
-if render -f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set tools.servers=null >/dev/null 2>&1; then
-  echo "rendered tools without servers" >&2; exit 1
-fi
+echo "-- tools without servers serve only the data tools"
+NOSERVERS=$(render -f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set tools.servers=null -s templates/tools.yaml)
+grep -q -- '-data=http://flyerbase-data:8080' <<<"$NOSERVERS" || { echo "tools miss -data" >&2; exit 1; }
+if grep -q -- '-servers=' <<<"$NOSERVERS"; then echo "empty -servers rendered" >&2; exit 1; fi
 echo "-- envs (deploy/envs)"
 for dir in "$ROOT"/deploy/envs/*/; do
   [ -f "$dir/env.yaml" ] || continue
