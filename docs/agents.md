@@ -37,7 +37,8 @@ An agent's **revision** is a hash of its whole spec, prompt text included
 revision. Every event the agent causes carries it as `agentrevision`.
 
 Platform tools: `data.get`, `data.query` (the [Query API](data-api.md)),
-`data.create` and `data.update`. A grant can limit a tool to `collections`
+`data.search` ([semantic memory](#semantic-memory)), `data.create` and
+`data.update`. A grant can limit a tool to `collections`
 and, for `data.update`, to `fields`. Programs can register custom tools by
 name beside these.
 
@@ -105,6 +106,7 @@ inside the cluster the endpoint is `http://flyerbase-tools:8080/mcp`.
 | --- | --- | --- |
 | `data_get {path}` | yes | `GET /v1/documents/{path}` |
 | `data_query {collection, where, orderBy, limit}` | yes | `POST /v1/query` |
+| `data_search {collection, text, limit}` | yes | `POST /v1/search` |
 | `data_create {collection, id?, data}` | no | `POST /v1/documents/{collection}/{id}` |
 | `data_update {path, fields}` | no | `PATCH /v1/documents/{path}?updateMask=...` |
 
@@ -300,8 +302,9 @@ text with the index's Model (task `query`) and ranks the documents by cosine
 distance. Each one then passes the `list` rule, so an agent acting for a user
 recalls only what that user can read.
 
-Coming next in #227: the web SDK's `search()`, a `data.search` platform tool,
-and `data_search` over MCP.
+Agents search with the `data.search` platform tool, which a grant can limit to
+`collections`, and agents outside the runtime with `data_search` over
+[MCP](#mcp-tools). Coming next in #227: the web SDK's `search()`.
 
 ## Prompt and model changes
 

@@ -83,7 +83,8 @@ type Trigger struct {
 // ToolGrant grants one tool: a platform or custom tool by name, or one
 // tool of a remote MCP server.
 type ToolGrant struct {
-	// Platform names a built-in tool, such as data.get or data.query.
+	// Platform names a built-in tool, such as data.get, data.query or
+	// data.search.
 	Platform string `json:"platform,omitempty"`
 	// MCP grants one tool of a remote MCP server.
 	MCP *MCPTool `json:"mcp,omitempty"`
