@@ -1,0 +1,98 @@
+{{- /*
+The tool proxy: agents list and call MCP tools through it, and it asks the
+rules engine before every call. With tools.restrictAgentEgress, agent pods
+can't reach anything outside the cluster themselves.
+*/}}
+{{- if .Values.tools.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-tools" -}}
+{{- if not .Values.tools.servers }}
+{{- fail "tools.servers is required when tools.enabled is true" }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-tools
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-tools
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.tools.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: tools
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -rules=http://flyerbase-rules:8181
+            - -servers={{ join "," .Values.tools.servers }}
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-tools") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+{{- if and .Values.tools.restrictAgentEgress .Values.agents }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: flyerbase-agents-egress
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: flyerbase.dev/function
+        operator: In
+        values:
+          {{- range .Values.agents }}
+          - {{ .name }}
+          {{- end }}
+  policyTypes:
+    - Egress
+  egress:
+    # Anything inside the cluster: the platform services, NATS, Knative's
+    # own components and the OpenTelemetry collector.
+    - to:
+        - namespaceSelector: {}
+    # DNS, wherever the cluster runs it.
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- with .Values.tools.extraAgentEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

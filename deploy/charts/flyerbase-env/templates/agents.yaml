@@ -35,6 +35,9 @@ spec:
     - -storage=http://flyerbase-storage:8080
     - -gateway=http://flyerbase-modelgw:8080
     - -auth={{ $authURL }}
+    {{- if $.Values.tools.enabled }}
+    - -tools-url=http://flyerbase-tools:8080
+    {{- end }}
     {{- range .args }}
     - {{ . }}
     {{- end }}

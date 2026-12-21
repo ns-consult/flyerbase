@@ -50,6 +50,12 @@ archive:
   enabled: true
   # The storage bucket above, under its own prefix.
   bucket: e2e
+tools:
+  enabled: true
+  # Nothing answers here: the proxy connects on first use, so this checks
+  # that it starts, and the demo agents run under the egress policy.
+  servers:
+    - http://crm.example.invalid/mcp
 dispatcher:
   replicas: 1
   # No rollouts service here, so no release pointer bucket.

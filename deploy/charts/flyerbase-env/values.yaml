@@ -220,6 +220,22 @@ modelgw:
     project: ""
     location: global
 
+# The tool proxy (cmd/flyerbase-tools): agents reach MCP servers only
+# through it, and the rules decide each call (action callTool on
+# Tool::"{server}#{tool}"). When enabled, agents get -tools-url.
+tools:
+  enabled: false
+  replicas: 1
+  # MCP server endpoint URLs agents may call; the same URLs as in the
+  # Agent manifests' spec.tools[].mcp.server.
+  servers: []
+  # Agent pods may then open connections only inside the cluster (and DNS),
+  # so an MCP server is reachable only through the proxy. Add rules for
+  # anything else the agents need outside the cluster, such as an Auth
+  # API that is reached by its public URL: NetworkPolicy egress rules.
+  restrictAgentEgress: true
+  extraAgentEgress: []
+
 # Agents, each run as a Function (templates/agents.yaml). The image holds
 # the program and its Agent manifest. For example, the flyer triage demo:
 #   - name: flyer-extractor
