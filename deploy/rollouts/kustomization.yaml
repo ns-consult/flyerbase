@@ -16,4 +16,4 @@ resources:
 images:
   - name: flyerbase-rollouts
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-rollouts
-    digest: sha256:1b19434a91a24a7ae52a5a0c326b118a3477538477b525959165446807ef8e9e
+    digest: sha256:60831c957fdf30f87523ae8ee06dbd512ff2ffb81c282987b194184765e1ee05
