@@ -38,6 +38,28 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | 503 | `minVersion` was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
 
+### The contract
+
+[`docs/schemas/openapi/data-api.openapi.json`](schemas/openapi/data-api.openapi.json)
+is the Data API as OpenAPI 3.1: every route, the statuses each can return, the
+required response headers (`ETag`, `WWW-Authenticate`), and the request and
+response bodies as JSON Schema 2020-12. The document path is one parameter that
+contains unescaped slashes, marked `x-flyerbase-slashes`.
+
+The tests keep it honest. [`internal/openapi`](../internal/openapi) checks an
+exchange against the document, and `openapitest.DataAPI(t, handler)` wraps the
+handler in the Data API and flyer demo tests, so every request they make is
+checked. A test fails when:
+
+- the route or method is not declared;
+- the status is not one the operation lists, or a required header is missing;
+- a JSON response does not match its schema, which forbids fields it does not
+  name;
+- a request that does not match its schema gets anything but a 4xx. A request
+  that matches may still be refused, for reasons a schema cannot say.
+
+Change the document in the same pull request as the handler.
+
 ## Queries
 
 `POST /v1/query` takes a Firestore-style structured query and reads it from the

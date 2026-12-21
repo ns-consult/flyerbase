@@ -14,6 +14,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/event/eventtest"
+	"github.com/ns-consult/flyerbase/internal/openapi/openapitest"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -67,7 +68,7 @@ func dataStack(t *testing.T) stack {
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: Types,
 		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true,
 		Domain: map[string]dataapi.DomainEvents{"approvals": dataapi.ApprovalEvents}}
-	srv := httptest.NewServer(api.Handler())
+	srv := httptest.NewServer(openapitest.DataAPI(t, api.Handler()))
 	t.Cleanup(srv.Close)
 	return stack{srv: srv, log: l}
 }

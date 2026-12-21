@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ns-consult/flyerbase/internal/openapi/openapitest"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -155,7 +156,7 @@ func TestQueryWithoutPlannerRejects(t *testing.T) {
 	f := setup(t)
 	api := f.api
 	api.Rules = evaluateOnly{api.Rules.(*rules.Engine)}
-	srv := httptest.NewServer(api.Handler())
+	srv := httptest.NewServer(openapitest.DataAPI(t, api.Handler()))
 	defer srv.Close()
 	f.srv = srv
 	var last float64
