@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/model.v1.embedded.schema.json",
+  "title": "dev.flyerbase.model.v1.embedded data",
+  "description": "The model gateway made embeddings for an agent or a workload (modelgw.Gateway.Embed).",
+  "type": "object",
+  "required": [
+    "model",
+    "providerModel",
+    "provider",
+    "task",
+    "inputs",
+    "inputTokens",
+    "dimensions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The agent session the call counted against; absent for workloads."
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The Model resource."
+    },
+    "providerModel": {
+      "type": "string"
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "task": {
+      "enum": [
+        "document",
+        "query"
+      ]
+    },
+    "inputs": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Texts embedded."
+    },
+    "inputTokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "dimensions": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

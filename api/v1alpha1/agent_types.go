@@ -180,7 +180,8 @@ type Model struct {
 
 // ModelSpec binds a name to a provider's model.
 type ModelSpec struct {
-	// Provider is "anthropic" or "fake" (tests).
+	// Provider is "anthropic", "gemini", "hash" (deterministic embeddings
+	// for tests and offline demos) or "fake" (tests).
 	Provider string `json:"provider"`
 	// Model is the provider's model id, e.g. claude-opus-5-5.
 	Model string `json:"model"`
@@ -188,6 +189,9 @@ type ModelSpec struct {
 	MaxTokens int `json:"maxTokens,omitempty"`
 	// Effort is the provider's reasoning effort, where it has one.
 	Effort string `json:"effort,omitempty"`
+	// Dimensions is an embedding model's vector length (POST /v1/embed).
+	// Empty: the provider's default.
+	Dimensions int `json:"dimensions,omitempty"`
 }
 
 // ErrInvalid wraps manifest errors.
@@ -218,6 +222,9 @@ func LoadModel(file string) (*Model, error) {
 	}
 	if m.Metadata.Name == "" || m.Spec.Provider == "" || m.Spec.Model == "" {
 		return nil, fmt.Errorf("%w: %s: model needs a name, provider and model", ErrInvalid, file)
+	}
+	if m.Spec.Dimensions < 0 || m.Spec.Dimensions > 16000 {
+		return nil, fmt.Errorf("%w: %s: dimensions must be between 1 and 16000", ErrInvalid, file)
 	}
 	return &m, nil
 }

@@ -59,7 +59,9 @@ const (
 	// AgentSessionEnded closes a session: done, failed or out of budget.
 	AgentSessionEnded = TypePrefix + "agent.v1.sessionEnded"
 
-	ModelUsage        = TypePrefix + "model.v1.usage"
+	ModelUsage = TypePrefix + "model.v1.usage"
+	// ModelEmbedded: the model gateway made embeddings (POST /v1/embed).
+	ModelEmbedded     = TypePrefix + "model.v1.embedded"
 	BudgetExhausted   = TypePrefix + "budget.v1.exhausted"
 	SwarmLoopDetected = TypePrefix + "swarm.v1.loopDetected"
 

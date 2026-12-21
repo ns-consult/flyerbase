@@ -42,10 +42,13 @@
     },
     "agentUsage": {
       "address": "fb.{project}.{env}.agent.{agent}.usage",
-      "description": "Model usage and budgets of one agent.",
+      "description": "Model usage and budgets of one agent, and embeddings made for an agent or a workload.",
       "messages": {
         "budget.v1.exhausted": {
           "$ref": "#/components/messages/budget.v1.exhausted"
+        },
+        "model.v1.embedded": {
+          "$ref": "#/components/messages/model.v1.embedded"
         },
         "model.v1.usage": {
           "$ref": "#/components/messages/model.v1.usage"
@@ -53,7 +56,7 @@
       },
       "parameters": {
         "agent": {
-          "description": "Agent name. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
+          "description": "Agent or workload name. Escaped: letters, digits, - and _ pass through, any other byte becomes ~XX."
         },
         "env": {
           "description": "Environment name: lowercase letters, digits and dashes."
@@ -676,6 +679,14 @@
           "$ref": "#/components/schemas/messaging.v1.unsubscribed"
         },
         "title": "messaging.v1.unsubscribed"
+      },
+      "model.v1.embedded": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.model.v1.embedded",
+        "payload": {
+          "$ref": "#/components/schemas/model.v1.embedded"
+        },
+        "title": "model.v1.embedded"
       },
       "model.v1.usage": {
         "contentType": "application/cloudevents+json",
@@ -1383,6 +1394,31 @@
           }
         ]
       },
+      "model.v1.embedded": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/model.v1.embedded.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/model.v1.embedded.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.model.v1.embedded"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "model.v1.usage": {
         "allOf": [
           {
@@ -1751,6 +1787,9 @@
       "messages": [
         {
           "$ref": "#/channels/agentUsage/messages/model.v1.usage"
+        },
+        {
+          "$ref": "#/channels/agentUsage/messages/model.v1.embedded"
         },
         {
           "$ref": "#/channels/agentUsage/messages/budget.v1.exhausted"
