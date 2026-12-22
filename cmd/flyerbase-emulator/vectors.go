@@ -52,7 +52,7 @@ func (f forModel) Embed(ctx context.Context, texts []string) ([][]float32, error
 
 // startSearch indexes the -vectors specs from the log and returns the Data
 // API's search over them; the first Spec listed for a collection serves it.
-func startSearch(ctx context.Context, path string, js jetstream.JetStream, scope subject.Scope, pool *pgxpool.Pool) (*dataapi.Search, error) {
+func startSearch(ctx context.Context, path string, js jetstream.JetStream, scope subject.Scope, shards int, pool *pgxpool.Pool) (*dataapi.Search, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -76,15 +76,26 @@ func startSearch(ctx context.Context, path string, js jetstream.JetStream, scope
 		if err := store.Migrate(ctx, spec); err != nil {
 			return nil, fmt.Errorf("vector index %s: %w", spec.Collection, err)
 		}
-		ix := &vectors.Indexer{JS: js, Scope: scope, Store: store, Spec: spec, Embed: forModel{h, spec.Model}}
-		go func() {
-			for ctx.Err() == nil {
-				if err := ix.Run(ctx); err != nil && ctx.Err() == nil {
-					slog.Error("vector indexer stopped; restarting", "collection", spec.Collection, "err", err)
-					time.Sleep(time.Second)
+		for _, sh := range shardList(scope, shards) {
+			ix := &vectors.Indexer{JS: js, Scope: scope, Shard: sh, Store: store, Spec: spec, Embed: forModel{h, spec.Model}}
+			go func() {
+				for ctx.Err() == nil {
+					if err := ix.Run(ctx); err != nil && ctx.Err() == nil {
+						slog.Error("vector indexer stopped; restarting", "collection", spec.Collection, "shard", sh.K, "err", err)
+						time.Sleep(time.Second)
+					}
 				}
-			}
-		}()
+			}()
+		}
 	}
 	return search, nil
+}
+
+// shardList is one indexer's shard per shard stream: a zero Shard for an
+// unsharded database.
+func shardList(s subject.Scope, n int) []subject.Shard {
+	if all, err := s.Shards(n); err == nil && n > 1 {
+		return all
+	}
+	return []subject.Shard{{}}
 }

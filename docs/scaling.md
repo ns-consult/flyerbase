@@ -49,6 +49,13 @@ acknowledge, and no request crosses a network or the gateway. Expect a
 three replica stream to be slower per write. Run the bench against a
 preview environment for numbers you can plan with, and record them here.
 
+`flyerbase-emulator -shards 4` runs a sharded database the same way, without
+realtime (its endpoints answer 501). On one in-process server sharding buys
+nothing: in one run on the same container, 16 writers did 3,717 writes/s with
+one shard and 2,622 with four, and 64 writers did 4,859 and 4,153. Shards pay
+off when each stream's leader sits on a different server and waits on its own
+replicas, so measure them on a three server cluster.
+
 ## Turn on sharding
 
 Set the shard count when the database is created, and never change it
