@@ -59,7 +59,13 @@ func (s *Store) Migrate(ctx context.Context) error {
 		ALTER TABLE projection_generations
 			ADD COLUMN IF NOT EXISTS state      text NOT NULL DEFAULT 'active',
 			ADD COLUMN IF NOT EXISTS start_seq  bigint NOT NULL DEFAULT 0,
-			ADD COLUMN IF NOT EXISTS start_time timestamptz;`); err != nil {
+			ADD COLUMN IF NOT EXISTS start_time timestamptz;
+		CREATE TABLE IF NOT EXISTS projection_shard_applied (
+			gen     int NOT NULL,
+			shard   int NOT NULL,
+			applied bigint NOT NULL DEFAULT 0,
+			PRIMARY KEY (gen, shard)
+		);`); err != nil {
 		return err
 	}
 	if _, err := s.Pool.Exec(ctx, query.SQLFunctions); err != nil {
@@ -160,6 +166,28 @@ func (s *Store) LiveApplied(ctx context.Context) (uint64, error) {
 	return uint64(a), err
 }
 
+// ShardApplied returns the highest sequence of shard k's stream applied to
+// generation gen, for a sharded database (ADR-0013). Unsharded databases
+// record their sequence in Applied.
+func (s *Store) ShardApplied(ctx context.Context, gen, k int) (uint64, error) {
+	var a int64
+	err := s.Pool.QueryRow(ctx, `SELECT coalesce(max(applied), 0) FROM projection_shard_applied WHERE gen = $1 AND shard = $2`, gen, k).Scan(&a)
+	return uint64(a), err
+}
+
+// WaitForShard is WaitFor for shard k of a sharded database: it waits until
+// the live generation has applied seq of that shard's stream.
+func (s *Store) WaitForShard(ctx context.Context, k int, seq uint64, timeout time.Duration) error {
+	return s.waitUntil(ctx, seq, timeout, func() (int64, error) {
+		var a int64
+		err := s.Pool.QueryRow(ctx, `
+			SELECT coalesce(max(a.applied), 0) FROM projection_shard_applied a
+			JOIN projection_generations g ON g.gen = a.gen AND g.live
+			WHERE a.shard = $1`, k).Scan(&a)
+		return a, err
+	})
+}
+
 // Get reads a live document. Deleted documents are reported as not found.
 func (s *Store) Get(ctx context.Context, docPath string) (Doc, bool, error) {
 	var d Doc
@@ -188,11 +216,18 @@ func (s *Store) Get(ctx context.Context, docPath string) (Doc, bool, error) {
 // WaitFor blocks until the live generation has applied seq, which gives a
 // caller that just wrote at seq read-your-writes.
 func (s *Store) WaitFor(ctx context.Context, seq uint64, timeout time.Duration) error {
+	return s.waitUntil(ctx, seq, timeout, func() (int64, error) {
+		var a int64
+		err := s.Pool.QueryRow(ctx, `SELECT applied FROM projection_generations WHERE live`).Scan(&a)
+		return a, err
+	})
+}
+
+func (s *Store) waitUntil(ctx context.Context, seq uint64, timeout time.Duration, applied func() (int64, error)) error {
 	deadline := time.Now().Add(timeout)
 	backoff := time.Millisecond
 	for {
-		var applied int64
-		err := s.Pool.QueryRow(ctx, `SELECT applied FROM projection_generations WHERE live`).Scan(&applied)
+		applied, err := applied()
 		if err != nil {
 			return err
 		}
