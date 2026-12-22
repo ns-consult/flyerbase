@@ -64,14 +64,12 @@ if render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true --set tools
   echo "sandbox rendered without the tool proxy" >&2; exit 1
 fi
 echo "-- shards"
-SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.enabled=false --set archive.iceberg.enabled=false --set vectors.enabled=true \
+SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.enabled=false --set archive.enabled=true --set archive.iceberg.enabled=true --set vectors.enabled=true \
   --set modelgw.enabled=true --set postgres.imageName=ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm \
   --set-json 'vectors.specs=[{"collection":"events","fields":["title"],"model":"embeddings","dimensions":768}]')
 check <<<"$SH"
 [ "$(grep -cF -- '- -shards=4' <<<"$SH")" = 4 ] || { echo "data.shards did not render -shards on flyerbase-data, the archiver, the vector indexer and the dispatcher" >&2; exit 1; }
-if render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.enabled=false --set archive.iceberg.enabled=true >/dev/null 2>&1; then
-  echo "rendered shards with the Iceberg table on" >&2; exit 1
-fi
+grep -qF -- '- -iceberg' <<<"$SH" || { echo "the archiver lost -iceberg with shards" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shards'; then echo "-shards rendered with one shard" >&2; exit 1; fi
 if render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 >/dev/null 2>&1; then
   echo "rendered shards with realtime on" >&2; exit 1

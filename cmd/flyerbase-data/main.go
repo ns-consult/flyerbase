@@ -113,7 +113,7 @@ func run() error {
 	}
 	defer pool.Close()
 
-	if err := checkShards(*shards, *icebergOn); err != nil {
+	if err := checkShards(*shards); err != nil {
 		return err
 	}
 	log := &commitlog.Log{JS: js, Scope: scope}
@@ -176,7 +176,10 @@ func run() error {
 					if err != nil {
 						return err
 					}
-					arcs[0].Table = tbl
+					// Every shard's archiver registers into the one table.
+					for _, arc := range arcs {
+						arc.Table = tbl
+					}
 				}
 				for _, arc := range arcs {
 					go func() {

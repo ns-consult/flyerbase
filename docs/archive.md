@@ -97,5 +97,9 @@ candidate against events the stream no longer holds
 A database with more than one shard (ADR-0013, [scaling](scaling.md)) runs
 one archiver per shard stream, so each shard's segments live under
 `{prefix}/FB_{P}_{E}_DB_{D}_S{k}/`, and each shard's projection materializer
-replays its own segments. The Iceberg table is not built for sharded
-databases yet.
+replays its own segments. Every shard's archiver registers its segments in
+the database's one Iceberg table; a commit that loses a race with another
+shard's is rebuilt from the table as it is now. `seq` is then a shard's own
+sequence, so it repeats across shards: the shard is in `subject`
+(`...db.{d}.shard.{k}.doc...`), and `seq * shards + k` is the document
+version clients see.

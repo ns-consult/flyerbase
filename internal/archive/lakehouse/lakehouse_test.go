@@ -3,6 +3,7 @@ package lakehouse_test
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,5 +132,84 @@ func TestArchiveSegmentsBecomeAnIcebergTable(t *testing.T) {
 	files, err := lakehouse.Files(ctx, tbl)
 	if err != nil || len(files) != len(segs) || len(segs) != 4 {
 		t.Fatalf("%d files for %d segments: %v", len(files), len(segs), err)
+	}
+}
+
+// On a sharded database every shard's archiver registers into one table,
+// at the same time. Each archiver gets its own Table value, as if it ran in
+// its own process, so their commits race in the catalog.
+func TestShardArchiversShareOneTable(t *testing.T) {
+	endpoint, key, secret := testenv.S3(t)
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	s3 := storage.NewS3(storage.S3Config{Endpoint: endpoint, Bucket: bucket, AccessKey: key, SecretKey: secret})
+	if err := s3.EnsureBucket(ctx); err != nil {
+		t.Fatal(err)
+	}
+	prefix := fmt.Sprintf("lake-shards-%d", time.Now().UnixNano())
+	const n = 4
+	logs, err := commitlog.NewSharded(js, scope, n, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logs.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	db := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = db.Close() })
+	cat, err := lakehouse.Open(ctx, lakehouse.Config{DB: db, Warehouse: "s3://" + bucket + "/" + prefix + "/iceberg",
+		S3Endpoint: endpoint, S3Region: "us-east-1", S3AccessKey: key, S3SecretKey: secret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTable := func() *lakehouse.Table {
+		return &lakehouse.Table{Catalog: cat, Namespace: "demo_dev", Name: "log_sharded",
+			Location: func(k string) string { return "s3://" + bucket + "/" + k }}
+	}
+	tables := []*lakehouse.Table{newTable(), newTable(), newTable(), newTable()}
+	if _, err := tables[0].Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const writes = 60
+	last := map[int]uint64{}
+	for i := range writes {
+		path := fmt.Sprintf("posts/p%d", i)
+		e, _ := event.New(event.DocumentCreated, "documents/"+path,
+			event.Origin{Source: "//test", AuthType: event.AuthUser, AuthID: "alice"},
+			event.DocumentData{New: map[string]any{"n": i}})
+		v, err := logs.Append(ctx, path, commitlog.Any, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last[v.Shard] = max(last[v.Shard], v.Seq)
+	}
+	if len(last) != n {
+		t.Fatalf("writes landed in %d shards; the test needs all %d", len(last), n)
+	}
+	shards, _ := scope.Shards(n)
+	var wg sync.WaitGroup
+	for _, sh := range shards {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			archiveUntil(t, &archive.Archiver{JS: js, Scope: scope, Shard: sh, Store: s3, Prefix: prefix,
+				MaxRecords: 3, MaxAge: 50 * time.Millisecond, Table: tables[sh.K]}, last[sh.K])
+		}()
+	}
+	wg.Wait()
+	if rows, _ := rows(t, tables[0]); rows != writes {
+		t.Fatalf("table has %d rows, want %d from every shard", rows, writes)
+	}
+	tbl, _ := cat.LoadTable(ctx, tables[0].Ident())
+	files, _ := lakehouse.Files(ctx, tbl)
+	var segs int
+	for _, sh := range shards {
+		ss, _ := archive.Segments(ctx, s3, prefix, sh.Stream())
+		segs += len(ss)
+	}
+	if len(files) != segs {
+		t.Fatalf("%d files for %d segments", len(files), segs)
 	}
 }

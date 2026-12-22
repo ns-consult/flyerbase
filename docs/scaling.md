@@ -92,8 +92,9 @@ What works today with more than one shard:
   `maxAckPending` and `rateLimit` are split between the shards, and an
   `ordered` trigger is ordered per top-level document tree.
 
-Not yet sharded, so the chart refuses them with more than one shard:
-realtime listeners and the Iceberg table over the archive.
+Not yet sharded, so the chart refuses it with more than one shard: realtime
+listeners. The Iceberg table over the archive takes every shard's segments
+([archive](archive.md#sharded-databases)).
 `flyerbase replay -shards N` replays a document trigger from every shard,
 sharing `-limit` between them; start the slice with `-from-time`, since each
 shard has its own sequence. A query's `minVersion` waits on
