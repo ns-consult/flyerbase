@@ -91,3 +91,11 @@ generation does not start and the error says where the gap is.
 `flyerbase replay -from-archive` reads the archive too, to check a function
 candidate against events the stream no longer holds
 ([rollouts](rollouts.md#replaying-recorded-events)).
+
+## Sharded databases
+
+A database with more than one shard (ADR-0013, [scaling](scaling.md)) runs
+one archiver per shard stream, so each shard's segments live under
+`{prefix}/FB_{P}_{E}_DB_{D}_S{k}/`, and each shard's projection materializer
+replays its own segments. The Iceberg table is not built for sharded
+databases yet.

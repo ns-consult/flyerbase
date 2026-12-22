@@ -142,6 +142,18 @@ type Archiver struct {
 	// start every archived segment it does not hold yet (an Iceberg table,
 	// internal/archive/lakehouse).
 	Table Registrar
+	// Shard, when its N is above 1, archives that shard's stream of a
+	// sharded database (ADR-0013). Run one archiver per shard; each
+	// shard's segments are keyed by its own stream name.
+	Shard subject.Shard
+}
+
+// Stream is the stream this archiver copies.
+func (a *Archiver) Stream() string {
+	if a.Shard.N > 1 {
+		return a.Shard.Stream()
+	}
+	return a.Scope.Stream()
 }
 
 // Registrar adds archived segments, by key, to a table. Adding a segment
@@ -166,7 +178,7 @@ func (a *Archiver) Run(ctx context.Context) error {
 	if maxAge == 0 {
 		maxAge = 5 * time.Minute
 	}
-	stream := a.Scope.Stream()
+	stream := a.Stream()
 	segs, err := Segments(ctx, a.Store, a.Prefix, stream)
 	if err != nil {
 		return fmt.Errorf("list archive: %w", err)
@@ -308,7 +320,7 @@ func (a *Archiver) write(ctx context.Context, recs []Record) (Segment, error) {
 	if day.IsZero() {
 		day = time.Now()
 	}
-	key := segmentKey(a.Prefix, a.Scope.Stream(), first, last, day)
+	key := segmentKey(a.Prefix, a.Stream(), first, last, day)
 	if err := a.Store.Put(ctx, key, bytes.NewReader(b.Bytes()), int64(b.Len()), "application/vnd.apache.parquet"); err != nil {
 		return Segment{}, fmt.Errorf("put %s: %w", key, err)
 	}

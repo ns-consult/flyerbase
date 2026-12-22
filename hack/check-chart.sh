@@ -64,9 +64,12 @@ if render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true --set tools
   echo "sandbox rendered without the tool proxy" >&2; exit 1
 fi
 echo "-- shards"
-SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.enabled=false --set archive.enabled=false --set vectors.enabled=false)
+SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.enabled=false --set archive.iceberg.enabled=false --set vectors.enabled=false)
 check <<<"$SH"
-grep -qF -- '-shards=4' <<<"$SH" || { echo "data.shards did not render -shards" >&2; exit 1; }
+[ "$(grep -cF -- '- -shards=4' <<<"$SH")" = 2 ] || { echo "data.shards did not render -shards on flyerbase-data and the archiver" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.enabled=false --set vectors.enabled=false --set archive.iceberg.enabled=true >/dev/null 2>&1; then
+  echo "rendered shards with the Iceberg table on" >&2; exit 1
+fi
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shards'; then echo "-shards rendered with one shard" >&2; exit 1; fi
 if render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 >/dev/null 2>&1; then
   echo "rendered shards with realtime on" >&2; exit 1

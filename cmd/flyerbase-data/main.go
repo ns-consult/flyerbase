@@ -113,7 +113,7 @@ func run() error {
 	}
 	defer pool.Close()
 
-	if err := checkShards(*shards, *archiveOn, *vectorsFile != ""); err != nil {
+	if err := checkShards(*shards, *icebergOn, *vectorsFile != ""); err != nil {
 		return err
 	}
 	log := &commitlog.Log{JS: js, Scope: scope}
@@ -165,23 +165,29 @@ func run() error {
 				s3 := storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
 					AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
 				sup.Archive, sup.ArchivePrefix = s3, *archivePrefix
-				arc := &archive.Archiver{JS: js, Scope: scope, Store: s3, Prefix: *archivePrefix}
+				// One archiver per shard stream (one for an unsharded database).
+				var arcs []*archive.Archiver
+				for _, sh := range shardList(scope, *shards) {
+					arcs = append(arcs, &archive.Archiver{JS: js, Scope: scope, Shard: sh, Store: s3, Prefix: *archivePrefix})
+				}
 				if *icebergOn {
 					tbl, err := logTable(ctx, *pgURL, bucket, scope, s3Config{endpoint: *s3Endpoint, region: *s3Region,
 						key: os.Getenv("S3_ACCESS_KEY_ID"), secret: os.Getenv("S3_SECRET_ACCESS_KEY")})
 					if err != nil {
 						return err
 					}
-					arc.Table = tbl
+					arcs[0].Table = tbl
 				}
-				go func() {
-					for ctx.Err() == nil {
-						if err := arc.Run(ctx); err != nil {
-							slog.Error("archiver stopped; restarting", "err", err)
-							time.Sleep(5 * time.Second)
+				for _, arc := range arcs {
+					go func() {
+						for ctx.Err() == nil {
+							if err := arc.Run(ctx); err != nil {
+								slog.Error("archiver stopped; restarting", "stream", arc.Stream(), "err", err)
+								time.Sleep(5 * time.Second)
+							}
 						}
-					}
-				}()
+					}()
+				}
 			}
 			go func() {
 				if err := sup.Run(ctx); err != nil {
