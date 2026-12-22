@@ -175,7 +175,7 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 
 | Family | Types |
 |---|---|
-| Documents | `document.v1.created`, `.updated`, `.deleted` |
+| Documents | `document.v1.created`, `.updated`, `.deleted`, `.erased` |
 | Storage | `object.v1.finalized`, `.deleted` |
 | Identity | `auth.v1.userCreated`, `.userLinked`, `.userUpdated`, `.userDeleted`, `.identityLinked` |
 | Relationships | `relationship.v1.written`, `.deleted` |
@@ -191,6 +191,14 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 | Messaging | `messaging.v1.tokenRegistered`, `messaging.v1.tokenUnregistered`, `messaging.v1.subscribed`, `messaging.v1.unsubscribed`, `messaging.v1.sendRequested`, `messaging.v1.delivered`, `messaging.v1.failed` |
 
 All types are prefixed with `dev.flyerbase.`.
+
+`document.v1.erased` removes a document for erasure
+([ADR-0014](adr/0014-erasure.md)). Its data is empty, not even the last
+fields, and the projection, realtime, the vectors index and `Log.Current`
+treat it as a delete; the path can be created again. Only operators and the
+erasure job write it (`dataapi.API.Erase`), without asking the rules. A
+Function sees it only if its document trigger lists `erased` in `events`
+(or lists none); use that to drop data derived from the document.
 
 ## Subjects, streams and accounts
 

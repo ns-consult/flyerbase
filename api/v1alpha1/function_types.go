@@ -208,7 +208,7 @@ type DocumentTrigger struct {
 }
 
 // DocumentOp is a kind of document write.
-// +kubebuilder:validation:Enum=created;updated;deleted
+// +kubebuilder:validation:Enum=created;updated;deleted;erased
 type DocumentOp string
 
 // StorageTrigger fires when an object under Prefix is finalized.

@@ -425,7 +425,7 @@ func (b *batch) add(subj string, raw []byte, seq uint64) error {
 			return err
 		}
 	}
-	deleted := ev.Type == event.DocumentDeleted
+	deleted := event.Removes(ev.Type)
 	var doc *string
 	if !deleted {
 		j, err := json.Marshal(data.New)

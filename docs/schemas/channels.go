@@ -43,7 +43,7 @@ var Channels = []Channel{
 	{Name: "documents", Address: "fb.{project}.{env}.db.{database}.doc.{path}", Rest: "path",
 		Stream: "FB_{PROJECT}_{ENV}_DB_{DATABASE}", Description: "A database's commit log: one event per document write, in commit order.",
 		Params: params("database", "Database name.", "path", "Document path, one token per segment (collection, id, ...)."+escaped),
-		Types:  []string{"document.v1.created", "document.v1.updated", "document.v1.deleted", "approval.v1.granted", "approval.v1.denied"}},
+		Types:  []string{"document.v1.created", "document.v1.updated", "document.v1.deleted", "document.v1.erased", "approval.v1.granted", "approval.v1.denied"}},
 	{Name: "objects", Address: "fb.{project}.{env}.bucket.{bucket}.obj.{name}", Rest: "name",
 		Stream: "FB_{PROJECT}_{ENV}_STORAGE", Description: "Storage object changes.",
 		Params: params("bucket", "Bucket name.", "name", "Object name, one token per segment."+escaped),

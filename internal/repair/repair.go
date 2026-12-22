@@ -110,7 +110,7 @@ func (p Planner) bad(e *event.Event) bool {
 
 func isDocument(e *event.Event) bool {
 	switch e.Type {
-	case event.DocumentCreated, event.DocumentUpdated, event.DocumentDeleted:
+	case event.DocumentCreated, event.DocumentUpdated, event.DocumentDeleted, event.DocumentErased:
 		return true
 	}
 	return false
@@ -132,7 +132,7 @@ type docData struct {
 func data(e *event.Event) docData {
 	var d docData
 	_ = json.Unmarshal(e.Data, &d)
-	if e.Type == event.DocumentDeleted {
+	if event.Removes(e.Type) {
 		d.New = nil
 	}
 	if e.Type == event.DocumentCreated {

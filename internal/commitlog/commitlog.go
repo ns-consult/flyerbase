@@ -213,5 +213,5 @@ func (l *Log) Current(ctx context.Context, path string) (ev *event.Event, versio
 		return nil, 0, false, err
 	}
 	e.Sequence = FormatSeq(m.Sequence)
-	return &e, m.Sequence, e.Type != event.DocumentDeleted, nil
+	return &e, m.Sequence, !event.Removes(e.Type), nil
 }
