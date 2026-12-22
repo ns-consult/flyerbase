@@ -1,0 +1,18 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB6Y3M0X9T7QH2K4W8ZC5RT",
+  "type": "dev.flyerbase.document.v1.erased",
+  "source": "//flyerbase/projects/acme/envs/prod/databases/default",
+  "subject": "documents/posts/p123",
+  "time": "2026-12-22T18:40:02.118Z",
+  "datacontenttype": "application/json",
+  "sequence": "48214",
+  "partitionkey": "posts/p123",
+  "authtype": "system",
+  "authid": "flyerbase-erasure",
+  "correlationid": "01JFB6Y3M0X9T7QH2K4W8ZC5RT",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/document.v1.erased.schema.json",
+  "data": {}
+}

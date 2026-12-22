@@ -156,7 +156,8 @@ export interface DocumentEvent {
 /** changeFromDocumentEvent turns a Flyerbase document event into a Change. */
 export function changeFromDocumentEvent(e: DocumentEvent): Change {
   if (!e.subject?.startsWith("documents/")) throw new Error(`event subject ${JSON.stringify(e.subject)} is not a document`);
-  const deleted = e.type.endsWith("document.v1.deleted");
+  // An erasure (ADR-0014) removes the document from the mirror too.
+  const deleted = e.type.endsWith("document.v1.deleted") || e.type.endsWith("document.v1.erased");
   return {
     path: e.subject.slice("documents/".length),
     data: deleted ? null : (e.data?.new ?? {}),

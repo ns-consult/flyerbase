@@ -113,6 +113,7 @@ describe("document events", () => {
     );
     assert.deepEqual(changeFromDocumentEvent(e), { path: "items/a/notes/n", data: { x: 2 }, time: "2026-12-20T12:00:01.5Z", origin: "user:u1" });
     assert.equal(changeFromDocumentEvent({ ...e, type: "dev.flyerbase.document.v1.deleted" }).data, null);
+    assert.equal(changeFromDocumentEvent({ ...e, type: "dev.flyerbase.document.v1.erased", data: {} }).data, null);
     assert.throws(() => changeFromDocumentEvent({ ...e, subject: "objects/b/x" }), /not a document/);
     assert.throws(() => eventFromHTTP({}, ""), /required/);
   });

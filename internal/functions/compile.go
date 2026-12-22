@@ -20,6 +20,7 @@ var docTypes = map[v1alpha1.DocumentOp]string{
 	"created": event.DocumentCreated,
 	"updated": event.DocumentUpdated,
 	"deleted": event.DocumentDeleted,
+	"erased":  event.DocumentErased,
 }
 
 // Compile turns a trigger of Function name into the stream, subject filter

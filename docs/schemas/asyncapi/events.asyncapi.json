@@ -205,6 +205,9 @@
         "document.v1.deleted": {
           "$ref": "#/components/messages/document.v1.deleted"
         },
+        "document.v1.erased": {
+          "$ref": "#/components/messages/document.v1.erased"
+        },
         "document.v1.updated": {
           "$ref": "#/components/messages/document.v1.updated"
         }
@@ -621,6 +624,14 @@
           "$ref": "#/components/schemas/document.v1.deleted"
         },
         "title": "document.v1.deleted"
+      },
+      "document.v1.erased": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.document.v1.erased",
+        "payload": {
+          "$ref": "#/components/schemas/document.v1.erased"
+        },
+        "title": "document.v1.erased"
       },
       "document.v1.updated": {
         "contentType": "application/cloudevents+json",
@@ -1206,6 +1217,31 @@
               },
               "type": {
                 "const": "dev.flyerbase.document.v1.deleted"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "document.v1.erased": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/document.v1.erased.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/document.v1.erased.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.document.v1.erased"
               }
             },
             "required": [
@@ -1958,6 +1994,9 @@
         },
         {
           "$ref": "#/channels/documents/messages/document.v1.deleted"
+        },
+        {
+          "$ref": "#/channels/documents/messages/document.v1.erased"
         },
         {
           "$ref": "#/channels/documents/messages/approval.v1.granted"

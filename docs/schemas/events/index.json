@@ -17,6 +17,7 @@
     "dev.flyerbase.decision.v1.made": "events/decision.v1.made.schema.json",
     "dev.flyerbase.document.v1.created": "events/document.v1.created.schema.json",
     "dev.flyerbase.document.v1.deleted": "events/document.v1.deleted.schema.json",
+    "dev.flyerbase.document.v1.erased": "events/document.v1.erased.schema.json",
     "dev.flyerbase.document.v1.updated": "events/document.v1.updated.schema.json",
     "dev.flyerbase.hosting.v1.released": "events/hosting.v1.released.schema.json",
     "dev.flyerbase.messaging.v1.delivered": "events/messaging.v1.delivered.schema.json",

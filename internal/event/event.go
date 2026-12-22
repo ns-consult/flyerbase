@@ -33,6 +33,10 @@ const (
 	DocumentCreated = TypePrefix + "document.v1.created"
 	DocumentUpdated = TypePrefix + "document.v1.updated"
 	DocumentDeleted = TypePrefix + "document.v1.deleted"
+	// DocumentErased: a document was removed for erasure (ADR-0014). It
+	// carries no data, not even the last fields, and every consumer treats
+	// it as a delete.
+	DocumentErased = TypePrefix + "document.v1.erased"
 
 	ObjectFinalized = TypePrefix + "object.v1.finalized"
 	ObjectDeleted   = TypePrefix + "object.v1.deleted"
@@ -380,3 +384,7 @@ type ObjectData struct {
 	// TimeCreated is the original creation time of an imported object.
 	TimeCreated string `json:"timeCreated,omitempty"`
 }
+
+// Removes reports whether an event of type t removes its document: a delete
+// or an erasure.
+func Removes(t string) bool { return t == DocumentDeleted || t == DocumentErased }

@@ -139,7 +139,7 @@ func (ix *Indexer) row(subj string, raw []byte, seq uint64) (row, error) {
 		return row{}, err
 	}
 	r := row{path: path, seq: int64(seq)} //nolint:gosec // sequences fit
-	if ev.Type == event.DocumentDeleted {
+	if event.Removes(ev.Type) {
 		return r, nil
 	}
 	var data event.DocumentData
