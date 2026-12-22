@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 )
 
@@ -64,13 +65,13 @@ const (
 )
 
 // route chooses where an event goes. key is the partition key, else the
-// event subject, else its id.
-func (w *worker) route(key string) (u, target string, s *Split) {
+// event subject, else its id; cohorts can also select on ev's attributes.
+func (w *worker) route(key string, ev *event.Event) (u, target string, s *Split) {
 	s = w.d.split(w.t.base())
 	if s == nil {
 		return w.t.URL, targetDefault, nil
 	}
-	if s.Traffic.Pick(s.Rollout, key) == s.Traffic.Candidate {
+	if s.Traffic.PickFor(s.Rollout, key, ev.Attribute) == s.Traffic.Candidate {
 		return s.CandidateURL, targetCandidate, s
 	}
 	return s.StableURL, targetStable, s
@@ -179,7 +180,7 @@ func (r Router) Route(_ context.Context, spec rollout.Spec, t rollout.Traffic) e
 		return err
 	}
 	for _, name := range triggers {
-		if t.Weight >= 100 || (t.Weight <= 0 && !t.Mirror) {
+		if t.Weight >= 100 || t.Idle() {
 			// Promoted or rolled back: the function's own URL serves the
 			// right revision again.
 			r.D.SetSplit(name, nil)

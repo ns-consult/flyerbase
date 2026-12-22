@@ -85,6 +85,46 @@
           },
           "candidate": {
             "type": "string"
+          },
+          "wave": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "critical": {
+            "type": "boolean",
+            "description": "Rolled out after every non-critical wave."
+          }
+        }
+      }
+    },
+    "wave": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Index of the release wave being rolled out."
+    },
+    "cohorts": {
+      "type": "array",
+      "description": "Chosen cohorts the candidate serves at this step, whatever the weight.",
+      "items": {
+        "type": "object",
+        "required": [
+          "values"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "attribute": {
+            "type": "string",
+            "description": "Request attribute matched; empty matches the cohort key."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
           }
         }
       }

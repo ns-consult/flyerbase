@@ -58,6 +58,61 @@ is in a running release cannot be rolled out on its own.
 }
 ```
 
+### Waves
+
+A large release can roll out in **waves**: give members a `wave` number and
+the strategy runs for the lowest wave first. The next wave starts from the
+first step only once the previous one is promoted, and every earlier wave
+stays on its candidate. Members marked `critical` go after every other wave,
+whatever their `wave`. A breach in any wave rolls back every member,
+including waves already promoted, because a release is one change. Checks
+keep running while a later wave sits at 0 percent, since earlier waves are
+already serving.
+
+```json
+{
+  "id": "r8", "kind": "release",
+  "members": [
+    {"kind": "function", "target": "fns/thumbnails", "stable": "t-00003", "candidate": "t-00004"},
+    {"kind": "function", "target": "fns/search", "stable": "s-00011", "candidate": "s-00012", "wave": 1},
+    {"kind": "function", "target": "fns/billing", "stable": "b-00020", "candidate": "b-00021", "critical": true}
+  ],
+  "strategy": {"steps": [{"weight": 10, "hold": "10m"}, {"weight": 50, "hold": "10m"}]}
+}
+```
+
+The status carries `wave`, the index of the wave in progress, and messages
+read `wave 2/3 step 0: 10%`.
+
+## Chosen cohorts
+
+A step can name **cohorts** the candidate serves before, and on top of, its
+percentage: internal tenants first, then early adopters, then everyone by
+weight. A request is in a cohort when its `attribute` has one of `values`;
+with no `attribute`, the cohort key itself (document key, subject or session
+id) is matched. Cohorts add up: a later step keeps the cohorts of earlier
+ones, so a tenant moved to the candidate stays there until promotion or
+rollback.
+
+```json
+"steps": [
+  {"cohorts": [{"name": "internal", "attribute": "data.orgId", "values": ["org-flyerbase"]}], "hold": "1h"},
+  {"cohorts": [{"name": "early", "attribute": "data.orgId", "values": ["org-a", "org-b"]}], "hold": "1h"},
+  {"weight": 25, "hold": "30m"}
+]
+```
+
+Attribute names depend on the router:
+
+| Kind | Attributes |
+|---|---|
+| `function` (dispatcher) and `agent` | a CloudEvents attribute or extension (`authid`, `subject`, `source`, `partitionkey`, ...), or `data.<path>` into the event's JSON data |
+| `ruleset` | `subject.id`, `subject.type`, `subject.<property>`, `resource.<property>`, `context.<key>` |
+
+Knative HTTP traffic is split by percent only, so a cohort-only step keeps a
+function's HTTP traffic on stable (the candidate keeps its preview tag); event
+deliveries through the dispatcher follow the cohorts.
+
 ## The rollouts service
 
 `flyerbase-rollouts` hosts the engine for one project env:
