@@ -114,6 +114,34 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     assert.equal(last.get("title"), "3");
   });
 
+  test("a transaction retry reads at least the version its conflict reported", async () => {
+    const ref = alice.doc("posts/tf1");
+    const w = await ref.create(post("alice", { title: "0" }));
+    await ref.get({ minVersion: w.version });
+    // Record the reads; the first attempt loses to a write made after its read.
+    const gets: string[] = [];
+    const db = new Flyerbase({
+      url: emu.url,
+      token: () => token("alice"),
+      fetch: (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        if ((init?.method ?? "GET") === "GET" && u.includes("/posts/tf1")) gets.push(new URL(u).searchParams.get("minVersion") ?? "");
+        return fetch(input, init);
+      },
+    });
+    let won = 0;
+    let runs = 0;
+    await db.runTransaction(async (tx) => {
+      runs++;
+      const s = await tx.get(db.doc("posts/tf1"));
+      if (runs === 1) won = (await alice.doc("posts/tf1").update({ title: "other" })).version;
+      tx.update(db.doc("posts/tf1"), { title: `${s.get("title")}+1` });
+    });
+    assert.equal(runs, 2);
+    assert.deepEqual(gets, ["", String(won)]);
+    assert.equal((await ref.get({ minVersion: won + 1 })).get("title"), "other+1");
+  });
+
   test("a read-only transaction checks its reads against the log", async () => {
     const a = alice.doc("posts/c1");
     const w = await a.create(post("alice", { title: "1" }));
