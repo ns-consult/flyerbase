@@ -29,10 +29,11 @@ type Requested struct {
 	Scope       Scope  `json:"scope"`
 }
 
-// Scope is what a request erases: document paths, for now (a uid comes
-// with the personal data map, #292).
+// Scope is what a request erases: document paths, or a user's personal
+// data, found through the governance config's personal map (Map).
 type Scope struct {
 	Paths []string `json:"paths,omitempty"`
+	User  string   `json:"user,omitempty"`
 }
 
 // Planned is the data of erasure.v1.planned: the frozen list of what the
@@ -40,6 +41,9 @@ type Scope struct {
 type Planned struct {
 	Request   string   `json:"request"`
 	Documents []string `json:"documents"`
+	// Objects and Unmapped come from the personal data map, for a user.
+	Objects  []string `json:"objects,omitempty"`
+	Unmapped []string `json:"unmapped,omitempty"`
 }
 
 // Completed is the data of erasure.v1.completed. It names no document or
@@ -91,9 +95,21 @@ func (l Ledger) RequestPaths(ctx context.Context, by string, paths []string) (st
 			return "", fmt.Errorf("erasure: %q is not a document path", p)
 		}
 	}
+	return l.request(ctx, by, Scope{Paths: paths})
+}
+
+// RequestUser asks to erase uid's personal data and returns the request id.
+func (l Ledger) RequestUser(ctx context.Context, by, uid string) (string, error) {
+	if uid == "" || strings.Contains(uid, "/") {
+		return "", fmt.Errorf("erasure: %q is not a uid", uid)
+	}
+	return l.request(ctx, by, Scope{User: uid})
+}
+
+func (l Ledger) request(ctx context.Context, by string, sc Scope) (string, error) {
 	id := event.NewID()
 	o := event.Origin{Source: "//flyerbase/erasure", AuthType: event.AuthOperator, AuthID: by, Sensitivity: event.Confidential}
-	_, err := l.append(ctx, id, 0, event.ErasureRequested, o, Requested{Request: id, RequestedBy: by, Scope: Scope{Paths: paths}})
+	_, err := l.append(ctx, id, 0, event.ErasureRequested, o, Requested{Request: id, RequestedBy: by, Scope: sc})
 	return id, err
 }
 
@@ -289,7 +305,7 @@ func (l Ledger) Reapply(ctx context.Context, by string, since time.Time) ([]stri
 		if err := json.Unmarshal(evs[0].Data, &r); err != nil {
 			return out, err
 		}
-		nid, err := l.RequestPaths(ctx, by+" (reapply "+id+")", r.Scope.Paths)
+		nid, err := l.request(ctx, by+" (reapply "+id+")", r.Scope)
 		if err != nil {
 			return out, err
 		}

@@ -80,5 +80,42 @@ It prints one new request id per request it found, each with the same
 documents. Requests older than 30 days have no details left, so keep
 backups for less than that (#296 sets 21 days).
 
-Not built yet: `erase user` (with the personal data map, #292), identity
-(#293) and the archive rewrite (#294).
+## Erasing a user: the personal data map
+
+`data.governance` (the `-governance` flag of `flyerbase-data`) says, per
+top-level collection, whose personal data it holds:
+
+```yaml
+data:
+  governance:
+    users:    { sensitivity: confidential, personal: { subject: id } }
+    comments: { sensitivity: internal, personal: { subject: "field:authorId" } }
+    flyers:   { personal: { subject: "field:owner.uid", objects: "uploads/flyers/{id}" } }
+    venues:   { personal: { subject: none } }
+```
+
+- `subject: id`: the document id is the uid (`users/{uid}`).
+- `subject: field:<name>`: a field, dotted for nested maps, holds the uid.
+- `subject: none`: checked, holds no personal data.
+- `objects`: a storage key for each matching document, with `{id}` and
+  `{uid}`.
+
+```sh
+flyerbase erase user -project acme -env prod -by ops@example.com u1
+```
+
+The worker plans a user request from the projection. The plan includes
+every live document that matches, everything under those documents
+(subcollections share their top-level collection's entry), and the object
+keys. It also lists the top-level collections that have documents but no
+`personal` entry as `unmapped`. The map can't say whether those hold the
+user's data. `completed` lists them by collection name, with a count of
+objects not yet erased, as residuals.
+
+The map finds a person by uid only. A name or email written inside someone
+else's document is not found. So never use emails or names as uids or
+document ids. Map each collection that holds personal data, or set a
+retention for it.
+
+Not built yet: erasing the objects, relationship tuples, messaging tokens
+and agent sessions (#292), identity (#293) and the archive rewrite (#294).

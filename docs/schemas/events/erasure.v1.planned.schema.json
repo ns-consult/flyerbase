@@ -8,6 +8,8 @@
   "additionalProperties": false,
   "properties": {
     "request": { "type": "string", "minLength": 1 },
-    "documents": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Document paths, sorted, without repeats." }
+    "documents": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Document paths, sorted, without repeats." },
+    "objects": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Storage object keys from the personal map's objects patterns." },
+    "unmapped": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Top-level collections with documents but no personal entry." }
   }
 }

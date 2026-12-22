@@ -13,7 +13,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Document paths to erase." }
+        "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Document paths to erase." },
+        "user": { "type": "string", "minLength": 1, "description": "A uid whose personal data to erase, found through the governance config's personal map." }
       }
     }
   }

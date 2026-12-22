@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -20,6 +21,8 @@ import (
 const eraseUsage = `usage: flyerbase erase [flags] <command>
 
   paths <path>...   ask to erase documents for good (ADR-0014): prints the request id
+  user <uid>        ask to erase a user's personal data, found through the
+                    governance config's personal map: prints the request id
   status <id>       print where a request is: requested, planned or completed
   reapply <since>   after restoring a backup taken at since (RFC 3339), ask
                     again for every request made since then: prints new ids
@@ -49,7 +52,7 @@ func eraseCmd(args []string, stdout io.Writer) error {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(pos) < 2 || (pos[0] != "paths" && pos[0] != "status" && pos[0] != "reapply") || (pos[0] != "paths" && len(pos) != 2) {
+	if len(pos) < 2 || !slices.Contains([]string{"paths", "user", "status", "reapply"}, pos[0]) || (pos[0] != "paths" && len(pos) != 2) {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
 	}
@@ -81,8 +84,13 @@ func eraseCmd(args []string, stdout io.Writer) error {
 		}
 		return err
 	}
-	if pos[0] == "paths" {
-		if id, err = l.RequestPaths(ctx, *by, pos[1:]); err != nil {
+	if pos[0] == "paths" || pos[0] == "user" {
+		if pos[0] == "paths" {
+			id, err = l.RequestPaths(ctx, *by, pos[1:])
+		} else {
+			id, err = l.RequestUser(ctx, *by, pos[1])
+		}
+		if err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintln(stdout, id)
