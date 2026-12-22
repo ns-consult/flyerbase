@@ -87,7 +87,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := a.Env.Enqueue(r.Context(), queue, t, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: r.Header.Get("Traceparent"),
-		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
+		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal,
 	})
 	if err != nil {
 		slog.Error("enqueue", "queue", queue, "err", err)

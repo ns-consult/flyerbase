@@ -172,7 +172,7 @@ func (a *API) Upload(ctx context.Context, p caller.Principal, bucket, name strin
 func (a *API) newObjectEvent(ctx context.Context, p caller.Principal, typ, bucket, name, revision string) (*event.Event, error) {
 	ev, err := event.New(typ, "buckets/"+bucket+"/objects/"+name, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: telemetry.TraceParent(ctx),
-		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
+		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal,
 	}, nil)
 	if err != nil {
 		return nil, err

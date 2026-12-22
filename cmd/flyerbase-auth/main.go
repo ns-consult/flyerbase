@@ -19,6 +19,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -43,6 +45,7 @@ func run() error {
 	refreshTTL := flag.Duration("refresh-ttl", 30*24*time.Hour, "refresh token lifetime")
 	hookTimeout := flag.Duration("hook-timeout", 2*time.Second, "blocking hook timeout")
 	replicas := flag.Int("replicas", 1, "identity stream replicas")
+	functionRevisions := flag.Bool("function-revisions", false, "put the Knative revision of the calling pod in workload tokens; needs get on pods in function namespaces")
 	corsOrigins := flag.String("cors-origins", "", "comma-separated browser origins allowed to call the API, such as https://app.example")
 	flag.Parse()
 
@@ -95,6 +98,17 @@ func run() error {
 		Dir:      dir,
 		Hooks:    &auth.Hooks{URLs: cfg.Hooks, Timeout: *hookTimeout},
 		Config:   cfg,
+	}
+	if *functionRevisions {
+		rc, err := rest.InClusterConfig()
+		if err != nil {
+			return fmt.Errorf("-function-revisions: %w", err)
+		}
+		kc, err := kubernetes.NewForConfig(rc)
+		if err != nil {
+			return err
+		}
+		svc.Pods = &auth.KubePods{Client: kc}
 	}
 	if len(cfg.EventStreams) > 0 {
 		svc.Events = auth.JetStreamEvents{JS: js, Streams: cfg.EventStreams}

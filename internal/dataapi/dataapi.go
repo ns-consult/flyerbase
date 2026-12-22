@@ -318,7 +318,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 
 	ev, err := event.New(typ, "documents/"+docPath, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: op.traceparent,
-		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
+		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal,
 	}, event.DocumentData{Old: old, New: next, UpdateMask: mask})
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w: %w", ErrBadInput, err)

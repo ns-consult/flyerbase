@@ -16,6 +16,7 @@ const usage = `usage: flyerbase <command>
   projection  rebuild, compare, switch and drop projection generations (flyerbase projection -h)
   preview     plan a pull request's preview Functions (flyerbase preview -h)
   replay      replay recorded events against two function revisions as dry runs (flyerbase replay -h)
+  repair      correct the writes a bad function revision made (flyerbase repair -h)
   config      publish, inspect and roll back flag sets (flyerbase config -h)
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
   users       import users from a Firebase Auth export (flyerbase users -h)
@@ -52,6 +53,14 @@ func main() {
 		if err := replayCmd(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase replay:", err)
 			if errors.Is(err, errDiffers) {
+				os.Exit(3)
+			}
+			os.Exit(1)
+		}
+	case "repair":
+		if err := repairCmd(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase repair:", err)
+			if errors.Is(err, errNeedsHuman) {
 				os.Exit(3)
 			}
 			os.Exit(1)

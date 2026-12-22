@@ -76,7 +76,7 @@ func (a *API) caller(w http.ResponseWriter, r *http.Request) (caller.Principal, 
 		return p, event.Origin{}, false
 	}
 	return p, event.Origin{Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: r.Header.Get("Traceparent"),
-		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal}, true
+		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal}, true
 }
 
 func (a *API) allow(ctx context.Context, p caller.Principal, action string, res rules.Ref) error {

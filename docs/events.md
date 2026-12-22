@@ -27,6 +27,7 @@ The envelope is CloudEvents 1.0 in structured JSON mode. See the example in
 | `sensitivity` | no | `public`, `internal`, `confidential` or `restricted`. It never drops along a chain. |
 | `onbehalfof` | agent events | The user an agent is acting for. |
 | `agentrevision` | agent events | The exact agent revision (prompt, model, tools) that acted. |
+| `functionrevision` | function writes | The function revision (Knative revision) that wrote the event, taken from its workload token, never from the request. [`flyerbase repair`](repair.md) finds a bad revision's writes by it. |
 | `approvalid` | no | The human approval that allowed this action. |
 | `purpose` | no | Why the actor did this, used by rules and audit. |
 | `taint` | no | Comma-separated labels for untrusted input, such as `untrusted-image`. Taint propagates along a chain. |
@@ -37,6 +38,7 @@ CloudEvents extension values cannot be lists, so `taint` is comma separated.
 
 - An `agent` event must have an `agentrevision`. `onbehalfof` and `agentrevision`
   are only allowed on agent events.
+- `functionrevision` is only allowed on `workload` events.
 - An event with `hops` greater than 0 must have a `causationid`.
 - `traceparent` must be W3C version 00, with a trace id and span id that are not
   all zeros.

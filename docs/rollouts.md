@@ -287,6 +287,8 @@ Name the events with `-document` (a document trigger in the project env),
 `flyerbase-triggers` config), or `-stream` and `-filter`. Each event goes to
 both URLs with `ce-flyerbasedryrun: true`, and the answers are compared the
 same way as a mirrored step's (`match`, `differ`, `unsupported`, `failed`).
+A replay writes nothing. To correct what a bad revision already wrote, use
+[`flyerbase repair`](repair.md).
 The replay stops at the last event that was in the stream when it started.
 With `-from-archive` it reads the [log archive](archive.md) instead, so it
 can replay events the stream's retention has already dropped; it takes the
