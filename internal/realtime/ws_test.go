@@ -11,6 +11,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
 )
 
 type wsClient struct {
@@ -203,5 +205,31 @@ func TestWebSocketBadMessage(t *testing.T) {
 	var ce websocket.CloseError
 	if err := <-c.err; !errors.As(err, &ce) || ce.Code != CloseBadMessage {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestLiveDisableClosesWebSocket(t *testing.T) {
+	f := setup(t)
+	f.write(t, "alice", "POST", "posts/a1", doc("alice", false))
+	time.Sleep(200 * time.Millisecond)
+	c := f.dial(t)
+	c.send(ClientMessage{Type: "auth", Token: token("alice")})
+	if m := c.next(); m.Type != "authenticated" {
+		t.Fatalf("%+v", m)
+	}
+	c.send(ClientMessage{Type: "listen", ID: "t1", Doc: "posts/a1"})
+	if m := c.next(); m.Type != "snapshot" {
+		t.Fatalf("%+v", m)
+	}
+	f.users.set("someone-else", caller.LiveUser{Disabled: true})
+	c.quiet()
+	f.users.set("alice", caller.LiveUser{Disabled: true})
+	select {
+	case <-c.msgs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection not closed")
+	}
+	if err := <-c.err; websocket.CloseStatus(err) != CloseUserDisabled {
+		t.Fatalf("close: %v", err)
 	}
 }

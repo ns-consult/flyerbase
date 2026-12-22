@@ -85,6 +85,9 @@ type API struct {
 	// Verifier and TrustPayloadHeader configure caller.Authenticator.
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
+	// Live, if set, gives users' current roles and disabled flag from the
+	// identity stream, in place of the token's (internal/liveauth).
+	Live caller.LiveDirectory
 	// Activity, if set, is touched on every API request, so a hibernated
 	// projection database wakes on demand (internal/hibernate).
 	Activity interface{ Touch(context.Context) }

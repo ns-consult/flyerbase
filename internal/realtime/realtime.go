@@ -36,6 +36,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -58,6 +59,11 @@ type Gateway struct {
 	// OriginPatterns limits which page origins may open a WebSocket
 	// (host patterns, as coder/websocket takes them). Empty allows any.
 	OriginPatterns []string
+	// Users, if set with API.Live, tells the gateway when a user's roles
+	// or disabled flag change (internal/liveauth). Their open listeners are
+	// then authorized again, as on a token refresh, or closed for a user who
+	// was disabled or deleted.
+	Users UserChanges
 	// MaxTargets bounds listeners per WebSocket connection. Default 100.
 	MaxTargets int
 	// Buffer is how many recent document events the gateway keeps for its
@@ -66,6 +72,52 @@ type Gateway struct {
 
 	hubMu sync.Mutex
 	hubs  map[int]*hub // by shard; 0 for an unsharded database
+}
+
+// UserChanges reports changes to users in the identity stream.
+type UserChanges interface {
+	// Subscribe calls fn, which must not block, with the id of each user
+	// whose roles or disabled flag changed, until cancel is called.
+	Subscribe(fn func(uid string)) (cancel func())
+}
+
+// reauth is a new principal for open listeners, or err when the caller
+// may no longer listen at all.
+type reauth struct {
+	p   dataapi.Principal
+	err error
+}
+
+// push hands r to a listener, replacing one it has not taken yet.
+func push(ch chan reauth, r reauth) {
+	for {
+		select {
+		case ch <- r:
+			return
+		default:
+		}
+		select {
+		case <-ch:
+		default:
+		}
+	}
+}
+
+// watchUser calls fn with the caller's principal, its roles read again from
+// the identity stream, each time a change concerns the caller; get returns
+// the principal as it is now. The error is caller.ErrDisabled for a user
+// who was disabled or deleted.
+func (g *Gateway) watchUser(get func() dataapi.Principal, fn func(dataapi.Principal, error)) (stop func()) {
+	if g.Users == nil || g.API.Live == nil {
+		return func() {}
+	}
+	return g.Users.Subscribe(func(uid string) {
+		p := get()
+		if !p.Concerns(uid) {
+			return
+		}
+		fn(caller.ApplyLive(g.API.Live, p))
+	})
 }
 
 // Change kinds, as in Firestore's DocumentChange.
@@ -164,7 +216,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if maxDur == 0 {
 		maxDur = time.Hour
 	}
-	g.follow(ctx, sse, l, start, maxDur, nil)
+	updates := make(chan reauth, 1)
+	defer g.watchUser(func() dataapi.Principal { return p }, func(np dataapi.Principal, err error) {
+		push(updates, reauth{p: np, err: err})
+	})()
+	g.follow(ctx, sse, l, start, maxDur, updates)
 }
 
 // feed sends the events after pos on the listener's subjects to msgs,
@@ -375,9 +431,10 @@ func (g *Gateway) openOne(ctx context.Context, l *listener, resume uint64) (s Sn
 }
 
 // follow streams changes until the client goes away or, if maxDur > 0,
-// the listener reaches its maximum duration. A principal on reauth (a
-// refreshed token) replaces the listener's and re-reads its view.
-func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos position, maxDur time.Duration, reauth <-chan dataapi.Principal) {
+// the listener reaches its maximum duration. A principal on updates (a
+// refreshed token, or a change to the user's roles) replaces the
+// listener's and re-reads its view; an error there ends the listener.
+func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos position, maxDur time.Duration, updates <-chan reauth) {
 	log := g.logger()
 	hb := g.Heartbeat
 	if hb == 0 {
@@ -406,8 +463,12 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 			return
 		case <-tick.C:
 			out.send("sync", pos, pos.sync())
-		case p := <-reauth:
-			l.p = p
+		case u := <-updates:
+			if u.err != nil {
+				out.send("error", pos, map[string]any{"error": u.err.Error(), "status": dataapi.Status(u.err)})
+				return
+			}
+			l.p = u.p
 			changes, err := l.resync(ctx, pos.num())
 			if err != nil {
 				if ctx.Err() == nil {

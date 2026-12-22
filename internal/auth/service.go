@@ -327,8 +327,23 @@ const AdminRole = "admin"
 // setCustomUserClaims). Only a workload with the admin role may; the change
 // shows in the user's next token, at the latest on refresh.
 func (s *Service) SetUserClaims(ctx context.Context, caller *Claims, uid string, roles []string, custom map[string]any) (*User, error) {
-	if caller.Kind != KindWorkload || !slices.Contains(caller.Roles, AdminRole) || caller.OnBehalfOf != "" {
+	if !isAdmin(caller) {
 		return nil, fmt.Errorf("%w: setting claims needs a workload with the %s role", ErrForbidden, AdminRole)
 	}
 	return s.Dir.SetClaims(ctx, uid, roles, custom, s.origin(caller.AuthType(), caller.Subject))
+}
+
+// SetUserDisabled disables or enables a user, like Firebase's
+// updateUser({disabled}). Only an admin workload may. A disabled user
+// cannot sign in or refresh, and services following the identity stream
+// refuse their unexpired tokens.
+func (s *Service) SetUserDisabled(ctx context.Context, caller *Claims, uid string, disabled bool) (*User, error) {
+	if !isAdmin(caller) {
+		return nil, fmt.Errorf("%w: disabling users needs a workload with the %s role", ErrForbidden, AdminRole)
+	}
+	return s.Dir.SetDisabled(ctx, uid, disabled, s.origin(caller.AuthType(), caller.Subject))
+}
+
+func isAdmin(c *Claims) bool {
+	return c.Kind == KindWorkload && slices.Contains(c.Roles, AdminRole) && c.OnBehalfOf == ""
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -36,6 +37,7 @@ func run() error {
 	addr := flag.String("addr", ":8080", "listen address")
 	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
 	rulesURL := flag.String("rules", "http://flyerbase-rules:8181", "rules engine base URL")
+	liveRoles := flag.Bool("live-roles", true, "follow the identity stream so role changes and disabled users take effect within seconds, not at token expiry (internal/liveauth)")
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "dev", "environment")
 	replicas := flag.Int("replicas", 1, "storage event stream replicas")
@@ -96,6 +98,9 @@ func run() error {
 	auth := caller.Authenticator{TrustPayloadHeader: *trustHeader}
 	if *issuer != "" {
 		auth.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
+	}
+	if *liveRoles {
+		auth.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
 	}
 	api := &storage.API{
 		Blobs: blobs, Rules: &rules.Client{BaseURL: *rulesURL}, Auth: auth, JS: js,
