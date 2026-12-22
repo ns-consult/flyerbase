@@ -21,7 +21,8 @@ const usage = `usage: flyerbase <command>
   users       import users from a Firebase Auth export (flyerbase users -h)
   storage     register objects copied into the store (flyerbase storage -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
-  functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)`
+  functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)
+  contract    compile data product contracts into chart values (flyerbase contract -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -77,6 +78,11 @@ func main() {
 	case "functions":
 		if err := functionsCmd(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase functions:", err)
+			os.Exit(1)
+		}
+	case "contract":
+		if err := contractCmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase contract:", err)
 			os.Exit(1)
 		}
 	case "users":
