@@ -293,6 +293,40 @@ under a second. A user must still see their own write at once:
   immediately. Read-mostly data (catalogues, feeds, profiles of other users)
   benefits most from a read-only stage.
 
+**Related documents.** A Firestore transaction or batch often changes
+documents in more than one collection, such as an order and the stock it
+takes. Each document has its own trigger, so without help the bridge applies
+them one at a time, and a reader on Flyerbase can see the order without the
+stock change for the length of the bridge lag. There are two ways to keep
+them together:
+
+- **Move related collections as one slice** and flip their reads and writes
+  together, skipping this stage, as above. Once writes go to Flyerbase its
+  batches and transactions are atomic. This is the default for collections
+  that are written together.
+- **Record transaction groups.** Turn on `recordGroups` in the seam's
+  Firestore adapter. Each batch or transaction that changes two or more
+  documents then also writes a manifest, `_mirror_txn/{id}`, in the same
+  commit. The forward bridge, given a group source, finds the manifest by the
+  change's commit time, reads the other members from Firestore and applies
+  them all in one Flyerbase transaction. The first member's trigger applies
+  the group and the others come out as duplicates
+  ([transaction groups](../migrate/firebase-bridge/README.md#transaction-groups)).
+  Server code that writes Firestore with the Admin SDK adds the same
+  manifest with `groupManifest`.
+
+A member written again before the group is mirrored is left to its own
+trigger, since the transaction's value of it is already replaced. A write
+that bypasses the seam, such as one from an old build, has no manifest and
+is mirrored on its own.
+
+Keep `S = 1` [commit log shards](adr/0013-commit-log-sharding.md) while the
+bridge runs. The bridge commits each document with its ledger entry in
+`_mirror`, a different top-level document, and a transaction across shards is
+rejected today. If the database must be sharded, nest related data under one
+top-level document so a group stays in one shard, and expect the bridge to
+need the cross-shard decision in ADR-0013 first.
+
 Client rules now see real traffic. Run new rule revisions in
 [shadow, then canary](rules.md#shadow-and-canary-rulesets).
 
