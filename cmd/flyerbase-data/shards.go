@@ -8,19 +8,16 @@ import (
 )
 
 // checkShards refuses a shard count that is not a power of two, and the
-// features that still read one stream per database (ADR-0013 follow-ups).
-func checkShards(n int, iceberg, vectors bool) error {
+// features that do not work on a sharded database yet (ADR-0013).
+func checkShards(n int, iceberg bool) error {
 	if _, err := (subject.Scope{Project: "x", Env: "x", Database: "x"}).Shards(n); err != nil {
 		return fmt.Errorf("-shards: %w", err)
 	}
 	if n == 1 {
 		return nil
 	}
-	switch {
-	case iceberg:
+	if iceberg {
 		return errors.New("-shards above 1 does not work with -iceberg yet: one table would take commits from every shard's archiver")
-	case vectors:
-		return errors.New("-shards above 1 does not work with -vectors yet: the vector indexer reads one stream")
 	}
 	return nil
 }

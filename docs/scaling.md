@@ -59,8 +59,6 @@ data:
   shards: 4   # a power of two; flyerbase-data -shards=4
 realtime:
   enabled: false
-vectors:
-  enabled: false
 archive:
   iceberg:
     enabled: false
@@ -80,9 +78,11 @@ What works today with more than one shard:
 - The log archive runs one archiver per shard. Segments are keyed by the
   shard's stream, `{prefix}/FB_{P}_{E}_DB_{D}_S{k}/...`, and a new
   generation replays each shard from its own segments.
+- Vector indexes run one indexer per shard into the same index, so
+  `POST /v1/search` finds documents of every shard.
 
 Not yet sharded, so the chart refuses them with more than one shard:
-realtime listeners, the Iceberg table over the archive and vector indexes.
+realtime listeners and the Iceberg table over the archive.
 Document triggers and agent triggers still read the unsharded stream, so
 do not use them on a sharded database yet. A query's `minVersion` waits on
 one shard only; a session that writes to several shards and then queries

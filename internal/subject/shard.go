@@ -102,6 +102,17 @@ func (sh Shard) Document(path string) (string, error) {
 	return sh.Prefix() + strings.TrimPrefix(subj, sh.Scope.Prefix()), nil
 }
 
+// DocumentPattern is Scope.DocumentPattern on this shard's subjects. A
+// pattern matches documents in every shard, so each shard's consumer
+// takes its own part.
+func (sh Shard) DocumentPattern(pattern string) (string, error) {
+	f, err := sh.Scope.DocumentPattern(pattern)
+	if err != nil {
+		return "", err
+	}
+	return sh.Prefix() + strings.TrimPrefix(f, sh.Scope.Prefix()), nil
+}
+
 // ParseShardDocument splits a document subject, sharded or not, into its
 // scope, shard number (0 when unsharded) and path.
 func ParseShardDocument(subj string) (Scope, int, string, error) {

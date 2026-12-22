@@ -37,7 +37,14 @@ type Indexer struct {
 	// OnApplied, if set, is called after each committed pass with the
 	// highest sequence applied and how many texts were embedded.
 	OnApplied func(seq uint64, embedded int)
+	// Shard, when its N is above 1, indexes that shard's stream of a
+	// sharded database (ADR-0013). Run one indexer per shard and Spec.
+	// The generation's applied sequence is then not recorded: it is a
+	// sequence of one stream (Store.Applied reads 0).
+	Shard subject.Shard
 }
+
+func (ix *Indexer) sharded() bool { return ix.Shard.N > 1 }
 
 // Run indexes until ctx is done.
 func (ix *Indexer) Run(ctx context.Context) error {
@@ -94,7 +101,11 @@ func (ix *Indexer) Run(ctx context.Context) error {
 			}
 			rows = append(rows, r)
 		}
-		n, err := ix.Store.apply(ctx, ix.Spec, latest(rows), last, func(texts []string) ([][]float32, error) {
+		recorded := last
+		if ix.sharded() {
+			recorded = 0
+		}
+		n, err := ix.Store.apply(ctx, ix.Spec, latest(rows), recorded, func(texts []string) ([][]float32, error) {
 			return ix.Embed.Embed(ctx, texts)
 		})
 		if err != nil {
@@ -145,6 +156,9 @@ func (ix *Indexer) row(subj string, raw []byte, seq uint64) (row, error) {
 // documents, from the start of the log.
 func (ix *Indexer) consumer(ctx context.Context) (jetstream.Consumer, error) {
 	stream := ix.Scope.Stream()
+	if ix.sharded() {
+		stream = ix.Shard.Stream()
+	}
 	cons, err := ix.JS.Consumer(ctx, stream, ix.Spec.Durable())
 	if err == nil {
 		return cons, nil
@@ -152,7 +166,11 @@ func (ix *Indexer) consumer(ctx context.Context) (jetstream.Consumer, error) {
 	if !errors.Is(err, jetstream.ErrConsumerNotFound) {
 		return nil, fmt.Errorf("vectors: consumer: %w", err)
 	}
-	filter, err := ix.Scope.DocumentPattern(ix.Spec.Collection + "/{id}")
+	pattern := ix.Spec.Collection + "/{id}"
+	filter, err := ix.Scope.DocumentPattern(pattern)
+	if ix.sharded() {
+		filter, err = ix.Shard.DocumentPattern(pattern)
+	}
 	if err != nil {
 		return nil, err
 	}

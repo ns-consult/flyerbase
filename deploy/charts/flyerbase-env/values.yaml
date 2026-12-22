@@ -88,9 +88,10 @@ data:
   # document events; `flyerbase contract render` writes it (docs/contracts.md).
   governance: {}
   # Commit log shards (ADR-0013, docs/scaling.md): a power of two, fixed
-  # once the database has data. Above 1 it needs realtime, vectors and
-  # archive.iceberg off (the archive itself runs one archiver per shard);
-  # batches and transactions must stay in one top-level document's tree.
+  # once the database has data. Above 1 it needs realtime and
+  # archive.iceberg off (the archive and vector indexes run one worker per
+  # shard); batches and transactions must stay in one top-level document's
+  # tree.
   shards: 1
 
 storage:

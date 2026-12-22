@@ -85,25 +85,28 @@ func searchFor(pool *pgxpool.Pool, specs []vectors.Spec, o vectorOpts) (*dataapi
 
 // startVectors runs one indexer per Spec, each restarted if it stops.
 // Run it in exactly one pod: each generation has one durable consumer.
-func startVectors(ctx context.Context, js jetstream.JetStream, scope subject.Scope, pool *pgxpool.Pool, specs []vectors.Spec, o vectorOpts) error {
+func startVectors(ctx context.Context, js jetstream.JetStream, scope subject.Scope, shards int, pool *pgxpool.Pool, specs []vectors.Spec, o vectorOpts) error {
 	auth, err := embedAuth(o)
 	if err != nil {
 		return err
 	}
 	store := &vectors.Store{Pool: pool}
 	for _, spec := range specs {
-		ix := &vectors.Indexer{JS: js, Scope: scope, Store: store, Spec: spec,
-			Embed: &vectors.GatewayEmbedder{URL: o.modelgwURL, Model: spec.Model, Auth: auth}}
-		go func() {
-			for ctx.Err() == nil {
-				err := ix.Run(ctx)
-				if ctx.Err() != nil {
-					return
+		// One indexer per shard stream (one for an unsharded database).
+		for _, sh := range shardList(scope, shards) {
+			ix := &vectors.Indexer{JS: js, Scope: scope, Shard: sh, Store: store, Spec: spec,
+				Embed: &vectors.GatewayEmbedder{URL: o.modelgwURL, Model: spec.Model, Auth: auth}}
+			go func() {
+				for ctx.Err() == nil {
+					err := ix.Run(ctx)
+					if ctx.Err() != nil {
+						return
+					}
+					slog.Error("vector indexer stopped; restarting", "collection", spec.Collection, "spec", spec.ID(), "shard", sh.K, "err", err)
+					time.Sleep(5 * time.Second)
 				}
-				slog.Error("vector indexer stopped; restarting", "collection", spec.Collection, "spec", spec.ID(), "err", err)
-				time.Sleep(5 * time.Second)
-			}
-		}()
+			}()
+		}
 		slog.Info("vector index", "collection", spec.Collection, "fields", spec.Fields, "model", spec.Model, "table", spec.Table())
 	}
 	return nil
