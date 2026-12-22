@@ -90,7 +90,12 @@ func (t *wsTarget) send(kind string, pos position, v any) {
 	if pos.vec != nil {
 		m.Token = pos.token()
 	}
-	t.c.write(t.ctx, m)
+	if t.ctx.Err() != nil {
+		return // unlistened: drop it, the client no longer wants it
+	}
+	// Not t.ctx: an unlisten that cancels it mid-write would fail the write,
+	// and a failed write closes the whole connection.
+	t.c.write(context.WithoutCancel(t.ctx), m)
 }
 
 // connect serves a WebSocket connection: JSON text messages, any number
