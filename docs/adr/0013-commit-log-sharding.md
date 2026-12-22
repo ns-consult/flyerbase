@@ -34,18 +34,21 @@ subjects, so nothing changes for existing databases.
   all its subcollections share a shard. Single document writes, and any
   batch or transaction inside one top-level document's tree, keep today's
   atomic batch path unchanged.
-- **Versions carry their shard.** A version becomes `{shard}.{seq}` in the
-  API (`seq` alone when `S = 1`), so `If-Match` and `minVersion` on one
-  document still name one number. A query's `minVersion` becomes a vector
-  token, one sequence per shard the session wrote to, and the read waits on
-  each. The web SDK types versions as numbers today, so it needs a
-  string version type before any database uses `S > 1`.
+- **Versions carry their shard.** The API keeps one number per version:
+  `seq * S + shard`, which is the plain sequence when `S = 1`, so
+  `If-Match`, `minVersion`, the web SDK and the OpenAPI document keep
+  numeric versions. A document's versions still only grow, and a version
+  of another shard never matches. A query's `minVersion` waits on the shard
+  its version names; a vector token, one sequence per shard the session
+  wrote to, is the follow-up for sessions that write to several shards.
+  (First drafted as a `{shard}.{seq}` string; numbers avoid changing every
+  client.)
 - **Projection and realtime** run one materializer and one log reader per
   shard. A projection is caught up to a token when every shard named in it
   is. Changes from different shards have no total order, which Firestore
   does not promise across documents either.
 - **Cross-shard batches and transactions: decision for Nick, see below.**
-  Until it is made, `S > 1` rejects them with 400 and `crossShard: true`.
+  Until it is made, `S > 1` rejects them with 400.
 - **Resharding** is a projection-style blue-green: create a database
   generation with the new `S`, replay the log into it, compare, cut writes
   over. No online split.
@@ -81,7 +84,7 @@ subjects, so nothing changes for existing databases.
 
 - Easier: write throughput scales with `S` for apps whose writes spread
   over many top-level documents. `S = 1` is exactly today.
-- Harder: versions become `{shard}.{seq}`, queries carry a vector token,
+- Harder: versions encode their shard, queries need a vector token,
   and the archiver, Iceberg table, dispatcher triggers, replay and rollout
   replays read `S` streams. Every consumer that assumes one sequence needs
   a pass.

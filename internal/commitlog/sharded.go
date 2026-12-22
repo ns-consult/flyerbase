@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -19,47 +17,34 @@ import (
 // ADR-0013 rejects these until cross-shard commits are designed.
 var ErrCrossShard = errors.New("batch spans shards")
 
-// ErrBadVersion wraps errors from ParseVersion.
-var ErrBadVersion = errors.New("bad version")
-
 // Version is a document version in a sharded database: the shard and the
-// commit sequence in that shard's stream. In a database with one shard it
-// is the plain sequence, as before sharding.
+// commit sequence in that shard's stream.
 type Version struct {
 	Shard int
 	Seq   uint64
 }
 
-// Format renders v for the API: "{seq}" with one shard, "{shard}.{seq}"
-// with more.
-func (v Version) Format(shards int) string {
-	if shards <= 1 {
-		return strconv.FormatUint(v.Seq, 10)
+// Encode packs v into the one number the API calls a version:
+// seq*shards + shard. With one shard it is the plain sequence, so
+// unsharded databases keep the versions they always had, and clients keep
+// treating versions as numbers. Seq 0 ("does not exist") encodes as 0. A
+// document's versions still only grow.
+func (v Version) Encode(shards int) uint64 {
+	if v.Seq == 0 {
+		return 0
 	}
-	return strconv.Itoa(v.Shard) + "." + strconv.FormatUint(v.Seq, 10)
+	n := uint64(max(shards, 1))
+	return v.Seq*n + uint64(v.Shard)
 }
 
-// ParseVersion reads a version formatted for a database with the given
-// number of shards.
-func ParseVersion(s string, shards int) (Version, error) {
-	k, seq := "0", s
-	if shards > 1 {
-		var ok bool
-		if k, seq, ok = strings.Cut(s, "."); !ok {
-			return Version{}, fmt.Errorf("%w: version %q has no shard", ErrBadVersion, s)
-		}
-	} else if strings.Contains(s, ".") {
-		return Version{}, fmt.Errorf("%w: version %q names a shard in an unsharded database", ErrBadVersion, s)
+// DecodeVersion unpacks an API version of a database with the given number
+// of shards. 0 decodes as sequence 0 of shard 0.
+func DecodeVersion(api uint64, shards int) Version {
+	n := uint64(max(shards, 1))
+	if api == 0 {
+		return Version{}
 	}
-	shard, err := strconv.Atoi(k)
-	if err != nil || shard < 0 || shard >= max(shards, 1) || strconv.Itoa(shard) != k {
-		return Version{}, fmt.Errorf("%w: bad shard in version %q", ErrBadVersion, s)
-	}
-	n, err := strconv.ParseUint(seq, 10, 64)
-	if err != nil {
-		return Version{}, fmt.Errorf("%w: bad sequence in version %q", ErrBadVersion, s)
-	}
-	return Version{Shard: shard, Seq: n}, nil
+	return Version{Shard: int(api % n), Seq: api / n}
 }
 
 // Sharded is a database's commit log split over shards (ADR-0013). Each
