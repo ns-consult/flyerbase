@@ -39,6 +39,9 @@ type Authenticator struct {
 	// signature check. Only for tests and local development, and ignored
 	// when Verifier is set.
 	TrustPayloadHeader bool
+	// Live, if set, overrides the token's roles with the user's current
+	// ones and refuses disabled users (see ApplyLive).
+	Live LiveDirectory
 }
 
 // Principal is the caller, as the gateway verified it.
@@ -135,12 +138,19 @@ func (a Authenticator) Principal(r *http.Request) (Principal, error) {
 		if err != nil {
 			return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 		}
-		return principalFromClaims(raw)
+		return a.live(principalFromClaims(raw))
 	}
 	if a.TrustPayloadHeader {
-		return PrincipalFrom(r)
+		return a.live(PrincipalFrom(r))
 	}
 	return unauthenticated, nil
+}
+
+func (a Authenticator) live(p Principal, err error) (Principal, error) {
+	if err != nil {
+		return p, err
+	}
+	return ApplyLive(a.Live, p)
 }
 
 // ErrNoVerifier is returned for an in-band token when there is no way to
@@ -170,7 +180,7 @@ func (a Authenticator) PrincipalFromToken(ctx context.Context, token string) (Pr
 	default:
 		return Principal{}, time.Time{}, fmt.Errorf("%w: %w", ErrUnauthenticated, ErrNoVerifier)
 	}
-	p, err := principalFromClaims(raw)
+	p, err := a.live(principalFromClaims(raw))
 	if err != nil {
 		return p, time.Time{}, err
 	}

@@ -42,6 +42,10 @@ type Materializer struct {
 	Logger *slog.Logger
 	// MaxBatch bounds one transaction. Default 2000.
 	MaxBatch int
+	// TxWait bounds the wait for the rest of an atomic batch whose first
+	// events arrived (default 2s). It all lands together, so only
+	// compaction makes it this long.
+	TxWait time.Duration
 	// StartSeq or StartTime, if set, start a scratch generation part way
 	// through the log instead of at the beginning.
 	StartSeq  uint64
@@ -133,14 +137,22 @@ func (m *Materializer) Run(ctx context.Context) error {
 
 		// Never split an atomic batch across two projection transactions,
 		// so readers see all of it or none. The rest of it is already in
-		// the stream, so wait for it.
-		for need := txRemaining(msgs); need > 0; need-- {
+		// the stream, so wait for it. A batch ends at its size or at the
+		// first event that is not part of it. Compaction (archive.Compactor)
+		// can have removed members of an old batch that a document later
+		// overwrote, so a remainder that does not arrive soon is not coming.
+		for txRemaining(msgs) > 0 {
 			select {
 			case msg := <-in:
 				msgs = append(msgs, msg)
+				continue
+			case <-time.After(m.txWait()):
+				log.Warn("projection: atomic batch incomplete in the stream; applying what it holds (compacted)",
+					"have", len(msgs))
 			case <-ctx.Done():
 				return nil
 			}
+			break
 		}
 
 		var b batch
@@ -190,11 +202,21 @@ func (m *Materializer) Run(ctx context.Context) error {
 	}
 }
 
+func (m *Materializer) txWait() time.Duration {
+	if m.TxWait > 0 {
+		return m.TxWait
+	}
+	return 2 * time.Second
+}
+
 // txRemaining returns how many events of the transaction that the last
 // message belongs to are still missing from msgs. Batches commit with
 // consecutive sequences and each materializer pass ends on a whole batch,
 // so a pass starts on a batch boundary and the batch is msgs' tail.
 func txRemaining(msgs []jetstream.Msg) int {
+	if len(msgs) == 0 {
+		return 0
+	}
 	var head struct {
 		TxID   string `json:"transactionid"`
 		TxSize int    `json:"transactionsize"`
@@ -283,7 +305,21 @@ func (m *Materializer) consumer(ctx context.Context, log *slog.Logger) (jetstrea
 		if err != nil {
 			return nil, err
 		}
-		if first := info.State.FirstSeq; applied+1 < first {
+		// A compacted stream (archive.Compactor) keeps only each document's
+		// latest event below the archive's high water, so a new generation
+		// reads everything the archive holds from the archive, and the rest
+		// from the stream.
+		segs, err := archive.Segments(ctx, m.Archive, m.ArchivePrefix, stream)
+		if err != nil {
+			return nil, fmt.Errorf("list archive: %w", err)
+		}
+		if hw := archive.HighWater(segs); len(segs) > 0 && segs[0].First <= applied+1 && applied < hw && hw+1 >= info.State.FirstSeq {
+			log.Info("projection: replaying archived events", "generation", m.Gen, "from", applied+1, "to", hw)
+			if _, err := m.Backfill(ctx, m.Archive, m.ArchivePrefix, hw); err != nil {
+				return nil, fmt.Errorf("backfill from archive: %w", err)
+			}
+			cfg.DeliverPolicy, cfg.OptStartSeq = jetstream.DeliverByStartSequencePolicy, hw+1
+		} else if first := info.State.FirstSeq; applied+1 < first {
 			log.Info("projection: replaying archived events", "generation", m.Gen, "from", applied+1, "to", first-1)
 			last, err := m.Backfill(ctx, m.Archive, m.ArchivePrefix, first-1)
 			if err != nil {

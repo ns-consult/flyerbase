@@ -18,6 +18,9 @@ nats:
   url: nats://nats.nats.svc:4222
   # JetStream replicas for the streams the services create.
   replicas: 3
+  # Size of the JetStream file storage volume (deploy/argocd/nats.yaml), so
+  # the disk alert can compare usage with it. Empty uses the account limit.
+  storage: 10Gi
 
 auth:
   # The Auth API's issuer. Tokens must carry it as iss.
@@ -210,6 +213,15 @@ archive:
   # Postgres, metadata under s3://{bucket}/iceberg), for DuckDB, Spark and Trino.
   iceberg:
     enabled: false
+  # Retention (docs/archive.md#compaction): below what is archived, keep only
+  # each document's latest event (deletes stay as tombstones), so the hot
+  # stream grows with the number of live documents, not with time. Without
+  # it the stream only grows until the NATS volume is full.
+  compaction:
+    enabled: false
+    # Full history stays in the stream for this long.
+    keep: 168h
+    interval: 10m
   # Each empty field falls back to storage.s3.
   s3:
     endpoint: ""

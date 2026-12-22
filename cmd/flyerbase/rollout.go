@@ -75,13 +75,13 @@ func rolloutCmd(args []string) error {
 			return err
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "ID\tKIND\tTARGET\tCANDIDATE\tPHASE\tSTEP\tWEIGHT\tMESSAGE")
+		_, _ = fmt.Fprintln(tw, "ID\tKIND\tTARGET\tCANDIDATE\tPHASE\tWAVE\tSTEP\tWEIGHT\tMESSAGE")
 		for _, r := range out.Rollouts {
 			if r.Kind == "release" {
 				r.Target, r.Candidate = fmt.Sprintf("%d members", len(r.Members)), "-"
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d/%d\t%d%%\t%s\n", r.ID, r.Kind, r.Target, r.Candidate,
-				r.Status.Phase, r.Status.Step+1, r.Steps, r.Status.Weight, r.Status.Message)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%d/%d\t%d%%\t%s\n", r.ID, r.Kind, r.Target, r.Candidate,
+				r.Status.Phase, r.Status.Wave+1, r.Status.Step+1, r.Steps, r.Status.Weight, r.Status.Message)
 		}
 		return tw.Flush()
 	case "status":
@@ -114,6 +114,7 @@ type rolloutView struct {
 	Members                             []struct{ Kind, Target, Stable, Candidate string }
 	Status                              struct {
 		Phase   string
+		Wave    int
 		Step    int
 		Weight  int
 		Mirror  bool

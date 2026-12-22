@@ -34,6 +34,8 @@ type API struct {
 	// Verifier and TrustPayloadHeader configure caller.Authenticator.
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
+	// Live gives users' current roles; see dataapi.API.Live.
+	Live caller.LiveDirectory
 }
 
 // Request is the body of an enqueue.
@@ -54,7 +56,7 @@ func (a *API) Register(mux *http.ServeMux) {
 
 func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 	queue := r.PathValue("queue")
-	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader}.Principal(r)
+	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live}.Principal(r)
 	if err != nil {
 		if errors.Is(err, caller.ErrUnauthenticated) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)

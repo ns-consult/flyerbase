@@ -3,6 +3,7 @@ package query
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -18,7 +19,30 @@ $$;
 CREATE OR REPLACE FUNCTION fb_str(v jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT CASE WHEN jsonb_typeof(v) = 'string' THEN v #>> '{}' ELSE '' END
+$$;
+CREATE OR REPLACE FUNCTION fb_group(c text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT substring(c from '[^/]*$')
 $$;`
+
+// GroupColumn is the stored generated column on a generation table that holds
+// the collection group (the last segment of the collection path). Composite
+// indexes are partial on it, so a write only maintains the indexes of its
+// own collection group.
+const GroupColumn = "collection_group"
+
+// GroupColumnDDL defines GroupColumn. fb_group must exist first.
+const GroupColumnDDL = GroupColumn + " text GENERATED ALWAYS AS (fb_group(collection)) STORED"
+
+// groupLiteral is the SQL literal for a collection group, or "" if the group
+// is not an identifier. Declared indexes only exist for identifier groups, so
+// queries on any other group never need the partial index predicate.
+func groupLiteral(g string) string {
+	if !segment.MatchString(g) {
+		return ""
+	}
+	return "'" + g + "'"
+}
 
 // Pred is a condition on a document, compiled into SQL. Filters from the
 // client and filters derived from the rules are both Preds.
@@ -274,6 +298,11 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 	}
 	b := &builder{}
 	where := []string{"collection = " + b.arg(q.Collection), "NOT deleted"}
+	// The group is inlined, not bound, so that Postgres can prove the
+	// predicate of the partial composite index (IndexDDL) at plan time.
+	if lit := groupLiteral(path.Base(q.Collection)); lit != "" {
+		where = append(where, GroupColumn+" = "+lit)
+	}
 	preds := make([]Pred, 0, len(q.Where)+1)
 	for _, f := range q.Where {
 		preds = append(preds, Cmp(f.Field, f.Op, f.Value))

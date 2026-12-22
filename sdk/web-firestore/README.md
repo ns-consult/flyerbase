@@ -47,6 +47,13 @@ it over Firestore.
   full; pass it to `startAfter`.
 - **Batches with a create** commit as a transaction that checks first, since
   a web SDK batch has no create.
+- **Transaction groups.** With `recordGroups: true`, a batch or transaction
+  that changes two or more documents also writes a manifest,
+  `_mirror_txn/{id}`, in the same commit, so the
+  [Firebase bridge](../../migrate/firebase-bridge/README.md#transaction-groups)
+  mirrors those documents as one Flyerbase transaction. Turn it on before a
+  slice's reads flip ahead of its writes, and let clients create those
+  documents in Security Rules.
 
 ## The seam
 

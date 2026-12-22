@@ -10,3 +10,4 @@ configMapGenerator:
   - name: prometheus
     files:
       - prometheus.yml
+      - alerts.yml

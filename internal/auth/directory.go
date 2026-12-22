@@ -226,6 +226,20 @@ func (d *Directory) SetClaims(ctx context.Context, uid string, roles []string, c
 	return u, d.put(ctx, event.UserUpdated, u, seq, by)
 }
 
+// SetDisabled disables or enables a user. Services following the identity
+// stream (internal/liveauth) refuse a disabled user's tokens within seconds.
+func (d *Directory) SetDisabled(ctx context.Context, uid string, disabled bool, by event.Origin) (*User, error) {
+	u, seq, err := d.get(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	if u.Disabled == disabled {
+		return u, nil
+	}
+	u.Disabled = disabled
+	return u, d.put(ctx, event.UserUpdated, u, seq, by)
+}
+
 func (d *Directory) claim(ctx context.Context, l ProviderLink, uid string, by event.Origin) error {
 	ev, err := d.event(event.IdentityLinked, uid, by, linkData{UID: uid})
 	if err != nil {

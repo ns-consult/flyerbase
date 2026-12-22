@@ -25,6 +25,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
+	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -46,6 +47,7 @@ func run() error {
 	replicas := flag.Int("replicas", 1, "replicas of the hibernation bucket, if it has to create it")
 	hibernateOn := flag.Bool("hibernate", false, "stamp projection activity, so listeners wake a hibernated database (internal/hibernate)")
 	rulesURL := flag.String("rules", "http://flyerbase-rules:8181", "rules engine base URL")
+	liveRoles := flag.Bool("live-roles", true, "follow the identity stream so role changes and disabled users take effect on open listeners within seconds (internal/liveauth)")
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "dev", "environment")
 	db := flag.String("database", "default", "database")
@@ -122,6 +124,10 @@ func run() error {
 	}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: *heartbeat, MaxDuration: *maxDuration, MaxTargets: *maxTargets, Buffer: *buffer}
 	defer gw.Close()
+	if *liveRoles {
+		w := liveauth.Start(ctx, js, *project, *env, 10*time.Second)
+		api.Live, gw.Users = w, w
+	}
 	if *origins != "" {
 		gw.OriginPatterns = strings.Split(*origins, ",")
 	}

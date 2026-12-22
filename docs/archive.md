@@ -25,10 +25,71 @@ A segment is cut every 10,000 events or 5 minutes, whichever comes first. The
 gauge `flyerbase.archive.archived_sequence` is the highest archived sequence;
 alert when it falls behind the stream's last sequence.
 
-**Retention.** Set the stream's retention so that it always holds more than the
-archiver's lag. If the stream drops events before they are archived, the archiver
+**Retention.** Bound the stream with [compaction](#compaction), not with
+JetStream's age or size limits. Writes read a document's current state and
+version from the log, so a limit that drops a document's last event makes an
+update return 404, turns a set into a create and lets a create through over a
+live document. If the stream drops events before they are archived, the archiver
 logs an error and continues from the stream's first event, and the archive has a
 gap.
+
+## Compaction
+
+With `-compact` (chart `archive.compaction.enabled`), the archiver pod also
+compacts each commit log stream every `-compact-interval` (default 10 minutes).
+Below a floor, it removes every event of a document except the document's
+latest, and every transaction read check. The latest event stays even when it
+is a delete (or an erasure), as a tombstone. The floor is the lowest of:
+
+- one past the archive's highest archived sequence, so every removed event is
+  in the archive;
+- the oldest event a durable consumer (projection generations, function
+  triggers, vector indexes) has not acknowledged, so none of them misses an
+  event. A stuck or abandoned durable consumer holds compaction back; the
+  compactor logs it as `pinnedBy`, and the `FlyerbaseCompactionStalled` alert
+  fires;
+- the first event younger than `-compact-keep` (default `168h`), so the stream
+  keeps full history for that long for realtime catch-up and replays of recent
+  traffic.
+
+| Flag | Chart value | Default |
+|---|---|---|
+| `-compact` | `archive.compaction.enabled` | off |
+| `-compact-keep` | `archive.compaction.keep` | `168h` |
+| `-compact-interval` | `archive.compaction.interval` | `10m` |
+| `-jetstream-storage` | `nats.storage` | the account limit (chart: `10Gi`) |
+
+A compacted stream holds every document's latest event plus the last
+`-compact-keep` of full history, so it grows with the number of live documents,
+not with time. Writes behave exactly as before: `Log.Current` and the
+per-document version check read each document's latest event, which compaction
+never removes. JetStream reclaims the space: in a test, 20,000 events (50 MB) on
+three documents left 1.6 MB on disk after one pass.
+
+What it costs:
+
+- **One subject per document in memory.** JetStream keeps an index entry per
+  subject, so a stream with millions of live documents needs memory for each.
+  [Sharding](scaling.md) (ADR-0013) spreads the documents, and that memory,
+  across streams and servers.
+- **Work per pass.** A pass reads the headers of the events since the last
+  floor and makes two requests per document it saw. After a restart the first
+  pass reads the whole stream once.
+- **History lives in the archive.** The stream no longer holds old versions. A
+  new projection generation replays everything up to the archive's high water
+  from the archive, then reads the stream (below); `flyerbase replay
+  -from-archive` reads old events from there too. A consumer that reads a
+  compacted stream from its start, with no archive, sees each document's
+  latest event, which is that document's whole state, and an atomic batch whose
+  other members were later overwritten may arrive in part.
+
+**Disk alert.** Every `flyerbase-data` pod reports
+`flyerbase_jetstream_storage_used_bytes` (the size of all the account's file
+streams, the most one server holds when every stream has a replica on every
+server) and `flyerbase_jetstream_storage_limit_bytes` (`-jetstream-storage`, or
+the account's limit). `deploy/observability/prometheus/alerts.yml` warns at 75%
+and pages at 90%, before JetStream refuses writes at 100%. Keep `nats.storage`
+equal to the NATS volume (`deploy/argocd/nats.yaml`, 10Gi).
 
 ## Layout
 
@@ -82,9 +143,11 @@ prefix directly, without the table.
 
 ## Replay
 
-When the projection supervisor starts a new generation and the stream no longer
-holds the log's first events, it replays them from the archive, then reads the
-stream from the next sequence ([projections](projections.md)). Atomic batches are
+When the projection supervisor starts a new generation with the archive
+configured, it replays everything up to the archive's high water from the
+archive, then reads the stream from the next sequence
+([projections](projections.md)). That covers a stream that no longer holds the
+log's first events and a compacted one. Atomic batches are
 never split during replay. If the archive ends before the stream begins, the
 generation does not start and the error says where the gap is.
 

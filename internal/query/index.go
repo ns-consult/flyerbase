@@ -88,10 +88,12 @@ func (ix Index) String() string {
 	return ix.Group + " (" + strings.Join(parts, ", ") + ")"
 }
 
-// Name is a stable SQL identifier suffix for the index.
+// Name is a stable SQL identifier suffix for the index. Indexes partial on
+// the collection group are "ixp_"; "ix_" names the earlier indexes over every
+// collection, which EnsureIndexes replaces.
 func (ix Index) Name() string {
 	h := sha256.Sum256([]byte(ix.String()))
-	return "ix_" + hex.EncodeToString(h[:6])
+	return "ixp_" + hex.EncodeToString(h[:6])
 }
 
 // eqFields are the fields with filters that the index serves by equality.
@@ -184,6 +186,10 @@ var ErrNeedsIndex = fmt.Errorf("%w: missing index", ErrInvalid)
 // Each field uses the same three keys as the query's ORDER BY, and equality
 // filters pin all three, so Postgres can seek to the equality prefix, read
 // rows in order and stop at the limit.
+//
+// The index is partial on the collection group column, so only documents of
+// that group are in it and a write to another group does not touch it.
+// Compile states the same group as a literal, which lets the planner use it.
 func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
 	cols := []string{"collection"}
 	for _, f := range ix.Fields {
@@ -206,6 +212,10 @@ func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
 	if concurrently {
 		conc = "CONCURRENTLY "
 	}
-	return fmt.Sprintf("CREATE INDEX %sIF NOT EXISTS %s_%s ON %s (%s) WHERE NOT deleted",
-		conc, table, ix.Name(), table, strings.Join(cols, ", ")), nil
+	lit := groupLiteral(ix.Group)
+	if lit == "" {
+		return "", fmt.Errorf("%w: collection group %q", ErrInvalid, ix.Group)
+	}
+	return fmt.Sprintf("CREATE INDEX %sIF NOT EXISTS %s_%s ON %s (%s) WHERE NOT deleted AND %s = %s",
+		conc, table, ix.Name(), table, strings.Join(cols, ", "), GroupColumn, lit), nil
 }

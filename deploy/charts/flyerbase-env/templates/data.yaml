@@ -62,6 +62,9 @@ spec:
             - -database={{ .Values.database }}
             - -nats={{ .Values.nats.url }}
             - -replicas={{ .Values.nats.replicas }}
+            {{- with .Values.nats.storage }}
+            - -jetstream-storage={{ . }}
+            {{- end }}
             {{- if gt (int .Values.data.shards) 1 }}
             - -shards={{ .Values.data.shards }}
             {{- end }}

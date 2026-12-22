@@ -6,6 +6,7 @@ import { logger } from "firebase-functions";
 import { onDocumentWrittenWithAuthContext, type DocumentOptions } from "firebase-functions/v2/firestore";
 import { onObjectDeleted, onObjectFinalized, type StorageEvent, type StorageOptions } from "firebase-functions/v2/storage";
 import { changeFromEvent, type WrittenEventLike } from "./firestore.js";
+import { groupCollection, groupOf, type GroupOptions, type GroupSource } from "./groups.js";
 import type { StorageMirror, StorageOutcome } from "./storage.js";
 import type { Mirror, Outcome } from "./mirror.js";
 
@@ -14,6 +15,15 @@ export interface MirrorDocumentsOptions {
   mirror: Mirror | (() => Mirror);
   /** Extra trigger options (region, database, retry and so on). */
   trigger?: Omit<DocumentOptions<string>, "document">;
+  /**
+   * Mirror the documents of one Firestore transaction together: with a
+   * group source (firestoreGroupSource), a change named in a _mirror_txn
+   * manifest is applied in one Flyerbase transaction with the rest of its
+   * group. Without one, each document is applied on its own.
+   */
+  groups?: GroupSource | (() => GroupSource);
+  /** Which other members of a group to mirror with a change; default all. */
+  include?: GroupOptions["include"];
 }
 
 /**
@@ -23,12 +33,25 @@ export interface MirrorDocumentsOptions {
  */
 export function mirrorDocuments(pattern: string, opts: MirrorDocumentsOptions) {
   let mirror: Mirror | undefined;
+  let groups: GroupSource | undefined;
   const get = () => (mirror ??= typeof opts.mirror === "function" ? opts.mirror() : opts.mirror);
+  const getGroups = () => (groups ??= typeof opts.groups === "function" ? opts.groups() : opts.groups);
   return onDocumentWrittenWithAuthContext({ retry: true, ...opts.trigger, document: pattern }, async (event): Promise<Outcome> => {
     const change = changeFromEvent(event as unknown as WrittenEventLike);
-    const { outcome, version } = await get().apply(change);
-    logger.info("mirrored", { path: change.path, outcome, version, origin: change.origin });
-    return outcome;
+    if (change.path.startsWith(`${groupCollection}/`)) return "echo"; // a manifest, not data
+    const source = getGroups();
+    if (!source) {
+      const { outcome, version } = await get().apply(change);
+      logger.info("mirrored", { path: change.path, outcome, version, origin: change.origin });
+      return outcome;
+    }
+    const { group, changes } = await groupOf(source, change, { include: opts.include });
+    const results = await get().applyAll(changes);
+    logger.info("mirrored", {
+      path: change.path, outcome: results[0].outcome, version: results[0].version, origin: change.origin,
+      ...(group ? { group: group.id, members: changes.length, size: group.paths.length } : {}),
+    });
+    return results[0].outcome;
   });
 }
 

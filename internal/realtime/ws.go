@@ -23,6 +23,8 @@ const (
 	CloseTokenExpired websocket.StatusCode = 4001
 	// CloseBadMessage: the client sent something that is not the protocol.
 	CloseBadMessage websocket.StatusCode = 4002
+	// CloseUserDisabled: the user was disabled or deleted while connected.
+	CloseUserDisabled websocket.StatusCode = 4003
 )
 
 // ClientMessage is what a client sends on /v1/connect.
@@ -80,7 +82,7 @@ type wsTarget struct {
 	c      *wsConn
 	id     string
 	cancel context.CancelFunc
-	reauth chan dataapi.Principal
+	reauth chan reauth
 }
 
 func (t *wsTarget) send(kind string, pos position, v any) {
@@ -127,10 +129,32 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		expiry  *time.Timer
 	)
 	defer func() {
+		mu.Lock()
 		if expiry != nil {
 			expiry.Stop()
 		}
+		mu.Unlock()
 	}()
+	// reauthAll gives every open listener a new principal. mu is held.
+	reauthAll := func(np dataapi.Principal) {
+		p = np
+		for _, t := range targets {
+			push(t.reauth, reauth{p: np})
+		}
+	}
+	defer g.watchUser(func() dataapi.Principal {
+		mu.Lock()
+		defer mu.Unlock()
+		return p
+	}, func(np dataapi.Principal, err error) {
+		if err != nil {
+			go func() { _ = conn.Close(CloseUserDisabled, "user disabled") }()
+			return
+		}
+		mu.Lock()
+		reauthAll(np)
+		mu.Unlock()
+	})()
 	fail := func(target string, err error) {
 		msg := err.Error()
 		if dataapi.Status(err) == http.StatusInternalServerError {
@@ -157,7 +181,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				fail("", err)
 				continue
 			}
-			p = np
+			mu.Lock()
 			if expiry != nil {
 				expiry.Stop()
 			}
@@ -166,14 +190,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 					_ = conn.Close(CloseTokenExpired, "token expired")
 				})
 			}
-			mu.Lock()
-			for _, t := range targets {
-				select { // keep only the newest principal
-				case <-t.reauth:
-				default:
-				}
-				t.reauth <- np
-			}
+			reauthAll(np)
 			mu.Unlock()
 			data := map[string]any{"uid": np.ID}
 			if !exp.IsZero() {
@@ -184,6 +201,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			_, dup := targets[m.ID]
 			n := len(targets)
+			cur := p
 			mu.Unlock()
 			switch {
 			case m.ID == "":
@@ -196,13 +214,13 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				fail(m.ID, fmt.Errorf("%w: at most %d listeners per connection", dataapi.ErrBadInput, maxTargets))
 				continue
 			}
-			l, err := newListener(g, p, m.Doc, string(m.Query))
+			l, err := newListener(g, cur, m.Doc, string(m.Query))
 			if err != nil {
 				fail(m.ID, err)
 				continue
 			}
 			tctx, tcancel := context.WithCancel(ctx)
-			t := &wsTarget{ctx: tctx, c: c, id: m.ID, cancel: tcancel, reauth: make(chan dataapi.Principal, 1)}
+			t := &wsTarget{ctx: tctx, c: c, id: m.ID, cancel: tcancel, reauth: make(chan reauth, 1)}
 			mu.Lock()
 			targets[m.ID] = t
 			mu.Unlock()

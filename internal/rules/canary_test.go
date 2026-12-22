@@ -191,3 +191,25 @@ func TestEndToEndRulesRollout(t *testing.T) {
 		t.Fatal("rollout should end with the candidate live")
 	}
 }
+
+func TestCanaryChosenCohort(t *testing.T) {
+	e := engine(t)
+	live := e.RuleSet()
+	cand := candidateRuleSet(t)
+	e.Stage("ro-rules", cand, rollout.Traffic{Stable: live.Revision, Cohorts: []rollout.Cohort{
+		{Name: "staff", Attribute: "subject.id", Values: []string{"user-staff"}},
+		{Name: "beta", Attribute: "context.org", Values: []string{"org-beta"}},
+	}})
+	ctx := context.Background()
+	if d, _ := e.Evaluate(ctx, publicGet("user-staff")); d.Revision != cand.Revision {
+		t.Fatalf("chosen subject on %s", d.Revision)
+	}
+	r := publicGet("user-9")
+	r.Context = map[string]any{"org": "org-beta"}
+	if d, _ := e.Evaluate(ctx, r); d.Revision != cand.Revision {
+		t.Fatalf("chosen org on %s", d.Revision)
+	}
+	if d, _ := e.Evaluate(ctx, publicGet("user-9")); d.Revision != live.Revision {
+		t.Fatalf("everyone else stays on live: %s", d.Revision)
+	}
+}
