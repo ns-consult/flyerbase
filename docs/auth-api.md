@@ -60,8 +60,9 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 ### Live roles and disabled users
 
 A token lives 15 minutes, so on its own a removed role or a disabled user
-would keep working until it expires. The Data API (with task enqueue) and the
-realtime gateway therefore follow the identity stream (`internal/liveauth`,
+would keep working until it expires. The Data API (with task enqueue), the
+realtime gateway, storage, messaging, config and the model gateway therefore
+follow the identity stream (`internal/liveauth`,
 flag `-live-roles`, on by default). Each user's latest event in
 `FB_{P}_{E}_AUTH` holds their current `roles` and `disabled` flag; the
 service keeps those in memory and, on every request:
