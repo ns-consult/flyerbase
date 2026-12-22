@@ -18,10 +18,11 @@ type SpecJSON struct {
 	Candidate string `json:"candidate"`
 	Strategy  struct {
 		Steps []struct {
-			Weight int    `json:"weight"`
-			Mirror bool   `json:"mirror,omitempty"`
-			Hold   string `json:"hold,omitempty"`
-			Pause  bool   `json:"pause,omitempty"`
+			Weight  int      `json:"weight"`
+			Mirror  bool     `json:"mirror,omitempty"`
+			Hold    string   `json:"hold,omitempty"`
+			Pause   bool     `json:"pause,omitempty"`
+			Cohorts []Cohort `json:"cohorts,omitempty"`
 		} `json:"steps"`
 		Checks   []Check `json:"checks,omitempty"`
 		Interval string  `json:"interval,omitempty"`
@@ -47,7 +48,7 @@ func (j SpecJSON) Spec() (Spec, error) {
 		if err != nil {
 			return s, fmt.Errorf("%w: step %d hold: %w", ErrInvalid, i, err)
 		}
-		s.Strategy.Steps = append(s.Strategy.Steps, Step{Weight: st.Weight, Mirror: st.Mirror, Hold: h, Pause: st.Pause})
+		s.Strategy.Steps = append(s.Strategy.Steps, Step{Weight: st.Weight, Mirror: st.Mirror, Hold: h, Pause: st.Pause, Cohorts: st.Cohorts})
 	}
 	s.Strategy.Checks = j.Strategy.Checks
 	return s, nil

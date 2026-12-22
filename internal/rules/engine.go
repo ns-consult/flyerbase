@@ -2,9 +2,11 @@ package rules
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -136,9 +138,9 @@ func (e *Engine) Evaluate(ctx context.Context, r Request) (_ Decision, err error
 	live := e.current.Load()
 	enforce, shadow := live, (*RuleSet)(nil)
 	if c := e.candidate.Load(); c != nil {
-		if c.traffic.Pick(c.rollout, r.Subject.Type+"::"+r.Subject.ID) == c.rs.Revision {
+		if c.traffic.PickFor(c.rollout, r.Subject.Type+"::"+r.Subject.ID, r.cohortAttr) == c.rs.Revision {
 			enforce, shadow = c.rs, live
-		} else if c.traffic.Mirror || c.traffic.Weight > 0 {
+		} else if !c.traffic.Idle() {
 			shadow = c.rs
 		}
 	}
@@ -322,3 +324,40 @@ func (m MapLoader) Load(_ context.Context, uid types.EntityUID) (*Loaded, error)
 
 // IsBadInput reports whether err is the caller's fault.
 func IsBadInput(err error) bool { return errors.Is(err, ErrBadInput) }
+
+// cohortAttr looks up a request attribute for rollout cohorts:
+// subject.type, subject.id, subject.<property>, resource.<property> and
+// context.<key>, when the value is a string, number or boolean.
+func (r Request) cohortAttr(name string) (string, bool) {
+	scope, key, ok := strings.Cut(name, ".")
+	if !ok {
+		return "", false
+	}
+	var v any
+	switch scope {
+	case "subject", "resource":
+		ref := r.Subject
+		if scope == "resource" {
+			ref = r.Resource
+		}
+		switch key {
+		case "type":
+			v = ref.Type
+		case "id":
+			v = ref.ID
+		default:
+			v = ref.Properties[key]
+		}
+	case "context":
+		v = r.Context[key]
+	}
+	switch v := v.(type) {
+	case string:
+		return v, v != ""
+	case bool:
+		return fmt.Sprint(v), true
+	case int, int64, float64, json.Number:
+		return fmt.Sprint(v), true
+	}
+	return "", false
+}

@@ -49,7 +49,7 @@ func Plan(t rollout.Traffic) []Target {
 	switch {
 	case t.Weight >= 100:
 		return []Target{{RevisionName: t.Candidate, LatestRevision: &pin, Percent: pct(100), Tag: TagCurrent}}
-	case t.Weight <= 0 && !t.Mirror:
+	case t.Idle():
 		return []Target{{RevisionName: t.Stable, LatestRevision: &pin, Percent: pct(100), Tag: TagCurrent}}
 	}
 	return []Target{
