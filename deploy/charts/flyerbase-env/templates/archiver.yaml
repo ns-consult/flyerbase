@@ -62,6 +62,9 @@ spec:
             {{- end }}
             {{- if .Values.archive.erasure.enabled }}
             - -erasure
+            {{- with .Values.data.governance }}
+            - {{ printf "-governance=%s" (toJson .) | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json

@@ -312,6 +312,7 @@ func run() error {
 		w := &erasure.Worker{
 			Ledger: erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
 			Eraser: &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
+			Map:    &erasure.Map{Store: api.Store, Governance: governance},
 		}
 		go func() {
 			for ctx.Err() == nil {

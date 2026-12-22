@@ -48,7 +48,7 @@ and what it generates is
 | `governance.rules` | `rules.files.{name}.cedar`, the file's content. The release still supplies the `.cedarschema`. |
 | `schema.ref` | Nothing yet. The file must be a valid JSON Schema, and index and search fields must be among its properties. |
 | `events`, `governance.lineage`, `governance.audit` | Nothing yet. The CLI prints a note for each. |
-| `metadata.sensitivity`, `metadata.purpose` | `data.governance.{collection}`. `flyerbase-data -governance` stamps them on every document event of the collection: the sensitivity only ever rises (an event caused by something more sensitive keeps that level), and the purposes go in the `purpose` attribute, comma separated. Both are also recorded under `x-contracts`. |
+| `metadata.sensitivity`, `metadata.purpose` | `data.governance.{collection}`. `flyerbase-data -governance` stamps them on every document event of the collection: the sensitivity only ever rises (an event caused by something more sensitive keeps that level), and the purposes go in the `purpose` attribute, comma separated. Both are also recorded under `x-contracts`. A `personal` entry, set by hand for now, maps the collection's documents to a uid for [erasure](erasure.md#erasing-a-user-the-personal-data-map). |
 | `share` | Reserved for federation between projects (section 8, item 7). Nothing yet. |
 
 ## The CLI

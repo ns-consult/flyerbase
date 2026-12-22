@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 type Worker struct {
 	Ledger Ledger
 	Eraser *Eraser
+	// Map finds a user's data for requests that name a user.
+	Map *Map
 	// Window is the time until completeBy (default Window).
 	Window time.Duration
 	// Now, if set, replaces time.Now (tests).
@@ -76,7 +79,19 @@ func (w *Worker) Process(ctx context.Context, id string) error {
 		if err := json.Unmarshal(st.Data, &r); err != nil {
 			return err
 		}
-		seq, err := w.Ledger.append(ctx, id, st.Seq, event.ErasurePlanned, origin, plan(r))
+		pl := plan(r)
+		if u := r.Scope.User; u != "" {
+			if w.Map == nil {
+				return fmt.Errorf("erasure: request %s names a user, and this worker has no personal data map", id)
+			}
+			d, err := w.Map.User(ctx, u)
+			if err != nil {
+				return err
+			}
+			pl.Documents = slices.Compact(slices.Sorted(slices.Values(append(pl.Documents, d.Documents...))))
+			pl.Objects, pl.Unmapped = d.Objects, d.Unmapped
+		}
+		seq, err := w.Ledger.append(ctx, id, st.Seq, event.ErasurePlanned, origin, pl)
 		if err != nil {
 			return fmt.Errorf("plan: %w", err)
 		}
@@ -134,6 +149,13 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 	}
 	// Not covered yet; each names a store, never a person.
 	done.Residuals = append(done.Residuals, "archive segments and Iceberg (#294)", "projection dead tuples until VACUUM")
+	if len(p.Objects) > 0 {
+		done.Residuals = append(done.Residuals, fmt.Sprintf("%d storage objects (#292)", len(p.Objects)))
+	}
+	if len(p.Unmapped) > 0 {
+		// Collection names, which name no person.
+		done.Residuals = append(done.Residuals, "unmapped collections: "+strings.Join(p.Unmapped, ", "))
+	}
 	done.CompleteBy = now().Add(window).UTC()
 	_, err = w.Ledger.append(ctx, id, planSeq, event.ErasureCompleted, origin, done)
 	return err
