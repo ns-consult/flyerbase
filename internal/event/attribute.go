@@ -34,6 +34,8 @@ func (e *Event) Attribute(name string) (string, bool) {
 		v = e.AuthID
 	case "rulesetrevision":
 		v = e.RulesetRevision
+	case "functionrevision":
+		v = e.FunctionRevision
 	case "correlationid":
 		v = e.CorrelationID
 	case "causationid":

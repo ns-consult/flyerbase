@@ -145,6 +145,10 @@ type Event struct {
 	AuthType        AuthType `json:"authtype"`
 	AuthID          string   `json:"authid,omitempty"`
 	RulesetRevision string   `json:"rulesetrevision,omitempty"`
+	// FunctionRevision is the revision of the function that wrote the
+	// event, from its verified workload token (never from the request), so
+	// a bad revision's writes can be found and repaired.
+	FunctionRevision string `json:"functionrevision,omitempty"`
 
 	// Causality. CorrelationID is shared by everything one request caused;
 	// CausationID is the id of the event that directly caused this one.
@@ -215,6 +219,9 @@ func (e *Event) Validate() error {
 	} else if e.OnBehalfOf != "" || e.AgentRevision != "" {
 		bad("onbehalfof and agentrevision are only valid for authtype agent")
 	}
+	if e.FunctionRevision != "" && e.AuthType != AuthWorkload {
+		bad("functionrevision is only valid for authtype workload")
+	}
 	if e.CorrelationID == "" {
 		bad("correlationid is required")
 	}
@@ -269,6 +276,8 @@ type Origin struct {
 	Sensitivity   Sensitivity
 	OnBehalfOf    string
 	AgentRevision string
+	// FunctionRevision of a workload principal, from its token.
+	FunctionRevision string
 }
 
 // New starts a new causal chain: the event is its own correlation root.
@@ -283,7 +292,7 @@ func New(typ, subject string, o Origin, data any) (*Event, error) {
 		Time: time.Now().UTC(), DataContentType: "application/json", DataSchema: schemas.DataSchema(typ),
 		TraceParent: o.TraceParent, AuthType: o.AuthType, AuthID: o.AuthID,
 		CorrelationID: id, Hops: 0, Sensitivity: o.Sensitivity,
-		OnBehalfOf: o.OnBehalfOf, AgentRevision: o.AgentRevision,
+		OnBehalfOf: o.OnBehalfOf, AgentRevision: o.AgentRevision, FunctionRevision: o.FunctionRevision,
 		Data: raw,
 	}, nil
 }

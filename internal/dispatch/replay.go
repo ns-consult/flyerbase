@@ -319,3 +319,63 @@ func (r *ReplayReport) WriteMarkdown(w io.Writer, title string) error {
 	_, err := io.WriteString(w, b.String())
 	return err
 }
+
+// Each reads the whole slice, without dry runs, and calls each with every
+// event and its API version (seq*shards+shard for a sharded database, as
+// commitlog.Version encodes it). Shards are read one after another, so the
+// order is per shard. Limit, when set, caps the events read; false from
+// each stops the read.
+func (r Replay) Each(ctx context.Context, each func(version uint64, raw []byte) bool) error {
+	t := r.Trigger.withDefaults()
+	if t.Stream == "" || t.Filter == "" {
+		return errors.New("replay: trigger stream and filter are required")
+	}
+	parts, err := r.parts(t)
+	if err != nil {
+		return err
+	}
+	n, stop := 0, false
+	for k, pt := range parts {
+		eachIn := func(seq uint64, raw []byte) bool {
+			if len(parts) > 1 {
+				seq = seq*uint64(len(parts)) + uint64(k)
+			}
+			n++
+			if !each(seq, raw) || (r.Limit > 0 && n >= r.Limit) {
+				stop = true
+			}
+			return !stop
+		}
+		if r.Archive != nil {
+			err = r.fromArchive(ctx, pt, eachIn)
+		} else {
+			err = r.fromStream(ctx, pt, eachIn)
+		}
+		if err != nil || stop {
+			break
+		}
+	}
+	return err
+}
+
+// DryRun sends one recorded event to url as a dry run and returns the
+// writes it answered with, in the dry-run answer's {"writes": [...]} form.
+func DryRun(ctx context.Context, client *http.Client, url string, raw []byte, timeout time.Duration) (json.RawMessage, error) {
+	if client == nil {
+		client = &http.Client{}
+	}
+	t := Trigger{Name: "repair", Timeout: timeout}.withDefaults()
+	w := &worker{t: t, client: client, log: slog.New(slog.DiscardHandler)}
+	md := &jetstream.MsgMetadata{NumDelivered: 1}
+	res, status, _, out := w.deliver(ctx, url, raw, md, true)
+	if res != delivered {
+		return nil, fmt.Errorf("dry run: %s (status %d)", res, status)
+	}
+	var ans struct {
+		Writes json.RawMessage `json:"writes"`
+	}
+	if err := json.Unmarshal(out, &ans); err != nil || ans.Writes == nil {
+		return nil, errors.New("dry run: the answer has no writes; the function may not support dry runs")
+	}
+	return ans.Writes, nil
+}

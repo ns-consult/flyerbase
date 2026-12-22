@@ -37,6 +37,10 @@ type Claims struct {
 	Hops          int      `json:"hops,omitempty"`
 	Actor         *Actor   `json:"act,omitempty"`
 
+	// FunctionRevision is set on workload tokens of a function: the
+	// Knative revision of the pod the service account token was issued to.
+	FunctionRevision string `json:"function_revision,omitempty"`
+
 	// Custom claims set by blocking hooks. Never trusted for authority by
 	// the platform itself; rules may read them.
 	Custom map[string]any `json:"claims,omitempty"`

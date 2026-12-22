@@ -33,7 +33,8 @@ func FromHTTP(r *http.Request) (*Event, error) {
 		Sequence: h("sequence"), PartitionKey: h("partitionkey"),
 		TraceParent: r.Header.Get("Traceparent"), TraceState: r.Header.Get("Tracestate"),
 		AuthType: AuthType(h("authtype")), AuthID: h("authid"), RulesetRevision: h("rulesetrevision"),
-		CorrelationID: h("correlationid"), CausationID: h("causationid"),
+		FunctionRevision: h("functionrevision"),
+		CorrelationID:    h("correlationid"), CausationID: h("causationid"),
 		Sensitivity: Sensitivity(h("sensitivity")), OnBehalfOf: h("onbehalfof"),
 		AgentRevision: h("agentrevision"), ApprovalID: h("approvalid"), Purpose: h("purpose"), Taint: h("taint"),
 	}
@@ -75,6 +76,7 @@ func ToHTTP(e *Event, r *http.Request) {
 	set("authtype", string(e.AuthType))
 	set("authid", e.AuthID)
 	set("rulesetrevision", e.RulesetRevision)
+	set("functionrevision", e.FunctionRevision)
 	set("correlationid", e.CorrelationID)
 	set("causationid", e.CausationID)
 	r.Header.Set("Ce-Hops", strconv.Itoa(e.Hops))

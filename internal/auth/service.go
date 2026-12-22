@@ -24,6 +24,10 @@ type Service struct {
 	Config   *Config
 	// Events, when set, enables event delegation (DelegateForEvent).
 	Events EventLookup
+	// Pods, when set, puts the function revision of the calling pod in
+	// workload tokens (function_revision), which the APIs stamp on the
+	// events the workload writes as functionrevision.
+	Pods PodRevisions
 }
 
 // Token is what every sign-in and exchange returns. Field names follow
@@ -240,7 +244,12 @@ func (s *Service) WorkloadToken(ctx context.Context, saToken string) (*Token, er
 		return s.response(tok, exp, "", strings.Join(a.Scopes, " "), a.Name), nil
 	}
 	if w := s.Config.workloadFor(c.Subject); w != nil {
-		tok, exp, err := s.Issuer.Mint(Claims{Claims: jwt.Claims{Subject: w.Name}, Kind: KindWorkload, Roles: w.Roles})
+		rev, err := s.functionRevision(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		tok, exp, err := s.Issuer.Mint(Claims{Claims: jwt.Claims{Subject: w.Name}, Kind: KindWorkload, Roles: w.Roles,
+			FunctionRevision: rev})
 		if err != nil {
 			return nil, err
 		}

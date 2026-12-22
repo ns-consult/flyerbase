@@ -26,6 +26,7 @@ token signed with it has expired.
 | `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
 | `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
 | `agent_revision` | The agent revision acting. |
+| `function_revision` | Workload tokens with `-function-revisions`: the Knative revision of the pod the service account token was issued to. The APIs stamp it on every event the workload writes as `functionrevision`. |
 | `scope` | Agent tokens: the delegated scopes, space separated. |
 | `hops` | On-behalf-of tokens: how many agents deep the chain is. |
 | `act` | On-behalf-of tokens after the first hop: the previous agents, nested (RFC 8693). |
@@ -262,3 +263,40 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
 
 It writes to the environment's `FB_{P}_{E}_AUTH` stream over NATS, which the
 Auth API must already have created.
+
+## Function revisions
+
+With `-function-revisions`, the Auth API puts the revision of the calling pod
+in a workload token. A projected service account token names its pod in the
+`kubernetes.io` claim (namespace, pod name and uid); the Auth API reads that
+pod from the Kubernetes API, checks the uid, and copies its
+`serving.knative.dev/revision` label into `function_revision`. The function
+never says which revision it is, so a bad revision cannot hide its writes. A
+pod that is gone or was replaced gets no token (401). Tokens without a pod
+claim, and pods without the label, get no revision.
+
+The Auth API's service account needs `get` on pods in the function
+namespaces:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flyerbase-auth-pods
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+# One RoleBinding per function namespace, to the Auth API's service account.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-auth-pods
+  namespace: fb-demo-dev
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: flyerbase-auth-pods}
+subjects:
+  - {kind: ServiceAccount, name: default, namespace: identity}
+```
+
+Answers are cached by pod uid, since a pod's revision never changes.
