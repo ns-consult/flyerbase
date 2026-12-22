@@ -170,61 +170,99 @@ export class Mirror {
    * lagging projection served.
    */
   async apply(change: Change): Promise<Result> {
-    const out = await this.run(change);
-    this.onOutcome?.(change, out.outcome);
+    const [out] = await this.applyAll([change]);
     return out;
   }
 
-  private async run(change: Change): Promise<Result> {
-    if (this.ignore.has(change.origin)) return { outcome: "echo", version: 0 };
-    const time = normTime(change.time);
-    const hash = hashData(change.data);
-    const ref = this.db.doc(change.path);
-    const lref = this.db.doc(ledgerPath(change.path));
+  /**
+   * applyAll decides each change under the rule, as apply does, and commits
+   * all of them in one Flyerbase transaction: the changes one Firestore
+   * transaction made, so a reader sees all of them or none. Each change
+   * still wins or loses on its own. Results are in the order of changes.
+   * Paths must differ.
+   */
+  async applyAll(changes: Change[]): Promise<Result[]> {
+    const paths = new Set(changes.map((c) => c.path));
+    if (paths.size !== changes.length) throw new Error("applyAll: a path appears twice");
+    const out = await this.run(changes);
+    changes.forEach((c, i) => this.onOutcome?.(c, out[i].outcome));
+    return out;
+  }
+
+  private async run(changes: Change[]): Promise<Result[]> {
+    const results: (Result | undefined)[] = changes.map((c) => (this.ignore.has(c.origin) ? { outcome: "echo", version: 0 } : undefined));
+    const live = changes
+      .map((change, i) => ({ change, i, time: normTime(change.time), hash: hashData(change.data) }))
+      .filter(({ i }) => results[i] === undefined);
+    if (live.length === 0) return results as Result[];
     for (let attempt = 1; ; attempt++) {
+      const tx = new Transaction(this.db);
+      const decided: { i: number; d: "apply" | "duplicate" | "conflict"; read: number }[] = [];
       // Reads come from a projection that may lag the log, and two reads
       // are not one snapshot. The ledger is written with every mirrored
       // write, so: read it, read the document at least as new, then check
-      // the ledger did not move. The pair is then consistent.
-      const tx = new Transaction(this.db);
-      const lsnap = await tx.get(lref);
-      const doc = await tx.get(ref, { minVersion: lsnap.version });
-      const again = await lref.get({ minVersion: doc.version, source: "server" });
-      if (again.version !== lsnap.version) {
-        if (attempt >= 50) throw new Error(`mirror ${change.path}: the ledger keeps moving`);
+      // the ledger did not move. The pair is then consistent. A transaction
+      // reads everything before its first write.
+      let moved = false;
+      const pairs: { doc: DocumentSnapshot; lsnap: DocumentSnapshot }[] = [];
+      for (const { change } of live) {
+        const lref = this.db.doc(ledgerPath(change.path));
+        const lsnap = await tx.get(lref);
+        const doc = await tx.get(this.db.doc(change.path), { minVersion: lsnap.version });
+        const again = await lref.get({ minVersion: doc.version, source: "server" });
+        if (again.version !== lsnap.version) {
+          moved = true;
+          break;
+        }
+        pairs.push({ doc, lsnap });
+      }
+      if (!moved) {
+        live.forEach(({ change, i, time, hash }, k) => {
+          const { doc, lsnap } = pairs[k];
+          const h = held(doc, lsnap.data() as LedgerEntry | undefined);
+          const d = decide(h, time, hash);
+          decided.push({ i, d, read: Math.max(doc.version, lsnap.version) });
+          // A losing decision must rest on the latest state too, not only a
+          // consistent one: the pair may predate a write that changes the
+          // outcome, such as an adoption that replaces "native" with a
+          // commit time. So duplicates check their reads against the log,
+          // and a conflict commits its record together with its reads.
+          if (d === "conflict") {
+            const c: ConflictRecord = {
+              path: change.path, time, origin: change.origin, hash,
+              deleted: change.data === null, heldTime: h.time ?? "", heldHash: h.hash,
+            };
+            tx.create(this.db.collection(conflictCollection).doc(), c as unknown as Data);
+          } else if (d === "apply") {
+            const ref = this.db.doc(change.path);
+            if (change.data === null) {
+              if (doc.exists) tx.delete(ref);
+            } else {
+              tx.set(ref, change.data);
+            }
+            const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
+            tx.set(this.db.doc(ledgerPath(change.path)), entry as unknown as Data);
+          }
+        });
+      }
+      if (moved) {
+        if (attempt >= 50) throw new Error(`mirror ${live.map((l) => l.change.path).join(", ")}: the ledger keeps moving`);
         continue;
       }
-      const read = Math.max(doc.version, lsnap.version);
-      const h = held(doc, lsnap.data() as LedgerEntry | undefined);
-      const d = decide(h, time, hash);
-      // A losing decision must rest on the latest state too, not only a
-      // consistent one: the pair may predate a write that changes the
-      // outcome, such as an adoption that replaces "native" with a commit
-      // time. So a duplicate checks its reads against the log, and a
-      // conflict commits its record together with its reads.
-      if (d === "conflict") {
-        const c: ConflictRecord = {
-          path: change.path, time, origin: change.origin, hash,
-          deleted: change.data === null, heldTime: h.time ?? "", heldHash: h.hash,
-        };
-        tx.create(this.db.collection(conflictCollection).doc(), c as unknown as Data);
-      } else if (d === "apply") {
-        if (change.data === null) {
-          if (doc.exists) tx.delete(ref);
-        } else {
-          tx.set(ref, change.data);
-        }
-        const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
-        tx.set(lref, entry as unknown as Data);
-      }
       try {
-        if (d === "duplicate") {
+        // A decision that writes nothing (all duplicates) only checks its reads.
+        const versions = new Map<string, number>();
+        if (decided.every((x) => x.d === "duplicate")) {
           await tx.check();
-          return { outcome: d, version: read };
+        } else {
+          const res = await tx.commit();
+          for (const w of res.writes) versions.set(w.path, w.version);
         }
-        const res = await tx.commit();
-        if (d === "conflict") return { outcome: d, version: read };
-        return { outcome: "applied", version: Math.max(...res.writes.map((w) => w.version)) };
+        for (const { i, d, read } of decided) {
+          const v = d === "apply" ? Math.max(versions.get(ledgerPath(changes[i].path)) ?? 0, versions.get(changes[i].path) ?? 0) : read;
+          results[i] = { outcome: d === "apply" ? "applied" : d, version: v };
+        }
+        return results as Result[];
       } catch (e) {
         // Lost a race, or read a projection that lagged the log: read again.
         if (!(e instanceof FlyerbaseError) || !e.conflict || attempt >= 10) throw e;
