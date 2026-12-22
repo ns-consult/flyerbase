@@ -59,6 +59,7 @@ func run() error {
 	origins := flag.String("ws-origins", "", "comma-separated page origins (host patterns) allowed to open a WebSocket; empty allows any")
 	maxTargets := flag.Int("ws-max-listeners", 100, "listeners per WebSocket connection")
 	buffer := flag.Int("buffer", 10000, "recent document events kept in memory for listeners")
+	shards := flag.Int("shards", 1, "commit log shards of the database (ADR-0013), as for flyerbase-data; above 1 only document listeners work yet")
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
@@ -102,8 +103,15 @@ func run() error {
 	}
 	defer pool.Close()
 
+	var sharded *commitlog.Sharded
+	if *shards > 1 {
+		// Only reads: the streams are flyerbase-data's to create.
+		if sharded, err = commitlog.NewSharded(js, scope, *shards, 0, 0); err != nil {
+			return fmt.Errorf("-shards: %w", err)
+		}
+	}
 	api := &dataapi.API{
-		Log: &commitlog.Log{JS: js, Scope: scope}, Store: &projection.Store{Pool: pool},
+		Log: &commitlog.Log{JS: js, Scope: scope}, Shards: sharded, Store: &projection.Store{Pool: pool},
 		Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, TrustPayloadHeader: *trustHeader,
 		// Listeners take whatever query they are given; indexes only matter
 		// for the snapshot, which is one page.

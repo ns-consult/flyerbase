@@ -35,12 +35,13 @@ type logMsg struct {
 
 var errTooOld = errors.New("events no longer in the gateway's buffer")
 
-// startHub reads the log from up to max events back, so that listeners
-// whose snapshot lags the log head a little still find their events.
-func startHub(g *Gateway, size int) (*hub, error) {
+// startHub reads a log stream (the database's, or one shard's) from up to
+// max events back, so that listeners whose snapshot lags the log head a
+// little still find their events. prefix is the stream's document subjects.
+func startHub(g *Gateway, size int, stream, prefix string) (*hub, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &hub{g: g, max: size, cancel: cancel, changed: make(chan struct{})}
-	s, err := g.JS.Stream(ctx, g.Scope.Stream())
+	s, err := g.JS.Stream(ctx, stream)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -58,8 +59,8 @@ func startHub(g *Gateway, size int) (*hub, error) {
 		start = 1
 	}
 	h.from = start - 1
-	cons, err := g.JS.OrderedConsumer(ctx, g.Scope.Stream(), jetstream.OrderedConsumerConfig{
-		FilterSubjects: []string{g.Scope.Prefix() + ".>"},
+	cons, err := g.JS.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
+		FilterSubjects: []string{prefix + ".>"},
 		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
 		OptStartSeq:    start,
 	})

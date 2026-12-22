@@ -59,7 +59,7 @@ func run() error {
 	env := flag.String("env", "emulator", "environment")
 	db := flag.String("database", "default", "database")
 	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) to index and serve at POST /v1/search, embedded in process with the hash provider")
-	shards := flag.Int("shards", 1, "commit log shards of the database, a power of two (ADR-0013); above 1 the realtime endpoints answer 501")
+	shards := flag.Int("shards", 1, "commit log shards of the database, a power of two (ADR-0013); above 1 realtime serves document listeners only")
 	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
 	flag.Parse()
 	if *pgURL == "" || *rulesDir == "" {
@@ -185,12 +185,9 @@ func run() error {
 		}
 	}
 	mux := http.NewServeMux()
-	var rt http.Handler = noRealtime
-	if *shards <= 1 {
-		gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
-		defer gw.Close()
-		rt = gw.Handler()
-	}
+	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
+	defer gw.Close()
+	rt := gw.Handler()
 	mux.Handle("/v1/listen", rt)
 	mux.Handle("/v1/connect", rt)
 	data := api.Handler()
@@ -279,9 +276,3 @@ func checked(mux *http.ServeMux, h http.Handler) (http.Handler, error) {
 		mu.Unlock()
 	}), nil
 }
-
-// noRealtime answers the realtime endpoints on a sharded database: the
-// gateway reads one stream (ADR-0013).
-var noRealtime = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-	http.Error(w, "realtime does not work with -shards above 1 yet (ADR-0013)", http.StatusNotImplemented)
-})

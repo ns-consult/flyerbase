@@ -26,6 +26,10 @@ type listener struct {
 	docPath string      // a document listener, or
 	q       query.Query // a query listener (normalized, so Limit > 0)
 	filter  string      // the log subjects it follows
+	// sh is the shard a document listener reads on a sharded database
+	// (N > 1); zero otherwise. Positions are then that shard's API
+	// versions, seq * N + K (ADR-0013).
+	sh subject.Shard
 
 	window []item
 	// more is true when documents beyond the window may match.
@@ -50,7 +54,15 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*li
 		if n := len(strings.Split(l.docPath, "/")); n%2 != 0 {
 			return nil, fmt.Errorf("%w: %q is not a document path", dataapi.ErrBadInput, l.docPath)
 		}
-		l.filter, err = g.Scope.Document(l.docPath)
+		if n := g.shards(); n > 1 {
+			if l.sh, err = g.Scope.ShardFor(l.docPath, n); err == nil {
+				l.filter, err = l.sh.Document(l.docPath)
+			}
+		} else {
+			l.filter, err = g.Scope.Document(l.docPath)
+		}
+	case rawQuery != "" && docPath == "" && g.shards() > 1:
+		return nil, fmt.Errorf("%w: query listeners do not work on a sharded database yet; listen to documents (ADR-0013)", dataapi.ErrBadInput)
 	case rawQuery != "" && docPath == "":
 		var q query.Query
 		dec := json.NewDecoder(strings.NewReader(rawQuery))
@@ -75,7 +87,7 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*li
 // minVersion.
 func (l *listener) read(ctx context.Context, minVersion uint64) (Snapshot, error) {
 	if l.docPath != "" {
-		return l.g.docSnapshot(ctx, l.p, l.docPath, minVersion)
+		return l.g.docSnapshot(ctx, l, minVersion)
 	}
 	res, err := l.g.API.Query(ctx, l.p, dataapi.QueryRequest{Query: l.q, MinVersion: minVersion})
 	return Snapshot{Documents: res.Documents, ReadAt: res.ReadAt, NextCursor: res.NextCursor}, err

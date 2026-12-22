@@ -1,6 +1,6 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase, FlyerbaseError } from "../src/index.js";
+import { Flyerbase, FlyerbaseError, type DocumentSnapshot } from "../src/index.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
 const SHARDS = 4;
@@ -98,9 +98,38 @@ describe("a sharded database in the emulator", { skip: pg ? false : "set FLYERBA
     assert.deepEqual(hits.sort(), want);
   });
 
-  test("realtime answers 501", async () => {
-    const res = await fetch(`${emu.url}/v1/listen`);
-    assert.equal(res.status, 501);
+  test("document listeners follow their shard; query listeners are refused for now", async () => {
+    const ref = alice.doc("posts/rt1");
+    const got: DocumentSnapshot[] = [];
+    let wake = () => {};
+    const next = async () => {
+      for (let i = 0; got.length === 0 && i < 100; i++) await new Promise<void>((r) => ((wake = r), setTimeout(r, 50)));
+      const s = got.shift();
+      if (!s) throw new Error("no snapshot");
+      return s;
+    };
+    const stop = ref.onSnapshot((s) => {
+      got.push(s);
+      wake();
+    });
+    try {
+      assert.equal((await next()).exists, false);
+      // Another client writes, so what the listener sees comes from the
+      // server, not from a pending local write.
+      const other = new Flyerbase({ url: emu.url, token: () => token("alice") });
+      const w = await other.doc("posts/rt1").create(post("alice", { title: "live" }));
+      assert.equal(w.version % SHARDS, shardOf("posts/rt1"));
+      const s = await next();
+      assert.equal(s.exists, true);
+      assert.equal(s.get("title"), "live");
+      assert.equal(s.version, w.version);
+    } finally {
+      stop();
+    }
+    const q = encodeURIComponent(JSON.stringify({ collection: "posts", limit: 10 }));
+    const res = await fetch(`${emu.url}/v1/listen?query=${q}`, { headers: { Authorization: `Bearer ${token("alice")}` } });
+    assert.equal(res.status, 400);
+    await res.body?.cancel();
   });
 
   test("Data API traffic matches the OpenAPI document", async () => {
