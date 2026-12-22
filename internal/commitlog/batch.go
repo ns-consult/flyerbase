@@ -76,7 +76,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 			continue
 		}
 		read[r.Path] = true
-		subj, err := l.Scope.Document(r.Path)
+		subj, err := l.names().Document(r.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +84,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 		if err != nil {
 			return nil, err
 		}
-		m := nats.NewMsg(l.Scope.ReadCheckPrefix())
+		m := nats.NewMsg(l.names().ReadCheckPrefix())
 		m.Data = body
 		m.Header.Set(jetstream.MsgIDHeader, batchID+"-r"+strconv.Itoa(i))
 		m.Header.Set(jetstream.ExpectedLastSubjSeqHeader, strconv.FormatUint(r.Version, 10))
@@ -92,7 +92,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 		msgs = append(msgs, m)
 	}
 	for _, w := range writes {
-		subj, err := l.Scope.Document(w.Path)
+		subj, err := l.names().Document(w.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -227,7 +227,7 @@ func (l *Log) sendBatch(ctx context.Context, msgs []*nats.Msg, timeout time.Dura
 func (l *Log) batchLanded(ctx context.Context, writes []Write) ([]uint64, bool) {
 	seqs := make([]uint64, len(writes))
 	for i, w := range writes {
-		subj, err := l.Scope.Document(w.Path)
+		subj, err := l.names().Document(w.Path)
 		if err != nil {
 			return nil, false
 		}
@@ -242,7 +242,7 @@ func (l *Log) batchLanded(ctx context.Context, writes []Write) ([]uint64, bool) 
 
 // Head returns the stream's last sequence.
 func (l *Log) Head(ctx context.Context) (uint64, error) {
-	s, err := l.JS.Stream(ctx, l.Scope.Stream())
+	s, err := l.JS.Stream(ctx, l.names().Stream())
 	if err != nil {
 		return 0, err
 	}
