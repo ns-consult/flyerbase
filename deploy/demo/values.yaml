@@ -13,7 +13,7 @@ images:
     flyerbase-dispatcher: "sha256:6b696754f9c5bb796cecad103c9e1e6d4ee92226e1830888928bdae5ccee6f83"
     flyerbase-modelgw: "sha256:d99855d23999d001443b1bb73585d91e2b895cfd4c91164596a48f9566b8fa8b"
     flyerbase-rules: "sha256:53763ee39d2e58ed3879b3d36dae6d27fcd94e708ee07bc7d3ea79520216269b"
-    flyerbase-storage: "sha256:6b796139bc0c3f27b0a1631a8ec048389d3f338ade0d0cf423d8206c290f8ef2"
+    flyerbase-storage: "sha256:ef7f31479f905791f1bc7a4cca947eb05b920404517a3ffe9fef3056963c3cee"
 
 auth:
   # Agents exchange tokens in cluster; tokens still carry the public issuer.
