@@ -143,8 +143,9 @@ first event with another `transactionid`, whichever comes first. Erasure
 only removes events older than an `erased` event on the same subject, so a
 reader of history always finds a later event, and nothing waits on a batch
 member that is gone. This applies to the materializer, archive replay,
-`flyerbase replay` and realtime catch-up, and the #275 compactor needs it
-too.
+`flyerbase replay` and realtime catch-up. The #275 work makes this change
+in the materializer, and its compactor keeps an `erased` event as a
+subject's last event, as it keeps a delete.
 
 Agent sessions in the plan are secure-deleted by subject. Streams the plan
 cannot search get a `MaxAge` no longer than W: `AGENTS` (none today),
@@ -241,7 +242,7 @@ not cover paths, uids or unmapped fields, so the job above stays.
   rewrites, Coldline reads. Requests are rare, so this is acceptable;
   `flyerbase.erasure.*` metrics show how long each took.
 - Iceberg loses snapshots older than the last erasure.
-- Batch readers change, which helps #275 too.
+- Batch readers change; #275 makes the materializer change.
 
 Follow-ups to file: the ledger and `flyerbase erase` (sections 1 and 3),
 the batch reader change, the governance `personal` map, archive rewrite
