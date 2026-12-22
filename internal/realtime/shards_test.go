@@ -1,0 +1,145 @@
+package realtime
+
+import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/projection"
+	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/testenv"
+)
+
+const testShards = 4
+
+func setupSharded(t *testing.T) fixture {
+	t.Helper()
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	logs, err := commitlog.NewSharded(js, scope, testShards, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logs.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	st := &projection.Store{Pool: pool}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = (&projection.Supervisor{JS: js, Scope: scope, Store: st, Shards: testShards, Poll: 50 * time.Millisecond}).Run(ctx)
+		close(done)
+	}()
+	rs, err := rules.LoadDir("../rules/testdata/ruleset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := rules.New(rs)
+	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Post": "posts"}}
+	api := &dataapi.API{Log: &commitlog.Log{JS: js, Scope: scope}, Shards: logs, Store: st, Rules: eng,
+		Types: map[string]string{"posts": "Post"}, Source: "//flyerbase/test", TrustPayloadHeader: true, AllowUnindexed: true}
+	data := httptest.NewServer(api.Handler())
+	gw := &Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
+	rt := httptest.NewServer(gw.Handler())
+	t.Cleanup(func() {
+		rt.CloseClientConnections()
+		rt.Close()
+		gw.Close()
+		data.Close()
+		cancel()
+		<-done
+	})
+	return fixture{data: data, rt: rt, rules: eng}
+}
+
+func shardOf(t *testing.T, path string) uint64 {
+	t.Helper()
+	k, err := subject.ShardOf(path, testShards)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uint64(k)
+}
+
+// otherShardPost is a post id in a different shard from path.
+func otherShardPost(t *testing.T, path string) string {
+	for i := range 100 {
+		p := fmt.Sprintf("posts/o%d", i)
+		if shardOf(t, p) != shardOf(t, path) {
+			return p
+		}
+	}
+	t.Fatal("no post in another shard")
+	return ""
+}
+
+// A document listener on a sharded database reads its document's shard,
+// and its positions are that shard's API versions: the same numbers as the
+// document's versions, which also resume it.
+func TestShardedDocListener(t *testing.T) {
+	f := setupSharded(t)
+	const path = "posts/a1"
+	k := shardOf(t, path)
+	s := f.listen(t, "alice", "doc="+path, "")
+	snap := s.next(t)
+	if snap.kind != "snapshot" || len(snap.data["documents"].([]any)) != 0 {
+		t.Fatalf("%+v", snap)
+	}
+	if readAt := uint64(snap.data["readAt"].(float64)); readAt != 0 && readAt%testShards != k {
+		t.Errorf("snapshot readAt %d is not a position of shard %d", readAt, k)
+	}
+	v := f.write(t, "alice", "POST", path, doc("alice", false))
+	if v%testShards != k {
+		t.Fatalf("version %d not in shard %d", v, k)
+	}
+	ev := s.next(t)
+	change(t, ev, Added, path)
+	if ev.id != strconv.FormatUint(v, 10) || uint64(ev.data["version"].(float64)) != v {
+		t.Fatalf("event id %s, version %v; want both %d", ev.id, ev.data["version"], v)
+	}
+	// Writes to other shards never reach it.
+	other := otherShardPost(t, path)
+	f.write(t, "alice", "POST", other, doc("alice", false))
+	s.quiet(t)
+	s.cancel()
+
+	// Resuming from the change: nothing new, so no snapshot; the next
+	// write arrives as a change.
+	r := f.listen(t, "alice", "doc="+path, ev.id)
+	if r.status != 200 {
+		t.Fatalf("resume status %d", r.status)
+	}
+	r.quiet(t)
+	v2 := f.write(t, "alice", "PATCH", path, map[string]any{"title": "new"})
+	ev2 := r.next(t)
+	change(t, ev2, Modified, path)
+	if ev2.id != strconv.FormatUint(v2, 10) {
+		t.Fatalf("event id %s, want %d", ev2.id, v2)
+	}
+	r.cancel()
+
+	// Missed a write: resuming from the first change sends a new snapshot.
+	m := f.listen(t, "alice", "doc="+path, ev.id)
+	if got := m.next(t); got.kind != "snapshot" || got.data["documents"].([]any)[0].(map[string]any)["version"].(float64) != float64(v2) {
+		t.Fatalf("%+v", got)
+	}
+	m.cancel()
+
+	// A token of another shard cannot be this listener's.
+	if b := f.listen(t, "alice", "doc="+path, strconv.FormatUint(v+1, 10)); b.status != 400 {
+		t.Errorf("wrong-shard resume: status %d, want 400", b.status)
+	}
+	// Query listeners are not sharded yet.
+	if b := f.listen(t, "alice", `query={"collection":"posts","limit":10}`, ""); b.status != 400 {
+		t.Errorf("query listener: status %d, want 400", b.status)
+	}
+}

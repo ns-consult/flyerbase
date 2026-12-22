@@ -65,7 +65,7 @@ type Gateway struct {
 	Buffer int
 
 	hubMu sync.Mutex
-	h     *hub
+	hubs  map[int]*hub // by shard; 0 for an unsharded database
 }
 
 // Change kinds, as in Firestore's DocumentChange.
@@ -169,13 +169,21 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 
 // feed sends the events after pos on the listener's subjects to msgs,
 // from the gateway's shared buffer, or from a consumer of the listener's
-// own when the buffer no longer reaches back to pos.
-func (g *Gateway) feed(ctx context.Context, filter string, pos uint64, msgs chan<- logMsg) error {
-	h, err := g.hub()
+// own when the buffer no longer reaches back to pos. pos and the sequences
+// sent are the listener's positions (on a sharded database, its shard's
+// API versions); the hub works in the stream's own sequences.
+func (g *Gateway) feed(ctx context.Context, l *listener, at uint64, msgs chan<- logMsg) error {
+	pos, err := l.toLog(at)
 	if err != nil {
 		return err
 	}
+	h, err := g.hub(l)
+	if err != nil {
+		return err
+	}
+	filter := l.filter
 	send := func(m logMsg) bool {
+		m.seq = l.toAPI(m.seq)
 		select {
 		case msgs <- m:
 			return true
@@ -187,7 +195,7 @@ func (g *Gateway) feed(ctx context.Context, filter string, pos uint64, msgs chan
 		for {
 			ms, err := h.wait(ctx, pos, filter)
 			if errors.Is(err, errTooOld) {
-				g.feedFromConsumer(ctx, filter, pos, send)
+				g.feedFromConsumer(ctx, l.stream(), filter, pos, send)
 				return
 			}
 			if err != nil {
@@ -204,8 +212,8 @@ func (g *Gateway) feed(ctx context.Context, filter string, pos uint64, msgs chan
 	return nil
 }
 
-func (g *Gateway) feedFromConsumer(ctx context.Context, filter string, pos uint64, send func(logMsg) bool) {
-	cons, err := g.JS.OrderedConsumer(ctx, g.Scope.Stream(), jetstream.OrderedConsumerConfig{
+func (g *Gateway) feedFromConsumer(ctx context.Context, stream, filter string, pos uint64, send func(logMsg) bool) {
+	cons, err := g.JS.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
 		FilterSubjects: []string{filter},
 		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
 		OptStartSeq:    pos + 1,
@@ -237,32 +245,40 @@ func (g *Gateway) feedFromConsumer(ctx context.Context, filter string, pos uint6
 	}
 }
 
-// hub returns the gateway's shared log reader, starting it on first use.
-func (g *Gateway) hub() (*hub, error) {
+// hub returns the gateway's shared reader of the listener's stream,
+// starting it on first use: one per shard on a sharded database.
+func (g *Gateway) hub(l *listener) (*hub, error) {
 	g.hubMu.Lock()
 	defer g.hubMu.Unlock()
-	if g.h != nil {
-		return g.h, nil
+	if h := g.hubs[l.sh.K]; h != nil {
+		return h, nil
 	}
 	n := g.Buffer
 	if n == 0 {
 		n = 10000
 	}
-	h, err := startHub(g, n)
+	prefix := g.Scope.Prefix()
+	if l.sh.N > 1 {
+		prefix = l.sh.Prefix()
+	}
+	h, err := startHub(g, n, l.stream(), prefix)
 	if err != nil {
 		return nil, err
 	}
-	g.h = h
+	if g.hubs == nil {
+		g.hubs = map[int]*hub{}
+	}
+	g.hubs[l.sh.K] = h
 	return h, nil
 }
 
-// Close stops the gateway's log reader.
+// Close stops the gateway's log readers.
 func (g *Gateway) Close() {
 	g.hubMu.Lock()
 	defer g.hubMu.Unlock()
-	if g.h != nil {
-		g.h.stop()
-		g.h = nil
+	for k, h := range g.hubs {
+		h.stop()
+		delete(g.hubs, k)
 	}
 }
 
@@ -283,6 +299,10 @@ type sink interface {
 // already holds the view as of that sequence; if nothing on the listener's
 // subjects has been written since, the client needs no snapshot.
 func (g *Gateway) open(ctx context.Context, l *listener, resume uint64) (s Snapshot, fresh bool, err error) {
+	from, err := l.toLog(resume)
+	if err != nil {
+		return s, false, err
+	}
 	s, err = l.read(ctx, resume)
 	if err != nil {
 		return s, false, err
@@ -294,7 +314,7 @@ func (g *Gateway) open(ctx context.Context, l *listener, resume uint64) (s Snaps
 	if s.ReadAt <= resume {
 		return s, false, nil
 	}
-	stream, err := g.JS.Stream(ctx, g.Scope.Stream())
+	stream, err := g.JS.Stream(ctx, l.stream())
 	if err != nil {
 		return s, false, err
 	}
@@ -302,17 +322,18 @@ func (g *Gateway) open(ctx context.Context, l *listener, resume uint64) (s Snaps
 	if err != nil {
 		return s, false, err
 	}
-	if info.State.FirstSeq > resume+1 {
+	if info.State.FirstSeq > from+1 {
 		return s, true, nil // the log no longer holds what the client missed
 	}
-	m, err := stream.GetMsg(ctx, resume+1, jetstream.WithGetMsgSubject(l.filter))
+	m, err := stream.GetMsg(ctx, from+1, jetstream.WithGetMsgSubject(l.filter))
 	switch {
 	case errors.Is(err, jetstream.ErrMsgNotFound):
 		return s, false, nil
 	case err != nil:
 		return s, false, err
 	}
-	return s, m.Sequence <= s.ReadAt, nil
+	readAt, err := l.toLog(s.ReadAt)
+	return s, m.Sequence <= readAt, err
 }
 
 // follow streams changes until the client goes away or, if maxDur > 0,
@@ -331,7 +352,7 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos uint64,
 	defer cancel()
 
 	msgs := make(chan logMsg, 64)
-	if err := g.feed(ctx, l.filter, pos, msgs); err != nil {
+	if err := g.feed(ctx, l, pos, msgs); err != nil {
 		out.send("error", pos, map[string]string{"error": err.Error()})
 		return
 	}
@@ -375,10 +396,11 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos uint64,
 	}
 }
 
-func (g *Gateway) docSnapshot(ctx context.Context, p dataapi.Principal, docPath string, minVersion uint64) (Snapshot, error) {
+func (g *Gateway) docSnapshot(ctx context.Context, l *listener, minVersion uint64) (Snapshot, error) {
+	p, docPath := l.p, l.docPath
 	// Read the applied sequence first: the document is at least that new,
 	// so changes from there on can only repeat it, never skip one.
-	readAt, err := g.API.Store.LiveApplied(ctx)
+	readAt, err := l.applied(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}

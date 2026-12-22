@@ -50,7 +50,7 @@ three replica stream to be slower per write. Run the bench against a
 preview environment for numbers you can plan with, and record them here.
 
 `flyerbase-emulator -shards 4` runs a sharded database the same way, without
-realtime (its endpoints answer 501). On one in-process server sharding buys
+realtime query listeners (document listeners work). On one in-process server sharding buys
 nothing: in one run on the same container, 16 writers did 3,717 writes/s with
 one shard and 2,622 with four, and 64 writers did 4,859 and 4,153. Shards pay
 off when each stream's leader sits on a different server and waits on its own
@@ -92,8 +92,9 @@ What works today with more than one shard:
   `maxAckPending` and `rateLimit` are split between the shards, and an
   `ordered` trigger is ordered per top-level document tree.
 
-Not yet sharded, so the chart refuses it with more than one shard: realtime
-listeners. The Iceberg table over the archive takes every shard's segments
+Not yet sharded, so the chart refuses it with more than one shard: realtime.
+`flyerbase-realtime -shards N` already serves document listeners; query
+listeners come next ([realtime](realtime.md#sharded-databases)). The Iceberg table over the archive takes every shard's segments
 ([archive](archive.md#sharded-databases)).
 `flyerbase replay -shards N` replays a document trigger from every shard,
 sharing `-limit` between them; start the slice with `-from-time`, since each

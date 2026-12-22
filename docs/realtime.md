@@ -118,6 +118,16 @@ Run it with `FLYERBASE_REALTIME_LOAD=<listeners> go test -run TestLoad -v
 ./internal/realtime`. Each delivered change costs one rules decision for that
 listener's caller, which dominates at this scale.
 
+### Sharded databases
+
+With `-shards N` (ADR-0013, [scaling](scaling.md)) a document listener reads
+only its document's shard, through one buffer per shard stream on each
+replica. Its `readAt`, `position` and event ids are that shard's API
+versions, `seq * N + shard`: the same numbers as the document's `version`,
+and they resume it as usual. A resume token of another shard is a 400. Query
+listeners on a sharded database are a 400 for now; they need one position
+per shard (ADR-0013, "Realtime on a sharded database").
+
 ## Deploying
 
 The [`flyerbase-env` chart](../deploy/charts/flyerbase-env/README.md) runs the
