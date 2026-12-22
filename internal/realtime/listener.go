@@ -36,7 +36,11 @@ type listener struct {
 	more bool
 	// floor: events at or below this sequence are already reflected in
 	// the window, because it was read from the projection at that point.
-	floor    uint64
+	floor uint64
+	// shards and floors are set for a query listener on a sharded
+	// database: floor per shard, as stream sequences (ADR-0013).
+	shards   int
+	floors   []uint64
 	revision string
 }
 
@@ -45,7 +49,9 @@ type item struct {
 	eventID, txID string
 }
 
-func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*listener, error) {
+// vectors is whether the transport carries one position per shard; without
+// it a query listener on a sharded database is refused.
+func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string, vectors bool) (*listener, error) {
 	l := &listener{g: g, p: p}
 	var err error
 	switch {
@@ -61,8 +67,8 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*li
 		} else {
 			l.filter, err = g.Scope.Document(l.docPath)
 		}
-	case rawQuery != "" && docPath == "" && g.shards() > 1:
-		return nil, fmt.Errorf("%w: query listeners do not work on a sharded database yet; listen to documents (ADR-0013)", dataapi.ErrBadInput)
+	case rawQuery != "" && docPath == "" && g.shards() > 1 && !vectors:
+		return nil, fmt.Errorf("%w: query listeners on a sharded database need one position per shard, which this transport does not carry yet; use GET /v1/listen (ADR-0013)", dataapi.ErrBadInput)
 	case rawQuery != "" && docPath == "":
 		var q query.Query
 		dec := json.NewDecoder(strings.NewReader(rawQuery))
@@ -74,6 +80,9 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*li
 			return nil, err
 		}
 		l.filter, err = g.Scope.DocumentPattern(l.q.Collection + "/{id}")
+		if n := g.shards(); n > 1 {
+			l.shards, l.floors = n, make([]uint64, n)
+		}
 	default:
 		return nil, fmt.Errorf("%w: give either doc or query", dataapi.ErrBadInput)
 	}
@@ -89,8 +98,21 @@ func (l *listener) read(ctx context.Context, minVersion uint64) (Snapshot, error
 	if l.docPath != "" {
 		return l.g.docSnapshot(ctx, l, minVersion)
 	}
+	var positions []uint64
+	if l.vector() {
+		// Each shard's applied sequence before the query: a floor for it.
+		var err error
+		if positions, err = l.g.shardsApplied(ctx); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	res, err := l.g.API.Query(ctx, l.p, dataapi.QueryRequest{Query: l.q, MinVersion: minVersion})
-	return Snapshot{Documents: res.Documents, ReadAt: res.ReadAt, NextCursor: res.NextCursor}, err
+	s := Snapshot{Documents: res.Documents, ReadAt: res.ReadAt, NextCursor: res.NextCursor}
+	if positions != nil {
+		s.Positions = positions
+		s.ReadAt = position{vec: positions}.num()
+	}
+	return s, err
 }
 
 // adopt makes a snapshot the listener's state.
@@ -101,6 +123,19 @@ func (l *listener) adopt(s Snapshot) {
 	}
 	l.more = s.NextCursor != ""
 	l.floor = max(l.floor, s.ReadAt)
+	for k, p := range s.Positions {
+		l.floors[k] = max(l.floors[k], p)
+	}
+}
+
+// reflected reports whether the view already holds the event at position
+// seq, because it was read from the projection at or after it.
+func (l *listener) reflected(seq uint64) bool {
+	if l.vector() {
+		n := uint64(l.shards)
+		return seq/n <= l.floors[seq%n]
+	}
+	return seq <= l.floor
 }
 
 // resync reads the view afresh at or after pos and returns how it differs
@@ -155,7 +190,7 @@ func (l *listener) diff(old map[string]item, seq uint64) []Change {
 // client should see.
 func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
 	seq := m.seq
-	if seq <= l.floor {
+	if l.reflected(seq) {
 		return nil, nil
 	}
 	_, path, err := subject.ParseDocument(m.subject)

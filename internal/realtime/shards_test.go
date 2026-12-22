@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,8 +140,107 @@ func TestShardedDocListener(t *testing.T) {
 	if b := f.listen(t, "alice", "doc="+path, strconv.FormatUint(v+1, 10)); b.status != 400 {
 		t.Errorf("wrong-shard resume: status %d, want 400", b.status)
 	}
-	// Query listeners are not sharded yet.
-	if b := f.listen(t, "alice", `query={"collection":"posts","limit":10}`, ""); b.status != 400 {
-		t.Errorf("query listener: status %d, want 400", b.status)
+}
+
+// postsInEveryShard returns a post path in each shard, by shard.
+func postsInEveryShard(t *testing.T, prefix string) []string {
+	out := make([]string, testShards)
+	for i, left := 0, testShards; left > 0; i++ {
+		p := fmt.Sprintf("posts/%s%d", prefix, i)
+		if k := shardOf(t, p); out[k] == "" {
+			out[k], left = p, left-1
+		}
+	}
+	return out
+}
+
+// A query listener on a sharded database keeps one position per shard: its
+// event ids are dotted tokens, snapshot and sync carry positions, and
+// readAt stays a conservative number for clients that know only numbers.
+func TestShardedQueryListener(t *testing.T) {
+	f := setupSharded(t)
+	q := "query=" + url.QueryEscape(`{"collection":"posts","limit":10,"where":[{"field":"owner","op":"==","value":"alice"}]}`)
+	s := f.listen(t, "alice", q, "")
+	snap := s.next(t)
+	pos, _ := snap.data["positions"].([]any)
+	if snap.kind != "snapshot" || len(pos) != testShards || snap.data["readAt"].(float64) != 0 {
+		t.Fatalf("%+v", snap)
+	}
+	if snap.id != "0.0.0.0" {
+		t.Errorf("snapshot id %q, want 0.0.0.0", snap.id)
+	}
+
+	paths := postsInEveryShard(t, "q")
+	tokens := map[string]string{}
+	for _, p := range paths {
+		v := f.write(t, "alice", "POST", p, doc("alice", true))
+		ev := s.next(t)
+		change(t, ev, Added, p)
+		parts := strings.Split(ev.id, ".")
+		k := v % testShards
+		if len(parts) != testShards || parts[k] != strconv.FormatUint(v/testShards, 10) {
+			t.Fatalf("%s: event id %q does not move shard %d to %d", p, ev.id, k, v/testShards)
+		}
+		tokens[p] = ev.id
+	}
+	last := tokens[paths[testShards-1]]
+	s.cancel()
+
+	// Resuming from the last token: nothing missed, so no snapshot, and
+	// the next write in any shard arrives.
+	r := f.listen(t, "alice", q, last)
+	if r.status != 200 {
+		t.Fatalf("resume status %d", r.status)
+	}
+	r.quiet(t)
+	f.write(t, "alice", "PATCH", paths[0], map[string]any{"title": "again"})
+	change(t, r.next(t), Modified, paths[0])
+	// Other owners' posts never reach the view.
+	f.write(t, "bob", "POST", "posts/bob1", doc("bob", true))
+	r.quiet(t)
+	r.cancel()
+
+	// Resuming from the first token missed writes in other shards: a new
+	// snapshot, with every post.
+	m := f.listen(t, "alice", q, tokens[paths[0]])
+	got := m.next(t)
+	if got.kind != "snapshot" || len(got.data["documents"].([]any)) != testShards {
+		t.Fatalf("%+v", got)
+	}
+	m.cancel()
+
+	for _, bad := range []string{"1.2.3", "a.b.c.d", "7"} {
+		if b := f.listen(t, "alice", q, bad); b.status != 400 {
+			t.Errorf("token %q: status %d, want 400", bad, b.status)
+		}
+	}
+}
+
+func TestPosition(t *testing.T) {
+	p := position{vec: []uint64{3, 9, 4, 7}}
+	if p.num() != 12 || p.token() != "3.9.4.7" {
+		t.Errorf("num %d token %q", p.num(), p.token())
+	}
+	q := p.advance(5*4 + 2) // shard 2, seq 5
+	if q.token() != "3.9.5.7" || p.token() != "3.9.4.7" {
+		t.Errorf("advance: %q, original now %q", q.token(), p.token())
+	}
+	if q.advance(1*4+1).token() != "3.9.5.7" {
+		t.Error("advance moved a shard backwards")
+	}
+	if m := q.sync(); m["position"] != uint64(12) || len(m["positions"].([]uint64)) != 4 {
+		t.Errorf("sync %v", m)
+	}
+	one := position{n: 42}
+	if one.num() != 42 || one.token() != "42" || one.advance(50).n != 50 || one.sync()["positions"] != nil {
+		t.Errorf("scalar position %+v", one)
+	}
+	if v, err := parseVector("3.9.4.7", 4); err != nil || v[1] != 9 {
+		t.Errorf("parse %v %v", v, err)
+	}
+	for _, bad := range []string{"3.9.4", "3.x.4.7", ""} {
+		if _, err := parseVector(bad, 4); err == nil {
+			t.Errorf("parse %q accepted", bad)
+		}
 	}
 }

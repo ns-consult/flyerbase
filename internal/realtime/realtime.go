@@ -99,6 +99,10 @@ type Snapshot struct {
 	// follow from the next sequence.
 	ReadAt     uint64 `json:"readAt"`
 	NextCursor string `json:"nextCursor,omitempty"`
+	// Positions is set for a query listener on a sharded database: each
+	// shard's log sequence the snapshot is consistent with. ReadAt is then
+	// the conservative min(Positions) * shards (ADR-0013).
+	Positions []uint64 `json:"positions,omitempty"`
 }
 
 // Handler serves the gateway's endpoints.
@@ -124,23 +128,19 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		dataapi.WriteError(w, err)
 		return
 	}
-	resume, err := resumeToken(r)
-	if err != nil {
-		dataapi.WriteError(w, err)
-		return
-	}
+	resume := resumeToken(r)
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
 	qs := r.URL.Query()
-	l, err := newListener(g, p, qs.Get("doc"), qs.Get("query"))
+	l, err := newListener(g, p, qs.Get("doc"), qs.Get("query"), true)
 	if err != nil {
 		dataapi.WriteError(w, err)
 		return
 	}
-	s, fresh, err := g.open(ctx, l, resume)
+	s, start, fresh, err := g.open(ctx, l, resume)
 	if err != nil {
 		dataapi.WriteError(w, err)
 		return
@@ -152,7 +152,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	sse := &sseWriter{w: w, fl: fl}
 	if fresh {
-		sse.send("snapshot", s.ReadAt, s)
+		sse.send("snapshot", start, s)
 	} else {
 		fl.Flush()
 	}
@@ -164,7 +164,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if maxDur == 0 {
 		maxDur = time.Hour
 	}
-	g.follow(ctx, sse, l, s.ReadAt, maxDur, nil)
+	g.follow(ctx, sse, l, start, maxDur, nil)
 }
 
 // feed sends the events after pos on the listener's subjects to msgs,
@@ -172,18 +172,40 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 // own when the buffer no longer reaches back to pos. pos and the sequences
 // sent are the listener's positions (on a sharded database, its shard's
 // API versions); the hub works in the stream's own sequences.
-func (g *Gateway) feed(ctx context.Context, l *listener, at uint64, msgs chan<- logMsg) error {
-	pos, err := l.toLog(at)
+func (g *Gateway) feed(ctx context.Context, l *listener, at position, msgs chan<- logMsg) error {
+	if at.vec != nil {
+		// A query listener on a sharded database: one feed per shard,
+		// each turning its sequences into the shard's API versions.
+		for k, sh := range l.shardList() {
+			filter, _ := sh.Rebase(l.filter)
+			n, k := uint64(len(at.vec)), uint64(k)
+			if err := g.feedStream(ctx, sh, filter, at.vec[k], func(seq uint64) uint64 { return seq*n + k }, msgs); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	pos, err := l.toLog(at.n)
 	if err != nil {
 		return err
 	}
-	h, err := g.hub(l)
+	return g.feedStream(ctx, l.sh, l.filter, pos, l.toAPI, msgs)
+}
+
+// feedStream feeds the events after sequence pos of one stream (the
+// database's when sh is zero, else the shard's) on filter to msgs, as the
+// positions toAPI gives.
+func (g *Gateway) feedStream(ctx context.Context, sh subject.Shard, filter string, pos uint64, toAPI func(uint64) uint64, msgs chan<- logMsg) error {
+	h, err := g.hub(sh)
 	if err != nil {
 		return err
 	}
-	filter := l.filter
+	stream := g.Scope.Stream()
+	if sh.N > 1 {
+		stream = sh.Stream()
+	}
 	send := func(m logMsg) bool {
-		m.seq = l.toAPI(m.seq)
+		m.seq = toAPI(m.seq)
 		select {
 		case msgs <- m:
 			return true
@@ -195,7 +217,7 @@ func (g *Gateway) feed(ctx context.Context, l *listener, at uint64, msgs chan<- 
 		for {
 			ms, err := h.wait(ctx, pos, filter)
 			if errors.Is(err, errTooOld) {
-				g.feedFromConsumer(ctx, l.stream(), filter, pos, send)
+				g.feedFromConsumer(ctx, stream, filter, pos, send)
 				return
 			}
 			if err != nil {
@@ -245,30 +267,30 @@ func (g *Gateway) feedFromConsumer(ctx context.Context, stream, filter string, p
 	}
 }
 
-// hub returns the gateway's shared reader of the listener's stream,
-// starting it on first use: one per shard on a sharded database.
-func (g *Gateway) hub(l *listener) (*hub, error) {
+// hub returns the gateway's shared reader of a stream (the database's when
+// sh is zero, else shard sh's), starting it on first use.
+func (g *Gateway) hub(sh subject.Shard) (*hub, error) {
 	g.hubMu.Lock()
 	defer g.hubMu.Unlock()
-	if h := g.hubs[l.sh.K]; h != nil {
+	if h := g.hubs[sh.K]; h != nil {
 		return h, nil
 	}
 	n := g.Buffer
 	if n == 0 {
 		n = 10000
 	}
-	prefix := g.Scope.Prefix()
-	if l.sh.N > 1 {
-		prefix = l.sh.Prefix()
+	stream, prefix := g.Scope.Stream(), g.Scope.Prefix()
+	if sh.N > 1 {
+		stream, prefix = sh.Stream(), sh.Prefix()
 	}
-	h, err := startHub(g, n, l.stream(), prefix)
+	h, err := startHub(g, n, stream, prefix)
 	if err != nil {
 		return nil, err
 	}
 	if g.hubs == nil {
 		g.hubs = map[int]*hub{}
 	}
-	g.hubs[l.sh.K] = h
+	g.hubs[sh.K] = h
 	return h, nil
 }
 
@@ -282,7 +304,7 @@ func (g *Gateway) Close() {
 	}
 }
 
-func sendChanges(out sink, pos uint64, changes []Change) {
+func sendChanges(out sink, pos position, changes []Change) {
 	for i, c := range changes {
 		c.More = i < len(changes)-1
 		out.send("change", pos, c)
@@ -292,13 +314,29 @@ func sendChanges(out sink, pos uint64, changes []Change) {
 // sink is where a listener's events go: an SSE stream, or one target on a
 // WebSocket connection.
 type sink interface {
-	send(kind string, seq uint64, v any)
+	send(kind string, pos position, v any)
 }
 
 // open reads the listener's starting view. With a resume token the client
 // already holds the view as of that sequence; if nothing on the listener's
 // subjects has been written since, the client needs no snapshot.
-func (g *Gateway) open(ctx context.Context, l *listener, resume uint64) (s Snapshot, fresh bool, err error) {
+//
+// start is where the listener follows the log from.
+func (g *Gateway) open(ctx context.Context, l *listener, token string) (s Snapshot, start position, fresh bool, err error) {
+	if l.vector() {
+		return g.openVector(ctx, l, token)
+	}
+	var resume uint64
+	if token != "" {
+		if resume, err = strconv.ParseUint(token, 10, 64); err != nil {
+			return s, start, false, fmt.Errorf("%w: bad resume token %q", dataapi.ErrBadInput, token)
+		}
+	}
+	s, fresh, err = g.openOne(ctx, l, resume)
+	return s, position{n: s.ReadAt}, fresh, err
+}
+
+func (g *Gateway) openOne(ctx context.Context, l *listener, resume uint64) (s Snapshot, fresh bool, err error) {
 	from, err := l.toLog(resume)
 	if err != nil {
 		return s, false, err
@@ -339,7 +377,7 @@ func (g *Gateway) open(ctx context.Context, l *listener, resume uint64) (s Snaps
 // follow streams changes until the client goes away or, if maxDur > 0,
 // the listener reaches its maximum duration. A principal on reauth (a
 // refreshed token) replaces the listener's and re-reads its view.
-func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos uint64, maxDur time.Duration, reauth <-chan dataapi.Principal) {
+func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos position, maxDur time.Duration, reauth <-chan dataapi.Principal) {
 	log := g.logger()
 	hb := g.Heartbeat
 	if hb == 0 {
@@ -363,14 +401,14 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos uint64,
 		select {
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				out.send("expired", pos, map[string]any{"resumeAfter": pos})
+				out.send("expired", pos, map[string]any{"resumeAfter": pos.token()})
 			}
 			return
 		case <-tick.C:
-			out.send("sync", pos, map[string]any{"position": pos})
+			out.send("sync", pos, pos.sync())
 		case p := <-reauth:
 			l.p = p
-			changes, err := l.resync(ctx, pos)
+			changes, err := l.resync(ctx, pos.num())
 			if err != nil {
 				if ctx.Err() == nil {
 					log.WarnContext(ctx, "realtime: resetting listener after token refresh", "err", err)
@@ -380,14 +418,14 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos uint64,
 			}
 			sendChanges(out, pos, changes)
 		case m := <-msgs:
-			pos = m.seq
+			pos = pos.advance(m.seq)
 			changes, err := l.apply(ctx, m)
 			if err != nil {
 				if ctx.Err() != nil {
 					continue
 				}
 				// The view can no longer be kept: the client starts over.
-				log.WarnContext(ctx, "realtime: resetting listener", "seq", pos, "err", err)
+				log.WarnContext(ctx, "realtime: resetting listener", "seq", m.seq, "err", err)
 				out.send("reset", pos, map[string]any{"reason": err.Error()})
 				return
 			}
@@ -418,19 +456,13 @@ func (g *Gateway) docSnapshot(ctx context.Context, l *listener, minVersion uint6
 	return Snapshot{Documents: []dataapi.Doc{d}, ReadAt: max(readAt, d.Version)}, nil
 }
 
-func resumeToken(r *http.Request) (uint64, error) {
-	tok := r.Header.Get("Last-Event-ID")
-	if tok == "" {
-		tok = r.URL.Query().Get("resumeAfter")
+// resumeToken is the client's resume token: a log position, or on a
+// sharded database's query listener one sequence per shard (open parses it).
+func resumeToken(r *http.Request) string {
+	if tok := r.Header.Get("Last-Event-ID"); tok != "" {
+		return tok
 	}
-	if tok == "" {
-		return 0, nil
-	}
-	n, err := strconv.ParseUint(tok, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("%w: bad resume token %q", dataapi.ErrBadInput, tok)
-	}
-	return n, nil
+	return r.URL.Query().Get("resumeAfter")
 }
 
 type sseWriter struct {
@@ -438,9 +470,9 @@ type sseWriter struct {
 	fl http.Flusher
 }
 
-func (s *sseWriter) send(kind string, id uint64, v any) {
+func (s *sseWriter) send(kind string, pos position, v any) {
 	b, _ := json.Marshal(v)
-	_, _ = fmt.Fprintf(s.w, "id: %d\nevent: %s\ndata: %s\n\n", id, kind, b)
+	_, _ = fmt.Fprintf(s.w, "id: %s\nevent: %s\ndata: %s\n\n", pos.token(), kind, b)
 	s.fl.Flush()
 }
 

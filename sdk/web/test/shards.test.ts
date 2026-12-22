@@ -1,6 +1,6 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase, FlyerbaseError, type DocumentSnapshot } from "../src/index.js";
+import { Flyerbase, FlyerbaseError, type DocumentSnapshot, type QuerySnapshot } from "../src/index.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
 const SHARDS = 4;
@@ -98,7 +98,7 @@ describe("a sharded database in the emulator", { skip: pg ? false : "set FLYERBA
     assert.deepEqual(hits.sort(), want);
   });
 
-  test("document listeners follow their shard; query listeners are refused for now", async () => {
+  test("document listeners follow their shard", async () => {
     const ref = alice.doc("posts/rt1");
     const got: DocumentSnapshot[] = [];
     let wake = () => {};
@@ -126,10 +126,38 @@ describe("a sharded database in the emulator", { skip: pg ? false : "set FLYERBA
     } finally {
       stop();
     }
-    const q = encodeURIComponent(JSON.stringify({ collection: "posts", limit: 10 }));
-    const res = await fetch(`${emu.url}/v1/listen?query=${q}`, { headers: { Authorization: `Bearer ${token("alice")}` } });
-    assert.equal(res.status, 400);
-    await res.body?.cancel();
+  });
+
+  test("query listeners see writes in every shard", async () => {
+    const carol = new Flyerbase({ url: emu.url, token: () => token("carol") });
+    const got: QuerySnapshot[] = [];
+    const stop = carol
+      .collection("posts")
+      .where("owner", "==", "carol")
+      .limit(10)
+      .onSnapshot((s) => got.push(s));
+    try {
+      const other = new Flyerbase({ url: emu.url, token: () => token("carol") });
+      // One new post in each shard.
+      const byShard = new Map<number, string>();
+      for (let i = 0; byShard.size < SHARDS; i++) {
+        const k = shardOf(`posts/ql${i}`);
+        if (!byShard.has(k)) byShard.set(k, `ql${i}`);
+      }
+      const ids = [...byShard.values()];
+      for (const id of ids) await other.doc(`posts/${id}`).set(post("carol"));
+      let last: QuerySnapshot | undefined;
+      for (let i = 0; i < 100; i++) {
+        last = got.at(-1);
+        if (last && !last.hasPendingWrites && last.docs.length === ids.length) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.deepEqual(last?.docs.map((d) => d.id).sort(), ids.sort());
+      // readAt stays one number: the position every shard has passed.
+      assert.ok(got.every((s) => Number.isFinite(s.readAt)), "readAt is a number");
+    } finally {
+      stop();
+    }
   });
 
   test("Data API traffic matches the OpenAPI document", async () => {
