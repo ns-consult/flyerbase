@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"net/url"
@@ -130,8 +131,13 @@ func TestShardedDocListener(t *testing.T) {
 	r.cancel()
 
 	// Missed a write: resuming from the first change sends a new snapshot.
+	// If the projection has not applied it yet, the snapshot is no newer
+	// than the token and the write follows as a change.
 	m := f.listen(t, "alice", "doc="+path, ev.id)
-	if got := m.next(t); got.kind != "snapshot" || got.data["documents"].([]any)[0].(map[string]any)["version"].(float64) != float64(v2) {
+	switch got := m.next(t); {
+	case got.kind == "snapshot" && got.data["documents"].([]any)[0].(map[string]any)["version"].(float64) == float64(v2):
+	case got.kind == "change" && got.id == strconv.FormatUint(v2, 10):
+	default:
 		t.Fatalf("%+v", got)
 	}
 	m.cancel()
@@ -204,8 +210,12 @@ func TestShardedQueryListener(t *testing.T) {
 	// snapshot, with every post.
 	m := f.listen(t, "alice", q, tokens[paths[0]])
 	got := m.next(t)
-	if got.kind != "snapshot" || len(got.data["documents"].([]any)) != testShards {
+	if got.kind != "snapshot" {
 		t.Fatalf("%+v", got)
+	}
+	// The projection may not have applied the last write yet; then it follows.
+	if len(got.data["documents"].([]any)) < testShards {
+		change(t, m.next(t), Added, paths[testShards-1])
 	}
 	m.cancel()
 
@@ -242,5 +252,61 @@ func TestPosition(t *testing.T) {
 		if _, err := parseVector(bad, 4); err == nil {
 			t.Errorf("parse %q accepted", bad)
 		}
+	}
+}
+
+// Over the WebSocket a query listener on a sharded database sends its
+// per-shard position as each message's token, and resumes from one.
+func TestShardedQueryListenerWebSocket(t *testing.T) {
+	f := setupSharded(t)
+	q := json.RawMessage(`{"collection":"posts","limit":10,"where":[{"field":"owner","op":"==","value":"alice"}]}`)
+	c := f.dial(t)
+	c.send(ClientMessage{Type: "auth", Token: token("alice")})
+	if m := c.next(); m.Type != "authenticated" {
+		t.Fatalf("%+v", m)
+	}
+	c.send(ClientMessage{Type: "listen", ID: "q", Query: q})
+	if m := c.next(); m.Type != "snapshot" || m.Token != "0.0.0.0" {
+		t.Fatalf("%+v", m)
+	}
+	paths := postsInEveryShard(t, "w")
+	var tokens []string
+	for _, p := range paths {
+		v := f.write(t, "alice", "POST", p, doc("alice", true))
+		m := c.next()
+		wsChange(t, m, "q", Added, p)
+		parts := strings.Split(m.Token, ".")
+		k := v % testShards
+		if len(parts) != testShards || parts[k] != strconv.FormatUint(v/testShards, 10) {
+			t.Fatalf("%s: token %q does not move shard %d to %d", p, m.Token, k, v/testShards)
+		}
+		vec, _ := parseVector(m.Token, testShards)
+		if m.Seq != (position{vec: vec}).num() {
+			t.Errorf("seq %d, want min * shards of %q", m.Seq, m.Token)
+		}
+		tokens = append(tokens, m.Token)
+	}
+	c.send(ClientMessage{Type: "unlisten", ID: "q"})
+
+	// Resume from the last token: a sync, not a snapshot.
+	c.send(ClientMessage{Type: "listen", ID: "r", Query: q, Resume: tokens[len(tokens)-1]})
+	if m := c.next(); m.Type != "sync" || m.Token != tokens[len(tokens)-1] {
+		t.Fatalf("%+v", m)
+	}
+	// Resume from the first token missed writes: a new snapshot.
+	c.send(ClientMessage{Type: "listen", ID: "m", Query: q, Resume: tokens[0]})
+	m := c.next()
+	if m.Type != "snapshot" || m.Target != "m" {
+		t.Fatalf("%+v", m)
+	}
+	// The projection may not have applied the last write yet; then the
+	// snapshot's position for that shard is behind it and the write follows.
+	if n := len(m.Data.(map[string]any)["documents"].([]any)); n < testShards {
+		wsChange(t, c.next(), "m", Added, paths[testShards-1])
+	}
+	// A bad token is an error for that target.
+	c.send(ClientMessage{Type: "listen", ID: "bad", Query: q, Resume: "1.2"})
+	if m := c.next(); m.Type != "error" || m.Target != "bad" || m.Status != 400 {
+		t.Fatalf("%+v", m)
 	}
 }

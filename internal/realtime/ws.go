@@ -39,15 +39,22 @@ type ClientMessage struct {
 	Doc         string          `json:"doc,omitempty"`
 	Query       json.RawMessage `json:"query,omitempty"`
 	ResumeAfter uint64          `json:"resumeAfter,omitempty"`
+	// Resume is a resume token as a string: a query listener on a sharded
+	// database resumes from the Token of its last message, one sequence
+	// per shard joined by dots. It wins over ResumeAfter.
+	Resume string `json:"resume,omitempty"`
 }
 
 // ServerMessage is what the gateway sends on /v1/connect. Type is one of
 // the SSE event names (snapshot, change, sync, reset), or authenticated,
 // error and closed. Seq is the log sequence, the target's resume token.
+// For a query listener on a sharded database Seq is min(positions) * shards
+// and Token, one sequence per shard joined by dots, is the resume token.
 type ServerMessage struct {
 	Type   string `json:"type"`
 	Target string `json:"target,omitempty"`
 	Seq    uint64 `json:"seq,omitempty"`
+	Token  string `json:"token,omitempty"`
 	Data   any    `json:"data,omitempty"`
 	Status int    `json:"status,omitempty"`
 	Error  string `json:"error,omitempty"`
@@ -79,7 +86,11 @@ type wsTarget struct {
 }
 
 func (t *wsTarget) send(kind string, pos position, v any) {
-	t.c.write(t.ctx, ServerMessage{Type: kind, Target: t.id, Seq: pos.num(), Data: v})
+	m := ServerMessage{Type: kind, Target: t.id, Seq: pos.num(), Data: v}
+	if pos.vec != nil {
+		m.Token = pos.token()
+	}
+	t.c.write(t.ctx, m)
 }
 
 // connect serves a WebSocket connection: JSON text messages, any number
@@ -203,8 +214,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				fail(m.ID, fmt.Errorf("%w: at most %d listeners per connection", dataapi.ErrBadInput, maxTargets))
 				continue
 			}
-			// Vector positions are not in the WebSocket protocol yet.
-			l, err := newListener(g, cur, m.Doc, string(m.Query), false)
+			l, err := newListener(g, cur, m.Doc, string(m.Query))
 			if err != nil {
 				fail(m.ID, err)
 				continue
@@ -214,7 +224,11 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			targets[m.ID] = t
 			mu.Unlock()
-			go func(resume uint64) {
+			tok := m.Resume
+			if tok == "" && m.ResumeAfter > 0 {
+				tok = strconv.FormatUint(m.ResumeAfter, 10)
+			}
+			go func(tok string) {
 				defer func() {
 					tcancel()
 					mu.Lock()
@@ -223,10 +237,6 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 					}
 					mu.Unlock()
 				}()
-				var tok string
-				if resume > 0 {
-					tok = strconv.FormatUint(resume, 10)
-				}
 				s, start, fresh, err := g.open(tctx, l, tok)
 				if err != nil {
 					if tctx.Err() == nil {
@@ -245,7 +255,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				if ctx.Err() == nil && tctx.Err() == nil {
 					c.write(ctx, ServerMessage{Type: "closed", Target: t.id})
 				}
-			}(m.ResumeAfter)
+			}(tok)
 		case "unlisten":
 			mu.Lock()
 			if t, ok := targets[m.ID]; ok {
