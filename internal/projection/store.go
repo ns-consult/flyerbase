@@ -81,7 +81,48 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 		return s.Switch(ctx, 1)
 	}
+	return s.migrateGroupColumn(ctx)
+}
+
+// migrateGroupColumn adds the collection group column to generations made
+// before it existed, then repoints the documents view so it has the column.
+// Adding a stored column rewrites the table under an exclusive lock, once.
+func (s *Store) migrateGroupColumn(ctx context.Context) error {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT g.gen, g.live FROM projection_generations g
+		WHERE g.state <> 'dropping' AND to_regclass('docs_g' || g.gen) IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
+		    WHERE c.table_schema = current_schema() AND c.table_name = 'docs_g' || g.gen AND c.column_name = $1)`,
+		query.GroupColumn)
+	if err != nil {
+		return err
+	}
+	type genLive struct {
+		gen  int
+		live bool
+	}
+	old, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (genLive, error) {
+		var g genLive
+		return g, r.Scan(&g.gen, &g.live)
+	})
+	if err != nil {
+		return err
+	}
+	for _, g := range old {
+		if _, err := s.Pool.Exec(ctx, addGroupColumn(Table(g.gen))); err != nil {
+			return fmt.Errorf("generation %d: %w", g.gen, err)
+		}
+		if g.live {
+			if err := s.Switch(ctx, g.gen); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
+}
+
+func addGroupColumn(table string) string {
+	return fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s`, table, query.GroupColumnDDL)
 }
 
 // CreateGeneration creates an empty generation table.
@@ -94,10 +135,11 @@ func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
 			data       jsonb,
 			seq        bigint NOT NULL,
 			deleted    boolean NOT NULL DEFAULT false,
-			updated_at timestamptz NOT NULL DEFAULT now()
+			updated_at timestamptz NOT NULL DEFAULT now(),
+			%[2]s
 		);
 		CREATE INDEX IF NOT EXISTS %[1]s_collection ON %[1]s (collection) WHERE NOT deleted;
-		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;`, t)); err != nil {
+		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;`, t, query.GroupColumnDDL)); err != nil {
 		return err
 	}
 	_, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -108,12 +150,18 @@ func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
 // EnsureIndexes creates the automatic GIN index and the declared composite
 // indexes on a generation. On the live generation pass concurrently, so
 // writes from the materializer are not blocked while an index builds.
-// Indexes are only ever added here; dropping one is a new generation.
+// Declared indexes are only ever added here; dropping one is a new
+// generation. The one exception is composite indexes from before they were
+// partial on the collection group (named _ix_ rather than _ixp_): each is
+// dropped once its replacement exists, since every write maintains it.
 func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, concurrently bool) error {
 	t := Table(gen)
 	conc := ""
 	if concurrently {
 		conc = "CONCURRENTLY "
+	}
+	if _, err := s.Pool.Exec(ctx, addGroupColumn(t)); err != nil {
+		return fmt.Errorf("%s: %w", t, err)
 	}
 	stmts := []string{fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_data ON %s USING gin (data jsonb_path_ops) WHERE NOT deleted`, conc, t, t)}
 	for _, ix := range ixs {
@@ -122,6 +170,18 @@ func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, c
 			return err
 		}
 		stmts = append(stmts, ddl)
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT indexname FROM pg_indexes
+		WHERE schemaname = current_schema() AND tablename = $1 AND starts_with(indexname, $1 || '_ix_')`, t)
+	if err != nil {
+		return err
+	}
+	legacy, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, name := range legacy {
+		stmts = append(stmts, fmt.Sprintf(`DROP INDEX %sIF EXISTS %s`, conc, name))
 	}
 	for _, st := range stmts {
 		if _, err := s.Pool.Exec(ctx, st); err != nil {
