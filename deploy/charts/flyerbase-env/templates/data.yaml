@@ -73,6 +73,9 @@ spec:
             {{- with .Values.data.approvals }}
             - -approvals={{ . }}
             {{- end }}
+            {{- with .Values.data.governance }}
+            - {{ printf "-governance=%s" (toJson .) | quote }}
+            {{- end }}
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}

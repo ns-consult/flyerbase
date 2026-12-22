@@ -65,6 +65,15 @@ type Data struct {
 	Types map[string]string `json:"types,omitempty"`
 	// Indexes is firestore.indexes.json content.
 	Indexes string `json:"indexes,omitempty"`
+	// Governance is collection -> what the Data API stamps on its events
+	// (flyerbase-data -governance).
+	Governance map[string]Governance `json:"governance,omitempty"`
+}
+
+// Governance is a collection's sensitivity and purposes.
+type Governance struct {
+	Sensitivity string   `json:"sensitivity,omitempty"`
+	Purpose     []string `json:"purpose,omitempty"`
 }
 
 // Rules is the rules.* values: file name -> Cedar policies.
@@ -110,6 +119,7 @@ func Compile(cs []Loaded) (Result, error) {
 		res     Result
 		errs    []error
 		types   = map[string]string{}
+		gov     = map[string]Governance{}
 		owners  = map[string]string{}
 		files   = map[string]string{}
 		indexes []index
@@ -158,6 +168,9 @@ func Compile(cs []Loaded) (Result, error) {
 
 		if s.Serving.API || s.Serving.Realtime || s.Serving.MCP || s.Serving.Search != nil {
 			types[coll] = s.Storage.EntityType
+		}
+		if m := s.Metadata; m.Sensitivity != "" || len(m.Purpose) > 0 {
+			gov[coll] = Governance{Sensitivity: m.Sensitivity, Purpose: m.Purpose}
 		}
 		for _, ix := range s.Storage.Indexes {
 			var fields []indexField
@@ -220,8 +233,11 @@ func Compile(cs []Loaded) (Result, error) {
 		return Result{}, err
 	}
 
-	if len(types) > 0 || len(indexes) > 0 {
+	if len(types) > 0 || len(indexes) > 0 || len(gov) > 0 {
 		res.Values.Data = &Data{Types: types}
+		if len(gov) > 0 {
+			res.Values.Data.Governance = gov
+		}
 	}
 	if len(indexes) > 0 {
 		b, _ := json.MarshalIndent(map[string]any{"indexes": indexes}, "", "  ")

@@ -1,4 +1,9 @@
 data:
+  governance:
+    tickets:
+      purpose:
+      - support
+      sensitivity: internal
   indexes: |
     {
       "indexes": [

@@ -84,6 +84,9 @@ data:
   approvals: ""
   # Composite indexes file content (docs/data-api.md#indexes), optional.
   indexes: ""
+  # Collection -> {sensitivity, purpose: [...]} stamped on the collection's
+  # document events; `flyerbase contract render` writes it (docs/contracts.md).
+  governance: {}
 
 storage:
   enabled: true
