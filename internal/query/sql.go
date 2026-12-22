@@ -3,7 +3,6 @@ package query
 import (
 	"encoding/json"
 	"fmt"
-	"path"
 	"strings"
 )
 
@@ -66,6 +65,16 @@ func Not(p Pred) Pred { return not{p} }
 
 // Has holds when the field is present (even if null).
 func Has(field string) Pred { return has{field} }
+
+// Under holds for documents in top-level collection top or in any
+// collection beneath it.
+func Under(top string) Pred { return under(top) }
+
+type under string
+
+func (u under) sql(b *builder) (string, error) {
+	return fmt.Sprintf("(collection = %s OR starts_with(collection, %s))", b.arg(string(u)), b.arg(string(u)+"/")), nil
+}
 
 // Const is a predicate that always or never holds.
 func Const(b bool) Pred { return constant(b) }
@@ -297,10 +306,15 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 		return Compiled{}, err
 	}
 	b := &builder{}
-	where := []string{"collection = " + b.arg(q.Collection), "NOT deleted"}
+	where := []string{"NOT deleted"}
+	if !q.IsGroup() {
+		where = append(where, "collection = "+b.arg(q.Collection))
+	}
 	// The group is inlined, not bound, so that Postgres can prove the
 	// predicate of the partial composite index (IndexDDL) at plan time.
-	if lit := groupLiteral(path.Base(q.Collection)); lit != "" {
+	// Normalize checked a collection group; a collection whose last segment
+	// is not an identifier can have no declared index and needs no literal.
+	if lit := groupLiteral(q.Group()); lit != "" {
 		where = append(where, GroupColumn+" = "+lit)
 	}
 	preds := make([]Pred, 0, len(q.Where)+1)

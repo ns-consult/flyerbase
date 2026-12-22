@@ -7,7 +7,10 @@ import type { Data, WhereOp } from "./index.js";
 
 /** The query shape of the Data API. */
 export interface QueryShape {
-  collection: string;
+  /** One collection, or */
+  collection?: string;
+  /** every collection whose last path segment is this id, at any depth. */
+  collectionGroup?: string;
   where?: { field: string; op: WhereOp; value: unknown }[];
   orderBy?: { field: string; direction?: "asc" | "desc" }[];
   limit?: number;
@@ -19,7 +22,7 @@ const DEFAULT_LIMIT = 100;
 const inequality = new Set<WhereOp>(["<", "<=", ">", ">=", "!=", "not-in"]);
 
 /** The query as the server runs it: default limit, inequality fields ordered. */
-export function normalize(q: QueryShape): Required<Pick<QueryShape, "collection" | "limit">> & QueryShape {
+export function normalize(q: QueryShape): Required<Pick<QueryShape, "limit">> & QueryShape {
   const orderBy = (q.orderBy ?? []).map((o) => ({ field: o.field, direction: o.direction ?? "asc" }));
   for (const f of q.where ?? []) {
     if (inequality.has(f.op) && !orderBy.some((o) => o.field === f.field)) {
@@ -27,6 +30,13 @@ export function normalize(q: QueryShape): Required<Pick<QueryShape, "collection"
     }
   }
   return { ...q, orderBy, limit: q.limit || DEFAULT_LIMIT };
+}
+
+/** Whether a document path is in the collection or collection group q reads. */
+export function inScope(q: QueryShape, path: string): boolean {
+  const parent = path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+  if (q.collectionGroup !== undefined) return parent.slice(parent.lastIndexOf("/") + 1) === q.collectionGroup;
+  return parent === q.collection;
 }
 
 /** Whether data satisfies q's filters and has every field q orders by. */

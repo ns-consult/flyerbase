@@ -88,6 +88,18 @@ it. `nextCursor` is present when the page is full.
 
 - **Collections** may be nested (`cities/sf/landmarks`). The query covers that
   collection only.
+- **Collection groups.** Give `collectionGroup` instead of `collection` to query
+  every collection whose last segment is that id, at any depth, as in
+  Firestore: `{"collectionGroup": "landmarks"}` reads `cities/sf/landmarks`,
+  `cities/la/landmarks` and a top-level `landmarks`. The id must match
+  `[A-Za-z_][A-Za-z0-9_-]*`. Composite indexes for group queries are declared
+  with `"queryScope": "COLLECTION_GROUP"`; a collection scope index does not
+  serve them, nor the other way round. A document's rules are those of its
+  top-level collection, so the rules are planned for each top-level collection
+  in `-types` and the answers ORed, each limited to documents under that
+  collection; documents under a collection without a type are left out. A
+  realtime listener on a group follows every document change of the database
+  and keeps the group's, so it costs more than one on a collection.
 - **Fields** are dotted paths (`meta.rank`). Each segment must match
   `[A-Za-z_][A-Za-z0-9_-]*`.
 - **Operators**: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not-in`,

@@ -109,7 +109,8 @@ func (s *Store) migrateGroupColumn(ctx context.Context) error {
 		return err
 	}
 	for _, g := range old {
-		if _, err := s.Pool.Exec(ctx, addGroupColumn(Table(g.gen))); err != nil {
+		t := Table(g.gen)
+		if _, err := s.Pool.Exec(ctx, addGroupColumn(t)+fmt.Sprintf(`; CREATE INDEX IF NOT EXISTS %s_group ON %s %s`, t, t, groupIndexCols)); err != nil {
 			return fmt.Errorf("generation %d: %w", g.gen, err)
 		}
 		if g.live {
@@ -120,6 +121,10 @@ func (s *Store) migrateGroupColumn(ctx context.Context) error {
 	}
 	return nil
 }
+
+// groupIndexCols serve collection group queries that need no composite
+// index, in path order.
+const groupIndexCols = `(` + query.GroupColumn + `, (path COLLATE "C")) WHERE NOT deleted`
 
 func addGroupColumn(table string) string {
 	return fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS %s`, table, query.GroupColumnDDL)
@@ -139,7 +144,8 @@ func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
 			%[2]s
 		);
 		CREATE INDEX IF NOT EXISTS %[1]s_collection ON %[1]s (collection) WHERE NOT deleted;
-		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;`, t, query.GroupColumnDDL)); err != nil {
+		CREATE INDEX IF NOT EXISTS %[1]s_group ON %[1]s %[3]s;
+		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;`, t, query.GroupColumnDDL, groupIndexCols)); err != nil {
 		return err
 	}
 	_, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -163,7 +169,10 @@ func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, c
 	if _, err := s.Pool.Exec(ctx, addGroupColumn(t)); err != nil {
 		return fmt.Errorf("%s: %w", t, err)
 	}
-	stmts := []string{fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_data ON %s USING gin (data jsonb_path_ops) WHERE NOT deleted`, conc, t, t)}
+	stmts := []string{
+		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_data ON %s USING gin (data jsonb_path_ops) WHERE NOT deleted`, conc, t, t),
+		fmt.Sprintf(`CREATE INDEX %sIF NOT EXISTS %s_group ON %s %s`, conc, t, t, groupIndexCols),
+	}
 	for _, ix := range ixs {
 		ddl, err := query.IndexDDL(t, ix, concurrently)
 		if err != nil {

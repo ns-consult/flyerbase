@@ -177,6 +177,34 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     }
   });
 
+  test("collection group queries and listeners", async () => {
+    await alice.doc("posts/cg1/comments/a").set(post("alice", { title: "a" }));
+    await bob.doc("posts/cg2/comments/b").set(post("bob", { title: "b" }));
+    await alice.doc("posts/cg3/notes/n").set(post("alice", { title: "n" }));
+    const v = (await alice.doc("posts/cg2/comments/c").set(post("alice", { title: "c" }))).version;
+    const q = alice.collectionGroup("comments").orderBy("title").limit(10);
+    // The rules narrow the group to what alice may list: bob's comment is
+    // left out without her saying so.
+    const snap = await q.get({ minVersion: v });
+    assert.deepEqual(
+      snap.docs.map((d) => d.path),
+      ["posts/cg1/comments/a", "posts/cg2/comments/c"],
+    );
+    assert.throws(() => alice.collectionGroup("a/b"));
+
+    const got = collector<QuerySnapshot>();
+    const stop = q.onSnapshot((s) => got.push(s));
+    const paths = (s: QuerySnapshot) => s.docs.map((d) => d.path).join();
+    try {
+      assert.equal(paths(await got.next()), "posts/cg1/comments/a,posts/cg2/comments/c");
+      await alice.doc("posts/cg4/comments/b").set(post("alice", { title: "b" }));
+      await alice.doc("posts/cg4/notes/x").set(post("alice", { title: "x" }));
+      await until(got, (s) => paths(s) === "posts/cg1/comments/a,posts/cg4/comments/b,posts/cg2/comments/c");
+    } finally {
+      stop();
+    }
+  });
+
   test("listener errors are reported", async () => {
     const got = collector<Error>();
     bob.doc("posts/wa").onSnapshot(
