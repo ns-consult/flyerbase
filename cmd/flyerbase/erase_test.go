@@ -35,7 +35,14 @@ func TestEraseCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.State != "requested" || st.Data.RequestedBy != "ops" || len(st.Data.Scope.Paths) != 2 {
 		t.Fatalf("status %s: %v", out.String(), err)
 	}
-	for _, bad := range [][]string{{"paths", "posts"}, {"status"}, {"status", "nope"}, {"other", "x"}} {
+	out.Reset()
+	if err := eraseCmd([]string{"reapply", "2000-01-01T00:00:00Z", "-nats", nc.ConnectedUrl(), "-by", "restore"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if ids := strings.Fields(out.String()); len(ids) != 1 || ids[0] == id {
+		t.Fatalf("reapply printed %q", out.String())
+	}
+	for _, bad := range [][]string{{"paths", "posts"}, {"status"}, {"status", "nope"}, {"other", "x"}, {"reapply", "yesterday"}, {"reapply"}} {
 		if err := eraseCmd(append(bad, "-nats", nc.ConnectedUrl()), &out); err == nil {
 			t.Errorf("%v accepted", bad)
 		}

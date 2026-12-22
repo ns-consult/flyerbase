@@ -321,6 +321,24 @@ func run() error {
 				}
 			}
 		}()
+		// Hourly, drop the details of requests past their completeBy, so
+		// the ledger keeps only records that name no one.
+		go func() {
+			t := time.NewTicker(time.Hour)
+			defer t.Stop()
+			for {
+				if n, err := w.Ledger.Sweep(ctx, time.Now()); err != nil {
+					slog.Error("erasure ledger sweep", "err", err)
+				} else if n > 0 {
+					slog.Info("erasure ledger sweep", "removed", n)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+			}
+		}()
 	}
 	// Task queues: POST /v1/queues/{queue}/tasks, beside the documents.
 	queues := tasks.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}

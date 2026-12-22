@@ -222,6 +222,12 @@ archive:
     # Full history stays in the stream for this long.
     keep: 168h
     interval: 10m
+  # Permanent deletion (docs/erasure.md): run the worker that carries out
+  # `flyerbase erase` requests in this pod. It erases each document,
+  # secure-deletes its earlier commit log events once every reader has
+  # passed them, and drops a request's details after its 30 days.
+  erasure:
+    enabled: false
   # Each empty field falls back to storage.s3.
   s3:
     endpoint: ""
