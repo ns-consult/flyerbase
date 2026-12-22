@@ -251,7 +251,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	// too: its version is the delete's, which readers never see.
 	missingOK := op.expect == 0 && !exists
 	if op.expect != commitlog.Any && op.expect != version && !missingOK {
-		return prepared{}, fmt.Errorf("%w: %s is at version %d, not %d", ErrConflict, docPath, version, op.expect)
+		return prepared{}, versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)
 	}
 	var old map[string]any
 	if exists {
@@ -543,3 +543,20 @@ func (a *API) Allowed(ctx context.Context, p Principal, action, docPath string, 
 // Authenticate returns the caller of an HTTP request, verified as the Data
 // API verifies it.
 func (a *API) Authenticate(r *http.Request) (Principal, error) { return a.principal(r) }
+
+// VersionConflict is an ErrConflict that knows the document's current
+// version in the log. The error reply carries it, so a client retrying a
+// transaction can read at least that version instead of a projection that
+// has not applied the winning write yet.
+type VersionConflict struct {
+	Path    string
+	Version uint64
+	msg     string
+}
+
+func (e *VersionConflict) Error() string { return ErrConflict.Error() + ": " + e.msg }
+func (e *VersionConflict) Unwrap() error { return ErrConflict }
+
+func versionConflict(path string, version uint64, format string, args ...any) error {
+	return &VersionConflict{Path: path, Version: version, msg: fmt.Sprintf(format, args...)}
+}

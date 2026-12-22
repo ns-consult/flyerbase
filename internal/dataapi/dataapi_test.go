@@ -142,6 +142,9 @@ func TestDocumentLifecycle(t *testing.T) {
 
 	st, out = f.do(t, call{who: "alice", method: "PUT", path: "posts/p1", ifMatch: fmt.Sprint(v1), body: post("alice", "public", true)})
 	want(st, 409, out) // stale version
+	if out["path"] != "posts/p1" || out["version"] != float64(v2) {
+		t.Fatalf("conflict reply %v, want posts/p1 at %d", out, v2)
+	}
 
 	st, out = f.do(t, call{who: "alice", method: "PUT", path: "posts/p1", ifMatch: fmt.Sprint(v2), body: map[string]any{
 		"owner": "alice", "visibility": "public", "published": true, "readers": []any{}, "title": "new"}})
