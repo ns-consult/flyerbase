@@ -10,7 +10,7 @@ export {
   type RemoteConfigOptions,
 } from "./config.js";
 import { compare, matches, normalize } from "./match.js";
-import { readEvents } from "./sse.js";
+import { eventPosition, readEvents } from "./sse.js";
 import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
 
 export {
@@ -1131,14 +1131,14 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
                   type: data.type,
                   doc: new DocumentSnapshot(data.path, data.type === "removed" ? undefined : data.data, data.version),
                 },
-                Number(ev.id),
+                eventPosition(ev.id),
                 data.newIndex ?? -1,
                 data.more === true,
               );
               break;
             case "sync":
               lastId = ev.id;
-              if (Number(ev.id) > 0) h.sync?.(Number(ev.id));
+              if (eventPosition(ev.id) > 0) h.sync?.(eventPosition(ev.id));
               break;
             case "expired":
               lastId = ev.id;

@@ -124,9 +124,18 @@ With `-shards N` (ADR-0013, [scaling](scaling.md)) a document listener reads
 only its document's shard, through one buffer per shard stream on each
 replica. Its `readAt`, `position` and event ids are that shard's API
 versions, `seq * N + shard`: the same numbers as the document's `version`,
-and they resume it as usual. A resume token of another shard is a 400. Query
-listeners on a sharded database are a 400 for now; they need one position
-per shard (ADR-0013, "Realtime on a sharded database").
+and they resume it as usual. A resume token of another shard is a 400.
+
+A query listener reads every shard, so it keeps one position per shard: the
+stream sequence of each shard it has seen. Its event ids are those sequences
+joined by dots, such as `12.0.7.30` for four shards, and that string resumes
+it. A snapshot and a `sync` event carry the same list as `positions`, and
+`readAt` and `position` stay one number, `min(positions) * N`, which every
+shard has passed; clients that know only numbers keep working, and the web
+SDK turns dotted ids into that number. On resume the gateway sends a new
+snapshot only if a shard has a change on the listener's collection between
+the token and now. Over the WebSocket (`/v1/connect`) query listeners on a
+sharded database are still a 400; its frames carry one sequence.
 
 ## Deploying
 

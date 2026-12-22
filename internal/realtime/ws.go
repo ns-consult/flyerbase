@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -75,8 +76,8 @@ type wsTarget struct {
 	reauth chan dataapi.Principal
 }
 
-func (t *wsTarget) send(kind string, seq uint64, v any) {
-	t.c.write(t.ctx, ServerMessage{Type: kind, Target: t.id, Seq: seq, Data: v})
+func (t *wsTarget) send(kind string, pos position, v any) {
+	t.c.write(t.ctx, ServerMessage{Type: kind, Target: t.id, Seq: pos.num(), Data: v})
 }
 
 // connect serves a WebSocket connection: JSON text messages, any number
@@ -184,7 +185,8 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				fail(m.ID, fmt.Errorf("%w: at most %d listeners per connection", dataapi.ErrBadInput, maxTargets))
 				continue
 			}
-			l, err := newListener(g, p, m.Doc, string(m.Query))
+			// Vector positions are not in the WebSocket protocol yet.
+			l, err := newListener(g, p, m.Doc, string(m.Query), false)
 			if err != nil {
 				fail(m.ID, err)
 				continue
@@ -203,7 +205,11 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 					}
 					mu.Unlock()
 				}()
-				s, fresh, err := g.open(tctx, l, resume)
+				var tok string
+				if resume > 0 {
+					tok = strconv.FormatUint(resume, 10)
+				}
+				s, start, fresh, err := g.open(tctx, l, tok)
 				if err != nil {
 					if tctx.Err() == nil {
 						fail(t.id, err)
@@ -211,13 +217,13 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				if fresh {
-					t.send("snapshot", s.ReadAt, s)
+					t.send("snapshot", start, s)
 				} else {
-					t.send("sync", s.ReadAt, map[string]any{"position": s.ReadAt})
+					t.send("sync", start, start.sync())
 				}
 				listeners.Add(tctx, 1, attrs)
 				defer listeners.Add(context.WithoutCancel(tctx), -1, attrs)
-				g.follow(tctx, t, l, s.ReadAt, 0, t.reauth)
+				g.follow(tctx, t, l, start, 0, t.reauth)
 				if ctx.Err() == nil && tctx.Err() == nil {
 					c.write(ctx, ServerMessage{Type: "closed", Target: t.id})
 				}

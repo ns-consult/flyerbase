@@ -53,3 +53,14 @@ export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenera
     reader.releaseLock();
   }
 }
+
+/**
+ * eventPosition is an event id as one log position. On a sharded database a
+ * query listener's ids hold one sequence per shard (such as "12.0.7.30");
+ * the position every shard has passed is then min * shards (ADR-0013).
+ */
+export function eventPosition(id: string): number {
+  if (!id.includes(".")) return Number(id);
+  const parts = id.split(".").map(Number);
+  return Math.min(...parts) * parts.length;
+}
