@@ -117,7 +117,13 @@ func (s Scope) Document(path string) (string, error) {
 }
 
 // ParseDocument splits a document subject back into its scope and path.
+// It accepts sharded subjects too and drops the shard (ParseShardDocument).
 func ParseDocument(subj string) (Scope, string, error) {
+	s, _, path, err := ParseShardDocument(subj)
+	return s, path, err
+}
+
+func parseDocument(subj string) (Scope, string, error) {
 	t := strings.Split(subj, ".")
 	if len(t) < 8 || t[0] != Root || t[3] != "db" || t[5] != "doc" || (len(t)-6)%2 != 0 {
 		return Scope{}, "", fmt.Errorf("%w: %q is not a document subject", ErrInvalid, subj)
