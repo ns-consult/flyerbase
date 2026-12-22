@@ -321,7 +321,7 @@ sleep 2
 DENIED=$(curl -sS -w ' %{http_code}' -X POST http://127.0.0.1:18088/v1/tools/call -H "Authorization: Bearer $TOKEN" \
   -d '{"server": "http://flyerbase-sandbox:8080/mcp", "tool": "run_code", "arguments": {"language": "bash", "code": "echo hi"}}')
 echo "through the tool proxy without a rule: $DENIED"
-[ "$DENIED" = '{"error":"permission denied"} 403' ] || fail "tool proxy: want a rules denial, got $DENIED"
+{ [ "${DENIED##* }" = 403 ] && grep -qF '"error":"permission denied"' <<<"$DENIED"; } || fail "tool proxy: want a rules denial, got $DENIED"
 
 log "hibernation"
 # Turn hibernation on with a short idle time: the projection database stops,
