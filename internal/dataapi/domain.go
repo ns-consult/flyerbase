@@ -1,6 +1,7 @@
 package dataapi
 
 import (
+	"context"
 	"path"
 	"strings"
 
@@ -44,4 +45,35 @@ func (a *API) domain(ev *event.Event, docPath string, doc map[string]any) {
 			ev.ApprovalID = path.Base(docPath)
 		}
 	}
+}
+
+// awaitApproval waits until the projection holds the approval document
+// named id, in every collection whose documents are approvals, as of its
+// latest version in the log. An id with no such document returns at once:
+// the rules then find nothing and deny, as for any made-up approval.
+func (a *API) awaitApproval(ctx context.Context, id string) error {
+	if id == "" || strings.Contains(id, "/") {
+		return nil
+	}
+	for coll, d := range a.Domain {
+		if !d.SetApprovalID {
+			continue
+		}
+		docPath := coll + "/" + id
+		l, err := a.log(docPath)
+		if err != nil {
+			return err
+		}
+		_, seq, exists, err := l.Current(ctx, docPath)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if err := a.waitFor(ctx, a.apiVersion(docPath, seq)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
