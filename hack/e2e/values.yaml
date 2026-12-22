@@ -56,6 +56,19 @@ tools:
   # that it starts, and the demo agents run under the egress policy.
   servers:
     - http://crm.example.invalid/mcp
+sandbox:
+  enabled: true
+  warmPool: 1
+  # hack/e2e.sh calls the broker from a probe pod as well as through the
+  # tool proxy.
+  extraBrokerIngress:
+    - from:
+        - podSelector:
+            matchLabels:
+              flyerbase.dev/e2e-sandbox-probe: "true"
+      ports:
+        - port: 8080
+          protocol: TCP
 dispatcher:
   replicas: 1
   # No rollouts service here, so no release pointer bucket.

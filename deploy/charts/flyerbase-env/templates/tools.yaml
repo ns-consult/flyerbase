@@ -46,7 +46,11 @@ spec:
             - -env={{ .Values.env }}
             - -rules=http://flyerbase-rules:8181
             - -data=http://flyerbase-data:8080
-            {{- with .Values.tools.servers }}
+            {{- $servers := .Values.tools.servers | default list }}
+            {{- if .Values.sandbox.enabled }}
+            {{- $servers = append $servers "http://flyerbase-sandbox:8080/mcp" }}
+            {{- end }}
+            {{- with $servers }}
             - -servers={{ join "," . }}
             {{- end }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}

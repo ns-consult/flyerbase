@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Bring up the local Flyerbase dev cluster: kind, cert-manager, Knative Serving
-# (with Kourier) and Eventing, NATS with JetStream, and the CloudNativePG operator.
+# (with Kourier) and Eventing, NATS with JetStream, the CloudNativePG operator,
+# and gVisor with Agent Sandbox for agents' code sandboxes.
 # Safe to re-run: every step is an apply or an upgrade.
 set -euo pipefail
 
@@ -183,6 +184,44 @@ data:
 YAML
 }
 
+# gVisor in every kind node, for the sandboxes that run agent-written code
+# (ADR-0012): runsc and its containerd shim, a runsc runtime in containerd,
+# and RuntimeClass gvisor. GKE gets the same RuntimeClass from GKE Sandbox.
+install_gvisor() {
+  log "gVisor $GVISOR_RELEASE"
+  local garch=x86_64 dir="$DEV/gvisor-$GVISOR_RELEASE-$arch"
+  [ "$arch" = arm64 ] && garch=aarch64
+  if [ ! -x "$dir/runsc" ]; then
+    mkdir -p "$dir"
+    fetch "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/$garch/gvisor.tar.bz2" | tar -xj -C "$dir"
+  fi
+  for node in $(kind get nodes --name "$CLUSTER"); do
+    # The node image has no bzip2: unpack here, copy the files in.
+    docker cp "$dir/." "$node:/usr/local/bin/" >/dev/null
+    if ! docker exec "$node" grep -q 'runtimes.runsc]' /etc/containerd/config.toml; then
+      printf '\n[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]\n  runtime_type = "io.containerd.runsc.v1"\n' |
+        docker exec -i "$node" sh -c 'cat >>/etc/containerd/config.toml'
+      docker exec "$node" systemctl restart containerd
+    fi
+  done
+  kubectl wait --for=condition=Ready node --all --timeout="$TIMEOUT" >/dev/null
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc
+YAML
+}
+
+# Kubernetes Agent Sandbox: Sandbox, SandboxTemplate, SandboxClaim and
+# SandboxWarmPool, which the chart's sandbox.enabled uses.
+install_agent_sandbox() {
+  log "Agent Sandbox $AGENT_SANDBOX_VERSION"
+  apply_url "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/$AGENT_SANDBOX_VERSION/sandbox-with-extensions.yaml"
+  wait_deployments agent-sandbox-system
+}
+
 install_tools
 create_cluster
 install_registry
@@ -192,6 +231,8 @@ install_nats
 install_cnpg
 install_seaweedfs
 install_envoy_gateway
+install_gvisor
+install_agent_sandbox
 
 log "ready"
 cat <<MSG

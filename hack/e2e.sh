@@ -18,7 +18,7 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging flyerbase-hibernate flyerbase-tools)
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging flyerbase-hibernate flyerbase-tools flyerbase-sandbox)
 OUT=$ROOT/.dev/e2e
 mkdir -p "$OUT"
 cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
@@ -31,7 +31,9 @@ done
 # A fake Web Push service for flyerbase-messaging to deliver to.
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/pushsink" ./hack/e2e/pushsink)
 docker build -q --build-arg CMD=pushsink -t flyerbase-e2e/pushsink:e2e "$OUT" >/dev/null
-IMAGES=(flyerbase-e2e/pushsink:e2e)
+# The sandbox runtime: the executor plus python3, node and bash (ADR-0012).
+docker build -q -f "$ROOT/deploy/sandbox/Dockerfile" -t flyerbase-e2e/flyerbase-sandbox-runtime:e2e "$ROOT" >/dev/null
+IMAGES=(flyerbase-e2e/pushsink:e2e flyerbase-e2e/flyerbase-sandbox-runtime:e2e)
 for svc in "${SERVICES[@]}"; do IMAGES+=("flyerbase-e2e/$svc:e2e"); done
 kind load docker-image --name "$CLUSTER" "${IMAGES[@]}" >/dev/null
 
@@ -291,6 +293,35 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [ "${TRACED:-}" = 1 ] || fail "no flyerbase-data traces in Jaeger (services: ${SERVICES:-none})"
+
+log "sandbox"
+# Agent-written code (ADR-0012): a probe the broker admits runs a program
+# that must find itself under gVisor with no network and no token; a pod
+# that is not the tool proxy must be refused; and through the tool proxy a
+# call is a rules decision, which these rules do not grant.
+kubectl -n $NS wait sandboxwarmpool/demo-dev-sandbox --for=jsonpath='{.status.readyReplicas}'=1 --timeout=5m >/dev/null ||
+  { kubectl -n $NS get sandboxwarmpool,sandbox,pods -o wide || true; kubectl -n $NS describe pods -l app.kubernetes.io/name=flyerbase-sandbox-runtime | tail -30 || true; fail "no warm sandbox"; }
+kubectl -n $NS create configmap e2e-sandbox-probe --from-file="$ROOT/hack/e2e/sandbox-probe.py" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+probe() { # name mode labels
+  kubectl -n $NS delete pod "$1" --ignore-not-found >/dev/null
+  kubectl -n $NS run "$1" --restart=Never --image=flyerbase-e2e/flyerbase-sandbox-runtime:e2e --image-pull-policy=Never \
+    --labels="$3" --overrides="{\"spec\":{\"volumes\":[{\"name\":\"p\",\"configMap\":{\"name\":\"e2e-sandbox-probe\"}}],
+      \"containers\":[{\"name\":\"p\",\"image\":\"flyerbase-e2e/flyerbase-sandbox-runtime:e2e\",\"imagePullPolicy\":\"Never\",
+      \"command\":[\"python3\",\"/p/sandbox-probe.py\",\"$2\"],\"volumeMounts\":[{\"name\":\"p\",\"mountPath\":\"/p\"}]}]}}" >/dev/null
+}
+probe sandbox-probe allowed flyerbase.dev/e2e-sandbox-probe=true
+probe sandbox-intruder refused app=intruder
+for p in sandbox-probe sandbox-intruder; do
+  kubectl -n $NS wait pod/$p --for=jsonpath='{.status.phase}'=Succeeded --timeout=4m >/dev/null ||
+    { kubectl -n $NS logs $p || true; kubectl -n $NS logs deploy/flyerbase-sandbox --tail=30 || true; fail "$p"; }
+  kubectl -n $NS logs $p | tail -2
+done
+forward $NS flyerbase-tools 18088 8080
+sleep 2
+DENIED=$(curl -sS -w ' %{http_code}' -X POST http://127.0.0.1:18088/v1/tools/call -H "Authorization: Bearer $TOKEN" \
+  -d '{"server": "http://flyerbase-sandbox:8080/mcp", "tool": "run_code", "arguments": {"language": "bash", "code": "echo hi"}}')
+echo "through the tool proxy without a rule: $DENIED"
+[ "$DENIED" = '{"error":"permission denied"} 403' ] || fail "tool proxy: want a rules denial, got $DENIED"
 
 log "hibernation"
 # Turn hibernation on with a short idle time: the projection database stops,

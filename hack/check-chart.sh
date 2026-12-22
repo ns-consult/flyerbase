@@ -14,7 +14,7 @@ if [ ! -x "$WORK/kubeconform" ]; then
 fi
 
 render() { helm template demo-dev "$CHART" -n fb-demo-dev "$@"; }
-check() { "$WORK/kubeconform" -strict -summary -skip Cluster,Function -kubernetes-version 1.36.0 -; }
+check() { "$WORK/kubeconform" -strict -summary -skip Cluster,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 -; }
 
 helm lint --strict "$CHART" --set rules.files.a=b --set storage.bucket=b
 echo "-- production-like"
@@ -48,6 +48,14 @@ check <<<"$CON"
 for want in 'notes=Note,tickets=Ticket' 'tickets.cedar: |' '"collectionGroup": "tickets"' 'name: flyerbase-tools'; do
   grep -qF -- "$want" <<<"$CON" || { echo "contract values did not render $want" >&2; exit 1; }
 done
+echo "-- sandbox"
+SBX=$(render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true)
+check <<<"$SBX"
+grep -qE -- '-servers=.*http://flyerbase-sandbox:8080/mcp' <<<"$SBX" || { echo "tool proxy does not allow the sandbox broker" >&2; exit 1; }
+grep -qF 'runtimeClassName: gvisor' <<<"$SBX" || { echo "sandbox pods lack runtimeClassName" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true --set tools.enabled=false >/dev/null 2>&1; then
+  echo "sandbox rendered without the tool proxy" >&2; exit 1
+fi
 echo "-- missing rules must fail"
 if render --set storage.bucket=b >/dev/null 2>&1; then echo "rendered without rules" >&2; exit 1; fi
 echo "-- hosting without hosts must fail"
@@ -70,11 +78,11 @@ TOOLS=(-f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set 'tools.ser
 render "${TOOLS[@]}" | check
 render "${TOOLS[@]}" | grep -q -- '-tools-url=http://flyerbase-tools:8080' || { echo "agents miss -tools-url" >&2; exit 1; }
 render "${TOOLS[@]}" | grep -q 'name: flyerbase-agents-egress' || { echo "no agent egress policy" >&2; exit 1; }
-if render "${TOOLS[@]}" --set tools.restrictAgentEgress=false | grep -q 'kind: NetworkPolicy'; then
+if render "${TOOLS[@]}" --set tools.restrictAgentEgress=false | grep -q 'name: flyerbase-agents-egress'; then
   echo "egress policy rendered with restrictAgentEgress=false" >&2; exit 1
 fi
 echo "-- tools without servers serve only the data tools"
-NOSERVERS=$(render -f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set tools.servers=null -s templates/tools.yaml)
+NOSERVERS=$(render -f "$ROOT/hack/e2e/values.yaml" --set tools.enabled=true --set tools.servers=null --set sandbox.enabled=false -s templates/tools.yaml)
 grep -q -- '-data=http://flyerbase-data:8080' <<<"$NOSERVERS" || { echo "tools miss -data" >&2; exit 1; }
 if grep -q -- '-servers=' <<<"$NOSERVERS"; then echo "empty -servers rendered" >&2; exit 1; fi
 echo "-- vectors"

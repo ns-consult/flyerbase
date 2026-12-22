@@ -250,6 +250,35 @@ tools:
   restrictAgentEgress: true
   extraAgentEgress: []
 
+# Sandboxes for code that agents write (ADR-0012): the run_code MCP tool at
+# http://flyerbase-sandbox:8080/mcp, reached through the tool proxy
+# (tools.enabled), which lists it in its allowlist automatically. Needs the
+# Agent Sandbox controller (agents.x-k8s.io v1beta1) in the cluster.
+sandbox:
+  enabled: false
+  replicas: 1
+  # The pods' RuntimeClass: gvisor (GKE Sandbox, or runsc in kind), kata,
+  # or "" for the default runtime, which is only a container boundary.
+  runtimeClassName: gvisor
+  # Ready pods kept waiting for a run. 0 saves memory and costs start-up time.
+  warmPool: 2
+  maxTimeout: 120s
+  maxConcurrent: 8
+  readyTimeout: 60s
+  workdirSize: 64Mi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  nodeSelector: {}
+  tolerations: []
+  # NetworkPolicy ingress rules for anything besides the tool proxy that
+  # may call the broker, such as a test pod.
+  extraBrokerIngress: []
+
 # Semantic memory (docs/agents.md): vector indexes built from the log and
 # embedded through the model gateway (modelgw.enabled). Each spec is
 # {collection, fields, model, dimensions}; changing one builds a new index

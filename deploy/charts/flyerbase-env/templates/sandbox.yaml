@@ -1,0 +1,221 @@
+{{- /*
+Sandboxes for code that agents write (ADR-0012, issue #243). The broker,
+flyerbase-sandbox, serves the run_code MCP tool at
+http://flyerbase-sandbox:8080/mcp; flyerbase-tools is the only pod that may
+reach it, so every call is a rules decision. Each run claims a fresh pod
+from the warm pool (Agent Sandbox: SandboxTemplate, SandboxWarmPool) and
+the claim is deleted afterwards. Sandbox pods run under
+sandbox.runtimeClassName with no network, no service account token and a
+read-only root. Needs the Agent Sandbox controller and its CRDs.
+*/}}
+{{- if .Values.sandbox.enabled }}
+{{- if not .Values.tools.enabled }}{{ fail "sandbox.enabled needs tools.enabled: agents reach run_code only through the tool proxy" }}{{ end -}}
+{{- $ctx := dict "root" . "name" "flyerbase-sandbox" -}}
+{{- $rt := dict "root" . "name" "flyerbase-sandbox-runtime" -}}
+{{- $pool := printf "%s-sandbox" .Release.Name -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyerbase-sandbox
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+---
+# The broker only makes, reads and deletes claims in this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flyerbase-sandbox
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxclaims"]
+    verbs: ["create", "get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-sandbox
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flyerbase-sandbox
+subjects:
+  - kind: ServiceAccount
+    name: flyerbase-sandbox
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-sandbox
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-sandbox
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.sandbox.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        {{- include "fb.scrape" "8080" | nindent 8 }}
+    spec:
+      serviceAccountName: flyerbase-sandbox
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: sandbox
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -warm-pool={{ $pool }}
+            - -namespace={{ .Release.Namespace }}
+            - -max-timeout={{ .Values.sandbox.maxTimeout }}
+            - -max-concurrent={{ .Values.sandbox.maxConcurrent }}
+            - -ready-timeout={{ .Values.sandbox.readyTimeout }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-sandbox") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+---
+# Only the tool proxy may call the broker: an agent that called it directly
+# would skip the rules decision.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: flyerbase-sandbox
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "fb.selector" (dict "root" . "name" "flyerbase-tools") | nindent 14 }}
+      ports:
+        - port: 8080
+          protocol: TCP
+    {{- with .Values.sandbox.extraBrokerIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: {{ $pool }}
+  labels:
+    {{- include "fb.labels" $rt | nindent 4 }}
+spec:
+  # The controller owns one NetworkPolicy for every sandbox of this
+  # template: ingress from the broker to the executor, and no egress at
+  # all, not even DNS.
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                {{- include "fb.selector" $ctx | nindent 16 }}
+        ports:
+          - port: 8888
+            protocol: TCP
+    egress: []
+  envVarsInjectionPolicy: Disallowed
+  volumeClaimTemplatesPolicy: Disallowed
+  podTemplate:
+    metadata:
+      labels:
+        {{- include "fb.labels" $rt | nindent 8 }}
+    spec:
+      {{- with .Values.sandbox.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.sandbox.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.sandbox.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: executor
+          image: {{ include "fb.image" $rt }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args: ["-dir", "/work", "-max-timeout", "{{ .Values.sandbox.maxTimeout }}"]
+          ports:
+            - name: exec
+              containerPort: 8888
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: exec
+            periodSeconds: 1
+          resources:
+            {{- toYaml .Values.sandbox.resources | trim | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: work
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.sandbox.workdirSize }}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: {{ $pool }}
+  labels:
+    {{- include "fb.labels" $rt | nindent 4 }}
+spec:
+  replicas: {{ .Values.sandbox.warmPool }}
+  sandboxTemplateRef:
+    name: {{ $pool }}
+{{- end }}
