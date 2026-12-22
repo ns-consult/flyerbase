@@ -54,7 +54,33 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:signInAnonymously` | New anonymous user. Returns a token and a refresh token. |
 | `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
-| `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, at the latest on refresh. 404 for an unknown uid. |
+| `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
+| `POST /v1/accounts:setDisabled` | Disable or enable a user, like Firebase's `updateUser({disabled})`. Same `Authorization` as `setClaims`, body `{"uid": "...", "disabled": true}`. A disabled user can't sign in or refresh, and their unexpired tokens are refused within seconds. 404 for an unknown uid. |
+
+### Live roles and disabled users
+
+A token lives 15 minutes, so on its own a removed role or a disabled user
+would keep working until it expires. The Data API (with task enqueue) and the
+realtime gateway therefore follow the identity stream (`internal/liveauth`,
+flag `-live-roles`, on by default). Each user's latest event in
+`FB_{P}_{E}_AUTH` holds their current `roles` and `disabled` flag; the
+service keeps those in memory and, on every request:
+
+- uses the stream's roles in place of the token's `roles`, and for an agent
+  acting for a user, in place of `obo_roles`. Agents' and workloads' own roles
+  come from config and stay as issued;
+- answers 401 for a disabled or deleted user, or an agent acting for one. The
+  token still authenticates; the user is refused.
+
+The realtime gateway also re-authorizes a user's open listeners when their
+roles change, as on a token refresh, so documents they may no longer see are
+removed. A disabled user's SSE listeners end with an `error` event (status
+401), and their WebSockets close with code 4003.
+
+The change shows up as soon as the event reaches the service, normally well
+under a second. Users the stream has no record of, and every user before a
+service has read the stream once at start (it waits up to 10 seconds), keep
+their token's claims. Memory is one small entry per user in the environment.
 
 `POST /v1/token` takes:
 

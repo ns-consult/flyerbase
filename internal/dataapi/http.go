@@ -32,7 +32,7 @@ func PrincipalFrom(r *http.Request) (Principal, error) {
 }
 
 func (a *API) principal(r *http.Request) (Principal, error) {
-	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader}.Principal(r)
+	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live}.Principal(r)
 	if errors.Is(err, caller.ErrBadClaims) {
 		return p, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -229,7 +229,7 @@ func WriteError(w http.ResponseWriter, err error) { fail(w, err) }
 // AuthenticateToken reads the caller from a bearer token that arrived
 // in-band, and returns the token's expiry (zero if none).
 func (a *API) AuthenticateToken(ctx context.Context, token string) (Principal, time.Time, error) {
-	p, exp, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader}.PrincipalFromToken(ctx, token)
+	p, exp, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live}.PrincipalFromToken(ctx, token)
 	if errors.Is(err, caller.ErrBadClaims) {
 		return p, exp, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}

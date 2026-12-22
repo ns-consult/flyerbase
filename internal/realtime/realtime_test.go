@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -29,6 +31,7 @@ var scope = subject.Scope{Project: "acme", Env: "dev", Database: "default"}
 type fixture struct {
 	data, rt *httptest.Server
 	rules    *rules.Engine
+	users    *fakeUsers
 }
 
 func setup(t *testing.T) fixture {
@@ -55,10 +58,11 @@ func setup(t *testing.T) fixture {
 	}
 	eng := rules.New(rs)
 	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Post": "posts"}}
+	users := &fakeUsers{m: map[string]caller.LiveUser{}, subs: map[int]func(string){}}
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: map[string]string{"posts": "Post"},
-		Source: "//flyerbase/test", TrustPayloadHeader: true, AllowUnindexed: true}
+		Source: "//flyerbase/test", TrustPayloadHeader: true, AllowUnindexed: true, Live: users}
 	data := httptest.NewServer(api.Handler())
-	gw := &Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
+	gw := &Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour, Users: users}
 	rt := httptest.NewServer(gw.Handler())
 	t.Cleanup(func() {
 		rt.CloseClientConnections()
@@ -68,7 +72,48 @@ func setup(t *testing.T) fixture {
 		cancel()
 		<-done
 	})
-	return fixture{data: data, rt: rt, rules: eng}
+	return fixture{data: data, rt: rt, rules: eng, users: users}
+}
+
+// fakeUsers stands in for liveauth.Watcher.
+type fakeUsers struct {
+	mu   sync.Mutex
+	m    map[string]caller.LiveUser
+	subs map[int]func(string)
+	n    int
+}
+
+func (f *fakeUsers) Lookup(uid string) (caller.LiveUser, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.m[uid]
+	return u, ok
+}
+
+func (f *fakeUsers) Subscribe(fn func(string)) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := f.n
+	f.n++
+	f.subs[id] = fn
+	return func() {
+		f.mu.Lock()
+		delete(f.subs, id)
+		f.mu.Unlock()
+	}
+}
+
+func (f *fakeUsers) set(uid string, u caller.LiveUser) {
+	f.mu.Lock()
+	f.m[uid] = u
+	var fns []func(string)
+	for _, fn := range f.subs {
+		fns = append(fns, fn)
+	}
+	f.mu.Unlock()
+	for _, fn := range fns {
+		fn(uid)
+	}
 }
 
 func token(who string) string {
@@ -398,5 +443,38 @@ func TestSubjectMatches(t *testing.T) {
 		if got := subjectMatches(c.f, c.s); got != c.want {
 			t.Errorf("%s %s: %v", c.f, c.s, got)
 		}
+	}
+}
+
+func TestLiveRolesReauthorizeListeners(t *testing.T) {
+	f := setup(t)
+	f.users.set("mod", caller.LiveUser{Roles: []string{"admin"}})
+	f.write(t, "bob", "POST", "posts/b1", map[string]any{"owner": "bob", "visibility": "private", "published": false, "readers": []any{}, "title": "t"})
+	time.Sleep(200 * time.Millisecond)
+	q := url.Values{"query": {`{"collection":"posts","limit":10}`}}.Encode()
+	s := f.listen(t, "mod", q, "")
+	if got := paths(t, s.next(t)); len(got) != 1 {
+		t.Fatalf("admin snapshot %v", got)
+	}
+	other := f.listen(t, "bob", q, "")
+	if got := paths(t, other.next(t)); len(got) != 1 {
+		t.Fatalf("bob's snapshot %v", got)
+	}
+	// mod loses admin: bob's private post leaves the view, with no new token.
+	f.users.set("mod", caller.LiveUser{})
+	change(t, s.next(t), Removed, "posts/b1")
+	other.quiet(t) // another user's listener is untouched
+
+	// Disabled: the listener ends with an error.
+	f.users.set("mod", caller.LiveUser{Disabled: true})
+	if ev := s.next(t); ev.kind != "error" || ev.data["status"] != float64(401) {
+		t.Fatalf("want 401 error, got %+v", ev)
+	}
+	if ev, ok := <-s.events; ok {
+		t.Fatalf("stream still open: %+v", ev)
+	}
+	// And a new listener is refused.
+	if s := f.listen(t, "mod", q, ""); s.status != 401 {
+		t.Fatalf("disabled user listens: %d", s.status)
 	}
 }

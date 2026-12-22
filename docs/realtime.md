@@ -57,7 +57,10 @@ error}`, for one target or the connection; the connection stays open) and
 `closed` (a target the gateway ended).
 
 If the token expires and no fresh one arrived, the gateway closes the connection
-with code 4001. Anything other than JSON text closes it with 4002. Tokens are
+with code 4001. Anything other than JSON text closes it with 4002. A user who is
+disabled or deleted while connected is closed with 4003, and a change to their
+roles re-authorizes their listeners as a fresh token would (see
+[Live roles](auth-api.md#live-roles-and-disabled-users)). Tokens are
 verified against the Auth API's JWKS, like bearer tokens on requests. Any page
 origin may connect unless `-ws-origins` lists the allowed ones: credentials are
 never cookies, so another origin gains nothing it could not do with its own

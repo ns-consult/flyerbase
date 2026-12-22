@@ -24,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
+	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -71,6 +72,7 @@ func run() error {
 	authURL := flag.String("auth", "", "Auth API base URL, where -vectors exchanges the service account token for a workload token")
 	saToken := flag.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth), for -vectors")
 	governanceJSON := flag.String("governance", "", `collection -> {"sensitivity", "purpose": [...]} as JSON, stamped on the collection's document events (data product contracts, docs/contracts.md)`)
+	liveRoles := flag.Bool("live-roles", true, "follow the identity stream so role changes and disabled users take effect within seconds, not at token expiry (internal/liveauth)")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
@@ -262,6 +264,9 @@ func run() error {
 	if *issuer != "" {
 		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
 	}
+	if *liveRoles {
+		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
+	}
 	if *hibernateOn {
 		kv, err := hibernate.Ensure(ctx, js, *project, *env, *replicas)
 		if err != nil {
@@ -274,7 +279,7 @@ func run() error {
 	if err := queues.Ensure(ctx); err != nil {
 		return fmt.Errorf("tasks stream: %w", err)
 	}
-	enqueue := &tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader,
+	enqueue := &tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
 		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)}
 	mux := http.NewServeMux()
 	enqueue.Register(mux)
