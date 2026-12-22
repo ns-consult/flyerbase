@@ -36,7 +36,9 @@ type Runner struct {
 
 // DefaultInterpreters are the commands in the sandbox image.
 var DefaultInterpreters = map[Language][]string{
-	Python:     {"python3", "-I", "-B"},
+	// -I ignores PYTHON* variables, so unbuffered output needs -u: a
+	// program killed at its timeout keeps what it printed.
+	Python:     {"python3", "-I", "-B", "-u"},
 	JavaScript: {"node"},
 	Shell:      {"bash", "--noprofile", "--norc"},
 }
@@ -112,7 +114,7 @@ func (r *Runner) Run(ctx context.Context, p Program) (Result, error) {
 	defer cancel()
 	cmd := exec.CommandContext(rctx, argv[0], append(argv[1:], main)...)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "LANG=C.UTF-8", "PYTHONUNBUFFERED=1"}
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "LANG=C.UTF-8"}
 	cmd.Stdin = bytes.NewReader([]byte(p.Stdin))
 	stdout, stderr := &capped{n: p.MaxOutput}, &capped{n: p.MaxOutput}
 	cmd.Stdout, cmd.Stderr = stdout, stderr

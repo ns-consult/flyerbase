@@ -139,3 +139,19 @@ func TestRunnerHTTP(t *testing.T) {
 		t.Fatalf("busy executor: %d %v", resp.StatusCode, body)
 	}
 }
+
+func TestRunnerTimeoutKeepsOutput(t *testing.T) {
+	need(t, "python3", "node")
+	for lang, code := range map[Language]string{
+		Python:     "import time\nprint('before', flush=False)\ntime.sleep(30)",
+		JavaScript: "console.log('before'); setTimeout(() => {}, 30000)",
+	} {
+		res, err := runner(t).Run(context.Background(), Program{Language: lang, Code: code, Timeout: 500 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.TimedOut || res.Stdout != "before\n" {
+			t.Errorf("%s: output printed before the timeout was lost: %+v", lang, res)
+		}
+	}
+}

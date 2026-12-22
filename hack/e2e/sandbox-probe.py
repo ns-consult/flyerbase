@@ -13,14 +13,25 @@ import urllib.request
 
 URL = "http://flyerbase-sandbox:8080/mcp"
 PROGRAM = """
-import os, socket
+import os, socket, threading
 print("kernel", open("/proc/version").read().strip())
-for host, port in (("1.1.1.1", 80), ("kubernetes.default.svc", 443), ("flyerbase-data", 8080)):
+# By address, so a dropped DNS query cannot eat the run's time.
+for host, port in (("1.1.1.1", 80), ("10.96.0.1", 443)):
     try:
         socket.create_connection((host, port), timeout=3)
         print("OPEN", host)
     except OSError as e:
         print("blocked", host, type(e).__name__)
+found = []
+def lookup():
+    try:
+        found.append(socket.getaddrinfo("kubernetes.default.svc", 443))
+    except OSError:
+        pass
+t = threading.Thread(target=lookup, daemon=True)
+t.start()
+t.join(5)
+print("OPEN dns" if found else "blocked dns")
 print("token", os.path.exists("/var/run/secrets/kubernetes.io/serviceaccount/token"))
 print("uid", os.getuid())
 """
@@ -28,7 +39,7 @@ print("uid", os.getuid())
 
 def call():
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": "run_code", "arguments": {"language": "python", "code": PROGRAM}}}).encode()
+                       "params": {"name": "run_code", "arguments": {"language": "python", "code": PROGRAM, "timeoutSeconds": 60}}}).encode()
     req = urllib.request.Request(URL, body, {"Content-Type": "application/json",
                                              "Accept": "application/json, text/event-stream"})
     with urllib.request.urlopen(req, timeout=90) as res:
@@ -63,7 +74,7 @@ def main(mode):
         if "token True" in out:
             problems.append("service account token mounted")
         if problems:
-            sys.exit("FAIL: " + ", ".join(problems))
+            sys.exit("FAIL: " + ", ".join(problems) + f"\nresult: {result}")
         print("PASS: ran under gVisor with no network and no token")
         return
     if mode == "refused":
