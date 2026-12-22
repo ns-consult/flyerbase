@@ -451,7 +451,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 	if key == "" {
 		key = ev.ID
 	}
-	u, target, split := w.route(key)
+	u, target, split := w.route(key, &ev)
 	span.SetAttributes(attribute.String("flyerbase.target", target))
 	start := time.Now()
 	res, status, ra, _ := w.deliver(sctx, u, raw, md, false)
