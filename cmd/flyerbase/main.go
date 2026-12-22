@@ -19,6 +19,7 @@ const usage = `usage: flyerbase <command>
   config      publish, inspect and roll back flag sets (flyerbase config -h)
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
   users       import users from a Firebase Auth export (flyerbase users -h)
+  bench       measure a database's write throughput over the Data API (flyerbase bench writes -h)
   storage     register objects copied into the store (flyerbase storage -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
   functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)
@@ -83,6 +84,11 @@ func main() {
 	case "contract":
 		if err := contractCmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase contract:", err)
+			os.Exit(1)
+		}
+	case "bench":
+		if err := benchCmd(os.Args[2:], os.Stdout, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase bench:", err)
 			os.Exit(1)
 		}
 	case "users":

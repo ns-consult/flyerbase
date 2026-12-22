@@ -483,6 +483,7 @@ Every append to a database goes through its one stream leader, which caps write
 throughput per database. That is acceptable for a backend-as-a-service workload
 and is the same trade Firestore makes with its per-database limits. Sharding a
 database across streams is the scale-out path and is deliberately deferred.
+`flyerbase bench writes` measures the ceiling ([scaling](../scaling.md)).
 
 **Reading.** The Data API reads from a projection. Each projection records the
 sequence it has applied.
