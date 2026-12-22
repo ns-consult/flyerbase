@@ -8,4 +8,5 @@ __pycache__/
 /.dev/
 kubeconfig
 # Binaries from a bare `go build ./cmd/<name>` in the repo root
+/flyerbase
 /flyerbase-*

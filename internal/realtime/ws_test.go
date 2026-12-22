@@ -233,3 +233,16 @@ func TestLiveDisableClosesWebSocket(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 }
+
+// A message for a target the client has unlistened is dropped; it must not
+// fail a write and close the connection, which carries other targets.
+func TestUnlistenedTargetDoesNotCloseConnection(t *testing.T) {
+	closed := false
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	tg := &wsTarget{ctx: ctx, c: &wsConn{cancel: func() { closed = true }}, id: "gone"}
+	tg.send("sync", position{n: 7}, nil)
+	if closed {
+		t.Fatal("a send to an unlistened target closed the connection")
+	}
+}

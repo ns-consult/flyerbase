@@ -99,21 +99,27 @@ func TestWritesAfterCompaction(t *testing.T) {
 	}
 	c := &archive.Compactor{JS: f.log.JS, Scope: scope, Store: store, Prefix: "log", Keep: time.Minute,
 		Now: func() time.Time { return time.Now().Add(time.Hour) }}
+	// A pass removes only what the projection has applied, so while it is
+	// still applying, a pass can remove part of it: keep passing until the
+	// projection no longer holds the floor back.
 	var res archive.Result
-	for deadline := time.Now().Add(10 * time.Second); res.Removed == 0; {
+	var removed uint64
+	for deadline := time.Now().Add(10 * time.Second); ; {
 		var err error
 		if res, err = c.Pass(ctx); err != nil {
 			t.Fatal(err)
 		}
+		removed += res.Removed
+		if removed > 0 && res.PinnedBy == "" {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("nothing compacted: %+v", res)
+			break
 		}
-		if res.Removed == 0 {
-			time.Sleep(100 * time.Millisecond) // the projection is still applying
-		}
+		time.Sleep(100 * time.Millisecond) // the projection is still applying
 	}
-	if res.Removed != 3 {
-		t.Fatalf("compaction: %+v, want 3 removed (two of p1, gone's create)", res)
+	if removed != 3 {
+		t.Fatalf("compaction: removed %d (last pass %+v), want 3 (two of p1, gone's create)", removed, res)
 	}
 
 	// The current document and its version are unchanged.

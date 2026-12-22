@@ -213,9 +213,15 @@ func TestShardedQueryListener(t *testing.T) {
 	if got.kind != "snapshot" {
 		t.Fatalf("%+v", got)
 	}
-	// The projection may not have applied the last write yet; then it follows.
-	if len(got.data["documents"].([]any)) < testShards {
-		change(t, m.next(t), Added, paths[testShards-1])
+	// The projection may not have applied every write yet; those follow as
+	// changes, so the view ends with every post.
+	seen := snapshotPaths(got.data)
+	for len(seen) < testShards {
+		ev := m.next(t)
+		if ev.kind != "change" || ev.data["type"] != Added {
+			t.Fatalf("%+v", ev)
+		}
+		seen[ev.data["path"].(string)] = true
 	}
 	m.cancel()
 
@@ -299,14 +305,29 @@ func TestShardedQueryListenerWebSocket(t *testing.T) {
 	if m.Type != "snapshot" || m.Target != "m" {
 		t.Fatalf("%+v", m)
 	}
-	// The projection may not have applied the last write yet; then the
-	// snapshot's position for that shard is behind it and the write follows.
-	if n := len(m.Data.(map[string]any)["documents"].([]any)); n < testShards {
-		wsChange(t, c.next(), "m", Added, paths[testShards-1])
+	// The projection may not have applied every write yet; then the
+	// snapshot's position for those shards is behind and the writes follow.
+	seen := snapshotPaths(m.Data.(map[string]any))
+	for len(seen) < testShards {
+		m := c.next()
+		d, _ := m.Data.(map[string]any)
+		if m.Type != "change" || m.Target != "m" || d["type"] != Added {
+			t.Fatalf("%+v", m)
+		}
+		seen[d["path"].(string)] = true
 	}
 	// A bad token is an error for that target.
 	c.send(ClientMessage{Type: "listen", ID: "bad", Query: q, Resume: "1.2"})
 	if m := c.next(); m.Type != "error" || m.Target != "bad" || m.Status != 400 {
 		t.Fatalf("%+v", m)
 	}
+}
+
+// snapshotPaths is the set of document paths in a snapshot's data.
+func snapshotPaths(data map[string]any) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range data["documents"].([]any) {
+		out[d.(map[string]any)["path"].(string)] = true
+	}
+	return out
 }

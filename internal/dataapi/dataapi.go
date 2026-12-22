@@ -313,6 +313,13 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			rctx = map[string]any{}
 		}
 		rctx["approval"] = c.ApprovalID
+		// The rules read the approval from the projection, which can lag
+		// the log: a function reacting to approval.v1.granted writes within
+		// milliseconds of it. Wait for the approval to be projected so a
+		// real approval is never denied as missing.
+		if err := a.awaitApproval(ctx, c.ApprovalID); err != nil {
+			return prepared{}, err
+		}
 	}
 	dec, err := a.decide(ctx, p, action, docPath, subjectDoc, rctx)
 	if err != nil {
