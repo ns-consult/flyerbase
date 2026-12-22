@@ -79,6 +79,73 @@ export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
 Storage triggers (`onObjectFinalized`, `onObjectDeleted`) are in
 [Cloud Storage](#cloud-storage).
 
+## Transaction groups
+
+Each Firestore document has its own trigger, so the documents of one
+Firestore transaction would arrive and apply one at a time. While a slice's
+reads are on Flyerbase and its writes still on Firestore, a reader could see
+one of them without the others. Transaction groups mirror them as one
+Flyerbase transaction instead
+([guide, flip reads](../../docs/migrating-from-firebase.md#5-flip-reads)).
+
+1. The writer adds a manifest to the same commit: `_mirror_txn/{id}` with
+   `paths` (every document changed), `deletes`, `at` (a server timestamp) and
+   `expireAt`. The [seam's Firestore adapter](../../sdk/web-firestore/README.md)
+   does it with `recordGroups: true`. Server code uses `groupManifest`:
+
+   ```ts
+   import { FieldValue, Timestamp } from "firebase-admin/firestore";
+   import { groupCollection, groupManifest } from "@flyerbase/firebase-bridge";
+
+   await db.runTransaction(async (t) => {
+     t.set(order, { total: 5 });
+     t.update(stock, { left: FieldValue.increment(-1) });
+     const m = groupManifest([{ path: order.path }, { path: stock.path }],
+       FieldValue.serverTimestamp(), Timestamp.fromMillis(Date.now() + 7 * 864e5));
+     if (m) t.set(db.collection(groupCollection).doc(), m);
+   });
+   ```
+
+2. Pass a group source to the triggers:
+   `mirrorDocuments("orders/{id}", { mirror, groups })` with
+   `groups = () => firestoreGroupSource(getFirestore(), (d) => Timestamp.fromDate(d))`.
+   A trigger looks up the manifest that names its document, among those with
+   `at` within a minute of the change, and keeps the one whose `updateTime`
+   is the change's commit time. The manifest commits with its members, so the
+   two times are equal; `at` only narrows the query.
+3. `groupOf` reads the other members from Firestore in one `getAll`. A member
+   is taken while it still holds the transaction's value: its `updateTime`
+   is the commit time, or it was deleted and is still missing. A member
+   written again since is left to its own trigger. Members carry the
+   trigger's origin, since one transaction has one author.
+4. `Mirror.applyAll` decides each member under the rule and commits all of
+   them, with their ledger entries and any conflict records, in one Flyerbase
+   transaction. The first member's trigger applies the group. The others find
+   the same manifest and come out as duplicates, so delivery order does not
+   matter.
+
+Set it up in Firestore:
+
+- a TTL policy on `_mirror_txn` for the field `expireAt`;
+- the composite index the trigger's query uses:
+
+  ```json
+  { "collectionGroup": "_mirror_txn", "queryScope": "COLLECTION",
+    "fields": [{ "fieldPath": "paths", "arrayConfig": "CONTAINS" },
+               { "fieldPath": "at", "order": "ASCENDING" }] }
+  ```
+
+- Security Rules that let signed-in clients create manifests and nothing
+  else, for example
+  `match /_mirror_txn/{id} { allow create: if request.auth != null && request.resource.data.keys().hasOnly(['paths', 'deletes', 'at', 'expireAt']); }`;
+- no mirror trigger on `_mirror_txn` itself (`mirrorDocuments` ignores it).
+
+`include` on `mirrorDocuments` limits which other members are mirrored, for
+a transaction that also writes collections that are not moving. Every member
+that is mirrored needs the bridge policy on its collection. Writes that
+bypass the manifest, such as those from builds without the seam, are
+mirrored one document at a time as before.
+
 ## Cloud Storage
 
 `StorageMirror` mirrors a Firebase bucket into a Flyerbase bucket through the

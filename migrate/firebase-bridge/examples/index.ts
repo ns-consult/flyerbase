@@ -1,8 +1,9 @@
 // The forward bridge, as deployed in a Firebase functions codebase: one
 // trigger per collection group that should move to Flyerbase.
 import { Flyerbase } from "@flyerbase/web";
+import { Timestamp, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
-import { Mirror, StorageClient, StorageMirror, googleWorkloadToken } from "@flyerbase/firebase-bridge";
+import { Mirror, StorageClient, StorageMirror, firestoreGroupSource, googleWorkloadToken } from "@flyerbase/firebase-bridge";
 import { mirrorDocuments, mirrorObjects } from "@flyerbase/firebase-bridge/functions";
 
 const token = googleWorkloadToken({ authUrl: process.env.FLYERBASE_AUTH_URL!, audience: "flyerbase-auth" });
@@ -15,8 +16,12 @@ const mirror = () =>
     ignoreOrigins: [`service_account:${process.env.REVERSE_BRIDGE_SA}`],
   });
 
-export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
-export const mirrorComments = mirrorDocuments("posts/{post}/comments/{id}", { mirror });
+// Documents written in one Firestore transaction (the seam records a
+// _mirror_txn manifest for each) are applied in one Flyerbase transaction.
+const groups = () => firestoreGroupSource(getFirestore(), (d) => Timestamp.fromDate(d));
+
+export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror, groups });
+export const mirrorComments = mirrorDocuments("posts/{post}/comments/{id}", { mirror, groups });
 
 // Cloud Storage: the default bucket into the Flyerbase bucket "uploads".
 // Needs firebase-admin initialized (initializeApp()) in the codebase.

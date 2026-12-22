@@ -184,6 +184,7 @@ stages:
     changes:
       - The read flag for one slice at a time.
       - Cedar rules now see live traffic, so new rule revisions ship as shadow and canary.
+      - Documents written in one Firestore transaction arrive together. The seam records a manifest and the bridge applies the group as one Flyerbase transaction, or the related collections move as one slice.
     verify: Latency and error rate per cohort. No decision the rules replay did not predict.
     rollback: Set the flag to zero. Firebase was the system of record the whole time.
     sim:

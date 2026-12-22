@@ -17,6 +17,7 @@ import {
   orderBy as fsOrderBy,
   query as fsQuery,
   runTransaction as fsRunTransaction,
+  serverTimestamp,
   setDoc,
   startAfter as fsStartAfter,
   startAt as fsStartAt,
@@ -58,6 +59,37 @@ export interface FirestoreAdapterOptions {
   fromFirestore?: (path: string, data: DocumentData) => Data;
   /** Maps data before it is written to Firestore. Default: as is. */
   toFirestore?: (path: string, data: Data) => DocumentData;
+  /**
+   * Record a manifest of each batch or transaction that changes two or
+   * more documents, at _mirror_txn/{id} in the same commit, so the
+   * Firebase bridge mirrors them as one Flyerbase transaction. Turn it on
+   * for slices whose reads move before their writes (stage 5). The
+   * project's Security Rules must let clients create those documents.
+   * Default false.
+   */
+  recordGroups?: boolean;
+}
+
+/** Where manifests go; the bridge's groupCollection. */
+export const groupCollection = "_mirror_txn";
+const groupTTLms = 7 * 24 * 3600 * 1000;
+
+/**
+ * The manifest of a commit, in the format the bridge's groupManifest
+ * writes: every path changed, the ones deleted, a server timestamp near
+ * the commit time and an expiry for a TTL policy. Undefined for fewer than
+ * two documents.
+ */
+function manifest(ops: { path: string; deleted: boolean }[]): DocumentData | undefined {
+  const last = new Map<string, boolean>();
+  for (const o of ops) last.set(o.path, o.deleted);
+  if (last.size < 2) return undefined;
+  return {
+    paths: [...last.keys()],
+    deletes: [...last].filter(([, d]) => d).map(([p]) => p),
+    at: serverTimestamp(),
+    expireAt: Timestamp.fromMillis(Date.now() + groupTTLms),
+  };
 }
 
 /**
@@ -176,7 +208,15 @@ class Adapter implements DataStore {
     readonly firestore: Firestore,
     readonly from: (path: string, data: DocumentData) => Data,
     readonly to: (path: string, data: Data) => DocumentData,
+    readonly recordGroups: boolean,
   ) {}
+
+  /** Adds the commit's manifest to w, when groups are recorded and it changes two or more documents. */
+  record(w: Writer, ops: { path: string; deleted: boolean }[]): void {
+    if (!this.recordGroups) return;
+    const m = manifest(ops);
+    if (m) w.set(fsDoc(fsCollection(this.firestore, groupCollection)), m);
+  }
 
   snap(s: FsDocSnap): DocSnap {
     const d = s.data();
@@ -193,7 +233,14 @@ class Adapter implements DataStore {
     return new FsBatch(this);
   }
   runTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return wrap(() => fsRunTransaction(this.firestore, (t) => fn(new FsTxn(this, t))));
+    return wrap(() =>
+      fsRunTransaction(this.firestore, async (t) => {
+        const tx = new FsTxn(this, t);
+        const out = await fn(tx);
+        this.record(t, tx.written);
+        return out;
+      }),
+    );
   }
 }
 
@@ -203,6 +250,7 @@ export function firestoreAdapter(firestore: Firestore, opts: FirestoreAdapterOpt
     firestore,
     opts.fromFirestore ?? ((_, d) => fromFirestore(d) as Data),
     opts.toFirestore ?? ((_, d) => d),
+    opts.recordGroups ?? false,
   );
 }
 
@@ -418,9 +466,11 @@ class FsBatch implements Batch {
   }
   commit(): Promise<WriteAck[]> {
     const acks = this.ops.map((o) => ({ path: o.ref.path, version: o.kind === "delete" ? 0 : 1 }));
+    const written = this.ops.map((o) => ({ path: o.ref.path, deleted: o.kind === "delete" }));
     if (!this.ops.some((o) => o.kind === "create")) {
       const b = writeBatch(this.a.firestore);
       for (const o of this.ops) apply(this.a, b, o);
+      this.a.record(b, written);
       return wrap(async () => {
         await b.commit();
         return acks;
@@ -432,6 +482,7 @@ class FsBatch implements Batch {
           if (o.kind === "create" && (await t.get(o.ref)).exists()) throw new FlyerbaseError(409, `${o.ref.path} already exists`);
         }
         for (const o of this.ops) apply(this.a, t, o);
+        this.a.record(t, written);
         return acks;
       }),
     );
@@ -453,6 +504,8 @@ function apply(a: Adapter, w: Writer, o: Op): void {
 /** A transaction: Firestore's own, so reads are checked at commit. */
 class FsTxn implements Tx {
   private readonly read = new Map<string, boolean>();
+  /** What the transaction changed, in order, for its manifest. */
+  readonly written: { path: string; deleted: boolean }[] = [];
   constructor(
     private readonly a: Adapter,
     private readonly t: FsTx,
@@ -472,6 +525,7 @@ class FsTxn implements Tx {
     const r = refOf(this.a, ref);
     this.mustNotExist(r);
     apply(this.a, this.t, { kind: "set", ref: r, data });
+    this.written.push({ path: r.path, deleted: false });
     return this;
   }
   set(ref: DocRef, data: Data, opts: WriteOptions = {}): this {
@@ -479,16 +533,21 @@ class FsTxn implements Tx {
     const r = refOf(this.a, ref);
     if (opts.ifVersion === 0) this.mustNotExist(r);
     apply(this.a, this.t, { kind: "set", ref: r, data });
+    this.written.push({ path: r.path, deleted: false });
     return this;
   }
   update(ref: DocRef, fields: Data, opts: WriteOptions = {}): this {
     checkVersion("update", opts);
-    apply(this.a, this.t, { kind: "update", ref: refOf(this.a, ref), data: fields });
+    const r = refOf(this.a, ref);
+    apply(this.a, this.t, { kind: "update", ref: r, data: fields });
+    this.written.push({ path: r.path, deleted: false });
     return this;
   }
   delete(ref: DocRef, opts: WriteOptions = {}): this {
     checkVersion("delete", opts);
-    apply(this.a, this.t, { kind: "delete", ref: refOf(this.a, ref) });
+    const r = refOf(this.a, ref);
+    apply(this.a, this.t, { kind: "delete", ref: r });
+    this.written.push({ path: r.path, deleted: true });
     return this;
   }
 }
