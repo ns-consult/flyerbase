@@ -51,6 +51,8 @@ preview environment for numbers you can plan with, and record them here.
 
 ## What sharding would change
 
+The proposal is [ADR-0013](adr/0013-commit-log-sharding.md).
+
 - A database would map to several streams by document path hash, each
   with its own leader, so writes to different shards no longer queue on
   one leader.
