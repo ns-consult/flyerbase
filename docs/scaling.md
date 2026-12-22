@@ -49,6 +49,41 @@ acknowledge, and no request crosses a network or the gateway. Expect a
 three replica stream to be slower per write. Run the bench against a
 preview environment for numbers you can plan with, and record them here.
 
+## Turn on sharding
+
+Set the shard count when the database is created, and never change it
+afterwards (resharding is a replay into a new database, ADR-0013):
+
+```yaml
+data:
+  shards: 4   # a power of two; flyerbase-data -shards=4
+realtime:
+  enabled: false
+archive:
+  enabled: false
+vectors:
+  enabled: false
+```
+
+What works today with more than one shard:
+
+- Every write goes to the stream of its top-level document's shard,
+  `FB_{P}_{E}_DB_{D}_S{k}`, so writes to different top-level documents
+  no longer queue on one leader.
+- Versions stay numbers: `seq * shards + shard`. With one shard that is the
+  plain sequence, so clients do not change.
+- A batch or transaction must stay inside one top-level document and its
+  subcollections; one that spans shards is a 400.
+- Each projection generation runs one materializer per shard, and a read
+  with `minVersion` waits on the shard its version names.
+
+Not yet sharded, so the chart refuses them with more than one shard:
+realtime listeners, the log archive (and Iceberg) and vector indexes.
+Document triggers and agent triggers still read the unsharded stream, so
+do not use them on a sharded database yet. A query's `minVersion` waits on
+one shard only; a session that writes to several shards and then queries
+should pass the version of the write it needs to see.
+
 ## What sharding would change
 
 The proposal is [ADR-0013](adr/0013-commit-log-sharding.md).

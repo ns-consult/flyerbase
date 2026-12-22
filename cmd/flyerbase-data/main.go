@@ -49,6 +49,7 @@ func run() error {
 	env := flag.String("env", "dev", "environment")
 	db := flag.String("database", "default", "database")
 	replicas := flag.Int("replicas", 1, "commit log stream replicas")
+	shards := flag.Int("shards", 1, "commit log shards of the database, a power of two (ADR-0013); every replica must use the same number, and it cannot change once the database has data")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post,events=Event")
 	approvals := flag.String("approvals", "", "collection whose new documents are approvals (approval.v1.granted / denied events), e.g. approvals")
 	materialize := flag.Bool("materialize", true, "run the projection materializer in this process")
@@ -112,8 +113,19 @@ func run() error {
 	}
 	defer pool.Close()
 
+	if err := checkShards(*shards, *archiveOn, *vectorsFile != ""); err != nil {
+		return err
+	}
 	log := &commitlog.Log{JS: js, Scope: scope}
-	if err := log.Ensure(ctx, *replicas); err != nil {
+	var sharded *commitlog.Sharded
+	if *shards > 1 {
+		if sharded, err = commitlog.NewSharded(js, scope, *shards, 0, 0); err != nil {
+			return err
+		}
+		if err := sharded.Ensure(ctx, *replicas); err != nil {
+			return fmt.Errorf("streams: %w", err)
+		}
+	} else if err := log.Ensure(ctx, *replicas); err != nil {
 		return fmt.Errorf("stream: %w", err)
 	}
 	store := &projection.Store{Pool: pool}
@@ -144,7 +156,7 @@ func run() error {
 			// One materializer per active generation, so a rebuild started with
 			// `flyerbase projection rebuild` is picked up here, and the previous
 			// generation keeps running for rollback until it is dropped.
-			sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes}
+			sup := &projection.Supervisor{JS: js, Scope: scope, Store: store, Indexes: indexes, Shards: *shards}
 			if *archiveOn {
 				bucket := *s3Bucket
 				if bucket == "" {
@@ -229,7 +241,7 @@ func run() error {
 		}()
 	}
 	api := &dataapi.API{
-		Log: log, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types,
+		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types,
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		Indexes:            indexes, AllowUnindexed: *allowUnindexed,

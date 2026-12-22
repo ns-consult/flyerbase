@@ -95,3 +95,106 @@ func TestShardMaterializerReadsItsStream(t *testing.T) {
 		t.Errorf("unsharded stream %s prefix %s", m.stream(), m.prefix())
 	}
 }
+
+// TestSupervisorShards supervises a four-shard database: every generation
+// gets a materializer per shard, a new generation catches up on every
+// shard, and dropping a generation removes its consumer from every shard
+// stream and its applied rows.
+func TestSupervisorShards(t *testing.T) {
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	const n = 4
+	sh, err := commitlog.NewSharded(js, scope, n, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	st := &Store{Pool: pool}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- (&Supervisor{JS: js, Scope: scope, Store: st, Poll: 50 * time.Millisecond, Shards: n}).Run(sctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	heads := map[int]uint64{}
+	for i := range 20 {
+		p := "posts/s" + commitlog.FormatSeq(uint64(i))
+		e, _ := event.New(event.DocumentCreated, "documents/"+p,
+			event.Origin{Source: "//flyerbase/test", AuthType: event.AuthUser, AuthID: "alice"},
+			event.DocumentData{New: map[string]any{"i": i}})
+		v, err := sh.Append(ctx, p, 0, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		heads[v.Shard] = max(heads[v.Shard], v.Seq)
+	}
+	waitShards := func(gen int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for k, seq := range heads {
+			for {
+				a, err := st.ShardApplied(ctx, gen, k)
+				if err == nil && a >= seq {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("generation %d shard %d at %d, want %d (%v)", gen, k, a, seq, err)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}
+	waitShards(1)
+	g, err := st.NewGeneration(ctx, StateActive, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitShards(g)
+	var rows int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM `+Table(g)).Scan(&rows)
+	if rows != 20 {
+		t.Errorf("generation %d has %d rows, want 20", g, rows)
+	}
+	if err := st.Switch(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkDropping(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		gens, _ := st.Generations(ctx)
+		if len(gens) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("generation 1 not dropped: %+v", gens)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	shards, _ := scope.Shards(n)
+	for _, s := range shards {
+		if _, err := js.Consumer(ctx, s.Stream(), Durable(1)); err == nil {
+			t.Errorf("generation 1 consumer still on %s", s.Stream())
+		}
+		if _, err := js.Consumer(ctx, s.Stream(), Durable(g)); err != nil {
+			t.Errorf("generation %d consumer missing on %s: %v", g, s.Stream(), err)
+		}
+	}
+	var left int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM projection_shard_applied WHERE gen = 1`).Scan(&left)
+	if left != 0 {
+		t.Errorf("%d applied rows left for generation 1", left)
+	}
+}

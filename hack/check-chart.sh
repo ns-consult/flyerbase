@@ -63,6 +63,14 @@ grep -qF 'runtimeClassName: gvisor' <<<"$SBX" || { echo "sandbox pods lack runti
 if render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true --set tools.enabled=false >/dev/null 2>&1; then
   echo "sandbox rendered without the tool proxy" >&2; exit 1
 fi
+echo "-- shards"
+SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.enabled=false --set archive.enabled=false --set vectors.enabled=false)
+check <<<"$SH"
+grep -qF -- '-shards=4' <<<"$SH" || { echo "data.shards did not render -shards" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shards'; then echo "-shards rendered with one shard" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 >/dev/null 2>&1; then
+  echo "rendered shards with realtime on" >&2; exit 1
+fi
 echo "-- missing rules must fail"
 if render --set storage.bucket=b >/dev/null 2>&1; then echo "rendered without rules" >&2; exit 1; fi
 echo "-- hosting without hosts must fail"
