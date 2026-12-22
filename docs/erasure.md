@@ -117,5 +117,13 @@ else's document is not found. So never use emails or names as uids or
 document ids. Map each collection that holds personal data, or set a
 retention for it.
 
-Not built yet: erasing the objects, relationship tuples, messaging tokens
-and agent sessions (#292), identity (#293) and the archive rewrite (#294).
+For a user request the worker also secure-deletes the user's device
+tokens from the messaging registry: each token still registered to them,
+its topic memberships, and every link from the user to a token (old
+unregistered ones too, since they name the uid). A token that moved to
+another user stays with that user. `completed.messaging` counts the
+messages removed. Sends and receipts age out of the messages stream after
+7 days, well inside the window.
+
+Not built yet: erasing the objects, relationship tuples and agent sessions
+(#292), identity (#293) and the archive rewrite (#294).

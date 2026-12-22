@@ -11,6 +11,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/messaging"
 )
 
 var personalMap = map[string]dataapi.Governance{
@@ -108,7 +109,18 @@ func TestWorkerErasesAUser(t *testing.T) {
 	if err := (&Worker{Ledger: l, Eraser: f.er}).Process(ctx, id); err == nil || !strings.Contains(err.Error(), "personal data map") {
 		t.Fatalf("worker without a map: %v", err)
 	}
-	w := &Worker{Ledger: l, Eraser: f.er, Map: &Map{Store: f.store, Governance: personalMap}}
+	msg := &messaging.Env{JS: f.js, Project: scope.Project, Env: scope.Env}
+	if err := msg.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	o := event.Origin{Source: "//test", AuthType: event.AuthUser, AuthID: "u1"}
+	if _, err := msg.Register(ctx, messaging.FCM, "phone", "u1", o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := msg.Register(ctx, messaging.FCM, "other", "u2", o); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{Ledger: l, Eraser: f.er, Map: &Map{Store: f.store, Governance: personalMap}, Messaging: msg}
 	if err := w.Process(ctx, id); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +135,13 @@ func TestWorkerErasesAUser(t *testing.T) {
 	}
 	var c Completed
 	_ = json.Unmarshal(evs[2].Data, &c)
-	if c.Documents != 5 || !slices.Contains(c.Residuals, "1 storage objects (#292)") || !slices.Contains(c.Residuals, "unmapped collections: audit, posts, venues") {
+	if ids, _ := msg.UserTokens(ctx, "u1"); len(ids) != 0 {
+		t.Errorf("u1 tokens left: %v", ids)
+	}
+	if ids, _ := msg.UserTokens(ctx, "u2"); len(ids) != 1 {
+		t.Errorf("u2 tokens: %v", ids)
+	}
+	if c.Messaging != 2 || c.Documents != 5 || !slices.Contains(c.Residuals, "1 storage objects (#292)") || !slices.Contains(c.Residuals, "unmapped collections: audit, posts, venues") {
 		t.Errorf("completed %+v", c)
 	}
 	if strings.Contains(string(evs[2].Data), "u1") {

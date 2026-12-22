@@ -14,6 +14,7 @@
   "dataschema": "https://flyerbase.dev/schemas/events/erasure.v1.planned.schema.json",
   "data": {
     "request": "01JFB6Y3M0X9T7QH2K4W8ZC5RV",
+    "user": "u1",
     "documents": ["comments/c9", "users/u1", "users/u1/settings/s"],
     "objects": ["uploads/flyers/f3"],
     "unmapped": ["venues"]
