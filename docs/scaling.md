@@ -93,8 +93,10 @@ What works today with more than one shard:
   `ordered` trigger is ordered per top-level document tree.
 
 Not yet sharded, so the chart refuses them with more than one shard:
-realtime listeners and the Iceberg table over the archive. Replaying a
-document trigger for a rollout reads the unsharded stream only. A query's `minVersion` waits on
+realtime listeners and the Iceberg table over the archive.
+`flyerbase replay -shards N` replays a document trigger from every shard,
+sharing `-limit` between them; start the slice with `-from-time`, since each
+shard has its own sequence. A query's `minVersion` waits on
 one shard only; a session that writes to several shards and then queries
 should pass the version of the write it needs to see.
 

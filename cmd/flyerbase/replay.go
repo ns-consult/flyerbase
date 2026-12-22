@@ -34,6 +34,8 @@ Flags:
   -types a,b          only these event types
   -from-seq N | -from-time T     where the slice starts (default: the first event)
   -limit 100          the most events to replay
+  -shards N           the database's commit log shards (ADR-0013): a document
+                      trigger is read from every shard; use -from-time
   -timeout 30s        per dry run
   -markdown           print a pull request comment instead of a summary
   -title T            the comment's heading
@@ -67,6 +69,7 @@ func replayCmd(args []string) error {
 	fromSeq := fs.Uint64("from-seq", 0, "first stream sequence")
 	fromTime := fs.String("from-time", "", "first event time, RFC 3339")
 	limit := fs.Int("limit", 100, "most events")
+	shards := fs.Int("shards", 1, "commit log shards of the database")
 	timeout := fs.Duration("timeout", 30*time.Second, "per dry run")
 	markdown := fs.Bool("markdown", false, "print a PR comment")
 	title := fs.String("title", "", "comment heading")
@@ -89,7 +92,7 @@ func replayCmd(args []string) error {
 		tr.Types = strings.Split(*types, ",")
 	}
 	tr.Timeout = *timeout
-	r := dispatch.Replay{Trigger: tr, StableURL: *stableURL, CandidateURL: *candURL, FromSeq: *fromSeq, Limit: *limit,
+	r := dispatch.Replay{Trigger: tr, StableURL: *stableURL, CandidateURL: *candURL, FromSeq: *fromSeq, Limit: *limit, Shards: *shards,
 		Client: &http.Client{}}
 	if *fromTime != "" {
 		if r.FromTime, err = time.Parse(time.RFC3339, *fromTime); err != nil {
