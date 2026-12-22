@@ -1,0 +1,40 @@
+// Sandbox tests: who may run code (ADR-0012). Same entities as the tool proxy.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Agent = {
+  roles: Set<String>,
+  scopes: Set<String>,
+  hops: Long,
+  revision: String,
+  onBehalfOf?: String,
+};
+entity Guest;
+
+// One tool of one MCP server: id "{server}#{tool}".
+entity Tool = {
+  server: String,
+  name: String,
+  readOnly: Bool,
+};
+
+// A person's decision on a risk: high tool call (docs/agents.md, Approvals).
+entity Approval = {
+  decision: String,
+  agent: String,
+  tool: String,
+};
+
+type RequestContext = {
+  now: datetime,
+  hops?: Long,
+  onBehalfOf?: String,
+  approval?: Approval,         // the approval the call runs under
+};
+
+action callTool appliesTo {
+  principal: [User, Agent],
+  resource: [Tool],
+  context: RequestContext,
+};
