@@ -258,6 +258,21 @@ jobs:
       - name: Lint and validate deploy/charts
         run: hack/check-chart.sh
 
+  sandbox-image:
+    name: Sandbox runtime image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install gVisor
+        run: |
+          source deploy/dev/versions.env
+          curl -fsSL "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64/gvisor.tar.bz2" | sudo tar -xj -C /usr/local/bin
+          echo '{"runtimes":{"runsc":{"path":"/usr/local/bin/runsc"}}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+      - name: Build and smoke-test deploy/sandbox/Dockerfile under gVisor
+        run: RUNTIME=runsc hack/sandbox-image-smoke.sh
+
   edge:
     name: Edge manifests
     runs-on: ubuntu-latest
