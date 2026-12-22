@@ -148,3 +148,28 @@ func TestShardDocumentPattern(t *testing.T) {
 		t.Errorf("unsharded pattern %q", f)
 	}
 }
+
+func TestShardRebase(t *testing.T) {
+	db := Scope{Project: "demo", Env: "dev", Database: "default"}
+	f, err := db.DocumentPattern("posts/{id}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := Shard{Scope: db, K: 3, N: 4}.Rebase(f)
+	if want := "fb.demo.dev.db.default.shard.3.doc.posts.*"; !ok || got != want {
+		t.Errorf("Rebase = %q %v, want %q", got, ok, want)
+	}
+	for _, bad := range []string{"fb.demo.dev.db.default.readcheck.>", "fb.demo.dev.db.other.doc.posts.*", "fb.demo.dev.storage.x.>"} {
+		if _, ok := (Shard{Scope: db, K: 0, N: 4}).Rebase(bad); ok {
+			t.Errorf("Rebase(%q) accepted", bad)
+		}
+	}
+	if s, ok := DocumentScope("demo", "dev", f); !ok || s != db {
+		t.Errorf("DocumentScope(%q) = %v %v", f, s, ok)
+	}
+	for _, bad := range []string{"fb.demo.dev.db.default.readcheck.x", "fb.demo.prod.db.default.doc.posts.*", "fb.demo.dev.obj.b.>", "fb.demo.dev.db.default.doc"} {
+		if _, ok := DocumentScope("demo", "dev", bad); ok {
+			t.Errorf("DocumentScope(%q) accepted", bad)
+		}
+	}
+}

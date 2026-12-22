@@ -80,11 +80,14 @@ What works today with more than one shard:
   generation replays each shard from its own segments.
 - Vector indexes run one indexer per shard into the same index, so
   `POST /v1/search` finds documents of every shard.
+- The dispatcher runs each document trigger (Functions and agents) as one
+  consumer per shard, `{trigger}_s{k}`. The function's `concurrency`,
+  `maxAckPending` and `rateLimit` are split between the shards, and an
+  `ordered` trigger is ordered per top-level document tree.
 
 Not yet sharded, so the chart refuses them with more than one shard:
-realtime listeners and the Iceberg table over the archive.
-Document triggers and agent triggers still read the unsharded stream, so
-do not use them on a sharded database yet. A query's `minVersion` waits on
+realtime listeners and the Iceberg table over the archive. Replaying a
+document trigger for a rollout reads the unsharded stream only. A query's `minVersion` waits on
 one shard only; a session that writes to several shards and then queries
 should pass the version of the write it needs to see.
 

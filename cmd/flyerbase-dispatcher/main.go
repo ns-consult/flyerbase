@@ -46,6 +46,7 @@ func run() error {
 	config := flag.String("config", "/etc/flyerbase/triggers.json", "trigger config file, reloaded on change")
 	poll := flag.Duration("poll", 5*time.Second, "how often to check the config file")
 	replicas := flag.Int("replicas", 1, "dead letter stream replicas")
+	shards := flag.Int("shards", 1, "commit log shards of each database (ADR-0013); document triggers get one consumer per shard")
 	bucket := flag.String("rollouts-bucket", "", "KV bucket of release pointers (FB_{PROJECT}_{ENV}_ROLLOUTS); empty disables canary splits")
 	flag.Parse()
 
@@ -160,6 +161,10 @@ func run() error {
 		ts, specs := dispatch.WithSchedules(schedules, ts)
 		if ts, err = dispatch.WithQueues(queues, ts); err != nil {
 			slog.Error("task queues", "err", err)
+			return
+		}
+		if ts, err = dispatch.WithShards(*project, *env, *shards, ts); err != nil {
+			slog.Error("document shards", "err", err)
 			return
 		}
 		if err := schedules.Apply(ctx, specs); err != nil {

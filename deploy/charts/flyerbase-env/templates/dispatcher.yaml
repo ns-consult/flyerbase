@@ -41,6 +41,9 @@ spec:
             - -nats={{ .Values.nats.url }}
             - -config=/etc/flyerbase/triggers.json
             - -replicas={{ .Values.nats.replicas }}
+            {{- if gt (int .Values.data.shards) 1 }}
+            - -shards={{ .Values.data.shards }}
+            {{- end }}
             {{- if ne $bucket "-" }}
             - -rollouts-bucket={{ $bucket }}
             {{- end }}

@@ -66,7 +66,7 @@ const (
 // route chooses where an event goes. key is the partition key, else the
 // event subject, else its id.
 func (w *worker) route(key string) (u, target string, s *Split) {
-	s = w.d.split(w.t.Name)
+	s = w.d.split(w.t.base())
 	if s == nil {
 		return w.t.URL, targetDefault, nil
 	}
@@ -94,12 +94,12 @@ func (w *worker) mirror(ctx context.Context, s *Split, raw []byte, md *jetstream
 	start := time.Now()
 	res, _, _, out := w.deliver(ctx, s.CandidateURL, raw, md, true)
 	mctx := context.WithoutCancel(ctx)
-	w.d.metrics.record(mctx, w.t.Name, targetShadow, res, time.Since(start))
+	w.d.metrics.record(mctx, w.t.base(), targetShadow, res, time.Since(start))
 	st := <-stableC
 
 	result, sw, cw := compareDryRuns(st.res, st.out, res, out)
 	w.d.metrics.comparisons.Add(mctx, 1, metric.WithAttributes(
-		attribute.String("trigger", w.t.Name), attribute.String("result", result)))
+		attribute.String("trigger", w.t.base()), attribute.String("result", result)))
 	if result == comparisonDiffer {
 		w.log.Info("shadow writes differ", "rollout", s.Rollout, "stable", s.Traffic.Stable,
 			"candidate", s.Traffic.Candidate, "stableWrites", sw, "candidateWrites", cw)
