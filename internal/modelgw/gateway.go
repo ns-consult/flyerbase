@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -45,7 +46,12 @@ type Gateway struct {
 	// chain (the trigger's correlation id), so agents reacting to each
 	// other's results cannot spend without bound. 0 means unlimited.
 	CorrelationBudget int
-	Budget            BudgetStore
+	// Swarms with a token budget: every member agent's calls also draw on
+	// the swarm's count for the current window (v1alpha1.SwarmBudget).
+	Swarms []*v1alpha1.Swarm
+	// Now is the clock swarm windows are cut by. Nil: time.Now.
+	Now    func() time.Time
+	Budget BudgetStore
 	// JS, when set, receives a model.v1.usage event per call and a
 	// budget.v1.exhausted event when a session runs out.
 	JS           jetstream.JetStream
@@ -110,6 +116,7 @@ type budgetLine struct {
 	key   string
 	limit int // 0: counted, not limited
 	scope string
+	swarm *v1alpha1.Swarm // scope swarm
 }
 
 // budgetLines are the session's counter, always first, and, with
@@ -122,6 +129,12 @@ func (g *Gateway) budgetLines(p caller.Principal, session, correlation string) [
 	lines := []budgetLine{{key: p.ID + "/" + session, limit: limit, scope: "session"}}
 	if g.CorrelationBudget > 0 && correlation != "" {
 		lines = append(lines, budgetLine{key: "correlation/" + correlation, limit: g.CorrelationBudget, scope: "correlation"})
+	}
+	for _, sw := range g.Swarms {
+		if _, ok := sw.Member(p.ID); !ok || sw.Spec.Budget.Tokens <= 0 {
+			continue
+		}
+		lines = append(lines, budgetLine{key: swarmKey(sw, g.now()), limit: sw.Spec.Budget.Tokens, scope: "swarm", swarm: sw})
 	}
 	return lines
 }
@@ -139,6 +152,13 @@ func (g *Gateway) check(ctx context.Context, p caller.Principal, session, correl
 			return 0, err
 		}
 		if used >= l.limit {
+			if l.scope == "swarm" {
+				g.emit(ctx, p, event.SwarmBudgetExhausted, session, map[string]any{
+					"swarm": l.swarm.Metadata.Name, "agent": p.ID, "session": session, "used": used, "limit": l.limit,
+					"window": l.swarm.BudgetWindow().String(),
+				})
+				return 0, fmt.Errorf("%w: swarm %s used %d of %d tokens this window", ErrBudget, l.swarm.Metadata.Name, used, l.limit)
+			}
 			data := map[string]any{"session": session, "used": used, "limit": l.limit, "scope": l.scope}
 			what := "session " + session
 			if l.scope == "correlation" {
@@ -172,6 +192,20 @@ func (g *Gateway) spend(ctx context.Context, lines []budgetLine, n int) (session
 		}
 	}
 	return session, left, nil
+}
+
+func (g *Gateway) now() time.Time {
+	if g.Now != nil {
+		return g.Now()
+	}
+	return time.Now()
+}
+
+// swarmKey is the swarm's counter for the window holding t. Windows are
+// cut from the Unix epoch, so every gateway replica agrees on them.
+func swarmKey(sw *v1alpha1.Swarm, t time.Time) string {
+	w := sw.BudgetWindow()
+	return fmt.Sprintf("swarm/%s/%d", sw.Metadata.Name, t.Truncate(w).Unix())
 }
 
 func (g *Gateway) emit(ctx context.Context, p caller.Principal, typ, session string, data any) {

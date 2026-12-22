@@ -208,6 +208,22 @@ func TestHopLimitStopsLoops(t *testing.T) {
 	}
 }
 
+// A swarm's maxHops lowers the member's own limit, never raises it.
+func TestSwarmCapsHops(t *testing.T) {
+	rt, sc, _ := setup(t, nil)
+	rt.Swarm = &v1alpha1.Swarm{Spec: v1alpha1.SwarmSpec{MaxHops: 1}}
+	if ended, err := rt.Handle(context.Background(), trigger(t, 1)); err != nil || ended.Outcome != Loop {
+		t.Fatalf("%+v %v", ended, err)
+	}
+	if len(sc.Calls) != 0 {
+		t.Fatal("a trigger past the swarm's hop limit reached the model")
+	}
+	rt.Swarm.Spec.MaxHops = 50
+	if ended, err := rt.Handle(context.Background(), trigger(t, DefaultMaxHops)); err != nil || ended.Outcome != Loop {
+		t.Fatalf("a swarm raised the member's limit: %+v %v", ended, err)
+	}
+}
+
 func TestBudgetEndsTheSession(t *testing.T) {
 	rt, _, _ := setup(t, nil)
 	rt.Model.(direct).g.DefaultBudget = 10 // the first turn alone uses 15

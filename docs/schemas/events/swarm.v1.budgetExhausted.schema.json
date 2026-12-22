@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/swarm.v1.budgetExhausted.schema.json",
+  "title": "dev.flyerbase.swarm.v1.budgetExhausted data",
+  "description": "A member of a swarm asked the model gateway for more after the swarm used its shared token budget for the current window (Swarm spec.budget).",
+  "type": "object",
+  "required": [
+    "swarm",
+    "agent",
+    "session",
+    "used",
+    "limit",
+    "window"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "swarm": {
+      "description": "The Swarm's name.",
+      "type": "string",
+      "minLength": 1
+    },
+    "agent": {
+      "description": "The member agent whose call was refused.",
+      "type": "string",
+      "minLength": 1
+    },
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "used": {
+      "description": "Tokens the swarm used in this window.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "window": {
+      "description": "The budget's window, as a Go duration such as 24h0m0s.",
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

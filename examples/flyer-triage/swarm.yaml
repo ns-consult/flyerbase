@@ -1,0 +1,16 @@
+# The flyer triage agents as one swarm (docs/agents.md#swarms): together they
+# may spend at most 200k model tokens a day, and a chain inside the swarm
+# stops at 4 agents deep.
+apiVersion: flyerbase.dev/v1alpha1
+kind: Swarm
+metadata: { name: flyer-triage }
+spec:
+  members:
+    - { agent: flyer-extractor, roles: [extract] }
+    - { agent: flyer-checker, roles: [check] }
+  board: { collection: boards }
+  roles:
+    - { name: extract }
+    - { name: check, lease: 2m }
+  budget: { tokens: 200000, window: 24h }
+  maxHops: 4

@@ -250,6 +250,9 @@ token whose audience is the Auth API; it never holds a user's token.
   trigger's correlation id with each call, so agents that react to each other's
   results share one budget instead of each starting fresh. An answer is capped
   at what is left on the tighter of the two;
+- with `-swarms` (chart `modelgw.swarms`), also caps every member of a
+  [Swarm](#swarms) with a `budget.tokens` at the swarm's shared count for the
+  current window, and records `swarm.v1.budgetExhausted` when it runs out;
 - records `model.v1.usage` per call and `budget.v1.exhausted` when a session
   or a chain runs out (`scope` `session` or `correlation`), on `fb.{p}.{e}.agent.{agent}.usage`, so cost per step, session,
   agent and user is a query over events;
@@ -375,6 +378,56 @@ Agents search with the `data.search` platform tool, which a grant can limit to
 [MCP](#mcp-tools). Apps call it with the web SDK's `collection(c).search(text)`, and
 `flyerbase-emulator -vectors specs.json` serves it locally with the `hash`
 provider.
+
+## Swarms
+
+A `Swarm` groups agents around shared state, as in
+[section 4 of the agents spec](architecture/agents.md#4-swarm-coordination).
+It is a manifest like `Agent` and `Model`, loaded with `v1alpha1.LoadSwarm`
+([`swarm_types.go`](../api/v1alpha1/swarm_types.go)). Issue #241 tracks the
+parts that act on it.
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Swarm
+metadata: { name: triage }
+spec:
+  members:                                # Agent names and the roles they work
+    - { agent: flyer-extractor, roles: [extract] }
+    - { agent: flyer-checker, roles: [check] }
+  board: { collection: boards }           # the shared blackboard
+  roles:
+    - { name: extract }                   # lease defaults to 5m
+    - { name: check, lease: 90s }
+  budget: { tokens: 200000, window: 24h } # shared by every member session
+  maxHops: 6                              # lowers members' own delegation.maxHops
+```
+
+The model gateway enforces `budget`: every model call and embedding of a
+member's session draws on the swarm's count for the current window, cut from
+the Unix epoch so every replica agrees. Give the gateway the manifests with
+`-swarms DIR` (chart `modelgw.swarms`, file name to YAML).
+
+**Board tools.** Run a member with `-swarm swarm.yaml` and grant it any of
+the board tools in `spec.tools` (`platform: swarm.post` and so on). The board
+is documents in `board.collection`, written through the Data API with the
+member's own credentials, so the rules decide who reads and writes it, and
+members see each other's posts through document triggers on that collection.
+
+| Tool | Does |
+|---|---|
+| `swarm.post` | Writes `{board}/{id}` with `topic`, `data` and `author`. With a `role`, the post is a task (`status: open`) for that role. Without an id, one is derived from the call, so a retried step does not post twice. |
+| `swarm.claim` | Claims an open task for one of the member's roles with a conditional write on the version it read: of members racing for a task exactly one gets `claimed: true`, the rest get `claimed: false` and a reason. A claim holds for its role's `lease`; after that another member may take the task over. |
+| `swarm.complete` | Sets `status: done` and `result` on a task the member holds. |
+
+Reads may trail the commit log by a moment. A stale read can only make a
+claim lose, never let two win, because the write is conditional on the
+version read; the tools read again a few times before giving up. `-swarm`
+also lowers the member's hop limit to the swarm's `maxHops`.
+
+Validation refuses a member listed twice, a member role that is not declared,
+a declared role no member takes (its tasks would never be claimed), and
+leases, windows and hop limits out of range.
 
 ## Prompt and model changes
 

@@ -66,6 +66,7 @@ type options struct {
 	dataURL, storageURL, gatewayURL *string
 	authURL, saToken, toolsURL      *string
 	approvals                       *string
+	swarm                           *string
 	replicas                        *int
 }
 
@@ -84,6 +85,7 @@ func newOptions(name string) *options {
 		toolsURL:   fs.String("tools-url", "", "tool proxy (flyerbase-tools) base URL; MCP tools go through it, with a rules decision per call. Empty: connect to MCP servers directly"),
 		approvals:  fs.String("approvals", DefaultApprovals, "collection holding approvals of risk: high tool calls"),
 		replicas:   fs.Int("replicas", 1, "agents stream replicas"),
+		swarm:      fs.String("swarm", "", "Swarm manifest the agent is a member of: grants the board tools swarm.post, swarm.claim and swarm.complete, and caps hops at its maxHops"),
 	}
 	fs.Var(&o.candidates, "candidate", "another revision's Agent manifest (repeatable)")
 	return o
@@ -92,6 +94,13 @@ func newOptions(name string) *options {
 // runtimes loads the stable manifest and every candidate.
 func (o *options) runtimes(ctx context.Context, custom Custom, js jetstream.JetStream) ([]*Runtime, error) {
 	var out []*Runtime
+	var sw *v1alpha1.Swarm
+	if *o.swarm != "" {
+		var err error
+		if sw, err = v1alpha1.LoadSwarm(*o.swarm); err != nil {
+			return nil, err
+		}
+	}
 	for _, f := range append([]string{*o.file}, o.candidates...) {
 		a, err := v1alpha1.LoadAgent(f)
 		if err != nil {
@@ -109,6 +118,15 @@ func (o *options) runtimes(ctx context.Context, custom Custom, js jetstream.JetS
 		for k, v := range mcpTools {
 			all[k] = v
 		}
+		if sw != nil {
+			board, err := SwarmTools(sw, a.Metadata.Name, nil)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f, err)
+			}
+			for k, v := range board {
+				all[k] = v
+			}
+		}
 		tools, err := BuildTools(a, all)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
@@ -119,6 +137,7 @@ func (o *options) runtimes(ctx context.Context, custom Custom, js jetstream.JetS
 			DataURL: *o.dataURL, StorageURL: *o.storageURL,
 			Model:  Gateway{URL: *o.gatewayURL},
 			Tokens: tokens, Approvals: *o.approvals,
+			Swarm: sw,
 		}
 		if err := rt.Ensure(ctx, *o.replicas); err != nil {
 			return nil, err

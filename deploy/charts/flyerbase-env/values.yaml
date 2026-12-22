@@ -224,6 +224,9 @@ modelgw:
   # Tokens shared by every agent session caused by one event chain (its
   # correlation id), a cap on agents reacting to each other. 0: unlimited.
   correlationBudget: 0
+  # Swarm manifests, file name -> YAML (docs/agents.md#swarms). Members of a
+  # swarm with budget.tokens share that budget per window.
+  swarms: {}
   # Secret with provider credentials as env, such as ANTHROPIC_API_KEY.
   credentialsSecret: ""
   # The gateway's own Kubernetes service account. On GKE, flyerbase-infra

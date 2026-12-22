@@ -61,6 +61,8 @@ type httpClient struct {
 	http  *http.Client
 	creds Credentials
 	cause *dataapi.Cause
+	// ifMatch, when set, makes the write conditional on this version.
+	ifMatch string
 }
 
 func (c httpClient) do(ctx context.Context, method, path string, in, out any) error {
@@ -84,6 +86,9 @@ func (c httpClient) do(ctx context.Context, method, path string, in, out any) er
 	}
 	if c.cause != nil {
 		c.cause.SetHeaders(req.Header)
+	}
+	if c.ifMatch != "" {
+		req.Header.Set("If-Match", c.ifMatch)
 	}
 	hc := c.http
 	if hc == nil {

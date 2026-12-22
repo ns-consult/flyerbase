@@ -73,6 +73,9 @@ type Runtime struct {
 	// Approvals is the collection holding approvals of risk: high tool
 	// calls (default "approvals").
 	Approvals string
+	// Swarm, when the agent is a member of one, lowers the hop limit to
+	// the swarm's maxHops (docs/agents.md#swarms).
+	Swarm *v1alpha1.Swarm
 }
 
 // Step is the payload of agent.v1.step and agent.v1.shadowStep: one model
@@ -167,6 +170,9 @@ func (rt *Runtime) Handle(ctx context.Context, trigger *event.Event) (_ *Ended, 
 	maxHops := rt.Agent.Spec.Delegation.MaxHops
 	if maxHops == 0 {
 		maxHops = DefaultMaxHops
+	}
+	if rt.Swarm != nil && rt.Swarm.Spec.MaxHops > 0 && rt.Swarm.Spec.MaxHops < maxHops {
+		maxHops = rt.Swarm.Spec.MaxHops
 	}
 	if trigger.Hops+1 > maxHops {
 		rt.publish(ctx, s, event.SwarmLoopDetected, "", map[string]any{
