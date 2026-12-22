@@ -20,4 +20,4 @@ images:
     digest: sha256:3024825c1cf2feba5242b2d74bab2bf78814f1fe8850e85e581bdf6909ce6246
   - name: flyer-publisher
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-publisher
-    digest: sha256:63c0ab3d281452b985787ff971e9b78e8e2b04c3936c1def1f163794bb0aebf1
+    digest: sha256:38bb2ac25759ed43dd34aa88c12f52bf0ef8830c3aa4253073cb0df523f1e94d
