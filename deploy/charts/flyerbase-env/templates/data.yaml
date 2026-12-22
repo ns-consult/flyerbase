@@ -1,3 +1,8 @@
+{{- if gt (int .Values.data.shards) 1 }}
+{{- if or .Values.realtime.enabled .Values.archive.enabled .Values.vectors.enabled }}
+{{- fail "data.shards above 1 needs realtime, archive and vectors disabled: they read one stream per database (ADR-0013)" }}
+{{- end }}
+{{- end }}
 {{- $ctx := dict "root" . "name" "flyerbase-data" -}}
 {{- if .Values.data.indexes }}
 apiVersion: v1
@@ -62,6 +67,9 @@ spec:
             - -database={{ .Values.database }}
             - -nats={{ .Values.nats.url }}
             - -replicas={{ .Values.nats.replicas }}
+            {{- if gt (int .Values.data.shards) 1 }}
+            - -shards={{ .Values.data.shards }}
+            {{- end }}
             - -rules=http://flyerbase-rules:8181
             - -pg=$(PG_URI)
             {{- if .Values.postgres.hibernate.enabled }}

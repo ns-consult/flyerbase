@@ -32,6 +32,24 @@ type Supervisor struct {
 	ArchivePrefix string
 	// OnStart, if set, is called with each materializer before it runs.
 	OnStart func(*Materializer)
+	// Shards is the database's shard count (ADR-0013). Above 1, every
+	// generation gets one materializer per shard. A generation's StartSeq
+	// is a sequence of one stream, so sharded generations ignore it and
+	// start from StartTime or the beginning.
+	Shards int
+}
+
+// shards lists the shards to materialize: the unsharded database as one
+// zero Shard, or each shard.
+func (s *Supervisor) shards() []subject.Shard {
+	if s.Shards <= 1 {
+		return []subject.Shard{{}}
+	}
+	all, err := s.Scope.Shards(s.Shards)
+	if err != nil {
+		return []subject.Shard{{}}
+	}
+	return all
 }
 
 // Run supervises until ctx is done.
@@ -48,7 +66,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		cancel context.CancelFunc
 		done   chan struct{}
 	}
-	runs := map[int]running{}
+	type key struct{ gen, shard int }
+	runs := map[key]running{}
 	defer func() {
 		for _, r := range runs {
 			r.cancel()
@@ -56,10 +75,12 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 	}()
 	stop := func(gen int) {
-		if r, ok := runs[gen]; ok {
-			r.cancel()
-			<-r.done
-			delete(runs, gen)
+		for k, r := range runs {
+			if k.gen == gen {
+				r.cancel()
+				<-r.done
+				delete(runs, k)
+			}
 		}
 	}
 	for {
@@ -79,37 +100,47 @@ func (s *Supervisor) Run(ctx context.Context) error {
 					log.Info("projection generation dropped", "generation", g.Gen)
 				}
 			case StateActive, StateScratch:
-				if r, ok := runs[g.Gen]; ok {
-					select {
-					case <-r.done: // stopped on an error: start it again
-						delete(runs, g.Gen)
-					default:
-						continue
+				indexed := false
+				for _, sh := range s.shards() {
+					k := key{g.Gen, sh.K}
+					if r, ok := runs[k]; ok {
+						select {
+						case <-r.done: // stopped on an error: start it again
+							delete(runs, k)
+						default:
+							continue
+						}
 					}
-				}
-				if err := s.Store.EnsureIndexes(ctx, g.Gen, s.Indexes, true); err != nil && ctx.Err() == nil {
-					log.Warn("projection supervisor: indexes", "generation", g.Gen, "err", err)
-				}
-				m := &Materializer{JS: s.JS, Scope: s.Scope, Store: s.Store, Gen: g.Gen, Logger: log, StartSeq: g.StartSeq, StartTime: g.StartTime,
-					Archive: s.Archive, ArchivePrefix: s.ArchivePrefix}
-				if s.OnStart != nil {
-					s.OnStart(m)
-				}
-				mctx, cancel := context.WithCancel(ctx)
-				done := make(chan struct{})
-				go func() {
-					defer close(done)
-					if err := m.Run(mctx); err != nil {
-						log.Error("materializer stopped", "generation", g.Gen, "err", err)
+					if !indexed {
+						indexed = true
+						if err := s.Store.EnsureIndexes(ctx, g.Gen, s.Indexes, true); err != nil && ctx.Err() == nil {
+							log.Warn("projection supervisor: indexes", "generation", g.Gen, "err", err)
+						}
 					}
-				}()
-				runs[g.Gen] = running{cancel, done}
-				log.Info("materializing projection generation", "generation", g.Gen, "state", g.State, "live", g.Live)
+					m := &Materializer{JS: s.JS, Scope: s.Scope, Store: s.Store, Gen: g.Gen, Logger: log, StartSeq: g.StartSeq, StartTime: g.StartTime,
+						Archive: s.Archive, ArchivePrefix: s.ArchivePrefix, Shard: sh}
+					if sh.N > 1 {
+						m.StartSeq = 0
+					}
+					if s.OnStart != nil {
+						s.OnStart(m)
+					}
+					mctx, cancel := context.WithCancel(ctx)
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						if err := m.Run(mctx); err != nil {
+							log.Error("materializer stopped", "generation", g.Gen, "shard", sh.K, "err", err)
+						}
+					}()
+					runs[k] = running{cancel, done}
+					log.Info("materializing projection generation", "generation", g.Gen, "shard", sh.K, "state", g.State, "live", g.Live)
+				}
 			}
 		}
-		for gen := range runs {
-			if !seen[gen] {
-				stop(gen)
+		for k := range runs {
+			if !seen[k.gen] {
+				stop(k.gen)
 			}
 		}
 		select {
@@ -121,8 +152,17 @@ func (s *Supervisor) Run(ctx context.Context) error {
 }
 
 func (s *Supervisor) drop(ctx context.Context, gen int) error {
-	err := s.JS.DeleteConsumer(ctx, s.Scope.Stream(), Durable(gen))
-	if err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+	for _, sh := range s.shards() {
+		stream := s.Scope.Stream()
+		if sh.N > 1 {
+			stream = sh.Stream()
+		}
+		err := s.JS.DeleteConsumer(ctx, stream, Durable(gen))
+		if err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+			return err
+		}
+	}
+	if _, err := s.Store.Pool.Exec(ctx, `DELETE FROM projection_shard_applied WHERE gen = $1`, gen); err != nil {
 		return err
 	}
 	return s.Store.DropGeneration(ctx, gen)
