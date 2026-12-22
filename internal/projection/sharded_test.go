@@ -3,9 +3,13 @@ package projection
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -196,5 +200,103 @@ func TestSupervisorShards(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM projection_shard_applied WHERE gen = 1`).Scan(&left)
 	if left != 0 {
 		t.Errorf("%d applied rows left for generation 1", left)
+	}
+}
+
+// TestShardedRebuildFromArchive archives each shard of a four-shard
+// database with its own archiver, lets every shard stream drop what was
+// archived, and builds a fresh projection: each shard's materializer
+// replays its shard's segments, then reads its stream.
+func TestShardedRebuildFromArchive(t *testing.T) {
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	const n = 4
+	sh, err := commitlog.NewSharded(js, scope, n, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	st := &Store{Pool: pool}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store := &memStore{}
+	appendDoc := func(p string) commitlog.Version {
+		e, _ := event.New(event.DocumentCreated, "documents/"+p,
+			event.Origin{Source: "//flyerbase/test", AuthType: event.AuthUser, AuthID: "alice"},
+			event.DocumentData{New: map[string]any{"p": p}})
+		v, err := sh.Append(ctx, p, 0, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	heads := map[int]uint64{}
+	for i := range 24 {
+		v := appendDoc("posts/r" + commitlog.FormatSeq(uint64(i)))
+		heads[v.Shard] = max(heads[v.Shard], v.Seq)
+	}
+	shards, _ := scope.Shards(n)
+	for _, s := range shards {
+		if heads[s.K] == 0 {
+			continue
+		}
+		actx, cancel := context.WithCancel(ctx)
+		got := make(chan archive.Segment, 20)
+		adone := make(chan error, 1)
+		go func() {
+			adone <- (&archive.Archiver{JS: js, Scope: scope, Shard: s, Store: store, Prefix: "arch", MaxRecords: 3, MaxAge: 50 * time.Millisecond,
+				OnSegment: func(sg archive.Segment) { got <- sg }}).Run(actx)
+		}()
+		timeout := time.After(10 * time.Second)
+	wait:
+		for {
+			select {
+			case sg := <-got:
+				if !strings.Contains(sg.Key, "/"+s.Stream()+"/") {
+					t.Errorf("shard %d segment key %s", s.K, sg.Key)
+				}
+				if sg.Last >= heads[s.K] {
+					break wait
+				}
+			case <-timeout:
+				t.Fatalf("shard %d not archived to %d", s.K, heads[s.K])
+			}
+		}
+		cancel()
+		if err := <-adone; err != nil {
+			t.Fatal(err)
+		}
+		stream, _ := js.Stream(ctx, s.Stream())
+		if err := stream.Purge(ctx, jetstream.WithPurgeSequence(heads[s.K]+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := appendDoc("posts/after")
+
+	sctx, scancel := context.WithCancel(ctx)
+	sdone := make(chan error, 1)
+	go func() {
+		sdone <- (&Supervisor{JS: js, Scope: scope, Store: st, Archive: store, ArchivePrefix: "arch", Poll: 50 * time.Millisecond, Shards: n}).Run(sctx)
+	}()
+	t.Cleanup(func() {
+		scancel()
+		if err := <-sdone; err != nil {
+			t.Error(err)
+		}
+	})
+	heads[after.Shard] = max(heads[after.Shard], after.Seq)
+	for k, seq := range heads {
+		if err := st.WaitForShard(ctx, k, seq, 10*time.Second); err != nil {
+			t.Fatalf("shard %d: %v", k, err)
+		}
+	}
+	var rows int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM `+Table(1)).Scan(&rows)
+	if rows != 25 {
+		t.Errorf("rebuilt generation has %d rows, want 25", rows)
 	}
 }
