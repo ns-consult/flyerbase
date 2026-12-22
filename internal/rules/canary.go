@@ -40,7 +40,7 @@ func (e *Engine) Stage(rolloutID string, rs *RuleSet, t rollout.Traffic) {
 	case t.Weight >= 100:
 		e.Use(rs)
 		e.candidate.Store(nil)
-	case t.Weight <= 0 && !t.Mirror:
+	case t.Idle():
 		e.candidate.Store(nil)
 	default:
 		t.Candidate = rs.Revision
@@ -66,7 +66,7 @@ type Router struct {
 
 // Route implements rollout.Router.
 func (r Router) Route(ctx context.Context, spec rollout.Spec, t rollout.Traffic) error {
-	if live := r.Engine.RuleSet().Revision; t.Weight <= 0 && !t.Mirror {
+	if live := r.Engine.RuleSet().Revision; t.Idle() {
 		if live != spec.Stable && live != spec.Candidate {
 			return fmt.Errorf("live ruleset is %s, not the rollout's stable %s", live, spec.Stable)
 		}

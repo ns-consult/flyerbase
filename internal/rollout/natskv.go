@@ -12,6 +12,12 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
+// NewPointer is the pointer that applies t to spec's target.
+func NewPointer(spec Spec, t Traffic) Pointer {
+	return Pointer{Rollout: spec.ID, Kind: spec.Kind, Target: spec.Target, Stable: spec.Stable,
+		Candidate: spec.Candidate, Weight: t.Weight, Mirror: t.Mirror, Cohorts: t.Cohorts}
+}
+
 // Pointer is the release pointer of one target: which revisions are in play
 // and how traffic splits between them. The rollouts service writes it; the
 // processes that serve the target (rules engines, dispatchers, agent
@@ -25,6 +31,7 @@ type Pointer struct {
 	Candidate string    `json:"candidate"`
 	Weight    int       `json:"weight"`
 	Mirror    bool      `json:"mirror,omitempty"`
+	Cohorts   []Cohort  `json:"cohorts,omitempty"`
 	Updated   time.Time `json:"updated"`
 }
 
@@ -35,7 +42,7 @@ func (p Pointer) Spec() Spec {
 
 // Traffic returns the pointer's split.
 func (p Pointer) Traffic() Traffic {
-	return Traffic{Stable: p.Stable, Candidate: p.Candidate, Weight: p.Weight, Mirror: p.Mirror}
+	return Traffic{Stable: p.Stable, Candidate: p.Candidate, Weight: p.Weight, Mirror: p.Mirror, Cohorts: p.Cohorts}
 }
 
 // KV keys. Rollout ids and targets are escaped into one key token each.
@@ -75,8 +82,9 @@ type PointerRouter struct{ KV jetstream.KeyValue }
 
 // Route implements Router.
 func (r PointerRouter) Route(ctx context.Context, spec Spec, t Traffic) error {
-	b, err := json.Marshal(Pointer{Rollout: spec.ID, Kind: spec.Kind, Target: spec.Target,
-		Stable: spec.Stable, Candidate: spec.Candidate, Weight: t.Weight, Mirror: t.Mirror, Updated: time.Now().UTC()})
+	p := NewPointer(spec, t)
+	p.Updated = time.Now().UTC()
+	b, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}

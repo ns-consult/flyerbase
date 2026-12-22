@@ -10,11 +10,11 @@ images:
   # .github/workflows/images.yml pins each service's digest here on main.
   digests:
     flyerbase-data: "sha256:50b5a52cd6aa8ad4f1af2d61441a9463436e948a8ca235062d9dbb579dece86e"
-    flyerbase-dispatcher: "sha256:65db9136f04c4f5b3a5cb30909d8ef5aa1c4d121eb221202da09317a3af06c50"
+    flyerbase-dispatcher: "sha256:bd0e56582dad227136ec25c5264112f8fbc7b4ae9c7efdd1d3f0a6fd2e82e612"
     flyerbase-modelgw: "sha256:ccb59ad8e13a2024d4bae423c33f7ad92169131b96db785641f0cf7a7854b0c7"
-    flyerbase-rules: "sha256:302c98f87f81766b7214abf727d5e42793a5bdbb1b17e8210b680e3b6db55af6"
+    flyerbase-rules: "sha256:bc6388a93f227f98545d002a21378a2a09b5ea41194ca3cbb313cd11209c632e"
     flyerbase-console: ""
-    flyerbase-storage: "sha256:d6d3fb58ecaf75dc90d9ab73dae37a2869466ec7672684a95e95f89acca75cd6"
+    flyerbase-storage: "sha256:79ed506acf092b74d422f649e54e3e11a9e299799d4938ff772face3c52aafc5"
 
 auth:
   # Agents exchange tokens in cluster; tokens still carry the public issuer.
@@ -86,7 +86,7 @@ dispatcher:
 agents:
   # demo-images.yml pins both images to the flyer-triage digest on main.
   - name: flyer-extractor
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:5f0f41930f697a9f5f17230149f6fa63f70638e06d184b159579efcb0d953b83
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:7563e1e01337eaeacb4fd95490ae1af27a4b666187dfd3b15b6774e2722d18ae
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/extractor/agent.yaml
     scaling: { minScale: 1 }
@@ -94,7 +94,7 @@ agents:
       storage: { bucket: uploads, prefix: flyers/ }
     delivery: { timeout: 2m }
   - name: flyer-checker
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:5f0f41930f697a9f5f17230149f6fa63f70638e06d184b159579efcb0d953b83
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:7563e1e01337eaeacb4fd95490ae1af27a4b666187dfd3b15b6774e2722d18ae
     program: /flyer-checker
     manifest: /flyer-triage/agents/checker/agent.yaml
     scaling: { minScale: 1 }

@@ -89,14 +89,15 @@ func (c *Controller) Reconcile(ctx context.Context, r *Rollout) (time.Duration, 
 		// Phase stays Pending until the first step is routed, so a router
 		// error is retried from the start.
 		r.Status = Status{}
-		if err := c.enter(ctx, rt, r, 0, now); err != nil {
+		if err := c.enter(ctx, rt, r, 0, 0, now); err != nil {
 			return every, err
 		}
 		return c.wait(r, now), nil
 	}
 
-	// Checks run whenever the candidate sees traffic, paused or not.
-	if r.Status.Weight > 0 || r.Status.Mirror {
+	// Checks run whenever a candidate sees traffic, paused or not: this
+	// step's weight, mirror or cohorts, or an earlier wave already promoted.
+	if r.Status.Weight > 0 || r.Status.Mirror || r.Status.Wave > 0 || len(r.Spec.cohortsAt(r.Status.Step)) > 0 {
 		breached, why, err := c.check(ctx, r)
 		if err != nil {
 			slog.Warn("rollout: metrics", "rollout", r.Spec.ID, "err", err)
@@ -117,11 +118,16 @@ func (c *Controller) Reconcile(ctx context.Context, r *Rollout) (time.Duration, 
 		}
 		return every, nil
 	}
-	next := r.Status.Step + 1
+	next, wave := r.Status.Step+1, r.Status.Wave
 	if next == len(r.Spec.Strategy.Steps) {
-		return 0, c.promote(ctx, rt, r, now)
+		if wave+1 >= len(r.Spec.Waves()) {
+			return 0, c.promote(ctx, rt, r, now)
+		}
+		// This wave is done: the next one starts from the first step,
+		// with every earlier wave on its candidate.
+		next, wave = 0, wave+1
 	}
-	if err := c.enter(ctx, rt, r, next, now); err != nil {
+	if err := c.enter(ctx, rt, r, wave, next, now); err != nil {
 		return every, err
 	}
 	return c.wait(r, now), nil
@@ -138,25 +144,50 @@ func (c *Controller) wait(r *Rollout, now time.Time) time.Duration {
 	return every
 }
 
-func (c *Controller) enter(ctx context.Context, rt Router, r *Rollout, i int, now time.Time) error {
+func (c *Controller) enter(ctx context.Context, rt Router, r *Rollout, wave, i int, now time.Time) error {
 	st := r.Spec.Strategy.Steps[i]
-	t := Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate, Weight: st.Weight, Mirror: st.Mirror}
+	cohorts := r.Spec.cohortsAt(i)
+	t := Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate, Weight: st.Weight, Mirror: st.Mirror,
+		Cohorts: cohorts, Wave: wave}
 	if err := rt.Route(ctx, r.Spec, t); err != nil {
+		if len(r.Spec.Waves()) > 1 {
+			return fmt.Errorf("route wave %d step %d: %w", wave, i, err)
+		}
 		return fmt.Errorf("route step %d: %w", i, err)
 	}
 	r.Status.Phase = Progressing
-	r.Status.Step, r.Status.Weight, r.Status.Mirror = i, st.Weight, st.Mirror
+	r.Status.Wave, r.Status.Step, r.Status.Weight, r.Status.Mirror = wave, i, st.Weight, st.Mirror
 	r.Status.StepStarted, r.Status.Updated, r.Status.Resumed = now, now, false
 	r.Status.Failures = nil
-	r.Status.Message = fmt.Sprintf("step %d: %d%%%s", i, st.Weight, map[bool]string{true: " + mirror"}[st.Mirror])
+	var b strings.Builder
+	if n := len(r.Spec.Waves()); n > 1 {
+		fmt.Fprintf(&b, "wave %d/%d ", wave+1, n)
+	}
+	fmt.Fprintf(&b, "step %d: %d%%", i, st.Weight)
+	if st.Mirror {
+		b.WriteString(" + mirror")
+	}
+	if len(cohorts) > 0 {
+		names := make([]string, len(cohorts))
+		for k, co := range cohorts {
+			names[k] = co.Name
+			if names[k] == "" {
+				names[k] = co.Attribute + "=" + strings.Join(co.Values, ",")
+			}
+		}
+		b.WriteString(" + cohorts " + strings.Join(names, ", "))
+	}
+	r.Status.Message = b.String()
 	c.emit(ctx, r, RolloutProgressed)
 	return nil
 }
 
 func (c *Controller) promote(ctx context.Context, rt Router, r *Rollout, now time.Time) error {
-	if err := rt.Route(ctx, r.Spec, Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate, Weight: 100}); err != nil {
+	last := len(r.Spec.Waves()) - 1
+	if err := rt.Route(ctx, r.Spec, Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate, Weight: 100, Wave: last}); err != nil {
 		return fmt.Errorf("promote: %w", err)
 	}
+	r.Status.Wave = last
 	r.Status.Phase, r.Status.Weight, r.Status.Mirror, r.Status.Updated = Promoted, 100, false, now
 	r.Status.Message = r.Spec.Candidate + " promoted"
 	c.emit(ctx, r, RevisionPromoted)
@@ -229,20 +260,31 @@ func expand(q string, s Spec) string {
 }
 
 // releaseRouter applies a step to every member of a release with that
-// member's own router. Every member is attempted even when one fails, so a
-// rollback moves as much back as it can; the controller retries the rest.
+// member's own router: members of waves before t.Wave are on their
+// candidate, members of t.Wave get the step's split, and later waves stay
+// on stable. Every member is attempted even when one fails, so a rollback
+// moves as much back as it can; the controller retries the rest.
 type releaseRouter struct{ c *Controller }
 
 func (r releaseRouter) Route(ctx context.Context, spec Spec, t Traffic) error {
 	var errs []error
-	for _, m := range spec.Members {
-		rt, err := r.c.router(m.Kind)
-		if err == nil {
-			ms := Spec{ID: spec.ID, Kind: m.Kind, Target: m.Target, Stable: m.Stable, Candidate: m.Candidate}
-			err = rt.Route(ctx, ms, Traffic{Stable: m.Stable, Candidate: m.Candidate, Weight: t.Weight, Mirror: t.Mirror})
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s %s: %w", m.Kind, m.Target, err))
+	for w, members := range spec.Waves() {
+		for _, m := range members {
+			mt := Traffic{Stable: m.Stable, Candidate: m.Candidate}
+			switch {
+			case w < t.Wave:
+				mt.Weight = 100
+			case w == t.Wave:
+				mt.Weight, mt.Mirror, mt.Cohorts = t.Weight, t.Mirror, t.Cohorts
+			}
+			rt, err := r.c.router(m.Kind)
+			if err == nil {
+				ms := Spec{ID: spec.ID, Kind: m.Kind, Target: m.Target, Stable: m.Stable, Candidate: m.Candidate}
+				err = rt.Route(ctx, ms, mt)
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s %s: %w", m.Kind, m.Target, err))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -285,18 +327,24 @@ type eventData struct {
 	Mirror    bool     `json:"mirror,omitempty"`
 	Message   string   `json:"message,omitempty"`
 	Members   []Member `json:"members,omitempty"`
+	Wave      int      `json:"wave,omitempty"`
+	Cohorts   []Cohort `json:"cohorts,omitempty"`
 }
 
 func (c *Controller) emit(ctx context.Context, r *Rollout, typ string) {
 	if c.Emitter == nil {
 		return
 	}
+	var cohorts []Cohort
+	if r.Status.Phase == Progressing || r.Status.Phase == Paused {
+		cohorts = r.Spec.cohortsAt(r.Status.Step)
+	}
 	ev, err := event.New(typ, r.Spec.ID, event.Origin{
 		Source: c.Source, AuthType: event.AuthSystem, Sensitivity: event.Internal,
 	}, eventData{
 		Kind: r.Spec.Kind, Target: r.Spec.Target, Stable: r.Spec.Stable, Candidate: r.Spec.Candidate,
 		Phase: r.Status.Phase, Step: r.Status.Step, Weight: r.Status.Weight, Mirror: r.Status.Mirror,
-		Message: r.Status.Message, Members: r.Spec.Members,
+		Message: r.Status.Message, Members: r.Spec.Members, Wave: r.Status.Wave, Cohorts: cohorts,
 	})
 	if err == nil {
 		err = c.Emitter.Emit(ctx, ev)

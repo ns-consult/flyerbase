@@ -11,6 +11,7 @@ package rollout
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -35,6 +36,38 @@ type Member struct {
 	Target    string `json:"target"`
 	Stable    string `json:"stable"`
 	Candidate string `json:"candidate"`
+	// Wave orders members: the strategy runs for the lowest wave first,
+	// and the next wave starts only once it is promoted. Members with the
+	// same wave move together. Without waves a release is one wave.
+	Wave int `json:"wave,omitempty"`
+	// Critical members go after every non-critical wave, whatever their
+	// Wave, so they change only once everything else has been promoted.
+	Critical bool `json:"critical,omitempty"`
+}
+
+// Cohort is a chosen set of requests the candidate serves before, and on
+// top of, the percentage of a step: internal tenants, then early adopters,
+// then everyone. A request is in the cohort when its Attribute has one of
+// Values. With no Attribute the cohort key itself is matched (the document
+// key, subject or session id the router picks by).
+//
+// Attribute names are the router's: a CloudEvents attribute or extension
+// (authid, subject, source) or a path into the event data (data.orgId) for
+// event functions and agents; subject.id, subject.<property>,
+// resource.<property> or context.<key> for rulesets.
+type Cohort struct {
+	Name      string   `json:"name,omitempty"`
+	Attribute string   `json:"attribute,omitempty"`
+	Values    []string `json:"values"`
+}
+
+func (c Cohort) has(v string) bool {
+	for _, x := range c.Values {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 // Step is one stage of a rollout. Weight is the percentage of traffic (or of
@@ -48,6 +81,10 @@ type Step struct {
 	Hold   time.Duration `json:"hold,omitempty"`
 	// Pause waits for Resume after Hold has passed, for a human look.
 	Pause bool `json:"pause,omitempty"`
+	// Cohorts the candidate serves from this step on, whatever the
+	// weight. Cohorts add up: a later step keeps the earlier ones, so a
+	// tenant moved to the candidate stays there.
+	Cohorts []Cohort `json:"cohorts,omitempty"`
 }
 
 // Check is one success metric, evaluated at every Interval while the
@@ -81,9 +118,53 @@ type Spec struct {
 	Stable    string   `json:"stable"`
 	Candidate string   `json:"candidate"`
 	Strategy  Strategy `json:"strategy"`
-	// Members are the targets of a release. Every step applies to all of
-	// them, and a breach rolls all of them back.
+	// Members are the targets of a release. Every step applies to all
+	// members of the current wave, and a breach rolls every member back,
+	// including waves already promoted.
 	Members []Member `json:"members,omitempty"`
+}
+
+// Waves returns a release's members in the order they roll out: one slice
+// per wave, non-critical waves by Wave, then critical members by Wave. A
+// spec that is not a release is one wave of one member.
+func (s *Spec) Waves() [][]Member {
+	if s.Kind != KindRelease {
+		return [][]Member{s.Targets()}
+	}
+	type key struct {
+		critical bool
+		wave     int
+	}
+	var keys []key
+	groups := map[key][]Member{}
+	for _, m := range s.Members {
+		k := key{m.Critical, m.Wave}
+		if _, ok := groups[k]; !ok {
+			keys = append(keys, k)
+		}
+		groups[k] = append(groups[k], m)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].critical != keys[j].critical {
+			return !keys[i].critical
+		}
+		return keys[i].wave < keys[j].wave
+	})
+	out := make([][]Member, len(keys))
+	for i, k := range keys {
+		out[i] = groups[k]
+	}
+	return out
+}
+
+// cohortsAt returns the cohorts in force at step i: those of every step up
+// to and including it.
+func (s *Spec) cohortsAt(i int) []Cohort {
+	var out []Cohort
+	for _, st := range s.Strategy.Steps[:i+1] {
+		out = append(out, st.Cohorts...)
+	}
+	return out
 }
 
 // Targets returns the (kind, target) pairs a rollout moves.
@@ -118,8 +199,10 @@ type Status struct {
 	StepStarted time.Time      `json:"stepStarted"`
 	Failures    map[string]int `json:"failures,omitempty"`
 	Resumed     bool           `json:"resumed,omitempty"`
-	Message     string         `json:"message,omitempty"`
-	Updated     time.Time      `json:"updated"`
+	// Wave is the index into Spec.Waves() of the wave being rolled out.
+	Wave    int       `json:"wave,omitempty"`
+	Message string    `json:"message,omitempty"`
+	Updated time.Time `json:"updated"`
 }
 
 // Rollout is a spec and its status.
@@ -134,13 +217,29 @@ type Traffic struct {
 	Candidate string
 	Weight    int
 	Mirror    bool
+	// Cohorts are served by the candidate whatever the weight.
+	Cohorts []Cohort
+	// Wave is the wave of a release being rolled out. The release router
+	// sends earlier waves to their candidates and later ones to stable;
+	// other routers ignore it.
+	Wave int
+}
+
+// Idle reports a split in which the candidate serves nothing: no weight,
+// no mirror, no cohort. Routers treat it as "stable only".
+func (t Traffic) Idle() bool {
+	return t.Weight <= 0 && !t.Mirror && len(t.Cohorts) == 0
 }
 
 // Traffic returns the split the status asks for.
 func (r *Rollout) Traffic() Traffic {
-	t := Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate, Weight: r.Status.Weight, Mirror: r.Status.Mirror}
-	if r.Status.Phase == RolledBack {
-		t.Weight, t.Mirror = 0, false
+	t := Traffic{Stable: r.Spec.Stable, Candidate: r.Spec.Candidate, Weight: r.Status.Weight, Mirror: r.Status.Mirror,
+		Wave: r.Status.Wave}
+	switch {
+	case r.Status.Phase == RolledBack:
+		t.Weight, t.Mirror, t.Wave = 0, false, 0
+	case r.Status.Phase != Pending && r.Status.Weight < 100 && r.Status.Step < len(r.Spec.Strategy.Steps):
+		t.Cohorts = r.Spec.cohortsAt(r.Status.Step)
 	}
 	return t
 }
@@ -179,6 +278,11 @@ func (s *Spec) Validate() error {
 		if st.Hold < 0 {
 			return fmt.Errorf("%w: step %d hold is negative", ErrInvalid, i)
 		}
+		for _, c := range st.Cohorts {
+			if len(c.Values) == 0 {
+				return fmt.Errorf("%w: step %d cohort %q has no values", ErrInvalid, i, c.Name)
+			}
+		}
 	}
 	names := map[string]bool{}
 	for _, c := range s.Strategy.Checks {
@@ -209,6 +313,8 @@ func (s *Spec) validateMembers() error {
 			return fmt.Errorf("%w: member %d: target is required", ErrInvalid, i)
 		case m.Stable == "" || m.Candidate == "" || m.Stable == m.Candidate:
 			return fmt.Errorf("%w: member %s: needs distinct stable and candidate revisions", ErrInvalid, m.Target)
+		case m.Wave < 0:
+			return fmt.Errorf("%w: member %s: wave is negative", ErrInvalid, m.Target)
 		}
 		k := string(m.Kind) + "/" + m.Target
 		if seen[k] {

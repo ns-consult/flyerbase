@@ -119,7 +119,7 @@ func (r *Router) Route(_ context.Context, spec rollout.Spec, t rollout.Traffic) 
 	switch {
 	case t.Weight >= 100:
 		r.Live, r.rollout, r.traffic = t.Candidate, "", nil
-	case t.Weight <= 0 && !t.Mirror:
+	case t.Idle():
 		r.Live, r.rollout, r.traffic = t.Stable, "", nil
 	default:
 		r.Live, r.rollout, r.traffic = t.Stable, spec.ID, &t
@@ -138,14 +138,14 @@ func (r *Router) current() (string, *rollout.Traffic) {
 
 // pick returns the runtime that serves a new session and, with Mirror,
 // the one that shadows it.
-func (r *Router) pick(sessionID string) (live, shadow *Runtime) {
+func (r *Router) pick(sessionID string, attrs rollout.Attrs) (live, shadow *Runtime) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.traffic == nil {
 		return r.Revisions[r.Live], nil
 	}
 	t := *r.traffic
-	rev := t.Pick(r.rollout, sessionID)
+	rev := t.PickFor(r.rollout, sessionID, attrs)
 	live = r.Revisions[rev]
 	if t.Mirror && rev == t.Stable {
 		sh := *r.Revisions[t.Candidate]
@@ -157,7 +157,7 @@ func (r *Router) pick(sessionID string) (live, shadow *Runtime) {
 
 // Handle runs a trigger's session on the revision that owns it.
 func (r *Router) Handle(ctx context.Context, trigger *event.Event) (*Ended, error) {
-	live, shadow := r.pick(trigger.ID)
+	live, shadow := r.pick(trigger.ID, trigger.Attribute)
 	if pinned, err := r.started(ctx, trigger, live); err != nil {
 		return nil, err
 	} else if pinned != nil {

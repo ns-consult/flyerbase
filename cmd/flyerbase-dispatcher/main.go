@@ -118,8 +118,7 @@ func run() error {
 			err := rollout.WatchPointers(ctx, kv, rollout.KindFunction, rollout.RouterFunc(
 				func(ctx context.Context, spec rollout.Spec, t rollout.Traffic) error {
 					pmu.Lock()
-					pointers[spec.Target] = rollout.Pointer{Rollout: spec.ID, Kind: spec.Kind, Target: spec.Target,
-						Stable: spec.Stable, Candidate: spec.Candidate, Weight: t.Weight, Mirror: t.Mirror}
+					pointers[spec.Target] = rollout.NewPointer(spec, t)
 					pmu.Unlock()
 					return split.Route(ctx, spec, t)
 				}))

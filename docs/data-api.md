@@ -131,6 +131,15 @@ writes are not blocked. Indexes are only added that way; removing one or
 changing a layout is a new generation ([projections](projections.md)). `-allow-unindexed` turns the check off
 for local development.
 
+Each composite index is partial on its collection group (a generated
+`collection_group` column, the last segment of the collection path), so a write
+only maintains the indexes of its own group. With 300 indexes over 100 groups,
+a batch of 100 writes to one collection took 9.5 ms instead of 420 ms
+(`BenchmarkWriteManyIndexes`, Postgres 16, 4 cores). Generations made before
+this get the column on startup (a one-time table rewrite under an exclusive
+lock), and their older indexes over every collection are dropped once the
+partial ones are built.
+
 **Authorization.** The query is intersected with what the rules allow, so a
 caller does not restate the rules. The Data API asks the rules engine's plan
 endpoint ([rules](rules.md#plans-rules-as-query-filters)) which documents of the
