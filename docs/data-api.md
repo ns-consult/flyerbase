@@ -224,6 +224,13 @@ order.
   clients do. Read checks stay in the log as a record of what each transaction
   relied on; the projection, listeners and archive replay skip them. `/v1/batch`
   rejects `reads`.
+- **Read-only transactions.** Reads come from the projection, which can lag the
+  log, so a decision made from reads alone may rest on an old state. Commit the
+  reads with no writes to check them: the server compares each read with the
+  document's latest version in the log, applying the `get` rule, and returns
+  409 if one has moved. Nothing is written. Each read is checked in turn, and
+  since versions only grow, passing every check means all of them were current
+  at the first one. The web SDK's `Transaction.check()` sends this.
 
 ## Write path
 

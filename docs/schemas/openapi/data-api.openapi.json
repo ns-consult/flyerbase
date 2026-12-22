@@ -530,7 +530,7 @@
         },
         "responses": {
           "200": {
-            "description": "Every write committed.",
+            "description": "Every write committed, and every read was still current (a transaction with no writes returns no writes).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1039,20 +1039,40 @@
       },
       "CommitRequest": {
         "type": "object",
+        "description": "Writes plus the reads they depend on. With reads and no writes, the commit only checks that every read is still current.",
         "required": [
           "writes"
         ],
         "additionalProperties": false,
+        "anyOf": [
+          {
+            "properties": {
+              "writes": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "reads"
+            ],
+            "properties": {
+              "reads": {
+                "minItems": 1
+              }
+            }
+          }
+        ],
         "properties": {
           "reads": {
             "type": "array",
+            "maxItems": 500,
             "items": {
               "$ref": "#/components/schemas/ReadVersion"
             }
           },
           "writes": {
             "type": "array",
-            "minItems": 1,
             "maxItems": 500,
             "items": {
               "$ref": "#/components/schemas/BatchWrite"

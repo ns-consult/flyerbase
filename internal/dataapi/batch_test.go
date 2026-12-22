@@ -188,3 +188,58 @@ func TestDeletedDocumentIsMissing(t *testing.T) {
 		t.Fatalf("create after delete: %d %v", st, out)
 	}
 }
+
+// A transaction that only reads is checked against the log: it commits
+// while every read is current, and conflicts once one has moved, even
+// though nothing is written.
+func TestReadOnlyTransaction(t *testing.T) {
+	f := setup(t)
+	st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{
+		w("create", "posts/r1", post("alice", "private", false)),
+		w("create", "posts/r2", post("alice", "private", false)),
+		w("create", "posts/gone", post("alice", "private", false)),
+	}})
+	if st != 200 {
+		t.Fatalf("%d %v", st, out)
+	}
+	vs := versions(out)
+	if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w("delete", "posts/gone", nil)}}); st != 200 {
+		t.Fatalf("%d %v", st, out)
+	}
+	read := func(path string, v uint64) map[string]any { return map[string]any{"path": path, "version": v} }
+	before, _ := f.log.Head(t.Context())
+	current := map[string]any{"reads": []any{read("posts/r1", vs[0]), read("posts/r2", vs[1]), read("posts/none", 0), read("posts/gone", 0)}, "writes": []any{}}
+	if st, out := f.post(t, "alice", "/v1/transactions/commit", current); st != 200 || len(out["writes"].([]any)) != 0 {
+		t.Fatalf("current reads: %d %v", st, out)
+	}
+	if after, _ := f.log.Head(t.Context()); after != before {
+		t.Fatalf("a read-only transaction wrote to the log: %d -> %d", before, after)
+	}
+
+	st, out = f.do(t, call{who: "alice", method: "PATCH", path: "posts/r2?updateMask=title", body: map[string]any{"title": "moved"}})
+	if st != 200 {
+		t.Fatalf("%d %v", st, out)
+	}
+	cases := []struct {
+		name   string
+		who    string
+		status int
+		reads  []any
+	}{
+		{"a read document moved", "alice", 409, []any{read("posts/r1", vs[0]), read("posts/r2", vs[1])}},
+		{"read as missing, now exists", "alice", 409, []any{read("posts/r1", 0)}},
+		{"read as existing, now deleted", "alice", 409, []any{read("posts/gone", vs[2])}},
+		{"the get rule denies", "bob", 403, []any{read("posts/r1", vs[0])}},
+		{"read twice", "alice", 400, []any{read("posts/r1", vs[0]), read("posts/r1", vs[0])}},
+		{"not a document path", "alice", 400, []any{read("posts", 0)}},
+	}
+	for _, c := range cases {
+		if st, out := f.post(t, c.who, "/v1/transactions/commit", map[string]any{"reads": c.reads, "writes": []any{}}); st != c.status {
+			t.Errorf("%s: %d %v", c.name, st, out)
+		}
+	}
+	// No reads and no writes is still an empty batch.
+	if st, out := f.post(t, "alice", "/v1/transactions/commit", map[string]any{"writes": []any{}}); st != 400 {
+		t.Errorf("empty: %d %v", st, out)
+	}
+}

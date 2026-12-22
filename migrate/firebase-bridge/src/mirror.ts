@@ -165,8 +165,9 @@ export class Mirror {
    * is newer than what the target holds. A lost race (another delivery
    * committed in between) reruns the transaction, which then sees the
    * winner. A losing change with different data is stored in
-   * _mirror_conflicts. Only an applied change commits, so a losing
-   * decision rests on a consistent read of the document and its ledger.
+   * _mirror_conflicts in the same transaction. Every decision is checked
+   * against the log before it counts, so none rests on a read that a
+   * lagging projection served.
    */
   async apply(change: Change): Promise<Result> {
     const out = await this.run(change);
@@ -196,25 +197,33 @@ export class Mirror {
       const read = Math.max(doc.version, lsnap.version);
       const h = held(doc, lsnap.data() as LedgerEntry | undefined);
       const d = decide(h, time, hash);
-      if (d !== "apply") {
-        if (d === "conflict") {
-          const c: ConflictRecord = {
-            path: change.path, time, origin: change.origin, hash,
-            deleted: change.data === null, heldTime: h.time ?? "", heldHash: h.hash,
-          };
-          await this.db.collection(conflictCollection).doc().create(c as unknown as Data);
+      // A losing decision must rest on the latest state too, not only a
+      // consistent one: the pair may predate a write that changes the
+      // outcome, such as an adoption that replaces "native" with a commit
+      // time. So a duplicate checks its reads against the log, and a
+      // conflict commits its record together with its reads.
+      if (d === "conflict") {
+        const c: ConflictRecord = {
+          path: change.path, time, origin: change.origin, hash,
+          deleted: change.data === null, heldTime: h.time ?? "", heldHash: h.hash,
+        };
+        tx.create(this.db.collection(conflictCollection).doc(), c as unknown as Data);
+      } else if (d === "apply") {
+        if (change.data === null) {
+          if (doc.exists) tx.delete(ref);
+        } else {
+          tx.set(ref, change.data);
         }
-        return { outcome: d, version: read };
+        const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
+        tx.set(lref, entry as unknown as Data);
       }
-      if (change.data === null) {
-        if (doc.exists) tx.delete(ref);
-      } else {
-        tx.set(ref, change.data);
-      }
-      const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
-      tx.set(lref, entry as unknown as Data);
       try {
+        if (d === "duplicate") {
+          await tx.check();
+          return { outcome: d, version: read };
+        }
         const res = await tx.commit();
+        if (d === "conflict") return { outcome: d, version: read };
         return { outcome: "applied", version: Math.max(...res.writes.map((w) => w.version)) };
       } catch (e) {
         // Lost a race, or read a projection that lagged the log: read again.

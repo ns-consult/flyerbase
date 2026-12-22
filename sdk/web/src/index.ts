@@ -1003,7 +1003,22 @@ export class Transaction extends WriteBatch {
     return snap;
   }
 
-  /** @internal A transaction with no writes commits nothing: its reads were consistent when made. */
+  /**
+   * check asks the server whether every document read is still at the
+   * version read, checked against the log rather than the projection, and
+   * fails with a conflict FlyerbaseError if one has moved. Use it before
+   * acting on a decision made from reads alone: reads are consistent with
+   * each other but may lag the latest writes, and commit() of a
+   * transaction with no writes sends nothing. Call it before any write.
+   */
+  async check(): Promise<void> {
+    if (this.writes.length > 0) throw new Error("check is for a transaction with no writes; commit checks the reads of one that writes");
+    if (this.reads.size === 0) return;
+    const reads = [...this.reads].map(([path, version]) => ({ path, version }));
+    await this.db.request("POST", "/v1/transactions/commit", { reads, writes: [] });
+  }
+
+  /** @internal A transaction with no writes commits nothing: its reads were consistent when made, but use check() to know they are current. */
   override commit(): Promise<CommitResult> {
     if (this.writes.length === 0) return Promise.resolve({ transactionId: "", writes: [] });
     const reads = [...this.reads].map(([path, version]) => ({ path, version }));

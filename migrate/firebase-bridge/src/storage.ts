@@ -102,6 +102,19 @@ export class StorageMirror {
   }
 
   private async syncOnce(name: string, origin: string, force: boolean): Promise<StorageOutcome> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.syncTry(name, origin, force);
+      } catch (e) {
+        // A duplicate rested on a ledger read that a newer write has
+        // passed: decide again on the newer state.
+        if (!(e instanceof FlyerbaseError) || !e.conflict || attempt >= 10) throw e;
+        await new Promise((r) => setTimeout(r, Math.min(25 * 2 ** attempt, 1000) * Math.random()));
+      }
+    }
+  }
+
+  private async syncTry(name: string, origin: string, force: boolean): Promise<StorageOutcome> {
     const { db, storage, source, bucket } = this.opts;
     const target = this.opts.rename ? this.opts.rename(name) : name;
     const lref = db.doc(objectLedgerPath(bucket, target));
@@ -112,10 +125,17 @@ export class StorageMirror {
     } catch (e) {
       if (!notFound(e)) throw e;
     }
-    const held = (await lref.get({ source: "server" })).data() as LedgerEntry | undefined;
+    // The ledger read may lag the log, so a duplicate is checked against
+    // it: a newer upload or delete would otherwise hide that the mirrored
+    // state is out of date.
+    const tx = new Transaction(db);
+    const held = (await tx.get(lref)).data() as LedgerEntry | undefined;
     if (meta) {
       const gen = `gcs:${meta.generation ?? meta.updated}`;
-      if (!force && held && !held.deleted && held.hash === gen) return "duplicate";
+      if (!force && held && !held.deleted && held.hash === gen) {
+        await tx.check();
+        return "duplicate";
+      }
       let body: Buffer;
       try {
         [body] = await file.download();
@@ -128,13 +148,16 @@ export class StorageMirror {
       const kept = await this.record(lref, { path: `objects/${bucket}/${target}`, time: normTime(meta.updated ?? new Date()), origin, hash: gen, deleted: false });
       // A newer state was mirrored while this upload ran, and this upload
       // may have landed after it: mirror the current state once more.
-      if (!kept && !force) return this.syncOnce(name, origin, true);
+      if (!kept && !force) return this.syncTry(name, origin, true);
       return "uploaded";
     }
-    if (!force && held?.deleted) return "duplicate";
+    if (!force && held?.deleted) {
+      await tx.check();
+      return "duplicate";
+    }
     const had = await storage.delete(bucket, target);
     const kept = await this.record(lref, { path: `objects/${bucket}/${target}`, time: normTime(new Date()), origin, hash: "", deleted: true });
-    if (!kept && !force) return this.syncOnce(name, origin, true);
+    if (!kept && !force) return this.syncTry(name, origin, true);
     return had ? "deleted" : "duplicate";
   }
 

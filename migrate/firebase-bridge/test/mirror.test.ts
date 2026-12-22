@@ -133,6 +133,69 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     assert.equal(l.time, normTime(at(55)));
   });
 
+  test("a projection that lags the log cannot decide a losing outcome", async () => {
+    // Document reads served from a snapshot taken earlier, as a projection
+    // that has not applied the latest writes yet serves them. The lag ends
+    // once the client commits or checks a transaction, so a client that
+    // never does keeps deciding on the old state.
+    const frozen = new Map<string, { status: number; body: string; version: number }>();
+    let recording = false;
+    let lagging = false;
+    let stale = 0;
+    const lagged = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const read = (init?.method ?? "GET") === "GET" && url.pathname.startsWith("/v1/documents/");
+      const old = read ? frozen.get(url.pathname) : undefined;
+      if (old && lagging && Number(url.searchParams.get("minVersion") ?? 0) <= old.version) {
+        stale++;
+        return new Response(old.body, { status: old.status, headers: { "Content-Type": "application/json" } });
+      }
+      const res = await fetch(input, init);
+      if (url.pathname === "/v1/transactions/commit") lagging = false;
+      if (read && recording) {
+        const body = await res.clone().text();
+        frozen.set(url.pathname, { status: res.status, body, version: seen }); // the projection had applied up to seen
+      }
+      return res;
+    }) as typeof fetch;
+    const ldb = new Flyerbase({ url: emu.url, fetch: lagged, token: token({ sub: "firebase-bridge", kind: "workload", roles: ["firebase-bridge"] }) });
+    const lm = new Mirror({ db: ldb });
+    const snapshot = async (path: string) => {
+      recording = true;
+      await ldb.doc(path).get({ minVersion: seen });
+      await ldb.doc(ledgerPath(path)).get({ minVersion: seen });
+      recording = false;
+    };
+    const lag = (path: string) => {
+      lagging = true;
+      stale = 0;
+      return path;
+    };
+
+    // A replay of an update from before a delete: the stale pair still
+    // holds that update, which reads as a duplicate.
+    assert.equal(await apply(change("items/lag", { name: "one" }, 1)), "applied");
+    await snapshot("items/lag");
+    assert.equal(await apply(change("items/lag", null, 2)), "applied");
+    assert.equal((await lm.apply(change(lag("items/lag"), { name: "one" }, 1))).outcome, "conflict");
+    assert.ok(stale >= 3, `the stale document and ledger were served (${stale})`);
+
+    // A write made on Flyerbase directly, then adopted into the ledger
+    // with its commit time, as the reverse bridge does. The stale pair
+    // still reads "native", which a newer mirrored change would lose to.
+    const alice = new Flyerbase({ url: emu.url, token: token({ sub: "alice" }) });
+    seen = Math.max(seen, (await alice.doc("items/adopted").set({ name: "native" })).version);
+    await snapshot("items/adopted");
+    const entry: LedgerEntry = { path: "items/adopted", time: normTime(at(3)), origin: "user:alice", hash: hashData({ name: "native" }), deleted: false };
+    seen = Math.max(seen, (await db.doc(ledgerPath("items/adopted")).set(entry as unknown as Record<string, unknown>)).version);
+    const r = await lm.apply(change(lag("items/adopted"), { name: "newer in firestore" }, 4));
+    assert.equal(r.outcome, "applied");
+    assert.ok(stale >= 3, `stale reads (${stale})`);
+    assert.deepEqual((await db.doc("items/adopted").get({ minVersion: r.version })).data(), { name: "newer in firestore" });
+    const conflicts = await db.collection(conflictCollection).where("path", "==", "items/adopted").get({ minVersion: r.version });
+    assert.equal(conflicts.docs.length, 0, "no conflict was recorded from the stale read");
+  });
+
   test("onOutcome sees every change", () => {
     assert.ok(outcomes.length >= 15);
     assert.ok(outcomes.includes("echo") && outcomes.includes("duplicate"));
