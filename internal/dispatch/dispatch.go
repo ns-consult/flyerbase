@@ -36,6 +36,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/schedule"
+	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -50,6 +51,10 @@ type Trigger struct {
 	// Name is unique per project env; it names the durable consumer and the
 	// dead letter subject.
 	Name string
+	// Base is the trigger's name before WithShards split it into one
+	// trigger per shard; empty means Name. Canary splits, dead letters,
+	// metrics and the Flyerbase-Trigger header use it.
+	Base string
 	// Stream and Filter select the events: Filter is a NATS subject filter,
 	// such as a compiled document path pattern.
 	Stream string
@@ -123,6 +128,56 @@ func WithSchedules(env schedule.Env, ts []Trigger) ([]Trigger, []schedule.Spec) 
 	}
 	return out, specs
 }
+
+// base is the trigger's name before sharding.
+func (t Trigger) base() string {
+	if t.Base != "" {
+		return t.Base
+	}
+	return t.Name
+}
+
+// WithShards splits each document trigger on a database of n shards into
+// one trigger per shard stream, named {name}_s{k} (ADR-0013). Concurrency,
+// MaxAckPending and RateLimit are divided between the shards, so the
+// function's budget stays the same; an Ordered trigger is ordered per shard,
+// that is per top-level document tree. n of 1 changes nothing.
+func WithShards(project, env string, n int, ts []Trigger) ([]Trigger, error) {
+	if n <= 1 {
+		return ts, nil
+	}
+	out := make([]Trigger, 0, len(ts))
+	for _, t := range ts {
+		scope, ok := subject.DocumentScope(project, env, t.Filter)
+		if !ok || t.Stream != scope.Stream() {
+			out = append(out, t)
+			continue
+		}
+		shards, err := scope.Shards(n)
+		if err != nil {
+			return nil, fmt.Errorf("trigger %s: %w", t.Name, err)
+		}
+		conc := t.Concurrency
+		if conc <= 0 {
+			conc = 20 // withDefaults
+		}
+		for _, sh := range shards {
+			c := t
+			c.Base, c.Name = t.base(), t.Name+"_s"+strconv.Itoa(sh.K)
+			c.Stream = sh.Stream()
+			c.Filter, _ = sh.Rebase(t.Filter)
+			c.Concurrency = ceilDiv(conc, n)
+			if t.MaxAckPending > 0 {
+				c.MaxAckPending = ceilDiv(t.MaxAckPending, n)
+			}
+			c.RateLimit = t.RateLimit / float64(n)
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func ceilDiv(a, b int) int { return (a + b - 1) / b }
 
 func (t Trigger) withDefaults() Trigger {
 	if t.MaxDeliver <= 0 {
@@ -252,7 +307,7 @@ func (d *Dispatcher) Stop() {
 }
 
 func equal(a, b Trigger) bool {
-	return a.Stream == b.Stream && a.Filter == b.Filter && slices.Equal(a.Types, b.Types) && a.URL == b.URL &&
+	return a.Base == b.Base && a.Stream == b.Stream && a.Filter == b.Filter && slices.Equal(a.Types, b.Types) && a.URL == b.URL &&
 		a.MaxDeliver == b.MaxDeliver && slices.Equal(a.Backoff, b.Backoff) && a.Timeout == b.Timeout &&
 		a.RetryAfterMax == b.RetryAfterMax && a.Concurrency == b.Concurrency &&
 		a.MaxAckPending == b.MaxAckPending && a.Ordered == b.Ordered && a.StartAt.Equal(b.StartAt) &&
@@ -387,7 +442,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 
 	parent := telemetry.FromTraceParent(ctx, ev.TraceParent)
 	sctx, span := tracer.Start(parent, "dispatch.deliver", trace.WithSpanKind(trace.SpanKindProducer),
-		trace.WithAttributes(attribute.String("flyerbase.trigger", w.t.Name), attribute.String("flyerbase.event_id", ev.ID),
+		trace.WithAttributes(attribute.String("flyerbase.trigger", w.t.base()), attribute.String("flyerbase.event_id", ev.ID),
 			attribute.String("flyerbase.event_type", ev.Type), attribute.Int64("flyerbase.attempt", int64(md.NumDelivered))))
 	key := ev.PartitionKey
 	if key == "" {
@@ -405,7 +460,7 @@ func (w *worker) handle(ctx context.Context, m jetstream.Msg) {
 		span.SetStatus(codes.Error, res.String())
 	}
 	span.End()
-	w.d.metrics.record(ctx, w.t.Name, target, res, time.Since(start))
+	w.d.metrics.record(ctx, w.t.base(), target, res, time.Since(start))
 	// Mirror once per event, on its first attempt, so retries of the real
 	// delivery do not multiply shadow deliveries.
 	if split != nil && split.Traffic.Mirror && target == targetStable && md.NumDelivered == 1 {
@@ -448,7 +503,7 @@ func (w *worker) deliver(ctx context.Context, url string, raw []byte, md *jetstr
 	}
 	req.Header.Set("Flyerbase-Delivery-Attempt", strconv.FormatUint(md.NumDelivered, 10))
 	req.Header.Set("Flyerbase-Stream-Sequence", strconv.FormatUint(md.Sequence.Stream, 10))
-	req.Header.Set("Flyerbase-Trigger", w.t.Name)
+	req.Header.Set("Flyerbase-Trigger", w.t.base())
 
 	resp, err := w.client.Do(req)
 	if err != nil {
@@ -516,11 +571,11 @@ func BinaryRequest(ctx context.Context, url string, raw []byte) (*http.Request, 
 
 func (w *worker) deadLetter(ctx context.Context, m jetstream.Msg, md *jetstream.MsgMetadata, reason string, status int) {
 	w.log.Warn("dead letter", "reason", reason, "status", status, "seq", md.Sequence.Stream, "attempts", md.NumDelivered)
-	w.d.metrics.deadLetters.Add(ctx, 1, metric.WithAttributes(attribute.String("trigger", w.t.Name), attribute.String("reason", reason)))
+	w.d.metrics.deadLetters.Add(ctx, 1, metric.WithAttributes(attribute.String("trigger", w.t.base()), attribute.String("reason", reason)))
 	if w.d.DeadLetterStream != "" {
-		out := nats.NewMsg(w.d.DeadLetterPrefix + "." + w.t.Name)
+		out := nats.NewMsg(w.d.DeadLetterPrefix + "." + w.t.base())
 		out.Data = m.Data()
-		out.Header.Set("Flyerbase-Trigger", w.t.Name)
+		out.Header.Set("Flyerbase-Trigger", w.t.base())
 		out.Header.Set("Flyerbase-Reason", reason)
 		out.Header.Set("Flyerbase-Status", strconv.Itoa(status))
 		out.Header.Set("Flyerbase-Attempts", strconv.FormatUint(md.NumDelivered, 10))

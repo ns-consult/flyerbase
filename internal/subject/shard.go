@@ -113,6 +113,32 @@ func (sh Shard) DocumentPattern(pattern string) (string, error) {
 	return sh.Prefix() + strings.TrimPrefix(f, sh.Scope.Prefix()), nil
 }
 
+// Rebase moves a filter on the database's documents, such as a compiled
+// trigger, onto this shard's subjects. It reports false for a filter that
+// is not on the database's documents.
+func (sh Shard) Rebase(filter string) (string, bool) {
+	p := sh.Scope.Prefix()
+	if filter != p+".>" && !strings.HasPrefix(filter, p+".") {
+		return "", false
+	}
+	return sh.Prefix() + strings.TrimPrefix(filter, p), true
+}
+
+// DocumentScope finds the database of a filter on its documents, such as a
+// compiled document trigger in project env. It reports false for any other
+// filter.
+func DocumentScope(project, env, filter string) (Scope, bool) {
+	t := strings.Split(filter, ".")
+	if len(t) < 7 || t[0] != Root || t[1] != project || t[2] != env || t[3] != "db" || t[5] != "doc" {
+		return Scope{}, false
+	}
+	s := Scope{Project: project, Env: env, Database: t[4]}
+	if s.validate() != nil {
+		return Scope{}, false
+	}
+	return s, true
+}
+
 // ParseShardDocument splits a document subject, sharded or not, into its
 // scope, shard number (0 when unsharded) and path.
 func ParseShardDocument(subj string) (Scope, int, string, error) {

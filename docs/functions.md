@@ -248,7 +248,8 @@ ConfigMap; it can also be written by hand:
 ```
 
 Changing a trigger keeps its consumer's position; removing it deletes the
-consumer.
+consumer. On a sharded database, `flyerbase-dispatcher -shards N` runs each
+document trigger as one consumer per shard (see [scaling](scaling.md)).
 
 ### Schedules
 
