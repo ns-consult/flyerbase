@@ -154,7 +154,14 @@ func (st *Store) Migrate(ctx context.Context, spec Spec) error {
 		return fmt.Errorf("vectors: install pgvector: %w", err)
 	}
 	t := spec.Table()
-	_, err = st.Pool.Exec(ctx, fmt.Sprintf(`
+	// CREATE ... IF NOT EXISTS is not safe against itself: one indexer per
+	// shard migrates the same tables at once (ADR-0013), so serialize the
+	// creates on a transaction-scoped advisory lock.
+	err = pgx.BeginFunc(ctx, st.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('flyerbase.vectors.migrate'))`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, fmt.Sprintf(`
 		CREATE TABLE IF NOT EXISTS vector_generations (
 			id text PRIMARY KEY, spec jsonb NOT NULL, applied bigint NOT NULL DEFAULT 0,
 			created_at timestamptz NOT NULL DEFAULT now());
@@ -162,7 +169,9 @@ func (st *Store) Migrate(ctx context.Context, spec Spec) error {
 			path text PRIMARY KEY, seq bigint NOT NULL, text_hash text,
 			embedding %[2]s.vector(%[3]d), updated_at timestamptz NOT NULL DEFAULT now());
 		CREATE INDEX IF NOT EXISTS %[1]s_hnsw ON %[1]s USING hnsw (embedding %[2]s.vector_cosine_ops);`,
-		t, st.ext(), spec.Dimensions))
+			t, st.ext(), spec.Dimensions))
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("vectors: create %s: %w", t, err)
 	}

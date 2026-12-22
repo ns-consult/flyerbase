@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -270,5 +271,82 @@ func TestLoadSpecs(t *testing.T) {
 		if _, err := LoadSpecs(strings.NewReader(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+// TestShardedIndexers indexes a four-shard database with one indexer per
+// shard into one generation (ADR-0013): every shard's documents are
+// found, each indexer reads only its shard, and the single-stream applied
+// sequence is left alone.
+func TestShardedIndexers(t *testing.T) {
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	const n = 4
+	sh, err := commitlog.NewSharded(js, scope, n, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	emb, texts := gateway(t, 64)
+	store := &Store{Pool: pool}
+	spec := Spec{Collection: "events", Fields: []string{"title"}, Model: "embeddings", Dimensions: 64}
+	titles := []string{"Jazz night", "Poetry slam", "Farmers market", "Chess club", "Film screening", "Book swap", "Salsa class", "Open mic"}
+	heads := map[int]uint64{}
+	for i, title := range titles {
+		p := fmt.Sprintf("events/e%d", i)
+		ev, _ := event.New(event.DocumentCreated, "documents/"+p, event.Origin{Source: "//test", AuthType: event.AuthUser, AuthID: "alice"},
+			event.DocumentData{New: map[string]any{"title": title}})
+		v, err := sh.Append(ctx, p, 0, ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		heads[v.Shard] = max(heads[v.Shard], v.Seq)
+	}
+	if len(heads) < 2 {
+		t.Fatalf("%d events landed in %d shard(s)", len(titles), len(heads))
+	}
+	var mu sync.Mutex
+	applied := map[int]uint64{}
+	shards, _ := scope.Shards(n)
+	for _, s := range shards {
+		ictx, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		ix := &Indexer{JS: js, Scope: scope, Shard: s, Store: store, Spec: spec, Embed: emb,
+			OnApplied: func(seq uint64, _ int) { mu.Lock(); applied[s.K] = max(applied[s.K], seq); mu.Unlock() }}
+		go func() { done <- ix.Run(ictx) }()
+		t.Cleanup(func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for k, seq := range heads {
+		for {
+			mu.Lock()
+			a := applied[k]
+			mu.Unlock()
+			if a >= seq {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("shard %d indexer at %d, want %d", k, a, seq)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if got := texts.Load(); got != int32(len(titles)) {
+		t.Errorf("embedded %d texts, want %d (each once)", got, len(titles))
+	}
+	e := &env{store: store, t: t}
+	if got := paths(e.nearest(spec, "jazz night")); len(got) != len(titles) || got[0] != "events/e0" {
+		t.Errorf("nearest: %v, want all %d events with events/e0 first", got, len(titles))
+	}
+	if a, _ := store.Applied(ctx, spec); a != 0 {
+		t.Errorf("generation applied = %d, want 0 for a sharded database", a)
 	}
 }

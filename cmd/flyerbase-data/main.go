@@ -113,7 +113,7 @@ func run() error {
 	}
 	defer pool.Close()
 
-	if err := checkShards(*shards, *icebergOn, *vectorsFile != ""); err != nil {
+	if err := checkShards(*shards, *icebergOn); err != nil {
 		return err
 	}
 	log := &commitlog.Log{JS: js, Scope: scope}
@@ -216,7 +216,7 @@ func run() error {
 			return err
 		}
 		if *indexVectors {
-			if err := startVectors(ctx, js, scope, pool, specs, vo); err != nil {
+			if err := startVectors(ctx, js, scope, *shards, pool, specs, vo); err != nil {
 				return err
 			}
 		}

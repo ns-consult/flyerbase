@@ -137,3 +137,14 @@ func TestShardNamesAndRoundTrip(t *testing.T) {
 		t.Errorf("Shards(4) = %v %v", all, err)
 	}
 }
+
+func TestShardDocumentPattern(t *testing.T) {
+	s := Scope{"acme", "dev", "main-db"}
+	f, err := Shard{Scope: s, K: 2, N: 4}.DocumentPattern("posts/{id}")
+	if err != nil || f != "fb.acme.dev.db.main-db.shard.2.doc.posts.*" {
+		t.Errorf("pattern %q %v", f, err)
+	}
+	if f, _ := (Shard{Scope: s}).DocumentPattern("posts/{id}"); f != "fb.acme.dev.db.main-db.doc.posts.*" {
+		t.Errorf("unsharded pattern %q", f)
+	}
+}

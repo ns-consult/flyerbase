@@ -8,19 +8,12 @@ import (
 
 func TestCheckShards(t *testing.T) {
 	for _, c := range []struct {
-		n                int
-		iceberg, vectors bool
-		ok               bool
-	}{
-		{1, true, true, true},
-		{4, false, false, true},
-		{3, false, false, false},
-		{0, false, false, false},
-		{4, true, false, false},
-		{4, false, true, false},
-	} {
-		if err := checkShards(c.n, c.iceberg, c.vectors); (err == nil) != c.ok {
-			t.Errorf("checkShards(%d, iceberg=%v, vectors=%v) = %v", c.n, c.iceberg, c.vectors, err)
+		n       int
+		iceberg bool
+		ok      bool
+	}{{1, true, true}, {4, false, true}, {3, false, false}, {0, false, false}, {4, true, false}} {
+		if err := checkShards(c.n, c.iceberg); (err == nil) != c.ok {
+			t.Errorf("checkShards(%d, iceberg=%v) = %v", c.n, c.iceberg, err)
 		}
 	}
 }
