@@ -26,7 +26,12 @@ function vectorSpecs(): string {
   return file;
 }
 
-export async function startEmulator(): Promise<Emulator> {
+export interface EmulatorOptions {
+  /** Commit log shards of the database (ADR-0013); default 1. */
+  shards?: number;
+}
+
+export async function startEmulator(opts: EmulatorOptions = {}): Promise<Emulator> {
   const bin = process.env.FLYERBASE_EMULATOR;
   const args = [
     "-addr",
@@ -43,6 +48,8 @@ export async function startEmulator(): Promise<Emulator> {
     // A vector index of posts, embedded in process (issue #227).
     "-vectors",
     vectorSpecs(),
+    "-shards",
+    String(opts.shards ?? 1),
   ];
   const child: ChildProcess = bin
     ? spawn(bin, args, { stdio: ["ignore", "pipe", "inherit"] })

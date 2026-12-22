@@ -180,7 +180,8 @@ The integration tests start `flyerbase-emulator`
 projection, the rules engine, the Data API and the realtime gateway in one
 process, with unsigned tokens accepted. With `-vectors specs.json` it also
 indexes those collections and serves search, embedding with the deterministic
-`hash` provider in process, so no model is needed. Set `FLYERBASE_EMULATOR` to a built
+`hash` provider in process, so no model is needed. With `-shards 4` the database
+is sharded (ADR-0013); `test/shards.test.ts` runs that way. Set `FLYERBASE_EMULATOR` to a built
 binary, or the tests use `go run`. It needs a Postgres; each run gets a fresh
 schema.
 
