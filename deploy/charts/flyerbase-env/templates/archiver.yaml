@@ -60,6 +60,9 @@ spec:
             - -compact-keep={{ .Values.archive.compaction.keep }}
             - -compact-interval={{ .Values.archive.compaction.interval }}
             {{- end }}
+            {{- if .Values.archive.erasure.enabled }}
+            - -erasure
+            {{- end }}
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}

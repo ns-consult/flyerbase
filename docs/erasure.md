@@ -55,7 +55,30 @@ Each step appends only if the request's last event is the one it read, so
 two workers never both move a request on, and a crash resumes from the
 last event.
 
-Not built yet: secure-deleting `requested` and `planned` after
-`completeBy`, `erase user` (with the personal data map, #292), `erase
-reapply -since` for restores, and the chart value that turns the worker on.
-After those come identity (#293) and the archive rewrite (#294).
+Turn the worker on in the Helm chart with `archive.erasure.enabled: true`;
+it runs in the `flyerbase-archiver` pod.
+
+### After completeBy
+
+Every hour the worker sweeps the ledger. For each completed request whose
+`completeBy` has passed, it secure-deletes the `requested` and `planned`
+events, which name documents and who asked. Only the `completed` record
+stays, so the ledger holds no personal data past the 30 days, and
+`erase status` still answers with `completed`.
+
+### After restoring a backup
+
+A backup taken before an erasure brings the erased data back. After
+restoring Postgres, a JetStream volume or Keycloak from a backup taken at
+time T, ask again for every request made since then:
+
+```sh
+flyerbase erase reapply -project acme -env prod -by ops@example.com 2026-12-01T00:00:00Z
+```
+
+It prints one new request id per request it found, each with the same
+documents. Requests older than 30 days have no details left, so keep
+backups for less than that (#296 sets 21 days).
+
+Not built yet: `erase user` (with the personal data map, #292), identity
+(#293) and the archive rewrite (#294).

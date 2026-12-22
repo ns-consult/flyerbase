@@ -170,3 +170,130 @@ func (l Ledger) Create(ctx context.Context) error {
 	}
 	return err
 }
+
+// requests lists the ledger's request ids with how many events each has.
+func (l Ledger) requests(ctx context.Context) (map[string]uint64, error) {
+	s, err := l.JS.Stream(ctx, l.Stream())
+	if err != nil {
+		return nil, err
+	}
+	info, err := s.Info(ctx, jetstream.WithSubjectFilter(l.Subject("*")))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]uint64, len(info.State.Subjects))
+	for subj, n := range info.State.Subjects {
+		out[subj[strings.LastIndexByte(subj, '.')+1:]] = n
+	}
+	return out, nil
+}
+
+// events reads request id's events, oldest first.
+func (l Ledger) events(ctx context.Context, id string) ([]ledgerEvent, error) {
+	s, err := l.JS.Stream(ctx, l.Stream())
+	if err != nil {
+		return nil, err
+	}
+	var out []ledgerEvent
+	for from := uint64(1); ; {
+		m, err := s.GetMsg(ctx, from, jetstream.WithGetMsgSubject(l.Subject(id)))
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var ev event.Event
+		if err := json.Unmarshal(m.Data, &ev); err != nil {
+			return nil, err
+		}
+		out = append(out, ledgerEvent{Seq: m.Sequence, Event: ev})
+		from = m.Sequence + 1
+	}
+}
+
+type ledgerEvent struct {
+	Seq uint64
+	event.Event
+}
+
+// Sweep secure-deletes the requested and planned events of every request
+// whose completeBy has passed, so the ledger keeps only the completed
+// record, which names no document or person (ADR-0014, section 1). It
+// returns how many events it removed.
+func (l Ledger) Sweep(ctx context.Context, now time.Time) (int, error) {
+	reqs, err := l.requests(ctx)
+	if err != nil {
+		return 0, err
+	}
+	s, err := l.JS.Stream(ctx, l.Stream())
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for id, count := range reqs {
+		if count < 2 {
+			continue // only the completed record, or not yet planned
+		}
+		evs, err := l.events(ctx, id)
+		if err != nil {
+			return n, err
+		}
+		last := evs[len(evs)-1]
+		if last.Type != event.ErasureCompleted {
+			continue
+		}
+		var c Completed
+		if err := json.Unmarshal(last.Data, &c); err != nil {
+			return n, err
+		}
+		if now.Before(c.CompleteBy) {
+			continue
+		}
+		for _, e := range evs[:len(evs)-1] {
+			if err := s.SecureDeleteMsg(ctx, e.Seq); err != nil && !errors.Is(err, jetstream.ErrMsgNotFound) {
+				return n, err
+			}
+			n++
+		}
+	}
+	return n, nil
+}
+
+// Reapply asks again for every request first made at or after since, as
+// new requests by by. Run it after restoring Postgres, a JetStream volume or
+// Keycloak from a backup taken at since, so what was erased after the
+// backup is erased again (ADR-0014, section 5). It returns the new ids.
+// Requests whose details were already swept are older than any backup
+// still kept, because backups are kept for less than the window.
+func (l Ledger) Reapply(ctx context.Context, by string, since time.Time) ([]string, error) {
+	reqs, err := l.requests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for id := range reqs {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids) // request ids are time ordered
+	var out []string
+	for _, id := range ids {
+		evs, err := l.events(ctx, id)
+		if err != nil {
+			return out, err
+		}
+		if len(evs) == 0 || evs[0].Type != event.ErasureRequested || evs[0].Time.Before(since) {
+			continue
+		}
+		var r Requested
+		if err := json.Unmarshal(evs[0].Data, &r); err != nil {
+			return out, err
+		}
+		nid, err := l.RequestPaths(ctx, by+" (reapply "+id+")", r.Scope.Paths)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, nid)
+	}
+	return out, nil
+}

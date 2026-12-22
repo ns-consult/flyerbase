@@ -21,6 +21,8 @@ const eraseUsage = `usage: flyerbase erase [flags] <command>
 
   paths <path>...   ask to erase documents for good (ADR-0014): prints the request id
   status <id>       print where a request is: requested, planned or completed
+  reapply <since>   after restoring a backup taken at since (RFC 3339), ask
+                    again for every request made since then: prints new ids
 
 A request is an erasure.v1.requested event on FB_{P}_{E}_ERASURE. The
 flyerbase-data -erasure worker erases each document, secure-deletes its
@@ -47,7 +49,7 @@ func eraseCmd(args []string, stdout io.Writer) error {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
-	if len(pos) < 2 || (pos[0] != "paths" && pos[0] != "status") || (pos[0] == "status" && len(pos) != 2) {
+	if len(pos) < 2 || (pos[0] != "paths" && pos[0] != "status" && pos[0] != "reapply") || (pos[0] != "paths" && len(pos) != 2) {
 		fs.Usage()
 		return errors.New("missing or wrong arguments")
 	}
@@ -68,6 +70,17 @@ func eraseCmd(args []string, stdout io.Writer) error {
 		return fmt.Errorf("erasure ledger: %w", err)
 	}
 	id := pos[1]
+	if pos[0] == "reapply" {
+		since, err := time.Parse(time.RFC3339, pos[1])
+		if err != nil {
+			return fmt.Errorf("reapply: since: %w", err)
+		}
+		ids, err := l.Reapply(ctx, *by, since)
+		for _, id := range ids {
+			_, _ = fmt.Fprintln(stdout, id)
+		}
+		return err
+	}
 	if pos[0] == "paths" {
 		if id, err = l.RequestPaths(ctx, *by, pos[1:]); err != nil {
 			return err

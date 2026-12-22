@@ -33,6 +33,9 @@ grep -qF -- '- -iceberg' <<<"$ICE" || { echo "archiver lacks -iceberg" >&2; exit
 if render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true | grep -qF -- '- -iceberg'; then
   echo "iceberg rendered while off" >&2; exit 1
 fi
+echo "-- erasure worker"
+grep -qF -- '- -erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "archiver lacks -erasure" >&2; exit 1; }
+if grep -qF -- '- -erasure' <<<"$ICE"; then echo "erasure rendered while off" >&2; exit 1; fi
 echo "-- correlation budget"
 CORR=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-file auth.config=<(echo '{}') \
   --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' --set modelgw.correlationBudget=200000)
