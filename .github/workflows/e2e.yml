@@ -38,6 +38,11 @@ on:
       - internal/auth/**
       - internal/modelgw/**
       - hack/dev-up.sh
+      - deploy/dev/versions.env
+      - deploy/sandbox/**
+      - internal/sandbox/**
+      - cmd/flyerbase-sandbox/**
+      - cmd/flyerbase-sandbox-exec/**
       - internal/functions/**
       - cmd/flyerbase-functions/**
       - templates/functions/**
