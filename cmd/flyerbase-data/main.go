@@ -23,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/erasure"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -65,6 +66,7 @@ func run() error {
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
+	erasureOn := flag.Bool("erasure", false, "run the erasure worker (ADR-0014, docs/erasure.md): erase the documents that `flyerbase erase` requests and secure-delete their earlier commit log events; run in exactly one replica, with -materialize")
 	compactOn := flag.Bool("compact", false, "with -archive, compact the commit log: below the archived sequence keep only each document's latest event (deletes stay as tombstones), so the stream grows with live documents, not with time (docs/archive.md)")
 	compactKeep := flag.Duration("compact-keep", 7*24*time.Hour, "with -compact, keep full history in the stream for this long")
 	compactEvery := flag.Duration("compact-interval", 10*time.Minute, "with -compact, time between compaction passes")
@@ -135,6 +137,7 @@ func run() error {
 		return fmt.Errorf("stream: %w", err)
 	}
 	store := &projection.Store{Pool: pool}
+	var archStore archive.Store // the log archive, with -archive
 	var indexes []query.Index
 	if *indexFile != "" {
 		f, err := os.Open(*indexFile)
@@ -171,6 +174,7 @@ func run() error {
 				s3 := storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: bucket,
 					AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
 				sup.Archive, sup.ArchivePrefix = s3, *archivePrefix
+				archStore = s3
 				// One archiver per shard stream (one for an unsharded database).
 				var arcs []*archive.Archiver
 				for _, sh := range shardList(scope, *shards) {
@@ -300,6 +304,23 @@ func run() error {
 			return fmt.Errorf("hibernate bucket: %w", err)
 		}
 		api.Activity = &hibernate.Tracker{KV: kv}
+	}
+	if *erasureOn {
+		if !*materialize {
+			return errors.New("-erasure runs beside -materialize, in the one replica that runs the archive")
+		}
+		w := &erasure.Worker{
+			Ledger: erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
+			Eraser: &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
+		}
+		go func() {
+			for ctx.Err() == nil {
+				if err := w.Run(ctx); err != nil {
+					slog.Error("erasure worker stopped; restarting", "err", err)
+					time.Sleep(5 * time.Second)
+				}
+			}
+		}()
 	}
 	// Task queues: POST /v1/queues/{queue}/tasks, beside the documents.
 	queues := tasks.Env{JS: js, Project: *project, Env: *env, Replicas: *replicas}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/erasure.v1.completed.schema.json",
+  "title": "dev.flyerbase.erasure.v1.completed data",
+  "description": "An erasure request is done in every store the job can rewrite. It names no document or person, and stays in the ledger for good.",
+  "type": "object",
+  "required": ["request", "documents", "events", "residuals", "completeBy"],
+  "additionalProperties": false,
+  "properties": {
+    "request": { "type": "string", "minLength": 1 },
+    "documents": { "type": "integer", "minimum": 0, "description": "Documents erased." },
+    "events": { "type": "integer", "minimum": 0, "description": "Earlier commit log events secure-deleted." },
+    "residuals": { "type": "array", "items": { "type": "string" }, "description": "Stores the job could not reach, by name." },
+    "completeBy": { "type": "string", "format": "date-time", "description": "When the last copy the job cannot rewrite (a backup, a soft-deleted object) has aged out." }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB6Y3M0X9T7QH2K4W8ZC5RW",
+  "type": "dev.flyerbase.erasure.v1.planned",
+  "source": "//flyerbase/erasure",
+  "subject": "erasure/01JFB6Y3M0X9T7QH2K4W8ZC5RV",
+  "time": "2026-12-22T20:40:01.001Z",
+  "datacontenttype": "application/json",
+  "authtype": "system",
+  "authid": "flyerbase-erasure",
+  "correlationid": "01JFB6Y3M0X9T7QH2K4W8ZC5RW",
+  "hops": 0,
+  "sensitivity": "confidential",
+  "dataschema": "https://flyerbase.dev/schemas/events/erasure.v1.planned.schema.json",
+  "data": {
+    "request": "01JFB6Y3M0X9T7QH2K4W8ZC5RV",
+    "documents": ["comments/c9", "users/u1"]
+  }
+}
