@@ -11,6 +11,17 @@ data:
   {{- required "modelgw.models or modelgw.existingConfigMap is required" .Values.modelgw.models | toYaml | nindent 2 }}
 ---
 {{- end }}
+{{- with .Values.modelgw.swarms }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $.Release.Name }}-swarms
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+data:
+  {{- toYaml . | nindent 2 }}
+---
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -61,6 +72,9 @@ spec:
             - -replicas={{ .Values.nats.replicas }}
             - -models=/etc/flyerbase/models
             - -default-budget={{ .Values.modelgw.defaultBudget }}
+            {{- if .Values.modelgw.swarms }}
+            - -swarms=/etc/flyerbase/swarms
+            {{- end }}
             {{- with .Values.modelgw.correlationBudget }}
             - -correlation-budget={{ . }}
             {{- end }}
@@ -94,8 +108,18 @@ spec:
             - name: models
               mountPath: /etc/flyerbase/models
               readOnly: true
+            {{- if .Values.modelgw.swarms }}
+            - name: swarms
+              mountPath: /etc/flyerbase/swarms
+              readOnly: true
+            {{- end }}
       volumes:
         - name: models
           configMap:
             name: {{ .Values.modelgw.existingConfigMap | default (printf "%s-models" .Release.Name) }}
+        {{- if .Values.modelgw.swarms }}
+        - name: swarms
+          configMap:
+            name: {{ .Release.Name }}-swarms
+        {{- end }}
 {{- end }}

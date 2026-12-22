@@ -44,6 +44,7 @@ func run() error {
 	models := flag.String("models", "/etc/flyerbase/models", "directory of Model manifests (*.yaml)")
 	budgets := flag.String("budgets", "", `JSON object of tokens per session by agent, e.g. {"flyer-extractor": 40000}`)
 	defBudget := flag.Int("default-budget", 50000, "tokens per session for agents not in -budgets (0: unlimited)")
+	swarms := flag.String("swarms", "", "directory of Swarm manifests (*.yaml); members of a swarm with budget.tokens share that budget per window")
 	corrBudget := flag.Int("correlation-budget", 0, "tokens shared by every agent session caused by one event chain (its correlation id), so agents reacting to each other cannot spend without bound (0: unlimited)")
 	issuer := flag.String("issuer", "", "token issuer; agent bearer tokens are verified against its JWKS")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload unverified (tests and local development only)")
@@ -89,6 +90,16 @@ func run() error {
 			return fmt.Errorf("model %s: %w", name, err)
 		}
 		g.Providers["gemini"] = gem
+	}
+	if *swarms != "" {
+		files, _ := filepath.Glob(filepath.Join(*swarms, "*.yaml"))
+		for _, f := range files {
+			sw, err := v1alpha1.LoadSwarm(f)
+			if err != nil {
+				return err
+			}
+			g.Swarms = append(g.Swarms, sw)
+		}
 	}
 	if len(g.Models) == 0 {
 		return fmt.Errorf("no Model manifests in %s", *models)

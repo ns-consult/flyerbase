@@ -41,6 +41,13 @@ if render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set
   --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' | grep -qF -- '-correlation-budget'; then
   echo "correlation budget rendered while off" >&2; exit 1
 fi
+echo "-- swarm budgets"
+SW=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-file auth.config=<(echo '{}') \
+  --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' --set-file 'modelgw.swarms.triage\.yaml=examples/flyer-triage/swarm.yaml')
+check <<<"$SW"
+for want in '-swarms=/etc/flyerbase/swarms' 'kind: Swarm' 'mountPath: /etc/flyerbase/swarms'; do
+  grep -qF -- "$want" <<<"$SW" || { echo "swarm values did not render $want" >&2; exit 1; }
+done
 echo "-- contract values (internal/contract golden)"
 CON=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/internal/contract/testdata/tickets.golden.yaml" \
   --set rules.existingConfigMap= --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/schema.cedarschema')

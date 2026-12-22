@@ -36,6 +36,7 @@
     "dev.flyerbase.revision.v1.rolledBack": "events/revision.v1.rolledBack.schema.json",
     "dev.flyerbase.rollout.v1.progressed": "events/rollout.v1.progressed.schema.json",
     "dev.flyerbase.schedule.v1.fired": "events/schedule.v1.fired.schema.json",
+    "dev.flyerbase.swarm.v1.budgetExhausted": "events/swarm.v1.budgetExhausted.schema.json",
     "dev.flyerbase.swarm.v1.loopDetected": "events/swarm.v1.loopDetected.schema.json",
     "dev.flyerbase.task.v1.dispatched": "events/task.v1.dispatched.schema.json",
     "dev.flyerbase.tool.v1.called": "events/tool.v1.called.schema.json",

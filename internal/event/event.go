@@ -64,6 +64,9 @@ const (
 	ModelEmbedded     = TypePrefix + "model.v1.embedded"
 	BudgetExhausted   = TypePrefix + "budget.v1.exhausted"
 	SwarmLoopDetected = TypePrefix + "swarm.v1.loopDetected"
+	// SwarmBudgetExhausted: a member of a swarm asked the model gateway for
+	// more after the swarm used its shared token budget for the window.
+	SwarmBudgetExhausted = TypePrefix + "swarm.v1.budgetExhausted"
 
 	ApprovalRequested = TypePrefix + "approval.v1.requested"
 	ApprovalGranted   = TypePrefix + "approval.v1.granted"

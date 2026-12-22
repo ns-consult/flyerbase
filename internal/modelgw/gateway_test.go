@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -129,5 +130,48 @@ func TestCorrelationBudget(t *testing.T) {
 	}
 	if _, err := call(checker, "s7", "c3"); !errors.Is(err, ErrBudget) {
 		t.Errorf("chain spent by embeddings: %v", err)
+	}
+}
+
+// Members of a swarm share its budget per window; non-members don't draw
+// on it, and a new window starts the count again.
+func TestSwarmBudget(t *testing.T) {
+	ctx := context.Background()
+	sc := &Script{Reply: func(Request) (Response, error) {
+		return Response{StopReason: EndTurn, Usage: Usage{InputTokens: 30, OutputTokens: 10}, Content: []Part{{Type: Text, Text: "ok"}}}, nil
+	}}
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "triage"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "extractor"}, {Agent: "checker"}},
+		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
+		Budget:  v1alpha1.SwarmBudget{Tokens: 70, Window: "1h"},
+	}}
+	g := &Gateway{
+		Models:    map[string]v1alpha1.ModelSpec{"vision": {Provider: "fake", Model: "fake-1"}},
+		Providers: map[string]Provider{"fake": sc},
+		Budgets:   map[string]int{"extractor": 100}, DefaultBudget: 100,
+		Swarms: []*v1alpha1.Swarm{sw}, Now: func() time.Time { return now }, Budget: &MemoryBudget{},
+	}
+	call := func(agent, session string) (Response, error) {
+		p := caller.Principal{AuthType: event.AuthAgent, ID: agent}
+		return g.Complete(ctx, p, Request{Model: "vision", Session: session, Messages: []Message{{Role: "user", Content: []Part{{Type: Text, Text: "hi"}}}}})
+	}
+	if res, err := call("extractor", "s1"); err != nil || res.BudgetRemaining != 30 {
+		t.Fatalf("first: %+v %v", res, err)
+	}
+	if _, err := call("checker", "s2"); err != nil || sc.Calls[1].MaxTokens != 30 {
+		t.Fatalf("second: %v (max tokens %d)", err, sc.Calls[1].MaxTokens)
+	}
+	if _, err := call("checker", "s3"); !errors.Is(err, ErrBudget) || !strings.Contains(err.Error(), "swarm triage") {
+		t.Fatalf("swarm over budget: %v", err)
+	}
+	// Not a member: only its own session budget applies.
+	if res, err := call("publisher", "s4"); err != nil || res.BudgetRemaining != 60 {
+		t.Fatalf("non-member: %+v %v", res, err)
+	}
+	// The next window starts the swarm's count again.
+	now = now.Add(time.Hour)
+	if _, err := call("checker", "s5"); err != nil {
+		t.Fatalf("next window: %v", err)
 	}
 }

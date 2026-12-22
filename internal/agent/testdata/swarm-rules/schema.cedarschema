@@ -1,0 +1,33 @@
+// Rules for the swarm board tests (internal/agent/swarm_test.go): agents
+// read and write the board; nobody else does.
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Agent = {
+  roles: Set<String>,
+  scopes: Set<String>,
+  hops: Long,
+  revision: String,
+  onBehalfOf?: String,
+};
+entity Collection;
+entity Board in [Collection] = {
+  topic: String,
+  author: String,
+  status?: String,
+};
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+  hops?: Long,
+  onBehalfOf?: String,
+};
+
+action get, list, create, update, delete appliesTo {
+  principal: [User, Agent],
+  resource: [Board],
+  context: RequestContext,
+};
