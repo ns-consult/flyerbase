@@ -90,6 +90,8 @@ export interface Tx {
 export interface DataStore {
   doc(path: string): DocRef;
   collection(path: string): CollRef;
+  /** Every collection whose last path segment is id, at any depth. */
+  collectionGroup(id: string): QueryRef;
   batch(): Batch;
   runTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
 }

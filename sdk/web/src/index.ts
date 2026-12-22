@@ -9,7 +9,7 @@ export {
   type FlagDetails,
   type RemoteConfigOptions,
 } from "./config.js";
-import { compare, matches, normalize } from "./match.js";
+import { compare, inScope, matches, normalize } from "./match.js";
 import { eventPosition, readEvents } from "./sse.js";
 import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
 
@@ -176,7 +176,8 @@ export type WhereOp =
   | "array-contains-any";
 
 interface QueryJSON {
-  collection: string;
+  collection?: string;
+  collectionGroup?: string;
   where?: { field: string; op: WhereOp; value: unknown }[];
   orderBy?: { field: string; direction: "asc" | "desc" }[];
   limit?: number;
@@ -346,12 +347,12 @@ export class Flyerbase {
   }
 
   /**
-   * @internal This client's writes to documents of collection that a
-   * listener whose server state is as of readAt does not reflect yet.
+   * @internal This client's writes to documents that inScope accepts and
+   * that a listener whose server state is as of readAt does not reflect yet.
    */
-  localWrites(collection: string, readAt: number): PendingWrite[] {
+  localWrites(inScope: (path: string) => boolean, readAt: number): PendingWrite[] {
     return this.locals
-      .filter((l) => parentOf(l.w.path) === collection && (l.version === undefined || l.version > readAt))
+      .filter((l) => inScope(l.w.path) && (l.version === undefined || l.version > readAt))
       .map((l) => l.w);
   }
 
@@ -491,6 +492,16 @@ export class Flyerbase {
     const p = trimPath(path);
     if (p.split("/").length % 2 !== 1) throw new Error(`${path} is not a collection path`);
     return new CollectionReference(this, p);
+  }
+
+  /**
+   * A query over every collection whose last path segment is id, at any
+   * depth, such as every "comments" collection under any post. Composite
+   * indexes for it are declared with queryScope COLLECTION_GROUP.
+   */
+  collectionGroup(id: string): Query {
+    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) throw new Error(`${id} is not a collection group id`);
+    return new Query(this, { collectionGroup: id });
   }
 
   /** A batch of writes that commit together or not at all. */
@@ -794,10 +805,11 @@ export class Query {
     const meta = opts.includeMetadataChanges === true;
     const q = this.q;
     const compensate = !q.startAt && !q.startAfter;
+    const scoped = (path: string) => inScope(q, path);
 
     /** The server window with this client's unconfirmed writes applied. */
     const view = (): DocumentSnapshot[] => {
-      const local = compensate ? this.db.localWrites(q.collection, readAt) : [];
+      const local = compensate ? this.db.localWrites(scoped, readAt) : [];
       if (local.length === 0) return docs;
       const server = new Map(docs.map((d) => [d.path, d]));
       const touched = [...new Set(local.map((w) => w.path))];
@@ -844,8 +856,8 @@ export class Query {
     };
 
     const unwatch = this.db.watch({
-      local: (path) => ready && parentOf(path) === q.collection && emit(),
-      serverVersion: (path) => (ready && parentOf(path) === q.collection ? readAt : undefined),
+      local: (path) => ready && scoped(path) && emit(),
+      serverVersion: (path) => (ready && scoped(path) ? readAt : undefined),
     });
     const stop = listen(this.db, `query=${encodeURIComponent(JSON.stringify(q))}`, {
       snapshot: (d, at) => {

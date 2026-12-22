@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -45,12 +46,15 @@ const (
 	MaxInValues  = 30
 )
 
-// Query is a structured query over one collection. Filters are ANDed.
+// Query is a structured query over one collection, or over a collection
+// group: every collection whose last path segment is CollectionGroup, at any
+// depth, as in Firestore. Exactly one of the two is set. Filters are ANDed.
 type Query struct {
-	Collection string   `json:"collection"`
-	Where      []Filter `json:"where,omitempty"`
-	OrderBy    []Order  `json:"orderBy,omitempty"`
-	Limit      int      `json:"limit,omitempty"`
+	Collection      string   `json:"collection,omitempty"`
+	CollectionGroup string   `json:"collectionGroup,omitempty"`
+	Where           []Filter `json:"where,omitempty"`
+	OrderBy         []Order  `json:"orderBy,omitempty"`
+	Limit           int      `json:"limit,omitempty"`
 	// StartAt and StartAfter take a cursor from a previous result.
 	StartAt    string `json:"startAt,omitempty"`
 	StartAfter string `json:"startAfter,omitempty"`
@@ -95,6 +99,28 @@ func checkCollection(c string) error {
 	return nil
 }
 
+// Group is the collection group the query reads: CollectionGroup, or the
+// last segment of Collection.
+func (q Query) Group() string {
+	if q.CollectionGroup != "" {
+		return q.CollectionGroup
+	}
+	return path.Base(strings.Trim(q.Collection, "/"))
+}
+
+// IsGroup reports whether q is a collection group query.
+func (q Query) IsGroup() bool { return q.CollectionGroup != "" }
+
+// Scope reports whether a document path is in the collection or collection
+// group q reads, whatever its data.
+func (q Query) Scope(docPath string) bool {
+	parent := path.Dir(strings.Trim(docPath, "/"))
+	if q.IsGroup() {
+		return path.Base(parent) == q.CollectionGroup
+	}
+	return parent == strings.Trim(q.Collection, "/")
+}
+
 func isInequality(op string) bool {
 	switch op {
 	case OpLt, OpLe, OpGt, OpGe, OpNe, OpNotIn:
@@ -108,8 +134,17 @@ func isInequality(op string) bool {
 // ordered, as Firestore does. It returns a copy.
 func (q Query) Normalize() (Query, error) {
 	q.Collection = strings.Trim(q.Collection, "/")
-	if err := checkCollection(q.Collection); err != nil {
-		return q, err
+	switch {
+	case q.CollectionGroup != "" && q.Collection != "":
+		return q, fmt.Errorf("%w: give collection or collectionGroup, not both", ErrInvalid)
+	case q.CollectionGroup != "":
+		if !segment.MatchString(q.CollectionGroup) {
+			return q, fmt.Errorf("%w: collection group %q must match %s", ErrInvalid, q.CollectionGroup, segment)
+		}
+	default:
+		if err := checkCollection(q.Collection); err != nil {
+			return q, err
+		}
 	}
 	switch {
 	case q.Limit == 0:

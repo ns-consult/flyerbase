@@ -26,7 +26,7 @@ export const posts = () => data.store("posts").collection("posts");
 
 ## The surface
 
-`DataStore` is what both sides provide: `doc`, `collection`, `where`,
+`DataStore` is what both sides provide: `doc`, `collection`, `collectionGroup`, `where`,
 `orderBy`, `limit`, `startAfter`, `startAt`, `get`, `create`, `set`,
 `update`, `delete`, `onSnapshot`, `batch` and `runTransaction`. The
 `Flyerbase` client satisfies it as is; `firestoreAdapter(firestore)` provides

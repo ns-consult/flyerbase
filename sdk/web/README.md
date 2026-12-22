@@ -45,6 +45,7 @@ const stop = db
 | `doc(p).get({minVersion})` | `GET /v1/documents/{p}`; a missing document is a snapshot with `exists` false. |
 | `create`, `set`, `update`, `delete` | `POST`, `PUT`, `PATCH ?updateMask=`, `DELETE`; `{ifVersion}` sends `If-Match`. |
 | `query.get()` | `POST /v1/query`; `nextCursor` and `startAfter` page through results. |
+| `collectionGroup(id)` | A query over every collection named `id` at any depth (`collectionGroup` in `POST /v1/query`). |
 | `collection(c).search(text, {limit, minVersion})` | `POST /v1/search`: the documents closest in meaning, as `{hits: [{doc, distance}], model}`; needs a [vector index](../../docs/agents.md#semantic-memory) of the collection. |
 | `batch().commit()` | `POST /v1/batch`: all writes or none. |
 | `runTransaction(fn)` | Reads record their versions; `POST /v1/transactions/commit`; `fn` runs again on 409 (5 attempts). |

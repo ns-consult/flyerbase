@@ -7,6 +7,7 @@ import {
   GeoPoint,
   Timestamp,
   collection as fsCollection,
+  collectionGroup as fsCollectionGroup,
   deleteDoc,
   deleteField,
   doc as fsDoc,
@@ -229,6 +230,9 @@ class Adapter implements DataStore {
   collection(path: string): CollRef {
     return new FsColl(this, trim(path), []);
   }
+  collectionGroup(id: string): QueryRef {
+    return new FsQueryRef(this, id, [], true);
+  }
   batch(): Batch {
     return new FsBatch(this);
   }
@@ -327,11 +331,13 @@ type Step =
 class FsQueryRef implements QueryRef {
   constructor(
     readonly a: Adapter,
+    /** A collection path, or the collection group id when group is set. */
     readonly path: string,
     readonly steps: Step[],
+    readonly group = false,
   ) {}
   protected with(s: Step): QueryRef {
-    return new FsQueryRef(this.a, this.path, [...this.steps, s]);
+    return new FsQueryRef(this.a, this.path, [...this.steps, s], this.group);
   }
   where(field: string, op: WhereOp, value: unknown): QueryRef {
     return this.with({ kind: "where", field, op, value });
@@ -380,7 +386,8 @@ class FsQueryRef implements QueryRef {
     if (cursor) cs.push(cursor);
     const n = this.limitOf();
     if (n !== undefined) cs.push(fsLimit(n));
-    return fsQuery(fsCollection(this.a.firestore, this.path), ...cs);
+    const from = this.group ? fsCollectionGroup(this.a.firestore, this.path) : fsCollection(this.a.firestore, this.path);
+    return fsQuery(from, ...cs);
   }
 
   private qsnap(s: FsQuerySnap, first: boolean): QuerySnap {
