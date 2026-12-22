@@ -118,6 +118,76 @@ refused call comes back as an error result with the status and the reason.
 retry, so the document is written once. Unlike `spec.tools` grants, these tools
 are not narrowed to collections or fields; the rules are the only limit.
 
+### Running code
+
+Agents can run programs they write with the `run_code` tool of
+[`flyerbase-sandbox`](../cmd/flyerbase-sandbox) ([ADR-0012](adr/0012-agent-sandbox.md)).
+It is an MCP server, so an Agent grants it like any other MCP tool:
+
+```yaml
+  tools:
+    - mcp: { server: http://flyerbase-sandbox:8080/mcp, tool: run_code }
+```
+
+The model sends `{language, code, stdin?, files?, timeoutSeconds?}`, where
+`language` is `python`, `javascript` or `bash`, and gets back
+`{exitCode, stdout, stderr, truncated, timedOut, durationMs}`. A program that
+fails is a normal result, so the model can read the traceback and try again.
+Only refused input (an unknown language, code over 64 KiB, more than 16 files or
+1 MiB of them, a file name outside the working directory, a timeout over the
+broker's `-max-timeout`) and infrastructure failures are errors.
+
+Every call starts from a clean pod and the pod is deleted afterwards: the broker
+claims one from an Agent Sandbox `SandboxWarmPool` (a `SandboxClaim` per run),
+sends the program to the executor in it, and deletes the claim. The pod runs
+under gVisor (`runtimeClassName: gvisor`), as uid 65532, with a read-only root,
+a 64 MiB in-memory work directory, no service account token, and a
+NetworkPolicy with no egress at all, not even DNS. So the program cannot reach
+platform data, the model gateway or the internet: pass it what it needs as
+`stdin` or `files`, and write what it returns back with the data tools. Python
+has only its standard library and there is no `pip`.
+
+The tool is marked read-only, since nothing outside the discarded pod changes,
+so shadow revisions and replays call it too.
+
+**Who may run code.** Calls go through the tool proxy, so a ruleset must allow
+action `callTool` on the broker's `run_code`. This one lets agents with the
+`code:run` scope do it, in self mode or for a person with the `analyst` role
+(both halves of the decision must allow, as for every agent):
+
+```cedar
+permit (principal is Agent, action == Action::"callTool", resource is Tool)
+when {
+  principal.scopes.contains("code:run") &&
+  resource.server == "http://flyerbase-sandbox:8080/mcp" &&
+  resource.name == "run_code"
+};
+
+permit (principal is User, action == Action::"callTool", resource is Tool)
+when {
+  principal.roles.contains("analyst") &&
+  resource.server == "http://flyerbase-sandbox:8080/mcp" &&
+  resource.name == "run_code"
+};
+```
+
+**Deploying.** Set `sandbox.enabled` (with `tools.enabled`) in the Helm chart.
+It runs the broker, adds it to the tool proxy's `-servers`, and creates the
+`SandboxTemplate` and `SandboxWarmPool` (`sandbox.warmPool` ready pods, 2 by
+default). The broker's NetworkPolicy admits only the tool proxy, because an
+agent calling the broker directly would skip the rules decision. The cluster
+needs the [Agent Sandbox](https://agent-sandbox.sigs.k8s.io/docs/) controller
+and a `gvisor` RuntimeClass: `make dev-up` installs both on kind, and on GKE the
+RuntimeClass comes with a GKE Sandbox node pool (`sandbox_pool` in
+flyerbase-infra's `gke-cluster` module). `sandbox.runtimeClassName: ""` runs
+the pods as ordinary containers, which is only a container boundary. For local
+development without a cluster, `flyerbase-sandbox -executor URL` sends programs
+to one `flyerbase-sandbox-exec`, which is not isolated at all.
+
+Metrics: `flyerbase_sandbox_runs_total{language,outcome}` (outcome `ok`,
+`exit_nonzero`, `timeout`, `invalid` or `error`) and
+`flyerbase_sandbox_run_duration_seconds`, which includes claiming the pod.
+
 ### Approvals
 
 A grant marked `risk: high` runs only under a person's approval of that call
