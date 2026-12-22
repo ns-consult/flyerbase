@@ -1,8 +1,3 @@
-{{- if gt (int .Values.data.shards) 1 }}
-{{- if .Values.realtime.enabled }}
-{{- fail "data.shards above 1 needs realtime disabled: it does not read every shard yet (ADR-0013)" }}
-{{- end }}
-{{- end }}
 {{- $ctx := dict "root" . "name" "flyerbase-data" -}}
 {{- if .Values.data.indexes }}
 apiVersion: v1

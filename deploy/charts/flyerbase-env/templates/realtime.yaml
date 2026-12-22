@@ -50,6 +50,9 @@ spec:
             - -rules=http://flyerbase-rules:8181
             - -pg=$(PG_URI)
             - -replicas={{ .Values.nats.replicas }}
+            {{- if gt (int .Values.data.shards) 1 }}
+            - -shards={{ .Values.data.shards }}
+            {{- end }}
             {{- if .Values.postgres.hibernate.enabled }}
             - -hibernate
             {{- end }}
