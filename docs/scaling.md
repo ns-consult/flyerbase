@@ -64,11 +64,6 @@ afterwards (resharding is a replay into a new database, ADR-0013):
 ```yaml
 data:
   shards: 4   # a power of two; flyerbase-data -shards=4
-realtime:
-  enabled: false
-archive:
-  iceberg:
-    enabled: false
 ```
 
 What works today with more than one shard:
@@ -91,12 +86,12 @@ What works today with more than one shard:
   consumer per shard, `{trigger}_s{k}`. The function's `concurrency`,
   `maxAckPending` and `rateLimit` are split between the shards, and an
   `ordered` trigger is ordered per top-level document tree.
+- Realtime: a document listener follows its document's shard; a query
+  listener follows every shard and resumes from one position per shard, over
+  SSE and the WebSocket ([realtime](realtime.md#sharded-databases)).
+- The Iceberg table over the archive takes every shard's segments
+  ([archive](archive.md#sharded-databases)).
 
-Not yet sharded, so the chart refuses it with more than one shard: realtime.
-`flyerbase-realtime -shards N` already serves document listeners, and query
-listeners over SSE; WebSocket query listeners come next, then the chart
-([realtime](realtime.md#sharded-databases)). The Iceberg table over the archive takes every shard's segments
-([archive](archive.md#sharded-databases)).
 `flyerbase replay -shards N` replays a document trigger from every shard,
 sharing `-limit` between them; start the slice with `-from-time`, since each
 shard has its own sequence. A query's `minVersion` waits on

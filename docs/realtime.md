@@ -46,12 +46,15 @@ headers on a WebSocket, so the token travels in a message; a token in the
 | Client sends | Meaning |
 |---|---|
 | `{"type":"auth","token":"..."}` | Authenticate. Send it again with a fresh token before the old one expires: every open listener is re-authorized under the new token and gets only the difference, nothing closes. |
-| `{"type":"listen","id":"t1","query":{...}}` | Open listener `t1` on a structured query, or `"doc":"posts/p1"` for one document. `"resumeAfter":N` resumes as `Last-Event-ID` does. |
+| `{"type":"listen","id":"t1","query":{...}}` | Open listener `t1` on a structured query, or `"doc":"posts/p1"` for one document. `"resumeAfter":N` resumes as `Last-Event-ID` does; `"resume":"<token>"` takes a token as a string, such as a sharded query listener's. |
 | `{"type":"unlisten","id":"t1"}` | Close listener `t1`. |
 
 The gateway answers with `{"type","target","seq","data"}` messages, where `type`
 is an SSE event name (`snapshot`, `change`, `sync`, `reset`) and `seq` is the
-target's resume token. A resumed listener that needs no snapshot gets `sync`.
+target's resume token. On a sharded database a query listener's messages also
+carry `token`, its per-shard position (`12.0.7.30`), and `seq` is then
+`min * N`; resume it with `"resume": token`. A resumed listener that needs no
+snapshot gets `sync`.
 Besides those, `authenticated` (`{uid, expiresAt}`), `error` (`{target, status,
 error}`, for one target or the connection; the connection stays open) and
 `closed` (a target the gateway ended).
@@ -134,8 +137,8 @@ it. A snapshot and a `sync` event carry the same list as `positions`, and
 shard has passed; clients that know only numbers keep working, and the web
 SDK turns dotted ids into that number. On resume the gateway sends a new
 snapshot only if a shard has a change on the listener's collection between
-the token and now. Over the WebSocket (`/v1/connect`) query listeners on a
-sharded database are still a 400; its frames carry one sequence.
+the token and now. Over the WebSocket (`/v1/connect`) the same position is
+each message's `token`, and `listen` takes it back as `resume`.
 
 ## Deploying
 

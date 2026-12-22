@@ -49,9 +49,7 @@ type item struct {
 	eventID, txID string
 }
 
-// vectors is whether the transport carries one position per shard; without
-// it a query listener on a sharded database is refused.
-func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string, vectors bool) (*listener, error) {
+func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*listener, error) {
 	l := &listener{g: g, p: p}
 	var err error
 	switch {
@@ -67,8 +65,6 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string, vect
 		} else {
 			l.filter, err = g.Scope.Document(l.docPath)
 		}
-	case rawQuery != "" && docPath == "" && g.shards() > 1 && !vectors:
-		return nil, fmt.Errorf("%w: query listeners on a sharded database need one position per shard, which this transport does not carry yet; use GET /v1/listen (ADR-0013)", dataapi.ErrBadInput)
 	case rawQuery != "" && docPath == "":
 		var q query.Query
 		dec := json.NewDecoder(strings.NewReader(rawQuery))

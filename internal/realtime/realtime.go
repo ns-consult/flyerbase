@@ -135,7 +135,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	qs := r.URL.Query()
-	l, err := newListener(g, p, qs.Get("doc"), qs.Get("query"), true)
+	l, err := newListener(g, p, qs.Get("doc"), qs.Get("query"))
 	if err != nil {
 		dataapi.WriteError(w, err)
 		return
