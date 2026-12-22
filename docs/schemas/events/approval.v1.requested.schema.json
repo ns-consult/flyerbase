@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/approval.v1.requested.schema.json",
+  "title": "dev.flyerbase.approval.v1.requested data",
+  "description": "An agent asked for a risk: high tool that needs a person's approval; the runtime did not make the call.",
+  "type": "object",
+  "required": [
+    "session",
+    "callId",
+    "agent",
+    "tool",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "callId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "agent": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The tool's name as the model calls it; an approval names the same."
+    },
+    "input": {
+      "description": "The model's input, any JSON."
+    },
+    "reason": {
+      "type": "string",
+      "description": "Why the call was not approved, such as no approval for this session."
+    }
+  }
+}

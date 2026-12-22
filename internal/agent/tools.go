@@ -26,6 +26,9 @@ type Env struct {
 	HTTP       *http.Client
 	Creds      Credentials
 	Session    *Session
+	// Approval is the granted approval the current call runs under, set
+	// only for a risk: high tool once the runtime has checked it.
+	Approval string
 }
 
 // Data calls the Data API with the session's credentials and cause, for
@@ -46,6 +49,9 @@ type Tool struct {
 	// Writes marks a tool that changes something. A shadow revision does
 	// not call it and gets a dry-run answer instead.
 	Writes bool
+	// NeedsApproval marks a risk: high grant: the call runs only under a
+	// granted approval of it (see approval.go).
+	NeedsApproval bool
 	// Run executes a call. callID is stable across retries of the same
 	// step, so tools use it as an idempotency key.
 	Run func(ctx context.Context, env Env, callID string, input json.RawMessage) (any, error)
@@ -103,6 +109,7 @@ func BuildTools(a *v1alpha1.Agent, custom Custom) ([]Tool, error) {
 			}
 			t = c
 		}
+		t.NeedsApproval = g.Risk == v1alpha1.RiskHigh
 		out = append(out, t)
 	}
 	return out, nil

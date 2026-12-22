@@ -16,3 +16,24 @@ permit (
   resource is Tool
 )
 when { principal.roles.contains("sales") };
+
+// Agents with crm:refund may ask for refunds...
+@id("agent-crm-refund")
+permit (
+  principal is Agent,
+  action == Action::"callTool",
+  resource is Tool
+)
+when { principal.scopes.contains("crm:refund") && resource.name == "refund" };
+
+// ...but a refund never runs without a person's granted approval. The
+// approval is an entity loaded from approvals/{id}: a made-up id loads
+// nothing and the forbid stands.
+@id("refund-needs-approval")
+forbid (
+  principal,
+  action == Action::"callTool",
+  resource is Tool
+)
+when { resource.name == "refund" }
+unless { context has approval && context.approval.decision == "granted" };

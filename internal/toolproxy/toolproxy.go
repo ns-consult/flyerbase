@@ -7,6 +7,10 @@
 // "{server}#{tool}", with attributes server, name and readOnly (the
 // server's readOnlyHint). An agent acting on behalf of a person is
 // evaluated twice, as everywhere (caller.Decide).
+//
+// A call made under a person's approval (a risk: high tool) names it in
+// Ce-Approvalid; rules see it as context.approval, an entity the rules
+// engine loads, so a made-up id loads nothing.
 package toolproxy
 
 import (
@@ -16,12 +20,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/mcpclient"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -149,7 +155,12 @@ func (p *Proxy) call(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusNotFound, map[string]string{"error": fmt.Sprintf("%s has no tool %q", req.Server, req.Tool)})
 		return
 	}
-	if err := p.allow(ctx, pr, req.Server, def); err != nil {
+	approval := r.Header.Get(dataapi.HeaderApproval)
+	if approval != "" && !approvalID.MatchString(approval) {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "malformed " + dataapi.HeaderApproval})
+		return
+	}
+	if err := p.allow(ctx, pr, req.Server, def, approval); err != nil {
 		fail(w, err)
 		return
 	}
@@ -173,8 +184,14 @@ func Resource(server string, t *mcp.Tool) rules.Ref {
 	}}
 }
 
-func (p *Proxy) allow(ctx context.Context, pr caller.Principal, server string, t *mcp.Tool) error {
-	d, err := caller.Decide(ctx, p.Rules, pr, rules.Request{Action: ActionCallTool, Resource: Resource(server, t)})
+var approvalID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func (p *Proxy) allow(ctx context.Context, pr caller.Principal, server string, t *mcp.Tool, approval string) error {
+	req := rules.Request{Action: ActionCallTool, Resource: Resource(server, t)}
+	if approval != "" {
+		req.Context = map[string]any{"approval": approval}
+	}
+	d, err := caller.Decide(ctx, p.Rules, pr, req)
 	if rules.IsBadInput(err) {
 		return errDenied
 	}

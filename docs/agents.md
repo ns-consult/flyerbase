@@ -118,6 +118,69 @@ refused call comes back as an error result with the status and the reason.
 retry, so the document is written once. Unlike `spec.tools` grants, these tools
 are not narrowed to collections or fields; the rules are the only limit.
 
+### Approvals
+
+A grant marked `risk: high` runs only under a person's approval of that call
+([architecture, section 5](architecture/agents.md#5-authorization-for-agents)).
+Any other non-empty `risk` is refused when the Agent loads.
+
+```yaml
+  triggers:
+    - { type: dev.flyerbase.document.v1.created, subject: "documents/tickets/*" }
+    - { type: dev.flyerbase.approval.v1.granted, subject: "documents/approvals/*" }
+  tools:
+    - mcp: { server: https://payments.internal/mcp, tool: refund }
+      risk: high
+```
+
+An approval is a document in the approvals collection (`-approvals`, default
+`approvals`), the same collection and events the flyer triage demo uses:
+
+```json
+{"decision": "granted", "approver": "carol", "agent": "support-triage",
+ "tool": "mcp_refund", "input": {"order": "o-17", "amount": 40}}
+```
+
+`tool` is the name the model calls. `input` is optional: when set, the call must
+use exactly that input (compared by value, so key order does not matter).
+
+1. **Asking.** When the model calls a high-risk tool in a session that has no
+   matching approval, the call is not made. The model gets an error saying a
+   person must approve it and not to retry, and the runtime appends
+   `approval.v1.requested` to the session with the agent, tool, input, call id
+   and reason. An approvals UI can show these with an ordinary realtime
+   listener. Shadow sessions and replays never ask.
+2. **Approving.** An approver creates the approval document. Who may is up to
+   the rules, as for flagged flyers (`approval-create` in
+   [04-publish.cedar](../examples/flyer-triage/rules/04-publish.cedar)). The
+   Data API commits it as `approval.v1.granted` with `approvalid` set to its
+   id (`-approvals` on `flyerbase-data`).
+3. **Running.** The agent's trigger on `approval.v1.granted` starts a new
+   session whose trigger carries the approval id. Before the high-risk call
+   the runtime reads `approvals/{id}` with the session's own credentials (so
+   the agent needs a `get` rule on approvals) and checks that it is
+   `granted`, for this agent, for this tool and, if it has one, for this
+   input. A missing or unreadable approval approves nothing.
+
+**In the rules too.** A checked high-risk MCP call carries `Ce-Approvalid` to
+the tool proxy, which passes it to the rules as `context.approval`, an entity
+loaded from the approvals collection (set `Approval=approvals` in
+`flyerbase-rules -entities`). A made-up id loads nothing. So a project can also
+hold the line in Cedar, for agents and people alike:
+
+```cedar
+// Refunds never run without a granted approval.
+forbid (principal, action == Action::"callTool", resource is Tool)
+when { resource.name == "refund" }
+unless { context has approval && context.approval.decision == "granted" };
+```
+
+The `callTool` context in the schema then declares `approval?: Approval`, and
+the `Approval` entity declares the fields the policies read (`decision`,
+`agent`, `tool`; make fields such as the flyer demo's `event` optional when one
+collection holds both kinds). Ordinary calls carry no approval, so projects
+that do not use `risk: high` need no schema change.
+
 ## Runtime
 
 `flyerbase-agent` serves binary-mode CloudEvents from the trigger

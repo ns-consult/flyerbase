@@ -65,6 +65,17 @@ spec:
 		t.Fatal("a reads change must change the revision")
 	}
 
+	// Risk is "high" or unset: a typo must not silently drop the approval.
+	a.Spec.Reads = nil
+	a.Spec.Tools[0].Risk = RiskHigh
+	if err := a.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	a.Spec.Tools[0].Risk = "High"
+	if err := a.Validate(); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "spec.tools[0]: risk") {
+		t.Fatalf("bad risk: %v", err)
+	}
+
 	bad := write("bad.yaml", "apiVersion: flyerbase.dev/v1alpha1\nkind: Agent\nmetadata: {name: x}\nspec: {surprise: 1}\n")
 	if _, err := LoadAgent(bad); err == nil {
 		t.Fatal("unknown fields must be rejected")

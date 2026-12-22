@@ -6,6 +6,7 @@
     "dev.flyerbase.agent.v1.step": "events/agent.v1.step.schema.json",
     "dev.flyerbase.approval.v1.denied": "events/approval.v1.denied.schema.json",
     "dev.flyerbase.approval.v1.granted": "events/approval.v1.granted.schema.json",
+    "dev.flyerbase.approval.v1.requested": "events/approval.v1.requested.schema.json",
     "dev.flyerbase.auth.v1.identityLinked": "events/auth.v1.identityLinked.schema.json",
     "dev.flyerbase.auth.v1.userCreated": "events/auth.v1.userCreated.schema.json",
     "dev.flyerbase.auth.v1.userLinked": "events/auth.v1.userLinked.schema.json",

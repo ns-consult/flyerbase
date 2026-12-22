@@ -1,0 +1,29 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG1B2C3D4E5F6G7H8J9KM08",
+  "type": "dev.flyerbase.approval.v1.requested",
+  "source": "//flyerbase/projects/acme/envs/prod/agents/support-triage",
+  "subject": "agents/support-triage/sessions/01JFG1B2C3D4E5F6G7H8J9KM00",
+  "time": "2026-12-21T00:40:03.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "agent",
+  "authid": "support-triage",
+  "correlationid": "01JFG1B2C3D4E5F6G7H8J9KM00",
+  "hops": 1,
+  "sensitivity": "internal",
+  "agentrevision": "support-triage-r2",
+  "causationid": "01JFG1B2C3D4E5F6G7H8J9KM00",
+  "onbehalfof": "alice",
+  "dataschema": "https://flyerbase.dev/schemas/events/approval.v1.requested.schema.json",
+  "data": {
+    "session": "01JFG1B2C3D4E5F6G7H8J9KM00",
+    "callId": "call-2",
+    "agent": "support-triage",
+    "tool": "mcp_refund",
+    "input": {
+      "order": "o-17",
+      "amount": 40
+    },
+    "reason": "no approval for this session"
+  }
+}
