@@ -79,7 +79,13 @@ func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string, vect
 		if l.q, err = q.Normalize(); err != nil {
 			return nil, err
 		}
-		l.filter, err = g.Scope.DocumentPattern(l.q.Collection + "/{id}")
+		if l.q.IsGroup() {
+			// Subjects cannot match a segment at any depth: follow every
+			// document and keep the group's (inView checks the path).
+			l.filter, err = g.Scope.DocumentPattern("{path=**}")
+		} else {
+			l.filter, err = g.Scope.DocumentPattern(l.q.Collection + "/{id}")
+		}
 		if n := g.shards(); n > 1 {
 			l.shards, l.floors = n, make([]uint64, n)
 		}
@@ -263,7 +269,7 @@ func (l *listener) inView(ctx context.Context, path string, data map[string]any)
 			return false, false, nil
 		}
 	} else {
-		if !query.Match(l.q, data) {
+		if !l.q.Scope(path) || !query.Match(l.q, data) {
 			return false, false, nil
 		}
 		action, rctx = "list", map[string]any{"limit": l.q.Limit}

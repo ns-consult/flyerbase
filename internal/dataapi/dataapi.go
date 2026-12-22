@@ -85,6 +85,9 @@ type API struct {
 	// Verifier and TrustPayloadHeader configure caller.Authenticator.
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
+	// Live, if set, gives users' current roles and disabled flag from the
+	// identity stream, in place of the token's (internal/liveauth).
+	Live caller.LiveDirectory
 	// Activity, if set, is touched on every API request, so a hibernated
 	// projection database wakes on demand (internal/hibernate).
 	Activity interface{ Touch(context.Context) }
@@ -318,7 +321,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 
 	ev, err := event.New(typ, "documents/"+docPath, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: op.traceparent,
-		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal,
+		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal,
 	}, event.DocumentData{Old: old, New: next, UpdateMask: mask})
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w: %w", ErrBadInput, err)
@@ -457,7 +460,8 @@ type QueryResult struct {
 // is set. Without a planner, as in Firestore, a query that would return a
 // document the caller may not list is rejected.
 func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryResult, err error) {
-	ctx, span := tracer.Start(ctx, "dataapi.query", trace.WithAttributes(attribute.String("flyerbase.collection", r.Collection)))
+	ctx, span := tracer.Start(ctx, "dataapi.query", trace.WithAttributes(
+		attribute.String("flyerbase.collection", r.Collection), attribute.String("flyerbase.collection_group", r.CollectionGroup)))
 	defer func() { endSpan(span, err) }()
 	if r.MinVersion > 0 {
 		if err := a.waitFor(ctx, r.MinVersion); err != nil {
@@ -476,7 +480,12 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	var rf rulesFilter
 	pl, filtered := a.Rules.(Planner)
 	if filtered {
-		if rf, err = a.planFilter(ctx, pl, p, q.Collection, q.Limit); err != nil {
+		if q.IsGroup() {
+			rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, q.Limit)
+		} else {
+			rf, err = a.planFilter(ctx, pl, p, q.Collection, q.Limit)
+		}
+		if err != nil {
 			return QueryResult{}, err
 		}
 	}

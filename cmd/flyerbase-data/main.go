@@ -24,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
+	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -64,6 +65,10 @@ func run() error {
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
+	compactOn := flag.Bool("compact", false, "with -archive, compact the commit log: below the archived sequence keep only each document's latest event (deletes stay as tombstones), so the stream grows with live documents, not with time (docs/archive.md)")
+	compactKeep := flag.Duration("compact-keep", 7*24*time.Hour, "with -compact, keep full history in the stream for this long")
+	compactEvery := flag.Duration("compact-interval", 10*time.Minute, "with -compact, time between compaction passes")
+	jsStorage := flag.String("jetstream-storage", "", "size of the JetStream file storage volume, such as 10Gi, reported as flyerbase_jetstream_storage_limit_bytes for the disk alert (default: the account's storage limit, if any)")
 	hibernateOn := flag.Bool("hibernate", false, "stamp projection activity so an idle database can hibernate, and start without the database (internal/hibernate)")
 	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) that POST /v1/search reads; the first Spec listed for a collection serves it (internal/vectors)")
 	indexVectors := flag.Bool("index-vectors", false, "also keep the -vectors indexes up to date from the log; run in exactly one replica")
@@ -71,6 +76,7 @@ func run() error {
 	authURL := flag.String("auth", "", "Auth API base URL, where -vectors exchanges the service account token for a workload token")
 	saToken := flag.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth), for -vectors")
 	governanceJSON := flag.String("governance", "", `collection -> {"sensitivity", "purpose": [...]} as JSON, stamped on the collection's document events (data product contracts, docs/contracts.md)`)
+	liveRoles := flag.Bool("live-roles", true, "follow the identity stream so role changes and disabled users take effect within seconds, not at token expiry (internal/liveauth)")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
@@ -181,6 +187,13 @@ func run() error {
 						arc.Table = tbl
 					}
 				}
+				if *compactOn {
+					for _, sh := range shardList(scope, *shards) {
+						c := &archive.Compactor{JS: js, Scope: scope, Shard: sh, Store: s3, Prefix: *archivePrefix,
+							Keep: *compactKeep, Interval: *compactEvery}
+						go func() { _ = c.Run(ctx) }()
+					}
+				}
 				for _, arc := range arcs {
 					go func() {
 						for ctx.Err() == nil {
@@ -209,6 +222,22 @@ func run() error {
 		}
 		return nil
 	}
+	if *compactOn && (!*archiveOn || !*materialize) {
+		return errors.New("-compact needs -archive (and -materialize)")
+	}
+	storageLimit, err := parseSize(*jsStorage)
+	if err != nil {
+		return fmt.Errorf("-jetstream-storage: %w", err)
+	}
+	usage := &commitlog.Usage{JS: js, Limit: storageLimit}
+	for _, sh := range shardList(scope, *shards) {
+		if sh.N > 1 {
+			usage.Streams = append(usage.Streams, sh.Stream())
+		} else {
+			usage.Streams = append(usage.Streams, scope.Stream())
+		}
+	}
+	go usage.Run(ctx)
 	var search *dataapi.Search
 	if *icebergOn && (!*archiveOn || !*materialize) {
 		return errors.New("-iceberg needs -archive (and -materialize)")
@@ -262,6 +291,9 @@ func run() error {
 	if *issuer != "" {
 		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
 	}
+	if *liveRoles {
+		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
+	}
 	if *hibernateOn {
 		kv, err := hibernate.Ensure(ctx, js, *project, *env, *replicas)
 		if err != nil {
@@ -274,7 +306,7 @@ func run() error {
 	if err := queues.Ensure(ctx); err != nil {
 		return fmt.Errorf("tasks stream: %w", err)
 	}
-	enqueue := &tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader,
+	enqueue := &tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
 		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)}
 	mux := http.NewServeMux()
 	enqueue.Register(mux)

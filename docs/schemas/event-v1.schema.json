@@ -29,6 +29,7 @@
     "transactionsize": { "type": "integer", "minimum": 1, "description": "The number of events in the batch" },
     "onbehalfof": { "type": "string" },
     "agentrevision": { "type": "string" },
+    "functionrevision": { "type": "string", "description": "Revision of the function that wrote the event, from its workload token" },
     "approvalid": { "type": "string" },
     "purpose": { "type": "string" },
     "taint": { "type": "string", "description": "Comma separated labels" },

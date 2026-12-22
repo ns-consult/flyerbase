@@ -24,6 +24,10 @@ type Service struct {
 	Config   *Config
 	// Events, when set, enables event delegation (DelegateForEvent).
 	Events EventLookup
+	// Pods, when set, puts the function revision of the calling pod in
+	// workload tokens (function_revision), which the APIs stamp on the
+	// events the workload writes as functionrevision.
+	Pods PodRevisions
 }
 
 // Token is what every sign-in and exchange returns. Field names follow
@@ -240,7 +244,12 @@ func (s *Service) WorkloadToken(ctx context.Context, saToken string) (*Token, er
 		return s.response(tok, exp, "", strings.Join(a.Scopes, " "), a.Name), nil
 	}
 	if w := s.Config.workloadFor(c.Subject); w != nil {
-		tok, exp, err := s.Issuer.Mint(Claims{Claims: jwt.Claims{Subject: w.Name}, Kind: KindWorkload, Roles: w.Roles})
+		rev, err := s.functionRevision(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		tok, exp, err := s.Issuer.Mint(Claims{Claims: jwt.Claims{Subject: w.Name}, Kind: KindWorkload, Roles: w.Roles,
+			FunctionRevision: rev})
 		if err != nil {
 			return nil, err
 		}
@@ -327,8 +336,23 @@ const AdminRole = "admin"
 // setCustomUserClaims). Only a workload with the admin role may; the change
 // shows in the user's next token, at the latest on refresh.
 func (s *Service) SetUserClaims(ctx context.Context, caller *Claims, uid string, roles []string, custom map[string]any) (*User, error) {
-	if caller.Kind != KindWorkload || !slices.Contains(caller.Roles, AdminRole) || caller.OnBehalfOf != "" {
+	if !isAdmin(caller) {
 		return nil, fmt.Errorf("%w: setting claims needs a workload with the %s role", ErrForbidden, AdminRole)
 	}
 	return s.Dir.SetClaims(ctx, uid, roles, custom, s.origin(caller.AuthType(), caller.Subject))
+}
+
+// SetUserDisabled disables or enables a user, like Firebase's
+// updateUser({disabled}). Only an admin workload may. A disabled user
+// cannot sign in or refresh, and services following the identity stream
+// refuse their unexpired tokens.
+func (s *Service) SetUserDisabled(ctx context.Context, caller *Claims, uid string, disabled bool) (*User, error) {
+	if !isAdmin(caller) {
+		return nil, fmt.Errorf("%w: disabling users needs a workload with the %s role", ErrForbidden, AdminRole)
+	}
+	return s.Dir.SetDisabled(ctx, uid, disabled, s.origin(caller.AuthType(), caller.Subject))
+}
+
+func isAdmin(c *Claims) bool {
+	return c.Kind == KindWorkload && slices.Contains(c.Roles, AdminRole) && c.OnBehalfOf == ""
 }

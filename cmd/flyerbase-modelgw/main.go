@@ -25,6 +25,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -39,6 +40,7 @@ func main() {
 func run() error {
 	addr := flag.String("addr", ":8080", "listen address")
 	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
+	liveRoles := flag.Bool("live-roles", true, "follow the identity stream so role changes and disabled users take effect within seconds, not at token expiry (internal/liveauth)")
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "dev", "environment")
 	models := flag.String("models", "/etc/flyerbase/models", "directory of Model manifests (*.yaml)")
@@ -118,6 +120,9 @@ func run() error {
 	js, err := jetstream.New(nc)
 	if err != nil {
 		return err
+	}
+	if *liveRoles {
+		g.Auth.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
 	}
 	if _, err := js.CreateOrUpdateStream(ctx, agent.StreamConfig(*project, *env, *replicas)); err != nil {
 		return err

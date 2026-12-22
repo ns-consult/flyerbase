@@ -2,7 +2,10 @@ package dataapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/query"
@@ -31,7 +34,51 @@ type rulesFilter struct {
 // results; its id is reported. A forbid that cannot be translated rejects
 // the query, since leaving it out would widen them.
 func (a *API) planFilter(ctx context.Context, pl Planner, p Principal, coll string, limit int) (rulesFilter, error) {
-	top := strings.SplitN(coll, "/", 2)[0]
+	return a.planTop(ctx, pl, p, strings.SplitN(coll, "/", 2)[0], coll, limit)
+}
+
+// planGroupFilter is planFilter for a collection group query. A document's
+// rules are those of its top-level collection (its Cedar type, with parent
+// Collection::"<top>"), and the group can appear under any of them, so each
+// top-level collection with a type is planned on its own and the results
+// are ORed, each limited to documents under that collection. A top-level
+// collection whose rules allow nothing, or cannot be turned into a filter,
+// is left out, which only narrows the results.
+func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, group string, limit int) (rulesFilter, error) {
+	var out rulesFilter
+	var parts []query.Pred
+	var denied error
+	for _, top := range slices.Sorted(maps.Keys(a.Types)) {
+		rf, err := a.planTop(ctx, pl, p, top, top, limit)
+		if errors.Is(err, ErrDenied) {
+			denied = err
+			continue
+		}
+		if err != nil {
+			return rulesFilter{}, err
+		}
+		out.omitted = append(out.omitted, rf.omitted...)
+		under := query.Under(top)
+		if rf.pred != nil {
+			under = query.And(under, rf.pred)
+		}
+		parts = append(parts, under)
+	}
+	if len(parts) == 0 {
+		if denied != nil {
+			return rulesFilter{}, fmt.Errorf("collection group %s: %w", group, denied)
+		}
+		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection group %s", ErrDenied, group)
+	}
+	// Even when every top-level collection allows everything, documents
+	// under a collection without a type stay out, as get and list deny them.
+	out.pred = query.Or(parts...)
+	return out, nil
+}
+
+// planTop plans the rules of top-level collection top; coll names what is
+// queried, for errors.
+func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
 	typ, ok := a.Types[top]
 	if !ok {
 		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, top)

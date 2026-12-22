@@ -49,6 +49,8 @@ type API struct {
 	Source             string
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
+	// Live gives users' current roles and disabled flag (internal/liveauth).
+	Live caller.LiveDirectory
 }
 
 // Register adds the endpoints to mux.
@@ -65,7 +67,7 @@ var errDenied = errors.New("permission denied")
 
 // caller authenticates the request, answering it on failure.
 func (a *API) caller(w http.ResponseWriter, r *http.Request) (caller.Principal, event.Origin, bool) {
-	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader}.Principal(r)
+	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live}.Principal(r)
 	if err != nil {
 		if errors.Is(err, caller.ErrUnauthenticated) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
@@ -76,7 +78,7 @@ func (a *API) caller(w http.ResponseWriter, r *http.Request) (caller.Principal, 
 		return p, event.Origin{}, false
 	}
 	return p, event.Origin{Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: r.Header.Get("Traceparent"),
-		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, Sensitivity: event.Internal}, true
+		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal}, true
 }
 
 func (a *API) allow(ctx context.Context, p caller.Principal, action string, res rules.Ref) error {

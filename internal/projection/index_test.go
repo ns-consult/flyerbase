@@ -148,3 +148,68 @@ func TestGroupColumnMigration(t *testing.T) {
 		t.Fatalf("%+v %v", r.Docs, err)
 	}
 }
+
+// TestCollectionGroupQueries reads a group across nesting levels, with the
+// automatic group index and with a declared COLLECTION_GROUP index.
+func TestCollectionGroupQueries(t *testing.T) {
+	ctx := context.Background()
+	st := &Store{Pool: testenv.Postgres(t)}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool.Exec(ctx, `
+		INSERT INTO docs_g1 (path, collection, data, seq)
+		SELECT p || '/comments/c' || i, p || '/comments', jsonb_build_object('n', i, 'kind', 'k' || (i % 3)), i
+		FROM generate_series(1, 3000) i, (VALUES ('posts/a'), ('posts/b/threads/t'), ('users/u')) v(p);
+		INSERT INTO docs_g1 (path, collection, data, seq) VALUES
+		  ('comments/top', 'comments', '{"n": 0, "kind": "k0"}', 9000),
+		  ('posts/a/notes/x', 'posts/a/notes', '{"n": 1, "kind": "k1"}', 9001);
+		ANALYZE docs_g1;`); err != nil {
+		t.Fatal(err)
+	}
+	ix := query.Index{Group: "comments", GroupScope: true, Fields: []query.Order{{Field: "kind", Direction: "asc"}, {Field: "n", Direction: "desc"}}}
+	if err := st.EnsureIndexes(ctx, 1, []query.Index{ix}, true); err != nil {
+		t.Fatal(err)
+	}
+	q := query.Query{CollectionGroup: "comments", Limit: 4,
+		Where:   []query.Filter{{Field: "kind", Op: "==", Value: "k0"}},
+		OrderBy: []query.Order{{Field: "n", Direction: "desc"}}}
+	if text := explain(t, st, q, "documents"); !strings.Contains(text, Table(1)+"_"+ix.Name()) || strings.Contains(text, "Sort") {
+		t.Fatalf("plan does not read the group index in order:\n%s", text)
+	}
+	r, err := st.Query(ctx, q, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ties on n break by path, descending with the last order.
+	want := "users/u/comments/c3000,posts/b/threads/t/comments/c3000,posts/a/comments/c3000,users/u/comments/c2997"
+	if got := strings.Join(paths(r), ","); got != want {
+		t.Fatalf("got %s", got)
+	}
+	// Path order needs only the automatic group index, and pages across
+	// nesting levels.
+	page := query.Query{CollectionGroup: "comments", Limit: 2, Where: []query.Filter{{Field: "n", Op: "==", Value: 0}}}
+	r, err = st.Query(ctx, page, nil)
+	if err != nil || strings.Join(paths(r), ",") != "comments/top" {
+		t.Fatalf("%v %v", paths(r), err)
+	}
+	all := query.Query{CollectionGroup: "comments", Limit: 1000}
+	if text := explain(t, st, all, "documents"); !strings.Contains(text, Table(1)+"_group") {
+		t.Fatalf("plan does not use the group index:\n%s", text)
+	}
+	n := 0
+	for all.StartAfter = ""; ; {
+		r, err := st.Query(ctx, all, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n += len(r.Docs)
+		if r.Next == "" {
+			break
+		}
+		all.StartAfter = r.Next
+	}
+	if n != 9001 {
+		t.Fatalf("read %d documents of the group", n)
+	}
+}

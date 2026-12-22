@@ -895,13 +895,16 @@
       },
       "QueryRequest": {
         "type": "object",
-        "required": [
-          "collection"
-        ],
         "additionalProperties": false,
         "properties": {
           "collection": {
-            "type": "string"
+            "type": "string",
+            "description": "A collection path such as posts or posts/p1/comments. Give this or collectionGroup."
+          },
+          "collectionGroup": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$",
+            "description": "A collection group query: every collection whose last segment is this id, at any depth."
           },
           "where": {
             "type": [
@@ -938,7 +941,19 @@
           "minVersion": {
             "$ref": "#/components/schemas/Version"
           }
-        }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "collection"
+            ]
+          },
+          {
+            "required": [
+              "collectionGroup"
+            ]
+          }
+        ]
       },
       "QueryResult": {
         "type": "object",

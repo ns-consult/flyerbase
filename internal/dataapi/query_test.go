@@ -172,3 +172,56 @@ func TestQueryWithoutPlannerRejects(t *testing.T) {
 		t.Fatalf("%d %v", st, out)
 	}
 }
+
+func TestCollectionGroupQuery(t *testing.T) {
+	f := setup(t)
+	var last float64
+	for _, c := range []struct {
+		who, path string
+		published bool
+	}{
+		{"alice", "posts/a1/comments/x", false},
+		{"bob", "posts/b1/comments/y", false},
+		{"bob", "posts/b2/comments/z", true},
+		{"alice", "posts/a1/notes/n", false},
+		{"alice", "posts/a1/comments/x/comments/deep", false},
+	} {
+		vis := map[bool]string{true: "public", false: "private"}[c.published]
+		st, out := f.do(t, call{who: c.who, method: "PUT", path: c.path, body: post(c.who, vis, c.published)})
+		if st != 200 && st != 201 {
+			t.Fatalf("%s: %d %v", c.path, st, out)
+		}
+		last = out["version"].(float64)
+	}
+	// Every "comments" collection at any depth, narrowed by the rules:
+	// alice's own and published ones, not bob's draft or the notes.
+	st, out := f.query(t, "alice", map[string]any{"collectionGroup": "comments", "limit": 10, "minVersion": last})
+	if want := "posts/a1/comments/x,posts/a1/comments/x/comments/deep,posts/b2/comments/z"; st != 200 || docPaths(out) != want {
+		t.Fatalf("%d %v, want %s", st, out, want)
+	}
+	st, out = f.query(t, "alice", map[string]any{"collectionGroup": "comments", "limit": 10,
+		"where": []any{map[string]any{"field": "owner", "op": "==", "value": "bob"}}})
+	if st != 200 || docPaths(out) != "posts/b2/comments/z" {
+		t.Fatalf("%d %v", st, out)
+	}
+	// The page cap applies to a group as to a collection.
+	if st, out := f.query(t, "alice", map[string]any{"collectionGroup": "comments"}); st != 403 {
+		t.Errorf("%d %v", st, out)
+	}
+	// An equality filter with an order needs a COLLECTION_GROUP index.
+	st, out = f.query(t, "alice", map[string]any{"collectionGroup": "comments", "limit": 10,
+		"orderBy": []any{map[string]any{"field": "title"}},
+		"where":   []any{map[string]any{"field": "owner", "op": "==", "value": "alice"}}})
+	if msg, _ := out["error"].(string); st != 400 || !strings.Contains(msg, "COLLECTION_GROUP") {
+		t.Errorf("%d %v", st, out)
+	}
+	for _, q := range []map[string]any{
+		{"collection": "posts", "collectionGroup": "comments", "limit": 10},
+		{"collectionGroup": "a/b", "limit": 10},
+		{"collectionGroup": "a b", "limit": 10},
+	} {
+		if st, out := f.query(t, "alice", q); st != 400 {
+			t.Errorf("%v: %d %v", q, st, out)
+		}
+	}
+}

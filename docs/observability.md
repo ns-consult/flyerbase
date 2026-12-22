@@ -34,7 +34,23 @@ child of the write.
 |---|---|
 | `flyerbase_projection_applied_sequence` | Highest log sequence applied, per stream and generation |
 | `flyerbase_projection_lag_seconds` | Time from an event's creation to being readable in the projection |
+| `flyerbase_commitlog_stream_size_bytes`, `flyerbase_commitlog_stream_messages` | Size of each commit log stream |
+| `flyerbase_jetstream_storage_used_bytes`, `flyerbase_jetstream_storage_limit_bytes` | JetStream file storage in use and available ([compaction](archive.md#compaction)) |
+| `flyerbase_commitlog_compacted_sequence`, `flyerbase_commitlog_compacted_events_total` | Compaction floor and events removed, per stream |
+| `flyerbase_archive_archived_sequence` | Highest archived sequence, per stream |
 | `http_server_*` | Request duration and size from `otelhttp`, per service |
 
 Projection lag above about 50 ms p99 is the line set in the commit-path spike.
 Alert on it.
+
+## Alerts
+
+[`deploy/observability/prometheus/alerts.yml`](../deploy/observability/prometheus/alerts.yml)
+holds the alerting rules Prometheus loads. Route them with an Alertmanager.
+
+| Alert | Fires when |
+|---|---|
+| `FlyerbaseJetStreamStorageHigh` | JetStream storage is over 75% full for 15 minutes |
+| `FlyerbaseJetStreamStorageCritical` | It is over 90% full; JetStream refuses writes at 100% |
+| `FlyerbaseArchiveBehind` | The archive has not moved for 30 minutes while the stream changed |
+| `FlyerbaseCompactionStalled` | Compaction has not advanced for 6 hours although the archive has |

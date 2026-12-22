@@ -50,6 +50,8 @@ type UpstreamClaims struct {
 	Name          string `json:"name,omitempty"`
 	// Firebase is set on Firebase Auth ID tokens.
 	Firebase *FirebaseClaims `json:"firebase,omitempty"`
+	// Kubernetes is set on projected service account tokens.
+	Kubernetes *KubernetesClaims `json:"kubernetes.io,omitempty"`
 }
 
 // FirebaseClaims is the firebase claim of a Firebase Auth ID token.

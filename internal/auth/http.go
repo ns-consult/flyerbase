@@ -38,6 +38,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/accounts:link", s.link)
 	mux.HandleFunc("POST /v1/token", s.token)
 	mux.HandleFunc("POST /v1/accounts:setClaims", s.setClaims)
+	mux.HandleFunc("POST /v1/accounts:setDisabled", s.setDisabled)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -115,6 +116,36 @@ func (s *Service) setClaims(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, err)
 	default:
 		reply(w, http.StatusOK, map[string]any{"uid": u.UID, "roles": u.Roles, "claims": u.Custom})
+	}
+}
+
+func (s *Service) setDisabled(w http.ResponseWriter, r *http.Request) {
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		s.write(w, nil, ErrInvalidToken)
+		return
+	}
+	caller, err := s.Issuer.Verify(bearer)
+	if err != nil {
+		s.write(w, nil, err)
+		return
+	}
+	var body struct {
+		UID      string `json:"uid"`
+		Disabled *bool  `json:"disabled"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || body.UID == "" || body.Disabled == nil {
+		s.write(w, nil, ErrBadRequest)
+		return
+	}
+	u, err := s.SetUserDisabled(r.Context(), caller, body.UID, *body.Disabled)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		reply(w, http.StatusNotFound, map[string]string{"error": "not_found", "error_description": err.Error()})
+	case err != nil:
+		s.write(w, nil, err)
+	default:
+		reply(w, http.StatusOK, map[string]any{"uid": u.UID, "disabled": u.Disabled})
 	}
 }
 

@@ -26,6 +26,7 @@ token signed with it has expired.
 | `obo` | On-behalf-of tokens: the user the agent acts for. Stays the original user along a chain. |
 | `obo_roles` | That user's roles, for the rules engine's second evaluation as the user. |
 | `agent_revision` | The agent revision acting. |
+| `function_revision` | Workload tokens with `-function-revisions`: the Knative revision of the pod the service account token was issued to. The APIs stamp it on every event the workload writes as `functionrevision`. |
 | `scope` | Agent tokens: the delegated scopes, space separated. |
 | `hops` | On-behalf-of tokens: how many agents deep the chain is. |
 | `act` | On-behalf-of tokens after the first hop: the previous agents, nested (RFC 8693). |
@@ -54,7 +55,34 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:signInAnonymously` | New anonymous user. Returns a token and a refresh token. |
 | `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
-| `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, at the latest on refresh. 404 for an unknown uid. |
+| `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
+| `POST /v1/accounts:setDisabled` | Disable or enable a user, like Firebase's `updateUser({disabled})`. Same `Authorization` as `setClaims`, body `{"uid": "...", "disabled": true}`. A disabled user can't sign in or refresh, and their unexpired tokens are refused within seconds. 404 for an unknown uid. |
+
+### Live roles and disabled users
+
+A token lives 15 minutes, so on its own a removed role or a disabled user
+would keep working until it expires. The Data API (with task enqueue), the
+realtime gateway, storage, messaging, config and the model gateway therefore
+follow the identity stream (`internal/liveauth`,
+flag `-live-roles`, on by default). Each user's latest event in
+`FB_{P}_{E}_AUTH` holds their current `roles` and `disabled` flag; the
+service keeps those in memory and, on every request:
+
+- uses the stream's roles in place of the token's `roles`, and for an agent
+  acting for a user, in place of `obo_roles`. Agents' and workloads' own roles
+  come from config and stay as issued;
+- answers 401 for a disabled or deleted user, or an agent acting for one. The
+  token still authenticates; the user is refused.
+
+The realtime gateway also re-authorizes a user's open listeners when their
+roles change, as on a token refresh, so documents they may no longer see are
+removed. A disabled user's SSE listeners end with an `error` event (status
+401), and their WebSockets close with code 4003.
+
+The change shows up as soon as the event reaches the service, normally well
+under a second. Users the stream has no record of, and every user before a
+service has read the stream once at start (it waits up to 10 seconds), keep
+their token's claims. Memory is one small entry per user in the environment.
 
 `POST /v1/token` takes:
 
@@ -235,3 +263,40 @@ flyerbase users import users.json -firebase-project acme-prod -project acme -env
 
 It writes to the environment's `FB_{P}_{E}_AUTH` stream over NATS, which the
 Auth API must already have created.
+
+## Function revisions
+
+With `-function-revisions`, the Auth API puts the revision of the calling pod
+in a workload token. A projected service account token names its pod in the
+`kubernetes.io` claim (namespace, pod name and uid); the Auth API reads that
+pod from the Kubernetes API, checks the uid, and copies its
+`serving.knative.dev/revision` label into `function_revision`. The function
+never says which revision it is, so a bad revision cannot hide its writes. A
+pod that is gone or was replaced gets no token (401). Tokens without a pod
+claim, and pods without the label, get no revision.
+
+The Auth API's service account needs `get` on pods in the function
+namespaces:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flyerbase-auth-pods
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+---
+# One RoleBinding per function namespace, to the Auth API's service account.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-auth-pods
+  namespace: fb-demo-dev
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: flyerbase-auth-pods}
+subjects:
+  - {kind: ServiceAccount, name: default, namespace: identity}
+```
+
+Answers are cached by pod uid, since a pod's revision never changes.

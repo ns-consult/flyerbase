@@ -52,6 +52,9 @@ class Split implements DataStore {
   collection(path: string): CollRef {
     return new SplitColl(this, path, this.r.collection(path));
   }
+  collectionGroup(id: string): QueryRef {
+    return new SplitQuery(this.r.collectionGroup(id));
+  }
   batch(): Batch {
     return new SplitBatch(this.w.batch());
   }

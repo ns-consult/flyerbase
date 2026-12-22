@@ -103,6 +103,17 @@ describe("adapter and Flyerbase answer alike", { skip }, () => {
     }
   });
 
+  test("collection group queries", async () => {
+    for (const [name, db] of stores) {
+      const group = `grp${++run}`;
+      await db.doc(`posts/r${run}a/${group}/x`).set({ n: 2 });
+      await db.doc(`posts/r${run}b/${group}/y`).set({ n: 1 });
+      await db.doc(`posts/r${run}a/other/z`).set({ n: 0 });
+      const s = await eventually(() => db.collectionGroup(group).orderBy("n").get(), (s) => s.size === 2);
+      assert.deepEqual(s.docs.map((d) => d.path), [`posts/r${run}b/${group}/y`, `posts/r${run}a/${group}/x`], name);
+    }
+  });
+
   test("a batch with a losing create commits nothing", async () => {
     for (const [name, db] of stores) {
       const coll = db.collection(fresh());

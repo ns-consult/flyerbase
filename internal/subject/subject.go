@@ -194,6 +194,11 @@ func AuthUser(project, env, uid string) string {
 	return fmt.Sprintf("%s.%s.%s.auth.user.%s", Root, project, env, Escape(uid))
 }
 
+// AuthUsers matches the identity subjects of every user in an environment.
+func AuthUsers(project, env string) string {
+	return fmt.Sprintf("%s.%s.%s.auth.user.>", Root, project, env)
+}
+
 // AuthLink returns the subject that records which user an upstream identity
 // (issuer and subject of an identity provider or workload token) belongs to.
 func AuthLink(project, env, issuer, sub string) string {

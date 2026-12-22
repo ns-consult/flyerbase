@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"path"
 	"slices"
 	"strings"
 )
@@ -21,7 +20,17 @@ import (
 type Index struct {
 	Group  string
 	Fields []Order
+	// GroupScope marks an index for collection group queries (queryScope
+	// COLLECTION_GROUP). Otherwise it serves queries on one collection of
+	// the group.
+	GroupScope bool
 }
+
+// Query scopes in firestore.indexes.json.
+const (
+	ScopeCollection      = "COLLECTION"
+	ScopeCollectionGroup = "COLLECTION_GROUP"
+)
 
 // IndexFile is the Firebase CLI's firestore.indexes.json format, so existing
 // projects can bring their index definitions.
@@ -50,6 +59,13 @@ func ParseIndexes(r io.Reader) ([]Index, error) {
 			return nil, fmt.Errorf("%w: collection group %q", ErrInvalid, d.CollectionGroup)
 		}
 		ix := Index{Group: d.CollectionGroup}
+		switch d.QueryScope {
+		case "", ScopeCollection:
+		case ScopeCollectionGroup:
+			ix.GroupScope = true
+		default:
+			return nil, fmt.Errorf("%w: queryScope %q", ErrInvalid, d.QueryScope)
+		}
 		for _, fl := range d.Fields {
 			if fl.ArrayConfig != "" {
 				continue
@@ -75,7 +91,8 @@ func ParseIndexes(r io.Reader) ([]Index, error) {
 	return out, nil
 }
 
-// String renders the index the way the Firebase console lists them.
+// String renders the index the way the Firebase console lists them, with
+// the query scope after the fields for a collection group index.
 func (ix Index) String() string {
 	parts := make([]string, len(ix.Fields))
 	for i, f := range ix.Fields {
@@ -85,7 +102,11 @@ func (ix Index) String() string {
 		}
 		parts[i] = f.Field + " " + d
 	}
-	return ix.Group + " (" + strings.Join(parts, ", ") + ")"
+	s := ix.Group + " (" + strings.Join(parts, ", ") + ")"
+	if ix.GroupScope {
+		s += " " + ScopeCollectionGroup
+	}
+	return s
 }
 
 // Name is a stable SQL identifier suffix for the index. Indexes partial on
@@ -122,7 +143,7 @@ func RequiredIndex(q Query) (Index, bool) {
 	if len(orders) == 0 || (len(orders) == 1 && len(eq) == 0) {
 		return Index{}, false
 	}
-	ix := Index{Group: path.Base(q.Collection)}
+	ix := Index{Group: q.Group(), GroupScope: q.IsGroup()}
 	for _, f := range eq {
 		ix.Fields = append(ix.Fields, Order{Field: f, Direction: "asc"})
 	}
@@ -133,7 +154,7 @@ func RequiredIndex(q Query) (Index, bool) {
 // Covers reports whether ix serves need: same group, the equality prefix in
 // any order and direction, then the orders exactly, or all reversed.
 func (ix Index) Covers(need Index, eqCount int) bool {
-	if ix.Group != need.Group || len(ix.Fields) != len(need.Fields) {
+	if ix.Group != need.Group || ix.GroupScope != need.GroupScope || len(ix.Fields) != len(need.Fields) {
 		return false
 	}
 	var have, want []string
@@ -190,8 +211,13 @@ var ErrNeedsIndex = fmt.Errorf("%w: missing index", ErrInvalid)
 // The index is partial on the collection group column, so only documents of
 // that group are in it and a write to another group does not touch it.
 // Compile states the same group as a literal, which lets the planner use it.
+// A collection scope index leads with the collection; a collection group
+// index does not, so it reads the whole group in order.
 func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
-	cols := []string{"collection"}
+	var cols []string
+	if !ix.GroupScope {
+		cols = append(cols, "collection")
+	}
 	for _, f := range ix.Fields {
 		x, err := fieldExpr(f.Field)
 		if err != nil {

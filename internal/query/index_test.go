@@ -70,3 +70,73 @@ func TestIndexes(t *testing.T) {
 		t.Error("bad group accepted")
 	}
 }
+
+func TestCollectionGroupIndexes(t *testing.T) {
+	ixs, err := ParseIndexes(strings.NewReader(`{"indexes":[
+	  {"collectionGroup":"landmarks","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"kind"},{"fieldPath":"rank","order":"DESCENDING"}]},
+	  {"collectionGroup":"landmarks","queryScope":"COLLECTION","fields":[{"fieldPath":"kind"},{"fieldPath":"rank","order":"DESCENDING"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ixs[0].GroupScope || ixs[1].GroupScope || ixs[0].String() != "landmarks (kind ASCENDING, rank DESCENDING) COLLECTION_GROUP" || ixs[0].Name() == ixs[1].Name() {
+		t.Fatalf("%+v", ixs)
+	}
+	eqOrder := func(q Query) Query {
+		q.Where = []Filter{{Field: "kind", Op: "==", Value: "bridge"}}
+		q.OrderBy = []Order{{Field: "rank", Direction: "desc"}}
+		return q
+	}
+	group := eqOrder(Query{CollectionGroup: "landmarks"})
+	coll := eqOrder(Query{Collection: "cities/sf/landmarks"})
+	for _, c := range []struct {
+		q    Query
+		have []Index
+		ok   bool
+	}{
+		{group, ixs[:1], true},
+		{group, ixs[1:], false}, // a collection scope index does not serve a group query
+		{coll, ixs[1:], true},
+		{coll, ixs[:1], false},
+	} {
+		if err := CheckIndexes(c.q, c.have); (err == nil) != c.ok {
+			t.Errorf("%+v with %v: %v", c.q, c.have, err)
+		}
+	}
+	ddl, err := IndexDDL("docs_g1", ixs[0], false)
+	if err != nil || strings.Contains(ddl, "(collection,") || !strings.HasSuffix(ddl, "collection_group = 'landmarks'") {
+		t.Errorf("%s %v", ddl, err)
+	}
+	if _, err := ParseIndexes(strings.NewReader(`{"indexes":[{"collectionGroup":"x","queryScope":"DATABASE","fields":[{"fieldPath":"a"}]}]}`)); err == nil {
+		t.Error("bad scope accepted")
+	}
+}
+
+func TestCollectionGroupQueryShape(t *testing.T) {
+	for _, bad := range []Query{
+		{Collection: "posts", CollectionGroup: "posts"},
+		{CollectionGroup: "a/b"},
+		{CollectionGroup: "a.b"},
+		{},
+	} {
+		if _, err := bad.Normalize(); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	g := Query{CollectionGroup: "comments"}
+	for p, want := range map[string]bool{
+		"comments/c": true, "posts/p/comments/c": true, "a/b/comments/c/comments/d": true,
+		"posts/p": false, "posts/comments": false, "comments/c/likes/l": false,
+	} {
+		if g.Scope(p) != want {
+			t.Errorf("group Scope(%q) = %v", p, !want)
+		}
+	}
+	c := Query{Collection: "posts/p/comments"}
+	if !c.Scope("posts/p/comments/c") || c.Scope("posts/q/comments/c") || c.Group() != "comments" {
+		t.Error("collection scope")
+	}
+	cq, err := Compile(g, "documents", nil)
+	if err != nil || strings.Contains(cq.SQL, "collection = $") || !strings.Contains(cq.SQL, "collection_group = 'comments'") {
+		t.Errorf("%s %v", cq.SQL, err)
+	}
+}
