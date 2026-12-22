@@ -1,0 +1,97 @@
+package projection
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/subject"
+	"github.com/ns-consult/flyerbase/internal/testenv"
+)
+
+// TestShardedMaterializers runs one materializer per shard of a database
+// with four shards into one generation (ADR-0013). Every shard's documents
+// become readable, each shard records its own applied sequence, and
+// WaitForShard waits on the shard a version belongs to.
+func TestShardedMaterializers(t *testing.T) {
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	const n = 4
+	sh, err := commitlog.NewSharded(js, scope, n, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	st := &Store{Pool: pool}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	shards, _ := scope.Shards(n)
+	for _, s := range shards {
+		run(t, &Materializer{JS: js, Scope: scope, Store: st, Gen: 1, Shard: s})
+	}
+	last := map[string]commitlog.Version{}
+	for i := range 40 {
+		p := "posts/p" + commitlog.FormatSeq(uint64(i))
+		e, _ := event.New(event.DocumentCreated, "documents/"+p,
+			event.Origin{Source: "//flyerbase/test", AuthType: event.AuthUser, AuthID: "alice"},
+			event.DocumentData{New: map[string]any{"i": i}})
+		v, err := sh.Append(ctx, p, 0, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last[p] = v
+	}
+	perShard := map[int]uint64{}
+	for _, v := range last {
+		perShard[v.Shard] = max(perShard[v.Shard], v.Seq)
+	}
+	if len(perShard) < 2 {
+		t.Fatalf("40 documents landed in %d shard(s)", len(perShard))
+	}
+	for k, seq := range perShard {
+		if err := st.WaitForShard(ctx, k, seq, 5*time.Second); err != nil {
+			t.Fatalf("shard %d: %v", k, err)
+		}
+		if got, err := st.ShardApplied(ctx, 1, k); err != nil || got != seq {
+			t.Errorf("shard %d applied %d %v, want %d", k, got, err, seq)
+		}
+	}
+	for p, v := range last {
+		d, ok, err := st.Get(ctx, p)
+		if err != nil || !ok || d.Seq != v.Seq {
+			t.Errorf("Get(%s) = %+v %v %v, want seq %d", p, d, ok, err, v.Seq)
+		}
+	}
+	// The unsharded applied sequence is untouched, and a shard that has not
+	// reached a sequence times out rather than passing.
+	if a, _ := st.Applied(ctx, 1); a != 0 {
+		t.Errorf("generation applied = %d, want 0 for a sharded database", a)
+	}
+	var k0 int
+	for k := range perShard {
+		k0 = k
+	}
+	if err := st.WaitForShard(ctx, k0, perShard[k0]+100, 50*time.Millisecond); !errors.Is(err, ErrNotCaughtUp) {
+		t.Errorf("WaitForShard past the head: %v, want ErrNotCaughtUp", err)
+	}
+}
+
+// Consumers of different shards may share the generation's durable name
+// because each lives on its own stream.
+func TestShardMaterializerReadsItsStream(t *testing.T) {
+	m := &Materializer{Scope: scope, Shard: subject.Shard{Scope: scope, K: 2, N: 4}}
+	if m.stream() != "FB_ACME_DEV_DB_DEFAULT_S2" || m.prefix() != "fb.acme.dev.db.default.shard.2.doc" {
+		t.Errorf("stream %s prefix %s", m.stream(), m.prefix())
+	}
+	m = &Materializer{Scope: scope}
+	if m.stream() != scope.Stream() || m.prefix() != scope.Prefix() {
+		t.Errorf("unsharded stream %s prefix %s", m.stream(), m.prefix())
+	}
+}

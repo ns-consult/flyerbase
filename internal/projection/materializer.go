@@ -54,6 +54,35 @@ type Materializer struct {
 	// OnApplied, if set, is called after each committed batch with the
 	// highest sequence applied. Used for lag metrics and tests.
 	OnApplied func(seq uint64, n int)
+	// Shard, when its N is above 1, makes this the materializer of one
+	// shard of a sharded database (ADR-0013): it reads that shard's stream
+	// and records its applied sequence per shard. Run one per shard.
+	Shard subject.Shard
+}
+
+func (m *Materializer) sharded() bool { return m.Shard.N > 1 }
+
+func (m *Materializer) stream() string {
+	if m.sharded() {
+		return m.Shard.Stream()
+	}
+	return m.Scope.Stream()
+}
+
+func (m *Materializer) prefix() string {
+	if m.sharded() {
+		return m.Shard.Prefix()
+	}
+	return m.Scope.Prefix()
+}
+
+// applied is the highest sequence of the materializer's stream applied to
+// its generation.
+func (m *Materializer) applied(ctx context.Context) (uint64, error) {
+	if m.sharded() {
+		return m.Store.ShardApplied(ctx, m.Gen, m.Shard.K)
+	}
+	return m.Store.Applied(ctx, m.Gen)
 }
 
 // Run consumes until ctx is done.
@@ -75,7 +104,7 @@ func (m *Materializer) Run(ctx context.Context) error {
 	lag, _ := meter.Float64Histogram("flyerbase.projection.lag", metric.WithUnit("s"),
 		metric.WithDescription("Time from event creation to being readable in the projection"),
 		metric.WithExplicitBucketBoundaries(.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10))
-	genAttr := metric.WithAttributes(attribute.String("stream", m.Scope.Stream()), attribute.Int("generation", m.Gen))
+	genAttr := metric.WithAttributes(attribute.String("stream", m.stream()), attribute.Int("generation", m.Gen))
 
 	in := make(chan jetstream.Msg, 2*m.MaxBatch)
 	cc, err := cons.Consume(func(msg jetstream.Msg) { in <- msg }, jetstream.PullMaxMessages(m.MaxBatch))
@@ -204,6 +233,13 @@ func (m *Materializer) apply(ctx context.Context, b *batch, last uint64) error {
 				return err
 			}
 		}
+		if m.sharded() {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO projection_shard_applied (gen, shard, applied) VALUES ($1, $2, $3)
+				ON CONFLICT (gen, shard) DO UPDATE SET applied = GREATEST(projection_shard_applied.applied, excluded.applied)`,
+				m.Gen, m.Shard.K, int64(last))
+			return err
+		}
 		_, err := tx.Exec(ctx, `UPDATE projection_generations SET applied = GREATEST(applied, $2) WHERE gen = $1`, m.Gen, int64(last))
 		return err
 	})
@@ -213,7 +249,7 @@ func (m *Materializer) apply(ctx context.Context, b *batch, last uint64) error {
 // first run. An existing consumer is used as it is, so a restart continues
 // where the generation left off whatever it was started from.
 func (m *Materializer) consumer(ctx context.Context, log *slog.Logger) (jetstream.Consumer, error) {
-	stream := m.Scope.Stream()
+	stream := m.stream()
 	cons, err := m.JS.Consumer(ctx, stream, Durable(m.Gen))
 	if err == nil {
 		return cons, nil
@@ -225,7 +261,7 @@ func (m *Materializer) consumer(ctx context.Context, log *slog.Logger) (jetstrea
 		Durable:       Durable(m.Gen),
 		AckPolicy:     jetstream.AckAllPolicy,
 		DeliverPolicy: jetstream.DeliverAllPolicy,
-		FilterSubject: m.Scope.Prefix() + ".>",
+		FilterSubject: m.prefix() + ".>",
 		MaxAckPending: 20000,
 		AckWait:       30 * time.Second,
 	}
@@ -243,7 +279,7 @@ func (m *Materializer) consumer(ctx context.Context, log *slog.Logger) (jetstrea
 		if err != nil {
 			return nil, err
 		}
-		applied, err := m.Store.Applied(ctx, m.Gen)
+		applied, err := m.applied(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -273,7 +309,7 @@ func (m *Materializer) Backfill(ctx context.Context, st archive.Store, prefix st
 	if m.MaxBatch == 0 {
 		m.MaxBatch = 2000
 	}
-	applied, err := m.Store.Applied(ctx, m.Gen)
+	applied, err := m.applied(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -290,12 +326,12 @@ func (m *Materializer) Backfill(ctx context.Context, st archive.Store, prefix st
 		b, n = batch{}, 0
 		return nil
 	}
-	err = archive.ReadFrom(ctx, st, prefix, m.Scope.Stream(), applied+1, func(r archive.Record) error {
+	err = archive.ReadFrom(ctx, st, prefix, m.stream(), applied+1, func(r archive.Record) error {
 		seq := uint64(r.Seq)
 		if seq > upTo {
 			return archive.ErrStop
 		}
-		if !strings.HasPrefix(r.Subject, m.Scope.Prefix()+".") {
+		if !strings.HasPrefix(r.Subject, m.prefix()+".") {
 			return nil // a transaction's read check, not a document event
 		}
 		if err := b.add(r.Subject, []byte(r.Event), seq); err != nil {
