@@ -32,6 +32,25 @@ type Log struct {
 	// failover stalls appends for seconds, so retries outlast one election.
 	Timeout time.Duration
 	Retries int
+	// Shard, when its N is above 1, makes this the log of one shard of a
+	// sharded database (ADR-0013): its stream and subjects are the shard's,
+	// and it refuses documents of other shards. Use NewSharded.
+	Shard subject.Shard
+}
+
+// names are the stream and subjects the log writes: the database's, or its
+// shard's.
+type names interface {
+	Document(path string) (string, error)
+	Stream() string
+	ReadCheckPrefix() string
+}
+
+func (l *Log) names() names {
+	if l.Shard.N > 1 {
+		return l.Shard
+	}
+	return l.Scope
 }
 
 // StreamConfig is the commit log stream for a database.
@@ -48,9 +67,24 @@ func StreamConfig(s subject.Scope, replicas int) jetstream.StreamConfig {
 	}
 }
 
+// ShardStreamConfig is the commit log stream of one shard. With one shard
+// it is StreamConfig.
+func ShardStreamConfig(sh subject.Shard, replicas int) jetstream.StreamConfig {
+	c := StreamConfig(sh.Scope, replicas)
+	if sh.N > 1 {
+		c.Name = sh.Stream()
+		c.Subjects = []string{sh.Prefix() + ".>", sh.ReadCheckPrefix()}
+	}
+	return c
+}
+
 // Ensure creates or updates the stream.
 func (l *Log) Ensure(ctx context.Context, replicas int) error {
-	_, err := l.JS.CreateOrUpdateStream(ctx, StreamConfig(l.Scope, replicas))
+	c := StreamConfig(l.Scope, replicas)
+	if l.Shard.N > 1 {
+		c = ShardStreamConfig(l.Shard, replicas)
+	}
+	_, err := l.JS.CreateOrUpdateStream(ctx, c)
 	return err
 }
 
@@ -59,7 +93,7 @@ func (l *Log) Ensure(ctx context.Context, replicas int) error {
 // It returns the commit sequence, which is the document's new version.
 // Retries reuse the event id, so a commit whose ack was lost is not doubled.
 func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.Event) (uint64, error) {
-	subj, err := l.Scope.Document(path)
+	subj, err := l.names().Document(path)
 	if err != nil {
 		return 0, err
 	}
@@ -111,7 +145,7 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 }
 
 func (l *Log) landed(ctx context.Context, subj, id string) (uint64, bool) {
-	s, err := l.JS.Stream(ctx, l.Scope.Stream())
+	s, err := l.JS.Stream(ctx, l.names().Stream())
 	if err != nil {
 		return 0, false
 	}
@@ -125,11 +159,11 @@ func (l *Log) landed(ctx context.Context, subj, id string) (uint64, bool) {
 // Version returns a document's current version from the log itself, 0 if it
 // has never been written. It does not depend on the projection.
 func (l *Log) Version(ctx context.Context, path string) (uint64, error) {
-	subj, err := l.Scope.Document(path)
+	subj, err := l.names().Document(path)
 	if err != nil {
 		return 0, err
 	}
-	s, err := l.JS.Stream(ctx, l.Scope.Stream())
+	s, err := l.JS.Stream(ctx, l.names().Stream())
 	if err != nil {
 		return 0, err
 	}
@@ -159,11 +193,11 @@ func FormatSeq(seq uint64) string { return strconv.FormatUint(seq, 10) }
 // latest event is a delete. Writes read through here rather than the
 // projection, so a lagging projection never causes a stale read-modify-write.
 func (l *Log) Current(ctx context.Context, path string) (ev *event.Event, version uint64, found bool, err error) {
-	subj, err := l.Scope.Document(path)
+	subj, err := l.names().Document(path)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	s, err := l.JS.Stream(ctx, l.Scope.Stream())
+	s, err := l.JS.Stream(ctx, l.names().Stream())
 	if err != nil {
 		return nil, 0, false, err
 	}
