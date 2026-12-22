@@ -787,6 +787,14 @@
         "properties": {
           "error": {
             "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "On a 409 version conflict: the document that moved."
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version",
+            "description": "On a 409 version conflict: the document's version in the log. Retry reads with it as minVersion."
           }
         }
       },

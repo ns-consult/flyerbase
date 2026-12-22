@@ -124,8 +124,11 @@ func TestTransaction(t *testing.T) {
 		"reads":  []any{map[string]any{"path": "posts/a1", "version": cur}, map[string]any{"path": "posts/a2", "version": vs[1]}},
 		"writes": []any{w("update", "posts/a1", map[string]any{"title": "again"})},
 	}
-	if st, out := f.post(t, "alice", "/v1/transactions/commit", stale); st != 409 {
-		t.Fatalf("%d %v", st, out)
+	// The reply names the read that moved and its version in the log, so
+	// a retry can read at least that.
+	a2now, _ := f.log.Version(t.Context(), "posts/a2")
+	if st, out := f.post(t, "alice", "/v1/transactions/commit", stale); st != 409 || out["path"] != "posts/a2" || out["version"] != float64(a2now) {
+		t.Fatalf("%d %v, want posts/a2 at %d", st, out, a2now)
 	}
 	// A write to a document the transaction did not read is no conflict.
 	if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w("create", "posts/other", post("alice", "private", false))}}); st != 200 {

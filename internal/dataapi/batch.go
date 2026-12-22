@@ -145,6 +145,13 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	if errors.Is(err, commitlog.ErrBatch) || errors.Is(err, commitlog.ErrCrossShard) {
 		return CommitResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
+	if errors.Is(err, ErrConflict) && len(req.Reads) > 0 {
+		// The log says only that a precondition failed: name the read that
+		// moved and its version now, for the client's retry.
+		if vc := a.movedRead(ctx, req.Reads); vc != nil {
+			return CommitResult{}, vc
+		}
+	}
 	if err != nil {
 		return CommitResult{}, err
 	}
@@ -199,7 +206,7 @@ func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion) (Comm
 		// A read of a missing document saw version 0; a deleted one is
 		// missing too, at the delete's version.
 		if (r.Version == 0 && exists) || (r.Version != 0 && (!exists || version != r.Version)) {
-			return CommitResult{}, fmt.Errorf("%w: %s changed since it was read at version %d", ErrConflict, r.Path, r.Version)
+			return CommitResult{}, versionConflict(r.Path, version, "%s changed since it was read at version %d", r.Path, r.Version)
 		}
 	}
 	return CommitResult{Writes: []WriteResult{}}, nil
@@ -224,4 +231,24 @@ func batchOp(w BatchWrite, expect uint64) (writeOp, error) {
 		return writeOp{kind: event.DocumentDeleted, expect: expect}, nil
 	}
 	return writeOp{}, fmt.Errorf("%w: op %q", ErrBadInput, w.Op)
+}
+
+// movedRead finds a transaction read whose document is no longer at the
+// version read, for a conflict the log reported without naming it.
+func (a *API) movedRead(ctx context.Context, reads []ReadVersion) error {
+	for _, r := range reads {
+		l, err := a.log(r.Path)
+		if err != nil {
+			return nil
+		}
+		_, seq, exists, err := l.Current(ctx, r.Path)
+		if err != nil {
+			return nil
+		}
+		version := a.apiVersion(r.Path, seq)
+		if (r.Version == 0 && exists) || (r.Version != 0 && (!exists || version != r.Version)) {
+			return versionConflict(r.Path, version, "%s changed since it was read at version %d", r.Path, r.Version)
+		}
+	}
+	return nil
 }

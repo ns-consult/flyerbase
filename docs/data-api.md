@@ -34,7 +34,7 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | 401 | The bearer token is invalid: bad signature, wrong issuer or audience, or expired |
 | 403 | The rules deny the request, or no rules cover the collection |
 | 404 | The document does not exist |
-| 409 | Version conflict |
+| 409 | Version conflict. When the server knows which document moved, the body names it: `{"error", "path", "version"}`, with the document's version in the log |
 | 503 | `minVersion` was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
 
@@ -242,7 +242,10 @@ order.
   them inside the atomic batch, so a transaction fails with 409 only if a
   document it read or writes changed; writes to other documents do not disturb
   it, and no committer lease is needed. The client retries on 409, as Firestore
-  clients do. Read checks stay in the log as a record of what each transaction
+  clients do, and reads the document that moved again with the 409's
+  `version` as `minVersion`. Without it the retry can read a projection that
+  has not applied the winning write yet and lose again, which used up the
+  web SDK's five attempts under contention. Read checks stay in the log as a record of what each transaction
   relied on; the projection, listeners and archive replay skip them. `/v1/batch`
   rejects `reads`.
 - **Read-only transactions.** Reads come from the projection, which can lag the

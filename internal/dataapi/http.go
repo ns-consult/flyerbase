@@ -219,7 +219,13 @@ func fail(w http.ResponseWriter, err error) {
 			msg = "the database is starting; retry"
 		}
 	}
-	reply(w, status, map[string]string{"error": msg})
+	body := map[string]any{"error": msg}
+	if vc := (*VersionConflict)(nil); errors.As(err, &vc) {
+		// The document's version in the log: retry reads with it as
+		// minVersion.
+		body["path"], body["version"] = vc.Path, vc.Version
+	}
+	reply(w, status, body)
 }
 
 // WriteError writes err as the Data API's JSON error reply, with the status

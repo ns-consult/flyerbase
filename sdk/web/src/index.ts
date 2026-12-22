@@ -74,6 +74,8 @@ export class FlyerbaseError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** On a version conflict: the document that moved, and its version in the log. */
+    readonly conflictAt?: { path: string; version: number },
   ) {
     super(message);
     this.name = "FlyerbaseError";
@@ -515,14 +517,19 @@ export class Flyerbase {
    */
   async runTransaction<T>(fn: (tx: Transaction) => Promise<T>, opts: { maxAttempts?: number } = {}): Promise<T> {
     const attempts = opts.maxAttempts ?? 5;
+    // The versions conflicts reported: the next attempt reads at least
+    // these, so it does not read a projection that has not applied the
+    // write it lost to and lose again.
+    const floors = new Map<string, number>();
     for (let i = 1; ; i++) {
-      const tx = new Transaction(this);
+      const tx = new Transaction(this, floors);
       const out = await fn(tx);
       try {
         await tx.commit();
         return out;
       } catch (e) {
         if (!(e instanceof FlyerbaseError) || !e.conflict || i >= attempts) throw e;
+        if (e.conflictAt) floors.set(e.conflictAt.path, Math.max(floors.get(e.conflictAt.path) ?? 0, e.conflictAt.version));
         await sleep(Math.min(50 * 2 ** i, 1000) * Math.random());
       }
     }
@@ -563,7 +570,10 @@ export class Flyerbase {
     });
     const text = await res.text();
     const json = text ? JSON.parse(text) : undefined;
-    if (!res.ok) throw new FlyerbaseError(res.status, json?.error ?? res.statusText);
+    if (!res.ok) {
+      const at = typeof json?.path === "string" && typeof json?.version === "number" ? { path: json.path, version: json.version } : undefined;
+      throw new FlyerbaseError(res.status, json?.error ?? res.statusText, at);
+    }
     return json as T;
   }
 
@@ -1007,10 +1017,20 @@ export class WriteBatch {
 export class Transaction extends WriteBatch {
   private readonly reads = new Map<string, number>();
 
+  /** @internal floors: per path, a version an earlier attempt's conflict reported. */
+  constructor(
+    db: Flyerbase,
+    private readonly floors: ReadonlyMap<string, number> = new Map(),
+  ) {
+    super(db);
+  }
+
   /** minVersion waits until the server's projection has applied that version, as for DocumentReference.get. */
   async get(ref: DocumentReference, opts: { minVersion?: number } = {}): Promise<DocumentSnapshot> {
     if (this.writes.length > 0) throw new Error("read every document before the first write");
-    const snap = await ref.get({ minVersion: opts.minVersion, source: "server" });
+    const floor = this.floors.get(ref.path);
+    const minVersion = floor === undefined ? opts.minVersion : Math.max(floor, opts.minVersion ?? 0);
+    const snap = await ref.get({ minVersion, source: "server" });
     this.reads.set(ref.path, snap.version);
     return snap;
   }
