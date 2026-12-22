@@ -37,12 +37,12 @@ print("uid", os.getuid())
 """
 
 
-def call():
+def call(timeout):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": {"name": "run_code", "arguments": {"language": "python", "code": PROGRAM, "timeoutSeconds": 60}}}).encode()
     req = urllib.request.Request(URL, body, {"Content-Type": "application/json",
                                              "Accept": "application/json, text/event-stream"})
-    with urllib.request.urlopen(req, timeout=90) as res:
+    with urllib.request.urlopen(req, timeout=timeout) as res:
         return json.load(res)["result"]
 
 
@@ -50,9 +50,12 @@ def main(mode):
     # NetworkPolicy reaches the CNI some seconds after a pod starts.
     time.sleep(15)
     last = None
-    for _ in range(10):
+    # A refused pod's packets may be dropped rather than rejected: wait
+    # briefly each time.
+    timeout, tries = (5, 3) if mode == "refused" else (90, 10)
+    for _ in range(tries):
         try:
-            result = call()
+            result = call(timeout)
         except (urllib.error.URLError, OSError) as e:
             last = e
             if mode == "refused":
