@@ -53,9 +53,13 @@ type Authorizer interface {
 
 // API serves documents for one database.
 type API struct {
-	Log   *commitlog.Log
-	Store *projection.Store
-	Rules Authorizer
+	Log *commitlog.Log
+	// Shards, if set, is the database's sharded commit log (ADR-0013) and
+	// takes the place of Log. Batches and transactions must stay in one
+	// shard. Every replica must use the same shard count.
+	Shards *commitlog.Sharded
+	Store  *projection.Store
+	Rules  Authorizer
 	// Types maps a top-level collection to its Cedar entity type, such as
 	// "posts" -> "Post". Collections without a type can only be reached by
 	// rules that do not mention the resource's attributes, which in practice
@@ -142,7 +146,7 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 		return Doc{}, err
 	}
 	if minVersion > 0 {
-		if err := a.Store.WaitFor(ctx, minVersion, a.readWait()); err != nil {
+		if err := a.waitFor(ctx, minVersion); err != nil {
 			return Doc{}, err
 		}
 	}
@@ -156,7 +160,7 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 	if err := a.authorize(ctx, p, "get", docPath, d.Data, nil); err != nil {
 		return Doc{}, err
 	}
-	return Doc{Path: docPath, Data: d.Data, Version: d.Seq}, nil
+	return Doc{Path: docPath, Data: d.Data, Version: a.apiVersion(docPath, d.Seq)}, nil
 }
 
 // Create writes a new document; it fails if one exists.
@@ -200,10 +204,15 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	if err != nil {
 		return WriteResult{}, err
 	}
-	seq, err := a.Log.Append(ctx, docPath, w.version, w.ev)
+	l, err := a.log(docPath)
 	if err != nil {
 		return WriteResult{}, err
 	}
+	seq, err := l.Append(ctx, docPath, w.version, w.ev)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	seq = a.apiVersion(docPath, seq)
 	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))
 	return WriteResult{Path: docPath, Version: seq, EventID: w.ev.ID, Revision: w.revision}, nil
 }
@@ -212,7 +221,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 type prepared struct {
 	path     string
 	ev       *event.Event
-	version  uint64 // the document's current version, the append's precondition
+	version  uint64 // the document's current log sequence, the append's precondition
 	revision string
 }
 
@@ -226,10 +235,15 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	if err := checkDocPath(docPath); err != nil {
 		return prepared{}, err
 	}
-	cur, version, exists, err := a.Log.Current(ctx, docPath)
+	l, err := a.log(docPath)
 	if err != nil {
 		return prepared{}, err
 	}
+	cur, seq, exists, err := l.Current(ctx, docPath)
+	if err != nil {
+		return prepared{}, err
+	}
+	version := a.apiVersion(docPath, seq)
 	// Version 0 means "does not exist", which a deleted document satisfies
 	// too: its version is the delete's, which readers never see.
 	missingOK := op.expect == 0 && !exists
@@ -318,7 +332,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	if typ == event.DocumentCreated {
 		a.domain(ev, docPath, next)
 	}
-	return prepared{path: docPath, ev: ev, version: version, revision: dec.Revision}, nil
+	return prepared{path: docPath, ev: ev, version: seq, revision: dec.Revision}, nil
 }
 
 func (a *API) authorize(ctx context.Context, p Principal, action, docPath string, doc map[string]any, rctx map[string]any) error {
@@ -446,7 +460,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	ctx, span := tracer.Start(ctx, "dataapi.query", trace.WithAttributes(attribute.String("flyerbase.collection", r.Collection)))
 	defer func() { endSpan(span, err) }()
 	if r.MinVersion > 0 {
-		if err := a.Store.WaitFor(ctx, r.MinVersion, a.readWait()); err != nil {
+		if err := a.waitFor(ctx, r.MinVersion); err != nil {
 			return QueryResult{}, err
 		}
 	}
@@ -475,7 +489,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	rctx := map[string]any{"limit": q.Limit}
 	for _, d := range res.Docs {
 		if filtered && a.TrustQueryFilters {
-			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: d.Seq})
+			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq)})
 			continue
 		}
 		if err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx); err != nil {
@@ -490,7 +504,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			slog.WarnContext(ctx, "query: rules filter returned a denied document", "path", d.Path)
 			continue
 		}
-		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: d.Seq})
+		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq)})
 	}
 	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(res.ReadAt)))
 	return out, nil

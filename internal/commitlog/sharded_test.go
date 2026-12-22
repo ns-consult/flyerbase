@@ -157,7 +157,7 @@ func TestOneShardIsALog(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err := sh.Append(ctx, "posts/p1", 0, docEv(t, "posts/p1"))
-	if err != nil || v != (Version{0, 1}) || v.Format(1) != "1" {
+	if err != nil || v != (Version{0, 1}) || v.Encode(1) != 1 {
 		t.Fatalf("append: %v %v", v, err)
 	}
 	plain := &Log{JS: js, Scope: scope}
@@ -166,25 +166,25 @@ func TestOneShardIsALog(t *testing.T) {
 	}
 }
 
-func TestVersionFormat(t *testing.T) {
+func TestVersionEncoding(t *testing.T) {
 	for _, c := range []struct {
 		v      Version
 		shards int
-		s      string
-	}{{Version{0, 42}, 1, "42"}, {Version{3, 42}, 4, "3.42"}, {Version{0, 7}, 8, "0.7"}} {
-		if got := c.v.Format(c.shards); got != c.s {
-			t.Errorf("Format(%v, %d) = %q, want %q", c.v, c.shards, got, c.s)
+		api    uint64
+	}{{Version{0, 42}, 1, 42}, {Version{3, 42}, 4, 171}, {Version{0, 7}, 8, 56}, {Version{2, 0}, 4, 0}} {
+		if got := c.v.Encode(c.shards); got != c.api {
+			t.Errorf("Encode(%v, %d) = %d, want %d", c.v, c.shards, got, c.api)
 		}
-		if got, err := ParseVersion(c.s, c.shards); err != nil || got != c.v {
-			t.Errorf("ParseVersion(%q, %d) = %v %v", c.s, c.shards, got, err)
+		want := c.v
+		if want.Seq == 0 {
+			want = Version{}
+		}
+		if got := DecodeVersion(c.api, c.shards); got != want {
+			t.Errorf("DecodeVersion(%d, %d) = %v, want %v", c.api, c.shards, got, want)
 		}
 	}
-	for _, c := range []struct {
-		s      string
-		shards int
-	}{{"3.42", 1}, {"42", 4}, {"4.1", 4}, {"-1.1", 4}, {"01.1", 4}, {"1.x", 4}, {"", 1}} {
-		if _, err := ParseVersion(c.s, c.shards); !errors.Is(err, ErrBadVersion) {
-			t.Errorf("ParseVersion(%q, %d) = %v, want ErrBadVersion", c.s, c.shards, err)
-		}
+	// A document's versions grow with its shard's sequence.
+	if (Version{1, 5}).Encode(4) >= (Version{1, 6}).Encode(4) {
+		t.Error("versions do not grow")
 	}
 }

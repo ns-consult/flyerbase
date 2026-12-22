@@ -89,7 +89,7 @@ func (a *API) Search(ctx context.Context, p Principal, r SearchRequest) (_ Searc
 		r.Limit = DefaultSearchLimit
 	}
 	if r.MinVersion > 0 {
-		if err := a.Store.WaitFor(ctx, r.MinVersion, a.readWait()); err != nil {
+		if err := a.waitFor(ctx, r.MinVersion); err != nil {
 			return SearchResult{}, err
 		}
 	}
@@ -124,7 +124,7 @@ func (a *API) Search(ctx context.Context, p Principal, r SearchRequest) (_ Searc
 			}
 			return SearchResult{}, err
 		}
-		out.Documents = append(out.Documents, SearchHit{Doc: Doc{Path: h.Path, Data: d.Data, Version: d.Seq}, Distance: h.Distance})
+		out.Documents = append(out.Documents, SearchHit{Doc: Doc{Path: h.Path, Data: d.Data, Version: a.apiVersion(h.Path, d.Seq)}, Distance: h.Distance})
 	}
 	span.SetAttributes(attribute.Int("flyerbase.candidates", len(hits)), attribute.Int("flyerbase.results", len(out.Documents)))
 	return out, nil

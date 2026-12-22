@@ -102,11 +102,18 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	}
 	reads := make([]commitlog.Read, len(others))
 	for i, r := range others {
-		v := r.Version
+		v, ok := a.logSeq(r.Path, r.Version)
+		if !ok {
+			return CommitResult{}, fmt.Errorf("%w: %s changed since it was read at version %d", errCrossShardRead, r.Path, r.Version)
+		}
 		if v == 0 {
 			// Read as missing: a deleted document is missing too, at the
 			// delete's version, so check against that.
-			_, cur, exists, err := a.Log.Current(ctx, r.Path)
+			l, err := a.log(r.Path)
+			if err != nil {
+				return CommitResult{}, err
+			}
+			_, cur, exists, err := l.Current(ctx, r.Path)
 			if err != nil {
 				return CommitResult{}, err
 			}
@@ -134,8 +141,8 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 		writes[i] = commitlog.Write{Path: w.Path, Expect: pw.version, Event: pw.ev}
 		revs[i] = pw.revision
 	}
-	seqs, err := a.Log.AppendBatch(ctx, txID, writes, reads)
-	if errors.Is(err, commitlog.ErrBatch) {
+	seqs, err := a.appendBatch(ctx, txID, writes, reads)
+	if errors.Is(err, commitlog.ErrBatch) || errors.Is(err, commitlog.ErrCrossShard) {
 		return CommitResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
 	if err != nil {
@@ -173,10 +180,15 @@ func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion) (Comm
 			return CommitResult{}, fmt.Errorf("%w: %s is read twice", ErrBadInput, r.Path)
 		}
 		seen[r.Path] = true
-		cur, version, exists, err := a.Log.Current(ctx, r.Path)
+		l, err := a.log(r.Path)
 		if err != nil {
 			return CommitResult{}, err
 		}
+		cur, seq, exists, err := l.Current(ctx, r.Path)
+		if err != nil {
+			return CommitResult{}, err
+		}
+		version := a.apiVersion(r.Path, seq)
 		if exists {
 			var dd event.DocumentData
 			_ = json.Unmarshal(cur.Data, &dd)
