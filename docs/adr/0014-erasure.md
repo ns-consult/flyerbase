@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-12-22 |
-| Deciders | Nick (window length, backup retention), project thread (draft) |
+| Deciders | Nick (30 day window, 2026-12-22), project thread (draft) |
 | Issue | #277 |
 
 ## Context
@@ -244,11 +244,11 @@ not cover paths, uids or unmapped fields, so the job above stays.
 - Iceberg loses snapshots older than the last erasure.
 - Batch readers change; #275 makes the materializer change.
 
-Follow-ups to file: the ledger and `flyerbase erase` (sections 1 and 3),
-the batch reader change, the governance `personal` map, archive rewrite
-and Iceberg expiry, `MaxAge` defaults, Postgres backups with the 21 day
-retention and the restore runbook, and the self-service Auth API endpoint.
-A spike confirms that `SecureDeleteMsg` overwrites on every replica of an
+Follow-ups: the ledger and `flyerbase erase` (#291), the governance
+`personal` map (#292), identity erasure and the self-service endpoint
+(#293), archive rewrite and Iceberg expiry (#294), `MaxAge` defaults (#295),
+Postgres backups with the 21 day retention and the restore runbook (#296).
+The batch reader change is part of #275. A spike (#297) confirms that `SecureDeleteMsg` overwrites on every replica of an
 R3 stream, and how long the original stays in each replica's Raft log
 before a snapshot compacts it.
 

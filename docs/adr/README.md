@@ -33,4 +33,4 @@ our minds. Spikes and production data are checked against it.
 | [0011](0011-rollout-engine.md) | One Flyerbase rollout engine with routers per artifact kind | Accepted |
 | [0012](0012-agent-sandbox.md) | Agent-generated code runs in Agent Sandbox pods behind an MCP broker | Accepted |
 | [0013](0013-commit-log-sharding.md) | Shard a database's commit log by top-level document | Proposed |
-| [0014](0014-erasure.md) | Erase personal data with a ledgered job and a 30 day window | Proposed |
+| [0014](0014-erasure.md) | Erase personal data with a ledgered job and a 30 day window | Accepted |
