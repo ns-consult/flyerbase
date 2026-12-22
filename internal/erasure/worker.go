@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/messaging"
 )
 
 // Worker runs the requests in a ledger: it plans each one, erases what the
@@ -23,6 +24,8 @@ type Worker struct {
 	Eraser *Eraser
 	// Map finds a user's data for requests that name a user.
 	Map *Map
+	// Messaging, if set, erases a user's device tokens.
+	Messaging *messaging.Env
 	// Window is the time until completeBy (default Window).
 	Window time.Duration
 	// Now, if set, replaces time.Now (tests).
@@ -89,7 +92,7 @@ func (w *Worker) Process(ctx context.Context, id string) error {
 				return err
 			}
 			pl.Documents = slices.Compact(slices.Sorted(slices.Values(append(pl.Documents, d.Documents...))))
-			pl.Objects, pl.Unmapped = d.Objects, d.Unmapped
+			pl.User, pl.Objects, pl.Unmapped = u, d.Objects, d.Unmapped
 		}
 		seq, err := w.Ledger.append(ctx, id, st.Seq, event.ErasurePlanned, origin, pl)
 		if err != nil {
@@ -135,6 +138,13 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 			done.Documents++
 		}
 		done.Events += res.Removed
+	}
+	if p.User != "" && w.Messaging != nil {
+		n, err := w.Messaging.EraseUser(ctx, p.User)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("device tokens: %w", err))
+		}
+		done.Messaging = n
 	}
 	if err := errors.Join(errs...); err != nil {
 		return err // the plan stays; the next try erases again

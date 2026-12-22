@@ -26,6 +26,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/erasure"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
+	"github.com/ns-consult/flyerbase/internal/messaging"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -310,9 +311,10 @@ func run() error {
 			return errors.New("-erasure runs beside -materialize, in the one replica that runs the archive")
 		}
 		w := &erasure.Worker{
-			Ledger: erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
-			Eraser: &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
-			Map:    &erasure.Map{Store: api.Store, Governance: governance},
+			Ledger:    erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
+			Eraser:    &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
+			Map:       &erasure.Map{Store: api.Store, Governance: governance},
+			Messaging: &messaging.Env{JS: js, Project: *project, Env: *env},
 		}
 		go func() {
 			for ctx.Err() == nil {

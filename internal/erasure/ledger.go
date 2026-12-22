@@ -41,6 +41,8 @@ type Scope struct {
 type Planned struct {
 	Request   string   `json:"request"`
 	Documents []string `json:"documents"`
+	// User is the uid of a user request, for the stores erased by uid.
+	User string `json:"user,omitempty"`
 	// Objects and Unmapped come from the personal data map, for a user.
 	Objects  []string `json:"objects,omitempty"`
 	Unmapped []string `json:"unmapped,omitempty"`
@@ -49,9 +51,11 @@ type Planned struct {
 // Completed is the data of erasure.v1.completed. It names no document or
 // person, so it can stay in the ledger for good.
 type Completed struct {
-	Request    string    `json:"request"`
-	Documents  int       `json:"documents"`
-	Events     int       `json:"events"`
+	Request   string `json:"request"`
+	Documents int    `json:"documents"`
+	Events    int    `json:"events"`
+	// Messaging is how many device token registry messages were removed.
+	Messaging  int       `json:"messaging,omitempty"`
 	Residuals  []string  `json:"residuals"`
 	CompleteBy time.Time `json:"completeBy"`
 }
