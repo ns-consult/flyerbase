@@ -302,6 +302,16 @@ vectors:
   specs: []
   serviceAccount: flyerbase-vectors
 
+# The console (cmd/flyerbase-console, docs/console.md): a read-only web page
+# for people showing this env's swarms of agents and the health of its
+# services. It has no sign-in yet, so it gets only a ClusterIP Service:
+# reach it with `kubectl -n <namespace> port-forward svc/flyerbase-console 8080`.
+console:
+  enabled: false
+  # How many of the latest agent events a swarm page reads for its
+  # session list.
+  history: 2000
+
 # Agents, each run as a Function (templates/agents.yaml). The image holds
 # the program and its Agent manifest. For example, the flyer triage demo:
 #   - name: flyer-extractor

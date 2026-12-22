@@ -18,7 +18,7 @@ log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
 log "build images"
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging flyerbase-hibernate flyerbase-tools flyerbase-sandbox)
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-functions flyerbase-config flyerbase-hosting flyerbase-messaging flyerbase-hibernate flyerbase-tools flyerbase-sandbox flyerbase-console)
 OUT=$ROOT/.dev/e2e
 mkdir -p "$OUT"
 cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
@@ -293,6 +293,17 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [ "${TRACED:-}" = 1 ] || fail "no flyerbase-data traces in Jaeger (services: ${SERVICES:-none})"
+
+log "console"
+# The console lists this env's services from the Kubernetes API with its
+# own read-only Role, and reads the agents stream and commit log.
+forward $NS flyerbase-console 18092 8080
+sleep 2
+OV=$(curl -fsS http://127.0.0.1:18092/api/overview) || fail "console overview"
+echo "console sees $(jq '.services | length' <<<"$OV") services: $(jq -c '[.services[] | "\(.name)=\(.state)"]' <<<"$OV")"
+[ "$(jq '.errors // [] | length' <<<"$OV")" = 0 ] || fail "console could not read everything: $(jq -c .errors <<<"$OV")"
+[ "$(jq -r '.services[] | select(.name=="flyerbase-data") | .state' <<<"$OV")" = ready ] || fail "console: flyerbase-data not ready"
+curl -fsS -o /dev/null http://127.0.0.1:18092/ || fail "console page"
 
 log "sandbox"
 # Agent-written code (ADR-0012): a probe the broker admits runs a program

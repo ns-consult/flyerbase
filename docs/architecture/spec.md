@@ -280,7 +280,7 @@ Seven planes, each replaceable behind its interface:
 | A/B Testing | Not in scope | GrowthBook could sit on OpenFeature | |
 | App Check | App attestation service | New small service verifying Apple App Attest and Play Integrity verdicts and a web challenge, minting a short-lived JWT that Envoy Gateway verifies | No off-the-shelf open source equivalent was found. SPIFFE and SPIRE (Graduated) cover workload identity inside the cluster, not devices. |
 | Extensions | Packages | Helm charts or OCI artifacts listed on Artifact Hub (Incubating) | A package is a set of Flyerbase resources. |
-| Console | Later | Backstage (Incubating) plugins are one option | |
+| Console | Console ([docs/console.md](../console.md)) | Headlamp (Kubernetes SIG UI) plugin for operators once Swarm is a resource | Read-only first: swarms and service health. |
 | Crashlytics, Performance, Analytics | Not in scope | OpenTelemetry client SDKs export to the same collectors | |
 | AI Logic | Not in scope | KServe (Incubating) and an AI gateway could be added behind the same edge and rules | |
 

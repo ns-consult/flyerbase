@@ -19,6 +19,7 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | `flyerbase-tools` | [Tool proxy](../../../docs/agents.md#mcp-tools): agents reach MCP servers (`tools.servers`) through it, with a rules decision per call, and serves the platform data tools over MCP at `/mcp`; agent pods get an in-cluster-only egress policy | `tools.enabled` |
 | `flyerbase-sandbox` | The [code sandbox](../../../docs/adr/0012-agent-sandbox.md): the `run_code` MCP tool, reached only through the tool proxy; each run claims a fresh Agent Sandbox pod (`sandbox.runtimeClassName`, gVisor by default) from a warm pool, with no network and no token. Needs the Agent Sandbox controller | `sandbox.enabled` |
 | `flyerbase-vectors` | The vector index of [semantic memory](../../../docs/agents.md#semantic-memory): `flyerbase-data -vectors -index-vectors` in one pod, embedding through the model gateway; `flyerbase-data` then serves `POST /v1/search` | `vectors.enabled` |
+| `flyerbase-console` | The read-only [console](../../../docs/console.md): swarms of agents (board, budget, sessions, live activity) and service health, reached by port forward | `console.enabled` |
 | Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |
 | RoleBinding | Lets the [rollouts service](../../../docs/rollouts.md) shift traffic between function revisions | `rollouts.bindRole` |
 

@@ -499,6 +499,9 @@ Validation refuses a member listed twice, a member role that is not declared,
 a declared role no member takes (its tasks would never be claimed), and
 leases, windows and hop limits out of range.
 
+**Watching a swarm.** The [console](console.md) shows each swarm's budget,
+members, board and sessions, with a live feed of their activity.
+
 ## Prompt and model changes
 
 A change to an Agent's prompt, model, tools or budget is a new revision

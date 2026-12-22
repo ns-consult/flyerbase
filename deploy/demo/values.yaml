@@ -13,6 +13,7 @@ images:
     flyerbase-dispatcher: "sha256:65db9136f04c4f5b3a5cb30909d8ef5aa1c4d121eb221202da09317a3af06c50"
     flyerbase-modelgw: "sha256:ccb59ad8e13a2024d4bae423c33f7ad92169131b96db785641f0cf7a7854b0c7"
     flyerbase-rules: "sha256:302c98f87f81766b7214abf727d5e42793a5bdbb1b17e8210b680e3b6db55af6"
+    flyerbase-console: ""
     flyerbase-storage: "sha256:d6d3fb58ecaf75dc90d9ab73dae37a2869466ec7672684a95e95f89acca75cd6"
 
 auth:
@@ -56,6 +57,28 @@ modelgw:
   # grants fb-demo-dev/modelgw roles/aiplatform.user.
   gemini:
     project: flyer-base
+  # The two agents as one swarm (examples/flyer-triage/swarm.yaml): together
+  # at most 200k model tokens a day. The console shows it.
+  swarms:
+    flyer-triage.yaml: |
+      apiVersion: flyerbase.dev/v1alpha1
+      kind: Swarm
+      metadata: { name: flyer-triage }
+      spec:
+        members:
+          - { agent: flyer-extractor, roles: [extract] }
+          - { agent: flyer-checker, roles: [check] }
+        board: { collection: boards }
+        roles:
+          - { name: extract }
+          - { name: check, lease: 2m }
+        budget: { tokens: 200000, window: 24h }
+        maxHops: 4
+
+# The console (docs/console.md), reached with
+#   kubectl -n fb-demo-dev port-forward svc/flyerbase-console 8080
+console:
+  enabled: true
 
 dispatcher:
   replicas: 1

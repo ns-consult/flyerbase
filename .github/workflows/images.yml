@@ -53,6 +53,8 @@ jobs:
             values: deploy/demo/values.yaml
           - name: flyerbase-modelgw
             values: deploy/demo/values.yaml
+          - name: flyerbase-console
+            values: deploy/demo/values.yaml
     steps:
       - uses: actions/checkout@v7
         with:

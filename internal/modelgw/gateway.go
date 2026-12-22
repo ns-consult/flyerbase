@@ -134,7 +134,7 @@ func (g *Gateway) budgetLines(p caller.Principal, session, correlation string) [
 		if _, ok := sw.Member(p.ID); !ok || sw.Spec.Budget.Tokens <= 0 {
 			continue
 		}
-		lines = append(lines, budgetLine{key: swarmKey(sw, g.now()), limit: sw.Spec.Budget.Tokens, scope: "swarm", swarm: sw})
+		lines = append(lines, budgetLine{key: SwarmKey(sw, g.now()), limit: sw.Spec.Budget.Tokens, scope: "swarm", swarm: sw})
 	}
 	return lines
 }
@@ -201,9 +201,9 @@ func (g *Gateway) now() time.Time {
 	return time.Now()
 }
 
-// swarmKey is the swarm's counter for the window holding t. Windows are
+// SwarmKey is the swarm's counter for the window holding t. Windows are
 // cut from the Unix epoch, so every gateway replica agrees on them.
-func swarmKey(sw *v1alpha1.Swarm, t time.Time) string {
+func SwarmKey(sw *v1alpha1.Swarm, t time.Time) string {
 	w := sw.BudgetWindow()
 	return fmt.Sprintf("swarm/%s/%d", sw.Metadata.Name, t.Truncate(w).Unix())
 }
