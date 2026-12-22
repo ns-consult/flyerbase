@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/apache/iceberg-go"
 	"github.com/apache/iceberg-go/catalog"
@@ -82,6 +83,10 @@ type Table struct {
 	// Location maps an archive key to the URL the table records, such as
 	// s3://fb-demo-dev-log/{key}.
 	Location func(key string) string
+
+	// mu serializes Register: on a sharded database every shard's
+	// archiver registers into the same table (ADR-0013).
+	mu sync.Mutex
 }
 
 // Ident is the table's catalog identifier.
@@ -126,8 +131,26 @@ func Files(ctx context.Context, tbl *table.Table) (map[string]bool, error) {
 
 // Register adds the segments at keys that the table does not hold yet, in
 // one commit. Registering a key twice is a no-op, so a restarted archiver
-// can register everything it finds.
+// can register everything it finds. Shards' archivers may share a Table and
+// call it at once. A commit that still loses a race with other writers after
+// iceberg-go's own retries is rebuilt from the table as it is now.
 func (t *Table) Register(ctx context.Context, keys []string) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var err error
+	for range commitTries {
+		var n int
+		if n, err = t.register(ctx, keys); !errors.Is(err, table.ErrCommitFailed) {
+			return n, err
+		}
+	}
+	return 0, err
+}
+
+// commitTries is how often Register rebuilds a commit that lost a race.
+const commitTries = 5
+
+func (t *Table) register(ctx context.Context, keys []string) (int, error) {
 	tbl, err := t.Ensure(ctx)
 	if err != nil {
 		return 0, err

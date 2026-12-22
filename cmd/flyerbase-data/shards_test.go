@@ -7,13 +7,9 @@ import (
 )
 
 func TestCheckShards(t *testing.T) {
-	for _, c := range []struct {
-		n       int
-		iceberg bool
-		ok      bool
-	}{{1, true, true}, {4, false, true}, {3, false, false}, {0, false, false}, {4, true, false}} {
-		if err := checkShards(c.n, c.iceberg); (err == nil) != c.ok {
-			t.Errorf("checkShards(%d, iceberg=%v) = %v", c.n, c.iceberg, err)
+	for n, ok := range map[int]bool{1: true, 4: true, 1024: true, 3: false, 0: false, 2048: false} {
+		if err := checkShards(n); (err == nil) != ok {
+			t.Errorf("checkShards(%d) = %v", n, err)
 		}
 	}
 }

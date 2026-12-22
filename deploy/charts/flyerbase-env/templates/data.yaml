@@ -1,6 +1,6 @@
 {{- if gt (int .Values.data.shards) 1 }}
-{{- if or .Values.realtime.enabled (and .Values.archive.enabled .Values.archive.iceberg.enabled) }}
-{{- fail "data.shards above 1 needs realtime and archive.iceberg disabled: they do not read every shard yet (ADR-0013)" }}
+{{- if .Values.realtime.enabled }}
+{{- fail "data.shards above 1 needs realtime disabled: it does not read every shard yet (ADR-0013)" }}
 {{- end }}
 {{- end }}
 {{- $ctx := dict "root" . "name" "flyerbase-data" -}}
