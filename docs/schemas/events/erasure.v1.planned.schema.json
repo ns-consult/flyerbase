@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/erasure.v1.planned.schema.json",
+  "title": "dev.flyerbase.erasure.v1.planned data",
+  "description": "The frozen plan of an erasure request: what the job erases. Secure-deleted after completeBy.",
+  "type": "object",
+  "required": ["request", "documents"],
+  "additionalProperties": false,
+  "properties": {
+    "request": { "type": "string", "minLength": 1 },
+    "documents": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Document paths, sorted, without repeats." }
+  }
+}

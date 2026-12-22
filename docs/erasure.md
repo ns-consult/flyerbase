@@ -27,6 +27,35 @@ The erased event stays as the subject's last message, so versions and
 is idempotent: run it again after any failure. A document that is missing
 or already erased is scrubbed of anything left before its erased event.
 
-Not built yet: the erasure ledger, `flyerbase erase`, and the
-`flyerbase-data -erasure` worker (#291). After those come the personal data
-map (#292), identity (#293) and the archive rewrite (#294).
+## Requests and the ledger
+
+Each project environment has a ledger, the stream `FB_{P}_{E}_ERASURE`, with
+one subject per request (`fb.{p}.{e}.erasure.{request}`). It has no `MaxAge`
+and is never compacted.
+
+```sh
+flyerbase erase paths -project acme -env prod -by ops@example.com users/u1 comments/c9
+flyerbase erase status <request>
+```
+
+`erase paths` appends `erasure.v1.requested` and prints the request id;
+`-wait 10m` waits for it to complete. The worker, `flyerbase-data -erasure`
+(one replica, beside `-materialize`), takes each request through:
+
+1. `erasure.v1.planned`: the frozen list of documents (the paths, cleaned,
+   sorted, without repeats).
+2. `Eraser.Erase` for each document. If one fails, for example because a
+   reader is behind, the request stays planned and is tried again a
+   minute later.
+3. `erasure.v1.completed`: how many documents and earlier events were
+   erased, the stores not covered yet (`residuals`), and `completeBy`, 30
+   days on. It names no document or person.
+
+Each step appends only if the request's last event is the one it read, so
+two workers never both move a request on, and a crash resumes from the
+last event.
+
+Not built yet: secure-deleting `requested` and `planned` after
+`completeBy`, `erase user` (with the personal data map, #292), `erase
+reapply -since` for restores, and the chart value that turns the worker on.
+After those come identity (#293) and the archive rewrite (#294).

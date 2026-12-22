@@ -38,6 +38,12 @@ const (
 	// it as a delete.
 	DocumentErased = TypePrefix + "document.v1.erased"
 
+	// The erasure ledger (ADR-0014): a request, its frozen plan, and the
+	// record that it is done. completed carries no personal data.
+	ErasureRequested = TypePrefix + "erasure.v1.requested"
+	ErasurePlanned   = TypePrefix + "erasure.v1.planned"
+	ErasureCompleted = TypePrefix + "erasure.v1.completed"
+
 	ObjectFinalized = TypePrefix + "object.v1.finalized"
 	ObjectDeleted   = TypePrefix + "object.v1.deleted"
 
