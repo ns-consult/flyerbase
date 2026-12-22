@@ -44,6 +44,12 @@ type Replay struct {
 	// keep events the stream's retention has dropped.
 	Archive       archive.Store
 	ArchivePrefix string
+	// Shards is the commit log shards of the trigger's database
+	// (ADR-0013). Above 1, a document trigger is replayed from every
+	// shard's stream, taking up to Limit/Shards events from each, and
+	// sequences in the report are API versions, seq*Shards+shard. FromSeq
+	// does not work with it; use FromTime.
+	Shards int
 	// Limit is the most events to replay. Default 100.
 	Limit int
 	// MaxExamples is the most differences kept with their writes. Default 10.
@@ -103,6 +109,12 @@ func (r Replay) Run(ctx context.Context) (*ReplayReport, error) {
 		client = &http.Client{}
 	}
 
+	parts, err := r.parts(t)
+	if err != nil {
+		return nil, err
+	}
+	perPart := ceilDiv(limit, len(parts))
+
 	rep := &ReplayReport{Trigger: t.Name, Results: map[string]int{}}
 	w := &worker{t: t, client: client, log: slog.New(slog.DiscardHandler)}
 	// each compares one recorded event; false stops the read.
@@ -114,10 +126,10 @@ func (r Replay) Run(ctx context.Context) (*ReplayReport, error) {
 		if len(t.Types) > 0 && !slices.Contains(t.Types, ev.Type) {
 			return true
 		}
-		if rep.FirstSeq == 0 {
+		if rep.FirstSeq == 0 || seq < rep.FirstSeq {
 			rep.FirstSeq = seq
 		}
-		rep.LastSeq = seq
+		rep.LastSeq = max(rep.LastSeq, seq)
 		rep.Events++
 		md := &jetstream.MsgMetadata{Sequence: jetstream.SequencePair{Stream: seq}, NumDelivered: 1}
 
@@ -142,13 +154,50 @@ func (r Replay) Run(ctx context.Context) (*ReplayReport, error) {
 		}
 		return rep.Events < limit
 	}
-	var err error
-	if r.Archive != nil {
-		err = r.fromArchive(ctx, t, each)
-	} else {
-		err = r.fromStream(ctx, t, each)
+	for k, pt := range parts {
+		taken := 0
+		// eachIn takes one shard's events, as API versions when sharded.
+		eachIn := func(seq uint64, raw []byte) bool {
+			if len(parts) > 1 {
+				seq = seq*uint64(len(parts)) + uint64(k)
+			}
+			before := rep.Events
+			more := each(seq, raw)
+			if rep.Events > before {
+				taken++
+			}
+			return more && taken < perPart
+		}
+		if r.Archive != nil {
+			err = r.fromArchive(ctx, pt, eachIn)
+		} else {
+			err = r.fromStream(ctx, pt, eachIn)
+		}
+		if err != nil || rep.Events >= limit {
+			break
+		}
 	}
 	return rep, err
+}
+
+// parts is the triggers to read: the trigger itself, or one per shard for a
+// document trigger on a sharded database, in shard order.
+func (r Replay) parts(t Trigger) ([]Trigger, error) {
+	if r.Shards <= 1 {
+		return []Trigger{t}, nil
+	}
+	tok := strings.Split(t.Filter, ".")
+	if len(tok) < 3 {
+		return []Trigger{t}, nil
+	}
+	ts, err := WithShards(tok[1], tok[2], r.Shards, []Trigger{t})
+	if err != nil {
+		return nil, fmt.Errorf("replay: %w", err)
+	}
+	if len(ts) > 1 && r.FromSeq > 0 {
+		return nil, errors.New("replay: a sharded database has one sequence per shard; start the slice with FromTime")
+	}
+	return ts, nil
 }
 
 // fromStream reads the slice from JetStream, up to the last event present

@@ -119,3 +119,75 @@ func TestShardedDocumentTrigger(t *testing.T) {
 		}
 	}
 }
+
+// A replay of a document trigger on a sharded database reads every shard's
+// stream and reports API versions.
+func TestReplaySharded(t *testing.T) {
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	const n = 4
+	logs, err := commitlog.NewSharded(js, scope, n, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logs.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	const writes = 12
+	shardOf := map[string]int{}
+	for i := range writes {
+		path := fmt.Sprintf("posts/p%d", i)
+		shardOf["documents/"+path], _ = subject.ShardOf(path, n)
+		ev, err := event.New(event.DocumentCreated, "documents/"+path, event.Origin{Source: "//test", AuthType: event.AuthUser, AuthID: "alice"},
+			event.DocumentData{New: map[string]any{"i": i}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := logs.Append(ctx, path, commitlog.Any, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The candidate answers every event differently, so each one is an
+	// example with its version.
+	stable, _ := replayFn(t, func(string) string { return `{"writes":[{"op":"set","path":"a","data":{}}]}` })
+	cand, _ := replayFn(t, func(string) string { return `{"writes":[{"op":"set","path":"b","data":{}}]}` })
+	filter, _ := scope.DocumentPattern("posts/{id}")
+	tr := Trigger{Name: "fn-on-post", Stream: scope.Stream(), Filter: filter, URL: "http://unused", Timeout: 2 * time.Second}
+	rep, err := Replay{JS: js, Trigger: tr, Shards: n, StableURL: stable.URL, CandidateURL: cand.URL, MaxExamples: 100}.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Events != writes || rep.Results["differ"] != writes || rep.Trigger != "fn-on-post" {
+		t.Fatalf("report %+v", rep)
+	}
+	seen := map[uint64]bool{}
+	for _, ex := range rep.Examples {
+		if int(ex.Seq%n) != shardOf[ex.Subject] || seen[ex.Seq] {
+			t.Errorf("%s: version %d does not name shard %d, or repeats", ex.Subject, ex.Seq, shardOf[ex.Subject])
+		}
+		seen[ex.Seq] = true
+	}
+
+	// The limit is shared between the shards: one event from each.
+	used := map[int]bool{}
+	for _, k := range shardOf {
+		used[k] = true
+	}
+	if len(used) != n {
+		t.Fatalf("writes landed in %d shards; the test needs all %d", len(used), n)
+	}
+	rep, err = Replay{JS: js, Trigger: tr, Shards: n, StableURL: stable.URL, CandidateURL: cand.URL, Limit: 4, MaxExamples: 100}.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shards := map[int]bool{}
+	for _, ex := range rep.Examples {
+		shards[shardOf[ex.Subject]] = true
+	}
+	if rep.Events != 4 || len(shards) != n {
+		t.Errorf("limit 4: %d events from %d shard(s), want one from each of %d", rep.Events, len(shards), n)
+	}
+	if _, err := (Replay{JS: js, Trigger: tr, Shards: n, StableURL: stable.URL, CandidateURL: cand.URL, FromSeq: 2}).Run(ctx); err == nil {
+		t.Error("FromSeq accepted on a sharded database")
+	}
+}
