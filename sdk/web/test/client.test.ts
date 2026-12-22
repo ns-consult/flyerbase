@@ -1,6 +1,6 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase, FlyerbaseError, type QuerySnapshot, type DocumentSnapshot } from "../src/index.js";
+import { Flyerbase, FlyerbaseError, Transaction, type QuerySnapshot, type DocumentSnapshot } from "../src/index.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
 const post = (owner: string, extra: Record<string, unknown> = {}) => ({
@@ -112,6 +112,20 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     // t1 and t2 took two sequences, and each transaction commit takes one.
     const last = await a.get({ minVersion: res.writes[0].version + 3 });
     assert.equal(last.get("title"), "3");
+  });
+
+  test("a read-only transaction checks its reads against the log", async () => {
+    const a = alice.doc("posts/c1");
+    const w = await a.create(post("alice", { title: "1" }));
+    const tx = new Transaction(alice);
+    const s = await tx.get(a, { minVersion: w.version });
+    await tx.get(alice.doc("posts/c-none"));
+    await tx.check();
+    assert.equal(s.get("title"), "1");
+    await a.update({ title: "2" });
+    await assert.rejects(tx.check(), (e: unknown) => e instanceof FlyerbaseError && e.conflict);
+    tx.update(a, { title: "3" });
+    await assert.rejects(tx.check(), /commit checks the reads/);
   });
 
   test("document listener", async () => {

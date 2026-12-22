@@ -2,6 +2,7 @@ package dataapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -54,10 +55,14 @@ type CommitResult struct {
 // writes' version preconditions. Any other read is protected by requiring
 // that the database's log has not moved at all since the reads were
 // checked; that is strict, so under concurrent writes such transactions
-// fail more often, and clients retry them, as with Firestore.
+// fail more often, and clients retry them, as with Firestore. Reads with no
+// writes are only checked; see check.
 func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ CommitResult, err error) {
 	ctx, span := tracer.Start(ctx, "dataapi.commit")
 	defer func() { endSpan(span, err) }()
+	if len(req.Writes) == 0 && len(req.Reads) > 0 {
+		return a.check(ctx, p, req.Reads)
+	}
 	if len(req.Writes) == 0 || len(req.Writes) > commitlog.MaxBatch {
 		return CommitResult{}, fmt.Errorf("%w: a batch holds 1 to %d writes", ErrBadInput, commitlog.MaxBatch)
 	}
@@ -142,6 +147,50 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	}
 	span.SetAttributes(attribute.String("flyerbase.transaction_id", txID), attribute.Int("flyerbase.writes", len(writes)))
 	return out, nil
+}
+
+// check commits a transaction that only read: it fails with ErrConflict if
+// any document it read has changed since, checked against the log, not the
+// projection. A read-only transaction thus sees the latest state, as a
+// writing one does, rather than a consistent but possibly old one.
+//
+// Each read is checked on its own, but versions only grow: when the last
+// check passes, every document was still at its read version at the time
+// of the first check, which is when the transaction took effect. A read of
+// an existing document must be allowed by the get rule, as the read was.
+func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion) (CommitResult, error) {
+	if len(reads) > commitlog.MaxBatch {
+		return CommitResult{}, fmt.Errorf("%w: a transaction reads at most %d documents", ErrBadInput, commitlog.MaxBatch)
+	}
+	for _, r := range reads {
+		if err := checkDocPath(r.Path); err != nil {
+			return CommitResult{}, err
+		}
+	}
+	seen := map[string]bool{}
+	for _, r := range reads {
+		if seen[r.Path] {
+			return CommitResult{}, fmt.Errorf("%w: %s is read twice", ErrBadInput, r.Path)
+		}
+		seen[r.Path] = true
+		cur, version, exists, err := a.Log.Current(ctx, r.Path)
+		if err != nil {
+			return CommitResult{}, err
+		}
+		if exists {
+			var dd event.DocumentData
+			_ = json.Unmarshal(cur.Data, &dd)
+			if err := a.authorize(ctx, p, "get", r.Path, dd.New, nil); err != nil {
+				return CommitResult{}, err
+			}
+		}
+		// A read of a missing document saw version 0; a deleted one is
+		// missing too, at the delete's version.
+		if (r.Version == 0 && exists) || (r.Version != 0 && (!exists || version != r.Version)) {
+			return CommitResult{}, fmt.Errorf("%w: %s changed since it was read at version %d", ErrConflict, r.Path, r.Version)
+		}
+	}
+	return CommitResult{Writes: []WriteResult{}}, nil
 }
 
 func batchOp(w BatchWrite, expect uint64) (writeOp, error) {
