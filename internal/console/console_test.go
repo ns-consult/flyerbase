@@ -53,7 +53,7 @@ func obj(apiVersion, kind, name string, fields map[string]any) *unstructured.Uns
 }
 
 func fakeKube() *dynfake.FakeDynamicClient {
-	gvrs := map[schema.GroupVersionResource]string{deploymentsGVR: "DeploymentList", functionsGVR: "FunctionList"}
+	gvrs := map[schema.GroupVersionResource]string{deploymentsGVR: "DeploymentList", functionsGVR: "FunctionList", swarmRunsGVR: "SwarmRunList"}
 	return dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), gvrs,
 		obj("apps/v1", "Deployment", "flyerbase-data", map[string]any{"spec": map[string]any{"replicas": int64(2)}, "status": map[string]any{"readyReplicas": int64(2)}}),
 		obj("apps/v1", "Deployment", "flyerbase-rules", map[string]any{"spec": map[string]any{"replicas": int64(2)}, "status": map[string]any{"readyReplicas": int64(1)}}),

@@ -311,6 +311,12 @@ console:
   # How many of the latest agent events a swarm page reads for its
   # session list.
   history: 2000
+  # Swarm runs (ADR-0015): launch a swarm with a goal from the page or with
+  # a SwarmRun resource, follow it and stop it. Needs the SwarmRun CRD
+  # (deploy/crds) and the model gateway, which refuses calls in runs that
+  # are over.
+  runs:
+    enabled: false
 
 # Agents, each run as a Function (templates/agents.yaml). The image holds
 # the program and its Agent manifest. For example, the flyer triage demo:

@@ -7,10 +7,10 @@ shows the health of every Flyerbase service in the env.
 
 ![A swarm in the console: budget, members, board, sessions and live activity](assets/console-swarm.png)
 
-This first version is **read-only**. Starting and stopping swarms from the
-console needs Swarm to become a Kubernetes resource with a controller, which
-is the next step. Until then, change swarms through the env's values
-(`modelgw.swarms`, `agents`) and Argo CD.
+By default the console only reads. With `console.runs.enabled` it can also
+**launch a swarm with a goal and stop it** ([runs](#runs)). The swarms
+themselves, their members and roles, still come from the env's values
+(`modelgw.swarms`, `agents`) through Argo CD.
 
 ## Turn it on
 
@@ -31,6 +31,62 @@ kubectl -n fb-demo-dev port-forward svc/flyerbase-console 8080
 Don't expose it through the gateway until it has sign-in: anyone who can
 reach it sees board contents and session activity.
 
+## Runs
+
+![Launching runs from a swarm's page](assets/console-runs.png)
+
+A run gives one goal to one swarm ([ADR-0015](adr/0015-swarm-runs.md)). It
+is a `SwarmRun` resource, so the console and `kubectl` launch it the same way:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: SwarmRun
+metadata: { name: weekly-venues, namespace: fb-demo-dev }
+spec:
+  swarm: flyer-triage
+  goal:
+    text: Check this week's flyers for double-booked venues
+    doneWhen: Every flyer has a check result
+  role: check            # default: the swarm's first role
+  budget: { tokens: 50000 }
+```
+
+```sh
+kubectl -n fb-demo-dev get swarmruns
+kubectl -n fb-demo-dev patch swarmrun weekly-venues --type merge -p '{"spec":{"stop":true}}'
+```
+
+The console's run controller posts the goal as an open task for the role at
+`{board}/run-{name}`. Members with that role see it through their board
+triggers and claim it like any task. Everything that follows carries the
+goal event's id as its `correlationid`, so the run's status counts its board
+tasks, sessions and tokens without any change to the agents.
+
+| Phase | When |
+|---|---|
+| Pending | The goal could not be posted yet; `reason` says why |
+| Running | The goal is open or claimed |
+| Succeeded | The goal task is `done` (or `verified`) |
+| Failed | The goal task is `rejected`, or the swarm or role doesn't exist |
+| BudgetExhausted | The run used its `budget.tokens` |
+| Stopped | `spec.stop` was set |
+
+Once a run is in a final phase, or its SwarmRun is deleted, the model
+gateway refuses every further model call in it, so agents still reacting to
+the goal stop spending. A run with `budget.tokens` is also capped by the
+gateway on its own budget line, inside the swarm's shared budget.
+
+Things to know:
+
+- The goal is written as `authtype: operator` without a rules decision.
+  Who may launch is Kubernetes RBAC on `swarmruns`, and anyone who can
+  reach the console can launch. Give `swarmruns` the same care as the
+  env's values.
+- The members still need rules that let them update the goal document,
+  as for any board task.
+- A run is its causal chain. Work an agent starts from something else, such
+  as a schedule or a user's write, is not part of the run.
+
 ## What it shows and where it comes from
 
 The console stores nothing. Every view is read from a source that already
@@ -44,10 +100,12 @@ exists, so it adds one small pod and no new state.
 | Members | Each member agent's Function and its Ready condition |
 | Sessions | The members' `agent.v1.*` and `tool.v1.called` events in the `AGENTS` stream, folded into one row per session: turns, tool calls, tokens and outcome. Only the latest `console.history` events (default 2000) are read |
 | Live activity | Server-sent events from two ordered consumers that start at "now": member sessions and board changes |
+| Runs | `SwarmRun` resources in the namespace and their status, which the run controller keeps |
 | Services | Deployments labelled `app.kubernetes.io/part-of=flyerbase` and every Function in the namespace, as Kubernetes reports them |
 
 The console's service account may only get, list and watch Deployments and
-Functions in its own namespace.
+Functions in its own namespace, plus create and patch SwarmRuns and write
+their status when runs are on.
 
 ## API
 
@@ -58,6 +116,11 @@ The page is built on a small JSON API, which is also handy from scripts:
 | `GET /api/overview` | Services and a summary of each swarm |
 | `GET /api/swarms/{name}` | One swarm: spec, budget, members, board and recent sessions |
 | `GET /api/swarms/{name}/live` | `text/event-stream` of activity lines |
+| `POST /api/swarms/{name}/runs` | Launch a run: `{"goal", "doneWhen", "role", "tokens"}` |
+| `POST /api/runs/{run}/stop` | Stop a run |
+
+The two writes need the header `X-Flyerbase-Console: 1` and refuse another
+origin, so a web page can't use a port-forwarded console behind your back.
 
 When a source can't be read (the Kubernetes API refuses a list, or a stream
 doesn't exist yet) the response carries an `errors` list and the rest of the
@@ -76,9 +139,10 @@ not pods.
 
 ## What's next
 
-1. Swarm as a Kubernetes resource and a controller that runs its members, so
-   the console (and `kubectl apply`) can launch a swarm with a goal, and stop
-   it.
-2. Sign-in through the Auth API, so the console can be exposed and can write.
+1. An optional lead and an independent verifier on the Swarm, with
+   `swarm.plan` and `swarm.verify` tools ([ADR-0015](adr/0015-swarm-runs.md)).
+2. Sign-in through the Auth API, so the console can be exposed and the
+   person launching a run is its author.
 3. Presence heartbeats, so a member that stopped answering shows before its
    lease runs out.
+4. A Headlamp plugin for SwarmRuns.

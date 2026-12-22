@@ -38,6 +38,9 @@ CON=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --
   --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' --set-file 'modelgw.swarms.flyer-triage\.yaml=examples/flyer-triage/swarm.yaml')
 grep -qF -- '-swarms=/etc/flyerbase/swarms' <<<"$(grep -A40 'name: console$' <<<"$CON")" || { echo "console lacks -swarms" >&2; exit 1; }
 check <<<"$CON"
+RUNS=$(render -f "$ROOT/hack/e2e/values.yaml" --set console.runs.enabled=true)
+grep -qF -- '- -runs' <<<"$RUNS" && grep -qF 'resources: ["swarmruns/status"]' <<<"$RUNS" || { echo "console.runs did not render -runs and the SwarmRun role" >&2; exit 1; }
+if grep -qF 'swarmruns' <<<"$CON"; then echo "console may touch swarmruns while runs are off" >&2; exit 1; fi
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=false | grep -qF 'name: flyerbase-console'; then
   echo "console rendered while off" >&2; exit 1
 fi

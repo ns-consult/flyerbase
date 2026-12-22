@@ -24,8 +24,10 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/console"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -45,6 +47,8 @@ func run() error {
 	shards := flag.Int("shards", 1, "commit log shards of the database")
 	namespace := flag.String("namespace", "", "namespace of the env's services and Functions (default: this pod's)")
 	swarms := flag.String("swarms", "", "directory of Swarm manifests (*.yaml), the same files the model gateway loads")
+	runs := flag.Bool("runs", false, "run the SwarmRun controller and let people launch and stop runs (ADR-0015)")
+	replicas := flag.Int("replicas", 1, "replicas of the swarm runs bucket")
 	history := flag.Int("history", 2000, "latest agent events a swarm page reads for its session list")
 	kubeconfig := flag.String("kubeconfig", "", "kubeconfig file (default: in-cluster; \"-\" for no Kubernetes)")
 	flag.Parse()
@@ -100,6 +104,22 @@ func run() error {
 	// The model gateway creates the budget bucket; the console only reads
 	// it, and finds it whenever it appears.
 	s.Budget = &lazyBudget{js: s.JS, bucket: fmt.Sprintf("FB_%s_%s_BUDGETS", *project, *env)}
+	if *runs {
+		if s.Kube == nil {
+			return errors.New("-runs needs Kubernetes")
+		}
+		kv, err := s.JS.CreateOrUpdateKeyValue(ctx, modelgw.RunsBucket(*project, *env, *replicas))
+		if err != nil {
+			return fmt.Errorf("runs bucket: %w", err)
+		}
+		log, err := commitlog.NewSharded(s.JS, subject.Scope{Project: *project, Env: *env, Database: *database}, *shards, 5*time.Second, 3)
+		if err != nil {
+			return err
+		}
+		s.Launch = true
+		ctrl := &console.Runs{Server: s, Log: log, Store: modelgw.KVRuns{KV: kv}}
+		go func() { _ = ctrl.Loop(ctx) }()
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
@@ -111,7 +131,7 @@ func run() error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	slog.Info("serving", "addr", *addr, "namespace", *namespace, "swarms", len(s.Swarms))
+	slog.Info("serving", "addr", *addr, "namespace", *namespace, "swarms", len(s.Swarms), "runs", *runs)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

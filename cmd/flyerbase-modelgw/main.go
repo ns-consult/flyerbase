@@ -129,6 +129,13 @@ func run() error {
 		return err
 	}
 	g.JS, g.Budget = js, modelgw.KVBudget{KV: kv}
+	// Swarm runs (ADR-0015): the console's run controller records each
+	// run here; calls in a run that is over are refused.
+	runs, err := js.CreateOrUpdateKeyValue(ctx, modelgw.RunsBucket(*project, *env, *replicas))
+	if err != nil {
+		return err
+	}
+	g.Runs = modelgw.KVRuns{KV: runs}
 
 	srv := &http.Server{Addr: *addr, Handler: g.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

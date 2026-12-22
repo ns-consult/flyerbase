@@ -21,6 +21,13 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 
+async function send(path, body) {
+  const r = await fetch(path, { method: "POST", body: body ? JSON.stringify(body) : "",
+    headers: { "Content-Type": "application/json", "X-Flyerbase-Console": "1" } });
+  if (!r.ok) throw new Error((await r.text()).trim() || r.status);
+  return r.json();
+}
+
 async function get(path) {
   const r = await fetch(path, { headers: { Accept: "application/json" } });
   if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
@@ -100,7 +107,8 @@ async function pageOverview() {
       el("h3", {}, state(s.ready === s.members.length ? "ready" : s.ready ? "progressing" : "down"), s.name),
       el("div", { class: "muted", text: `${s.members.length} agents: ${s.members.join(", ")}` }),
       budget(s.budget),
-      el("div", { class: "row" }, ["open", "claimed", "done"].map((k) => el("span", { class: "pill", text: `${s.board[k] || 0} ${k}` })))))) :
+      el("div", { class: "row" }, s.running ? el("span", { class: "pill", text: `${s.running} running` }) : null,
+        ["open", "claimed", "done"].map((k) => el("span", { class: "pill", text: `${s.board[k] || 0} ${k}` })))))) :
       el("p", { class: "empty", text: "No swarms. Add one under modelgw.swarms in the env's values." }),
     el("h2", {}, "Services ", el("span", { class: "muted", text: Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") })),
     serviceTable(o.services));
@@ -152,6 +160,64 @@ function sessionsTable(sessions) {
       el("td", { class: "muted", text: ago(s.updated), title: s.reason || "" })))));
 }
 
+const finalPhases = ["Succeeded", "Failed", "BudgetExhausted", "Stopped"];
+function phaseState(p) {
+  if (p === "Succeeded") return "ready";
+  if (p === "Failed" || p === "BudgetExhausted") return "down";
+  if (p === "Stopped") return "idle";
+  return "progressing";
+}
+
+function runsTable(runs, onStop) {
+  if (!runs.length) return el("p", { class: "empty", text: "No runs yet. Launch one with a goal above, or apply a SwarmRun." });
+  return el("table", { class: "runs" }, el("thead", {}, el("tr", {}, ["Run", "Goal", "Phase", "Tasks", "Sessions", "Tokens", "Started", ""].map((h) => el("th", { text: h })))),
+    el("tbody", {}, runs.map((r) => {
+      const st = r.status || {};
+      const phase = st.phase || "Pending";
+      const tasks = Object.entries(st.tasks || {}).map(([k, v]) => `${v} ${k}`).join(", ") || "none";
+      const cap = r.spec.budget && r.spec.budget.tokens ? ` / ${n(r.spec.budget.tokens)}` : "";
+      const stop = onStop && !finalPhases.includes(phase) && !r.spec.stop ?
+        el("button", { class: "btn small", type: "button", text: "Stop" }) : null;
+      if (stop) stop.addEventListener("click", () => onStop(r.name, stop));
+      return el("tr", {},
+        el("td", { class: "mono", text: r.name }),
+        el("td", {}, el("div", { text: r.spec.goal.text }), r.spec.goal.doneWhen ? el("div", { class: "muted", text: "Done when: " + r.spec.goal.doneWhen }) : null),
+        el("td", {}, el("span", { class: "row" }, state(phaseState(phase)), phase + (r.spec.stop && !finalPhases.includes(phase) ? " (stopping)" : "")),
+          st.reason ? el("div", { class: "muted", text: st.reason }) : null),
+        el("td", { text: tasks }), el("td", { text: st.sessions || 0 }), el("td", { text: n(st.tokens) + cap }),
+        el("td", { class: "muted", text: ago(st.startedAt || r.created) }), el("td", {}, stop));
+    })));
+}
+
+function launchForm(d, onDone) {
+  const goal = el("textarea", { id: "goal", rows: 2, required: true, maxlength: 4000, placeholder: "Check this week's flyers for double-booked venues" });
+  const done = el("input", { id: "done", maxlength: 2000, placeholder: "Every flyer has a check result" });
+  const role = el("select", { id: "role" }, (d.spec.roles || []).map((r) => el("option", { value: r.name, text: r.name })));
+  const tokens = el("input", { id: "tokens", type: "number", min: 0, step: 1000, placeholder: "no cap" });
+  const msg = el("span", { class: "muted", role: "status" });
+  const btn = el("button", { class: "btn", type: "submit", text: "Launch" });
+  const form = el("form", { class: "launch card" },
+    el("label", { for: "goal", text: "Goal" }), goal,
+    el("div", { class: "launch-row" },
+      el("div", {}, el("label", { for: "done", text: "Done when" }), done),
+      el("div", {}, el("label", { for: "role", text: "Goes to role" }), role),
+      el("div", {}, el("label", { for: "tokens", text: "Token cap" }), tokens)),
+    el("div", { class: "row" }, btn, msg));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    btn.disabled = true; msg.textContent = "Launching…";
+    try {
+      const r = await send("api/swarms/" + encodeURIComponent(d.name) + "/runs",
+        { goal: goal.value, doneWhen: done.value, role: role.value, tokens: Number(tokens.value || 0) });
+      msg.textContent = `Launched ${r.name}. The goal is posted on the board within a few seconds.`;
+      goal.value = ""; done.value = "";
+      onDone();
+    } catch (err) { msg.textContent = "Could not launch: " + err.message; }
+    btn.disabled = false;
+  });
+  return form;
+}
+
 function feedLine(a, fresh) {
   return el("div", { class: "k-" + a.kind + (fresh ? " new" : "") },
     el("time", { text: clock(a.time) }),
@@ -176,12 +242,25 @@ async function pageSwarm(name) {
         el("dt", { text: "Last seen" }), el("dd", { text: m.lastSeen ? ago(m.lastSeen) : "never" })));
   }));
   const spec = d.spec;
+  const refreshRuns = async () => {
+    const x = await get("api/swarms/" + encodeURIComponent(name));
+    main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs));
+  };
+  const onStop = overview.launch ? async (run, btn) => {
+    btn.disabled = true;
+    try { await send("api/runs/" + encodeURIComponent(run) + "/stop"); await refreshRuns(); }
+    catch (err) { btn.disabled = false; btn.title = err.message; }
+  } : null;
+  const runsView = (runs) => { const t = runsTable(runs, onStop); if (t.tagName !== "TABLE") t.classList.add("runs-empty"); return t; };
   show(
     el("div", { class: "row" }, el("h1", { text: d.name }), live),
     el("p", { class: "sub", text: `${d.members.length} agents sharing board "${spec.board.collection}"` +
       (spec.maxHops ? `, chains stop ${spec.maxHops} agents deep` : "") }),
     errors(d.errors),
     budget(d.budget),
+    el("h2", { text: "Runs" }),
+    overview.launch ? launchForm(d, refreshRuns) : el("p", { class: "muted", text: "Launching is off in this console (console.runs.enabled)." }),
+    runsView(d.runs),
     el("h2", { text: "Members" }), members,
     el("h2", { text: "Board" }), boardView(d.board),
     el("div", { class: "split" },
@@ -203,6 +282,7 @@ async function pageSwarm(name) {
     try {
       const x = await get("api/swarms/" + encodeURIComponent(name));
       main.querySelector(".board").replaceWith(boardView(x.board));
+      main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs));
       main.querySelector(".split table, .split .empty")?.replaceWith(sessionsTable(x.sessions));
       const meter = main.querySelector(".meter")?.parentElement;
       if (meter) meter.replaceWith(budget(x.budget));

@@ -55,6 +55,9 @@ type Server struct {
 	// History is how many of the latest agent events a swarm page reads to
 	// build its session list. Zero means 2000.
 	History int
+	// Launch lets people start and stop swarm runs from the page
+	// (ADR-0015). The run controller (Runs) must be running too.
+	Launch bool
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
 }
@@ -72,6 +75,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/overview", s.overview)
 	mux.HandleFunc("GET /api/swarms/{name}", s.swarm)
 	mux.HandleFunc("GET /api/swarms/{name}/live", s.live)
+	mux.HandleFunc("POST /api/swarms/{name}/runs", s.launch)
+	mux.HandleFunc("POST /api/runs/{run}/stop", s.stopRun)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	return securityHeaders(mux)
 }
@@ -103,8 +108,10 @@ func (s *Server) findSwarm(name string) *v1alpha1.Swarm {
 
 // Overview is the console's front page.
 type Overview struct {
-	Project   string         `json:"project"`
-	Env       string         `json:"env"`
+	Project string `json:"project"`
+	Env     string `json:"env"`
+	// Launch says whether people may start and stop runs here.
+	Launch    bool           `json:"launch"`
 	Namespace string         `json:"namespace"`
 	Services  []Service      `json:"services"`
 	Swarms    []SwarmSummary `json:"swarms"`
@@ -143,11 +150,13 @@ type SwarmSummary struct {
 	// Ready is how many members' Functions are ready.
 	Ready int            `json:"ready"`
 	Board map[string]int `json:"board"`
+	// Running counts the swarm's runs that have not finished.
+	Running int `json:"running"`
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	o := Overview{Project: s.Project, Env: s.Env, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
+	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
 	svcs, err := s.services(ctx)
 	if err != nil {
 		o.Errors = append(o.Errors, err.Error())
@@ -158,6 +167,10 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		if sv.Kind == "Function" {
 			byName[sv.Name] = sv
 		}
+	}
+	runs, err := s.runs(r, "")
+	if err != nil {
+		o.Errors = append(o.Errors, err.Error())
 	}
 	for _, sw := range s.Swarms {
 		sum := SwarmSummary{Name: sw.Metadata.Name, MaxHops: sw.Spec.MaxHops, Board: map[string]int{}}
@@ -178,6 +191,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, t := range tasks {
 			sum.Board[t.Status]++
+		}
+		for _, run := range runs {
+			if run.Spec.Swarm == sw.Metadata.Name && !v1alpha1.RunFinal(run.Status.Phase) {
+				sum.Running++
+			}
 		}
 		o.Swarms = append(o.Swarms, sum)
 	}
@@ -305,6 +323,9 @@ type Task struct {
 	Data     any            `json:"data,omitempty"`
 	Result   any            `json:"result,omitempty"`
 	Updated  time.Time      `json:"updated"`
+	// Correlation is the causal chain of the task's latest write: a
+	// swarm run's tasks carry the run's (ADR-0015).
+	Correlation string `json:"correlation,omitempty"`
 }
 
 // board reads the latest version of every document in the swarm's board
@@ -354,7 +375,7 @@ func boardTask(raw []byte) (Task, bool) {
 	if i := strings.LastIndex(id, "/"); i >= 0 {
 		id = id[i+1:]
 	}
-	t := Task{ID: id, Updated: ev.Time, Data: d.New["data"], Result: d.New["result"]}
+	t := Task{ID: id, Updated: ev.Time, Data: d.New["data"], Result: d.New["result"], Correlation: ev.CorrelationID}
 	t.Topic, _ = d.New["topic"].(string)
 	t.Role, _ = d.New["role"].(string)
 	t.Status, _ = d.New["status"].(string)
@@ -417,6 +438,7 @@ type SwarmDetail struct {
 	Members  []Member           `json:"members"`
 	Board    []Task             `json:"board"`
 	Sessions []Session          `json:"sessions"`
+	Runs     []RunView          `json:"runs"`
 	Errors   []string           `json:"errors,omitempty"`
 }
 
@@ -445,6 +467,8 @@ type Session struct {
 	Outcome string `json:"outcome,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Shadow  bool   `json:"shadow,omitempty"`
+	// Correlation is the causal chain the session ran in.
+	Correlation string `json:"correlation,omitempty"`
 }
 
 func (s *Server) swarm(w http.ResponseWriter, r *http.Request) {
@@ -454,7 +478,7 @@ func (s *Server) swarm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such swarm", http.StatusNotFound)
 		return
 	}
-	d := SwarmDetail{Name: sw.Metadata.Name, Spec: sw.Spec, Members: []Member{}, Board: []Task{}, Sessions: []Session{}}
+	d := SwarmDetail{Name: sw.Metadata.Name, Spec: sw.Spec, Members: []Member{}, Board: []Task{}, Sessions: []Session{}, Runs: []RunView{}}
 	add := func(err error) {
 		if err != nil {
 			d.Errors = append(d.Errors, err.Error())
@@ -472,6 +496,11 @@ func (s *Server) swarm(w http.ResponseWriter, r *http.Request) {
 	add(err)
 	if sessions != nil {
 		d.Sessions = sessions
+	}
+	runs, err := s.runs(r, sw.Metadata.Name)
+	add(err)
+	if runs != nil {
+		d.Runs = runs
 	}
 	svcs, err := s.services(ctx)
 	add(err)
@@ -566,7 +595,7 @@ func (s *Server) applyAgentEvent(byID map[string]*Session, subj string, raw []by
 	key := agentName + "/" + session
 	se := byID[key]
 	if se == nil {
-		se = &Session{ID: session, Agent: agentName, Started: ev.Time}
+		se = &Session{ID: session, Agent: agentName, Started: ev.Time, Correlation: ev.CorrelationID}
 		byID[key] = se
 	}
 	if ev.Time.After(se.Updated) {
