@@ -33,6 +33,9 @@ spec:
             - -database={{ .Values.database }}
             - -nats={{ .Values.nats.url }}
             - -replicas={{ .Values.nats.replicas }}
+            {{- with .Values.nats.storage }}
+            - -jetstream-storage={{ . }}
+            {{- end }}
             {{- if gt (int .Values.data.shards) 1 }}
             - -shards={{ .Values.data.shards }}
             {{- end }}
@@ -51,6 +54,11 @@ spec:
             - -archive-prefix={{ .Values.archive.prefix }}
             {{- if .Values.archive.iceberg.enabled }}
             - -iceberg
+            {{- end }}
+            {{- if .Values.archive.compaction.enabled }}
+            - -compact
+            - -compact-keep={{ .Values.archive.compaction.keep }}
+            - -compact-interval={{ .Values.archive.compaction.interval }}
             {{- end }}
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json

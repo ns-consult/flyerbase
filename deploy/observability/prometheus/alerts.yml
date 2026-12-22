@@ -1,0 +1,55 @@
+# Alerting rules (docs/observability.md#alerts). Prometheus evaluates them;
+# route them with an Alertmanager of your choice.
+groups:
+  - name: flyerbase-commit-log
+    rules:
+      # JetStream refuses every write once its volume is full. Without
+      # compaction (archive.compaction.enabled) the commit log only grows.
+      - alert: FlyerbaseJetStreamStorageHigh
+        expr: |
+          max by (namespace) (flyerbase_jetstream_storage_used_bytes)
+            / max by (namespace) (flyerbase_jetstream_storage_limit_bytes) > 0.75
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: JetStream storage is {{ $value | humanizePercentage }} full
+          description: >-
+            Turn on commit log compaction or grow the NATS volume
+            (docs/archive.md#compaction) before writes start failing.
+      - alert: FlyerbaseJetStreamStorageCritical
+        expr: |
+          max by (namespace) (flyerbase_jetstream_storage_used_bytes)
+            / max by (namespace) (flyerbase_jetstream_storage_limit_bytes) > 0.9
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: JetStream storage is {{ $value | humanizePercentage }} full; writes stop at 100%
+      # The archiver is the compactor's floor: if it stalls, the stream
+      # stops shrinking.
+      - alert: FlyerbaseArchiveBehind
+        expr: |
+          max by (namespace, stream) (flyerbase_archive_archived_sequence) > 0
+            and max by (namespace, stream) (changes(flyerbase_archive_archived_sequence[30m])) == 0
+            and max by (namespace, stream) (changes(flyerbase_commitlog_stream_size_bytes[30m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The commit log archive of {{ $labels.stream }} has not moved for 30 minutes while the stream changed
+      # A durable consumer that stopped acknowledging holds compaction back;
+      # the compactor logs its name ("pinnedBy").
+      - alert: FlyerbaseCompactionStalled
+        expr: |
+          max by (namespace, stream) (flyerbase_commitlog_compacted_sequence) > 0
+            and max by (namespace, stream) (changes(flyerbase_commitlog_compacted_sequence[6h])) == 0
+            and max by (namespace, stream) (changes(flyerbase_archive_archived_sequence[6h])) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Compaction of {{ $labels.stream }} has not advanced for 6 hours although the archive has
+          description: >-
+            A durable consumer is probably stuck or abandoned. The
+            flyerbase-archiver log names it in "commit log compacted ... pinnedBy".

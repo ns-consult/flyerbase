@@ -64,6 +64,10 @@ func run() error {
 	s3Region := flag.String("s3-region", "us-east-1", "S3 region")
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
+	compactOn := flag.Bool("compact", false, "with -archive, compact the commit log: below the archived sequence keep only each document's latest event (deletes stay as tombstones), so the stream grows with live documents, not with time (docs/archive.md)")
+	compactKeep := flag.Duration("compact-keep", 7*24*time.Hour, "with -compact, keep full history in the stream for this long")
+	compactEvery := flag.Duration("compact-interval", 10*time.Minute, "with -compact, time between compaction passes")
+	jsStorage := flag.String("jetstream-storage", "", "size of the JetStream file storage volume, such as 10Gi, reported as flyerbase_jetstream_storage_limit_bytes for the disk alert (default: the account's storage limit, if any)")
 	hibernateOn := flag.Bool("hibernate", false, "stamp projection activity so an idle database can hibernate, and start without the database (internal/hibernate)")
 	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) that POST /v1/search reads; the first Spec listed for a collection serves it (internal/vectors)")
 	indexVectors := flag.Bool("index-vectors", false, "also keep the -vectors indexes up to date from the log; run in exactly one replica")
@@ -181,6 +185,13 @@ func run() error {
 						arc.Table = tbl
 					}
 				}
+				if *compactOn {
+					for _, sh := range shardList(scope, *shards) {
+						c := &archive.Compactor{JS: js, Scope: scope, Shard: sh, Store: s3, Prefix: *archivePrefix,
+							Keep: *compactKeep, Interval: *compactEvery}
+						go func() { _ = c.Run(ctx) }()
+					}
+				}
 				for _, arc := range arcs {
 					go func() {
 						for ctx.Err() == nil {
@@ -209,6 +220,22 @@ func run() error {
 		}
 		return nil
 	}
+	if *compactOn && (!*archiveOn || !*materialize) {
+		return errors.New("-compact needs -archive (and -materialize)")
+	}
+	storageLimit, err := parseSize(*jsStorage)
+	if err != nil {
+		return fmt.Errorf("-jetstream-storage: %w", err)
+	}
+	usage := &commitlog.Usage{JS: js, Limit: storageLimit}
+	for _, sh := range shardList(scope, *shards) {
+		if sh.N > 1 {
+			usage.Streams = append(usage.Streams, sh.Stream())
+		} else {
+			usage.Streams = append(usage.Streams, scope.Stream())
+		}
+	}
+	go usage.Run(ctx)
 	var search *dataapi.Search
 	if *icebergOn && (!*archiveOn || !*materialize) {
 		return errors.New("-iceberg needs -archive (and -materialize)")
