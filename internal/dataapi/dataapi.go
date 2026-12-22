@@ -86,6 +86,9 @@ type API struct {
 	Activity interface{ Touch(context.Context) }
 	// Vectors, if set, serves POST /v1/search over the vector indexes.
 	Vectors *Search
+	// Governance stamps sensitivity and purpose on the document events of
+	// each listed collection (from data product contracts).
+	Governance map[string]Governance
 }
 
 // Principal is the caller, as verified at the edge and again here.
@@ -308,6 +311,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	}
 	ev.RulesetRevision = dec.Revision
 	ev.PartitionKey = docPath
+	a.govern(ev, docPath)
 	if err := applyCause(ctx, p, ev); err != nil {
 		return prepared{}, err
 	}

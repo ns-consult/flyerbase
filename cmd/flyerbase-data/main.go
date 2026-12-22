@@ -69,6 +69,7 @@ func run() error {
 	modelgwURL := flag.String("modelgw", "http://flyerbase-modelgw:8080", "model gateway base URL, for -vectors embeddings")
 	authURL := flag.String("auth", "", "Auth API base URL, where -vectors exchanges the service account token for a workload token")
 	saToken := flag.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth), for -vectors")
+	governanceJSON := flag.String("governance", "", `collection -> {"sensitivity", "purpose": [...]} as JSON, stamped on the collection's document events (data product contracts, docs/contracts.md)`)
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
@@ -125,6 +126,12 @@ func run() error {
 		indexes, err = query.ParseIndexes(f)
 		_ = f.Close()
 		if err != nil {
+			return err
+		}
+	}
+	var governance map[string]dataapi.Governance
+	if *governanceJSON != "" {
+		if governance, err = dataapi.ParseGovernance([]byte(*governanceJSON)); err != nil {
 			return err
 		}
 	}
@@ -226,7 +233,7 @@ func run() error {
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
-		Vectors: search,
+		Vectors: search, Governance: governance,
 	}
 	if *approvals != "" {
 		api.Domain = map[string]dataapi.DomainEvents{*approvals: dataapi.ApprovalEvents}

@@ -45,7 +45,7 @@ echo "-- contract values (internal/contract golden)"
 CON=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/internal/contract/testdata/tickets.golden.yaml" \
   --set rules.existingConfigMap= --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/schema.cedarschema')
 check <<<"$CON"
-for want in 'notes=Note,tickets=Ticket' 'tickets.cedar: |' '"collectionGroup": "tickets"' 'name: flyerbase-tools'; do
+for want in 'notes=Note,tickets=Ticket' 'tickets.cedar: |' '"collectionGroup": "tickets"' 'name: flyerbase-tools' '"-governance={\"tickets\":{\"purpose\":[\"support\"],\"sensitivity\":\"internal\"}}"'; do
   grep -qF -- "$want" <<<"$CON" || { echo "contract values did not render $want" >&2; exit 1; }
 done
 echo "-- missing rules must fail"
