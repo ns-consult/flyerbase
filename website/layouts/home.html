@@ -326,6 +326,39 @@
   </div>
 </section>
 
+{{/* Security review with each new model. A commitment until the attack swarm
+     has run; add the review log here once it has real entries. */}}
+<section class="fb-section" id="security">
+  <div class="container">
+    <h2 class="fb-section__title">Attacked by every major new model <span class="fb-badge fb-badge--sandbox">Coming soon</span></h2>
+    <p class="fb-section__lead">Each new AI model is better at finding security holes than the last, and attackers get it the same day you do. Our commitment: when a major model is released, we turn it on Flyerbase ourselves, so what it can find is found and fixed by us first.</p>
+    <div class="row g-4">
+      <div class="col-md-4">
+        <div class="fb-card h-100">
+          <div class="fb-card__icon"><i class="fa-solid fa-magnifying-glass"></i></div>
+          <h3>1. A fresh target with planted secrets</h3>
+          <p>We stand up a throwaway Flyerbase install, never a live one, and plant canary data in it that nobody should be able to reach.</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="fb-card h-100">
+          <div class="fb-card__icon"><i class="fa-solid fa-users-rays"></i></div>
+          <h3>2. A swarm on the new model attacks it</h3>
+          <p>A lead agent splits up the attack surface. Workers read our public source and try to break in over the API and reach the canaries.</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="fb-card h-100">
+          <div class="fb-card__icon"><i class="fa-solid fa-clipboard-check"></i></div>
+          <h3>3. Verified, fixed, never again</h3>
+          <p>A finding counts only if a separate verifier repeats it on a second fresh install. It is reported privately, fixed, and kept as a test that every later build replays.</p>
+        </div>
+      </div>
+    </div>
+    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> This is a commitment, not yet a track record. The attack swarm is being built now and no run has happened yet. When the first one finishes, its model and date go here. Found a problem yourself? <a href="{{ site.Params.github_repo }}/security/policy">Report it privately</a>.</p>
+  </div>
+</section>
+
 {{/* 10. CNCF constellation */}}
 <section class="fb-section fb-section--dark">
   <div class="container">

@@ -15,6 +15,31 @@ modelgw:
         model: gemini-3.8-flash
         maxTokens: 4000
         effort: medium
+  swarms:
+    weekend-guide.yaml: |
+      # A small lead-and-verifier swarm for the hosted demo's console graph
+      # (docs/agents.md, "Lead and verifier"). A run's goal is a weekend guide
+      # from a few events: the lead plans one blurb per event and an intro that
+      # waits on them, the writer writes each, and the reviewer checks each
+      # against the facts it was given. The model gateway caps the whole swarm at
+      # 100k tokens a day and each attempt at one task at 15k; a SwarmRun adds
+      # its own cap. Members skip board writes that are no work for them without
+      # a model call (internal/agent/swarm_wake.go).
+      apiVersion: flyerbase.dev/v1alpha1
+      kind: Swarm
+      metadata: { name: weekend-guide }
+      spec:
+        members:
+          - { agent: guide-lead }
+          - { agent: guide-writer, roles: [write] }
+          - { agent: guide-reviewer }
+        board: { collection: boards }
+        roles:
+          - { name: write, lease: 3m, maxHold: 15m }
+        lead: { agent: guide-lead, maxTasks: 6, maxRounds: 2, maxStalls: 2 }
+        verify: { agent: guide-reviewer, per: task, required: true, maxAttempts: 2 }
+        budget: { tokens: 100000, window: 24h, taskTokens: 15000 }
+        maxHops: 10
 rules:
   files:
     01-users.cedar: |
@@ -289,6 +314,19 @@ rules:
         (resource is Recipient && resource.user == principal) ||
         (resource is Device && resource has owner && resource.owner == principal)
       };
+    07-boards.cedar: |
+      // The weekend-guide swarm's board (agents/guide/swarm.yaml). Its members
+      // read and write goals and tasks there; the board tools decide who may
+      // claim, complete and verify what. Nobody else reads or writes it through
+      // the Data API: the console reads the board from the commit log, and the
+      // run controller posts goals as the operator.
+      @id("agent-board")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list", Action::"create", Action::"update"],
+        resource is Board
+      )
+      when { principal.scopes.contains("boards:write") };
     schema.cedarschema: |
       // Rules for the flyer triage demo (epic #40).
       //
@@ -335,6 +373,14 @@ rules:
         approver: User,
       };
 
+      // boards/{id}: the weekend-guide swarm's goals and tasks (07-boards.cedar).
+      entity Board in [Collection] = {
+        topic?: String,
+        author?: String,
+        role?: String,
+        status?: String,
+      };
+
       entity Folder in [Folder];
       entity StorageObject in [Folder] = {
         path: String,
@@ -365,12 +411,12 @@ rules:
 
       action get, list appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval],
+        resource: [Event, Approval, Board],
         context: RequestContext,
       };
       action create, update, delete appliesTo {
         principal: [User, Agent, Workload],
-        resource: [Event, Approval],
+        resource: [Event, Approval, Board],
         context: RequestContext,
       };
       action readObject, writeObject appliesTo {

@@ -210,9 +210,23 @@ func (rt *Runtime) Handle(ctx context.Context, trigger *event.Event) (_ *Ended, 
 		env.Person = Initiator(trigger)
 	}
 
+	var note string
+	if len(s.Steps) == 0 {
+		skip, n, err := rt.boardWake(ctx, env, trigger)
+		if err != nil {
+			return nil, fmt.Errorf("%w: read the board: %w", ErrRetry, err)
+		}
+		if skip != "" {
+			return &Ended{Session: trigger.ID, Outcome: Ignored, Reason: skip}, nil
+		}
+		note = n
+	}
 	first, err := rt.firstMessage(ctx, env, trigger)
 	if err != nil {
 		return nil, err
+	}
+	if note != "" {
+		first.Content = append(first.Content, modelgw.Part{Type: modelgw.Text, Text: note})
 	}
 	msgs := []modelgw.Message{first}
 	toolCalls := 0
