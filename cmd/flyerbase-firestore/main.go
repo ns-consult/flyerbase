@@ -40,6 +40,7 @@ func run() error {
 	txnBucket := flag.String("txn-bucket", "FIRESTORE_TXNS", "NATS key-value bucket for open transactions")
 	self := flag.String("self", "", "this replica's REST and WebChannel address as the others reach it, such as $(POD_IP):8092 (empty: one replica)")
 	peers := flag.String("peers", "", "DNS name that resolves to every replica, such as a headless Service; WebChannel requests for another replica's session are forwarded there")
+	database := flag.String("database", firestoreapi.DefaultDatabase, "Firestore database id the apps use; requests for any other are refused")
 	emulator := flag.Bool("emulator", false, "accept the Firebase emulators' credentials (\"Bearer owner\" is an admin); local use only")
 	flag.Parse()
 
@@ -60,7 +61,7 @@ func run() error {
 			return err
 		}
 	}
-	cfg := firestoreapi.Config{Flyerbase: *fb, Realtime: *rt, Emulator: *emulator, Txns: txns, Self: *self}
+	cfg := firestoreapi.Config{Flyerbase: *fb, Realtime: *rt, Emulator: *emulator, Database: *database, Txns: txns, Self: *self}
 	if *peers != "" {
 		if *self == "" {
 			return errors.New("-peers needs -self")
