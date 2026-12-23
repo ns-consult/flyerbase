@@ -1,0 +1,100 @@
+package dataapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+
+	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/event"
+)
+
+// HeaderIdempotencyKey names a write's idempotency key over HTTP. A commit
+// may carry it in its body (CommitRequest.IdempotencyKey) instead.
+//
+// A client that does not know whether a write committed (a timeout, a lost
+// connection, a 504 with outcome "unknown") repeats the same request with
+// the same key. If the first one committed, the repeat writes nothing and
+// returns the first one's result, whatever the document's state now; if it
+// did not, the repeat is an ordinary write, and the first can no longer
+// commit. That holds for commitlog.DedupeWindow (2 minutes) after the first
+// attempt: settle within it.
+const HeaderIdempotencyKey = "Idempotency-Key"
+
+var keyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,100}$`)
+
+type idempotencyKey struct{}
+
+// WithIdempotencyKey returns a context whose write (or commit) carries key.
+func WithIdempotencyKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, idempotencyKey{}, key)
+}
+
+func keyFrom(ctx context.Context) string {
+	k, _ := ctx.Value(idempotencyKey{}).(string)
+	return k
+}
+
+func checkKey(key string) error {
+	if key != "" && !keyPattern.MatchString(key) {
+		return fmt.Errorf("%w: an idempotency key is 1 to 100 of A-Z a-z 0-9 . _ : -", ErrBadInput)
+	}
+	return nil
+}
+
+// keyedMsgID is the log's deduplication id for write i of a request with
+// key. It is scoped to the caller, so two callers' keys never collide.
+func keyedMsgID(p Principal, key string, i int) string {
+	h := sha256.Sum256([]byte(string(p.AuthType) + "\x00" + p.ID + "\x00" + key))
+	return "k" + hex.EncodeToString(h[:16]) + ":" + strconv.Itoa(i)
+}
+
+// errRepeat stands for "the log took this write for a repeat" when asking
+// settled for the committed write's result.
+var errRepeat = errors.New("repeat of a committed write")
+
+// storedResult is the result of the write committed at seq, as its first
+// attempt would have returned it. Transform results are read back from the
+// document; the ruleset revision is not kept, so it is empty.
+func (a *API) storedResult(ctx context.Context, l *commitlog.Log, path string, seq uint64, ts []Transform) (WriteResult, error) {
+	ev, err := l.Event(ctx, seq)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	var results []any
+	if len(ts) > 0 {
+		var dd event.DocumentData
+		_ = json.Unmarshal(ev.Data, &dd)
+		results = make([]any, len(ts))
+		for i, t := range ts {
+			results[i], _ = lookupPath(dd.New, fieldSegs(t.Field))
+		}
+	}
+	return WriteResult{Path: path, Version: a.apiVersion(path, seq), EventID: ev.ID, UpdateTime: ev.Time, TransformResults: results}, nil
+}
+
+// settled reports whether a keyed write failed only because an earlier
+// attempt with its key committed (its precondition or rules then see the
+// document it wrote); then it returns that write's result.
+func (a *API) settled(ctx context.Context, l *commitlog.Log, path, msgID string, ts []Transform, err error) (WriteResult, bool, error) {
+	if errors.Is(err, ErrUnknownOutcome) || errors.Is(err, ErrBadInput) || ctx.Err() != nil {
+		return WriteResult{}, false, err
+	}
+	seq, ok, ferr := l.Committed(ctx, path, msgID)
+	if ferr != nil {
+		return WriteResult{}, false, fmt.Errorf("%w: checking whether an earlier attempt committed: %w (after: %w)", ErrUnknownOutcome, ferr, err)
+	}
+	if !ok {
+		return WriteResult{}, false, err
+	}
+	r, rerr := a.storedResult(ctx, l, path, seq, ts)
+	if rerr != nil {
+		return WriteResult{}, false, fmt.Errorf("%w: %w", ErrUnknownOutcome, rerr)
+	}
+	return r, true, nil
+}

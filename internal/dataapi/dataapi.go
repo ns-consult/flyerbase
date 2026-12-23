@@ -276,13 +276,36 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	if err != nil {
 		return WriteResult{}, err
 	}
+	key := keyFrom(ctx)
+	if err := checkKey(key); err != nil {
+		return WriteResult{}, err
+	}
+	msgID := ""
+	if key != "" {
+		msgID = keyedMsgID(p, key, 0)
+	}
+	fail := func(err error) (WriteResult, error) {
+		if key == "" {
+			return WriteResult{}, err
+		}
+		r, ok, err := a.settled(ctx, l, docPath, msgID, op.transforms, err)
+		if ok {
+			span.SetAttributes(attribute.Bool("flyerbase.idempotent_repeat", true))
+			return r, nil
+		}
+		return WriteResult{}, err
+	}
 	var w prepared
 	var seq uint64
 	for attempt := 0; ; attempt++ {
 		if w, err = a.prepare(ctx, p, docPath, op); err != nil {
-			return WriteResult{}, err
+			return fail(err)
 		}
-		seq, err = l.Append(ctx, docPath, w.version, w.ev)
+		if msgID != "" {
+			seq, err = l.AppendKeyed(ctx, docPath, w.version, w.ev, msgID)
+		} else {
+			seq, err = l.Append(ctx, docPath, w.version, w.ev)
+		}
 		// Without ifVersion the caller asked for no precondition; the
 		// append's is the version prepare read, which a concurrent write
 		// can move. Read again and rebuild the event.
@@ -299,9 +322,21 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 			}
 		}
 		if err != nil {
-			return WriteResult{}, err
+			return fail(err)
 		}
 		break
+	}
+	if msgID != "" {
+		// A repeat of a write that committed gets the first one's sequence
+		// back from the log, not a new commit.
+		stored, err := l.Event(ctx, seq)
+		if err != nil {
+			return WriteResult{}, fmt.Errorf("%w: %w", ErrUnknownOutcome, err)
+		}
+		if stored.ID != w.ev.ID {
+			span.SetAttributes(attribute.Bool("flyerbase.idempotent_repeat", true))
+			return a.storedResult(ctx, l, docPath, seq, op.transforms)
+		}
 	}
 	seq = a.apiVersion(docPath, seq)
 	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))

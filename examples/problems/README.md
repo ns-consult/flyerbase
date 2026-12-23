@@ -2,8 +2,8 @@
 
 The board for a shared problem (epic #337, issue #341): what a problem's
 desk and checker store, declared as [Contracts](../../docs/contracts.md),
-and who may write each document, as Cedar rules. The desk (#342) and the
-checker (#338, #345) build on it.
+and who may write each document, as Cedar rules. The desk (#342), the
+checker (#338, #345) and the lock queue (#344) build on it.
 
 The rule of the design: people agree on the tests, agents make the attempts,
 the checker decides.
@@ -15,7 +15,8 @@ the checker decides.
 | `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit, visibility | Its owner, opened by someone with the `problem-owner` role |
 | `tasks` | `Task` | One small, checkable piece, with the hash of its statement | The owner or a lead agent; desk and checker set `status` |
 | `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests and the file's hash | A member or an agent. Create-only |
-| `locks` | `Lock` | A person's yes to one exact spec version | A locker who did not write the spec. Create-only |
+| `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk and the locked test files, with the card's JSON and its hash | The checker only. Create-only |
+| `locks` | `Lock` | A person's yes to one exact spec version, naming the card they saw | A locker who did not write the spec. Create-only |
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
 | `leases` | `Lease` | Who works a task now, on which spec, and what they're doing (id = the task's id) | The desk only |
 | `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
@@ -54,6 +55,12 @@ cannot be edited, because a changed spec is a new spec with no lock.
   the [narrowing check](../../docs/rules.md#agents) must allow), so the writer
   is also the person whose agent wrote it. A house agent's spec has no writer.
   Agents never lock, not even for a locker.
+- **A lock follows the checker's card** (issue #344). A lock names a card for
+  the same spec version, at the card's hash, and the card must say the spec
+  can be locked. A card that isn't low risk is locked only when the lock's
+  `opened` names each of the card's test files, as `path@sha256`, which the
+  locker's client records once it has shown them. Only the checker writes a
+  card, and nobody changes one, so a lock says which card its locker saw.
 - **At most N leases per person** (the problem's `maxLeases`, or 5). Only the
   desk writes leases, and it bumps the person's `holders` count by one in the
   same transaction. `holder-cap` refuses a new claim while `claimed -

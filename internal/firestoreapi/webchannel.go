@@ -28,13 +28,17 @@ import (
 // server messages as length-prefixed JSON chunks on a hanging GET (the back
 // channel), which is cut after each chunk when the client long-polls.
 type webChannel struct {
-	s        *server
+	s *server
+	// self is this replica's address for the other replicas (peers.go);
+	// empty with one replica.
+	self     string
+	peers    Peers
 	mu       sync.Mutex
 	sessions map[string]*wcSession
 }
 
-func newWebChannel(s *server) *webChannel {
-	return &webChannel{s: s, sessions: map[string]*wcSession{}}
+func newWebChannel(s *server, self string, peers Peers) *webChannel {
+	return &webChannel{s: s, self: self, peers: peers, sessions: map[string]*wcSession{}}
 }
 
 type wcArray struct {
@@ -71,6 +75,9 @@ func (wc *webChannel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	sid := q.Get("SID")
+	if sid != "" && sid != "null" && wc.get(sid) == nil && wc.forward(w, r, sid) {
+		return
+	}
 	if q.Get("TYPE") == "terminate" {
 		wc.drop(sid)
 		return
@@ -134,7 +141,7 @@ func (wc *webChannel) open(w http.ResponseWriter, r *http.Request, rpc string) {
 	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
-	sid := hex.EncodeToString(b)
+	sid := wc.sessionID(hex.EncodeToString(b))
 	ctx, cancel := context.WithCancel(metadata.NewIncomingContext(context.Background(), callerMD(r, form.Get("headers"))))
 	sess := &wcSession{ctx: ctx, cancel: cancel, in: make(chan []byte, 64), notify: make(chan struct{})}
 	wc.mu.Lock()

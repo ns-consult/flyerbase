@@ -73,6 +73,13 @@ func (a *API) Handler() http.Handler {
 			mux.ServeHTTP(w, r)
 		})
 	}
+	inner := h
+	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if k := r.Header.Get(HeaderIdempotencyKey); k != "" {
+			r = r.WithContext(WithIdempotencyKey(r.Context(), k))
+		}
+		inner.ServeHTTP(w, r)
+	})
 	return otelhttp.NewHandler(h, "dataapi")
 }
 

@@ -245,8 +245,8 @@ firestore:
   # so apps on the Firebase SDKs change only their host setting. Needs the
   # Data API and the realtime gateway.
   enabled: false
-  # One replica until #324: it keeps transactions and WebChannel sessions
-  # in memory.
+  # More than one keeps open transactions in NATS and forwards WebChannel
+  # requests to the replica holding their session, with a PDB.
   replicas: 1
   # Defaults to the top-level resources.
   resources: {}

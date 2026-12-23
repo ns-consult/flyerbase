@@ -7,10 +7,26 @@ import { applyUpdate, Flyerbase, FlyerbaseError, indexedDBCache, memoryCache, ty
 function fakeServer() {
   const docs = new Map<string, { data: Record<string, unknown>; version: number }>();
   let seq = 0;
-  const state = { online: true, calls: 0, sent: [] as string[] };
+  const state = { online: true, calls: 0, sent: [] as string[], loseNext: false, keys: [] as string[] };
+  const answered = new Map<string, Response>(); // by Idempotency-Key
   const f = (async (input: string | URL | Request, init?: RequestInit) => {
     state.calls++;
     if (!state.online) throw new TypeError("fetch failed");
+    const key = (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"];
+    if (key) {
+      state.keys.push(key);
+      const first = answered.get(key);
+      if (first) return first.clone(); // a repeat: the first answer, nothing written
+    }
+    const res = await handle(input, init);
+    if (key && res.ok) answered.set(key, res.clone());
+    if (state.loseNext) {
+      state.loseNext = false;
+      throw new TypeError("fetch failed"); // committed, but the answer was lost
+    }
+    return res;
+  }) as typeof fetch;
+  const handle = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
@@ -45,7 +61,7 @@ function fakeServer() {
         break;
     }
     return json(200, { path, version: seq, eventId: "e", rulesetRevision: "r" });
-  }) as typeof fetch;
+  };
   return { f, docs, state };
 }
 
@@ -139,6 +155,24 @@ for (const [name, make] of caches) {
       ]);
       assert.deepEqual(srv.docs.get("posts/p1")?.data, { title: "Hello", n: 2, tags: { a: true } });
       assert.equal((await ref.get({ source: "cache" })).version, r2.version);
+      assert.deepEqual(await db.pendingWrites(), []);
+    });
+
+    test("a write whose answer was lost is repeated with its key and applied once", async () => {
+      const srv = fakeServer();
+      const db = new Flyerbase({ url: "http://data", fetch: srv.f, cache: make(), offlineWrites: true });
+      const ref = db.doc("posts/p1");
+      const created = await ref.create({ title: "Hello", n: 0 });
+      srv.state.keys = [];
+      srv.state.loseNext = true;
+      const u = ref.update({ n: 1 });
+      await settleQueue(db, 1); // the lost answer queued it
+      await db.flushPendingWrites();
+      const r = await u;
+      assert.equal(srv.state.keys.length, 2, "the write is sent twice");
+      assert.equal(srv.state.keys[0], srv.state.keys[1], "with the same key");
+      assert.equal(r.version, created.version + 1, "the first attempt's result");
+      assert.deepEqual(srv.docs.get("posts/p1"), { data: { title: "Hello", n: 1 }, version: created.version + 1 });
       assert.deepEqual(await db.pendingWrites(), []);
     });
 
