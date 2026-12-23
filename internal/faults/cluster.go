@@ -240,10 +240,24 @@ func (c *Cluster) WaitReady(timeout time.Duration) {
 			return
 		}
 		if time.Now().After(deadline) {
-			c.t.Fatalf("jetstream not ready: %v", err)
+			c.t.Fatalf("jetstream not ready after %s: account info: %v; peers seen by each node: %v", timeout, err, c.peerCounts())
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// peerCounts lists how many JetStream peers each running node sees, for a
+// failure message.
+func (c *Cluster) peerCounts() map[string]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	counts := map[string]int{}
+	for _, n := range c.nodes {
+		if n.srv != nil {
+			counts[n.name] = len(n.srv.JetStreamClusterPeers())
+		}
+	}
+	return counts
 }
 
 func (c *Cluster) peersKnown() bool {
