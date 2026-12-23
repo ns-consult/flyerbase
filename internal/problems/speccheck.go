@@ -191,8 +191,9 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	return c.FinishCard(ctx, in, base, verdicts)
 }
 
-// runs is how many times the spec check runs the tests on the base.
-func (in SpecInput) runs() (int, error) {
+// RunCount is how many times the spec check runs the tests on the base:
+// Runs, or DefaultRuns if it is 0. It is an error outside 1 to MaxRuns.
+func (in SpecInput) RunCount() (int, error) {
 	runs := in.Runs
 	if runs == 0 {
 		runs = DefaultRuns
@@ -222,7 +223,7 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	if now == nil {
 		now = time.Now
 	}
-	runs, err := in.runs()
+	runs, err := in.RunCount()
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +307,7 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 	if now == nil {
 		now = time.Now
 	}
-	runs, err := in.runs()
+	runs, err := in.RunCount()
 	if err != nil {
 		return nil, err
 	}

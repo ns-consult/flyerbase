@@ -188,9 +188,9 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 	if err != nil {
 		return nil, err
 	}
-	runs := firstPositive(j.Runs, problems.DefaultRuns)
-	if runs > problems.MaxRuns {
-		return nil, fmt.Errorf("runs %d: want 1 to %d", runs, problems.MaxRuns)
+	runs, err := in.RunCount()
+	if err != nil {
+		return nil, err
 	}
 	c := problems.Checker{Git: s.Git}
 	r, err := c.Resolve(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base})
@@ -222,15 +222,6 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 		verdicts[i] = res.Verdict
 	}
 	return c.FinishCard(ctx, in, base, verdicts)
-}
-
-func firstPositive(xs ...int) int {
-	for _, x := range xs {
-		if x > 0 {
-			return x
-		}
-	}
-	return 0
 }
 
 // call claims a pod, sends it one phase of the check and returns its
