@@ -28,6 +28,17 @@ check <<<"$MIN"
 GOT=$(grep -A3 '^kind: Deployment' <<<"$MIN" | sed -n 's/^  name: //p' | sort | paste -sd' ')
 [ "$GOT" = "flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules" ] || { echo "minimal profile runs: $GOT" >&2; exit 1; }
 if grep -qE '^  replicas: [^1]|^  instances: [^1]' <<<"$MIN"; then echo "minimal profile has more than one replica" >&2; exit 1; fi
+echo "-- rules bundle"
+REF=reg.example/rules/app@sha256:$(printf '0%.0s' $(seq 64))
+BUN=$(render -f "$ROOT/hack/e2e/values.yaml" --set rules.existingConfigMap= --set rules.files.a=b --set rules.bundle.ref=$REF --set 'rules.bundle.identity=^x$')
+check <<<"$BUN"
+for want in "- -rules-bundle=$REF" '- -bundle-identity=^x$' 'mountPath: /var/lib/flyerbase/bundles'; do
+  grep -qF -- "$want" <<<"$BUN" || { echo "rules.bundle did not render $want" >&2; exit 1; }
+done
+if grep -q 'name: demo-dev-rules$' <<<"$BUN"; then echo "rules.bundle still renders the rules ConfigMap" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set rules.bundle.ref=$REF >/dev/null 2>&1; then
+  echo "rules.bundle rendered without an identity" >&2; exit 1
+fi
 echo "-- e2e"
 render -f "$ROOT/hack/e2e/values.yaml" | check
 echo "-- demo"
