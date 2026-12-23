@@ -109,7 +109,23 @@ it. `nextCursor` is present when the page is full.
   `fieldPath("address", "zip code")` writes the quoting.
 - **Operators**: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not-in`,
   `array-contains`, `array-contains-any`. Lists for `in`, `not-in` and
-  `array-contains-any` hold 1 to 30 values. At most one array operator per query.
+  `array-contains-any` hold 1 to 30 values.
+- **OR and AND.** The filters in `where` are ANDed. A composite filter
+  `{"or": [...]}` or `{"and": [...]}` holds filters, nested to any depth:
+  `{"or": [{"field": "state", "op": "==", "value": "CA"}, {"field": "pop", "op": ">", "value": 1000000}]}`.
+  As in Firestore, the filters may make at most 30 disjunctions in disjunctive
+  normal form (each `in` and `array-contains-any` value counts as one), each
+  disjunction has at most one array operator, `not-in` cannot be combined with
+  `or`, `in` or `array-contains-any`, and every disjunction that needs a
+  composite index needs its own.
+- **Document ids.** The field `__name__` (Firestore's `documentId()`) is the
+  document path: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in` and `not-in` compare it
+  with document paths, and in a collection query a bare id stands for the
+  document in that collection (`"sf"` is `cities/sf`). A collection group query
+  needs full paths. Paths compare as strings in code point order, so within one
+  collection that is id order. `orderBy` `__name__` must be the last order, so
+  as in Firestore a field with an inequality filter must be ordered before it;
+  it sets the direction of the path tie-break, and cursors carry no value for it.
 - **Ordering** follows Firestore: by type first (null, boolean, number, string,
   array, object), then by value, with strings in code point order. A range filter
   only matches values of its operand's type. `!=` and `not-in` skip documents

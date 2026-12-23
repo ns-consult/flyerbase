@@ -5,13 +5,22 @@
 
 import type { Data, WhereOp } from "./index.js";
 
+/** A field filter, or an OR or AND of filters. */
+export type FilterShape =
+  | { field: string; op: WhereOp; value: unknown }
+  | { or: FilterShape[] }
+  | { and: FilterShape[] };
+
+/** The field that filters and orders by the document path (Firestore's documentId()). */
+export const DOCUMENT_ID = "__name__";
+
 /** The query shape of the Data API. */
 export interface QueryShape {
   /** One collection, or */
   collection?: string;
   /** every collection whose last path segment is this id, at any depth. */
   collectionGroup?: string;
-  where?: { field: string; op: WhereOp; value: unknown }[];
+  where?: FilterShape[];
   orderBy?: { field: string; direction?: "asc" | "desc" }[];
   limit?: number;
   startAt?: string;
@@ -21,17 +30,39 @@ export interface QueryShape {
 const DEFAULT_LIMIT = 100;
 const inequality = new Set<WhereOp>(["<", "<=", ">", ">=", "!=", "not-in"]);
 
-/** The query as the server runs it: default limit, inequality fields ordered. */
+/**
+ * The query as the server runs it: default limit, fields canonical,
+ * document ids as paths, and inequality fields ordered.
+ */
 export function normalize(q: QueryShape): Required<Pick<QueryShape, "limit">> & QueryShape {
   const orderBy = (q.orderBy ?? []).map((o) => ({ field: canonical(o.field), direction: o.direction ?? "asc" }));
-  const where = q.where?.map((f) => ({ ...f, field: canonical(f.field) }));
-  for (const f of where ?? []) {
-    if (inequality.has(f.op) && !orderBy.some((o) => o.field === f.field)) {
-      orderBy.push({ field: f.field, direction: "asc" });
-    }
+  const ineq: string[] = [];
+  const toPath = (v: unknown): unknown => {
+    if (typeof v !== "string") return v;
+    const p = v.replace(/^\/+|\/+$/g, "");
+    return p.includes("/") || q.collection === undefined ? p : `${q.collection}/${p}`;
+  };
+  const norm = (f: FilterShape): FilterShape => {
+    if ("or" in f) return { or: f.or.map(norm) };
+    if ("and" in f) return { and: f.and.map(norm) };
+    const field = canonical(f.field);
+    let value = f.value;
+    if (field === DOCUMENT_ID) value = Array.isArray(value) ? value.map(toPath) : toPath(value);
+    else if (inequality.has(f.op) && !ineq.includes(field)) ineq.push(field);
+    return { field, op: f.op, value };
+  };
+  const where = q.where?.map(norm);
+  for (const field of ineq) {
+    if (!orderBy.some((o) => o.field === field)) orderBy.push({ field, direction: "asc" });
   }
   return { ...q, ...(where && { where }), orderBy, limit: q.limit || DEFAULT_LIMIT };
 }
+
+const fieldOrders = (n: QueryShape) => (n.orderBy ?? []).filter((o) => o.field !== DOCUMENT_ID);
+const pathDesc = (n: QueryShape) => {
+  const o = n.orderBy ?? [];
+  return o.length > 0 && o[o.length - 1].direction === "desc";
+};
 
 /** Whether a document path is in the collection or collection group q reads. */
 export function inScope(q: QueryShape, path: string): boolean {
@@ -40,12 +71,12 @@ export function inScope(q: QueryShape, path: string): boolean {
   return parent === q.collection;
 }
 
-/** Whether data satisfies q's filters and has every field q orders by. */
-export function matches(q: QueryShape, data: Data | undefined): boolean {
+/** Whether the document at path satisfies q's filters and has every field q orders by. */
+export function matches(q: QueryShape, path: string, data: Data | undefined): boolean {
   if (data === undefined) return false;
   const n = normalize(q);
-  for (const o of n.orderBy ?? []) if (!lookup(data, o.field).ok) return false;
-  return (n.where ?? []).every((f) => matchFilter(f, data));
+  for (const o of fieldOrders(n)) if (!lookup(data, o.field).ok) return false;
+  return (n.where ?? []).every((f) => matchFilter(f, path, data));
 }
 
 /**
@@ -53,8 +84,8 @@ export function matches(q: QueryShape, data: Data | undefined): boolean {
  * order value is an array or object, whose order only the database knows.
  */
 export function compare(q: QueryShape, pathA: string, a: Data, pathB: string, b: Data): number | undefined {
-  const order = normalize(q).orderBy ?? [];
-  for (const o of order) {
+  const n = normalize(q);
+  for (const o of fieldOrders(n)) {
     const va = lookup(a, o.field).value;
     const vb = lookup(b, o.field).value;
     const ra = rank(va);
@@ -65,7 +96,7 @@ export function compare(q: QueryShape, pathA: string, a: Data, pathB: string, b:
     if (c !== 0) return Math.sign(o.direction === "desc" ? -c : c);
   }
   const c = compareStrings(pathA, pathB);
-  return order.length > 0 && order[order.length - 1].direction === "desc" ? -c : c;
+  return pathDesc(n) ? -c : c;
 }
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
@@ -121,8 +152,11 @@ function lookup(data: Data, field: string): { ok: boolean; value?: unknown } {
   return { ok: true, value: cur };
 }
 
-function matchFilter(f: { field: string; op: WhereOp; value: unknown }, data: Data): boolean {
-  const { ok, value: v } = lookup(data, f.field);
+function matchFilter(f: FilterShape, path: string, data: Data): boolean {
+  if ("or" in f) return f.or.some((g) => matchFilter(g, path, data));
+  if ("and" in f) return f.and.every((g) => matchFilter(g, path, data));
+  const { ok, value: v } =
+    f.field === DOCUMENT_ID ? { ok: true, value: path.replace(/^\/+|\/+$/g, "") } : lookup(data, f.field);
   const present = ok && v !== null;
   switch (f.op) {
     case "==":
