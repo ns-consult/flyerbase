@@ -26,6 +26,8 @@ auth:
   # needed. Give it auth.keysSecret: the default in-memory key is lost on
   # every restart.
   deploy: true
+  # One replica, even with keysSecret.
+  replicas: 1
   # The in-cluster Auth API.
   issuer: http://flyerbase-auth:8080
   jwks: http://flyerbase-auth:8080/.well-known/jwks.json

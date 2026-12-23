@@ -23,7 +23,7 @@ render --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/s
   --set archive.enabled=true --set realtime.autoscaling.enabled=true --set 'realtime.wsOrigins={app.flyer-base.com}' \
   --set-file data.indexes=<(echo '{"indexes": []}') | check
 echo "-- minimal profile"
-MIN=$(render -f "$CHART/values-minimal.yaml" --set rules.files.a=b)
+MIN=$(render -f "$CHART/values-minimal.yaml" --set rules.files.a=b --set auth.keysSecret=auth-keys)
 check <<<"$MIN"
 GOT=$(grep -A3 '^kind: Deployment' <<<"$MIN" | sed -n 's/^  name: //p' | sort | paste -sd' ')
 [ "$GOT" = "flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules" ] || { echo "minimal profile runs: $GOT" >&2; exit 1; }

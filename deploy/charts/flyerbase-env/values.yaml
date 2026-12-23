@@ -37,6 +37,8 @@ auth:
   # Secret of P-256 *.pem signing keys. Empty generates an in-memory key,
   # which only works with one replica and is lost on restart: tests only.
   keysSecret: ""
+  # Auth API replicas. 0 means 2 with keysSecret (they share the keys), else 1.
+  replicas: 0
   # docs/auth-api.md#config as JSON: upstreams, agents, workloads, hooks.
   config: ""
   # Base URL agents exchange tokens at. Empty means the issuer.
