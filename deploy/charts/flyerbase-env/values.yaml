@@ -339,6 +339,9 @@ modelgw:
   swarms: {}
   # Secret with provider credentials as env, such as ANTHROPIC_API_KEY.
   credentialsSecret: ""
+  # How long the calls in progress may go on once a pod is told to stop, as
+  # in a rollout: as long as the longest answer may take.
+  graceSeconds: 600
   # The gateway's own Kubernetes service account. On GKE, flyerbase-infra
   # grants {namespace}/modelgw Vertex AI access through workload identity.
   serviceAccount: modelgw
@@ -421,6 +424,9 @@ checker:
   readyTimeout: 2m
   # Time between looks for hand-ins with no verdict.
   poll: 30s
+  # How long the check in progress may go on once the pod is told to stop, as
+  # in a rollout. The new version starts after it.
+  graceSeconds: 3600
   # Disk for one check (the base's checkouts, the Go build cache and test
   # binaries) and for the checker's mirror of the repository.
   workdirSize: 4Gi
@@ -466,6 +472,10 @@ lockAssistant:
   tokens: 600000
   # Time between looks for specs to attack.
   poll: 1m
+  # How long the spec in progress may go on once the pod is told to stop, as
+  # in a rollout: what is cut off has cost its tokens for nothing. The new
+  # version starts after it.
+  graceSeconds: 3600
   resources:
     requests:
       cpu: 50m

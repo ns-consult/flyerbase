@@ -18,6 +18,10 @@ import (
 	"github.com/ns-consult/flyerbase/internal/sandbox"
 )
 
+// WrapUp is how long a command that stops gets to end the check in progress
+// once its grace is over, and to give back the sandbox pods it holds.
+const WrapUp = 10 * time.Second
+
 // Flags are the flags' values.
 type Flags struct {
 	Repo checker.Repo

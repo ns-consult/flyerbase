@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,6 +49,7 @@ func TestParse(t *testing.T) {
 		{args("-code-bytes", "0"), "-code-bytes 0,"},
 		{args("-parallel", "0"), "-parallel 0 and"},
 		{args("-poll", "0s"), "-poll 0s must be positive"},
+		{args("-grace", "-1s"), "-grace -1s can't be negative"},
 		{args("-repository", "http://github.com/acme/calc"), "want the https address"},
 		{args("extra"), "unexpected arguments"},
 		{args("-no-such-flag"), "not defined"},
@@ -71,18 +73,18 @@ func TestParse(t *testing.T) {
 		t.Errorf("the gateway %+v", g)
 	}
 	if a.ModelName != "lock-assistant" || a.Session != "lock-assistant" || a.Rounds != 2 || a.SpecTokens != 200_000 || a.AnswerTokens != 48_000 ||
-		a.CodeBytes != 200<<10 || a.Parallel != 1 || a.Repo.Branch != "main" || !slices.Equal(a.Problems, []string{"p1"}) || !slices.Equal(a.Tasks, []string{"t1"}) {
+		a.CodeBytes != 200<<10 || a.Parallel != 1 || a.Grace != 0 || a.Repo.Branch != "main" || !slices.Equal(a.Problems, []string{"p1"}) || !slices.Equal(a.Tasks, []string{"t1"}) {
 		t.Errorf("the assistant by default: %+v", a)
 	}
 
 	c, err = parse(args("-problems", "p1,p2", "-tasks", "all", "-model", "m", "-session", "s", "-rounds", "3", "-spec-tokens", "4", "-answer-tokens", "5",
-		"-code-bytes", "6", "-parallel", "7", "-poll", "8s", "-desk", "https://desk/mcp", "-modelgw", "http://gw", "-branch", "next"))
+		"-code-bytes", "6", "-parallel", "7", "-poll", "8s", "-grace", "9s", "-desk", "https://desk/mcp", "-modelgw", "http://gw", "-branch", "next"))
 	if err != nil || c.poll != 8*time.Second {
 		t.Fatalf("%+v, %v", c, err)
 	}
 	a = assistant(c, checker.Local{})
 	if a.Desk.(lockassist.MCPDesk).Server.Endpoint != "https://desk/mcp" || a.Model.(lockassist.GatewayModel).Gateway.URL != "http://gw" ||
-		a.ModelName != "m" || a.Session != "s" || a.Rounds != 3 || a.SpecTokens != 4 || a.AnswerTokens != 5 || a.CodeBytes != 6 || a.Parallel != 7 ||
+		a.ModelName != "m" || a.Session != "s" || a.Rounds != 3 || a.SpecTokens != 4 || a.AnswerTokens != 5 || a.CodeBytes != 6 || a.Parallel != 7 || a.Grace != 9*time.Second ||
 		a.Repo.Branch != "next" || a.Repo.URL != "https://github.com/acme/calc" || !slices.Equal(a.Problems, []string{"p1", "p2"}) || a.Tasks != nil {
 		t.Errorf("the assistant: %+v", a)
 	}
@@ -101,6 +103,8 @@ type platform struct {
 	mu    sync.Mutex
 	asked []desk.ReviewIn
 	seen  chan struct{} // closed when the desk is first asked
+	// before, when set, runs before the desk answers.
+	before func(context.Context)
 }
 
 func newPlatform(t *testing.T) *platform {
@@ -118,7 +122,10 @@ func newPlatform(t *testing.T) *platform {
 	}))
 	t.Cleanup(authAPI.Close)
 	s := mcp.NewServer(&mcp.Implementation{Name: "desk", Version: "test"}, nil)
-	mcp.AddTool(s, &mcp.Tool{Name: desk.ToolReviewNext}, func(_ context.Context, _ *mcp.CallToolRequest, in desk.ReviewIn) (*mcp.CallToolResult, desk.ReviewOut, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: desk.ToolReviewNext}, func(ctx context.Context, _ *mcp.CallToolRequest, in desk.ReviewIn) (*mcp.CallToolResult, desk.ReviewOut, error) {
+		if p.before != nil {
+			p.before(ctx)
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if p.asked = append(p.asked, in); len(p.asked) == 1 {
@@ -161,6 +168,20 @@ func TestRunOnce(t *testing.T) {
 	}
 	if err := run(args("-once", "-runner", "sandbox", "-sandbox-warm-pool", "checks"), &out); err == nil || !strings.Contains(err.Error(), "kubernetes config") {
 		t.Errorf("no cluster: %v", err)
+	}
+	// Told to stop before it is through, it hasn't done what it was asked.
+	p.before = func(ctx context.Context) {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Error(err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the assistant waits for the desk after it was told to stop")
+		}
+	}
+	if err := run(p.args(t, "-once"), &out); !errors.Is(err, context.Canceled) {
+		t.Errorf("told to stop: %v", err)
 	}
 }
 

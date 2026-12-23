@@ -26,8 +26,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/agent"
@@ -35,6 +33,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/checker"
 	"github.com/ns-consult/flyerbase/internal/checker/checkflags"
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -50,7 +49,7 @@ type config struct {
 	trustHeader                     bool
 	problems, protect               []string
 	checks                          checkflags.Flags
-	poll, retry                     time.Duration
+	poll, retry, grace              time.Duration
 	once                            bool
 }
 
@@ -71,6 +70,7 @@ func parse(args []string) (config, error) {
 	})
 	fs.DurationVar(&c.poll, "poll", 30*time.Second, "time between looks for hand-ins with no verdict and specs waiting for their lock card")
 	fs.DurationVar(&c.retry, "retry", time.Minute, "first wait before a check that couldn't run is tried again; it doubles up to an hour")
+	fs.DurationVar(&c.grace, "grace", 0, "how long the check in progress may go on once the checker is told to stop (SIGTERM); 0 cuts it off, and the next checker starts it from the beginning")
 	fs.BoolVar(&c.once, "once", false, "check the hand-ins and write the lock cards waiting now, mark the tasks whose work has merged, print how many of each, and exit")
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -90,6 +90,8 @@ func parse(args []string) (config, error) {
 		return c, errors.New("set -auth, the Auth API that gives the checker its workload token, or -trust-payload-header for local development")
 	case c.poll <= 0 || c.retry <= 0:
 		return c, fmt.Errorf("-poll %s and -retry %s must be positive", c.poll, c.retry)
+	case c.grace < 0:
+		return c, fmt.Errorf("-grace %s can't be negative", c.grace)
 	}
 	return c, nil
 }
@@ -126,6 +128,7 @@ func worker(c config, r checker.Runner) *checker.Worker {
 		Problems:  c.problems,
 		Protected: c.protect,
 		Retry:     c.retry,
+		Grace:     c.grace,
 	}
 	if s, ok := r.(checker.SpecRunner); ok {
 		w.Specs = s
@@ -152,7 +155,7 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := drain.Signals()
 	defer stop()
 	r, err := c.checks.Runner()
 	if err != nil {
@@ -173,21 +176,7 @@ func run(args []string, stdout io.Writer) error {
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 	srv := &http.Server{Addr: c.addr, Handler: handler(), ReadHeaderTimeout: 5 * time.Second}
-	errc := make(chan error, 1)
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errc <- err
-		}
-	}()
-	go w.Run(ctx, c.poll)
 	slog.Info("checking hand-ins and writing lock cards", "addr", c.addr, "data", c.dataURL, "problems", c.problems, "repository", c.checks.Repo.URL,
-		"branch", c.checks.Repo.Branch, "poll", c.poll)
-	select {
-	case <-ctx.Done():
-	case err := <-errc:
-		return err
-	}
-	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return srv.Shutdown(sctx)
+		"branch", c.checks.Repo.Branch, "poll", c.poll, "grace", c.grace)
+	return drain.Serve(ctx, srv, c.grace+checkflags.WrapUp, func() { w.Run(ctx, c.poll) })
 }

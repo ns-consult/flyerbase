@@ -12,9 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -25,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -53,12 +52,13 @@ func run() error {
 	replicas := flag.Int("replicas", 1, "agents stream and budget bucket replicas")
 	geminiProject := flag.String("gemini-project", os.Getenv("GOOGLE_CLOUD_PROJECT"), "Google Cloud project for Gemini on Vertex AI (workload identity); empty uses GEMINI_API_KEY")
 	geminiLocation := flag.String("gemini-location", "global", "Vertex AI location for Gemini")
+	grace := flag.Duration("grace", 10*time.Minute, "how long the calls in progress may go on once the gateway is told to stop (SIGTERM)")
 	flag.Parse()
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := drain.Signals()
 	defer stop()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-modelgw")
 	if err != nil {
@@ -143,15 +143,6 @@ func run() error {
 	g.Runs = modelgw.KVRuns{KV: runs}
 
 	srv := &http.Server{Addr: *addr, Handler: g.Handler(), ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
 	slog.Info("model gateway listening", "addr", *addr, "models", len(g.Models))
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return drain.Serve(ctx, srv, *grace)
 }

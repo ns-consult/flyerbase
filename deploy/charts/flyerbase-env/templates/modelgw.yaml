@@ -60,6 +60,7 @@ spec:
         {{- include "fb.labels" $ctx | nindent 8 }}
     spec:
       serviceAccountName: {{ .Values.modelgw.serviceAccount }}
+      terminationGracePeriodSeconds: {{ add (int64 .Values.modelgw.graceSeconds) 30 }}
       {{- include "fb.podSecurity" . | nindent 6 }}
       containers:
         - name: modelgw
@@ -72,6 +73,7 @@ spec:
             - -replicas={{ .Values.nats.replicas }}
             - -models=/etc/flyerbase/models
             - -default-budget={{ .Values.modelgw.defaultBudget }}
+            - -grace={{ int64 .Values.modelgw.graceSeconds }}s
             {{- $budgets := deepCopy .Values.modelgw.budgets }}
             {{- if .Values.lockAssistant.enabled }}
             {{- $_ := set $budgets .Values.lockAssistant.agent .Values.lockAssistant.tokens }}

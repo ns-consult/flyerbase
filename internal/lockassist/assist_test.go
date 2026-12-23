@@ -769,6 +769,129 @@ func TestAttackOfAnotherSpec(t *testing.T) {
 	}
 }
 
+// told is a model that hears nothing of a call that was cut off, and has the
+// assistant told to stop while it writes its first answer.
+type told struct {
+	*script
+	stop func()
+}
+
+func (m told) Complete(ctx context.Context, r modelgw.Request) (modelgw.Response, error) {
+	m.stop()
+	if ctx.Err() != nil {
+		return modelgw.Response{}, ctx.Err()
+	}
+	return m.script.Complete(ctx, r)
+}
+
+// An assistant that is told to stop finishes the spec it is on, which has
+// cost tokens, and takes no other.
+func TestStop(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, waiting("t1", "t2"), stub+fine, answersAll+fine)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	w.Model, w.Grace = told{w.model, stop}, time.Hour
+	if n, err := w.Once(ctx); n != 1 || err != nil || len(w.model.asked) != 2 || len(w.desk.attacks) != 1 || len(w.desk.attacks[0].Fakes) != 2 || len(w.desk.skips) != 1 {
+		t.Errorf("%d attacks, %v, after %d calls to the model and %d to the desk", n, err, len(w.model.asked), len(w.desk.skips))
+	}
+	if n, err := w.Once(ctx); n != 0 || err != nil || len(w.desk.skips) != 1 {
+		t.Errorf("once it has stopped: %d attacks, %v, after %d calls to the desk", n, err, len(w.desk.skips))
+	}
+
+	// Without the time to finish, it says what is lost.
+	w = newWorld(t, waiting("t1", "t2"), stub+fine, answersAll+fine)
+	ctx, stop = context.WithCancel(context.Background())
+	defer stop()
+	w.runner.before = func(string, int) error { stop(); return ctx.Err() }
+	if n, err := w.Once(ctx); n != 0 || !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "spec spec-t1 of task t1: ") ||
+		!strings.Contains(err.Error(), "(1500 tokens so far)") || len(w.desk.skips) != 1 {
+		t.Errorf("with no grace: %d attacks, %v, after %d calls to the desk", n, err, len(w.desk.skips))
+	}
+
+	// A desk that it hangs up on isn't in trouble.
+	w = newWorld(t, waiting("t1"))
+	ctx, stop = context.WithCancel(context.Background())
+	defer stop()
+	w.desk.next = func(string) error { stop(); return ctx.Err() }
+	if n, err := w.Once(ctx); n != 0 || err != nil {
+		t.Errorf("stopped while it asks the desk: %d attacks, %v", n, err)
+	}
+}
+
+// The grace ends, too.
+func TestStopTooSlow(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, waiting("t1", "t2"))
+		ctx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		w.Model, w.Grace = &slow{}, time.Minute
+		start := time.Now()
+		w.Run(ctx, time.Minute)
+		if took := time.Since(start); took != time.Second+time.Minute || len(w.desk.skips) != 1 {
+			t.Errorf("it stopped after %s and %d calls to the desk", took, len(w.desk.skips))
+		}
+	})
+}
+
+// The log says what the assistant is doing, and once why it does nothing.
+func TestLog(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, waiting("t1"), stub+fine, answersAll+fine)
+	var out strings.Builder
+	w.Log = slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey || a.Key == slog.LevelKey {
+			return slog.Attr{}
+		}
+		return a
+	}}))
+	logged := func(want ...string) {
+		t.Helper()
+		got := out.String()
+		if n := strings.Count(got, "\n"); n != len(want) {
+			t.Errorf("%d lines, want %d:\n%s", n, len(want), got)
+		}
+		for i, line := range strings.SplitAfterN(got, "\n", len(want)+1)[:min(len(want), strings.Count(got, "\n"))] {
+			if !strings.Contains(line, want[i]) {
+				t.Errorf("line %d is %swant %q in it", i+1, line, want[i])
+			}
+		}
+		out.Reset()
+	}
+	const spec = "problem=p1 task=t1 spec=spec-t1 "
+	nothing := `msg="nothing to attack" problem=p1 why="no spec waits for a lock assistant on problem p1"`
+	if err := w.once(t, 1); err != nil {
+		t.Fatal(err)
+	}
+	logged(`msg="attacking a spec" `+spec+"waiting=0 tokens=0", `msg="asking the model" `+spec+"round=1 ", `msg="the model answered" `+spec+"round=1 tokens=1500 ",
+		`msg="tried a round of fakes" `+spec+"round=1 ", `msg="asking the model" `+spec+"round=2 ", `msg="the model answered" `+spec+"round=2 tokens=1500 ",
+		`msg="tried a round of fakes" `+spec+"round=2 ", `msg="recorded an attack" `+spec, nothing)
+	for range 2 {
+		if err := w.once(t, 0); err != nil {
+			t.Fatal(err)
+		}
+		logged()
+	}
+	w.desk.next = func(string) error {
+		return fmt.Errorf("%w on problem p1 that you may attack: 1 wait", desk.ErrNoReview)
+	}
+	if err := w.once(t, 0); err != nil {
+		t.Fatal(err)
+	}
+	logged(`why="no spec waits for a lock assistant on problem p1 that you may attack: 1 wait"`)
+
+	// After an attack, there is nothing to attack once more.
+	w.desk.next, w.desk.attacks, w.model.answers = nil, nil, []any{noZero + fine, answersAll + fine}
+	w.quiet["p1"] = "no spec waits for a lock assistant on problem p1"
+	if err := w.once(t, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(out.String(), nothing+"\n") {
+		t.Errorf("after an attack the log ends with\n%s", out.String())
+	}
+}
+
 // Run goes on until its context ends, and waits an hour when the gateway
 // refuses it.
 func TestRun(t *testing.T) {
