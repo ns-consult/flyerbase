@@ -1,0 +1,12 @@
+{
+  "name": "flyerbase-quickstart-web",
+  "private": true,
+  "type": "module",
+  "description": "The web SDK against flyerbase-emulator (docs/quickstart.md). Build sdk/web first.",
+  "scripts": {
+    "start": "node app.mjs"
+  },
+  "dependencies": {
+    "@flyerbase/web": "file:../../../sdk/web"
+  }
+}
