@@ -81,6 +81,47 @@ verifier's verdict and findings, and why a worker released it.
 
 ![A swarm with a lead and a verifier](assets/console-lead.png)
 
+### The map
+
+The swarm page opens with a map of the work. A swarm with a lead or a
+verifier shows it as a **graph**; the **tiles** view, one button away, is
+the default for the rest.
+
+The graph draws the run the way it runs. The lead, the **orchestrator**, is
+on the left, with lines to the tasks it planned; tasks sit in columns by
+`dependsOn`, so work flows left to right. The **verifier** is on the right.
+Workers holding a task sit below it. Moving lines are work happening now:
+orange from a worker to its task, blue from a handed-in task to the
+verifier, and red from the verifier back to a task it rejected, marked
+"sent back, try 2" (the count comes from the task's `attempts`). A red
+dashed line from the orchestrator marks a task that needs you.
+
+![The graph: orchestrator, tasks in dependency order, verifier, and a task sent back](assets/console-graph.png)
+
+In the tiles view there is one tile per task, grouped by
+the area in its brief (`brief.area`), else by the goal it belongs to. A
+sentence on top says where things stand, such as "11 of 18 verified. 2 being
+worked, 2 being checked. 1 needs you. At this pace, about 17 min left." The
+pace counts tasks finished in the last 30 minutes and says nothing until
+two have.
+
+| Tile | When |
+|---|---|
+| Verified | The verifier passed it (or Done, for a swarm without a verifier) |
+| Being checked | Handed in, waiting for the verifier |
+| Being worked | Claimed; the tile names the agent and glows |
+| Open | Nobody has it |
+| Needs you | It has an `attention` field, a worker released it as `spec_seems_wrong`, or it was rejected |
+
+Tiles change colour and pop as tasks move, and a verified tile rings once.
+A board change in the live feed redraws the map right away, without
+waiting for the 5 second refresh. Click a tile to see who has it, why it
+needs you and any suggested fix, the verdict and the release reason. With
+reduced motion turned on in the browser, nothing animates. The old board
+columns, with shared notes, are still under the map.
+
+![The task map: tiles by area, a task that needs you, and its detail](assets/console-map.png)
+
 Once a run is in a final phase, or its SwarmRun is deleted, the model
 gateway refuses every further model call in it, so agents still reacting to
 the goal stop spending. A run with `budget.tokens` is also capped by the

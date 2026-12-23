@@ -54,7 +54,8 @@ missing. An `allow` whose condition is entirely false is dropped.
 | `list.size() == 0`, `> 0` | `isEmpty()` |
 | `x is string` | the field is present (the enforcement point drops values of other types) |
 | `request.time`, `duration.value(1, 'd')`, `timestamp.date(2030, 1, 1)` | `context.now`, `duration("1d")`, `datetime("2030-01-01")` |
-| `s.matches('.*@example[.]com')` | `s like "*@example.com"` |
+| `s.matches('.*@example[.]com')`, `s.matches('https?://.*')` | `s like "*@example.com"`, `s like "https://*" \|\| s like "http://*"` |
+| `request.resource.data.keys() == resource.data.keys()` | equality of the two `__keys__` sets |
 | `request.query.limit` | `context.limit` |
 | functions and `let` | inlined at each call |
 
@@ -76,16 +77,42 @@ wildcards and the lookup ids. It drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
 Firestore. `Manifest.List` does the same for a query on a collection.
 
-The engine loads looked-up documents through the projection: run
-`flyerbase-rules` with `-pg` and the `-entities` value the import prints.
+To enforce an imported ruleset, mount the same directory into both services:
+
+- `flyerbase-rules -rules DIR -pg URL -entities ...`, with the `-entities`
+  value the import prints, so `get()` and `exists()` load documents from the
+  projection.
+- `flyerbase-data -firestore-ruleset DIR`, which reads `paths.json` and
+  replaces `-types`. Every document path, subcollections included, gets the
+  type of its match statement; a path no match covers is denied. Queries
+  plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
+  `allow list: if request.auth.uid == uid` lists a user's own notes.
+  Collection group queries are denied for now.
+
+## Coverage on public rules files
+
+[`testdata/corpus`](../internal/rules/firestore/testdata/corpus) holds 14
+rules files copied, with their licenses, from Firebase samples and
+codelabs, Excalidraw, FlutterFire, React Native Firebase and ReactFire.
+Together they have 56 allow statements, and 54 of them (96%) translate
+fully. Every translated ruleset loads under strict validation.
+[COVERAGE.md](../internal/rules/firestore/testdata/corpus/COVERAGE.md) has
+the table per file and each issue. `TestCorpus` fails when coverage changes,
+so a translator change shows its effect in review.
+
+Files without a license that allows copying are measured but not included.
+The [next-firebase-course rules](https://github.com/fireship-io/next-firebase-course/blob/5a6baa6c9ca86dc8020abaad78123256f21dafbb/firestore.rules)
+translate 8 of 11 allow statements (73%). Its gaps are `getAfter()` and
+`existsAfter()`, which check that a batch writes two documents together.
 
 ## Not translated
 
 These become false and are listed in the report:
 
-- `size()` of strings and maps, and list sizes other than empty or not;
-  string functions (`lower`, `split`, concatenation); regular expressions
-  beyond literal text and `.*`.
+- `size()` of values other than document fields, documents and wildcards
+  (those read `__sizes__` and `context.paramSizes`, which the enforcement
+  point fills in); string functions (`lower`, `split`, concatenation); regular expressions
+  beyond literal text, `.*` and a few optional characters (`https?`).
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
 - `getAfter()` and `existsAfter()`, which need the state after a batch.

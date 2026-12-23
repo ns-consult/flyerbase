@@ -100,12 +100,74 @@ func (r *Runs) Pass(ctx context.Context) error {
 	if err != nil {
 		errs = append(errs, err)
 	}
+	for _, sw := range r.Swarms {
+		if err := r.sweep(ctx, &cache, sw); err != nil {
+			errs = append(errs, fmt.Errorf("swarm %s leases: %w", sw.Metadata.Name, err))
+		}
+	}
 	for _, rec := range all {
 		if strings.HasPrefix(rec.Name, r.Namespace+"/") && !live[rec.Name] && !rec.Stopped {
 			rec.Stopped = true
 			if err := r.Store.Put(ctx, rec); err != nil {
 				errs = append(errs, err)
 			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// sweep puts board tasks whose claims lapsed back to open, keeping the
+// attempt (#350). The write wakes members through their board triggers,
+// so a task whose claimant died is picked up again without waiting for
+// someone to try it. It is conditional on the version read: a heartbeat
+// or a completion that got there first wins.
+func (r *Runs) sweep(ctx context.Context, c *passCache, sw *v1alpha1.Swarm) error {
+	tasks, err := r.board(ctx, c, sw)
+	if err != nil {
+		return err
+	}
+	now := r.now().UTC()
+	var errs []error
+	for _, t := range tasks {
+		if lapsed, _ := agent.Lapsed(sw, map[string]any{"status": t.Status, "role": t.Role, "claim": t.Claim}, now); !lapsed {
+			continue
+		}
+		path := sw.Spec.Board.Collection + "/" + t.ID
+		l, err := r.Log.Log(path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		cur, version, found, err := l.Current(ctx, path)
+		if err != nil || !found {
+			errs = append(errs, err)
+			continue
+		}
+		var d event.DocumentData
+		if err := json.Unmarshal(cur.Data, &d); err != nil || d.New == nil {
+			continue
+		}
+		lapsed, why := agent.Lapsed(sw, d.New, now)
+		if !lapsed {
+			continue
+		}
+		next := map[string]any{}
+		for k, v := range d.New {
+			next[k] = v
+		}
+		for k, v := range agent.LapseFields(d.New, why, now) {
+			next[k] = v
+		}
+		ev, err := event.CausedBy(cur, event.DocumentUpdated, path, event.Origin{
+			Source:   fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", r.Project, r.Env, r.Database),
+			AuthType: event.AuthOperator, AuthID: "console/leases", Sensitivity: event.Internal,
+		}, event.DocumentData{Old: d.New, New: next, UpdateMask: []string{"attempts", "claim", "status"}})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if _, err := l.Append(ctx, path, version, ev); err != nil && !errors.Is(err, commitlog.ErrConflict) {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)

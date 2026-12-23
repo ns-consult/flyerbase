@@ -874,10 +874,6 @@
       },
       "Filter": {
         "type": "object",
-        "required": [
-          "field",
-          "op"
-        ],
         "additionalProperties": false,
         "properties": {
           "field": {
@@ -900,8 +896,43 @@
           },
           "value": {
             "description": "A list of 1 to 30 values for in, not-in and array-contains-any."
+          },
+          "or": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            },
+            "description": "Matches when any filter matches."
+          },
+          "and": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            },
+            "description": "Matches when every filter matches."
           }
-        }
+        },
+        "description": "A field filter (field, op, value) or a composite filter (or, or and, holding filters). The field __name__ filters on the document path; its values are document paths, or ids in a collection query.",
+        "oneOf": [
+          {
+            "required": [
+              "field",
+              "op"
+            ]
+          },
+          {
+            "required": [
+              "or"
+            ]
+          },
+          {
+            "required": [
+              "and"
+            ]
+          }
+        ]
       },
       "Order": {
         "type": "object",
@@ -912,7 +943,7 @@
         "properties": {
           "field": {
             "type": "string",
-            "description": "A field path: dotted segments, with a segment that is not an identifier quoted in backticks (a.`b c`)."
+            "description": "A field path: dotted segments, with a segment that is not an identifier quoted in backticks (a.`b c`). __name__ orders by the document path and must be the last order."
           },
           "direction": {
             "enum": [
@@ -1045,7 +1076,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Fields to write; dotted paths reach into nested maps. A field in the mask but absent from data is removed."
+            "description": "Fields to write, as field paths (dotted segments, backticks around a segment that is not an identifier) that reach into nested maps. A field in the mask but absent from data is removed."
           },
           "ifVersion": {
             "$ref": "#/components/schemas/Version"
@@ -1252,7 +1283,7 @@
         "properties": {
           "field": {
             "type": "string",
-            "description": "A dotted path into the document."
+            "description": "A field path into the document: dotted segments, with a segment that is not an identifier quoted in backticks."
           },
           "op": {
             "enum": [

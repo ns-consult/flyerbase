@@ -2,6 +2,7 @@ package dataapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -61,6 +62,43 @@ func TestMaskPaths(t *testing.T) {
 	}
 	if got := topLevel([]string{"b.c", "a"}, []Transform{{Field: "b.d"}, {Field: "z.y"}}); !reflect.DeepEqual(got, []string{"a", "b", "z"}) {
 		t.Fatalf("topLevel %v", got)
+	}
+}
+
+func TestQuotedFieldPaths(t *testing.T) {
+	doc := map[string]any{"a.b": map[string]any{"c d": 1.0}, "x": 1.0}
+	applyMask(doc, map[string]any{"a.b": map[string]any{"c d": 2.0}, "n-1": true}, []string{"`a.b`.`c d`", "n-1", "x"})
+	applyTransforms(doc, []Transform{{Field: "`a.b`.`e\\`f`", Op: TransformIncrement, Value: 1.0}}, time.Now())
+	want := map[string]any{"a.b": map[string]any{"c d": 2.0, "e`f": 1.0}, "n-1": true}
+	if !reflect.DeepEqual(doc, want) {
+		t.Fatalf("%v", doc)
+	}
+	if got := leafPaths(map[string]any{"a.b": map[string]any{"c": 1}, "2x": 1}); !reflect.DeepEqual(got, []string{"`2x`", "`a.b`.c"}) {
+		t.Fatalf("leafPaths %v", got)
+	}
+	if got := topLevel([]string{"`a.b`.c"}, []Transform{{Field: "`x y`"}}); !reflect.DeepEqual(got, []string{"a.b", "x y"}) {
+		t.Fatalf("topLevel %v", got)
+	}
+	if got := topFields(map[string]any{"a b": 1, "c": 2}); !reflect.DeepEqual(got, []string{"`a b`", "c"}) {
+		t.Fatalf("topFields %v", got)
+	}
+	for _, c := range []struct {
+		mask []string
+		ts   []Transform
+	}{
+		{[]string{"a..b"}, nil},
+		{[]string{"a b"}, nil},
+		{nil, []Transform{{Field: "`open", Op: TransformServerTimestamp}}},
+		{[]string{"`a`"}, []Transform{{Field: "a", Op: TransformServerTimestamp}}},
+	} {
+		if err := checkTransforms(c.ts, c.mask); !errors.Is(err, ErrBadInput) {
+			t.Errorf("checkTransforms(%v, %v) = %v, want ErrBadInput", c.ts, c.mask, err)
+		}
+	}
+	// Server timestamps keep six fraction digits, so they order as strings.
+	got := applyTransforms(map[string]any{}, []Transform{{Field: "at", Op: TransformServerTimestamp}}, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	if got[0] != "2026-01-02T03:04:05.000000Z" {
+		t.Fatalf("server timestamp %v", got[0])
 	}
 }
 

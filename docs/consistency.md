@@ -14,6 +14,10 @@ tests found.
 - **Compare-and-set never loses an update.** An append that expects version
   `v` lands only if the document is at `v`. A conflict means the append did
   not land.
+- **The projection never claims more than it shows.** When the projection
+  says it has applied sequence `n` (what `WaitFor` and read-your-writes rely
+  on), every event up to `n` is visible, and an atomic batch is visible whole
+  or not at all. Its applied sequence never goes backwards.
 - **The leader's read is linearizable.** `commitlog.Log.Latest` reflects
   every write acknowledged before the read started. `Log.Current` may be
   answered by a follower that is a moment behind; it never shows a version
@@ -47,12 +51,21 @@ append reported as a conflict is in the log, that each document's log is a
 chain of compare-and-set writes with no lost update, and that the whole
 history is linearizable.
 
+`TestMaterializerUnderFailures` (`internal/projection`) runs two
+materializers, as two `flyerbase-data` pods do, against a three-node cluster
+and a Postgres reached through a proxy. Writers append single events and
+three-document batches while the nemesis crashes a materializer, cuts or
+refuses its Postgres connections, cuts its NATS connections or kills the
+stream leader. An observer takes repeatable-read snapshots of the projection
+every 20 ms and checks the promises above; after healing, every document must
+match its last event in the log.
+
 ## Running it longer
 
 The default run is 8 seconds, part of `go test ./...`. To soak:
 
 ```sh
-FLYERBASE_FAULTS_DURATION=10m go test -run UnderFailures -timeout 30m ./internal/commitlog
+FLYERBASE_FAULTS_DURATION=10m go test -run UnderFailures -timeout 30m ./internal/commitlog ./internal/projection
 ```
 
 Each run logs `FLYERBASE_FAULTS_SEED`; set it to replay the same fault
@@ -75,6 +88,18 @@ the temp directory.
   used such a read, so it could call a committed write a conflict. That
   check now asks the leader, and `Log.Latest` gives callers a read that
   cannot trail.
+
+- **The projection skipped events after a failure.** Every pod's
+  materializer shared one durable consumer, and a batch that failed to apply
+  was Nak'd while the loop carried on with later events. Acknowledging a
+  later event (the consumer acks all events up to it) also acknowledged
+  events that were delivered to another pod, or Nak'd, and not yet applied.
+  For a while, or until the ack wait ran out, the projection reported a
+  sequence it had not fully applied and showed parts of atomic batches. Now
+  one materializer per generation (or shard) applies at a time, holding a
+  Postgres advisory lock on the connection it applies with; each turn resets
+  the consumer to just after the applied sequence, checks that delivery
+  sequences have no gaps, and ends at the first failure.
 
 ## Limits
 

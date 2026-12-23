@@ -35,12 +35,22 @@ becomes an admin. Use it only locally, behind `flyerbase-emulator`.
 
 ## How it maps
 
-Writes read the documents they touch, apply Firestore's semantics (masks,
-field transforms, preconditions), then commit whole documents with
-`ifVersion`, so a concurrent change aborts and the SDK retries. Firestore's
-types that JSON can't carry are kept in a `_fstypes` field until ADR-0016's
-`types` map is built (#317). Update times come from the commit log sequence.
-Queries map to `/v1/query`, listeners to `/v1/listen`.
+A Firestore commit is one Data API call (`/v1/batch`, or
+`/v1/transactions/commit` with a transaction's reads) that carries the
+writes' update masks, field transforms and preconditions, so the Data API
+applies Firestore's semantics at commit: rules see an `update` with its
+mask, and server timestamps are the commit time. Two writes to the same
+document in one commit, a delete with an exists precondition, and array
+transforms with timestamps, bytes or references in them fall back to
+reading the documents and writing them whole with `ifVersion`.
+
+Firestore's types that JSON can't carry are kept in a `_fstypes` field
+that mirrors the document's shape (`{"a": {"b": "timestamp"}}`), so a mask
+path `p` carries its types as `_fstypes.p`. ADR-0016's `types` map will
+replace it (#317). Timestamps are stored with six fraction digits so they
+order as strings. Field paths use Firestore's syntax, backticks included.
+Update times come from the commit log sequence. Queries map to
+`/v1/query`, listeners to `/v1/listen`.
 
 ## Not yet
 

@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,6 +49,25 @@ func (unsignedTokens) Verify(_ context.Context, token string) (json.RawMessage, 
 type stack struct {
 	grpcAddr string
 	http     *httptest.Server
+	calls    *calls
+}
+
+// calls records the Data API requests the service makes.
+type calls struct {
+	mu  sync.Mutex
+	log []string
+}
+
+func (c *calls) reset() {
+	c.mu.Lock()
+	c.log = nil
+	c.mu.Unlock()
+}
+
+func (c *calls) get() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.log)
 }
 
 // start runs a Data API and realtime gateway in process, with this
@@ -81,8 +102,15 @@ func start(t *testing.T) stack {
 		Verifier: unsignedTokens{}, AllowUnindexed: true}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
 	// The Data API and realtime gateway on their own URLs, as in the env
-	// chart.
-	fb := httptest.NewServer(api.Handler())
+	// chart. The Data API's requests are recorded.
+	cl := &calls{}
+	data := api.Handler()
+	fb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cl.mu.Lock()
+		cl.log = append(cl.log, r.Method+" "+r.URL.Path)
+		cl.mu.Unlock()
+		data.ServeHTTP(w, r)
+	}))
 	rt := httptest.NewServer(gw.Handler())
 
 	srv := New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: true})
@@ -104,7 +132,7 @@ func start(t *testing.T) stack {
 		cancel()
 		<-done
 	})
-	return stack{grpcAddr: lis.Addr().String(), http: hs}
+	return stack{grpcAddr: lis.Addr().String(), http: hs, calls: cl}
 }
 
 func client(t *testing.T, s stack) *firestore.Client {
@@ -378,8 +406,10 @@ func TestREST(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b, _ := io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if res.StatusCode != 403 && res.StatusCode != 401 {
+		t.Errorf("%s", b)
 		t.Errorf("guest delete: %d, want 401 or 403", res.StatusCode)
 	}
 }
@@ -401,5 +431,102 @@ func TestMapToken(t *testing.T) {
 		if got := mapToken(c.auth, c.emulator); got != c.want {
 			t.Errorf("mapToken(%q, %v) = %q, want %q", c.auth, c.emulator, got, c.want)
 		}
+	}
+}
+
+// Writes go to the Data API as one batch with their masks, transforms and
+// preconditions, and the types sidecar follows masked fields (#316).
+func TestOneCallPerCommit(t *testing.T) {
+	s := start(t)
+	c := client(t, s)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	when := time.Date(2026, 12, 23, 1, 2, 3, 4000, time.UTC)
+	doc := c.Doc("notes/one")
+	if _, err := doc.Set(ctx, map[string]any{
+		"at": when, "n": int64(1), "m": map[string]any{"t": when, "k": "v"}, "f": 2.5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.calls.reset()
+	wr, err := doc.Update(ctx, []firestore.Update{
+		{Path: "at", Value: "now a string"},
+		{FieldPath: firestore.FieldPath{"m", "t"}, Value: firestore.Delete},
+		{FieldPath: firestore.FieldPath{"a.b", "c d"}, Value: when},
+		{Path: "n", Value: firestore.Increment(0.5)},
+		{Path: "f", Value: firestore.Increment(1.5)},
+		{Path: "seen", Value: firestore.ServerTimestamp},
+		{Path: "tags", Value: firestore.ArrayUnion("x")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.calls.get(); !slices.Equal(got, []string{"POST /v1/batch"}) {
+		t.Errorf("Data API calls %v, want one POST /v1/batch", got)
+	}
+	snap, err := doc.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := snap.Data()
+	if d["at"] != "now a string" {
+		t.Errorf("at = %#v: a masked field must lose its old type", d["at"])
+	}
+	if m, _ := d["m"].(map[string]any); len(m) != 1 || m["k"] != "v" {
+		t.Errorf("m = %#v", d["m"])
+	}
+	if ab, _ := d["a.b"].(map[string]any); ab == nil || !ab["c d"].(time.Time).Equal(when) {
+		t.Errorf("a.b = %#v", d["a.b"])
+	}
+	if d["n"] != 1.5 || d["f"] != 4.0 {
+		t.Errorf("n = %#v, f = %#v; want 1.5 and the double 4", d["n"], d["f"])
+	}
+	seen, ok := d["seen"].(time.Time)
+	if !ok || time.Since(seen) > time.Minute {
+		t.Errorf("seen = %#v", d["seen"])
+	}
+	if tags, _ := d["tags"].([]any); len(tags) != 1 || tags[0] != "x" {
+		t.Errorf("tags = %#v", d["tags"])
+	}
+	if !snap.UpdateTime.Equal(wr.UpdateTime) {
+		t.Errorf("update time %v, write result %v", snap.UpdateTime, wr.UpdateTime)
+	}
+
+	// An update-time precondition that no longer holds.
+	if _, err := doc.Update(ctx, []firestore.Update{{Path: "n", Value: 1}}, firestore.LastUpdateTime(wr.UpdateTime.Add(-time.Microsecond))); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("stale update time: %v, want FailedPrecondition", err)
+	}
+	if _, err := doc.Update(ctx, []firestore.Update{{Path: "n", Value: 1}}, firestore.LastUpdateTime(wr.UpdateTime)); err != nil {
+		t.Errorf("current update time: %v", err)
+	}
+	// Merge creates the document and writes only the named fields.
+	if _, err := c.Doc("notes/merged").Set(ctx, map[string]any{"a": map[string]any{"b": when, "c": 1}}, firestore.Merge([]string{"a", "b"})); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = c.Doc("notes/merged").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := snap.Data()["a"].(map[string]any); len(a) != 1 || !a["b"].(time.Time).Equal(when) {
+		t.Errorf("merged = %#v", snap.Data())
+	}
+
+	// Two writes to one document in a commit apply in order, by the
+	// read-and-write path.
+	twice := c.Doc("notes/twice")
+	if err := c.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
+		if err := tx.Set(twice, map[string]any{"n": 1}); err != nil {
+			return err
+		}
+		return tx.Update(twice, []firestore.Update{{Path: "n", Value: firestore.Increment(1)}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = c.Doc("notes/twice").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Data()["n"] != int64(2) {
+		t.Errorf("twice: n = %#v, want 2", snap.Data()["n"])
 	}
 }

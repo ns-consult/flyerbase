@@ -339,8 +339,13 @@ type Task struct {
 	// Verification is the verifier's verdict; Findings its reason.
 	Verification map[string]any `json:"verification,omitempty"`
 	Findings     string         `json:"findings,omitempty"`
+	// Attempts is how many earlier tries the task has had: rejected, or
+	// whose claim lapsed.
+	Attempts int `json:"attempts,omitempty"`
 	// Release is why a worker handed the task back.
 	Release map[string]any `json:"release,omitempty"`
+	// Attempts counts earlier tries the verifier rejected.
+	Attempts int `json:"attempts,omitempty"`
 }
 
 // board reads the latest version of every document in the swarm's board
@@ -416,6 +421,9 @@ func boardTask(raw []byte) (Task, bool) {
 	t.Verification, _ = d.New["verification"].(map[string]any)
 	t.Findings, _ = t.Verification["findings"].(string)
 	t.Release, _ = d.New["release"].(map[string]any)
+	if a, ok := d.New["attempts"].([]any); ok {
+		t.Attempts = len(a)
+	}
 	if t.Status == "" {
 		t.Status = "note" // a post without a role is shared state, not a task
 	}

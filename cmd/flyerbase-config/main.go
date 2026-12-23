@@ -24,6 +24,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	identity "github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/config"
@@ -50,11 +51,15 @@ func run() error {
 	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer)")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
+	firebase := identity.RegisterFirebaseFlags(flag.CommandLine)
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	if err := firebase.Check(*issuer); err != nil {
+		return err
 	}
 	if *audience == "" {
 		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
@@ -96,9 +101,11 @@ func run() error {
 	}()
 
 	auth := caller.Authenticator{TrustPayloadHeader: *trustHeader}
+	var flyerbaseTokens *authn.Verifier
 	if *issuer != "" {
-		auth.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
+		flyerbaseTokens = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
 	}
+	firebase.Apply(&auth, js, *project, *env, flyerbaseTokens)
 	if *liveRoles {
 		auth.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
 	}

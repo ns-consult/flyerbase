@@ -9,7 +9,8 @@ export {
   type FlagDetails,
   type RemoteConfigOptions,
 } from "./config.js";
-import { compare, formatFieldPath, inScope, matches, normalize, parseFieldPath } from "./match.js";
+import { compare, DOCUMENT_ID, formatFieldPath, inScope, matches, normalize, parseFieldPath, type FilterShape } from "./match.js";
+export type { FilterShape } from "./match.js";
 import { eventPosition, readEvents } from "./sse.js";
 import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
 
@@ -195,10 +196,33 @@ export type WhereOp =
   | "array-contains"
   | "array-contains-any";
 
+/** A field filter, for or() and and(). */
+export function filter(field: string, op: WhereOp, value: unknown): FilterShape {
+  return { field, op, value };
+}
+
+/** Matches documents that match any of the filters. */
+export function or(...filters: FilterShape[]): FilterShape {
+  return { or: filters };
+}
+
+/** Matches documents that match every filter. */
+export function and(...filters: FilterShape[]): FilterShape {
+  return { and: filters };
+}
+
+/**
+ * The field that filters and orders by the document path, as Firestore's
+ * documentId(). Values are document paths, or ids in a collection query.
+ */
+export function documentId(): string {
+  return DOCUMENT_ID;
+}
+
 interface QueryJSON {
   collection?: string;
   collectionGroup?: string;
-  where?: { field: string; op: WhereOp; value: unknown }[];
+  where?: FilterShape[];
   orderBy?: { field: string; direction: "asc" | "desc" }[];
   limit?: number;
   startAt?: string;
@@ -733,8 +757,12 @@ export class Query {
     protected readonly q: QueryJSON,
   ) {}
 
-  where(field: string, op: WhereOp, value: unknown): Query {
-    return new Query(this.db, { ...this.q, where: [...(this.q.where ?? []), { field, op, value }] });
+  /** Adds a filter: a field, operator and value, or one from or(), and() or filter(). */
+  where(field: string, op: WhereOp, value: unknown): Query;
+  where(f: FilterShape): Query;
+  where(f: string | FilterShape, op?: WhereOp, value?: unknown): Query {
+    const next = typeof f === "string" ? { field: f, op: op!, value } : f;
+    return new Query(this.db, { ...this.q, where: [...(this.q.where ?? []), next] });
   }
   orderBy(field: string, direction: "asc" | "desc" = "asc"): Query {
     return new Query(this.db, { ...this.q, orderBy: [...(this.q.orderBy ?? []), { field, direction }] });
@@ -852,7 +880,7 @@ export class Query {
           data = applyLocal(data, w);
           known = true;
         }
-        if (known && matches(q, data)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, false, true));
+        if (known && matches(q, path, data)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, false, true));
       }
       let undecided = false;
       const cmp = (a: DocumentSnapshot, b: DocumentSnapshot) => {

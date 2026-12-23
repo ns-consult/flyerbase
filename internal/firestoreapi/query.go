@@ -234,7 +234,7 @@ func pastEnd(doc *pb.Document, end *pb.Cursor, orders []*pb.StructuredQuery_Orde
 		if f == nameField {
 			c = strings.Compare(doc.GetName(), v.GetReferenceValue())
 		} else {
-			dv, _ := lookup(doc.GetFields(), strings.Split(f, "."))
+			dv, _ := lookup(doc.GetFields(), fieldSegs(f))
 			c = compareValues(dv, v)
 		}
 		if o.GetDirection() == pb.StructuredQuery_DESCENDING {
@@ -393,7 +393,7 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 				if f == nil {
 					f = a.agg.GetAvg().GetField()
 				}
-				v, ok := lookup(d.GetFields(), strings.Split(fieldPath(f.GetFieldPath()), "."))
+				v, ok := lookup(d.GetFields(), fieldSegs(f.GetFieldPath()))
 				if !ok {
 					continue
 				}

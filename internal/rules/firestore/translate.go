@@ -90,6 +90,8 @@ type entityType struct {
 	Fields *Type
 	// Lookups the type's policies read, by name.
 	lookups map[string]bool
+	// Fields whose size() the rules read, from __sizes__.
+	sizes map[string]bool
 }
 
 type lookup struct {
@@ -99,18 +101,20 @@ type lookup struct {
 }
 
 type translator struct {
-	opts    Options
-	infer   bool
-	types   map[string]*entityType
-	byKey   map[string]*entityType
-	token   *Type
-	params  map[string]bool
-	lookups map[string]*lookup // by key
-	looked  []*lookup
-	rules   []rule
-	matches map[string]Template
-	issues  map[string]Issue
-	report  *Report
+	opts   Options
+	infer  bool
+	types  map[string]*entityType
+	byKey  map[string]*entityType
+	token  *Type
+	params map[string]bool
+	// Wildcards whose size() the rules read.
+	paramSizes map[string]bool
+	lookups    map[string]*lookup // by key
+	looked     []*lookup
+	rules      []rule
+	matches    map[string]Template
+	issues     map[string]Issue
+	report     *Report
 
 	cur          *entityType
 	depth        int
@@ -125,11 +129,11 @@ func fail(format string, args ...any) { panic(bail{fmt.Sprintf(format, args...)}
 func TranslateFile(f *File, opts Options) (*Result, error) {
 	t := &translator{
 		opts: opts, types: map[string]*entityType{}, byKey: map[string]*entityType{},
-		token: tRecord(), params: map[string]bool{}, lookups: map[string]*lookup{},
+		token: tRecord(), params: map[string]bool{}, paramSizes: map[string]bool{}, lookups: map[string]*lookup{},
 		matches: map[string]Template{}, issues: map[string]Issue{},
 		report: &Report{Source: opts.Source},
 	}
-	if f.Version != "2" {
+	if f.Version != "2" && strings.Contains(fmtFile(f), "=**") {
 		t.issue(1, SevApprox, "rules_version is not '2': recursive wildcards are read with version 2 semantics (zero or more segments)")
 	}
 	for _, s := range f.Services {
@@ -142,9 +146,19 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 	if len(t.rules) == 0 {
 		return nil, fmt.Errorf("no allow statements for cloud.firestore found")
 	}
-	// Types: one per match template, plus catch-alls for recursive ones.
+	// Types: one per match template, plus catch-alls for recursive ones. A
+	// recursive wildcard before the end (collection group rules) types the
+	// documents it matches with zero segments.
 	for _, r := range t.rules {
-		t.typeFor(r.tmpl)
+		var tm Template
+		for i, s := range r.tmpl {
+			if !s.Recursive || i == len(r.tmpl)-1 {
+				tm = append(tm, s)
+			}
+		}
+		if len(tm) > 0 {
+			t.typeFor(tm)
+		}
 	}
 
 	// Pass 1 infers attribute types; pass 2 writes policies with them.
@@ -209,11 +223,6 @@ func (t *translator) collect(b *Block, prefix Template, parent *scope) {
 			t.issue(m.Line, SevSkipped, "match %s is not under /databases/{database}/documents", Template(m.Path))
 			continue
 		}
-		for _, s := range path[:max(0, len(path)-1)] {
-			if s.Recursive {
-				t.issue(m.Line, SevSkipped, "recursive wildcard before the end of %s", path)
-			}
-		}
 		t.collectMatch(m, path, inner)
 	}
 }
@@ -249,7 +258,7 @@ func (t *translator) typeFor(tmpl Template) *entityType {
 	for i := 2; t.types[name] != nil; i++ {
 		name = fmt.Sprintf("%s%d", typeName(tmpl), i)
 	}
-	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}}
+	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}, sizes: map[string]bool{}}
 	t.types[name] = et
 	t.byKey[tmpl.key()] = et
 	return et
@@ -303,12 +312,13 @@ func (t *translator) emitAll() string {
 			continue
 		}
 		before := t.untranslated
-		emitted := 0
+		emitted, covered := 0, 0
 		for _, et := range t.sortedTypes() {
 			cs, ok := covers(r.tmpl, et.Tmpl)
 			if !ok {
 				continue
 			}
+			covered++
 			t.cur = et
 			cond := "true"
 			if a.Cond != nil {
@@ -337,9 +347,14 @@ func (t *translator) emitAll() string {
 			b.WriteString(";\n")
 			emitted++
 		}
+		if covered == 0 {
+			t.issue(a.Line, SevSkipped, "match /%s covers no document type", r.tmpl)
+		}
 		switch {
-		case emitted == 0:
+		case emitted == 0 && (t.untranslated > before || covered == 0):
 			rep.Dropped++
+		case emitted == 0:
+			rep.Translated++ // allow ... if false: nothing to permit
 		case t.untranslated > before:
 			rep.Partial++
 		default:
@@ -554,6 +569,9 @@ type val struct {
 	parts  []LookupPart
 	ns     string
 	durLit string
+	// keySet marks a keys() result: keys are unique and sorted, so set
+	// equality is list equality.
+	keySet bool
 }
 
 func (v *val) describe() string {
@@ -879,7 +897,7 @@ func (t *translator) compare(x, y *val, op string) *val {
 		fail("comparing %s with %s", x.describe(), y.describe())
 	}
 	t.unifyPair(x, y)
-	if x.t.Kind == "Set" || x.t.Kind == "Record" {
+	if (x.t.Kind == "Set" && (!x.keySet || !y.keySet)) || x.t.Kind == "Record" {
 		fail("comparing whole lists or maps")
 	}
 	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
@@ -1182,6 +1200,13 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		return expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards)
 	case "size":
+		if recv.docField != nil || recv.docRoot == "resource" || recv.docRoot == "next" {
+			return t.sizeOf(recv)
+		}
+		if recv.param != "" {
+			t.paramSizes[recv.param] = true
+			return expr(attr("context.paramSizes", recv.param), tLong(), []string{"context has paramSizes", has("context.paramSizes", recv.param)})
+		}
 		if recv.k == kExpr && recv.t.Kind == "Set" {
 			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
 		}
@@ -1192,7 +1217,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 	case "keys":
 		if recv.keys != "" {
-			return expr(recv.keys, tSet(tString()), recv.guards, recv.keysGuards)
+			v := expr(recv.keys, tSet(tString()), recv.guards, recv.keysGuards)
+			v.keySet = true
+			return v
 		}
 		fail("keys() of a nested map")
 	case "diff":
@@ -1224,15 +1251,35 @@ func (t *translator) call(c *Call, en *env) *val {
 		fail("map.get() with a computed key")
 	case "matches":
 		if len(args) == 1 && args[0].str != nil && recv.k == kExpr && unify(recv.t, tString(), t.infer) {
-			pat, ok := regexToLike(*args[0].str)
+			pats, ok := regexToLike(*args[0].str)
 			if !ok {
 				fail("regular expression %q is beyond Cedar's like patterns", *args[0].str)
 			}
-			return expr(recv.cedar+" like "+pat, tBool(), recv.guards)
+			alts := make([]string, len(pats))
+			for i, p := range pats {
+				alts[i] = recv.cedar + " like " + p
+			}
+			return expr(paren(strings.Join(alts, " || ")), tBool(), recv.guards)
 		}
 	}
 	fail("method %s() is not translated", m.Name)
 	return nil
+}
+
+// sizeOf reads the size of a document field, or of the document, from
+// __sizes__, which the enforcement point fills in: Cedar cannot count.
+func (t *translator) sizeOf(v *val) *val {
+	doc, name := v.docRoot, "__doc__"
+	if v.docField != nil {
+		doc, name = v.docField.Doc, v.docField.Field
+	}
+	base, guards := "resource", []string{}
+	if doc == "next" || doc == "request" {
+		base, guards = "resource.__next__", []string{"resource has __next__"}
+	}
+	t.cur.sizes[name] = true
+	sz := base + ".__sizes__"
+	return expr(attr(sz, name), tLong(), guards, []string{base + " has __sizes__", has(sz, name)})
 }
 
 func (t *translator) nsCall(name string, c *Call) *val {
@@ -1278,30 +1325,65 @@ func (t *translator) nsCall(name string, c *Call) *val {
 	return nil
 }
 
-var likeSafe = regexp.MustCompile(`^(?:[A-Za-z0-9 _@:/,=#&'"!-]|\\[.\-+@]|\[[.\-+@]\]|\.\*)*$`)
+var likeSafe = regexp.MustCompile(`^(?:[A-Za-z0-9 _@:/,=#&'"!-]\??|\\[.\-+@]|\[[.\-+@]\]|\.\*)*$`)
 
 // regexToLike converts the regular expressions Cedar's like can express:
-// literal text and .* runs. Firestore matches the whole string, as like does.
-func regexToLike(re string) (string, bool) {
+// literal text, .* runs and up to three optional characters (s?), which
+// become alternative patterns. Firestore matches the whole string, as like
+// does.
+func regexToLike(re string) ([]string, bool) {
 	re = strings.TrimSuffix(strings.TrimPrefix(re, "^"), "$")
-	if !likeSafe.MatchString(re) {
-		return "", false
+	if !likeSafe.MatchString(re) || strings.Count(re, "?") > 3 {
+		return nil, false
 	}
-	var b strings.Builder
+	pats := []string{""}
+	add := func(c byte, optional bool) {
+		n := len(pats)
+		for i := 0; i < n; i++ {
+			if optional {
+				pats = append(pats, pats[i])
+			}
+			pats[i] += string(c)
+		}
+	}
 	for i := 0; i < len(re); i++ {
 		switch {
 		case strings.HasPrefix(re[i:], ".*"):
-			b.WriteByte('*')
+			add('*', false)
 			i++
 		case re[i] == '\\':
 			i++
-			b.WriteByte(re[i])
+			add(re[i], false)
 		case re[i] == '[':
-			b.WriteByte(re[i+1])
+			add(re[i+1], false)
 			i += 2
 		default:
-			b.WriteByte(re[i])
+			opt := i+1 < len(re) && re[i+1] == '?'
+			add(re[i], opt)
+			if opt {
+				i++
+			}
 		}
 	}
-	return cedarString(b.String()), true
+	out := make([]string, len(pats))
+	for i, p := range pats {
+		out[i] = cedarString(p)
+	}
+	return out, true
+}
+
+// fmtFile renders the match paths of f, to look for recursive wildcards.
+func fmtFile(f *File) string {
+	var b strings.Builder
+	var walk func(*Block)
+	walk = func(bl *Block) {
+		for _, m := range bl.Matches {
+			b.WriteString(Template(m.Path).String() + "\n")
+			walk(m.Body)
+		}
+	}
+	for _, s := range f.Services {
+		walk(s.Body)
+	}
+	return b.String()
 }

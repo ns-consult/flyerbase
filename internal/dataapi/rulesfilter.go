@@ -79,15 +79,25 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 // planTop plans the rules of top-level collection top; coll names what is
 // queried, for errors.
 func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll string, limit int) (rulesFilter, error) {
-	typ, ok := a.Types[top]
-	if !ok {
-		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, top)
+	var req rules.PlanRequest
+	if a.Firestore != nil {
+		r, err := a.firestorePlan(p, top, coll, limit)
+		if err != nil {
+			return rulesFilter{}, err
+		}
+		req = r
+	} else {
+		typ, ok := a.Types[top]
+		if !ok {
+			return rulesFilter{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, top)
+		}
+		req = rules.PlanRequest{
+			Subject: p.Ref(), Action: "list", ResourceType: typ,
+			Context: map[string]any{"limit": limit},
+			Parents: []rules.Ref{{Type: "Collection", ID: top}},
+		}
 	}
-	plan, err := pl.Plan(ctx, rules.PlanRequest{
-		Subject: p.Ref(), Action: "list", ResourceType: typ,
-		Context: map[string]any{"limit": limit},
-		Parents: []rules.Ref{{Type: "Collection", ID: top}},
-	})
+	plan, err := pl.Plan(ctx, req)
 	if err != nil {
 		return rulesFilter{}, err
 	}

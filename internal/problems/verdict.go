@@ -1,0 +1,107 @@
+package problems
+
+import "time"
+
+// Gate names, in the order a check runs them.
+const (
+	GateApply       = "apply"
+	GateScope       = "scope"
+	GateMustPass    = "must-pass"
+	GateKeepPassing = "keep-passing"
+)
+
+// Verdict is the outcome of checking one hand-in against one task. It
+// names everything the check depended on by hash, so anyone can run it
+// again and get the same answer.
+type Verdict struct {
+	Task    string `json:"task"`
+	Problem string `json:"problem,omitempty"`
+	// Passed is true only when every gate passed.
+	Passed bool `json:"passed"`
+	// Base is the commit checked against; Head is the commit the hand-in
+	// came from, when it was a branch.
+	Base string `json:"base"`
+	Head string `json:"head,omitempty"`
+	// Patch is the hand-in itself.
+	Patch PatchDigest `json:"patch"`
+	// Spec is the task spec and its locked tests.
+	Spec SpecDigest `json:"spec"`
+	// Gates are the gates that ran, in order. A gate that fails stops the
+	// ones after it, except that both test gates come from one run.
+	Gates []Gate `json:"gates"`
+	// Tests are the results of the tests that must pass.
+	Tests []TestResult `json:"tests,omitempty"`
+	// FailedPackages failed for some reason other than a must-pass test.
+	FailedPackages []string  `json:"failedPackages,omitempty"`
+	Runner         Runner    `json:"runner"`
+	Started        time.Time `json:"started"`
+	Finished       time.Time `json:"finished"`
+}
+
+// PatchDigest identifies a hand-in and lists what it changes.
+type PatchDigest struct {
+	SHA256  string   `json:"sha256"`
+	Changed []Change `json:"changed,omitempty"`
+}
+
+// Change is one path a hand-in changes.
+type Change struct {
+	Path string `json:"path"`
+	// Status is A (added), M (modified), D (deleted) or T (type changed).
+	Status string `json:"status"`
+	// Mode is the file's git mode after the change: empty when the change
+	// deletes it.
+	Mode string `json:"mode,omitempty"`
+
+	oldMode string
+}
+
+// SpecDigest identifies the spec and the locked tests a check used.
+type SpecDigest struct {
+	SHA256 string       `json:"sha256"`
+	Tests  []FileDigest `json:"tests,omitempty"`
+}
+
+// FileDigest is a locked test file's destination and pinned hash.
+type FileDigest struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+// Gate is one gate's outcome.
+type Gate struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// TestResult is one must-pass test's result: pass, fail, skip, missing
+// (no result was reported), timeout or build-failed.
+type TestResult struct {
+	Package string  `json:"package"`
+	Test    string  `json:"test"`
+	Result  string  `json:"result"`
+	Elapsed float64 `json:"elapsed,omitempty"`
+	// Output is the test's own output, trimmed, when it didn't pass.
+	Output string `json:"output,omitempty"`
+}
+
+// Runner says where and with what a check ran.
+type Runner struct {
+	// Kind is local, ci or sandbox.
+	Kind string `json:"kind"`
+	// Go is the toolchain version that ran the tests.
+	Go string `json:"go,omitempty"`
+	// Image is the spec's pinned image; a local run doesn't use it.
+	Image string `json:"image,omitempty"`
+}
+
+func (v *Verdict) add(g Gate) {
+	v.Gates = append(v.Gates, g)
+	v.Passed = true
+	for _, g := range v.Gates {
+		if !g.Passed {
+			v.Passed = false
+		}
+	}
+}

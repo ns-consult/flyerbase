@@ -22,6 +22,7 @@ func TestSharedCases(t *testing.T) {
 	var cases struct {
 		Match []struct {
 			caseQuery
+			Path string         `json:"path"`
 			Data map[string]any `json:"data"`
 			Want bool           `json:"want"`
 		} `json:"match"`
@@ -58,7 +59,7 @@ func TestSharedCases(t *testing.T) {
 		return q
 	}
 	for i, c := range cases.Match {
-		if got := Match(norm(c.caseQuery), c.Data); got != c.Want {
+		if got := Match(norm(c.caseQuery), orDefault(c.Path, "c/doc"), c.Data); got != c.Want {
 			t.Errorf("match %d: %v, want %v", i, got, c.Want)
 		}
 	}
@@ -81,4 +82,11 @@ func TestSharedCases(t *testing.T) {
 			t.Errorf("compare %d: %d (ok %v), want %d", i, got, ok, *c.Want)
 		}
 	}
+}
+
+func orDefault(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
 }
