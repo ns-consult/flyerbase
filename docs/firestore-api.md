@@ -28,6 +28,16 @@ In the env chart, set `firestore.enabled`, and `firestore.replicas` for more
 than one replica: the chart then passes the NATS URL, a headless
 `flyerbase-firestore-peers` Service and a PodDisruptionBudget.
 
+At the edge, the `firestore` GRPCRoute and `firestore-web` HTTPRoute in
+[`deploy/gateway/env`](../deploy/gateway/env/routes.yaml) send the gRPC
+methods to port 8091 and the REST and WebChannel paths to port 8092, on the
+env's host, so an SDK points at that host on port 443. Tokens are checked
+there as on the data route ([Edge](edge.md#tokens)): a Flyerbase token, or a
+Firebase ID token with the `deploy/gateway/firebase` component. A server
+using the Admin SDK sends a Flyerbase workload token, since a Google OAuth
+access token is not a JWT the edge can verify. Streams have no request
+timeout, and the edge does not retry, so a write is never sent twice by it.
+
 Open transactions live in memory unless `-nats` is set: then they are kept
 in a NATS key-value bucket (`-txn-bucket`, default `FIRESTORE_TXNS`) for 270
 seconds, as Firestore expires them, so a transaction may read on one replica

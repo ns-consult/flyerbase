@@ -193,3 +193,111 @@ spec:
       backendRefs:
         - name: flyerbase-hosting
           port: 8080
+---
+# Firestore-compatible endpoint (docs/firestore-api.md), gRPC for the Admin,
+# Android, Apple and Node SDKs. Exact methods, so the WebChannel paths
+# below (/google.firestore.v1.Firestore/Listen/channel) stay HTTP. Tokens are
+# checked by the SecurityPolicy in security.yaml, as on the data route; add
+# the deploy/gateway/firebase component for apps that send Firebase ID tokens.
+# The browser SDK sends its token inside the WebChannel request
+# ($httpHeaders), which only the service sees and the Data API verifies.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: firestore
+spec:
+  parentRefs:
+    - name: edge
+      namespace: flyerbase-edge
+  hostnames:
+    - demo-dev.flyerbase.localhost
+  rules:
+    - matches:
+        - method:
+            service: google.firestore.v1.Firestore
+            method: GetDocument
+        - method:
+            service: google.firestore.v1.Firestore
+            method: ListDocuments
+        - method:
+            service: google.firestore.v1.Firestore
+            method: UpdateDocument
+        - method:
+            service: google.firestore.v1.Firestore
+            method: DeleteDocument
+        - method:
+            service: google.firestore.v1.Firestore
+            method: BatchGetDocuments
+        - method:
+            service: google.firestore.v1.Firestore
+            method: BeginTransaction
+        - method:
+            service: google.firestore.v1.Firestore
+            method: Commit
+        - method:
+            service: google.firestore.v1.Firestore
+            method: Rollback
+        - method:
+            service: google.firestore.v1.Firestore
+            method: RunQuery
+        - method:
+            service: google.firestore.v1.Firestore
+            method: RunAggregationQuery
+        - method:
+            service: google.firestore.v1.Firestore
+            method: PartitionQuery
+        - method:
+            service: google.firestore.v1.Firestore
+            method: Write
+        - method:
+            service: google.firestore.v1.Firestore
+            method: Listen
+        - method:
+            service: google.firestore.v1.Firestore
+            method: ListCollectionIds
+        - method:
+            service: google.firestore.v1.Firestore
+            method: BatchWrite
+        - method:
+            service: google.firestore.v1.Firestore
+            method: CreateDocument
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Jwt-Payload
+      backendRefs:
+        - name: flyerbase-firestore
+          port: 8091
+---
+# The same endpoint's REST mapping (firebase/firestore/lite) and the browser
+# SDK's WebChannel streams. Long-lived, like realtime (traffic.yaml).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: firestore-web
+spec:
+  parentRefs:
+    - name: edge
+      namespace: flyerbase-edge
+  hostnames:
+    - demo-dev.flyerbase.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/projects/
+        - path:
+            type: Exact
+            value: /google.firestore.v1.Firestore/Listen/channel
+        - path:
+            type: Exact
+            value: /google.firestore.v1.Firestore/Write/channel
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Jwt-Payload
+      backendRefs:
+        - name: flyerbase-firestore
+          port: 8092
