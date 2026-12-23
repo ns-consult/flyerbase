@@ -270,6 +270,13 @@ const toCached = (s: DocumentSnapshot): CachedDoc => ({ path: s.path, data: s.da
 
 /** The server could not be reached: fetch threw, as it does offline. */
 const unreachable = (e: unknown) => !(e instanceof FlyerbaseError) && !(e instanceof SyntaxError);
+/** A 504: the write may have committed; repeat it with its key to find out. */
+const outcomeUnknown = (e: unknown) => e instanceof FlyerbaseError && e.status === 504;
+
+function newKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}
 
 /** A Flyerbase database. */
 export class Flyerbase {
@@ -337,7 +344,7 @@ export class Flyerbase {
         }
         r = await this.send({ ...w, ifVersion });
       } catch (e) {
-        if (unreachable(e)) {
+        if (unreachable(e) || outcomeUnknown(e)) {
           this.scheduleRetry();
           return;
         }
@@ -472,11 +479,12 @@ export class Flyerbase {
   }
 
   private async sendOrQueue(w: PendingWrite & { ifVersion?: number }): Promise<{ done: Promise<WriteResult> }> {
+    w = { ...w, key: w.key ?? newKey() };
     if ((await this.pendingWrites()).length > 0) return this.enqueue(w);
     try {
       return { done: Promise.resolve(await this.writeNow(w)) };
     } catch (e) {
-      if (unreachable(e)) return this.enqueue(w);
+      if (unreachable(e) || outcomeUnknown(e)) return this.enqueue(w);
       throw e;
     }
   }
@@ -509,10 +517,13 @@ export class Flyerbase {
 
   private send(w: PendingWrite & { ifVersion?: number | "previous" }): Promise<WriteResult> {
     const doc = `/v1/documents/${encodePath(w.path)}`;
-    const h = typeof w.ifVersion === "number" ? ifMatch({ ifVersion: w.ifVersion }) : undefined;
+    const h: Record<string, string> = {
+      ...(typeof w.ifVersion === "number" ? ifMatch({ ifVersion: w.ifVersion }) : {}),
+      ...(w.key ? { "Idempotency-Key": w.key } : {}),
+    };
     switch (w.op) {
       case "create":
-        return this.request("POST", doc, w.data);
+        return this.request("POST", doc, w.data, h);
       case "set":
         return this.request("PUT", doc, w.data, h);
       case "update": {
