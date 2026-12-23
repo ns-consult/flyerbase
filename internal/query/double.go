@@ -2,6 +2,7 @@ package query
 
 import (
 	"math"
+	"slices"
 	"strconv"
 )
 
@@ -29,6 +30,19 @@ const typeDouble = "double"
 func special(v any) (float64, bool) {
 	f, ok := v.(float64)
 	return f, ok && (math.IsNaN(f) || math.IsInf(f, 0))
+}
+
+// isNaN reports whether v is NaN. As in Firestore, NaN orders before every
+// other number, == and != compare it with itself, and in ranges and in lists
+// it matches nothing.
+func isNaN(v any) bool {
+	f, ok := v.(float64)
+	return ok && math.IsNaN(f)
+}
+
+// withoutNaN is a list's values but for NaN.
+func withoutNaN(vs []any) []any {
+	return slices.DeleteFunc(slices.Clone(vs), isNaN)
 }
 
 // spelled is v as JSON holds it, and its type if v is a NaN or an infinity.

@@ -163,7 +163,11 @@ const typeKey = (segs: readonly string[]): string => segs.map((s) => (/^\d+$/.te
 
 const spelled = new Set<unknown>(["NaN", "Infinity", "-Infinity"]);
 
-/** A value as it compares: NaN and the infinities, spelled as strings, are numbers. */
+/**
+ * A value as it compares: NaN and the infinities, spelled as strings, are
+ * numbers. As in Firestore, NaN orders before every other number, == and !=
+ * compare it with itself, and in ranges and in lists it matches nothing.
+ */
 const typed = (v: unknown, type: string | undefined): unknown => (type === "double" && spelled.has(v) ? Number(v) : v);
 
 function lookup(data: Data, field: string, types?: TypeMap): { ok: boolean; value?: unknown } {
@@ -193,19 +197,19 @@ function matchFilter(f: FilterShape, path: string, data: Data, types?: TypeMap):
     case "<=":
     case ">":
     case ">=": {
-      if (!ok || rank(v) !== rank(value)) return false;
+      if (!ok || rank(v) !== rank(value) || Number.isNaN(v) || Number.isNaN(value)) return false;
       const c = compareScalar(v, value);
       return f.op === "<" ? c < 0 : f.op === "<=" ? c <= 0 : f.op === ">" ? c > 0 : c >= 0;
     }
     case "in":
-      return ok && list().some((x) => jsonEqual(x, v));
+      return ok && !Number.isNaN(v) && list().some((x) => jsonEqual(x, v));
     case "not-in":
-      return present && !list().some((x) => jsonEqual(x, v));
+      return present && (Number.isNaN(v) || !list().some((x) => jsonEqual(x, v)));
     // An array's values compare as JSON holds them, without their types.
     case "array-contains":
-      return Array.isArray(v) && v.some((x) => jsonEqual(x, f.value));
+      return Array.isArray(v) && !Number.isNaN(value) && v.some((x) => jsonEqual(x, f.value));
     case "array-contains-any":
-      return Array.isArray(v) && asList(f.value).some((want) => v.some((x) => jsonEqual(x, want)));
+      return Array.isArray(v) && asList(f.value).some((want, i) => !Number.isNaN(list()[i]) && v.some((x) => jsonEqual(x, want)));
   }
   return false;
 }

@@ -73,7 +73,7 @@ describe("value types against the emulator", { skip: pg ? false : "set FLYERBASE
     const q = col.where("owner", "==", "alice").where("title", "==", "doubles").limit(10);
     const find = async (query: typeof q) => (await query.get()).docs.map((d) => d.id).join(" ");
     assert.equal(await find(q.orderBy("score")), "d1 d2 d3 d4 d5");
-    assert.equal(await find(q.where("score", "<", 1)), "d1 d2 d3");
+    assert.equal(await find(q.where("score", "<", 1)), "d2 d3");
     assert.equal(await find(q.where("score", "==", NaN)), "d1");
     assert.equal(await find(q.where("score", "in", [Infinity, "NaN"])), "d4 d5");
     assert.deepEqual((await db.doc("posts/d1").get()).data()?.score, NaN);

@@ -349,7 +349,7 @@ func equalSQL(b *builder, x string, f keys, v any) (string, error) {
 func inSQL(b *builder, x string, f keys, vs []any) (string, error) {
 	var plain []any
 	var ors []string
-	for _, v := range vs {
+	for _, v := range withoutNaN(vs) {
 		if !typeMatters(v) {
 			plain = append(plain, v)
 			continue
@@ -426,11 +426,18 @@ func (c cmp) sql(b *builder) (string, error) {
 			return fmt.Sprintf(`(%s = 3 AND %s %s= %s::text COLLATE "C" AND fb_str(%s) COLLATE "C" %s %s::text COLLATE "C")`,
 				f.rank, f.key, op[:1], b.arg(OrderPrefix(s)), x, op, b.arg(s)), nil
 		}
+		if isNaN(c.value) {
+			return "false", nil
+		}
 		_, k, err := b.valueSQL(c.value)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("(%s = %d AND %s %s %s)", f.rank, r, f.val, op, k.val), nil
+		cond := fmt.Sprintf("%s = %d AND %s %s %s", f.rank, r, f.val, op, k.val)
+		if r == 2 && (c.op == OpLt || c.op == OpLe) {
+			cond += " AND " + f.val + " > 'null'::jsonb" // NaN, which no range holds
+		}
+		return "(" + cond + ")", nil
 	case OpIn, OpNotIn:
 		vs, ok := c.value.([]any)
 		if !ok {
@@ -447,6 +454,9 @@ func (c cmp) sql(b *builder) (string, error) {
 	case OpArrayContains:
 		// Inside an array a NaN or infinity compares as the string that spells
 		// it, as every value in an array compares without its type.
+		if isNaN(c.value) {
+			return "false", nil
+		}
 		el, _ := spelled(c.value)
 		k, err := b.jsonArg(nested(c.field, []any{el}))
 		if err != nil {
@@ -459,7 +469,11 @@ func (c cmp) sql(b *builder) (string, error) {
 		return fmt.Sprintf(`(data @> %[1]s AND CASE WHEN jsonb_typeof(%[2]s) = 'array'
 			THEN EXISTS (SELECT 1 FROM jsonb_array_elements(%[2]s) e WHERE e = %[3]s) ELSE false END)`, k, x, v), nil
 	case OpArrayContainsAny:
-		els, _ := spelledValue(c.value)
+		l, ok := c.value.([]any)
+		if !ok {
+			return "", fmt.Errorf("%w: expected a list", ErrInvalid)
+		}
+		els, _ := spelledValue(withoutNaN(l))
 		vs, err := jsonList(els)
 		if err != nil {
 			return "", err

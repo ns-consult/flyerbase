@@ -40,14 +40,16 @@ func TestSpecialDoublesInQueries(t *testing.T) {
 	}{
 		"asc":             {asc, "z-nan y-ninf x-neg w-zero v-inf u-str t-str"},
 		"desc":            {notes.OrderBy("n", firestore.Desc), "t-str u-str v-inf w-zero x-neg y-ninf z-nan"},
-		"< 0":             {notes.Where("n", "<", 0), "z-nan y-ninf x-neg"},
-		"< inf":           {notes.Where("n", "<", inf), "z-nan y-ninf x-neg w-zero"},
+		"< 0":             {notes.Where("n", "<", 0), "y-ninf x-neg"},
+		"< inf":           {notes.Where("n", "<", inf), "y-ninf x-neg w-zero"},
 		"> -inf":          {notes.Where("n", ">", -inf), "x-neg w-zero v-inf"},
 		"== inf":          {notes.Where("n", "==", inf), "v-inf"},
 		"== string":       {notes.Where("n", "==", "Infinity"), "u-str"},
 		"== nan":          {notes.Where("n", "==", nan), "z-nan"},
 		"!= nan":          {notes.Where("n", "!=", nan), "y-ninf x-neg w-zero v-inf u-str t-str"},
 		"in":              {notes.Where("n", "in", []any{inf, 0, "NaN"}).OrderBy("n", firestore.Asc), "w-zero v-inf t-str"},
+		"in nan":          {notes.Where("n", "in", []any{nan, 0}), "w-zero"},
+		"not-in nan":      {notes.Where("n", "not-in", []any{nan, "NaN"}).OrderBy("n", firestore.Asc), "z-nan y-ninf x-neg w-zero v-inf u-str"},
 		"start at nan":    {asc.StartAt(nan).Limit(2), "z-nan y-ninf"},
 		"start after nan": {asc.StartAfter(nan).Limit(2), "y-ninf x-neg"},
 		"start after inf": {asc.StartAfter(inf), "u-str t-str"},
@@ -64,7 +66,7 @@ func TestSpecialDoublesInQueries(t *testing.T) {
 
 	// A listener orders changes in memory, and refills its window from the
 	// last document's value.
-	it := notes.Where("n", "<=", inf).OrderBy("n", firestore.Asc).Limit(2).Snapshots(ctx)
+	it := notes.Where("n", "!=", 5).OrderBy("n", firestore.Asc).Limit(2).Snapshots(ctx)
 	defer it.Stop()
 	next := func(want string) {
 		t.Helper()

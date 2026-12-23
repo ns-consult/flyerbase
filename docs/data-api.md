@@ -140,7 +140,12 @@ it. `nextCursor` is present when the page is full.
   it sets the direction of the path tie-break, and cursors carry no value for it.
 - **Ordering** follows Firestore: by type first (null, boolean, number, string,
   array, object), then by value, with strings in code point order. A range filter
-  only matches values of its operand's type. `!=` and `not-in` skip documents
+  only matches values of its operand's type. NaN orders before every other
+  number, `==` and `!=` compare it with itself, and no range, `in` or
+  `array-contains` matches it. JSON has no number for NaN and the infinities:
+  a filter spells them as strings and says so in `types`, as in `{"field": "x",
+  "op": "<", "value": "Infinity", "types": {"value": "double"}}` (`"value.0"`
+  for the first of a list). `!=` and `not-in` skip documents
   where the field is missing or null.
 - **Order by** leaves out documents that lack the field. A string orders by its
   first 256 characters; strings alike that far, and arrays or objects over 128

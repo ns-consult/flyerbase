@@ -86,7 +86,7 @@ func matchFilter(f Filter, d Document) bool {
 	case OpNe:
 		return present && !jsonEqual(v, f.Value)
 	case OpLt, OpLe, OpGt, OpGe:
-		if !ok || valueRank(v) != valueRank(f.Value) {
+		if !ok || valueRank(v) != valueRank(f.Value) || isNaN(v) || isNaN(f.Value) {
 			return false
 		}
 		c := compareScalar(v, f.Value)
@@ -100,19 +100,19 @@ func matchFilter(f Filter, d Document) bool {
 		}
 		return c >= 0
 	case OpIn:
-		return ok && containsEqual(f.Value, v)
+		return ok && !isNaN(v) && containsEqual(f.Value, v)
 	case OpNotIn:
-		return present && !containsEqual(f.Value, v)
+		return present && (isNaN(v) || !containsEqual(f.Value, v))
 	case OpArrayContains:
 		arr, isArr := v.([]any)
 		want, _ := spelled(f.Value) // an array's values compare without types
-		return isArr && containsEqual(arr, want)
+		return isArr && !isNaN(f.Value) && containsEqual(arr, want)
 	case OpArrayContainsAny:
 		arr, isArr := v.([]any)
 		if !isArr {
 			return false
 		}
-		for _, want := range asList(f.Value) {
+		for _, want := range withoutNaN(asList(f.Value)) {
 			want, _ = spelled(want)
 			if containsEqual(arr, want) {
 				return true
@@ -163,7 +163,8 @@ func number(v any) (float64, bool) {
 }
 
 // compareScalar orders two values of the same rank (null, boolean, number
-// or string). NaN equals itself and comes before every other number; strings compare by bytes, which is code point order.
+// or string). NaN equals itself and comes before every other number; strings
+// compare by bytes, which is code point order.
 func compareScalar(a, b any) int {
 	switch x := a.(type) {
 	case bool:
