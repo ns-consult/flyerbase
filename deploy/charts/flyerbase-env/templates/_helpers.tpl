@@ -42,7 +42,15 @@ FB_{{ .Values.project | upper | replace "-" "_" }}_{{ .Values.env | upper | repl
 {{- end }}
 {{- end -}}
 
+{{- /*
+Every pod's security settings. enableServiceLinks is off because Kubernetes
+otherwise puts every Service of the namespace in each container's
+environment. Knative makes two or more per revision, and at about 2,200 of
+them no program starts any more: "argument list too long". Nothing here reads
+those variables; the API server's KUBERNETES_SERVICE_HOST stays.
+*/ -}}
 {{- define "fb.podSecurity" -}}
+enableServiceLinks: false
 securityContext:
   runAsNonRoot: true
   seccompProfile:

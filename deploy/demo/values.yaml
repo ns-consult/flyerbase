@@ -114,8 +114,9 @@ checker:
 # The lock assistant (docs/problems.md), on Gemini: it attacks a spec before
 # a person locks it. It works on these three tasks only, and all its attacks
 # together may cost at most lockAssistant.tokens. Each task here spends money.
+# Off since 2026-12-23: the owner's own agent attacks the specs instead.
 lockAssistant:
-  enabled: true
+  enabled: false
   tasks: [stall-pauses-its-task, merge-masks, null-in-lists]
   tokens: 1000000
 
