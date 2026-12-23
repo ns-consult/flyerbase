@@ -17,16 +17,19 @@ import (
 
 // laggingBoard is a Data API whose plain reads don't show what was written
 // after settled: a document reads as it was then, unless the caller asks
-// for a later version (minVersion) or for a strong read. Writes are checked
-// against the newest version.
+// for a later version (minVersion) or for a strong read. A version that isn't
+// written yet times out. Writes are checked against the newest version.
 type laggingBoard struct {
 	mu  sync.Mutex
 	seq uint64
 	// settled is the last version plain reads show.
 	settled uint64
 	docs    map[string][]boardVersion
-	// after runs once, right after the first write to its document.
-	after map[string]func(b *laggingBoard)
+	// collection holds every document.
+	collection string
+	// after runs once, right after the first write to its document, and
+	// beforePause once, right before the first write that would pause it.
+	after, beforePause map[string]func(b *laggingBoard)
 }
 
 type boardVersion struct {
@@ -63,9 +66,9 @@ func (b *laggingBoard) newest(id string) map[string]any {
 func (b *laggingBoard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+	id, ok := strings.CutPrefix(r.URL.Path, "/v1/documents/"+b.collection+"/")
 	vs := b.docs[id]
-	if len(vs) == 0 {
+	if !ok || len(vs) == 0 {
 		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		return
 	}
@@ -73,27 +76,36 @@ func (b *laggingBoard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		read := last
-		if len(vs) > 1 && r.URL.Query().Get("consistency") != "strong" {
+		if r.URL.Query().Get("consistency") != "strong" {
 			want, _ := strconv.ParseUint(r.URL.Query().Get("minVersion"), 10, 64)
+			if want > b.seq {
+				http.Error(w, `{"error":"timed out waiting for the version"}`, http.StatusGatewayTimeout)
+				return
+			}
 			for i := len(vs) - 1; i > 0 && read.version > b.settled && vs[i-1].version >= want; i-- {
 				read = vs[i-1]
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"path": "boards/" + id, "data": read.data, "version": read.version})
+		_ = json.NewEncoder(w).Encode(map[string]any{"path": b.collection + "/" + id, "data": read.data, "version": read.version})
 	case http.MethodPatch:
-		if m := strings.Trim(r.Header.Get("If-Match"), `"`); m != "" && m != strconv.FormatUint(last.version, 10) {
-			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": "version conflict", "path": "boards/" + id, "version": last.version})
-			return
-		}
 		var fields map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&fields)
+		if f := b.beforePause[id]; f != nil && fields["status"] == BoardPaused {
+			delete(b.beforePause, id)
+			f(b)
+			last = b.docs[id][len(b.docs[id])-1]
+		}
+		if m := strings.Trim(r.Header.Get("If-Match"), `"`); m != "" && m != strconv.FormatUint(last.version, 10) {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "version conflict", "path": b.collection + "/" + id, "version": last.version})
+			return
+		}
 		v := b.put(id, fields)
 		if f := b.after[id]; f != nil {
 			delete(b.after, id)
 			f(b)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"path": "boards/" + id, "version": v})
+		_ = json.NewEncoder(w).Encode(map[string]any{"path": b.collection + "/" + id, "version": v})
 	default:
 		http.Error(w, "unexpected "+r.Method, http.StatusMethodNotAllowed)
 	}
@@ -110,10 +122,13 @@ type stallGoal struct {
 	held, late, released string
 }
 
+// stallName is a made-up name of any length: letters, digits, _ and -.
 func stallName() string {
-	b := make([]byte, 12)
-	for i := range b {
-		b[i] = byte('a' + rand.IntN(26))
+	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const all = letters + "0123456789_-"
+	b := []byte{letters[rand.IntN(len(letters))]}
+	for range 5 + rand.IntN(25) {
+		b = append(b, all[rand.IntN(len(all))])
 	}
 	return string(b)
 }
@@ -144,17 +159,20 @@ func (g stallGoal) free() []string {
 // open is every task of the goal that no other member holds.
 func (g stallGoal) open() []string { return append(g.free(), g.released) }
 
-// rejectAndStall has the checker reject task id of a goal that stalls at
-// its first setback, and returns the board and what the tool answered.
-func rejectAndStall(t *testing.T, g stallGoal, id string, maxAttempts int, after func(b *laggingBoard)) (*laggingBoard, map[string]any) {
+// rejectAndStall has the checker reject task id of a goal that is one setback
+// short of a stall, and returns the board and what the tool answered. setup,
+// if not nil, changes the board first.
+func rejectAndStall(t *testing.T, g stallGoal, id string, maxAttempts int, setup func(b *laggingBoard)) (*laggingBoard, map[string]any) {
 	t.Helper()
 	lead, writer, checker, role := stallName(), stallName(), stallName(), stallName()
-	b := &laggingBoard{docs: map[string][]boardVersion{}, after: map[string]func(*laggingBoard){}}
+	maxStalls := 1 + rand.IntN(5)
+	b := &laggingBoard{collection: strings.ToLower(stallName()), docs: map[string][]boardVersion{},
+		after: map[string]func(*laggingBoard){}, beforePause: map[string]func(*laggingBoard){}}
 	list := make([]any, 0, len(g.tasks))
 	for _, task := range g.tasks {
 		list = append(list, task)
 	}
-	b.put(g.id, map[string]any{"role": v1alpha1.RoleLead, "status": BoardClaimed, "tasks": list})
+	b.put(g.id, map[string]any{"role": v1alpha1.RoleLead, "status": BoardClaimed, "tasks": list, "stalls": maxStalls - 1})
 	for _, task := range g.tasks {
 		b.put(task, map[string]any{"parent": g.id, "role": role, "status": BoardOpen})
 	}
@@ -168,15 +186,15 @@ func rejectAndStall(t *testing.T, g stallGoal, id string, maxAttempts int, after
 	b.settled = b.seq
 	b.put(g.late, claimed())
 	b.put(g.released, map[string]any{"status": BoardOpen, "claim": nil})
-	if after != nil {
-		b.after[id] = after
+	if setup != nil {
+		setup(b)
 	}
 	srv := httptest.NewServer(b)
 	t.Cleanup(srv.Close)
 	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: stallName()}, Spec: v1alpha1.SwarmSpec{
 		Members: []v1alpha1.SwarmMember{{Agent: lead, Roles: []string{v1alpha1.RoleLead}}, {Agent: writer, Roles: []string{role}}, {Agent: checker}},
-		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
-		Lead:    &v1alpha1.SwarmLead{Agent: lead, MaxStalls: 1},
+		Board:   v1alpha1.SwarmBoard{Collection: b.collection},
+		Lead:    &v1alpha1.SwarmLead{Agent: lead, MaxStalls: maxStalls},
 		Verify:  &v1alpha1.SwarmVerify{Agent: checker, Per: v1alpha1.VerifyTask, MaxAttempts: maxAttempts},
 	}}
 	tools, err := SwarmTools(sw, checker, nil)
@@ -251,18 +269,49 @@ func TestStallPausesTheRejectedTask(t *testing.T) {
 			}
 		}
 	})
-}
-
-// Pausing goes by the task's state in the log, not by what the rejection
-// wrote: one a member claims right after the rejection stays theirs.
-func TestStallLeavesATaskClaimedMeanwhile(t *testing.T) {
-	g, quick := newStallGoal(), stallName()
-	id := g.free()[rand.IntN(len(g.free()))]
-	b, _ := rejectAndStall(t, g, id, 3, func(b *laggingBoard) {
-		b.put(id, map[string]any{"status": BoardClaimed, "claim": map[string]any{"agent": quick}})
-	})
-	d := b.newest(id)
-	if c, _ := d["claim"].(map[string]any); d["status"] != BoardClaimed || c["agent"] != quick {
-		t.Fatalf("the claimed task is now %v, held by %v", d["status"], d["claim"])
+	// Pausing goes by the task's state in the log when it is paused, so a task
+	// that a member claims meanwhile stays theirs: right after the rejection,
+	// or between the read that shows it open and the write that pauses it.
+	for _, c := range []struct {
+		name     string
+		rejected bool // the claimed task is the rejected one
+		late     bool // claimed right before the write that pauses it
+	}{
+		{"claimed after the rejection", true, false},
+		{"claimed before the pause", true, true},
+		{"another task claimed before the pause", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g, quick := newStallGoal(), stallName()
+			free := g.free()
+			p := rand.Perm(len(free))
+			id, claimed := free[p[0]], free[p[1]]
+			if c.rejected {
+				claimed = id
+			}
+			b, _ := rejectAndStall(t, g, id, 3, func(b *laggingBoard) {
+				claim := func(b *laggingBoard) {
+					b.put(claimed, map[string]any{"status": BoardClaimed, "claim": map[string]any{"agent": quick}})
+				}
+				if c.late {
+					b.beforePause[claimed] = claim
+				} else {
+					b.after[claimed] = claim
+				}
+			})
+			d := b.newest(claimed)
+			// A fix that never tries to pause the task lets nobody in between.
+			if c.late && b.beforePause[claimed] != nil {
+				t.Fatalf("nothing tried to pause task %s of %v, which was open", claimed, g)
+			}
+			if by, _ := d["claim"].(map[string]any); d["status"] != BoardClaimed || by["agent"] != quick {
+				t.Errorf("the claimed task is now %v, held by %v", d["status"], d["claim"])
+			}
+			for _, other := range g.open() {
+				if s := b.newest(other)["status"]; other != claimed && s != BoardPaused {
+					t.Errorf("open task %s of %v is %v, want %s", other, g, s, BoardPaused)
+				}
+			}
+		})
 	}
 }
