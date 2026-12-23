@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
+	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
@@ -59,6 +60,8 @@ func run() error {
 	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer); bearer tokens are verified against its JWKS")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
+	firebaseProject := flag.String("firebase-project", "", "also accept Firebase Auth ID tokens of this Firebase project, mapped to the Flyerbase user linked to them (needs -issuer)")
+	firebaseJWKS := flag.String("firebase-jwks", "", "JWKS URL for Firebase ID tokens (default Google's securetoken keys)")
 	indexFile := flag.String("indexes", "", "composite indexes in firestore.indexes.json format")
 	allowUnindexed := flag.Bool("allow-unindexed", false, "run queries that need a composite index that is not declared (development only)")
 	archiveOn := flag.Bool("archive", false, "copy the commit log to object storage and replay it into new generations (run in one replica, with -materialize)")
@@ -87,6 +90,9 @@ func run() error {
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	if *firebaseProject != "" && *issuer == "" {
+		return errors.New("-firebase-project needs -issuer")
 	}
 	if *audience == "" {
 		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
@@ -296,7 +302,8 @@ func run() error {
 		api.Domain = map[string]dataapi.DomainEvents{*approvals: dataapi.ApprovalEvents}
 	}
 	if *issuer != "" {
-		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
+		api.Verifier = authn.Accept(&authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL},
+			auth.FirebaseTokens(js, *project, *env, *firebaseProject, *firebaseJWKS))
 	}
 	if *liveRoles {
 		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
