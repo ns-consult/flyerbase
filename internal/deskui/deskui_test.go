@@ -21,7 +21,8 @@ func get(t *testing.T, h http.Handler, path string) (*http.Response, string) {
 // policy that lets the page call only the desk and the Auth API.
 func TestPage(t *testing.T) {
 	h := Handler(Config{AuthURL: "https://auth.example.com/", GoogleClientID: "g-123"})
-	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "desk_confirm", "/locks/locks.css": ".card"} {
+	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "desk_confirm", "/shared/desk.css": ".card",
+		"/shared/common.js": "tools/call", "/problems/": `src="problem.js"`, "/problems/problem.js": "desk_status"} {
 		res, body := get(t, h, path)
 		if res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("%s: %d, %q not in it", path, res.StatusCode, want)
@@ -32,7 +33,7 @@ func TestPage(t *testing.T) {
 			t.Fatalf("%s: policy %q", path, csp)
 		}
 	}
-	_, body := get(t, h, "/locks/config.json")
+	_, body := get(t, h, "/shared/config.json")
 	var c clientConfig
 	if err := json.Unmarshal([]byte(body), &c); err != nil || c.AuthURL != "https://auth.example.com" || c.GoogleClientID != "g-123" {
 		t.Fatalf("config %s", body)
@@ -48,7 +49,7 @@ func TestPageWithoutGoogle(t *testing.T) {
 		if csp := res.Header.Get("Content-Security-Policy"); strings.Contains(csp, "google") || !strings.Contains(csp, "connect-src 'self';") {
 			t.Fatalf("%+v: policy %q", c, csp)
 		}
-		if _, body := get(t, h, "/locks/config.json"); strings.TrimSpace(body) != "{}" {
+		if _, body := get(t, h, "/shared/config.json"); strings.TrimSpace(body) != "{}" {
 			t.Fatalf("%+v: config %s", c, body)
 		}
 	}

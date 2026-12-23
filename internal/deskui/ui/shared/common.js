@@ -1,0 +1,129 @@
+// Shared by the desk's pages: the element helper, calls to the desk's MCP
+// tools as plain JSON-RPC POSTs with the person's token, and sign-in (a
+// pasted token, or Google through the Auth API's token exchange). Every
+// value from the desk is set with textContent.
+"use strict";
+
+const TOKEN = "flyerbase.locks.token", REFRESH = "flyerbase.locks.refresh";
+let config = {}, tools = new Set(), error = "";
+// page.start runs the page again, after a sign-in or a sign-out.
+const page = { start: async () => {} };
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false && k !== "") e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+
+// rpc calls one desk tool. A refusal comes back as an Error with the
+// desk's own words.
+let rpcId = 0;
+async function rpc(method, params) {
+  const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+  const tok = sessionStorage.getItem(TOKEN);
+  if (tok) headers.Authorization = "Bearer " + tok;
+  const res = await fetch(new URL("../mcp", location.href), { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }) });
+  if (res.status === 401 && tok && await refresh()) return rpc(method, params);
+  if (res.status === 401) { sessionStorage.removeItem(TOKEN); throw new Error("Your sign-in ran out. Sign in again."); }
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body) throw new Error(`The desk answered ${res.status}.`);
+  if (body.error) throw new Error(body.error.message || "The desk refused.");
+  return body.result;
+}
+
+async function call(name, args) {
+  const r = await rpc("tools/call", { name, arguments: args });
+  const text = (r.content || []).map((c) => c.text || "").join(" ");
+  if (r.isError) throw new Error(text || "The desk refused.");
+  return r.structuredContent || JSON.parse(text);
+}
+
+async function refresh() {
+  const rt = sessionStorage.getItem(REFRESH);
+  if (!rt || !config.authUrl) return false;
+  const r = await fetch(config.authUrl + "/v1/token", { method: "POST", body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: rt }) });
+  if (!r.ok) { sessionStorage.removeItem(REFRESH); return false; }
+  sessionStorage.setItem(TOKEN, (await r.json()).access_token);
+  return true;
+}
+
+// Google signs the person in; the Auth API swaps Google's ID token for a
+// Flyerbase one. The page keeps it for this tab only.
+async function exchange(googleToken) {
+  const r = await fetch(config.authUrl + "/v1/token", { method: "POST", body: new URLSearchParams({
+    grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+    subject_token: googleToken, subject_token_type: "urn:ietf:params:oauth:token-type:id_token" }) });
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) { error = "Sign-in failed: " + (b.error_description || r.status); page.start(); return; }
+  sessionStorage.setItem(TOKEN, b.access_token);
+  if (b.refresh_token) sessionStorage.setItem(REFRESH, b.refresh_token);
+  await page.start();
+}
+
+function signOut() {
+  sessionStorage.removeItem(TOKEN); sessionStorage.removeItem(REFRESH);
+  if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
+  page.start();
+}
+
+function renderWho() {
+  const box = document.getElementById("who");
+  if (sessionStorage.getItem(TOKEN)) {
+    box.replaceChildren(el("span", { text: page.signedIn ? page.signedIn() : "Signed in." }),
+      el("button", { class: "btn", type: "button", text: "Sign out", onclick: signOut }));
+    return;
+  }
+  const paste = el("input", { type: "password", placeholder: "or paste your Flyerbase token", "aria-label": "Flyerbase token", autocomplete: "off" });
+  paste.addEventListener("change", () => { if (paste.value.trim()) { sessionStorage.setItem(TOKEN, paste.value.trim()); page.start(); } });
+  const g = el("div", { id: "gsi" });
+  box.replaceChildren(el("span", { text: "Viewing as a guest." }), g, paste);
+  if (config.googleClientId) loadGoogle(g);
+}
+
+let gsiLoading = null;
+function loadGoogle(slot) {
+  gsiLoading = gsiLoading || new Promise((ok, fail) => {
+    const s = el("script", { src: "https://accounts.google.com/gsi/client", async: true });
+    s.addEventListener("load", ok); s.addEventListener("error", fail);
+    document.head.append(s);
+  });
+  gsiLoading.then(() => {
+    google.accounts.id.initialize({ client_id: config.googleClientId, callback: (r) => exchange(r.credential) });
+    google.accounts.id.renderButton(slot, { theme: "filled_black", size: "medium", text: "signin_with" });
+  }).catch(() => slot.replaceChildren(el("span", { class: "muted", text: "Google sign-in didn't load." })));
+}
+
+function ago(t) {
+  const s = Math.round((Date.now() - new Date(t)) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  if (s < 86400) return Math.round(s / 3600) + "h ago";
+  return Math.round(s / 86400) + "d ago";
+}
+
+// problemList reads the problems this caller can see, and picks the one in
+// ?problem=, else the first.
+async function problemList() {
+  const list = await rpc("tools/list", {});
+  tools = new Set((list.tools || []).map((t) => t.name));
+  const ps = (await call("desk_problems", {})).problems || [];
+  const want = new URLSearchParams(location.search).get("problem");
+  return { problems: ps, problem: (ps.find((p) => p.id === want) || ps[0] || {}).id || want || "" };
+}
+
+async function loadConfig() {
+  try { config = await (await fetch("../shared/config.json")).json(); } catch { config = {}; }
+}
+
+// safeLink is an https link from the desk, or nothing.
+function safeLink(u, text) {
+  try { const x = new URL(u); if (x.protocol === "https:") return el("a", { href: x.href, rel: "noopener noreferrer", target: "_blank", text }); } catch { /* not a URL */ }
+  return el("span", { class: "mono", text: u });
+}
