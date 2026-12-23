@@ -380,8 +380,21 @@ toolchain, git and this repository's modules, since a check can't download
 any. A base whose `go.mod` needs a module the image lacks waits for the next
 image, which `images.yml` builds whenever main's Go code or `go.mod` changes.
 [`hack/checker-image-smoke.sh`](../hack/checker-image-smoke.sh) checks real
-hand-ins in the image with a read-only root, under gVisor in CI. The warm
-pool in the chart is still to come (issue #345).
+hand-ins in the image with a read-only root, under gVisor in CI.
+
+The `flyerbase-env` chart runs the checker with `checker.enabled`, for the
+`checker.problems` whose hand-ins are pull requests on
+`checker.repository`. It is off by default, and `checker.warmPool` is 0
+unless set. With no warm pool the chart keeps no executor pod waiting, and
+each check starts its own pod, so the checker costs nothing while nobody
+hands in. The executor pods run under `checker.runtimeClassName`, gVisor by
+default. They have no egress at all, not even DNS, and only the checker may
+connect to them. They get no service account token and have a read-only
+root, with a disk-backed `/work` of `checker.workdirSize` for the
+checkouts, the build cache and the test binaries. The checker itself gets no
+cloud credentials: it fetches pull requests over https, claims pods with a
+Role that covers only claims in its namespace, and writes verdicts with its
+own token, which needs the `checker` role in the Auth API's config.
 
 - **A pod gets only what the check needs.** The base commit comes as a pack
   of its tree, with none of the repository's history. The hand-in comes as
