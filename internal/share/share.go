@@ -57,6 +57,10 @@ type Share struct {
 	// Principals are the kinds of the grantee's callers it admits. Empty
 	// means users only.
 	Principals []string `json:"principals,omitempty"`
+	// Type is the collection's rules entity type, such as Product. The env
+	// chart fills it in from data.types. It is required with When, which
+	// reads the document's attributes.
+	Type string `json:"type,omitempty"`
 	// When is an optional Cedar condition on the shared document, ANDed
 	// into the permit the rules engine generates for the share.
 	When string `json:"when,omitempty"`
@@ -143,6 +147,12 @@ func (s *Set) validate() error {
 		names[sh.Name] = true
 		if !identRE.MatchString(sh.Collection) {
 			return bad("collection must be one top-level collection id, such as products")
+		}
+		if sh.Type != "" && !identRE.MatchString(sh.Type) {
+			return bad("type must be an entity type name, such as Product")
+		}
+		if sh.When != "" && sh.Type == "" {
+			return bad("when needs the collection's entity type in type")
 		}
 		if len(sh.To) == 0 {
 			return bad("to names no project environment")
