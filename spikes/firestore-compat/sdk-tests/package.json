@@ -1,0 +1,15 @@
+{
+  "name": "firestore-compat-sdk-tests",
+  "private": true,
+  "type": "module",
+  "description": "Unchanged Firebase SDKs against the firestore-compat spike",
+  "scripts": {
+    "test": "node --test admin.test.mjs client.test.mjs lite.test.mjs browser.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "firebase": "13.5.1",
+    "firebase-admin": "14.7.0",
+    "playwright": "1.63.0"
+  }
+}
