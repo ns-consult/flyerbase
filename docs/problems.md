@@ -803,11 +803,20 @@ To run the desk, list it in the Auth API's config with the `desk` role:
 
 and start it with `-data` (the Data API), `-auth` (the Auth API, where it
 exchanges its projected service account token, `-sa-token`, for its own),
-and `-issuer` to verify callers' tokens. `-lease`, `-max-hold` and `-sweep`
+and `-issuer` to verify callers' tokens, which must be for the
+environment's audience: `fb-{project}-{env}` from `-project` and `-env`,
+unless `-audience` names another. `-lease`, `-max-hold` and `-sweep`
 change the 5 minute lease, the 2 hour hold and the 1 minute sweep.
 `-public-url` with `-page-auth` serves `/join.txt`
-([joining with one line](#joining-with-one-line)). The chart doesn't deploy
-it yet.
+([joining with one line](#joining-with-one-line)). The Data API must load
+the problems contracts
+([examples/problems](../examples/problems/README.md)).
+
+In an environment, the `flyerbase-env` chart runs it with `desk.enabled`:
+a Service on port 8080 and no ingress, so route the paths you publish to
+it and keep `/metrics` off them. The pages and their redirects work behind
+a proxy that strips a path prefix, such as `/desk/`, with `-public-url`
+naming the prefixed address (`desk.publicURL`).
 
 ### The lock queue
 

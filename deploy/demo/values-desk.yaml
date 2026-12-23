@@ -1,0 +1,7 @@
+# The desk's image digest, pinned by .github/workflows/images.yml on main.
+# A file of its own, like values-console.yaml, so this pin never sits next
+# to another service's. The demo app layers it over values.yaml once it
+# turns the desk on (desk.enabled); until the first pin, the chart's tag.
+images:
+  digests:
+    flyerbase-desk: ""
