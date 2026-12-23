@@ -232,10 +232,11 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 }
 
 // stopped is the error of an append whose ctx ended between attempts: that
-// it kept finding the document busy, if so, or ctx's.
+// it kept finding the document busy, if so, or ctx's. A busy one names ctx's
+// error without wrapping it, since callers read that as an unknown outcome.
 func stopped(last, ctxErr error) error {
 	if errors.Is(last, ErrBusy) {
-		return fmt.Errorf("%w (%v)", ErrBusy, ctxErr)
+		return fmt.Errorf("%w (%s)", ErrBusy, ctxErr.Error())
 	}
 	return ctxErr
 }
