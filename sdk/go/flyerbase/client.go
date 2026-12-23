@@ -34,9 +34,10 @@ func StaticToken(tok string) TokenSource {
 
 // Client talks to one Data API.
 type Client struct {
-	url   string
-	token TokenSource
-	http  *http.Client
+	url      string
+	realtime string
+	token    TokenSource
+	http     *http.Client
 }
 
 // Option configures a Client.
