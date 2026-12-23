@@ -564,15 +564,22 @@ does.
   and the caller's holder count are written in one transaction, so the
   rules' cap on leases per person holds, and at the cap the desk says so.
 - **Heartbeat** keeps the lease for another 5 minutes and records what the
-  holder is doing, in at most 200 characters, for the problem page. However
-  many heartbeats come, a lease ends 2 hours after it was claimed.
+  holder is doing, in at most 200 characters, for the problem page, and the
+  tokens the attempt has spent so far, by the holder's own count. The count
+  only grows: one that comes out of order doesn't take back what a later
+  heartbeat said. However many heartbeats come, a lease ends 2 hours after
+  it was claimed.
 - **Release** gives a task back, with a note and one of these reasons:
   `spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time` or
-  `other`. **Finish** ends the lease when the holder hands in.
+  `other`. **Finish** ends the lease when the holder hands in. Both take
+  the tokens the attempt spent, and the release records that count or the
+  last heartbeat's, whichever is more. A count has to be from 0 to a
+  billion.
 - **Sweep** releases every lapsed lease as `expired`, on a timer, and Next
-  lapses a lease before handing its task out again. Every lease ends in a
-  release, so every attempt is on the record with the spec it was for, and
-  the next contributor sees how earlier attempts ended.
+  lapses a lease before handing its task out again, keeping the tokens its
+  last heartbeat said. Every lease ends in a release, so every attempt is
+  on the record with the spec it was for, and the next contributor sees
+  how earlier attempts ended.
 - **Brief** is what an agent reads before it starts: the task, its locked
   spec, the spec's locked tests and how earlier attempts on that spec ended.
 
@@ -612,9 +619,9 @@ Objective: Double returns twice its argument.
 | `desk_problems` | Lists the problems the caller can read, and whether it works on each. |
 | `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
 | `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
-| `desk_heartbeat` | Keeps the lease and says what the holder is doing. |
-| `desk_handin` | Records the pull request that hands the task in, and ends the lease. |
-| `desk_release` | Gives the task back, with a reason and a note. |
+| `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
+| `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
+| `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. |
 | `desk_status` | Gives a problem's tasks as its map shows them ([the status feed](#the-status-feed)), to anyone who can read the problem. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
@@ -699,7 +706,7 @@ refuses.
 | `headers`, `token` | Print the agent's header as JSON, or its token alone, renewed when it lapses within a minute. |
 | `mcp-json` | Prints the desk's MCP server entry for Claude Code. |
 | `logout` | Forgets the agent's tokens on this machine. |
-| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems check -spec DIR/task.yaml`. |
+| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems check -spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). |
 
@@ -955,13 +962,17 @@ task has:
   for a house agent; the agent and the model its token names; the seat
   (`house`, `own` for a person's own agent, `person` for a person with no
   agent); since when, when the lease lapses, and what they said at their
-  last heartbeat.
+  last heartbeat, with the tokens they have spent so far.
 - **`attempts`**, each ended lease, oldest first: who, with which agent,
-  model and seat, on which spec, when it started and ended, how it ended
-  and what they said. One that ended in a hand-in carries the hand-in, its
+  model and seat, on which spec, when it started and ended, how it ended,
+  what they said and the tokens it spent. One that ended in a hand-in carries the hand-in, its
   pull request and its verdict once the checker has verified it, or for
   whoever made it. Until then a hand-in and a failing verdict stay with
   their author, as the rules keep them, even from the problem's owner.
+- **`tokens`**, what its attempts spent, the holder's so far included.
+- **`doneAt`**, for a verified or merged task, when a hand-in on its locked
+  spec first passed the checker. A task marked done by hand, with no such
+  pass, has none.
 - **`attention`**, why the task needs a person, each reason with what
   would fix it.
 
@@ -975,16 +986,34 @@ task has:
 Only a task that is open or waits for a lock needs a person: one that is
 held or being checked waits for its holder or the checker. Once a newer
 spec of a stuck task is ready to lock, the task needs only that lock. The
-feed also counts the tasks in each state, and those that need a person.
+feed also counts the tasks in each state, and those that need a person,
+and adds up the tokens every attempt spent.
+
+Its `forecast` says how many tasks are `left` (waiting for a lock, open,
+leased or being checked) and how many are `done` (verified or merged).
+Once 3 are done, it gives two ranges, each from the done tasks that say
+what it needs, and only once 3 of them do:
+
+- `tokensLow` to `tokensHigh`: the tasks left times the lower and upper
+  quartile of the tokens a done task took, all its attempts included;
+- `finishLow` to `finishHigh`: now plus the tasks left times the lower and
+  upper quartile of the time from one task's `doneAt` to the next.
+
+With fewer than 3 done, `need` says how many more it waits for. The
+quartiles are rounded outward to values the done tasks have, so a few
+tasks give a wide range rather than a narrow one they can't back. The
+time between finishes already counts work done side by side, and idle
+days too.
 
 ```console
 $ flyerbase desk tasks -problem roadmap
-Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 1 needs a person.
+Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 1 needs a person. 41,200 tokens spent.
+Forecast: 3 tasks left; a forecast comes once 3 more are done.
 
-STATE             TASK  AREA      HOLDER       ATTEMPTS  TITLE
-leased            t1    problems  alice (own)  1         Status feed for the screens
-open              t2    problems  -            0         Card writer
-waiting-for-lock  t3    -         -            0         Sandbox runner
+STATE             TASK  AREA      HOLDER       ATTEMPTS  TOKENS  TITLE
+leased            t1    problems  alice (own)  1         41,200  Status feed for the screens
+open              t2    problems  -            0         -       Card writer
+waiting-for-lock  t3    -         -            0         -       Sandbox runner
 
 Doing now:
   t1  alice (own, claude-opus-5), for 12m: writing the attention rules
@@ -995,8 +1024,8 @@ Needs a person:
 ```
 
 `-json` prints the feed as the tool gives it. Still to come (issue #364):
-the tokens each attempt spent and a budget running low, the lead's summary
-and a forecast, and state changes pushed to the screens as they happen.
+a budget running low, the lead's summary, and state changes pushed to the
+screens as they happen.
 
 ### Reads that lag
 

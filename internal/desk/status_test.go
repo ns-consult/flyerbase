@@ -3,6 +3,7 @@ package desk
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -86,6 +87,12 @@ func update(path string, data map[string]any) dataapi.BatchWrite {
 // and ends l as handed in.
 func (w *world) handIn(claims caller.Claims, c Caller, l Lease, pr string) string {
 	w.t.Helper()
+	return w.handInSpent(claims, c, l, pr, 0)
+}
+
+// handInSpent is handIn for an attempt that says it spent tokens.
+func (w *world) handInSpent(claims caller.Claims, c Caller, l Lease, pr string, tokens int64) string {
+	w.t.Helper()
 	id := l.Task + "-" + strconv.FormatInt(l.ClaimedAt.UnixNano(), 10)
 	data := map[string]any{"problem": l.Problem, "task": l.Task, "specHash": l.SpecHash, "patch": pr, "createdAt": stamp(w.now())}
 	if c.Person != "" {
@@ -95,7 +102,7 @@ func (w *world) handIn(claims caller.Claims, c Caller, l Lease, pr string) strin
 		data["agent"] = c.Agent
 	}
 	w.write(claims, create("handins/"+id, data))
-	if err := w.desk.Finish(context.Background(), c, l.Task, "handed in as handins/"+id); err != nil {
+	if err := w.desk.Finish(context.Background(), c, l.Task, "handed in as handins/"+id, tokens); err != nil {
 		w.t.Fatal(err)
 	}
 	return id
@@ -143,7 +150,7 @@ func TestStatus(t *testing.T) {
 	cc := Caller{Person: "alice", Agent: "cc", Model: "claude-opus-5"}
 	l := w.next(cc)
 	w.advance(time.Minute)
-	if _, err := w.desk.Heartbeat(ctx, cc, "t1", "writing Double"); err != nil {
+	if _, err := w.desk.Heartbeat(ctx, cc, "t1", "writing Double", 0); err != nil {
 		t.Fatal(err)
 	}
 	st = owner(func(st Status) bool { h := taskIn(t, st, "t1").Holder; return h != nil && h.Doing == "writing Double" })
@@ -196,7 +203,13 @@ func TestStatus(t *testing.T) {
 	}
 	id3 := w.handIn(house, hc, l3, "https://github.com/o/r/pull/8")
 	w.waitFor(w.desk.Data, "releases", "task", "t3", 1)
+	w.advance(time.Minute)
 	w.verdict(l3, id3, "pass")
+	vd, err := w.desk.Data.Get(ctx, "verdicts/"+id3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passedAt := bornAt(vd) // when the log took the verdict
 	for _, who := range []struct {
 		claims caller.Claims
 		c      Caller
@@ -208,6 +221,15 @@ func TestStatus(t *testing.T) {
 		if a := t3.Attempts[0]; a.Holder != "agent:house" || a.Agent != "house" || a.Model != "house-1" || a.Seat != SeatHouse ||
 			a.Handin != id3 || a.Patch != "https://github.com/o/r/pull/8" || a.Verdict != "pass" || !a.Verified {
 			t.Fatalf("%s sees %+v", who.c.Person, a)
+		}
+		// It was done when it passed; t1's failing verdict doesn't make it
+		// done.
+		st := w.feed(&who.claims, who.c, "p1", nil)
+		if d := taskIn(t, st, "t3").DoneAt; !d.Equal(passedAt) || !taskIn(t, st, "t1").DoneAt.IsZero() {
+			t.Fatalf("%s sees t3 done at %v, t1 at %v", who.c.Person, d, taskIn(t, st, "t1").DoneAt)
+		}
+		if f := st.Forecast; f.Done != 1 || f.Left != 2 || f.Need != 2 || f.TokensHigh != 0 || !f.FinishHigh.IsZero() {
+			t.Fatalf("forecast %+v", f)
 		}
 	}
 
@@ -230,7 +252,7 @@ func TestStatus(t *testing.T) {
 	w.spec("p1", "t3", "s-t3-2", stricter)
 	w.lock("p1", "t3", "s-t3-2", stricter, 20)
 	t3 := taskIn(t, owner(func(st Status) bool { return taskIn(t, st, "t3").Spec == "s-t3-2" }), "t3")
-	if t3.State != StateOpen || len(t3.Attempts) != 1 || t3.SpecHash != sum(stricter) {
+	if t3.State != StateOpen || len(t3.Attempts) != 1 || t3.SpecHash != sum(stricter) || !t3.DoneAt.IsZero() {
 		t.Fatalf("t3 after a new lock: %+v", t3)
 	}
 
@@ -256,6 +278,180 @@ func TestStatus(t *testing.T) {
 	st = owner(nil)
 	if got := states(st); got != "t1=open t2=closed t3=merged" || st.Counts[StateMerged] != 1 || st.Counts[StateClosed] != 1 {
 		t.Fatalf("states %s, counts %v", got, st.Counts)
+	}
+	// Merged by hand, after its pass on a spec a newer lock replaced: done,
+	// but not when.
+	if t3 := taskIn(t, st, "t3"); !t3.DoneAt.IsZero() || st.Forecast.Done != 1 || st.Forecast.Left != 1 {
+		t.Fatalf("merged t3 %+v, forecast %+v", t3, st.Forecast)
+	}
+}
+
+// A count of tokens reads as 0 unless it is a whole number of tokens from
+// 1 to MaxAttemptTokens.
+func TestTokensOf(t *testing.T) {
+	for v, want := range map[any]int64{nil: 0, 0.0: 0, 1.0: 1, 4200.0: 4200, -3.0: 0, 2e9: 0, float64(MaxAttemptTokens): MaxAttemptTokens, "12": 0} {
+		m := map[string]any{"tokens": v}
+		if v == nil {
+			m = map[string]any{}
+		}
+		if got := tokensOf(m, "tokens"); got != want {
+			t.Errorf("tokensOf(%v) = %d, want %d", v, got, want)
+		}
+	}
+}
+
+// Each attempt says what it spent, by its holder's own count: the most a
+// heartbeat said, or what the release said if that was more, so a lease
+// that lapses keeps its last heartbeat's count. Tasks and the problem add
+// them up, the holder's count so far included, and a count out of range
+// is refused.
+func TestStatusTokens(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	owner := func(ok func(Status) bool) Status { return w.feed(&olivia, Caller{Person: "olivia"}, "p1", ok) }
+	cc := Caller{Person: "alice", Agent: "cc", Model: "claude-opus-5"}
+	if l := w.next(cc); l.Task != "t1" {
+		t.Fatalf("cc got %s", l.Task)
+	}
+	for _, n := range []int64{100, 40} {
+		if _, err := w.desk.Heartbeat(ctx, cc, "t1", "counting", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hb, err := w.desk.Heartbeat(ctx, cc, "t1", "", 0); err != nil || hb.Tokens != 100 {
+		t.Fatalf("a heartbeat with no count: %+v, %v", hb, err)
+	}
+	st := owner(func(st Status) bool { h := taskIn(t, st, "t1").Holder; return h != nil && h.Tokens == 100 })
+	if t1 := taskIn(t, st, "t1"); t1.Tokens != 100 || st.Tokens != 100 {
+		t.Fatalf("while held: task %+v, problem %d", t1, st.Tokens)
+	}
+	for _, bad := range []int64{-1, MaxAttemptTokens + 1} {
+		if _, err := w.desk.Heartbeat(ctx, cc, "t1", "", bad); err == nil || !strings.Contains(err.Error(), "tokens "+strconv.FormatInt(bad, 10)+": want 0 to") {
+			t.Errorf("heartbeat with %d: %v", bad, err)
+		}
+		if err := w.desk.Release(ctx, cc, "t1", WhyOther, "", bad); err == nil || !strings.Contains(err.Error(), "want 0 to") {
+			t.Errorf("release with %d: %v", bad, err)
+		}
+		if err := w.desk.Finish(ctx, cc, "t1", "", bad); err == nil || !strings.Contains(err.Error(), "want 0 to") {
+			t.Errorf("finish with %d: %v", bad, err)
+		}
+	}
+	// It gives the task back saying it spent less than its heartbeat did:
+	// the heartbeat's count stands.
+	if err := w.desk.Release(ctx, cc, "t1", WhyTooBig, "", 80); err != nil {
+		t.Fatal(err)
+	}
+	spent := map[string][]int64{"t1": {100}} // task -> each attempt's tokens, oldest first
+	// Bob's lease lapses after one heartbeat, whose count the sweep keeps.
+	w.advance(time.Second)
+	lb := w.next(bob)
+	if _, err := w.desk.Heartbeat(ctx, bob, lb.Task, "", 30); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	w.advance(DefaultLease + time.Second)
+	if n, err := w.desk.Sweep(ctx, "p1"); err != nil || n != 1 {
+		t.Fatalf("sweep: %d, %v", n, err)
+	}
+	spent[lb.Task] = append(spent[lb.Task], 30)
+	// The house agent hands a task in, saying more than its heartbeat did.
+	w.advance(time.Second)
+	hc := Caller{Agent: "house", Model: "house-1"}
+	lh := w.next(hc)
+	if _, err := w.desk.Heartbeat(ctx, hc, lh.Task, "", 200); err != nil {
+		t.Fatal(err)
+	}
+	w.handInSpent(house, hc, lh, "https://github.com/o/r/pull/8", 500)
+	spent[lh.Task] = append(spent[lh.Task], 500)
+	w.waitFor(w.desk.Data, "releases", "problem", "p1", 3)
+	st = owner(func(st Status) bool { return st.Tokens == 630 })
+	for task, want := range spent {
+		ts := taskIn(t, st, task)
+		var got []int64
+		var total int64
+		for _, a := range ts.Attempts {
+			got, total = append(got, a.Tokens), total+a.Tokens
+		}
+		if !slices.Equal(got, want) || ts.Tokens != total {
+			t.Errorf("%s: attempts spent %v, want %v; task total %d", task, got, want, ts.Tokens)
+		}
+	}
+	if a := taskIn(t, st, lb.Task).Attempts; a[len(a)-1].Outcome != ReasonExpired && lb.Task != lh.Task {
+		t.Errorf("bob's attempt %+v", a)
+	}
+}
+
+// A forecast needs MinForecast done tasks. Each range comes from the done
+// tasks that say what it needs, in quartiles of what they took, times the
+// tasks left; closed tasks count as neither.
+func TestForecast(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	done := func(tokens int64, hours int) TaskStatus {
+		ts := TaskStatus{State: StateVerified, Tokens: tokens}
+		if hours >= 0 {
+			ts.DoneAt = now.Add(time.Duration(-hours) * time.Hour)
+		}
+		return ts
+	}
+	left := []TaskStatus{{State: StateOpen, Tokens: 7}, {State: StateLeased}, {State: StateNoLock}, {State: StateChecking}, {State: StateClosed, Tokens: 9}}
+	cases := []struct {
+		name  string
+		tasks []TaskStatus
+		want  Forecast
+	}{
+		{"nothing done", left, Forecast{Left: 4, Need: 3}},
+		{"two done", append([]TaskStatus{done(10, 3), {State: StateMerged}}, left...), Forecast{Left: 4, Done: 2, Need: 1}},
+		{"three done", append([]TaskStatus{done(100, 6), done(900, 5), done(200, 3)}, left...),
+			Forecast{Left: 4, Done: 3, TokensLow: 400, TokensHigh: 3600, FinishLow: now.Add(4 * time.Hour), FinishHigh: now.Add(8 * time.Hour)}},
+		{"five done", append([]TaskStatus{done(20, 3), done(50, 9), done(30, 2), done(10, 8), done(40, 6)}, left[:1]...),
+			Forecast{Left: 1, Done: 5, TokensLow: 20, TokensHigh: 40, FinishLow: now.Add(time.Hour), FinishHigh: now.Add(3 * time.Hour)}},
+		{"done tasks that don't say", append([]TaskStatus{done(0, 3), done(100, -1), done(200, 2), {State: StateMerged}}, left[:1]...),
+			Forecast{Left: 1, Done: 4}},
+		{"only some say", append([]TaskStatus{done(0, 3), done(100, -1), done(200, 2), {State: StateMerged, Tokens: 300}}, left[:1]...),
+			Forecast{Left: 1, Done: 4, TokensLow: 100, TokensHigh: 300}},
+		{"nothing left", []TaskStatus{done(1, 3), done(2, 2), done(3, 1), {State: StateClosed}}, Forecast{Done: 3}},
+	}
+	for _, c := range cases {
+		if got := forecast(c.tasks, now); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestQuartiles(t *testing.T) {
+	for _, c := range []struct {
+		in        []int
+		low, high int
+	}{
+		{[]int{5}, 5, 5}, {[]int{2, 1}, 1, 2}, {[]int{3, 1, 2}, 1, 3}, {[]int{4, 3, 2, 1}, 1, 4},
+		{[]int{5, 4, 3, 2, 1}, 2, 4}, {[]int{9, 1, 8, 2, 7, 3, 6, 4, 5}, 3, 7},
+	} {
+		in := slices.Clone(c.in)
+		if low, high := quartiles(c.in); low != c.low || high != c.high || !slices.Equal(in, c.in) {
+			t.Errorf("quartiles(%v) = %d, %d, want %d, %d", in, low, high, c.low, c.high)
+		}
+	}
+}
+
+// A done task was done when a hand-in on its locked spec first passed; one
+// on a spec a newer lock replaced doesn't count.
+func TestDoneAt(t *testing.T) {
+	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	h := func(id, spec string) dataapi.Doc {
+		return dataapi.Doc{Path: "handins/" + id, Data: map[string]any{"specHash": spec}}
+	}
+	hs := []dataapi.Doc{h("t1-1", "old"), h("t1-2", "new"), h("t1-3", "new"), h("t1-4", "new")}
+	passed := map[string]time.Time{"t1-1": at, "t1-2": at.Add(2 * time.Hour), "t1-3": at.Add(time.Hour)}
+	for _, c := range []struct {
+		state string
+		want  time.Time
+	}{{StateVerified, at.Add(time.Hour)}, {StateMerged, at.Add(time.Hour)}, {StateOpen, time.Time{}}, {StateChecking, time.Time{}}} {
+		if got := doneAt(TaskStatus{State: c.state, SpecHash: "new"}, hs, passed); !got.Equal(c.want) {
+			t.Errorf("%s: %v, want %v", c.state, got, c.want)
+		}
+	}
+	if got := doneAt(TaskStatus{State: StateMerged, SpecHash: "other"}, hs, passed); !got.IsZero() {
+		t.Errorf("done by hand: %v", got)
 	}
 }
 
@@ -315,7 +511,7 @@ func TestStatusAttention(t *testing.T) {
 	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 1}))
 	w.next(alice)
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail"); err != nil {
+	if err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail", 0); err != nil {
 		t.Fatal(err)
 	}
 	t1 := get("t1", func(ts TaskStatus) bool { return len(ts.Attention) == 2 })
@@ -360,7 +556,7 @@ func TestStatusAttention(t *testing.T) {
 		t.Fatalf("house got %s", l3.Task)
 	}
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if err := w.desk.Release(ctx, hc, "t3", WhySpecSeemsWrong, ""); err != nil {
+	if err := w.desk.Release(ctx, hc, "t3", WhySpecSeemsWrong, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	// t3's newer spec has a card that blocks locking, so it is no fix.
