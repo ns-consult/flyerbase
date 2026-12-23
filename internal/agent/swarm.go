@@ -66,7 +66,7 @@ func SwarmTools(sw *v1alpha1.Swarm, agent string, now func() time.Time) (Custom,
 		now = time.Now
 	}
 	b := board{sw: sw, member: m, mine: sw.RolesOf(agent), now: now}
-	tools := Custom{ToolSwarmPost: b.post(), ToolSwarmClaim: b.claim(), ToolSwarmComplete: b.complete(), ToolSwarmRelease: b.release()}
+	tools := Custom{ToolSwarmPost: b.post(), ToolSwarmClaim: b.claim(), ToolSwarmComplete: b.complete(), ToolSwarmRelease: b.release(), ToolSwarmHeartbeat: b.heartbeat()}
 	if l := sw.Spec.Lead; l != nil && l.Agent == agent {
 		tools[ToolSwarmPlan] = b.plan()
 	}
@@ -213,6 +213,12 @@ const (
 	claimBackoff  = 100 * time.Millisecond
 )
 
+// expired reports whether a claim's lease has passed.
+func expired(c map[string]any, now time.Time) bool {
+	exp, err := time.Parse(time.RFC3339, fmt.Sprint(c["expiresAt"]))
+	return err == nil && !now.Before(exp)
+}
+
 func notFound(err error) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Status == http.StatusNotFound
@@ -239,23 +245,26 @@ func (b board) tryClaim(ctx context.Context, env Env, id string) (map[string]any
 		return map[string]any{"claimed": false, "reason": wait}, nil
 	}
 	now := b.now().UTC()
+	fields := map[string]any{}
 	switch doc["status"] {
 	case BoardOpen:
 	case BoardClaimed:
-		if c, _ := doc["claim"].(map[string]any); c != nil {
-			if exp, err := time.Parse(time.RFC3339, fmt.Sprint(c["expiresAt"])); err == nil && now.Before(exp) {
-				return map[string]any{"claimed": false, "reason": fmt.Sprintf("claimed by %v until %s", c["agent"], exp.Format(time.RFC3339))}, nil
-			}
+		c, _ := doc["claim"].(map[string]any)
+		lapsed, why := Lapsed(b.sw, doc, now)
+		if c != nil && !lapsed && (role != v1alpha1.RoleLead || !expired(c, now)) {
+			return map[string]any{"claimed": false, "reason": fmt.Sprintf("claimed by %v until %v", c["agent"], c["expiresAt"])}, nil
 		}
-		// The lease ran out: the task is open again.
+		// The claim lapsed: the task is open again, and the attempt is kept.
+		if lapsed {
+			fields = LapseFields(doc, why, now)
+		}
 	default:
 		return map[string]any{"claimed": false, "reason": fmt.Sprintf("task is %v", doc["status"])}, nil
 	}
-	exp := now.Add(b.sw.Lease(role))
-	ok, err := b.patchIf(ctx, env, p, version, map[string]any{
-		"status": BoardClaimed,
-		"claim":  map[string]any{"agent": b.member.Agent, "session": env.Session.ID, "expiresAt": exp.Format(time.RFC3339)},
-	})
+	exp := b.expiry(role, now, now)
+	fields["status"] = BoardClaimed
+	fields["claim"] = map[string]any{"agent": b.member.Agent, "session": env.Session.ID, "claimedAt": now.Format(time.RFC3339), "expiresAt": exp.Format(time.RFC3339)}
+	ok, err := b.patchIf(ctx, env, p, version, fields)
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -309,6 +318,9 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 	c, _ := doc["claim"].(map[string]any)
 	if doc["status"] != BoardClaimed || c == nil || c["agent"] != b.member.Agent {
 		return nil, fmt.Errorf("task %s is not claimed by you", p)
+	}
+	if lapsed, why := Lapsed(b.sw, doc, b.now().UTC()); lapsed {
+		return nil, apiErr(fmt.Errorf("your claim on %s lapsed (%s): claim it again if it is still open", p, why))
 	}
 	if err := checkOutput(doc, result); err != nil {
 		return nil, apiErr(fmt.Errorf("task %s: %w", p, err))

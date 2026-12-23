@@ -123,3 +123,22 @@ func TestSwarmLeadAndVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSwarmMaxHold(t *testing.T) {
+	s := Swarm{Metadata: ObjectMeta{Name: "x"}, Spec: SwarmSpec{
+		Members: []SwarmMember{{Agent: "a", Roles: []string{"work", "quick"}}},
+		Board:   SwarmBoard{Collection: "b"},
+		Roles:   []SwarmRole{{Name: "work", MaxHold: "2h"}, {Name: "quick"}},
+	}}
+	if err := s.Validate(); err != nil || s.MaxHold("work") != 2*time.Hour || s.MaxHold("quick") != DefaultMaxHold {
+		t.Fatal(err)
+	}
+	s.Spec.Roles[0].Lease, s.Spec.Roles[0].MaxHold = "3h", "2h"
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "shorter than its lease") {
+		t.Fatal(err)
+	}
+	s.Spec.Roles[0].MaxHold = "forever"
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "maxHold") {
+		t.Fatal(err)
+	}
+}
