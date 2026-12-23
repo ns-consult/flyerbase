@@ -1,9 +1,10 @@
 package query
 
 import (
-	"encoding/json"
 	"fmt"
-	"strings"
+	"math"
+	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -34,6 +35,46 @@ var nullListCases = []struct {
 	{OpArrayContainsAny, []any{nil}, []any{}, false},
 }
 
+// madeUp is v with every string and number in it replaced by one made up for
+// this run, the same one each time, so nothing can pass by knowing them.
+// The zero stays: it is there to be told apart from false and null.
+func madeUp(v any, names map[any]any) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, 0, len(x))
+		for _, e := range x {
+			out = append(out, madeUp(e, names))
+		}
+		return out
+	case string, float64:
+		if x == 0.0 {
+			return x
+		}
+		if _, ok := names[x]; !ok {
+			names[x] = float64(1000 + len(names)*1000 + rand.IntN(1000))
+			if _, ok := x.(string); ok {
+				names[x] = fmt.Sprintf("s%d", 1000+len(names)*1000+rand.IntN(1000))
+			}
+		}
+		return names[x]
+	}
+	return v
+}
+
+// madeUpField is a field name made up for this run.
+func madeUpField() string {
+	b := make([]byte, 10)
+	for i := range b {
+		b[i] = byte('a' + rand.IntN(26))
+	}
+	return string(b)
+}
+
+// withoutNulls is the list's other values.
+func withoutNulls(l []any) []any {
+	return slices.DeleteFunc(slices.Clone(l), func(v any) bool { return v == nil })
+}
+
 func normalized(t *testing.T, fs ...Filter) Query {
 	t.Helper()
 	q, err := Query{Collection: "c", Where: fs}.Normalize()
@@ -46,56 +87,56 @@ func normalized(t *testing.T, fs ...Filter) Query {
 // The in-memory match, which realtime listeners use.
 func TestNullInListsMatch(t *testing.T) {
 	for _, c := range nullListCases {
-		f := Filter{Field: "v", Op: c.op, Value: c.list}
-		data := map[string]any{"v": c.value, "w": 1.0}
-		name := fmt.Sprintf("v=%v %s %v", c.value, c.op, c.list)
+		field, beside, names := madeUpField(), madeUpField(), map[any]any{}
+		list, value := madeUp(c.list, names), madeUp(c.value, names)
+		f := Filter{Field: field, Op: c.op, Value: list}
+		data := map[string]any{field: value, beside: 1.0}
+		name := fmt.Sprintf("%s=%v %s %v", field, value, c.op, list)
 		if got := Match(normalized(t, f), Document{Path: "c/x", Data: data}); got != c.want {
 			t.Errorf("%s: match %v, want %v", name, got, c.want)
 		}
 		// The same inside a composite filter, beside another condition.
-		and := Filter{And: []Filter{f, {Field: "w", Op: OpEq, Value: 1.0}}}
-		or := Filter{Or: []Filter{and, {Field: "w", Op: OpEq, Value: 2.0}}}
+		and := Filter{And: []Filter{f, {Field: beside, Op: OpEq, Value: 1.0}}}
+		or := Filter{Or: []Filter{and, {Field: beside, Op: OpEq, Value: 2.0}}}
 		if got := Match(normalized(t, or), Document{Path: "c/x", Data: data}); got != c.want {
 			t.Errorf("%s in a composite filter: match %v, want %v", name, got, c.want)
 		}
 	}
 }
 
-// listArgs is every value the SQL's list arguments hold, as JSON.
-func listArgs(t *testing.T, args []any) []string {
-	t.Helper()
-	var out []string
-	for _, a := range args {
-		if l, ok := a.([]string); ok {
-			out = append(out, l...)
-		}
-	}
-	return out
-}
-
-// The SQL compares only with the list's other values, so the database and
-// the in-memory match agree. A list of nulls alone still compiles.
+// The SQL for a list with nulls is the SQL for the same list without them,
+// so the database and the in-memory match agree. A list of nulls alone still
+// compiles, and compares with nothing.
 func TestNullInListsSQL(t *testing.T) {
-	for _, c := range nullListCases {
-		q := normalized(t, Filter{Field: "v", Op: c.op, Value: c.list})
-		sql, err := Compile(q, "documents", nil)
+	field := madeUpField()
+	compile := func(op string, value any) (string, []any) {
+		t.Helper()
+		sql, err := Compile(normalized(t, Filter{Field: field, Op: op, Value: value}), "documents", nil)
 		if err != nil {
-			t.Errorf("%s %v: %v", c.op, c.list, err)
+			t.Fatalf("%s %v: %v", op, value, err)
+		}
+		return sql.SQL, sql.Args
+	}
+	for _, c := range nullListCases {
+		list := madeUp(c.list, map[any]any{}).([]any)
+		text, args := compile(c.op, list)
+		if rest := withoutNulls(list); len(rest) > 0 {
+			wantText, wantArgs := compile(c.op, rest)
+			if got, want := fmt.Sprintf("%s %#v", text, args), fmt.Sprintf("%s %#v", wantText, wantArgs); got != want {
+				t.Errorf("%s %v: the SQL is\n%s\nand without the nulls it is\n%s", c.op, list, got, want)
+			}
 			continue
 		}
-		got := listArgs(t, sql.Args)
-		for _, v := range got {
-			if strings.TrimSpace(v) == "null" {
-				t.Errorf("%s %v: the SQL compares with null: %v", c.op, c.list, got)
-			}
+		// Either the same comparison with an empty list, or plain false, which
+		// is what array-contains NaN already compiles to.
+		one, _ := compile(c.op, []any{"x"})
+		none, _ := compile(OpArrayContains, math.NaN())
+		if text != one && text != none {
+			t.Errorf("%s %v: the SQL is\n%s\nwant\n%s\nwith an empty list, or\n%s", c.op, list, text, one, none)
 		}
-		for _, v := range c.list {
-			if v == nil {
-				continue
-			}
-			want, _ := json.Marshal(v)
-			if !strings.Contains(fmt.Sprint(sql.Args...), strings.Trim(string(want), `"`)) {
-				t.Errorf("%s %v: the SQL lost %s: %v", c.op, c.list, want, sql.Args)
+		for _, a := range args {
+			if l, ok := a.([]string); ok && len(l) > 0 {
+				t.Errorf("%s %v: the SQL compares with %v, want nothing", c.op, list, l)
 			}
 		}
 	}
