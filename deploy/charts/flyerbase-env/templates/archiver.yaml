@@ -71,6 +71,10 @@ spec:
             {{- with .Values.data.governance }}
             - {{ printf "-governance=%s" (toJson .) | quote }}
             {{- end }}
+            {{- with .Values.archive.erasure.keycloak.issuer }}
+            - -erasure-keycloak-issuer={{ . }}
+            - -erasure-keycloak-client={{ $.Values.archive.erasure.keycloak.clientID }}
+            {{- end }}
             {{- end }}
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
@@ -85,6 +89,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "fb.pgSecret" . }}
                   key: uri
+            {{- if and .Values.archive.erasure.enabled .Values.archive.erasure.keycloak.issuer }}
+            - name: KEYCLOAK_ERASURE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "archive.erasure.keycloak.clientSecret is required with an issuer" .Values.archive.erasure.keycloak.clientSecret }}
+                  key: client-secret
+            {{- end }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-archiver") .) | trim | nindent 12 }}
           ports:
             - name: http
