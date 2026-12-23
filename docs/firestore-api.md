@@ -24,8 +24,8 @@ settings instead.
 ## Credentials
 
 The service forwards the caller's `Authorization` header to Flyerbase as it
-is. The Data API and realtime gateway verify Flyerbase tokens and, once issue
-#323 lands, Firebase ID tokens. `-emulator` adds the Firebase emulators'
+is. The Data API and realtime gateway verify Flyerbase tokens, and Firebase ID tokens once
+issue #323 lands. `-emulator` adds the Firebase emulators'
 convention: `Bearer owner`, which the Admin SDKs send to an emulator,
 becomes an admin. Use it only locally, behind `flyerbase-emulator`.
 
