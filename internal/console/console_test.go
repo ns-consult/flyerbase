@@ -301,7 +301,7 @@ func TestLiveFeed(t *testing.T) {
 // The page is served with a policy that allows only its own script.
 func TestPage(t *testing.T) {
 	f := setup(t)
-	for _, p := range []string{"/", "/app.js", "/app.css"} {
+	for _, p := range []string{"/", "/app.js", "/map.js", "/app.css"} {
 		r, err := http.Get(f.srv.URL + p)
 		if err != nil {
 			t.Fatal(err)

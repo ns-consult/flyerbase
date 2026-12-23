@@ -79,6 +79,32 @@ verifier's verdict and findings, and why a worker released it.
 
 ![A swarm with a lead and a verifier](assets/console-lead.png)
 
+### The map
+
+The swarm page opens with a map of the work: one tile per task, grouped by
+the area in its brief (`brief.area`), else by the goal it belongs to. A
+sentence on top says where things stand, such as "11 of 18 verified. 2 being
+worked, 2 being checked. 1 needs you. At this pace, about 17 min left." The
+pace counts tasks finished in the last 30 minutes and says nothing until
+two have.
+
+| Tile | When |
+|---|---|
+| Verified | The verifier passed it (or Done, for a swarm without a verifier) |
+| Being checked | Handed in, waiting for the verifier |
+| Being worked | Claimed; the tile names the agent and glows |
+| Open | Nobody has it |
+| Needs you | It has an `attention` field, a worker released it as `spec_seems_wrong`, or it was rejected |
+
+Tiles change colour and pop as tasks move, and a verified tile rings once.
+A board change in the live feed redraws the map right away, without
+waiting for the 5 second refresh. Click a tile to see who has it, why it
+needs you and any suggested fix, the verdict and the release reason. With
+reduced motion turned on in the browser, nothing animates. The old board
+columns, with shared notes, are still under the map.
+
+![The task map: tiles by area, a task that needs you, and its detail](assets/console-map.png)
+
 Once a run is in a final phase, or its SwarmRun is deleted, the model
 gateway refuses every further model call in it, so agents still reacting to
 the goal stop spending. A run with `budget.tokens` is also capped by the
