@@ -33,6 +33,9 @@ export function fieldPath(...segments: string[]): string {
   return formatFieldPath(segments);
 }
 
+/** The segments of a field path; throws if it is not one. */
+export { parseFieldPath };
+
 export type TokenSource = string | undefined | (() => string | undefined | Promise<string | undefined>);
 
 export interface FlyerbaseOptions {
