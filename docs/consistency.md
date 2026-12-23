@@ -137,6 +137,15 @@ the temp directory.
   return the underlying error, so the client sees an unknown outcome
   (a timeout or 503), not a 409. Found by the nightly soak's seed
   1798003321340682534, which failed about one run in three before the fix.
+- **Half a transaction visible after a slow delivery.** The projection
+  never splits an atomic batch, but it waited only 2 seconds for the rest
+  of one and then applied what it had, on the assumption that compaction
+  had removed the rest. A cut connection or a new consumer leader can hold
+  delivery back for longer, so readers briefly saw two of a batch's three
+  writes (seed 1798004458537291388, in CI). Now, when the wait runs out,
+  the materializer asks the stream leader whether the next member is still
+  there; if it is, the turn starts again from the applied sequence, and
+  only a remainder the stream no longer holds is skipped.
 
 ## Limits
 
