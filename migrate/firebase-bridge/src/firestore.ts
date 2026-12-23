@@ -1,8 +1,17 @@
 // Firestore to Flyerbase: value conversion and trigger events to Changes.
 // Structural types only, so this file needs no Firebase SDK.
 
-import type { Data } from "@flyerbase/web";
+import { Bytes, GeoPoint, Timestamp, type Data } from "@flyerbase/web";
 import type { Change } from "./mirror.js";
+
+/**
+ * A document reference read from Firestore, by its path. The mirror turns
+ * it into a Flyerbase DocumentReference when it writes, so it is stored as a
+ * reference (ADR-0016) without this module needing a client.
+ */
+export class RefPath {
+  constructor(readonly path: string) {}
+}
 
 /** A Firestore Timestamp, as firebase-admin gives it. */
 export interface TimestampLike {
@@ -33,27 +42,29 @@ function isReference(v: object): v is { path: string } {
 }
 
 /**
- * toFlyerbase turns a Firestore value into JSON for the Data API:
+ * toFlyerbase turns a Firestore value into the web SDK's value types, which
+ * it writes with the Data API's type map (ADR-0016), so they keep their
+ * Firestore types:
  *
- *   Timestamp          RFC 3339 string with nanoseconds
- *   GeoPoint           {latitude, longitude}
- *   DocumentReference  its path, e.g. "users/u1"
- *   Bytes (Buffer)     base64 string
+ *   Timestamp, Date    Timestamp (Flyerbase keeps microseconds, as Firestore does)
+ *   GeoPoint           GeoPoint
+ *   DocumentReference  RefPath, a reference by path, e.g. "users/u1"
+ *   Bytes (Buffer)     Bytes
  *   NaN, Infinity      null (JSON has no such numbers)
  *
- * Maps and arrays are converted all the way down. The reverse bridge has to
- * map these back by field, since JSON does not say a string was a Timestamp.
+ * Maps and arrays are converted all the way down.
  */
 export function toFlyerbase(v: unknown): unknown {
   if (v === null || v === undefined) return null;
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v !== "object") return v;
-  if (v instanceof Uint8Array) return Buffer.from(v).toString("base64");
-  if (v instanceof Date) return v.toISOString();
+  if (v instanceof Timestamp || v instanceof Bytes || v instanceof GeoPoint || v instanceof RefPath) return v;
+  if (v instanceof Uint8Array) return Bytes.fromUint8Array(v);
+  if (v instanceof Date) return Timestamp.fromDate(v);
   if (Array.isArray(v)) return v.map(toFlyerbase);
-  if (isTimestamp(v)) return timestampString(v);
-  if (isGeoPoint(v)) return { latitude: v.latitude, longitude: v.longitude };
-  if (isReference(v)) return v.path;
+  if (isTimestamp(v)) return new Timestamp(v.seconds, Math.floor(v.nanoseconds / 1000) * 1000);
+  if (isGeoPoint(v)) return new GeoPoint(v.latitude, v.longitude);
+  if (isReference(v)) return new RefPath(v.path);
   const out: Data = {};
   for (const [k, x] of Object.entries(v)) out[k] = toFlyerbase(x);
   return out;
