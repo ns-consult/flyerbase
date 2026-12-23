@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/auth.v1.userDeleted.schema.json",
+  "title": "dev.flyerbase.auth.v1.userDeleted data",
+  "description": "A user was deleted, by erasure (ADR-0014). It holds only the uid and when, so it stays as the user subject's last event after the earlier ones are secure-deleted.",
+  "type": "object",
+  "required": ["uid", "deletedAt"],
+  "additionalProperties": false,
+  "properties": {
+    "uid": { "type": "string", "minLength": 1 },
+    "deletedAt": { "type": "string", "format": "date-time" }
+  }
+}

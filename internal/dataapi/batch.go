@@ -16,11 +16,16 @@ import (
 
 // BatchWrite is one write in a batch or transaction.
 type BatchWrite struct {
-	// Op is create, set, update or delete.
+	// Op is create, set, update, merge or delete. Merge writes the fields
+	// in UpdateMask (default: every leaf of Data) and creates the document
+	// if it does not exist.
 	Op         string         `json:"op"`
 	Path       string         `json:"path"`
 	Data       map[string]any `json:"data,omitempty"`
 	UpdateMask []string       `json:"updateMask,omitempty"`
+	// Transforms change fields from their value at commit (create, set,
+	// update and merge).
+	Transforms []Transform `json:"transforms,omitempty"`
 	// IfVersion, when set, must match the document's current version
 	// (0: the document must not exist).
 	IfVersion *uint64 `json:"ifVersion,omitempty"`
@@ -127,6 +132,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	txID := event.NewID()
 	writes := make([]commitlog.Write, len(req.Writes))
 	revs := make([]string, len(req.Writes))
+	results := make([][]any, len(req.Writes))
 	for i, w := range req.Writes {
 		op, err := batchOp(w, expect[i])
 		if err != nil {
@@ -140,6 +146,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 		pw.ev.TransactionSize = len(req.Writes)
 		writes[i] = commitlog.Write{Path: w.Path, Expect: pw.version, Event: pw.ev}
 		revs[i] = pw.revision
+		results[i] = pw.results
 	}
 	seqs, err := a.appendBatch(ctx, txID, writes, reads)
 	if errors.Is(err, commitlog.ErrBatch) || errors.Is(err, commitlog.ErrCrossShard) {
@@ -157,7 +164,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	}
 	out := CommitResult{TransactionID: txID, Writes: make([]WriteResult, len(writes))}
 	for i, w := range writes {
-		out.Writes[i] = WriteResult{Path: w.Path, Version: seqs[i], EventID: w.Event.ID, Revision: revs[i]}
+		out.Writes[i] = WriteResult{Path: w.Path, Version: seqs[i], EventID: w.Event.ID, Revision: revs[i], TransformResults: results[i]}
 	}
 	span.SetAttributes(attribute.String("flyerbase.transaction_id", txID), attribute.Int("flyerbase.writes", len(writes)))
 	return out, nil
@@ -218,16 +225,25 @@ func batchOp(w BatchWrite, expect uint64) (writeOp, error) {
 		if expect != commitlog.Any && expect != 0 {
 			return writeOp{}, fmt.Errorf("%w: create of %s with version %d", ErrBadInput, w.Path, expect)
 		}
-		return writeOp{kind: event.DocumentCreated, data: w.Data, expect: 0}, nil
+		return writeOp{kind: event.DocumentCreated, data: w.Data, transforms: w.Transforms, expect: 0}, nil
 	case "set":
-		return writeOp{kind: "set", data: w.Data, expect: expect}, nil
+		return writeOp{kind: "set", data: w.Data, transforms: w.Transforms, expect: expect}, nil
 	case "update":
 		mask := w.UpdateMask
-		if len(mask) == 0 {
+		if len(mask) == 0 && len(w.Transforms) == 0 {
 			mask = slices.Sorted(maps.Keys(w.Data))
 		}
-		return writeOp{kind: event.DocumentUpdated, data: w.Data, mask: mask, expect: expect}, nil
+		return writeOp{kind: event.DocumentUpdated, data: w.Data, mask: mask, transforms: w.Transforms, expect: expect}, nil
+	case opMerge:
+		mask := w.UpdateMask
+		if len(mask) == 0 {
+			mask = leafPaths(w.Data)
+		}
+		return writeOp{kind: opMerge, data: w.Data, mask: mask, transforms: w.Transforms, expect: expect}, nil
 	case "delete":
+		if len(w.Transforms) > 0 {
+			return writeOp{}, fmt.Errorf("%w: a delete takes no transforms", ErrBadInput)
+		}
 		return writeOp{kind: event.DocumentDeleted, expect: expect}, nil
 	}
 	return writeOp{}, fmt.Errorf("%w: op %q", ErrBadInput, w.Op)
