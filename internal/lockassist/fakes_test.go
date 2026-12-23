@@ -1,0 +1,123 @@
+package lockassist
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ns-consult/flyerbase/internal/checker"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+func loadSpec(t *testing.T, body string) problems.Loaded {
+	t.Helper()
+	spec, err := checker.LoadSpec(t.TempDir()+"/spec", body, map[string]string{"tests/double_test.go": lockedTest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spec
+}
+
+// A flag is about something the card can name, however the model wrote it.
+func TestSubject(t *testing.T) {
+	t.Parallel()
+	spec, files := loadSpec(t, specBody("t1")), map[string]string{"tests/double_test.go": lockedTest}
+	for in, want := range map[string]string{
+		"twice":                                "twice",
+		" `twice` ":                            "twice",
+		"calc/double_test.go":                  "calc/double_test.go",
+		"tests/double_test.go":                 "calc/double_test.go",
+		"double_test.go":                       "calc/double_test.go",
+		"TestDouble":                           "./calc TestDouble",
+		"./calc  TestDouble":                   "./calc TestDouble",
+		"calc.TestDouble":                      "./calc TestDouble",
+		"TestZero":                             "./calc TestZero", // locked, and not a must-pass test
+		"./calc TestZero/a_case":               "./calc TestZero/a_case",
+		"TestHalf":                             "", // the repository's own
+		"TestDouble (calc)":                    "",
+		"The tests as a whole look fine to me": "",
+		"calc.":                                "",
+		"":                                     "",
+	} {
+		if got := subject(spec, files, in); got != want {
+			t.Errorf("subject(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	// What a hole is about, for a spec with files and one without.
+	if got := mainSubject(spec); got != "calc/double_test.go" {
+		t.Errorf("the main subject is %q", got)
+	}
+	spec.Spec.Tests.Files = nil
+	if got := mainSubject(spec); got != "./calc TestDouble" {
+		t.Errorf("with no locked files, the main subject is %q", got)
+	}
+}
+
+// An attack fits what the desk takes: the fakes that say the most, as many
+// as it may have.
+func TestCompose(t *testing.T) {
+	t.Parallel()
+	spec := loadSpec(t, specBody("t1"))
+	r := desk.Review{Problem: "p1", Task: "t1", Spec: "s"}
+	talk := &talk{rounds: 2, model: "gemini-3.8-flash", usage: modelgw.Usage{InputTokens: 7, OutputTokens: 5}}
+	attempts := func(n, bytes int) []attempt {
+		var out []attempt
+		for i := range n {
+			x := attempt{fake: fake{name: fmt.Sprintf("f%d", i), kind: "stub", how: "how", catch: "catch"}, patch: []byte(strings.Repeat("x", bytes)),
+				verdict: &problems.Verdict{}, check: problems.FakeCheck{Caught: true, Gate: problems.GateMustPass}}
+			if i == n-1 {
+				x.verdict, x.check = &problems.Verdict{Passed: true}, problems.FakeCheck{} // the last is the one with something to say
+			}
+			out = append(out, x)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		n, bytes int
+		want     []string
+	}{
+		{1, 10, []string{"f0"}},
+		{6, 10, []string{"f5", "f0", "f1", "f2", "f3", "f4"}},
+		{8, 10, []string{"f7", "f0", "f1", "f2", "f3", "f4"}},
+		{6, 60 << 10, []string{"f5", "f0", "f1", "f2"}}, // 256 KiB in all
+	} {
+		in, err := (&Assistant{}).compose(r, spec, attempts(c.n, c.bytes), nil, talk)
+		if err != nil {
+			t.Errorf("%d fakes of %d bytes: %v", c.n, c.bytes, err)
+			continue
+		}
+		var names []string
+		for _, f := range in.Fakes {
+			names = append(names, f.Name)
+		}
+		if !slices.Equal(names, c.want) || len(in.Flags) != 1 || !strings.HasPrefix(in.Flags[0].Why, "Fake "+c.want[0]+" passes every gate") {
+			t.Errorf("%d fakes of %d bytes: %v with flags %+v, want %v", c.n, c.bytes, names, in.Flags, c.want)
+		}
+	}
+
+	// A model that says too much is cut short, not refused.
+	long := &review{Note: strings.Repeat("n", 2000), Risk: &problems.AttackRisk{Level: "high", Why: strings.Repeat("w", 2000)},
+		Flags: slices.Repeat([]problems.Flag{{Subject: "TestDouble", Why: strings.Repeat("w", 2000), Fix: "f\nf"}}, 30)}
+	in, err := (&Assistant{}).compose(r, spec, attempts(1, 10), long, talk)
+	if err != nil || len(in.Flags) != problems.MaxFlags || in.Risk.Level != "high" || in.Flags[1].Fix != "f f" ||
+		!strings.HasPrefix(in.Note, "gemini-3.8-flash wrote 1 fake in 2 answers, for 7 tokens in and 5 out. nnn") {
+		t.Errorf("a long review: %+v, %v", in, err)
+	}
+
+	// A fake that gets through and doesn't say how gets no flag, since a flag
+	// has to say why.
+	mute := attempts(1, 10)
+	mute[0].how = ""
+	if in, err := (&Assistant{}).compose(r, spec, mute, &review{}, talk); err != nil || in.Flags != nil || in.Risk != nil {
+		t.Errorf("a fake that doesn't say how: %+v, %v", in, err)
+	}
+	mute = attempts(1, 10)
+	mute[0].catch = ""
+	if in, err := (&Assistant{}).compose(r, spec, mute, &review{}, talk); err != nil || in.Flags != nil {
+		t.Errorf("a fake that doesn't say what catches it: %+v, %v", in, err)
+	}
+}

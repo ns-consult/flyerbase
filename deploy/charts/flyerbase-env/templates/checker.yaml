@@ -6,8 +6,9 @@ then checks it in fresh pods it claims from a warm pool of check executors
 (Agent Sandbox: SandboxTemplate, SandboxWarmPool), one pod for the gates and
 another for the hidden tests, and deletes each claim after its check. The
 pods run the checker image under checker.runtimeClassName with no network at
-all, no service account token and a read-only root, and only the checker
-may reach them. The checker itself has no cloud credentials. Needs the Agent
+all, no service account token and a read-only root, and only the checker,
+and the lock assistant when it is on, may reach them. The checker itself has
+no cloud credentials. Needs the Agent
 Sandbox controller, and the Auth API must list
 system:serviceaccount:{namespace}:flyerbase-checker under workloads with the
 checker role.
@@ -139,8 +140,9 @@ metadata:
     {{- include "fb.labels" $ex | nindent 4 }}
 spec:
   # The controller owns one NetworkPolicy for every pod of this template:
-  # ingress from the checker to the executor, and no egress at all, not
-  # even DNS, so a hand-in's code reaches nothing.
+  # ingress to the executor from the checker, and the lock assistant when it
+  # is on, and no egress at all, not even DNS, so a hand-in's code reaches
+  # nothing.
   networkPolicyManagement: Managed
   networkPolicy:
     ingress:
@@ -148,6 +150,11 @@ spec:
           - podSelector:
               matchLabels:
                 {{- include "fb.selector" $ctx | nindent 16 }}
+          {{- if .Values.lockAssistant.enabled }}
+          - podSelector:
+              matchLabels:
+                {{- include "fb.selector" (dict "root" . "name" "flyerbase-lock-assistant") | nindent 16 }}
+          {{- end }}
         ports:
           - port: 8888
             protocol: TCP

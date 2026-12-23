@@ -1,0 +1,132 @@
+{{- /*
+The lock assistant for shared problems (docs/problems.md, "The platform's
+lock assistant", issue #344). flyerbase-lock-assistant takes the specs that
+wait on the desk, has a model write hand-ins that game their tests, tries
+them in the checker's executor pods, and records the attack on the desk. The
+checker then writes the lock card a person decides on. It runs the checker
+image, attacks only the specs of lockAssistant.tasks, and signs in as an
+agent: the Auth API must list one whose workload is
+system:serviceaccount:{namespace}:lock-assistant, with the scopes
+problems:read and problems:review and a revision that names its model's
+family. It serves nothing but /healthz and /metrics, and has no cloud
+credentials.
+*/}}
+{{- if .Values.lockAssistant.enabled }}
+{{- if not .Values.desk.enabled }}{{ fail "lockAssistant takes specs from the desk: set desk.enabled" }}{{ end -}}
+{{- if not .Values.checker.enabled }}{{ fail "lockAssistant tries its fakes in the checker's pods, and the checker writes the cards: set checker.enabled" }}{{ end -}}
+{{- if not .Values.modelgw.enabled }}{{ fail "lockAssistant's model answers through the model gateway: set modelgw.enabled" }}{{ end -}}
+{{- if not .Values.lockAssistant.tasks }}{{ fail "lockAssistant.tasks is required: the tasks it may spend tokens on, or [all]" }}{{ end -}}
+{{- if not .Values.modelgw.existingConfigMap }}
+{{- $models := list }}
+{{- range .Values.modelgw.models }}{{ $models = append $models (fromYaml .).metadata.name }}{{ end }}
+{{- if not (has .Values.lockAssistant.model $models) }}{{ fail (printf "lockAssistant.model %s is none of modelgw.models: %s" .Values.lockAssistant.model (join ", " $models)) }}{{ end -}}
+{{- end }}
+{{- $ctx := dict "root" . "name" "flyerbase-lock-assistant" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lock-assistant
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+---
+# It claims executor pods as the checker does, with the checker's Role.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lock-assistant
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flyerbase-checker
+subjects:
+  - kind: ServiceAccount
+    name: lock-assistant
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-lock-assistant
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  # One, and never two at once: each would pay for its own attack on a spec.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        {{- include "fb.scrape" "8080" | nindent 8 }}
+    spec:
+      serviceAccountName: lock-assistant
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: lock-assistant
+          image: {{ include "fb.image" (dict "root" . "name" "flyerbase-checker") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/usr/local/bin/flyerbase-lock-assistant"]
+          args:
+            - -desk=http://flyerbase-desk:8080/mcp
+            - -modelgw=http://flyerbase-modelgw:8080
+            - -auth={{ .Values.auth.url | default .Values.auth.issuer }}
+            - -sa-token=/var/run/secrets/flyerbase/token
+            - -problems={{ join "," .Values.checker.problems }}
+            - -tasks={{ join "," .Values.lockAssistant.tasks }}
+            - -model={{ .Values.lockAssistant.model }}
+            - -spec-tokens={{ int64 .Values.lockAssistant.specTokens }}
+            - -repository={{ .Values.checker.repository }}
+            {{- with .Values.checker.remote }}
+            - -remote={{ . }}
+            {{- end }}
+            - -branch={{ .Values.checker.branch }}
+            - -mirror=/work/mirror
+            - -runner=sandbox
+            - -sandbox-warm-pool={{ .Release.Name }}-checker
+            - -sandbox-namespace={{ .Release.Namespace }}
+            - -sandbox-ready-timeout={{ .Values.checker.readyTimeout }}
+            - -poll={{ .Values.lockAssistant.poll }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-lock-assistant") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.lockAssistant.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+            - name: flyerbase-token
+              mountPath: /var/run/secrets/flyerbase
+              readOnly: true
+      volumes:
+        # The repository's mirror, fetched again after a restart.
+        - name: work
+          emptyDir:
+            sizeLimit: {{ .Values.checker.mirrorSize }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        # The token the Auth API exchanges for the assistant's agent token.
+        - name: flyerbase-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: flyerbase-auth
+                  expirationSeconds: 3600
+                  path: token
+{{- end }}

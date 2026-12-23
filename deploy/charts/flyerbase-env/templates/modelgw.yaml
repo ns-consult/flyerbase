@@ -72,6 +72,13 @@ spec:
             - -replicas={{ .Values.nats.replicas }}
             - -models=/etc/flyerbase/models
             - -default-budget={{ .Values.modelgw.defaultBudget }}
+            {{- $budgets := deepCopy .Values.modelgw.budgets }}
+            {{- if .Values.lockAssistant.enabled }}
+            {{- $_ := set $budgets .Values.lockAssistant.agent .Values.lockAssistant.tokens }}
+            {{- end }}
+            {{- with $budgets }}
+            - {{ printf "-budgets=%s" (toJson .) | quote }}
+            {{- end }}
             {{- if .Values.modelgw.swarms }}
             - -swarms=/etc/flyerbase/swarms
             {{- end }}

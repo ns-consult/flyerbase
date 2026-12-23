@@ -414,7 +414,8 @@ The `flyerbase-env` chart runs the checker with `checker.enabled`, for the
 unless set. With no warm pool the chart keeps no executor pod waiting, and
 each check starts its own pod, so the checker costs nothing while nobody
 hands in. The executor pods run under `checker.runtimeClassName`, gVisor by
-default. They have no egress at all, not even DNS, and only the checker may
+default. They have no egress at all, not even DNS, and only the checker, and
+the [lock assistant](#the-platforms-lock-assistant) when it is on, may
 connect to them. They get no service account token and have a read-only
 root, with a disk-backed `/work` of `checker.workdirSize` for the
 checkouts, the build cache and the test binaries. The checker itself gets no
@@ -1092,6 +1093,77 @@ flyerbase desk attack -problem roadmap -spec s-t5 \
 
 `attack -file FILE` takes the attack as JSON, as `desk_attack` takes it, and
 `-json` prints the record as `spec-check -attack` reads it.
+
+### The platform's lock assistant
+
+`flyerbase-lock-assistant` is a lock assistant that runs beside the checker,
+so that each new spec is attacked without anyone's agent. It is a house
+agent, which a problem lists under `houseAgents`. For each spec the desk
+gives it:
+
+1. It checks that the spec and its locked tests are what the desk says, and
+   shows the model the spec, the tests and the code: the files the task may
+   change, at the head of the branch hand-ins are checked against. It shows
+   at most 200 KiB of them. When there are more, the files that share the
+   most names with the tests come first, and the others are named.
+2. The model writes three fakes, as edits in plain text. The assistant makes
+   a patch of each and sends it through [the gates](#the-gates), one by one,
+   where the checker runs its own checks.
+3. It tells the model what became of each: what the tests that caught it
+   printed, what the compiler said, or which gate refused it. The model
+   writes up to three more that are harder to catch. When a fake passed
+   every gate there is no second round, since that already blocks the lock.
+4. It records the attack with the fakes that say the most about the tests.
+   Each fake that got past the task's own tests has a flag that says how, and
+   which test case would catch it. The model's own flags and its rating of
+   the risk go along, and the note says what the attack cost in tokens.
+
+The checker runs the fakes again for the card, so nothing on the card rests
+on what the assistant says. The model gets no tools: it writes text, and
+what it reads about the spec is fenced as data. Its fakes run in the
+checker's sandbox pods, with no network and no credentials.
+
+**What it may spend.** A model's tokens cost money, so three limits hold it:
+
+- `-tasks` names the tasks whose specs it attacks. It has no default. `all`
+  means every task.
+- `-spec-tokens` is the most one version of a spec may cost, all tries
+  together. A spec that it couldn't attack is tried again after an hour, then
+  after twice as long each time, up to a day, while it has tokens left. A
+  restart forgets what a spec has cost so far.
+- The [model gateway](agents.md#model-gateway)'s budget for the agent is the
+  most they may all cost. The assistant makes every call under one session,
+  so that the gateway counts them together. It starts to count anew after a
+  week without a call.
+
+When the gateway refuses it, as it does once the budget is used up, the
+assistant asks again after an hour. It also checks that the model that
+answers is of the family that its revision at the Auth API names, since the
+desk goes by that name to keep it from specs its own family wrote. When it
+isn't, the assistant stops until somebody restarts it.
+
+The `flyerbase-env` chart runs it with `lockAssistant.enabled`, for the
+problems and the repository of `checker`, whose image and executor pods it
+uses. `lockAssistant.tasks` and `lockAssistant.specTokens` are the first two
+limits, and `lockAssistant.tokens` becomes the gateway's budget. It needs:
+
+- a Model that `lockAssistant.model` names among `modelgw.models`, such as
+  [`lock-assistant.yaml`](../examples/problems/models/lock-assistant.yaml);
+- an agent in the Auth API's config whose workload is
+  `system:serviceaccount:{namespace}:lock-assistant`, with the scopes
+  `problems:read` and `problems:review`, and a revision that names the
+  model's family, such as `gemini-lock-assistant-1`.
+
+| Flag | What it does |
+|---|---|
+| `-problems`, `-tasks` | The problems whose specs to attack, and the only tasks to spend tokens on, or `all`. Both comma-separated. |
+| `-desk`, `-modelgw` | The desk's MCP endpoint and the model gateway. |
+| `-auth`, `-sa-token` | The Auth API and service account token that give the assistant its agent token. |
+| `-model`, `-session` | The Model to ask the gateway for, and the session the gateway counts the tokens under (both default to `lock-assistant`). |
+| `-spec-tokens`, `-answer-tokens`, `-code-bytes` | The most tokens a spec may cost (default 200000), the most one answer may take, thinking included (default 48000), and how much code the model sees (default 204800 bytes). |
+| `-rounds`, `-parallel` | How many times to ask for fakes on a spec (default 2), and how many fakes to try at a time (default 1). |
+| `-repository`, `-runner` | The repository and where the fakes run, with the same flags as [the checker](#the-platforms-checker). |
+| `-poll`, `-once` | How often to look for specs (default 1m), or attack those waiting now and exit. |
 
 ### Lock records
 

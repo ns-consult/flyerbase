@@ -328,6 +328,9 @@ modelgw:
   existingConfigMap: ""
   # Tokens per agent session for agents without their own budget.
   defaultBudget: 50000
+  # Tokens per agent session, by the agent's name at the Auth API, such as
+  # {flyer-extractor: 40000}.
+  budgets: {}
   # Tokens shared by every agent session caused by one event chain (its
   # correlation id), a cap on agents reacting to each other. 0: unlimited.
   correlationBudget: 0
@@ -438,6 +441,37 @@ checker:
       memory: 4Gi
   nodeSelector: {}
   tolerations: []
+
+# The lock assistant for shared problems (docs/problems.md, "The platform's
+# lock assistant"): flyerbase-lock-assistant has a model attack the tests of
+# the specs that wait on the desk, before a person locks them. Off by
+# default. Needs the desk, the model gateway, and the checker, whose
+# problems, repository, image and executor pods it uses. The Auth API must
+# list system:serviceaccount:{namespace}:lock-assistant as the workload of
+# an agent with the scopes problems:read and problems:review and a revision
+# that names its model's family, such as gemini-lock-assistant-1. Each
+# problem lists that agent under houseAgents.
+lockAssistant:
+  enabled: false
+  # The agent's name at the Auth API, which its tokens are counted under.
+  agent: lock-assistant
+  # The tasks whose specs it may spend tokens on, by id, or [all].
+  tasks: []
+  # Its Model, one of modelgw.models (examples/problems/models).
+  model: lock-assistant
+  # The most tokens one spec may cost, and the most all of them may cost
+  # together: the gateway's budget for the agent. The gateway starts to count
+  # anew after a week without a call.
+  specTokens: 200000
+  tokens: 600000
+  # Time between looks for specs to attack.
+  poll: 1m
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 
 # The desk for shared problems (docs/problems.md, "The desk"):
 # flyerbase-desk hands out tasks over MCP at /mcp and serves the problem

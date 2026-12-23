@@ -1,0 +1,203 @@
+package lockassist
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ns-consult/flyerbase/internal/agent"
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/checker"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/desk/desktest"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/mcpclient"
+	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+var (
+	olivia    = caller.Claims{Sub: "olivia", Roles: []string{"problem-owner"}}
+	planner   = caller.Claims{Sub: "roadmap-planner", Kind: "agent", AgentRev: "claude-roadmap-planner-1", Scope: "problems:read problems:spec problems:plan"}
+	assistant = caller.Claims{Sub: "lock-assistant", Kind: "agent", AgentRev: "gemini-lock-assistant-1", Scope: "problems:read problems:review"}
+	deskToken = caller.Claims{Sub: "flyerbase-desk", Kind: "workload", Roles: []string{"desk"}}
+	theirs    = caller.Claims{Sub: "flyerbase-checker", Kind: "workload", Roles: []string{"checker"}}
+)
+
+const problemFile = `apiVersion: flyerbase.dev/v1alpha1
+kind: Problem
+metadata:
+  name: p1
+spec:
+  title: Double
+  visibility: public
+  houseAgents: [roadmap-planner, lock-assistant]
+`
+
+// claimed sends claims that the test's servers trust without a signature.
+type claimed struct{ c caller.Claims }
+
+func (t claimed) RoundTrip(r *http.Request) (*http.Response, error) {
+	b, _ := json.Marshal(t.c)
+	r = r.Clone(r.Context())
+	r.Header.Set(dataapi.PayloadHeader, base64.RawURLEncoding.EncodeToString(b))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func as(url string, c caller.Claims) desk.Client {
+	return desk.Client{URL: url, HTTP: &http.Client{Transport: claimed{c}}}
+}
+
+// tokens gives the assistant its token.
+type tokens struct{ err error }
+
+func (t tokens) For(_ context.Context, trigger *event.Event, onBehalfOf bool) (agent.Credentials, error) {
+	if trigger != nil || onBehalfOf {
+		return nil, errors.New("the assistant acts for nobody")
+	}
+	return agent.Bearer("assistant-token"), t.err
+}
+
+// gateway serves a scripted model as the model gateway does.
+func gateway(t *testing.T, s *script) string {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/complete" || r.Header.Get("Authorization") != "Bearer assistant-token" {
+			http.Error(w, `{"error": "who is asking?"}`, http.StatusUnauthorized)
+			return
+		}
+		var req modelgw.Request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := s.Complete(r.Context(), req)
+		if err != nil {
+			http.Error(w, `{"error": "model provider failed"}`, http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(res)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// The whole way to a lock, with everything real but the model: a person
+// opens a problem, a house agent publishes a task, the assistant attacks
+// its spec over MCP, the checker writes the card from that attack, and the
+// owner locks the spec.
+func TestFromRepositoryToLock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	url := desktest.DataAPI(t)
+	d := &desk.Desk{Data: as(url, deskToken)}
+	srv := httptest.NewServer((&desk.Server{Desk: d, DataURL: url, Auth: caller.Authenticator{TrustPayloadHeader: true}, Version: "test"}).Handler())
+	t.Cleanup(srv.Close)
+	if _, err := d.Open(ctx, as(url, olivia), "olivia", problemFile, false); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(body string) desk.Published {
+		t.Helper()
+		p, err := d.Publish(ctx, as(url, planner), desk.Caller{Agent: planner.Sub, Model: planner.AgentRev}, "p1", body, map[string]string{"tests/double_test.go": lockedTest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	spec := publish(specBody("t1"))
+
+	model := &script{answers: []any{stub + broken + fine, writes("plus-two", "other", "func Double(n int) int { return n + 2 }") + fine}}
+	repo := newRepo(t)
+	mcp := MCPDesk{Server: &mcpclient.Server{Endpoint: srv.URL, HTTP: &http.Client{Transport: claimed{assistant}}, Client: "lock-assistant"}}
+	t.Cleanup(mcp.Server.Close)
+	a := &Assistant{Desk: mcp, Model: GatewayModel{Gateway: agent.Gateway{URL: gateway(t, model)}, Tokens: tokens{}},
+		Runner: checker.Local{Checker: problems.Checker{TempDir: t.TempDir()}}, Repo: repo, Problems: []string{"p1"}, ModelName: "lock-assistant",
+		TempDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if n, err := a.Once(ctx); n != 1 || err != nil {
+		t.Fatalf("Once: %d, %v", n, err)
+	}
+	if first := model.said(0); !strings.Contains(first, "<spec-review nonce=") || !strings.Contains(first, "- twice: Double(n) is 2n.") || !strings.Contains(first, "func TestDouble(") {
+		t.Errorf("the model wasn't shown the spec as the desk gives it:\n%s", first)
+	}
+
+	w := &checker.Worker{Data: as(url, theirs), Repo: &checker.Repo{URL: repo.URL, Remote: repo.Remote, Dir: filepath.Join(t.TempDir(), "mirror")},
+		Specs: checker.Local{Checker: problems.Checker{TempDir: t.TempDir()}}, Problems: []string{"p1"}, TempDir: t.TempDir(), Log: a.Log}
+	if n, err := w.Cards(ctx); n != 1 || err != nil {
+		t.Fatalf("Cards: %d, %v", n, err)
+	}
+	q, err := d.Locks(ctx, as(url, olivia), "olivia", "p1")
+	if err != nil || len(q.Cards) != 1 || q.Cards[0].State != "ready" || q.Cards[0].Spec != spec.Spec {
+		t.Fatalf("the queue: %+v, %v", q, err)
+	}
+	v, err := d.Card(ctx, as(url, olivia), "olivia", q.Cards[0].Card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := v.Body
+	var fakes []string
+	for _, f := range card.Fakes {
+		if !f.Caught || f.Untested {
+			t.Errorf("fake %+v", f)
+		}
+		fakes = append(fakes, f.Name)
+	}
+	if len(card.Assistants) != 1 || card.Assistants[0].Model != assistant.AgentRev || !slices.Equal(fakes, []string{"stub", "plus-two"}) {
+		t.Errorf("the card has fakes %v, and assistants %+v", fakes, card.Assistants)
+	}
+	c, err := d.Confirm(ctx, as(url, olivia), "olivia", "p1", []desk.Confirmation{{Card: q.Cards[0].Card, CardHash: q.Cards[0].Hash}}, "")
+	if err != nil || len(c.Locks) != 1 {
+		t.Fatalf("Confirm: %+v, %v", c, err)
+	}
+
+	// Nothing else waits for the assistant, and the desk's no is a no.
+	if n, err := a.Once(ctx); n != 0 || err != nil || len(model.asked) != 2 {
+		t.Errorf("Once with nothing left: %d, %v after %d calls", n, err, len(model.asked))
+	}
+	if _, err := mcp.ReviewNext(ctx, "p1", nil); !errors.Is(err, desk.ErrNoReview) || err.Error() != "no spec waits for a lock assistant on problem p1" {
+		t.Errorf("ReviewNext: %v", err)
+	}
+	if _, err := mcp.Attack(ctx, desk.AttackIn{Problem: "p1", Spec: spec.Spec}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the desk refused: bad attack: it has 0 fakes") {
+		t.Errorf("Attack: %v", err)
+	}
+	next := publish(specBody("t1") + "# v2\n")
+	if out, err := mcp.ReviewNext(ctx, "p1", nil); err != nil || out.Review.Spec != next.Spec || out.Review.Family != "google" {
+		t.Errorf("ReviewNext: %+v, %v", out.Review, err)
+	}
+	if _, err := mcp.ReviewNext(ctx, "p1", []string{next.Spec}); !errors.Is(err, desk.ErrNoReview) || !strings.HasSuffix(err.Error(), "but the 1 you skipped") {
+		t.Errorf("ReviewNext past the only spec: %v", err)
+	}
+}
+
+// Trouble on the way to the desk or the gateway isn't their answer.
+func TestClientsInTrouble(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	mcp := MCPDesk{Server: &mcpclient.Server{Endpoint: gone.URL}}
+	if _, err := mcp.ReviewNext(ctx, "p1", nil); err == nil || errors.Is(err, desk.ErrNoReview) || errors.Is(err, ErrRefused) {
+		t.Errorf("a desk that is down: %v", err)
+	}
+	if _, err := mcp.Attack(ctx, desk.AttackIn{}); err == nil || errors.Is(err, ErrRefused) {
+		t.Errorf("a desk that is down: %v", err)
+	}
+	url := gateway(t, &script{answers: []any{"hello"}})
+	if res, err := (GatewayModel{Gateway: agent.Gateway{URL: url}, Tokens: tokens{}}).Complete(ctx, modelgw.Request{}); err != nil || res.Content[0].Text != "hello" {
+		t.Errorf("Complete: %+v, %v", res, err)
+	}
+	if _, err := (GatewayModel{Gateway: agent.Gateway{URL: url}, Tokens: tokens{}}).Complete(ctx, modelgw.Request{}); agent.StatusOf(err) != 502 {
+		t.Errorf("a provider that is down: %v", err)
+	}
+	if _, err := (GatewayModel{Gateway: agent.Gateway{URL: url}, Tokens: tokens{errors.New("no token today")}}).Complete(ctx, modelgw.Request{}); err == nil || err.Error() != "the assistant's token: no token today" {
+		t.Errorf("no token: %v", err)
+	}
+}

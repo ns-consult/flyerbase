@@ -15,6 +15,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
@@ -165,9 +166,13 @@ func TestHostedDemo(t *testing.T) {
 		t.Fatalf("hosted demo rules: %v", err)
 	}
 
-	model, err := os.ReadFile("models/vision.yaml")
-	if err != nil {
-		t.Fatal(err)
+	models := map[string]string{}
+	for _, file := range []string{"models/vision.yaml", "../problems/models/lock-assistant.yaml"} {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		models[filepath.Base(file)] = string(body)
 	}
 	// The weekend-guide swarm: the gateway and console read it from the
 	// release, its members from the image, so both are this one file.
@@ -182,7 +187,7 @@ func TestHostedDemo(t *testing.T) {
 		"data":  data,
 		"rules": map[string]any{"files": files},
 		"modelgw": map[string]any{
-			"models": map[string]string{"vision.yaml": string(model)},
+			"models": models,
 			"swarms": map[string]string{"weekend-guide.yaml": string(guide)},
 		},
 	})
@@ -226,5 +231,19 @@ func TestHostedDemo(t *testing.T) {
 		if got, want := cfg.Agents[i].Revision, a.Revision(); got != want {
 			t.Errorf("%s lists %s at revision %s; the manifest is %s: update the file", identityAuth, name, got, want)
 		}
+	}
+
+	// The lock assistant stops when its model isn't of the family that its
+	// revision names.
+	m, err := v1alpha1.LoadModel("../problems/models/lock-assistant.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cfg.Agents, func(g auth.Agent) bool { return g.Name == "lock-assistant" })
+	if i < 0 {
+		t.Fatalf("%s does not list agent lock-assistant", identityAuth)
+	}
+	if rev, model := problems.ModelFamily(cfg.Agents[i].Revision), problems.ModelFamily(m.Spec.Model); rev != model || rev == "" {
+		t.Errorf("%s lists lock-assistant at revision %s, of family %q, but its model %s is of family %q", identityAuth, cfg.Agents[i].Revision, rev, m.Spec.Model, model)
 	}
 }

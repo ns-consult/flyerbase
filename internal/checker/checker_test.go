@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,15 +18,11 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
-	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/desk/desktest"
 	"github.com/ns-consult/flyerbase/internal/problems"
-	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
-	"github.com/ns-consult/flyerbase/internal/rules"
-	"github.com/ns-consult/flyerbase/internal/subject"
-	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
 const repoURL = "https://github.com/acme/calc"
@@ -44,48 +39,6 @@ func as(url string, c caller.Claims) desk.Client {
 	b, _ := json.Marshal(c)
 	h := base64.RawURLEncoding.EncodeToString(b)
 	return desk.Client{URL: url, Auth: func(r *http.Request) error { r.Header.Set(dataapi.PayloadHeader, h); return nil }}
-}
-
-// problemsAPI serves a Data API with the shared problems' rules, from
-// examples/problems, over a real log and projection.
-func problemsAPI(t *testing.T) string {
-	t.Helper()
-	pool := testenv.Postgres(t)
-	_, js := testenv.NATS(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	scope := subject.Scope{Project: "demo", Env: "dev", Database: "default"}
-	l := &commitlog.Log{JS: js, Scope: scope}
-	st := &projection.Store{Pool: pool}
-	if err := l.Ensure(ctx, 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		_ = (&projection.Materializer{JS: js, Scope: scope, Store: st, Gen: 1}).Run(ctx)
-		close(done)
-	}()
-	t.Cleanup(func() { cancel(); <-done })
-	rs, err := rules.LoadDir("../../examples/problems/rules")
-	if err != nil {
-		t.Fatal(err)
-	}
-	types := map[string]string{"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock", "cards": "Card",
-		"attacks": "Attack", "holders": "Holder", "leases": "Lease", "releases": "Release", "handins": "Handin",
-		"verdicts": "Verdict", "holdouts": "Holdout", "holdoutRuns": "HoldoutRun"}
-	collections := map[string]string{}
-	for c, e := range types {
-		collections[e] = c
-	}
-	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: collections}
-	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types,
-		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true}
-	srv := httptest.NewServer(api.Handler())
-	t.Cleanup(srv.Close)
-	return srv.URL
 }
 
 const lockedTest = `package calc
@@ -323,7 +276,7 @@ func (w *world) stamp(minutes int) string {
 // requests from pulls, and the worker checks them in this process.
 func newWorld(t *testing.T, pulls map[int]string) *world {
 	t.Helper()
-	w := &world{t: t, url: problemsAPI(t), clock: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	w := &world{t: t, url: desktest.DataAPI(t), clock: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
 	w.reader = as(w.url, checkerToken)
 	w.remote = newRemote(t, pulls)
 	w.runner = &counting{Local: Local{Checker: problems.Checker{TempDir: t.TempDir()}}}

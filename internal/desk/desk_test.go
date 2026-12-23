@@ -20,15 +20,10 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
-	"github.com/ns-consult/flyerbase/internal/commitlog"
-	"github.com/ns-consult/flyerbase/internal/contract"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/desk/desktest"
 	"github.com/ns-consult/flyerbase/internal/problems"
-	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
-	"github.com/ns-consult/flyerbase/internal/rules"
-	"github.com/ns-consult/flyerbase/internal/subject"
-	"github.com/ns-consult/flyerbase/internal/testenv"
 )
 
 // as sends claims the test Data API trusts without a signature.
@@ -44,60 +39,6 @@ var (
 	olivia        = caller.Claims{Sub: "olivia", Roles: []string{"problem-owner"}}
 	house         = caller.Claims{Sub: "house", Kind: "agent", AgentRev: "house-1", Scope: "problems:read problems:spec problems:handin"}
 )
-
-// problemsAPI serves a Data API with the shared problems' rules, from
-// examples/problems, over a real log and projection.
-func problemsAPI(t *testing.T) string {
-	t.Helper()
-	pool := testenv.Postgres(t)
-	_, js := testenv.NATS(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	scope := subject.Scope{Project: "demo", Env: "dev", Database: "default"}
-	l := &commitlog.Log{JS: js, Scope: scope}
-	st := &projection.Store{Pool: pool}
-	if err := l.Ensure(ctx, 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		_ = (&projection.Materializer{JS: js, Scope: scope, Store: st, Gen: 1}).Run(ctx)
-		close(done)
-	}()
-	t.Cleanup(func() { cancel(); <-done })
-	rs, err := rules.LoadDir("../../examples/problems/rules")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The collections' types and the composite indexes, as the contracts
-	// declare them, so a query the desk makes with no index fails here too.
-	cs, err := contract.LoadPaths("../../examples/problems/contracts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	compiled, err := contract.Compile(cs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	indexes, err := query.ParseIndexes(strings.NewReader(compiled.Values.Data.Indexes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	types := compiled.Values.Data.Types
-	collections := map[string]string{}
-	for c, e := range types {
-		collections[e] = c
-	}
-	eng := rules.New(rs)
-	eng.Loader = projection.RulesLoader{Store: st, Collections: collections}
-	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Indexes: indexes,
-		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true}
-	srv := httptest.NewServer(api.Handler())
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
 
 const lockedTest = "package calc\n\nimport \"testing\"\n\nfunc TestDouble(t *testing.T) {}\n"
 
@@ -182,7 +123,7 @@ func create(path string, data map[string]any) dataapi.BatchWrite {
 // locked spec, and public problem pub with one locked task.
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, url: problemsAPI(t), clock: time.Date(2026, 12, 23, 4, 0, 0, 0, time.UTC)}
+	w := &world{t: t, url: desktest.DataAPI(t), clock: time.Date(2026, 12, 23, 4, 0, 0, 0, time.UTC)}
 	w.desk = &Desk{Data: as(w.url, deskClaims), Now: w.now}
 	at := func(m int) string { return stamp(w.clock.Add(time.Duration(m) * time.Minute)) }
 	w.write(olivia,

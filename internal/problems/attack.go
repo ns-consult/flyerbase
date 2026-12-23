@@ -172,6 +172,49 @@ func printableText(s string, lines bool) bool {
 	return true
 }
 
+// Fit cuts what an attack says down to what Validate takes, for one whose
+// words a model wrote: each part of a flag, and why the risk is what it is,
+// becomes one line that isn't too long, and the note is cut too. It leaves
+// out a flag or a risk that has an empty part, and flags past MaxFlags. The
+// fakes stay as they are.
+func (a Attack) Fit() Attack {
+	flags := a.Flags
+	a.Flags = nil
+	for _, f := range flags {
+		f = Flag{Subject: cutLine(f.Subject, maxFlagSubject), Why: cutLine(f.Why, maxFlagWhy), Fix: cutLine(f.Fix, maxFlagFix)}
+		if f.Subject != "" && f.Why != "" && f.Fix != "" && len(a.Flags) < MaxFlags {
+			a.Flags = append(a.Flags, f)
+		}
+	}
+	if a.Risk != nil {
+		r := AttackRisk{Level: a.Risk.Level, Why: cutLine(a.Risk.Why, maxFlagWhy)}
+		a.Risk = &r
+		if r.Why == "" {
+			a.Risk = nil
+		}
+	}
+	a.Note = cutLine(a.Note, maxAttackNote)
+	return a
+}
+
+// cutLine is s as one line of printable text of at most limit characters,
+// the last an ellipsis when it was cut.
+func cutLine(s string, limit int) string {
+	s = oneLine(strings.Map(func(r rune) rune {
+		switch {
+		case r == utf8.RuneError:
+			return -1
+		case unicode.IsControl(r):
+			return ' '
+		}
+		return r
+	}, s))
+	if utf8.RuneCountInString(s) > limit {
+		s = strings.TrimSpace(string([]rune(s)[:limit-1])) + "…"
+	}
+	return s
+}
+
 // Encode is the attack as its record holds it, and that JSON's sha256.
 func (a Attack) Encode() (body, hash string, err error) {
 	b, err := json.Marshal(a)
