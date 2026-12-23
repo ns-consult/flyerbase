@@ -32,7 +32,18 @@ type Service struct {
 	// request to erase uid and returns the request id (erasure.Ledger's
 	// RequestSelf).
 	EraseSelf func(ctx context.Context, uid string) (string, error)
+	// RecentSignIn is how long after signing in a user may delete their
+	// account (DELETE /v1/users/me), like Firebase's requires-recent-login.
+	// A stolen ID token or refresh token alone then cannot erase anyone.
+	// Zero means DefaultRecentSignIn.
+	RecentSignIn time.Duration
 }
+
+// DefaultRecentSignIn is RecentSignIn's default.
+const DefaultRecentSignIn = 5 * time.Minute
+
+// ErrLoginRequired is returned when an action needs a recent sign-in.
+var ErrLoginRequired = errors.New("sign in again first")
 
 // Token is what every sign-in and exchange returns. Field names follow
 // RFC 6749 and RFC 8693 so OAuth client libraries can read it.
@@ -66,7 +77,7 @@ func (s *Service) SignInAnonymously(ctx context.Context) (*Token, error) {
 	if err := s.Dir.Create(ctx, u, s.origin(event.AuthAnonymous, u.UID)); err != nil {
 		return nil, err
 	}
-	return s.userToken(u)
+	return s.userToken(u, s.Issuer.now())
 }
 
 // SignIn exchanges an identity provider's ID token for Flyerbase tokens,
@@ -184,7 +195,7 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink) (*T
 			return nil, err
 		}
 	}
-	return s.userToken(u)
+	return s.userToken(u, s.Issuer.now())
 }
 
 // Refresh mints a new ID token from a refresh token. The user record is read
@@ -199,7 +210,7 @@ func (s *Service) Refresh(ctx context.Context, refresh string) (*Token, error) {
 	if rc.Typ == typClientRefresh && rc.Subject != "" {
 		return s.refreshClient(ctx, &rc)
 	}
-	uid, err := s.Issuer.VerifyRefresh(refresh)
+	uid, authTime, err := s.Issuer.verifyRefresh(refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -213,18 +224,23 @@ func (s *Service) Refresh(ctx context.Context, refresh string) (*Token, error) {
 	if u.Disabled {
 		return nil, fmt.Errorf("%w: user disabled", ErrForbidden)
 	}
-	return s.userToken(u)
+	return s.userToken(u, authTime)
 }
 
-func (s *Service) userToken(u *User) (*Token, error) {
+// userToken mints u's ID and refresh tokens for a sign-in at authTime.
+func (s *Service) userToken(u *User, authTime time.Time) (*Token, error) {
+	var at *jwt.NumericDate
+	if !authTime.IsZero() {
+		at = jwt.NewNumericDate(authTime.Truncate(time.Second))
+	}
 	tok, exp, err := s.Issuer.Mint(Claims{
-		Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser,
+		Claims: jwt.Claims{Subject: u.UID}, Kind: KindUser, AuthTime: at,
 		Anonymous: u.Anonymous, Roles: u.Roles, Custom: u.Custom,
 	})
 	if err != nil {
 		return nil, err
 	}
-	rt, err := s.Issuer.MintRefresh(u.UID)
+	rt, err := s.Issuer.mintRefresh(u.UID, authTime)
 	if err != nil {
 		return nil, err
 	}

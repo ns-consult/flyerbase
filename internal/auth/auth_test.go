@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -528,7 +529,28 @@ func TestDeleteMe(t *testing.T) {
 	}, "", "")
 	del(403, pub.AccessToken)
 
-	id := del(202, user.AccessToken)["request"]
+	// A sign-in more than RecentSignIn ago is refused, even through a new
+	// ID token from the refresh token: sign in again.
+	var skew atomic.Int64
+	e.svc.Issuer.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	user = e.signIn(200, e.idp.token(t, "u-del", "flyerbase-app", nil))
+	skew.Store(int64(10 * time.Minute))
+	if out := del(401, user.AccessToken); out["error"] != "login_required" {
+		t.Fatalf("stale sign-in: %v", out)
+	}
+	refreshed := e.call("/v1/token", 200, url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {user.RefreshToken}}, "", "")
+	del(401, refreshed.AccessToken)
+	user = e.signIn(200, e.idp.token(t, "u-del", "flyerbase-app", nil))
+	refreshed = e.call("/v1/token", 200, url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {user.RefreshToken}}, "", "")
+
+	// A disabled user can't, even with a fresh token.
+	other := e.signIn(200, e.idp.token(t, "u-del-2", "flyerbase-app", nil))
+	if _, err := e.svc.Dir.SetDisabled(context.Background(), other.UID, true, event.Origin{AuthType: event.AuthOperator, AuthID: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	del(403, other.AccessToken)
+
+	id := del(202, refreshed.AccessToken)["request"]
 	st, err := l.State(context.Background(), id)
 	if err != nil || st.Type != event.ErasureRequested {
 		t.Fatalf("request %q: %+v %v", id, st, err)

@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -57,7 +58,7 @@ func (s *Service) discovery(w http.ResponseWriter, _ *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"response_types_supported":              []string{"id_token"},
 		"claims_supported": []string{"sub", "kind", "anonymous", "roles", "obo", "obo_roles",
-			"agent_revision", "scope", "hops", "act", "claims"},
+			"agent_revision", "scope", "auth_time", "hops", "act", "claims"},
 	})
 }
 
@@ -109,6 +110,26 @@ func (s *Service) deleteMe(w http.ResponseWriter, r *http.Request) {
 	}
 	if caller.Kind != KindUser || caller.Subject == "" || caller.OnBehalfOf != "" || caller.Actor != nil {
 		s.write(w, nil, ErrForbidden)
+		return
+	}
+	// Erasure can't be undone: ask for a fresh sign-in, as Firebase does,
+	// and a user that still exists and isn't disabled.
+	recent := s.RecentSignIn
+	if recent <= 0 {
+		recent = DefaultRecentSignIn
+	}
+	if caller.AuthTime == nil || s.Issuer.now().Sub(caller.AuthTime.Time()) > recent {
+		reply(w, http.StatusUnauthorized, map[string]string{"error": "login_required",
+			"error_description": fmt.Sprintf("%v: deleting an account needs a sign-in in the last %v", ErrLoginRequired, recent)})
+		return
+	}
+	u, err := s.Dir.Get(r.Context(), caller.Subject)
+	if err != nil {
+		s.write(w, nil, err)
+		return
+	}
+	if u.Disabled {
+		s.write(w, nil, fmt.Errorf("%w: user disabled", ErrForbidden))
 		return
 	}
 	id, err := s.EraseSelf(r.Context(), caller.Subject)
