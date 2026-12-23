@@ -80,13 +80,6 @@ type Materializer struct {
 
 func (m *Materializer) sharded() bool { return m.Shard.N > 1 }
 
-// setupError is a consumer setup failure, which Run returns rather than
-// retries, as it did before it retried anything.
-type setupError struct{ err error }
-
-func (e setupError) Error() string { return e.err.Error() }
-func (e setupError) Unwrap() error { return e.err }
-
 // lockKey names the advisory lock of this generation (or shard) of this
 // database, in this schema.
 func (m *Materializer) lockKey() string {
@@ -133,10 +126,9 @@ func (m *Materializer) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		var se setupError
-		if errors.As(err, &se) {
-			return se.err
-		}
+		// Everything is retried, consumer setup too: during a leader
+		// election the consumer lookup times out, and a materializer that
+		// gave up then would leave the projection behind for good.
 		log.Warn("projection: materializer stopped; starting again", "generation", m.Gen, "err", err, "in", wait)
 		select {
 		case <-ctx.Done():
@@ -171,7 +163,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 
 	cons, err := m.consumer(ctx, log)
 	if err != nil {
-		return setupError{err}
+		return err
 	}
 	delivered, err := m.reset(ctx)
 	if err != nil {

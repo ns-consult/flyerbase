@@ -146,6 +146,12 @@ the temp directory.
   the materializer asks the stream leader whether the next member is still
   there; if it is, the turn starts again from the applied sequence, and
   only a remainder the stream no longer holds is skipped.
+- **A projection that stopped for good.** A materializer gave up, rather
+  than retried, when it could not look up its consumer. During a leader
+  election that lookup times out, so one badly timed election left the
+  projection behind until the pod restarted, and reads that wait for a
+  version timed out (a CI run acknowledged only 14 increments where a
+  normal run gets hundreds). Every failure is now retried with backoff.
 
 ## Limits
 

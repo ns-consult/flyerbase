@@ -71,3 +71,24 @@ func TestTxPending(t *testing.T) {
 		t.Fatalf("third member deleted: pending = %v, %v; want false", pending, err)
 	}
 }
+
+// A materializer that cannot set up its consumer (here the stream does not
+// exist yet; under faults, the lookup times out during a leader election)
+// keeps trying rather than leave the projection behind for good.
+func TestMaterializerOutlivesConsumerSetupFailure(t *testing.T) {
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	st := &Store{Pool: pool}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run(t, &Materializer{JS: js, Scope: scope, Store: st, Gen: 1})
+	time.Sleep(200 * time.Millisecond)
+	l := &commitlog.Log{JS: js, Scope: scope}
+	if err := l.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	seq := write(t, l, event.DocumentCreated, "posts/late", 0, map[string]any{"title": "x"})
+	waitApplied(t, st, 1, seq)
+}
