@@ -83,7 +83,6 @@ entity SharedPrincipal = {
   project: String,      // "storefront"
   env: String,          // "prod"
   kind: String,         // "user", "workload", "agent" or "anonymous"
-  share: String,        // the share that admitted it
 };
 ```
 
@@ -93,14 +92,13 @@ entity SharedPrincipal = {
 - **No roles.** B's roles and custom claims are dropped.
 - **The generated permit.** The rules engine adds one permit per share. It
   covers the get and list actions on the collection's entity type, for a
-  `SharedPrincipal` whose project, env, kind and share match. It is guarded by
+  `SharedPrincipal` whose project, env and kind match. It is guarded by
   the share's `when` and `expires`:
 
   ```cedar
   @id("share:catalog-for-storefront")
   permit (principal is SharedPrincipal, action in [Action::"get", Action::"list"], resource is Product)
   when {
-    principal.share == "catalog-for-storefront" &&
     principal.project == "storefront" && principal.env == "prod" &&
     ["user", "workload"].contains(principal.kind) &&
     context.now < datetime("2027-06-30T00:00:00Z") &&
