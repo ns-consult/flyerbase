@@ -132,6 +132,10 @@ $fb-grad: linear-gradient(90deg, #00c2ff 0%, #3b82f6 45%, #5b3df5 100%);
   .c { color: #6f84b5; }
 }
 .fb-link { font-weight: 600; text-decoration: none; }
+.fb-note {
+  max-width: 46rem; margin: 2rem auto 0; text-align: center; color: #5a6785; font-size: 0.95rem;
+  i { color: #8a97b5; margin-right: 0.3rem; }
+}
 
 // CNCF stack grid
 .fb-stack {
