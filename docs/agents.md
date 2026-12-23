@@ -562,9 +562,20 @@ only done.
 
 | Tool | Who | Does |
 |---|---|---|
-| `swarm.plan` | lead | Posts tasks for the goal it holds. Each brief has a `role`, one `objective`, an `output` JSON Schema the result must match, `boundaries`, `dependsOn` ids, and an optional `maxTokens` cap per attempt. An optional `ledger` (facts, bet, ruledOut, decisions) is kept on the goal. Refused past `maxTasks` tasks or `maxRounds` plans per goal (defaults 20 and 3). |
-| `swarm.verify` | verifier | Sets done work `verified` or `rejected` with `findings`, a list of `checks` it ran, and the version it judged. A failed check can't be overruled: `verified` is refused while any check failed. A rejected planned task goes back to `open` with the failed attempt kept on it until its `maxAttempts` (default 3) run out. After that it stays `rejected`. |
+| `swarm.plan` | lead | Posts tasks for the goal it holds. Each brief has a `role`, one `objective`, an `output` JSON Schema the result must match, `boundaries`, `dependsOn` ids, an optional `maxTokens` cap per attempt, and an optional `check` naming a [shared problem's task](problems.md) whose platform verdict decides it. An optional `ledger` (facts, bet, ruledOut, decisions) is kept on the goal. Refused past `maxTasks` tasks or `maxRounds` plans per goal (defaults 20 and 3). |
+| `swarm.verify` | verifier | Sets done work `verified` or `rejected` with `findings`, a list of `checks` it ran, and the version it judged. A failed check can't be overruled: `verified` is refused while any check failed, and for a brief with a `check`, unless the checker's newest verdict on the hand-in passed. A rejected planned task goes back to `open` with the failed attempt kept on it until its `maxAttempts` (default 3) run out. After that it stays `rejected`. |
 | `swarm.release` | any member | Hands back a claimed task without a result, with a reason: `spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time` or `other`. Use it instead of faking a result. The lead decides what happens next. |
+
+**Tasks the platform checks.** A brief's `check: {problem, task}` names a
+shared problem's task ([docs/problems.md](problems.md)). The worker hands
+its change in to that task at the problem's desk, and its result names the
+hand-in as `handin`: `swarm.complete` refuses a result without one. The
+verifier can still reject the work for any reason, but `swarm.verify`
+refuses `verified` unless the hand-in is on that problem's task and the
+checker's newest verdict on it (from the `verdicts` collection, which only
+the checker writes) has outcome `pass`. A missing verdict refuses too, so
+the verifier waits for the checker or rejects. The verifier's token needs
+to read the problem's hand-ins and verdicts.
 
 **Stalls.** Each planned task that ends a try moves its goal's stall
 count. A verified task resets it (a done one does too, unless tasks must be

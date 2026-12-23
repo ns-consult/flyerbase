@@ -47,6 +47,10 @@ type Brief struct {
 	// MaxTokens caps what one attempt at the task may spend on model
 	// calls; the gateway holds it to the swarm's taskTokens at most.
 	MaxTokens int `json:"maxTokens,omitempty"`
+	// Check names a shared problem's task whose platform verdict decides
+	// this one: the result names the hand-in, and verified needs the
+	// checker's passing verdict on it.
+	Check *BriefCheck `json:"check,omitempty"`
 }
 
 func pause(ctx context.Context, attempt int) error {
@@ -81,7 +85,7 @@ func (b board) plan() Tool {
 		Writes: true,
 		Def: modelgw.Tool{Name: toolName(ToolSwarmPlan),
 			Description: fmt.Sprintf("Split a goal you claimed into tasks for the swarm's roles (%v). Give each task one objective, the output it must hand back as a JSON Schema, what it must not touch, and the ids of tasks it waits for. At most %d tasks and %d plans per goal; plan again only to replace rejected or released work. Complete the goal with swarm.complete once its tasks are finished. Keep your ledger current each round. "+stallNote(l), b.roles(), l.Tasks(), l.Rounds()),
-			InputSchema: schema(`{"type":"object","properties":{"goal":{"type":"string","description":"The goal's board id"},"resume":{"type":"array","items":{"type":"string"},"description":"When the goal is stalled: ids of paused tasks to keep; the other paused tasks are canceled"},"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","description":"Optional board id, so other tasks can depend on it"},"role":{"type":"string"},"objective":{"type":"string"},"output":{"type":"object","description":"JSON Schema the result must match"},"boundaries":{"type":"string"},"dependsOn":{"type":"array","items":{"type":"string"}},"data":{"type":"object"},"maxTokens":{"type":"integer","minimum":1,"description":"Optional cap on the tokens one attempt at the task may spend; the swarm's own cap still applies"}},"required":["role","objective"]}},"ledger":{"type":"object","description":"Your plan ledger, kept on the goal for people and later rounds: facts, the bet you are making, lines of work, what is ruled out, dated decisions","properties":{"facts":{"type":"array","items":{"type":"string"}},"bet":{"type":"string"},"ruledOut":{"type":"array","items":{"type":"string"}},"decisions":{"type":"array","items":{"type":"string"}}}}},"required":["goal","tasks"]}`)},
+			InputSchema: schema(`{"type":"object","properties":{"goal":{"type":"string","description":"The goal's board id"},"resume":{"type":"array","items":{"type":"string"},"description":"When the goal is stalled: ids of paused tasks to keep; the other paused tasks are canceled"},"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","description":"Optional board id, so other tasks can depend on it"},"role":{"type":"string"},"objective":{"type":"string"},"output":{"type":"object","description":"JSON Schema the result must match"},"boundaries":{"type":"string"},"dependsOn":{"type":"array","items":{"type":"string"}},"data":{"type":"object"},"maxTokens":{"type":"integer","minimum":1,"description":"Optional cap on the tokens one attempt at the task may spend; the swarm's own cap still applies"},"check":{"type":"object","description":"Optional: the shared problem's task whose platform verdict decides this one. The worker hands in there and names the hand-in in its result as handin; the work can't be verified without the checker's passing verdict","properties":{"problem":{"type":"string"},"task":{"type":"string"}},"required":["problem","task"]}},"required":["role","objective"]}},"ledger":{"type":"object","description":"Your plan ledger, kept on the goal for people and later rounds: facts, the bet you are making, lines of work, what is ruled out, dated decisions","properties":{"facts":{"type":"array","items":{"type":"string"}},"bet":{"type":"string"},"ruledOut":{"type":"array","items":{"type":"string"}},"decisions":{"type":"array","items":{"type":"string"}}}}},"required":["goal","tasks"]}`)},
 		Run: func(ctx context.Context, env Env, callID string, in json.RawMessage) (any, error) {
 			var a struct {
 				Goal   string
@@ -165,6 +169,9 @@ func (b board) plan() Tool {
 				if t.MaxTokens > 0 {
 					doc["brief"].(map[string]any)["maxTokens"] = t.MaxTokens
 				}
+				if t.Check != nil {
+					doc["brief"].(map[string]any)["check"] = map[string]any{"problem": t.Check.Problem, "task": t.Check.Task}
+				}
 				if len(t.DependsOn) > 0 {
 					doc["dependsOn"] = t.DependsOn
 				}
@@ -208,6 +215,11 @@ func (b board) checkBriefs(callID, goal string, ts []Brief) error {
 		}
 		if t.MaxTokens < 0 {
 			return fmt.Errorf("task %s: maxTokens must not be negative", t.ID)
+		}
+		if t.Check != nil {
+			if err := t.Check.validate(); err != nil {
+				return fmt.Errorf("task %s: %w", t.ID, err)
+			}
 		}
 		if t.Output != nil {
 			if _, err := resolve(t.Output); err != nil {
@@ -413,7 +425,7 @@ func (b board) verify() Tool {
 	return Tool{
 		Writes: true,
 		Def: modelgw.Tool{Name: toolName(ToolSwarmVerify),
-			Description: fmt.Sprintf("Record your verdict on done work on the swarm's board (you check %s). Check the result against the objective and the brief's output before you decide; run executable checks where you can and report them in checks: your judgment may reject work whose checks pass, but never accept work whose checks fail. verified accepts the work; rejected sends it back with your findings.", what),
+			Description: fmt.Sprintf("Record your verdict on done work on the swarm's board (you check %s). Check the result against the objective and the brief's output before you decide; run executable checks where you can and report them in checks: your judgment may reject work whose checks pass, but never accept work whose checks fail. A task whose brief names a problem's task (check) also needs the platform's passing verdict on the hand-in its result names. verified accepts the work; rejected sends it back with your findings.", what),
 			InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string"},"verdict":{"type":"string","enum":["verified","rejected"]},"findings":{"type":"string","description":"What you checked and what is wrong, if anything"},"checks":{"type":"array","description":"Executable checks you ran, such as tests: a failed check means the work cannot be verified","items":{"type":"object","properties":{"name":{"type":"string"},"passed":{"type":"boolean"},"output":{"type":"string"}},"required":["name","passed"]}}},"required":["id","verdict","findings"]}`)},
 		Run: func(ctx context.Context, env Env, _ string, in json.RawMessage) (any, error) {
 			var a struct {
@@ -486,6 +498,14 @@ func (b board) tryVerify(ctx context.Context, env Env, id, verdict, findings str
 	default:
 		// Maybe the read trails the completion: read again.
 		return nil, fmt.Errorf("%s is %v, not done", p, doc["status"])
+	}
+	if c := briefCheck(doc); c != nil && verdict == BoardVerified {
+		// The checker decides tasks of a shared problem: a verifier can
+		// reject work the platform passed, never accept work it didn't.
+		result, _ := doc["result"].(map[string]any)
+		if err := platformVerdict(ctx, env, p, c, result); err != nil {
+			return nil, err
+		}
 	}
 	// The verdict pins the version it judged, so anyone can re-run the
 	// check against the same result.

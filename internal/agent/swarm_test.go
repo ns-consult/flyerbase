@@ -56,7 +56,7 @@ func boardAPI(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := &dataapi.API{Log: l, Store: st, Rules: rules.New(rs), Types: map[string]string{"boards": "Board"},
+	api := &dataapi.API{Log: l, Store: st, Rules: rules.New(rs), Types: map[string]string{"boards": "Board", "handins": "Handin", "verdicts": "Verdict"},
 		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true}
 	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)

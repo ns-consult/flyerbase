@@ -339,6 +339,11 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 	if err := checkOutput(doc, result); err != nil {
 		return nil, apiErr(fmt.Errorf("task %s: %w", p, err))
 	}
+	if c := briefCheck(doc); c != nil {
+		if _, err := checkHandin(c, result); err != nil {
+			return nil, apiErr(fmt.Errorf("task %s: %w", p, err))
+		}
+	}
 	if doc["role"] == v1alpha1.RoleLead {
 		if left, err := b.unfinished(ctx, env, doc); err != nil || left != "" {
 			if err == nil {
