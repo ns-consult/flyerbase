@@ -73,9 +73,9 @@ Firestore. When a Write stream breaks before a write is acknowledged, the
 browser and mobile SDKs open a new stream and send the write again. The new
 stream carries no stream token or other id that ties it to the first
 attempt (the web SDK leaves the token off on purpose), so neither Firestore
-nor this service can tell it is a repeat. A set or update applies again
-with the same result. An increment or array union counts twice, as it does
-on Firestore.
+nor this service can tell it is a repeat. A set, an update, an array union
+or an array removal applies again with the same result. An increment counts
+twice, as it does on Firestore.
 
 Firestore's types that JSON can't carry go in the Data API's `types` map
 beside the document (ADR-0016, [data-api.md](data-api.md#batches-and-transactions)),
