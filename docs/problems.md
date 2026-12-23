@@ -377,6 +377,12 @@ its writer needs to write a new version. A card checks the spec on the head
 of the branch when it was written, not on the base the spec names, because
 that head is what hand-ins are checked against.
 
+The checker looks at what waits before each spec check, and every half a
+minute (`-poll`) during one. It gives a check up once the spec no longer
+waits for that card: a newer version of the spec is out, another attack on
+it has come in, or its task isn't open anymore. The specs that do wait get
+their cards sooner.
+
 **Merged work.** A task whose hand-in passed waits for the pull request to
 merge. The checker marks the task done once it has, so nobody has to say
 so. It reads that from the branch, which it fetches for the checks anyway,
@@ -503,7 +509,7 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 5m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
-| `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
+| `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards, and at whether the spec it is checking still waits (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
 | `-grace` | How long the check in progress may go on once the checker is told to stop with SIGTERM or SIGINT (default 0: it is cut off). A second signal ends it at once. |
 | `-once` | Check the hand-ins and write the cards waiting now, mark the tasks whose work has merged, then exit. |
 | `-mirror` | The directory for the repository's local mirror. |

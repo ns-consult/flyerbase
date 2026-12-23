@@ -68,7 +68,7 @@ func parse(args []string) (config, error) {
 		c.protect = append(c.protect, s)
 		return nil
 	})
-	fs.DurationVar(&c.poll, "poll", 30*time.Second, "time between looks for hand-ins with no verdict and specs waiting for their lock card")
+	fs.DurationVar(&c.poll, "poll", 30*time.Second, "time between looks for hand-ins with no verdict and specs waiting for their lock card, and at whether the spec being checked still waits for its card")
 	fs.DurationVar(&c.retry, "retry", time.Minute, "first wait before a check that couldn't run is tried again; it doubles up to an hour")
 	fs.DurationVar(&c.grace, "grace", 0, "how long the check in progress may go on once the checker is told to stop (SIGTERM); 0 cuts it off, and the next checker starts it from the beginning")
 	fs.BoolVar(&c.once, "once", false, "check the hand-ins and write the lock cards waiting now, mark the tasks whose work has merged, print how many of each, and exit")
@@ -129,6 +129,7 @@ func worker(c config, r checker.Runner) *checker.Worker {
 		Protected: c.protect,
 		Retry:     c.retry,
 		Grace:     c.grace,
+		Watch:     c.poll,
 	}
 	if s, ok := r.(checker.SpecRunner); ok {
 		w.Specs = s
