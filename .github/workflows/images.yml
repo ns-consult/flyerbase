@@ -57,7 +57,13 @@ jobs:
           # Pinned like the others: on :main the node kept its cached image
           # (pullPolicy IfNotPresent), so a restart ran the old console.
           - name: flyerbase-console
+<<<<<<< HEAD
             values: deploy/demo/values.yaml
+=======
+            values: deploy/charts/flyerbase-env/values.yaml
+          - name: flyerbase-firestore
+            values: deploy/charts/flyerbase-env/values.yaml
+>>>>>>> origin/main
     steps:
       - uses: actions/checkout@v7
         with:

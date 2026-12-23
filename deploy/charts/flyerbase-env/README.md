@@ -20,6 +20,7 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | `flyerbase-sandbox` | The [code sandbox](../../../docs/adr/0012-agent-sandbox.md): the `run_code` MCP tool, reached only through the tool proxy; each run claims a fresh Agent Sandbox pod (`sandbox.runtimeClassName`, gVisor by default) from a warm pool, with no network and no token. Needs the Agent Sandbox controller | `sandbox.enabled` |
 | `flyerbase-vectors` | The vector index of [semantic memory](../../../docs/agents.md#semantic-memory): `flyerbase-data -vectors -index-vectors` in one pod, embedding through the model gateway; `flyerbase-data` then serves `POST /v1/search` | `vectors.enabled` |
 | `flyerbase-console` | The read-only [console](../../../docs/console.md): swarms of agents (board, budget, sessions, live activity) and service health, reached by port forward | `console.enabled` |
+| `flyerbase-firestore` | The [Firestore-compatible endpoint](../../../docs/firestore-api.md) for unchanged Firebase SDKs: gRPC on 8091, REST and WebChannel on 8092. One replica until #324 | `firestore.enabled` |
 | Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |
 | RoleBinding | Lets the [rollouts service](../../../docs/rollouts.md) shift traffic between function revisions | `rollouts.bindRole` |
 

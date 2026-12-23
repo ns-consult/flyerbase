@@ -33,6 +33,9 @@ type Env struct {
 	// Approval is the granted approval the current call runs under, set
 	// only for a risk: high tool once the runtime has checked it.
 	Approval string
+	// Task is the swarm task the session holds, with what it has spent,
+	// so swarm.complete and swarm.release record the spend on it.
+	Task *HeldTask
 }
 
 // Data calls the Data API with the session's credentials and cause, for

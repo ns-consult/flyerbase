@@ -128,6 +128,13 @@ type SwarmRole struct {
 // on together within each window. Zero tokens means no swarm budget.
 type SwarmBudget struct {
 	Tokens int `json:"tokens,omitempty"`
+	// TaskTokens caps the tokens one attempt at one board task may spend
+	// (issue #351). The model gateway counts every call a member makes
+	// while it holds a task on that task's own line and refuses calls past
+	// the cap, so one impossible task cannot drain the swarm or a run. A
+	// lead's brief may set a lower cap (maxTokens), never a higher one.
+	// Zero: no cap from the swarm; spend is still counted per task.
+	TaskTokens int `json:"taskTokens,omitempty"`
 	// Window is the period the tokens cover, such as 1h or 24h; the count
 	// starts again at each window. Empty means DefaultBudgetWindow.
 	Window string `json:"window,omitempty"`
@@ -296,6 +303,9 @@ func (s *Swarm) Validate() error {
 	}
 	if s.Spec.Budget.Tokens < 0 {
 		add("spec.budget.tokens must not be negative")
+	}
+	if s.Spec.Budget.TaskTokens < 0 {
+		add("spec.budget.taskTokens must not be negative")
 	}
 	if l := s.Spec.Lead; l != nil {
 		if !members[l.Agent] {
