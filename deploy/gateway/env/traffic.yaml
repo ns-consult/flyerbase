@@ -130,3 +130,31 @@ spec:
     numRetries: 2
     retryOn:
       triggers: [connect-failure, refused-stream]
+---
+# Firestore gRPC: unary calls like the data route, and Listen and Write
+# streams that stay open, so no request timeout; the SDKs reconnect after an
+# idle close. No retries: a Commit sent twice may apply twice, and the
+# service already settles unknown outcomes with idempotency keys.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: firestore-limits
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: GRPCRoute
+      name: firestore
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: firestore-web
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - limit:
+            requests: 1000
+            unit: Second
+  timeout:
+    http:
+      requestTimeout: 0s
+      connectionIdleTimeout: 5m

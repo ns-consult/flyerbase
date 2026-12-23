@@ -90,6 +90,11 @@ for name in ["flyerbase-data", "flyerbase-realtime", "flyerbase-storage", "flyer
     docs.append({"apiVersion": "v1", "kind": "Service",
                  "metadata": {"name": name, "namespace": envns},
                  "spec": {"clusterIP": "10.0.0.10", "ports": [{"name": "http", "port": 8080}]}})
+docs.append({"apiVersion": "v1", "kind": "Service",
+             "metadata": {"name": "flyerbase-firestore", "namespace": envns},
+             "spec": {"clusterIP": "10.0.0.11", "ports": [
+                 {"name": "grpc", "port": 8091, "appProtocol": "kubernetes.io/h2c"},
+                 {"name": "http", "port": 8092}]}})
 yaml.safe_dump_all(docs, sys.stdout)
 PY
 egctl="./egctl-$ENVOY_GATEWAY_VERSION"
