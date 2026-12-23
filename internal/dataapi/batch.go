@@ -2,7 +2,6 @@ package dataapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -287,8 +286,10 @@ func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion) (Comm
 		}
 		version := a.apiVersion(r.Path, seq)
 		if exists {
-			var dd event.DocumentData
-			_ = json.Unmarshal(cur.Data, &dd)
+			dd, err := cur.Document()
+			if err != nil {
+				return CommitResult{}, err
+			}
 			if err := a.authorize(ctx, p, "get", r.Path, dd.New, nil); err != nil {
 				return CommitResult{}, err
 			}

@@ -629,3 +629,19 @@ func TestOrAndDocumentIDListener(t *testing.T) {
 	s.quiet(t)
 	s.cancel()
 }
+
+// A document without fields is sent as {}; a removal has no data.
+func TestChangeData(t *testing.T) {
+	for want, c := range map[string]Change{
+		`"data":{}`:   {Type: Added, Data: map[string]any{}},
+		`"newIndex":`: {Type: Removed},
+	} {
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), want) || strings.Contains(string(b), `"data"`) != (c.Data != nil) {
+			t.Errorf("%s", b)
+		}
+	}
+}

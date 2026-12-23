@@ -637,11 +637,9 @@ func (b *batch) add(subj string, raw []byte, seq uint64) error {
 	if err := json.Unmarshal(raw, &ev); err != nil {
 		return err
 	}
-	var data event.DocumentData
-	if len(ev.Data) > 0 {
-		if err := json.Unmarshal(ev.Data, &data); err != nil {
-			return err
-		}
+	data, err := ev.Document()
+	if err != nil {
+		return err
 	}
 	deleted := event.Removes(ev.Type)
 	docPath = nulchar.Clean(docPath)

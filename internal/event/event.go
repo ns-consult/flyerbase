@@ -389,6 +389,25 @@ type DocumentData struct {
 	Types map[string]string `json:"types,omitempty"`
 }
 
+// Document is the data of a document.v1.* event. New is nil only when the
+// event removes the document: an empty document's event leaves it out, and
+// reads as one with no fields.
+func (e Event) Document() (DocumentData, error) {
+	var d DocumentData
+	if len(e.Data) > 0 {
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			return DocumentData{}, err
+		}
+	}
+	switch {
+	case Removes(e.Type):
+		d.New, d.Types = nil, nil
+	case d.New == nil:
+		d.New = map[string]any{}
+	}
+	return d, nil
+}
+
 // ObjectData is the payload of object.v1.* events.
 type ObjectData struct {
 	Bucket      string `json:"bucket"`

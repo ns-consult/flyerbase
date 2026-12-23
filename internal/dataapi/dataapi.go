@@ -403,12 +403,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	var old map[string]any
 	var oldTypes map[string]string
 	if exists {
-		var dd event.DocumentData
-		_ = json.Unmarshal(cur.Data, &dd)
-		old, oldTypes = dd.New, dd.Types
-		if old == nil {
-			old = map[string]any{} // an empty document's event leaves it out
+		dd, err := cur.Document()
+		if err != nil {
+			return prepared{}, err
 		}
+		old, oldTypes = dd.New, dd.Types
 	}
 
 	if err := checkTransforms(op.transforms, op.mask); err != nil {

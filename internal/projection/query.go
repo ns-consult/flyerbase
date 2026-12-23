@@ -59,7 +59,7 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 				return err
 			}
 			d.Seq = uint64(seq)
-			if err := json.Unmarshal(raw, &d.Data); err != nil {
+			if d.Data, err = fields(raw); err != nil {
 				return err
 			}
 			res.Docs = append(res.Docs, d)
