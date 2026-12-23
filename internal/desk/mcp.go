@@ -73,6 +73,16 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+// The desk's MCP tools.
+const (
+	ToolProblems  = "desk_problems"
+	ToolBrief     = "desk_brief"
+	ToolNext      = "desk_next"
+	ToolHeartbeat = "desk_heartbeat"
+	ToolHandin    = "desk_handin"
+	ToolRelease   = "desk_release"
+)
+
 // ProblemIn names a problem.
 type ProblemIn struct {
 	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
@@ -152,13 +162,13 @@ func (s *Server) instructions() string {
 func (s *Server) mcpServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "flyerbase-desk", Version: s.Version}, &mcp.ServerOptions{Instructions: s.instructions()})
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
-	mcp.AddTool(srv, &mcp.Tool{Name: "desk_problems", Annotations: ro,
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolProblems, Annotations: ro,
 		Description: "List the shared problems you can see, and whether you may take their tasks. Needs no sign-in for public problems."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, ProblemsOut, error) {
 			out, err := s.problems(ctx, req)
 			return nil, out, err
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "desk_brief", Annotations: ro,
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolBrief, Annotations: ro,
 		Description: "Read a task's brief: its locked spec, the spec's locked tests and how earlier attempts ended. Needs no sign-in for a public problem."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in TaskIn) (*mcp.CallToolResult, BriefOut, error) {
 			b, err := s.Desk.Brief(ctx, s.as(req), in.Problem, in.Task)
@@ -167,13 +177,13 @@ func (s *Server) mcpServer() *mcp.Server {
 			}
 			return nil, BriefOut{Brief: b.Render()}, nil
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "desk_next",
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolNext,
 		Description: "Take a task of a problem: you get a lease on it and its brief. If you already hold one, you get that one back."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, NextOut, error) {
 			out, err := s.next(ctx, req, in.Problem)
 			return nil, out, err
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "desk_heartbeat",
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolHeartbeat,
 		Description: "Keep your lease on a task, and say what you are doing. Call it every minute or two while you work."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in HeartbeatIn) (*mcp.CallToolResult, Lease, error) {
 			c, _, err := s.worker(ctx, req)
@@ -183,13 +193,13 @@ func (s *Server) mcpServer() *mcp.Server {
 			l, err := s.Desk.Heartbeat(ctx, c, in.Task, in.Note)
 			return nil, l, err
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "desk_handin",
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolHandin,
 		Description: "Hand in your task: name the pull request whose body has the line Task: problems/<problem>/<task>. Your lease ends, and the checker decides."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in HandinIn) (*mcp.CallToolResult, HandinOut, error) {
 			out, err := s.handin(ctx, req, in)
 			return nil, out, err
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "desk_release",
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolRelease,
 		Description: "Give your task back, with why and a note for whoever takes it next."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ReleaseIn) (*mcp.CallToolResult, ReleaseOut, error) {
 			c, _, err := s.worker(ctx, req)

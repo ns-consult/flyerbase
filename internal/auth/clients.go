@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,10 @@ const TokenTypeClientAgent = "urn:flyerbase:params:oauth:token-type:client-agent
 
 // ClientPrefix starts every client agent's sub: client:{name}:{uid}.
 const ClientPrefix = "client:"
+
+// UndeclaredModel is a client agent's revision when its person declared no
+// model, since every agent event names a revision.
+const UndeclaredModel = "undeclared"
 
 // DefaultClientScope is a client agent's scope when its config names none.
 const DefaultClientScope = "desk"
@@ -148,7 +153,7 @@ func (s *Service) clientToken(u *User, cl *Client, model, scope string) (*Token,
 	sub := ClientSubject(cl.Name, u.UID)
 	tok, exp, err := s.Issuer.Mint(Claims{
 		Claims: jwt.Claims{Subject: sub}, Kind: KindAgent, Roles: cl.Roles,
-		OnBehalfOf: u.UID, OnBehalfRoles: u.Roles, AgentRevision: model, Scope: scope, Hops: 1,
+		OnBehalfOf: u.UID, OnBehalfRoles: u.Roles, AgentRevision: cmp.Or(model, UndeclaredModel), Scope: scope, Hops: 1,
 	})
 	if err != nil {
 		return nil, err
