@@ -40,10 +40,16 @@ func TestClientAgentActsForThePerson(t *testing.T) {
 		t.Fatalf("principal %+v", p)
 	}
 
-	// Two people's Claude Code are two agents.
+	// Two people's Claude Code are two agents. One declared no model, and
+	// its agent still has a revision, which agent writes need.
 	other := e.signIn(200, e.idp.token(t, "u2", "flyerbase-app", nil))
-	if c2, _ := payload(t, e.signInClient(200, other.AccessToken, "claude-code", "", "").AccessToken); c2.Subject == c.Subject {
-		t.Fatalf("two people share client agent %s", c.Subject)
+	undeclared := e.signInClient(200, other.AccessToken, "claude-code", "", "")
+	if c2, _ := payload(t, undeclared.AccessToken); c2.Subject == c.Subject || c2.AgentRevision != auth.UndeclaredModel {
+		t.Fatalf("second person's client agent %+v, first %s", c2, c.Subject)
+	}
+	again := e.call("/v1/token", 200, url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {undeclared.RefreshToken}}, "", "")
+	if p2 := principal(t, again.AccessToken); p2.AgentRev != auth.UndeclaredModel {
+		t.Fatalf("refreshed undeclared agent %+v", p2)
 	}
 
 	// Refresh keeps the agent, the person, the model and the scope, and is

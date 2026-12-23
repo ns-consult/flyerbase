@@ -23,7 +23,7 @@ Every event's `id` is a log sequence. The events are:
 | Event | Data |
 |---|---|
 | `snapshot` | `{documents, readAt, nextCursor}`: the current results, consistent with log sequence `readAt`. For a query this is its first page. |
-| `change` | `{type, path, data, version, eventId, transactionId, newIndex, more}`. `type` is `added`, `modified` or `removed`; `data` is absent for `removed`. `newIndex` is the document's position in the view afterwards (-1 when removed). One log event can cause several changes, which share an id; all but the last carry `more: true`. Apply them together: take every changed document out of the view, then insert the others at `newIndex`, in ascending order. |
+| `change` | `{type, path, data, types, version, eventId, transactionId, newIndex, more}`. `type` is `added`, `modified` or `removed`; `data` is absent for `removed`, and `types` names the values that are not plain JSON, as on reads ([data-api.md](data-api.md#batches-and-transactions)). `newIndex` is the document's position in the view afterwards (-1 when removed). One log event can cause several changes, which share an id; all but the last carry `more: true`. Apply them together: take every changed document out of the view, then insert the others at `newIndex`, in ascending order. |
 | `sync` | `{position}`, sent when the listener is idle, so the client's resume token keeps up with the log. |
 | `reset` | The gateway could not keep the view (for example the projection did not catch up in time). Reconnect without a resume token to get a fresh snapshot. |
 | `expired` | The listener reached its maximum duration (`-max-duration`, one hour by default). Reconnect with a fresh token and resume. |

@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"time"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // fbTransform is a Data API field transform (dataapi.Transform).
@@ -105,7 +108,7 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 		return fbWrite{Op: "delete", Path: relPath(op.Delete), IfVersion: ifVersion}, nil, true, nil
 	case *pb.Write_Update:
 		fw = fbWrite{Path: relPath(op.Update.GetName()), IfVersion: ifVersion}
-		data, err := docToJSON(op.Update.GetFields(), db)
+		data, types, err := docToJSON(op.Update.GetFields(), db)
 		if err != nil {
 			return fw, nil, true, status.Error(codes.InvalidArgument, err.Error())
 		}
@@ -123,12 +126,9 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 			return fw, nil, false, nil
 		}
 		if mask != nil {
-			fw.UpdateMask = []string{}
-			for _, p := range mask.GetFieldPaths() {
-				// A field's types travel with it, and the mask clears the
-				// old ones.
-				fw.UpdateMask = append(fw.UpdateMask, p, typesField+"."+p)
-			}
+			fw.UpdateMask = append([]string{}, mask.GetFieldPaths()...)
+			// The Data API takes types only for what the mask touches.
+			types = typesUnder(types, fw.UpdateMask)
 		}
 		for _, tr := range w.GetUpdateTransforms() {
 			ft, kind, typ, ok := directTransform(tr)
@@ -137,24 +137,16 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 			}
 			fw.Transforms = append(fw.Transforms, ft)
 			kinds = append(kinds, kind)
-			if typ == "" {
-				continue
-			}
-			// The result's type goes in the sidecar beside it.
-			if data == nil {
-				data = map[string]any{}
-			}
-			types, _ := data[typesField].(map[string]any)
-			if types == nil {
-				types = map[string]any{}
-				data[typesField] = types
-			}
-			setJSONPath(types, fieldSegs(ft.Field), typ)
-			if fw.UpdateMask != nil {
-				fw.UpdateMask = append(fw.UpdateMask, typesField+"."+ft.Field)
+			// The Data API types a server timestamp itself; a double
+			// operand makes the result a double.
+			if typ == "double" {
+				if types == nil {
+					types = map[string]string{}
+				}
+				types[query.FormatTypePath(fieldSegs(ft.Field))] = typ
 			}
 		}
-		fw.Data = data
+		fw.Data, fw.Types = data, types
 		return fw, kinds, true, nil
 	}
 	return fw, nil, false, nil
@@ -257,16 +249,27 @@ func transformResult(kind string, v any) *pb.Value {
 	return &pb.Value{ValueType: &pb.Value_NullValue{}}
 }
 
-func setJSONPath(m map[string]any, segs []string, v any) {
-	for _, s := range segs[:len(segs)-1] {
-		child, ok := m[s].(map[string]any)
-		if !ok {
-			child = map[string]any{}
-			m[s] = child
+// typesUnder keeps the type map entries that one of the mask paths
+// touches: the path itself or anything under it.
+func typesUnder(types map[string]string, mask []string) map[string]string {
+	var out map[string]string
+	for k, t := range types {
+		segs, err := query.TypePath(k)
+		if err != nil {
+			continue
 		}
-		m = child
+		for _, m := range mask {
+			ms := fieldSegs(m)
+			if len(segs) >= len(ms) && slices.Equal(segs[:len(ms)], ms) {
+				if out == nil {
+					out = map[string]string{}
+				}
+				out[k] = t
+				break
+			}
+		}
 	}
-	m[segs[len(segs)-1]] = v
+	return out
 }
 
 // preconditionStatus gives a failed batch the code Firestore would. The
