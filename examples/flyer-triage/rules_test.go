@@ -54,6 +54,16 @@ func checker(hops int) caller.Principal {
 	}
 }
 
+// guide is a member of the weekend-guide swarm, acting as itself.
+func guide(scopes ...string) caller.Principal {
+	return caller.Principal{AuthType: event.AuthAgent, ID: "guide-writer", AgentRev: "guide-writer-1", Scopes: scopes}
+}
+
+func boardDoc(id string) rules.Ref {
+	return rules.Ref{Type: "Board", ID: id, Properties: map[string]any{"topic": "Write a blurb", "role": "write", "status": "open"},
+		Parents: []rules.Ref{{Type: "Collection", ID: "boards"}}}
+}
+
 func eventDoc(id, owner, status string) rules.Ref {
 	return rules.Ref{Type: "Event", ID: id, Properties: map[string]any{"owner": owner, "status": status},
 		Parents: []rules.Ref{{Type: "Collection", ID: "events"}}}
@@ -110,6 +120,20 @@ func TestAuthorityOnlyNarrows(t *testing.T) {
 			rules.Request{Action: "update", Resource: eventDoc("e1", "alice", "pending"), Context: mask("status")}, false},
 		{"checker cannot delete", checker(2),
 			rules.Request{Action: "delete", Resource: eventDoc("e1", "alice", "pending")}, false},
+
+		// The weekend-guide swarm's members, acting as themselves on the board.
+		{"guide member writes the board", guide("boards:write"),
+			rules.Request{Action: "update", Resource: boardDoc("blurb-1")}, true},
+		{"guide member posts a task", guide("boards:write"),
+			rules.Request{Action: "create", Resource: boardDoc("intro")}, true},
+		{"guide member cannot delete a task", guide("boards:write"),
+			rules.Request{Action: "delete", Resource: boardDoc("intro")}, false},
+		{"agent without the board scope cannot read it", checker(1),
+			rules.Request{Action: "get", Resource: boardDoc("blurb-1")}, false},
+		{"guide member cannot touch events", guide("boards:write"),
+			rules.Request{Action: "get", Resource: eventDoc("e1", "alice", "pending")}, false},
+		{"people cannot read the board through the Data API", alice,
+			rules.Request{Action: "get", Resource: boardDoc("blurb-1")}, false},
 
 		// People.
 		{"alice cannot set her own status", alice,
