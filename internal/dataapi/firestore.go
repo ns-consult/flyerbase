@@ -16,6 +16,9 @@ func fsUID(p Principal) string {
 	if p.Delegated() {
 		return p.OnBehalfOf
 	}
+	if p.UID != "" {
+		return p.UID
+	}
 	return p.ID
 }
 
