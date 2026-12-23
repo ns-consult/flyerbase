@@ -102,7 +102,66 @@ the check couldn't run: a spec that doesn't load, a locked test whose content
 doesn't match its hash, or an unknown commit. `-base REV` checks against
 another commit, `-repo DIR` names the repository, `-env K=V` adds a variable
 to the tests' environment (a test database's address, say), and
-`-runner ci` records where the check ran.
+`-runner ci` records where the check ran. `-protect GLOB` protects more paths
+than the spec does, `-markdown FILE` adds a summary of the verdict to a file
+such as `$GITHUB_STEP_SUMMARY`, and `-annotate` prints a GitHub Actions error
+for each failed gate.
+
+## Hand-ins as pull requests
+
+Until the desk exists, a task is a spec file on the default branch and a
+hand-in is a pull request. Each task has a directory of its own, with its
+locked tests beside the spec, and the spec's `spec.problem` and
+`metadata.name` match the directory:
+
+```text
+problems/<problem>/<task>/task.yaml
+problems/<problem>/<task>/tests/...
+```
+
+A pull request hands in to a task with a line in its body:
+
+```text
+Task: problems/flyerbase/lease-expiry
+```
+
+A line counts when it starts with `Task:`, in any case, after any spaces or
+tabs. One that doesn't name a task directory fails the check instead of
+skipping it. `flyerbase problems task` reads a body on stdin and prints the
+task's spec file, or nothing for a pull request that isn't a hand-in.
+
+Two workflows check every pull request:
+
+- **problems check** (`.github/workflows/problems.yml`, on `pull_request`)
+  builds the checker from the base branch, reads the spec and its locked
+  tests from the base branch, and checks the pull request's head with
+  `-runner ci -protect 'problems/**'`. The job summary shows the gates and
+  the must-pass tests, and a failed gate shows on the pull request as an
+  error that names it. The job has a read-only token and no secrets, so a
+  fork's code never sees any, and no cache, so a hand-in can't leave anything
+  behind for the next check. Before the hand-in's code runs, the job takes
+  sudo and Docker away from the runner's user, so that code can't reach into
+  the checker.
+- **problems guard** (`.github/workflows/problems-guard.yml`, on
+  `pull_request_target`) fails a hand-in that changes anything in `.github`
+  or `problems/`. A pull request can edit the first workflow but not this
+  one, because `pull_request_target` runs the base branch's copy. It never
+  checks out or runs the pull request's code; it only reads the list of
+  files the pull request changes.
+
+A pull request without a `Task:` line passes both at once, so both can be
+required checks. A hand-in counts only when both pass on a pull request into
+the default branch: into any other branch, both workflows come from that
+branch and prove nothing.
+
+What CI doesn't do yet:
+
+- **The network is open**, as it is locally. Checks with no network run in
+  the code sandbox.
+- **A check is as old as the pull request's last change.** If the task's spec
+  or the base branch changed since, run the check again before merging.
+- **A hand-in can't add a dependency.** Only the base branch's modules are
+  downloaded, and the tests run with downloads off.
 
 ## The gates
 
