@@ -113,7 +113,7 @@ func TestHandler(t *testing.T) {
 		got[tl.Name] = true
 	}
 	for name, want := range map[string]bool{desk.ToolProblems: true, desk.ToolBrief: true, desk.ToolNext: true, desk.ToolLocks: true,
-		desk.ToolCard: true, desk.ToolReviewNext: true, desk.ToolAttack: true, desk.ToolConfirm: false} {
+		desk.ToolCard: true, desk.ToolReviewNext: true, desk.ToolAttack: true, desk.ToolStatus: true, desk.ToolConfirm: false} {
 		if got[name] != want {
 			t.Errorf("%s offered: %v, want %v (tools %v)", name, got[name], want, got)
 		}

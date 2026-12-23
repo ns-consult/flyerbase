@@ -1,14 +1,24 @@
 ---
 title: Getting started
-description: Run the Flyerbase platform on your laptop in one command.
+description: Build your first app with the quickstart, or run the whole platform on your laptop.
 weight: 10
 ---
+
+**To build an app, start with the [quickstart](../guides/quickstart/).** It
+runs Flyerbase's emulator with nothing installed but Go, and gets you from a
+clone to documents written with curl, the Go SDK, the web SDK and an
+unchanged Firebase app in a few minutes.
+
+This page runs the whole platform instead, for working on Flyerbase itself
+or trying functions, agents and the rest on Kubernetes.
+
+## The platform on your laptop
 
 Flyerbase develops against a local [kind](https://kind.sigs.k8s.io/) cluster
 that runs the same platform pieces as production: NATS JetStream, Knative
 Serving, CloudNativePG and cert-manager.
 
-## Prerequisites
+### Prerequisites
 
 - Docker with at least 4 CPUs and 8 GB of memory. On macOS use Docker Desktop or
   [colima](https://github.com/abiosoft/colima).
@@ -16,7 +26,7 @@ Serving, CloudNativePG and cert-manager.
 - Go, for building the services. `go.mod` pins the toolchain, and any Go 1.21 or
   newer downloads it for you.
 
-## Bring up the platform
+### Bring up the platform
 
 ```sh
 git clone https://github.com/ns-consult/flyerbase.git
@@ -35,7 +45,7 @@ kubectl get pods -A
 
 It is safe to re-run, and `make dev-down` deletes the cluster.
 
-## Build and test the services
+### Build and test the services
 
 ```sh
 make build test lint

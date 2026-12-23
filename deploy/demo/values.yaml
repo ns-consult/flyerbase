@@ -9,11 +9,11 @@ env: dev
 images:
   # .github/workflows/images.yml pins each service's digest here on main.
   digests:
-    flyerbase-data: "sha256:87985f15b62c7de593d9e83a5a9cefcbf509981ae225713289d03ff4f41277a4"
-    flyerbase-dispatcher: "sha256:747739a0cd56e8bd8f3e3cd192e022f8d4bfc9b0e86d59749e6d1df047533bf8"
-    flyerbase-modelgw: "sha256:070e65575d2392b3c06222231a1ea46042379d55a00fcf1c6318984607817991"
-    flyerbase-rules: "sha256:b133cc7c06e5604ef9131cf50aeb2e3d0e39a0194f52f855a67b3961395c49f1"
-    flyerbase-storage: "sha256:a45565a6c621799cb4a7cfeadb47f0b56b02acba61e29f88ea4f696b3ba0b5d5"
+    flyerbase-data: "sha256:dcd3bf9e6e027aae7a0ec3392d29dc93792a54d94614d6e959ff5d791cfea85b"
+    flyerbase-dispatcher: "sha256:f4802e7ed30c62b146371eb58d1b52e31449c5a6f377d0c037e0e11ab0614559"
+    flyerbase-modelgw: "sha256:432b05f66c66b23804b3ee69ec103de065c1ba14f8f4147b91260f81ad3a1be9"
+    flyerbase-rules: "sha256:435e51460310771f5f40987e8512f84f00ab1593d79e50bb4cc9505fb5c27e72"
+    flyerbase-storage: "sha256:fc2f4ab27acc08c73da75d80704d38069d58edf00f00faa3627cb90d309aae48"
 
 auth:
   # Agents exchange tokens in cluster; tokens still carry the public issuer.
@@ -92,7 +92,7 @@ dispatcher:
 agents:
   # demo-images.yml pins both images to the flyer-triage digest on main.
   - name: flyer-extractor
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:befa159dd14bcdc890038f0a18f6b141371764f70a1a783056c808224e017e61
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:71d05b1ed1225262ae894309382ef1a2f6a4b6473c553f44759dfc408c4dea78
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/extractor/agent.yaml
     scaling: { minScale: 1 }
@@ -100,7 +100,7 @@ agents:
       storage: { bucket: uploads, prefix: flyers/ }
     delivery: { timeout: 2m }
   - name: flyer-checker
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:befa159dd14bcdc890038f0a18f6b141371764f70a1a783056c808224e017e61
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:71d05b1ed1225262ae894309382ef1a2f6a4b6473c553f44759dfc408c4dea78
     program: /flyer-checker
     manifest: /flyer-triage/agents/checker/agent.yaml
     scaling: { minScale: 1 }

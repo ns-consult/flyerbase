@@ -1,7 +1,8 @@
 // Command flyerbase-emulator runs a database for local development and SDK
 // tests in one process: an embedded NATS JetStream server, the projection
 // materializer, the rules engine, the Data API and the realtime gateway,
-// all on one port with CORS open. It needs a Postgres for the projection.
+// all on one port with CORS open. It runs a Postgres of its own for the
+// projection unless -pg names one.
 //
 // Like Firebase's emulators, it does not verify token signatures: a bearer
 // token is a JWT whose payload is trusted as is, or a bare base64url claims
@@ -52,7 +53,7 @@ func main() {
 
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:8090", "listen address (keep it on loopback)")
-	pgURL := flag.String("pg", os.Getenv("FLYERBASE_EMULATOR_PG"), "Postgres URL for the projection (or FLYERBASE_EMULATOR_PG)")
+	pgURL := flag.String("pg", os.Getenv("FLYERBASE_EMULATOR_PG"), "Postgres URL for the projection (or FLYERBASE_EMULATOR_PG); empty runs a Postgres of its own, downloaded on first use")
 	rulesDir := flag.String("rules", "", "ruleset directory: one .cedarschema and .cedar files")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post")
 	dataDir := flag.String("data", "", "directory for the log (default: a temporary one, deleted on exit)")
@@ -66,8 +67,11 @@ func run() error {
 	fsHTTP := flag.String("firestore-http", "", "with -firestore, also serve its REST and WebChannel side at this address, for the web SDK")
 	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
 	flag.Parse()
-	if *pgURL == "" || *rulesDir == "" {
-		return errors.New("set -pg and -rules")
+	if *rulesDir == "" {
+		return errors.New("set -rules to a ruleset directory (for a start, examples/quickstart/rules)")
+	}
+	if *pgURL == "" && *vectorsFile != "" {
+		return errors.New("-vectors needs pgvector: pass -pg with a Postgres that has it")
 	}
 	types := map[string]string{}
 	for _, pair := range strings.Split(*typeMap, ",") {
@@ -109,6 +113,19 @@ func run() error {
 	js, err := jetstream.New(nc)
 	if err != nil {
 		return err
+	}
+
+	if *pgURL == "" {
+		url, stopPG, err := startPostgres(*dataDir)
+		if err != nil {
+			return err
+		}
+		defer stopPG()
+		*pgURL = url
+		// Its own Postgres keeps its files with -data, so keep the schema too.
+		if *dataDir != "" && *pgSchema == "" {
+			*pgSchema = "flyerbase"
+		}
 	}
 
 	// The projection must start empty whenever the log does, so each run
