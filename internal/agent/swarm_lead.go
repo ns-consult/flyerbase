@@ -384,7 +384,7 @@ func (b board) release() Tool {
 						spent(env, a.ID, fields)
 						ok, err = b.patchIf(ctx, env, p, version, fields)
 						if ok {
-							return map[string]any{"released": true, "path": p, "stalled": b.progress(ctx, env, doc, false)}, nil
+							return map[string]any{"released": true, "path": p, "stalled": b.progress(ctx, env, a.ID, doc, fields, false)}, nil
 						}
 						if err == nil {
 							err = fmt.Errorf("task %s changed while releasing it", p)
@@ -512,7 +512,7 @@ func (b board) tryVerify(ctx context.Context, env Env, id, verdict, findings str
 	}
 	stalled := false
 	if doc["parent"] != nil {
-		stalled = b.progress(ctx, env, doc, verdict == BoardVerified)
+		stalled = b.progress(ctx, env, id, doc, fields, verdict == BoardVerified)
 	}
 	return map[string]any{"recorded": true, "path": p, "status": fields["status"], "reopened": reopened, "stalled": stalled}, nil
 }

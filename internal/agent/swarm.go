@@ -354,7 +354,7 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 	}
 	if !b.strict() {
 		// Done counts as progress unless each task must be verified.
-		b.progress(ctx, env, doc, true)
+		b.progress(ctx, env, id, doc, fields, true)
 	}
 	return map[string]any{"completed": true, "path": p}, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -26,11 +27,22 @@ const (
 	BoardCanceled = "canceled"
 )
 
-// progress moves the stall count of a planned task's goal. advanced is
-// whether the task's try counts as progress. It returns whether this
-// call stalled the goal. The task's own write has already happened, so a
-// failure here is logged, not returned to the member.
-func (b board) progress(ctx context.Context, env Env, task map[string]any, advanced bool) bool {
+// progress moves the stall count of a planned task's goal. task is the
+// document as read before the member's write and written the fields that
+// write set: reads may trail the log, so the setbacks use them rather
+// than a fresh read of the task. advanced is whether the task's try
+// counts as progress. It returns whether this call stalled the goal. The
+// task's own write has already happened, so a failure here is logged, not
+// returned to the member.
+func (b board) progress(ctx context.Context, env Env, id string, task, written map[string]any, advanced bool) bool {
+	task = maps.Clone(task)
+	for k, v := range written {
+		if v == nil {
+			delete(task, k)
+		} else {
+			task[k] = v
+		}
+	}
 	parent, _ := task["parent"].(string)
 	l := b.sw.Spec.Lead
 	if l == nil || parent == "" {
@@ -57,7 +69,7 @@ func (b board) progress(ctx context.Context, env Env, task map[string]any, advan
 		if stalled {
 			fields["stalled"] = true
 			fields["stalledAt"] = b.now().UTC().Format(time.RFC3339)
-			fields["setbacks"] = b.setbacks(ctx, env, goal)
+			fields["setbacks"] = b.setbacks(ctx, env, goal, id, task)
 		}
 		if len(fields) == 0 {
 			return false
@@ -106,12 +118,15 @@ func (b board) setStatus(ctx context.Context, env Env, ids []string, from, to st
 
 // setbacks summarizes a stalled goal's tasks for the lead's replan: what
 // was tried, why it was rejected or released, and what is paused.
-func (b board) setbacks(ctx context.Context, env Env, goal map[string]any) []map[string]any {
+func (b board) setbacks(ctx context.Context, env Env, goal map[string]any, known string, knownDoc map[string]any) []map[string]any {
 	var out []map[string]any
 	for _, id := range strs(goal["tasks"]) {
-		_, t, _, err := b.task(ctx, env, id)
-		if err != nil {
-			continue
+		t := knownDoc
+		if id != known {
+			var err error
+			if _, t, _, err = b.task(ctx, env, id); err != nil {
+				continue
+			}
 		}
 		e := map[string]any{"id": id, "status": t["status"], "attempts": len(anyList(t["attempts"]))}
 		if v, ok := t["verification"].(map[string]any); ok && v["verdict"] == BoardRejected {
