@@ -181,9 +181,9 @@ func (l *listener) diff(old map[string]item, seq uint64) []Change {
 		was, ok := old[it.Path]
 		switch {
 		case !ok:
-			out = append(out, Change{Type: Added, Path: it.Path, Data: it.Data, Version: it.Version, CreateTime: it.CreateTime, UpdateTime: it.UpdateTime, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
+			out = append(out, Change{Type: Added, Path: it.Path, Data: it.Data, Types: it.Types, Version: it.Version, CreateTime: it.CreateTime, UpdateTime: it.UpdateTime, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
 		case was.Version != it.Version:
-			out = append(out, Change{Type: Modified, Path: it.Path, Data: it.Data, Version: it.Version, CreateTime: it.CreateTime, UpdateTime: it.UpdateTime, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
+			out = append(out, Change{Type: Modified, Path: it.Path, Data: it.Data, Types: it.Types, Version: it.Version, CreateTime: it.CreateTime, UpdateTime: it.UpdateTime, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
 		}
 	}
 	return out
@@ -210,9 +210,9 @@ func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
 			return nil, err
 		}
 	}
-	data := dd.New
+	data, types := dd.New, dd.Types
 	if event.Removes(ev.Type) {
-		data = nil
+		data, types = nil, nil
 	}
 	idx := slices.IndexFunc(l.window, func(it item) bool { return it.Path == path })
 	if idx >= 0 && l.window[idx].Version >= seq {
@@ -244,7 +244,7 @@ func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
 		case idx >= 0:
 			ct = old[path].CreateTime
 		}
-		l.window = append(l.window, item{Doc: dataapi.Doc{Path: path, Data: data, Version: seq, CreateTime: ct, UpdateTime: &ut}, eventID: ev.ID, txID: ev.TransactionID})
+		l.window = append(l.window, item{Doc: dataapi.Doc{Path: path, Data: data, Types: types, Version: seq, CreateTime: ct, UpdateTime: &ut}, eventID: ev.ID, txID: ev.TransactionID})
 	}
 	if l.docPath == "" {
 		ok, err := l.fit(ctx, path, seq)

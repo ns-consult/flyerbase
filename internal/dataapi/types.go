@@ -31,61 +31,11 @@ func pathsMeet(a, b []string) bool {
 // typeSegs parses a type map key: a field path in Firestore's syntax,
 // where an array position may also be written as a bare number (log.1).
 func typeSegs(k string) ([]string, error) {
-	s, err := query.FieldPath(quoteNumbers(k))
+	s, err := query.TypePath(k)
 	if err != nil {
 		return nil, fmt.Errorf("%w: types: %w", ErrBadInput, err)
 	}
 	return s, nil
-}
-
-// quoteNumbers backtick-quotes bare numeric segments outside backticks.
-func quoteNumbers(k string) string {
-	var b strings.Builder
-	seg := strings.Builder{}
-	quoted, inTick := false, false
-	flush := func() {
-		x := seg.String()
-		if !quoted && x != "" && strings.Trim(x, "0123456789") == "" {
-			x = "`" + x + "`"
-		}
-		b.WriteString(x)
-		seg.Reset()
-		quoted = false
-	}
-	for i := 0; i < len(k); i++ {
-		c := k[i]
-		switch {
-		case inTick && c == '\\' && i+1 < len(k):
-			seg.WriteByte(c)
-			i++
-			seg.WriteByte(k[i])
-			continue
-		case c == '`':
-			inTick = !inTick
-			quoted = true
-		case c == '.' && !inTick:
-			flush()
-			b.WriteByte('.')
-			continue
-		}
-		seg.WriteByte(c)
-	}
-	flush()
-	return b.String()
-}
-
-// typeKey is the canonical key for segments: Firestore's syntax, with
-// array positions as bare numbers.
-func typeKey(segs []string) string {
-	parts := make([]string, len(segs))
-	for i, s := range segs {
-		if s != "" && strings.Trim(s, "0123456789") == "" {
-			parts[i] = s
-		} else {
-			parts[i] = query.FormatFieldPath([]string{s})
-		}
-	}
-	return strings.Join(parts, ".")
 }
 
 // nextTypes is the type map after a write. A create or set takes the
@@ -104,7 +54,7 @@ func nextTypes(kind string, old, given map[string]string, mask []string, ts []Tr
 			if err != nil {
 				return nil, err
 			}
-			out[typeKey(s)] = t
+			out[query.FormatTypePath(s)] = t
 		}
 	case "update":
 		masks := make([][]string, len(mask))
@@ -113,6 +63,11 @@ func nextTypes(kind string, old, given map[string]string, mask []string, ts []Tr
 		}
 		touched := func(segs []string) bool {
 			return slices.ContainsFunc(masks, func(m []string) bool { return pathsMeet(segs, m) })
+		}
+		// A transformed field is written too, so the write may type it
+		// (an increment by a double makes a double).
+		transformed := func(segs []string) bool {
+			return slices.ContainsFunc(ts, func(tr Transform) bool { return pathsMeet(segs, fieldSegs(tr.Field)) })
 		}
 		out = map[string]string{}
 		for k, t := range old {
@@ -126,10 +81,10 @@ func nextTypes(kind string, old, given map[string]string, mask []string, ts []Tr
 			if err != nil {
 				return nil, err
 			}
-			if !touched(s) {
+			if !touched(s) && !transformed(s) {
 				return nil, fmt.Errorf("%w: types: %s is outside the update mask", ErrBadInput, k)
 			}
-			out[typeKey(s)] = t
+			out[query.FormatTypePath(s)] = t
 		}
 	default:
 		return nil, nil
@@ -150,7 +105,7 @@ func nextTypes(kind string, old, given map[string]string, mask []string, ts []Tr
 			}
 		}
 		if tr.Op == TransformServerTimestamp {
-			out[typeKey(f)] = TypeTimestamp
+			out[query.FormatTypePath(f)] = TypeTimestamp
 		}
 	}
 	if len(out) == 0 {

@@ -117,6 +117,15 @@ func TestTypeMap(t *testing.T) {
 	if got := read(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after transforms %v, want %v", got, want)
 	}
+	// A transformed field may be typed: an increment by a double.
+	if st, out := upd(nil, []any{}, map[string]any{"body.hits": "double"},
+		map[string]any{"field": "body.hits", "op": "increment", "value": 2}); st != 200 {
+		t.Fatalf("typed transform: %d %v", st, out)
+	}
+	want["body.hits"] = "double"
+	if got := read(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after a typed transform %v, want %v", got, want)
+	}
 
 	// A set that changes only a type is a change.
 	_, cur := current(t, f, "posts/ty")
