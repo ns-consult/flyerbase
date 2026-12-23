@@ -29,6 +29,27 @@ kubectl get pods -A
 `make dev-up` is safe to re-run. It reuses an existing cluster and upgrades
 what is installed.
 
+## Upgrade test
+
+`make upgrade FROM=<git ref>` ([`hack/upgrade.sh`](../hack/upgrade.sh))
+checks that upgrading a running env keeps its data. It builds the services and
+chart of `FROM` (a release tag, a branch or a SHA) in a git worktree,
+installs them, signs in, writes documents (with an update and a delete) and a
+storage object, then runs `helm upgrade` to this checkout. After the upgrade
+the old access token and refresh token must still work, every document must
+come back with the same data and version, the deleted one must stay deleted,
+the object must have the same checksum, and new writes, queries and realtime
+listeners must work. It uses the same namespace as `make e2e`, so run it on a
+fresh cluster:
+
+```sh
+make dev-up && make upgrade FROM=origin/main
+```
+
+The `upgrade` workflow runs it on pull requests that touch the chart or the
+data path (upgrading from the base branch) and every night (from the latest
+`v*` tag, or from main a week ago until there are tags).
+
 ## Requirements
 
 - Docker. On macOS use Docker Desktop or [colima](https://github.com/abiosoft/colima);
