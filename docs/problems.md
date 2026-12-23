@@ -425,7 +425,7 @@ and the checker run the checker image,
 [`deploy/checker/Dockerfile`](../deploy/checker/Dockerfile): the Go
 toolchain, git and this repository's modules, since a check can't download
 any. A base whose `go.mod` needs a module the image lacks waits for the next
-image, which `images.yml` builds whenever main's Go code or `go.mod` changes.
+image, which `images.yml` builds whenever its code on main or `go.mod` changes.
 [`hack/checker-image-smoke.sh`](../hack/checker-image-smoke.sh) checks real
 hand-ins in the image with a read-only root, under gVisor in CI.
 
