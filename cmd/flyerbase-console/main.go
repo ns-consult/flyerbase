@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -27,6 +28,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/console"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/siteauth"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -51,6 +53,11 @@ func run() error {
 	replicas := flag.Int("replicas", 1, "replicas of the swarm runs bucket")
 	history := flag.Int("history", 2000, "latest agent events a swarm page reads for its session list")
 	kubeconfig := flag.String("kubeconfig", "", "kubeconfig file (default: in-cluster; \"-\" for no Kubernetes)")
+	publicURL := flag.String("public-url", "", "where people reach the console on the internet, such as https://console.flyer-base.com; turns on sign-in, owner-only changes and the visitors' view")
+	oidcIssuer := flag.String("oidc-issuer", "", "OpenID Connect issuer for sign-in (with -public-url)")
+	oidcClient := flag.String("oidc-client", "flyerbase-console", "public client id at the issuer (with -public-url)")
+	ownersFile := flag.String("owners-file", "", "file of owner emails, one per line (with -public-url; mount it from a Secret)")
+	sessionKeyFile := flag.String("session-key-file", "", "file with at least 32 random bytes that sign session cookies (with -public-url)")
 	flag.Parse()
 
 	if *namespace == "" {
@@ -69,6 +76,20 @@ func run() error {
 	defer func() { _ = shutdown(context.Background()) }()
 
 	s := &console.Server{Project: *project, Env: *env, Database: *database, Shards: *shards, Namespace: *namespace, History: *history}
+	if *publicURL != "" {
+		owners, err := siteauth.ReadOwners(*ownersFile)
+		if err != nil {
+			return fmt.Errorf("-owners-file: %w", err)
+		}
+		key, err := os.ReadFile(*sessionKeyFile)
+		if err != nil {
+			return fmt.Errorf("-session-key-file: %w", err)
+		}
+		if s.Site, err = siteauth.New(siteauth.Config{Issuer: *oidcIssuer, ClientID: *oidcClient, PublicURL: *publicURL, Owners: owners, Key: bytes.TrimSpace(key)}); err != nil {
+			return err
+		}
+		slog.Info("sign-in on", "url", *publicURL, "issuer", *oidcIssuer, "owners", len(owners))
+	}
 	if *swarms != "" {
 		files, _ := filepath.Glob(filepath.Join(*swarms, "*.yaml"))
 		for _, f := range files {

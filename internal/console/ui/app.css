@@ -20,6 +20,10 @@ a { color: var(--accent); text-decoration: none; }
 .nav nav a.on { background: #2f6fed33; color: #fff; }
 .nav-head { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #8b949e; margin: 14px 10px 4px; }
 .nav-foot { margin-top: auto; font-size: 11px; color: #8b949e; line-height: 1.4; }
+.viewer { margin-top: auto; font-size: 12px; line-height: 1.4; }
+.viewer + .nav-foot { margin-top: 8px; }
+button.link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.signin-msg { max-width: 32rem; margin: 15vh auto; padding: 0 1rem; }
 main { padding: 28px 34px; max-width: 1280px; outline: none; min-width: 0; }
 h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
 h2 { font-size: 15px; margin: 28px 0 10px; font-weight: 620; }
