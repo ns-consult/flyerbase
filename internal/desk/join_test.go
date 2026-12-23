@@ -7,7 +7,7 @@ import (
 )
 
 func TestJoinText(t *testing.T) {
-	c := JoinConfig{Desk: "https://desk.example.com/", Auth: "https://auth.example.com", Lease: DefaultLease, MaxHold: DefaultMaxHold}
+	c := JoinConfig{Desk: "https://desk.example.com/", Auth: "https://auth.example.com/", Lease: DefaultLease, MaxHold: DefaultMaxHold}
 	text, err := JoinText(c)
 	if err != nil {
 		t.Fatal(err)
