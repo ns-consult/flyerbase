@@ -56,6 +56,7 @@ Refresh tokens are JWTs too, signed with the same keys, but their audience is
 | `POST /v1/accounts:link` | Upgrade. `Authorization: Bearer <Flyerbase token>`, body `{"idToken": "<provider ID token>"}`. The uid stays the same. 409 if the provider account already belongs to another user. |
 | `POST /v1/token` | OAuth token endpoint, form encoded; see below. |
 | `POST /v1/accounts:setClaims` | Set a user's roles and custom claims, like Firebase's `setCustomUserClaims`. `Authorization: Bearer <token of a workload with role admin>`, body `{"uid": "...", "roles": ["approver"], "claims": {...}}`. They show in the user's next token, and within seconds in services that follow the identity stream (see [Live roles](#live-roles-and-disabled-users)). 404 for an unknown uid. |
+| `DELETE /v1/users/me` | Erase the caller's own account and personal data ([erasure](erasure.md#self-service-deletion)). `Authorization: Bearer <the user's own token>`; workload and agent tokens get 403. Answers 202 `{"request": "<id>"}`. Only with `-self-erasure` (chart `auth.selfErasure`); 404 otherwise. |
 | `POST /v1/accounts:setDisabled` | Disable or enable a user, like Firebase's `updateUser({disabled})`. Same `Authorization` as `setClaims`, body `{"uid": "...", "disabled": true}`. A disabled user can't sign in or refresh, and their unexpired tokens are refused within seconds. 404 for an unknown uid. |
 
 ### Live roles and disabled users
@@ -261,6 +262,23 @@ The caller is the same principal a Flyerbase token for that user gives:
 
 `-firebase-jwks` replaces Google's key URL, for tests. Realtime accepts the
 token in the WebSocket auth message too.
+
+To let these tokens through the edge as well, add the `deploy/gateway/firebase`
+component ([edge](edge.md#tokens)).
+
+#### App Check
+
+With `-firebase-app-check=<Firebase project number>` (the number, not the id),
+the Data API and realtime verify the Firebase App Check token that Firebase SDKs
+send in the `X-Firebase-AppCheck` header: RS256 with one of Google's App Check
+keys, `iss` `https://firebaseappcheck.googleapis.com/<project number>`, `aud`
+containing `projects/<project number>`, and `exp`. The app id it proves goes to
+rules as the `app` property of the `User` and `Guest` entities (`""` without a
+token), so a ruleset can require a registered app. A bad App Check token gets
+401. A missing one is allowed unless `-require-app-check` is set, which is
+Firebase's "enforce" mode. App Check is read from request headers, so an
+in-band WebSocket auth message carries none; the WebSocket upgrade request is
+where to send it. `-app-check-jwks` replaces the key URL, for tests.
 
 ### Importing users
 

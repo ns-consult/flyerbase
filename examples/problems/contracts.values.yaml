@@ -289,6 +289,19 @@ rules:
         action == Action::"delete",
         resource is Handin
       );
+
+      // Anyone reads a public problem's verified hand-ins. Until the checker
+      // verifies one it stays with its author.
+      @id("public-read-handin")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Handin
+      )
+      when {
+        resource has verified && resource.verified &&
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     holders.cedar: |
       // Holders: how many leases a person has on a problem. held = claimed -
       // released. The desk bumps claimed by one in the same transaction as each
@@ -401,6 +414,17 @@ rules:
         resource is Lease
       )
       unless { context has updateMask && ["expiresAt", "heartbeatAt"].containsAll(context.updateMask) };
+
+      // Anyone sees who works which task of a public problem.
+      @id("public-read-lease")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Lease
+      )
+      when {
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     locks.cedar: |
       // Locks: a person's yes to one exact spec version. The person must be one
       // of the problem's lockers and must not be the spec's writer, who is also
@@ -465,6 +489,17 @@ rules:
         action in [Action::"update", Action::"delete"],
         resource is Lock
       );
+
+      // Anyone reads a public problem's locks: who agreed to which spec.
+      @id("public-read-lock")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Lock
+      )
+      when {
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     problems.cedar: |
       // Problems, and the rules that hold on every problem document.
 
@@ -477,16 +512,33 @@ rules:
       )
       when { resource.owner == principal || resource.members.contains(principal) };
 
-      // A signed-in person opens a problem as its owner.
+      // Anyone reads a public problem, signed in or not. Visibility never widens
+      // who writes: everything below still needs the owner, a member, a locker
+      // or a house agent.
+      @id("public-read-problem")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Problem
+      )
+      when { resource has visibility && resource.visibility == "public" };
+
+      // A signed-in person with the problem-owner role opens a problem as its
+      // owner. An operator grants the role (Auth API accounts:setClaims), so a
+      // public site doesn't let every visitor open problems.
       @id("problem-create")
       permit (
         principal is User,
         action == Action::"create",
         resource is Problem
       )
-      when { principal.emailVerified && resource.owner == principal };
+      when {
+        principal.emailVerified && principal.roles.contains("problem-owner") &&
+        resource.owner == principal
+      };
 
-      // The owner edits who takes part and the lease limit, never the owner.
+      // The owner edits who takes part, the lease limit and who may read the
+      // problem, never the owner.
       @id("problem-update-owner")
       permit (
         principal is User,
@@ -503,7 +555,7 @@ rules:
       )
       unless {
         context has updateMask &&
-        ["title", "description", "members", "lockers", "houseAgents", "maxLeases"].containsAll(context.updateMask)
+        ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "visibility"].containsAll(context.updateMask)
       };
 
       // An agent reads a problem with the read scope, either for a person (who
@@ -580,6 +632,17 @@ rules:
         action in [Action::"update", Action::"delete"],
         resource is Release
       );
+
+      // Anyone reads why a public problem's leases ended.
+      @id("public-read-release")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Release
+      )
+      when {
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     specs.cedar: |
       // Specs: versions of a task's tests. Create-only, so a spec someone has
       // locked cannot be edited; a new version is a new spec and needs its own lock.
@@ -649,6 +712,17 @@ rules:
         action in [Action::"update", Action::"delete"],
         resource is Spec
       );
+
+      // Anyone reads a public problem's specs. Holdouts are never in a spec.
+      @id("public-read-spec")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Spec
+      )
+      when {
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     tasks.cedar: |
       // Tasks: small, checkable pieces of a problem.
 
@@ -719,6 +793,17 @@ rules:
         resource is Task
       )
       unless { context has updateMask && ["title", "status"].containsAll(context.updateMask) };
+
+      // Anyone reads a public problem's tasks.
+      @id("public-read-task")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Task
+      )
+      when {
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     verdicts.cedar: |
       // Verdicts: the checker's decision on one hand-in. Only the checker's
       // service principal writes them, and nobody changes them.
@@ -776,6 +861,19 @@ rules:
         action in [Action::"update", Action::"delete"],
         resource is Verdict
       );
+
+      // Anyone reads a public problem's passing verdicts. A failing one stays
+      // with its author and the checker.
+      @id("public-read-verdict")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Verdict
+      )
+      when {
+        resource.outcome == "pass" &&
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
 x-contracts:
 - collection: handins
   name: handins

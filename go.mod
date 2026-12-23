@@ -6,6 +6,7 @@ toolchain go1.27.5
 
 require (
 	cloud.google.com/go/firestore v1.30.0
+	github.com/anishathalye/porcupine v1.3.1
 	github.com/anthropics/anthropic-sdk-go/v2 v2.24.0
 	github.com/apache/iceberg-go v0.8.0
 	github.com/aws/aws-sdk-go-v2 v1.51.0

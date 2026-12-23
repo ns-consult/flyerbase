@@ -9,16 +9,33 @@ permit (
 )
 when { resource.owner == principal || resource.members.contains(principal) };
 
-// A signed-in person opens a problem as its owner.
+// Anyone reads a public problem, signed in or not. Visibility never widens
+// who writes: everything below still needs the owner, a member, a locker
+// or a house agent.
+@id("public-read-problem")
+permit (
+  principal,
+  action in [Action::"get", Action::"list"],
+  resource is Problem
+)
+when { resource has visibility && resource.visibility == "public" };
+
+// A signed-in person with the problem-owner role opens a problem as its
+// owner. An operator grants the role (Auth API accounts:setClaims), so a
+// public site doesn't let every visitor open problems.
 @id("problem-create")
 permit (
   principal is User,
   action == Action::"create",
   resource is Problem
 )
-when { principal.emailVerified && resource.owner == principal };
+when {
+  principal.emailVerified && principal.roles.contains("problem-owner") &&
+  resource.owner == principal
+};
 
-// The owner edits who takes part and the lease limit, never the owner.
+// The owner edits who takes part, the lease limit and who may read the
+// problem, never the owner.
 @id("problem-update-owner")
 permit (
   principal is User,
@@ -35,7 +52,7 @@ forbid (
 )
 unless {
   context has updateMask &&
-  ["title", "description", "members", "lockers", "houseAgents", "maxLeases"].containsAll(context.updateMask)
+  ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "visibility"].containsAll(context.updateMask)
 };
 
 // An agent reads a problem with the read scope, either for a person (who

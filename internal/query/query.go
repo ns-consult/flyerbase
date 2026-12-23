@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // ErrInvalid is wrapped by every validation error.
@@ -78,17 +79,90 @@ func (o Order) Desc() bool { return o.Direction == "desc" }
 
 var segment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
-// FieldPath splits a dotted field path and checks each segment. Segments are
-// restricted to identifier characters so that paths can be written into SQL
-// as literals, which expression indexes need.
+// FieldPath parses a field path in Firestore's syntax: segments joined by
+// dots, where a segment that is not an identifier ([A-Za-z_][A-Za-z0-9_-]*)
+// is quoted with backticks and a backtick or backslash inside it is escaped
+// with a backslash, as in a.`b c`.`d\`e`. Any non-empty field name can be
+// written this way.
 func FieldPath(f string) ([]string, error) {
-	segs := strings.Split(f, ".")
-	for _, s := range segs {
-		if !segment.MatchString(s) {
-			return nil, fmt.Errorf("%w: field %q: segments must match %s", ErrInvalid, f, segment)
+	bad := func(why string) ([]string, error) {
+		return nil, fmt.Errorf("%w: field %q: %s", ErrInvalid, f, why)
+	}
+	if f == "" {
+		return bad("empty field path")
+	}
+	var segs []string
+	for i := 0; ; {
+		var seg string
+		if i < len(f) && f[i] == '`' {
+			var b strings.Builder
+			i++
+			for ; i < len(f) && f[i] != '`'; i++ {
+				if f[i] == '\\' {
+					if i++; i == len(f) {
+						break
+					}
+				}
+				b.WriteByte(f[i])
+			}
+			if i == len(f) {
+				return bad("unterminated backtick")
+			}
+			i++
+			seg = b.String()
+			if seg == "" {
+				return bad("empty segment")
+			}
+		} else {
+			j := strings.IndexByte(f[i:], '.')
+			if j < 0 {
+				j = len(f) - i
+			}
+			seg = f[i : i+j]
+			i += j
+			if !segment.MatchString(seg) {
+				return bad("a segment that is not an identifier must be quoted with backticks")
+			}
+		}
+		if strings.ContainsRune(seg, 0) || !utf8.ValidString(seg) {
+			return bad("segments must be valid UTF-8 without NUL")
+		}
+		segs = append(segs, seg)
+		if i == len(f) {
+			return segs, nil
+		}
+		if f[i] != '.' {
+			return bad("expected a dot after a quoted segment")
+		}
+		i++
+		if i == len(f) {
+			return bad("empty segment")
 		}
 	}
-	return segs, nil
+}
+
+// FormatFieldPath renders segments as a field path that FieldPath parses
+// back, quoting only the segments that need it. It is the canonical form:
+// Normalize rewrites every field to it.
+func FormatFieldPath(segs []string) string {
+	out := make([]string, len(segs))
+	for i, s := range segs {
+		if segment.MatchString(s) {
+			out[i] = s
+			continue
+		}
+		out[i] = "`" + strings.NewReplacer("\\", "\\\\", "`", "\\`").Replace(s) + "`"
+	}
+	return strings.Join(out, ".")
+}
+
+// canonicalField parses f and renders it in canonical form.
+func canonicalField(f string) (string, error) {
+	segs, err := FieldPath(f)
+	if err != nil {
+		return "", err
+	}
+	return FormatFieldPath(segs), nil
 }
 
 func checkCollection(c string) error {
@@ -132,7 +206,7 @@ func isInequality(op string) bool {
 // Normalize validates q and fills in defaults: the limit, and an ascending
 // order for every field with an inequality filter that is not already
 // ordered, as Firestore does. It returns a copy.
-func (q Query) Normalize() (Query, error) {
+func (q Query) Normalize() (_ Query, err error) {
 	q.Collection = strings.Trim(q.Collection, "/")
 	switch {
 	case q.CollectionGroup != "" && q.Collection != "":
@@ -163,9 +237,10 @@ func (q Query) Normalize() (Query, error) {
 	ordered := map[string]bool{}
 	q.OrderBy = slices.Clone(q.OrderBy)
 	for i, o := range q.OrderBy {
-		if _, err := FieldPath(o.Field); err != nil {
+		if q.OrderBy[i].Field, err = canonicalField(o.Field); err != nil {
 			return q, err
 		}
+		o.Field = q.OrderBy[i].Field
 		switch o.Direction {
 		case "", "asc":
 			q.OrderBy[i].Direction = "asc"
@@ -179,10 +254,12 @@ func (q Query) Normalize() (Query, error) {
 		ordered[o.Field] = true
 	}
 	arrayOps := 0
-	for _, f := range q.Where {
-		if _, err := FieldPath(f.Field); err != nil {
+	q.Where = slices.Clone(q.Where)
+	for i, f := range q.Where {
+		if q.Where[i].Field, err = canonicalField(f.Field); err != nil {
 			return q, err
 		}
+		f.Field = q.Where[i].Field
 		switch f.Op {
 		case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe, OpArrayContains:
 		case OpIn, OpNotIn, OpArrayContainsAny:

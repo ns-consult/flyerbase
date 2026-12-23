@@ -105,3 +105,16 @@ forbid (
   action == Action::"delete",
   resource is Handin
 );
+
+// Anyone reads a public problem's verified hand-ins. Until the checker
+// verifies one it stays with its author.
+@id("public-read-handin")
+permit (
+  principal,
+  action in [Action::"get", Action::"list"],
+  resource is Handin
+)
+when {
+  resource has verified && resource.verified &&
+  resource.problem has visibility && resource.problem.visibility == "public"
+};

@@ -158,7 +158,7 @@ function taskCard(t) {
   const claim = t.claim && t.status === "claimed" ? `claimed by ${t.claim.agent}, lease ends ${ago(t.claim.expiresAt)}` : null;
   const plan = [t.parent && `part of ${t.parent}`, t.dependsOn && t.dependsOn.length && `waits for ${t.dependsOn.join(", ")}`,
     t.rounds && `${t.rounds} plan${t.rounds > 1 ? "s" : ""}`, t.stalls && `${t.stalls} setback${t.stalls > 1 ? "s" : ""} in a row`,
-    t.stalled && "stalled: waiting for a replan"].filter(Boolean).join(" · ");
+    t.stalled && "stalled: waiting for a replan", t.attempts && `${t.attempts} earlier attempt${t.attempts > 1 ? "s" : ""}`].filter(Boolean).join(" · ");
   const v = t.verification;
   return el("div", { class: "task" },
     el("b", { text: t.topic || t.id }),
@@ -285,6 +285,8 @@ async function pageSwarm(name) {
         el("dt", { text: "Last seen" }), el("dd", { text: m.lastSeen ? ago(m.lastSeen) : "never" })));
   }));
   const spec = d.spec;
+  const tmap = new TaskMap(spec);
+  tmap.update(d.board);
   const refreshRuns = async () => {
     const x = await get("api/swarms/" + encodeURIComponent(name));
     main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs));
@@ -305,8 +307,9 @@ async function pageSwarm(name) {
     el("h2", { text: "Runs" }),
     overview.launch ? launchForm(d, refreshRuns) : el("p", { class: "muted", text: "Launching is off in this console (console.runs.enabled)." }),
     runsView(d.runs),
+    el("h2", { text: "Map" }), tmap.root,
     el("h2", { text: "Members" }), members,
-    el("h2", { text: "Board" }), boardView(d.board),
+    el("details", { class: "columns" }, el("summary", { text: "Board as columns, with shared notes" }), boardView(d.board)),
     el("div", { class: "split" },
       el("section", {}, el("h2", { text: "Sessions" }), sessionsTable(d.sessions)),
       el("section", {}, el("h2", { text: "Live activity" }), feedBox)));
@@ -320,18 +323,24 @@ async function pageSwarm(name) {
     if (first) { feedBox.replaceChildren(); first = false; }
     feedBox.prepend(feedLine(a, true));
     while (feedBox.childElementCount > 200) feedBox.lastChild.remove();
+    // A board change redraws the map now, not at the next tick, so tiles
+    // move as the work does.
+    if (a.kind === "board") { clearTimeout(soon); soon = setTimeout(tick, 250); }
   };
   // Counts, sessions and the board refresh every few seconds; the feed is live.
-  refresh = setInterval(async () => {
+  let soon = null;
+  const tick = async () => {
     try {
       const x = await get("api/swarms/" + encodeURIComponent(name));
+      tmap.update(x.board);
       main.querySelector(".board").replaceWith(boardView(x.board));
       main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs));
       main.querySelector(".split table, .split .empty")?.replaceWith(sessionsTable(x.sessions));
       const meter = main.querySelector(".meter")?.parentElement;
       if (meter) meter.replaceWith(budget(x.budget));
     } catch (_) { /* the next tick tries again */ }
-  }, 5000);
+  };
+  refresh = setInterval(tick, 5000);
 }
 
 async function route() {

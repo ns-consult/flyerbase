@@ -100,8 +100,13 @@ it. `nextCursor` is present when the page is full.
   collection; documents under a collection without a type are left out. A
   realtime listener on a group follows every document change of the database
   and keeps the group's, so it costs more than one on a collection.
-- **Fields** are dotted paths (`meta.rank`). Each segment must match
-  `[A-Za-z_][A-Za-z0-9_-]*`.
+- **Fields** are dotted paths (`meta.rank`) in Firestore's field path syntax. A
+  segment that is not an identifier (`[A-Za-z_][A-Za-z0-9_-]*`) is quoted with
+  backticks, and a backtick or backslash inside it is escaped with a backslash:
+  ``address.`zip code` `` reads `{"address": {"zip code": ...}}`, and `` `x.y` ``
+  is a field named `x.y`, not `y` inside `x`. Any non-empty field name works this
+  way, in filters, `orderBy`, cursors and `firestore.indexes.json`. The web SDK's
+  `fieldPath("address", "zip code")` writes the quoting.
 - **Operators**: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not-in`,
   `array-contains`, `array-contains-any`. Lists for `in`, `not-in` and
   `array-contains-any` hold 1 to 30 values. At most one array operator per query.

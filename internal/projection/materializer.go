@@ -34,6 +34,15 @@ var (
 // consumer feeds a loop that takes whatever is queued (up to MaxBatch), and
 // applies it in one transaction that also records the applied sequence. Acks
 // go out after commit, and a seq guard makes redelivery a no-op.
+//
+// Every flyerbase-data pod runs a materializer, but only one applies a
+// generation (or shard) at a time: it holds a Postgres advisory lock on the
+// connection it applies with, so if that connection dies no commit can land
+// after another pod took over. Each holder starts by resetting the consumer
+// to just after the applied sequence, and any failure ends its turn, so
+// events are applied in log order with none skipped. (A consumer shared by
+// several pods, or one carrying on past a failed batch, acknowledged events
+// it had not applied: docs/consistency.md.)
 type Materializer struct {
 	JS     jetstream.JetStream
 	Scope  subject.Scope
@@ -62,9 +71,27 @@ type Materializer struct {
 	// shard of a sharded database (ADR-0013): it reads that shard's stream
 	// and records its applied sequence per shard. Run one per shard.
 	Shard subject.Shard
+
+	// db is where batches are applied: the locked connection during Run.
+	db interface {
+		Begin(ctx context.Context) (pgx.Tx, error)
+	}
 }
 
 func (m *Materializer) sharded() bool { return m.Shard.N > 1 }
+
+// setupError is a consumer setup failure, which Run returns rather than
+// retries, as it did before it retried anything.
+type setupError struct{ err error }
+
+func (e setupError) Error() string { return e.err.Error() }
+func (e setupError) Unwrap() error { return e.err }
+
+// lockKey names the advisory lock of this generation (or shard) of this
+// database, in this schema.
+func (m *Materializer) lockKey() string {
+	return fmt.Sprintf("flyerbase-projection:%s:%d:%d", m.stream(), m.Gen, m.Shard.K)
+}
 
 func (m *Materializer) stream() string {
 	if m.sharded() {
@@ -89,7 +116,9 @@ func (m *Materializer) applied(ctx context.Context) (uint64, error) {
 	return m.Store.Applied(ctx, m.Gen)
 }
 
-// Run consumes until ctx is done.
+// Run consumes until ctx is done. It waits its turn behind other
+// materializers of the same generation, and starts a new turn after any
+// failure to apply.
 func (m *Materializer) Run(ctx context.Context) error {
 	if m.MaxBatch == 0 {
 		m.MaxBatch = 2000
@@ -98,9 +127,55 @@ func (m *Materializer) Run(ctx context.Context) error {
 	if log == nil {
 		log = slog.Default()
 	}
-	cons, err := m.consumer(ctx, log)
+	wait := 50 * time.Millisecond
+	for {
+		err := m.turn(ctx, log)
+		if ctx.Err() != nil {
+			return nil
+		}
+		var se setupError
+		if errors.As(err, &se) {
+			return se.err
+		}
+		log.Warn("projection: materializer stopped; starting again", "generation", m.Gen, "err", err, "in", wait)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 5*time.Second)
+	}
+}
+
+// turn takes the generation's lock, resets the consumer to the applied
+// sequence and applies events until ctx is done or something fails.
+func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
+	// A connection of its own, outside the pool, so holding it does not
+	// starve the pool's readers.
+	conn, err := pgx.ConnectConfig(ctx, m.Store.Pool.Config().ConnConfig.Copy())
 	if err != nil {
 		return err
+	}
+	defer func() {
+		// Closing the session releases the lock, also when the connection is
+		// already gone.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		_ = conn.Close(cctx)
+		cancel()
+	}()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended(current_schema() || ':' || $1, 0))`, m.lockKey()); err != nil {
+		return fmt.Errorf("lock: %w", err)
+	}
+	m.db = conn
+	defer func() { m.db = nil }()
+
+	cons, err := m.consumer(ctx, log)
+	if err != nil {
+		return setupError{err}
+	}
+	delivered, err := m.reset(ctx)
+	if err != nil {
+		return fmt.Errorf("reset consumer: %w", err)
 	}
 
 	applied, _ := meter.Int64Gauge("flyerbase.projection.applied_sequence",
@@ -110,8 +185,15 @@ func (m *Materializer) Run(ctx context.Context) error {
 		metric.WithExplicitBucketBoundaries(.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10))
 	genAttr := metric.WithAttributes(attribute.String("stream", m.stream()), attribute.Int("generation", m.Gen))
 
+	done := make(chan struct{})
+	defer close(done)
 	in := make(chan jetstream.Msg, 2*m.MaxBatch)
-	cc, err := cons.Consume(func(msg jetstream.Msg) { in <- msg }, jetstream.PullMaxMessages(m.MaxBatch))
+	cc, err := cons.Consume(func(msg jetstream.Msg) {
+		select {
+		case in <- msg:
+		case <-done:
+		}
+	}, jetstream.PullMaxMessages(m.MaxBatch))
 	if err != nil {
 		return fmt.Errorf("consume: %w", err)
 	}
@@ -163,6 +245,13 @@ func (m *Materializer) Run(ctx context.Context) error {
 			if err != nil {
 				continue
 			}
+			switch {
+			case md.Sequence.Consumer <= delivered:
+				continue // delivered before, to this turn
+			case md.Sequence.Consumer > delivered+1:
+				return fmt.Errorf("delivery %d went missing (got %d); starting again from the applied sequence", delivered+1, md.Sequence.Consumer)
+			}
+			delivered++
 			last = max(last, md.Sequence.Stream)
 			if err := b.add(msg.Subject(), msg.Data(), md.Sequence.Stream); err != nil {
 				// A malformed event can never be applied; skip it rather than
@@ -170,16 +259,11 @@ func (m *Materializer) Run(ctx context.Context) error {
 				log.Error("projection: skipping event", "seq", md.Sequence.Stream, "subject", msg.Subject(), "err", err)
 			}
 		}
-		err := m.apply(ctx, &b, last)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			log.Warn("projection: batch failed, will retry", "err", err, "n", len(msgs))
-			for _, msg := range msgs {
-				_ = msg.Nak()
-			}
-			continue
+		if err := m.apply(ctx, &b, last); err != nil {
+			// Not Nak and carry on: later events would be applied and
+			// acknowledged (AckAll) before these came back. The next turn
+			// starts again from the applied sequence.
+			return fmt.Errorf("apply %d events: %w", len(msgs), err)
 		}
 		_ = msgs[len(msgs)-1].Ack() // AckAll acknowledges the whole batch
 		now := time.Now()
@@ -253,7 +337,13 @@ func upsertSQL(gen int) string {
 
 // apply writes a batch and the applied sequence in one transaction.
 func (m *Materializer) apply(ctx context.Context, b *batch, last uint64) error {
-	return pgx.BeginFunc(ctx, m.Store.Pool, func(tx pgx.Tx) error {
+	var db interface {
+		Begin(ctx context.Context) (pgx.Tx, error)
+	} = m.Store.Pool
+	if m.db != nil {
+		db = m.db
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if len(b.paths) > 0 {
 			if _, err := tx.Exec(ctx, upsertSQL(m.Gen), b.paths, b.colls, b.datas, b.seqs, b.dels, b.ctimes, b.utimes); err != nil {
 				return err
@@ -269,6 +359,40 @@ func (m *Materializer) apply(ctx context.Context, b *batch, last uint64) error {
 		_, err := tx.Exec(ctx, `UPDATE projection_generations SET applied = GREATEST(applied, $2) WHERE gen = $1`, m.Gen, int64(last))
 		return err
 	})
+}
+
+// reset makes the consumer deliver from just after the applied sequence.
+// Events delivered to an earlier turn but never applied would otherwise come
+// back only after the ack wait, behind newer ones.
+//
+// It returns the consumer's delivery sequence after the reset. Every
+// delivery after it raises it by one, whichever pull request it went to, so
+// a turn that sees a gap knows an event went elsewhere (a pull request left
+// over from the previous turn) and must start again.
+func (m *Materializer) reset(ctx context.Context) (uint64, error) {
+	applied, err := m.applied(ctx)
+	if err != nil {
+		return 0, err
+	}
+	stream, name := m.stream(), Durable(m.Gen)
+	var r *jetstream.ConsumerResetResponse
+	if applied > 0 {
+		r, err = m.JS.ResetConsumerToSequence(ctx, stream, name, applied+1)
+		// Invalid: before the consumer's start (a scratch generation started
+		// part way through the log), where its acknowledged floor is right.
+		if err != nil && !errors.Is(err, jetstream.ErrConsumerInvalidReset) {
+			return 0, err
+		}
+	}
+	if r == nil {
+		if r, err = m.JS.ResetConsumer(ctx, stream, name); err != nil {
+			return 0, err
+		}
+	}
+	if r.ConsumerInfo == nil {
+		return 0, jetstream.ErrConsumerResetResponseEmpty
+	}
+	return r.Delivered.Consumer, nil
 }
 
 // consumer returns the generation's durable consumer, creating it on the

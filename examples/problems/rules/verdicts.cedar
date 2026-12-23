@@ -54,3 +54,16 @@ forbid (
   action in [Action::"update", Action::"delete"],
   resource is Verdict
 );
+
+// Anyone reads a public problem's passing verdicts. A failing one stays
+// with its author and the checker.
+@id("public-read-verdict")
+permit (
+  principal,
+  action in [Action::"get", Action::"list"],
+  resource is Verdict
+)
+when {
+  resource.outcome == "pass" &&
+  resource.problem has visibility && resource.problem.visibility == "public"
+};

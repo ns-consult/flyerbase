@@ -67,3 +67,14 @@ forbid (
   resource is Task
 )
 unless { context has updateMask && ["title", "status"].containsAll(context.updateMask) };
+
+// Anyone reads a public problem's tasks.
+@id("public-read-task")
+permit (
+  principal,
+  action in [Action::"get", Action::"list"],
+  resource is Task
+)
+when {
+  resource.problem has visibility && resource.problem.visibility == "public"
+};

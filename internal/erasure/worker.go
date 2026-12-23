@@ -14,6 +14,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/messaging"
+	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/storage"
 )
 
@@ -37,6 +38,9 @@ type Worker struct {
 	// Upstreams delete the user from upstream providers (Keycloak realms)
 	// before their links are scrubbed.
 	Upstreams []*auth.KeycloakAdmin
+	// Projection, if set, is vacuumed after documents are erased, so
+	// their old row versions are freed.
+	Projection *projection.Store
 	// StorageWait bounds the wait for storage stream readers (default 1m).
 	StorageWait time.Duration
 	// Window is the time until completeBy (default Window).
@@ -152,6 +156,11 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 		}
 		done.Events += res.Removed
 	}
+	if done.Documents > 0 && w.Projection != nil {
+		if _, err := w.Projection.Vacuum(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("vacuum: %w", err))
+		}
+	}
 	if p.User != "" && w.Messaging != nil {
 		n, err := w.Messaging.EraseUser(ctx, p.User)
 		if err != nil {
@@ -192,7 +201,10 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 		window = Window
 	}
 	// Not covered yet; each names a store, never a person.
-	done.Residuals = append(done.Residuals, "archive segments and Iceberg (#294)", "projection dead tuples until VACUUM")
+	done.Residuals = append(done.Residuals, "archive segments and Iceberg (#294)")
+	if w.Projection == nil {
+		done.Residuals = append(done.Residuals, "projection dead tuples until VACUUM")
+	}
 	if len(p.Objects) > 0 && w.Storage == nil {
 		done.Residuals = append(done.Residuals, fmt.Sprintf("%d storage objects (#292)", len(p.Objects)))
 	}

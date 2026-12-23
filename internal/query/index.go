@@ -70,10 +70,11 @@ func ParseIndexes(r io.Reader) ([]Index, error) {
 			if fl.ArrayConfig != "" {
 				continue
 			}
-			if _, err := FieldPath(fl.FieldPath); err != nil {
+			field, err := canonicalField(fl.FieldPath)
+			if err != nil {
 				return nil, err
 			}
-			o := Order{Field: fl.FieldPath, Direction: "asc"}
+			o := Order{Field: field, Direction: "asc"}
 			switch fl.Order {
 			case "", "ASCENDING":
 			case "DESCENDING":

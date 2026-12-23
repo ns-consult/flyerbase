@@ -28,6 +28,10 @@ type Service struct {
 	// workload tokens (function_revision), which the APIs stamp on the
 	// events the workload writes as functionrevision.
 	Pods PodRevisions
+	// EraseSelf, when set, serves DELETE /v1/users/me: it records a
+	// request to erase uid and returns the request id (erasure.Ledger's
+	// RequestSelf).
+	EraseSelf func(ctx context.Context, uid string) (string, error)
 }
 
 // Token is what every sign-in and exchange returns. Field names follow

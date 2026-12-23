@@ -31,6 +31,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -54,6 +55,7 @@ func run() error {
 	db := flag.String("database", "default", "database")
 	replicas := flag.Int("replicas", 1, "commit log stream replicas")
 	shards := flag.Int("shards", 1, "commit log shards of the database, a power of two (ADR-0013); every replica must use the same number, and it cannot change once the database has data")
+	fsRuleset := flag.String("firestore-ruleset", "", "directory of a ruleset imported with `flyerbase rules import`, for its paths.json; replaces -types (docs/rules-firestore.md)")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post,events=Event")
 	approvals := flag.String("approvals", "", "collection whose new documents are approvals (approval.v1.granted / denied events), e.g. approvals")
 	materialize := flag.Bool("materialize", true, "run the projection materializer in this process")
@@ -62,6 +64,9 @@ func run() error {
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	firebaseProject := flag.String("firebase-project", "", "also accept Firebase Auth ID tokens of this Firebase project, mapped to the Flyerbase user linked to them (needs -issuer)")
 	firebaseJWKS := flag.String("firebase-jwks", "", "JWKS URL for Firebase ID tokens (default Google's securetoken keys)")
+	appCheckProject := flag.String("firebase-app-check", "", "Firebase project number whose App Check tokens (X-Firebase-AppCheck) are verified and passed to rules as the caller's app")
+	requireAppCheck := flag.Bool("require-app-check", false, "refuse requests without a valid App Check token (needs -firebase-app-check)")
+	appCheckJWKS := flag.String("app-check-jwks", "", "JWKS URL for App Check tokens (default Google's App Check keys)")
 	indexFile := flag.String("indexes", "", "composite indexes in firestore.indexes.json format")
 	allowUnindexed := flag.Bool("allow-unindexed", false, "run queries that need a composite index that is not declared (development only)")
 	archiveOn := flag.Bool("archive", false, "copy the commit log to object storage and replay it into new generations (run in one replica, with -materialize)")
@@ -93,6 +98,9 @@ func run() error {
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
 	}
+	if *requireAppCheck && *appCheckProject == "" {
+		return errors.New("-require-app-check needs -firebase-app-check")
+	}
 	if *firebaseProject != "" && *issuer == "" {
 		return errors.New("-firebase-project needs -issuer")
 	}
@@ -103,6 +111,12 @@ func run() error {
 	types, err := parseTypes(*typeMap)
 	if err != nil {
 		return err
+	}
+	var manifest *firestore.Manifest
+	if *fsRuleset != "" {
+		if manifest, err = firestore.LoadManifest(*fsRuleset); err != nil {
+			return err
+		}
 	}
 	specs, err := loadVectorSpecs(*vectorsFile)
 	if err != nil {
@@ -294,7 +308,7 @@ func run() error {
 		}()
 	}
 	api := &dataapi.API{
-		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types,
+		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, Firestore: manifest,
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
@@ -306,6 +320,10 @@ func run() error {
 	if *issuer != "" {
 		api.Verifier = authn.Accept(&authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL},
 			auth.FirebaseTokens(js, *project, *env, *firebaseProject, *firebaseJWKS))
+	}
+	if *appCheckProject != "" {
+		api.AppCheck = &authn.AppCheckVerifier{ProjectNumber: *appCheckProject, JWKSURL: *appCheckJWKS}
+		api.RequireAppCheck = *requireAppCheck
 	}
 	if *liveRoles {
 		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
@@ -322,11 +340,12 @@ func run() error {
 			return errors.New("-erasure runs beside -materialize, in the one replica that runs the archive")
 		}
 		w := &erasure.Worker{
-			Ledger:    erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
-			Eraser:    &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
-			Map:       &erasure.Map{Store: api.Store, Governance: governance},
-			Messaging: &messaging.Env{JS: js, Project: *project, Env: *env},
-			Identity:  &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
+			Ledger:     erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
+			Eraser:     &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
+			Map:        &erasure.Map{Store: api.Store, Governance: governance},
+			Projection: api.Store,
+			Messaging:  &messaging.Env{JS: js, Project: *project, Env: *env},
+			Identity:   &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
 		}
 		if *kcIssuer != "" {
 			w.Upstreams = []*auth.KeycloakAdmin{{Issuer: *kcIssuer, ClientID: *kcClient, ClientSecret: os.Getenv("KEYCLOAK_ERASURE_CLIENT_SECRET")}}

@@ -74,9 +74,18 @@ func engine(t *testing.T) *rules.Engine {
 			"owner": "olivia", "title": "Small epic",
 			"members": []any{"alice"}, "lockers": []any{}, "houseAgents": []any{}, "maxLeases": 2,
 		}, Parents: coll("problems")},
-		uid("Task", "t1"): {Attrs: map[string]any{"problem": "p1", "title": "Add index", "contentHash": "c1", "status": "open"}, Parents: coll("tasks")},
-		uid("Task", "t2"): {Attrs: map[string]any{"problem": "p1", "title": "Old", "contentHash": "c2", "status": "done"}, Parents: coll("tasks")},
-		uid("Task", "x1"): {Attrs: map[string]any{"problem": "p2", "title": "Other", "contentHash": "c3", "status": "open"}, Parents: coll("tasks")},
+		// pub: a public problem, as Flyerbase's own start: its owner is the
+		// only person on it, the house agent drafts specs and she locks them.
+		uid("Problem", "pub"): {Attrs: map[string]any{
+			"owner": "olivia", "title": "Public epic", "visibility": "public",
+			"members": []any{}, "lockers": []any{"olivia"}, "houseAgents": []any{"house"},
+		}, Parents: coll("problems")},
+		uid("Task", "pt1"):    {Attrs: map[string]any{"problem": "pub", "title": "Public task", "contentHash": "c4", "status": "open"}, Parents: coll("tasks")},
+		uid("Spec", "ps1"):    {Attrs: map[string]any{"problem": "pub", "task": "pt1", "hash": "hp1", "agent": "house"}, Parents: coll("specs")},
+		uid("Handin", "phi1"): {Attrs: map[string]any{"problem": "pub", "task": "pt1", "specHash": "hp1", "patch": "pr/2", "agent": "house", "verified": true}, Parents: coll("handins")},
+		uid("Task", "t1"):     {Attrs: map[string]any{"problem": "p1", "title": "Add index", "contentHash": "c1", "status": "open"}, Parents: coll("tasks")},
+		uid("Task", "t2"):     {Attrs: map[string]any{"problem": "p1", "title": "Old", "contentHash": "c2", "status": "done"}, Parents: coll("tasks")},
+		uid("Task", "x1"):     {Attrs: map[string]any{"problem": "p2", "title": "Other", "contentHash": "c3", "status": "open"}, Parents: coll("tasks")},
 		// Specs: alice wrote s1; bob's agent wrote s3; the house agent drafted s2.
 		uid("Spec", "s1"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h1", "writer": "alice"}, Parents: coll("specs")},
 		uid("Spec", "s2"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h2", "agent": "house"}, Parents: coll("specs")},
@@ -91,11 +100,15 @@ func user(id string) caller.Principal {
 }
 
 var (
-	olivia = user("olivia") // the problem's owner
-	alice  = user("alice")  // member and locker
-	bob    = user("bob")    // member
-	larry  = user("larry")  // member and locker
-	eve    = user("eve")    // not on the problem
+	olivia = user("olivia")     // the problem's owner
+	alice  = user("alice")      // member and locker
+	bob    = user("bob")        // member
+	larry  = user("larry")      // member and locker
+	eve    = user("eve")        // not on the problem
+	guest  = caller.Principal{} // signed out
+
+	// founder may open problems on this deployment.
+	founder = caller.Principal{AuthType: event.AuthUser, ID: "eve", Roles: []string{"problem-owner"}}
 
 	desk    = caller.Principal{AuthType: event.AuthWorkload, ID: "desk", Roles: []string{"desk"}}
 	checker = caller.Principal{AuthType: event.AuthWorkload, ID: "checker", Roles: []string{"checker"}}
@@ -169,16 +182,35 @@ func problem(owner string) rules.Ref {
 		"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice"}, "houseAgents": []any{"house"}})
 }
 
+func publicProblem() rules.Ref {
+	return doc("Problem", "pub", map[string]any{"owner": "olivia", "title": "Public epic", "visibility": "public",
+		"members": []any{}, "lockers": []any{"olivia"}, "houseAgents": []any{"house"}})
+}
+
 func TestProblems(t *testing.T) {
 	run(t, []check{
 		{"a member reads the problem", bob, get(problem("olivia")), true},
 		{"the owner reads the problem", olivia, get(problem("olivia")), true},
 		{"an outsider cannot read it", eve, get(problem("olivia")), false},
-		{"a person opens a problem as its owner", eve, create(problem("eve")), true},
-		{"nobody opens a problem in someone else's name", eve, create(problem("olivia")), false},
+		{"a person with the problem-owner role opens a problem", founder, create(problem("eve")), true},
+		{"a person without the role cannot", eve, create(problem("eve")), false},
+		{"nobody opens a problem in someone else's name", founder, create(problem("olivia")), false},
+		{"a signed-out visitor cannot open one", guest, create(problem("anonymous")), false},
 		{"an anonymous caller cannot open one", caller.Principal{AuthType: event.AuthAnonymous, ID: "anon"}, create(problem("anon")), false},
 		{"the owner adds members", olivia, update(problem("olivia"), "members", "lockers"), true},
 		{"the owner cannot hand the problem away", olivia, update(problem("olivia"), "owner"), false},
+		{"the owner makes the problem public", olivia, update(problem("olivia"), "visibility"), true},
+		{"a member cannot change who reads it", bob, update(problem("olivia"), "visibility"), false},
+
+		// Public problems: anyone reads, the same people write.
+		{"a signed-out visitor reads a public problem", guest, get(publicProblem()), true},
+		{"a signed-out visitor cannot read a members-only one", guest, get(problem("olivia")), false},
+		{"a signed-in stranger reads a public problem", eve, get(publicProblem()), true},
+		{"a stranger's agent reads a public problem", agentFor("cc", "eve", "problems:read"), get(publicProblem()), true},
+		{"any agent reads a public problem", houseAgent("stranger", 1), get(publicProblem()), true},
+		{"a stranger cannot edit a public problem", eve, update(publicProblem(), "title"), false},
+		{"a signed-out visitor cannot either", guest, update(publicProblem(), "members"), false},
+		{"nobody deletes a public problem", eve, del(publicProblem()), false},
 		{"a member cannot edit the problem", bob, update(problem("olivia"), "members"), false},
 		{"a house agent reads its problem", houseAgent("house", 1), get(problem("olivia")), true},
 		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(problem("olivia")), false},
@@ -213,6 +245,12 @@ func TestTasks(t *testing.T) {
 		{"a member cannot close a task", bob, update(task("p1", "open"), "status"), false},
 		{"a house agent reads tasks", houseAgent("house", 1), get(task("p1", "open")), true},
 		{"a house agent cannot read another problem's tasks", houseAgent("house", 1), get(task("p2", "open")), false},
+		{"a visitor reads a public problem's tasks", guest, get(task("pub", "open")), true},
+		{"a visitor cannot read a members-only problem's", guest, get(task("p1", "open")), false},
+		{"the owner adds tasks to her public problem", olivia, create(task("pub", "open")), true},
+		{"a stranger cannot add tasks to it", eve, create(task("pub", "open")), false},
+		{"a signed-out visitor cannot either", guest, create(task("pub", "open")), false},
+		{"a stranger cannot close its tasks", eve, update(task("pub", "open"), "status"), false},
 	})
 }
 
@@ -248,7 +286,19 @@ func TestSpecs(t *testing.T) {
 		{"an outsider cannot", eve, get(spec("t1", map[string]any{"writer": "bob"})), false},
 		{"a house agent reads specs", houseAgent("house", 1), get(spec("t1", map[string]any{"writer": "bob"})), true},
 		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(spec("t1", map[string]any{"writer": "bob"})), false},
+		{"a visitor reads a public problem's specs", guest, get(pubSpec(map[string]any{"agent": "house"})), true},
+		{"a stranger cannot write a spec on a public problem", eve, create(pubSpec(map[string]any{"writer": "eve"})), false},
+		{"a stranger's agent cannot either", agentFor("cc", "eve", "problems:spec"), create(pubSpec(map[string]any{"writer": "eve", "agent": "cc"})), false},
+		{"the house agent drafts specs on it", houseAgent("house", 1), create(pubSpec(map[string]any{"agent": "house"})), true},
 	})
+}
+
+func pubSpec(props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "pub", "task": "pt1", "hash": "hp9"}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("Spec", "psn", p)
 }
 
 func lock(spec, hash, by string) rules.Ref {
@@ -276,7 +326,16 @@ func TestLocks(t *testing.T) {
 		{"an outsider cannot", eve, get(lock("s1", "h1", "larry")), false},
 		{"a member's agent reads locks", agentFor("cc", "bob", "problems:read"), get(lock("s1", "h1", "larry")), true},
 		{"an outsider's agent cannot", agentFor("cc", "eve", "problems:read"), get(lock("s1", "h1", "larry")), false},
+
+		// The one-person start: the owner locks what the house agent drafted.
+		{"the owner locks the house agent's spec on her public problem", olivia, create(pubLock("olivia")), true},
+		{"a stranger cannot lock on a public problem", eve, create(pubLock("eve")), false},
+		{"a visitor reads a public problem's locks", guest, get(pubLock("olivia")), true},
 	})
+}
+
+func pubLock(by string) rules.Ref {
+	return doc("Lock", "lpn", map[string]any{"problem": "pub", "task": "pt1", "spec": "ps1", "specHash": "hp1", "by": by})
 }
 
 func holder(problem string, claimed, released int) rules.Ref {
@@ -329,6 +388,14 @@ func TestLeasesAndReleases(t *testing.T) {
 		{"a person cannot record a release", alice, create(release("done")), false},
 		{"nobody edits a release", desk, update(release("expired"), "reason"), false},
 		{"members read releases", bob, get(release("expired")), true},
+		{"a visitor sees who works a public problem's task", guest,
+			get(doc("Lease", "pt1", map[string]any{"problem": "pub", "task": "pt1", "holder": "olivia"})), true},
+		{"a visitor cannot see a members-only one's", guest, get(lease("alice")), false},
+		{"a visitor reads a public problem's releases", guest,
+			get(doc("Release", "pr1", map[string]any{"problem": "pub", "task": "pt1", "holder": "olivia", "reason": "expired"})), true},
+		{"a visitor cannot read a members-only one's", guest, get(release("expired")), false},
+		{"a visitor cannot take a lease on a public problem", eve,
+			create(doc("Lease", "pt1", map[string]any{"problem": "pub", "task": "pt1", "holder": "eve"})), false},
 	})
 }
 
@@ -373,6 +440,11 @@ func TestHandins(t *testing.T) {
 		{"once verified, every member reads it", bob, get(done), true},
 		{"once verified, the house agent reads it", houseAgent("house", 1), get(done), true},
 		{"an outsider never reads it", eve, get(done), false},
+		{"a visitor reads a public problem's verified hand-in", guest, get(pubHandin(map[string]any{"verified": true})), true},
+		{"but not one the checker hasn't verified", guest, get(pubHandin(nil)), false},
+		{"a stranger cannot hand in on a public problem", eve, create(pubHandin(map[string]any{"author": "eve"})), false},
+		{"a stranger's agent cannot either", agentFor("cc", "eve", "problems:handin"),
+			create(pubHandin(map[string]any{"author": "eve", "agent": "cc"})), false},
 
 		{"the checker marks it verified", checker, update(mine, "verified"), true},
 		{"the checker cannot change the patch", checker, update(mine, "patch"), false},
@@ -382,12 +454,25 @@ func TestHandins(t *testing.T) {
 	})
 }
 
+func pubHandin(props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "pub", "task": "pt1", "specHash": "hp1", "patch": "pr/3", "agent": "house"}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("Handin", "phn", p)
+}
+
 func verdict(props map[string]any) rules.Ref {
 	p := map[string]any{"problem": "p1", "task": "t1", "handin": "hi1", "specHash": "h1", "outcome": "pass", "author": "alice"}
 	for k, v := range props {
 		p[k] = v
 	}
 	return doc("Verdict", "vn", p)
+}
+
+func pubVerdict(outcome string) rules.Ref {
+	return doc("Verdict", "pvn", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "specHash": "hp1",
+		"outcome": outcome, "agent": "house"})
 }
 
 func TestVerdicts(t *testing.T) {
@@ -413,5 +498,8 @@ func TestVerdicts(t *testing.T) {
 		{"another member's agent cannot", agentFor("cc", "bob", "problems:read"), get(failed), false},
 		{"a house agent reads a pass", houseAgent("house", 1), get(verdict(nil)), true},
 		{"a house agent does not read a person's fail", houseAgent("house", 1), get(failed), false},
+		{"a visitor reads a public problem's pass", guest, get(pubVerdict("pass")), true},
+		{"but not its fail", guest, get(pubVerdict("fail")), false},
+		{"a visitor reads nothing of a members-only problem", guest, get(verdict(nil)), false},
 	})
 }

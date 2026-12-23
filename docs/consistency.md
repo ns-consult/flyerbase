@@ -1,0 +1,112 @@
+# Consistency under failures
+
+Flyerbase makes a few promises about your data. This page says what they
+are, how the tests check them while parts of the system fail, and what the
+tests found.
+
+## What is promised
+
+- **An acknowledged write is never lost.** Once the commit log acknowledges
+  an append, it is in the log at the version it was acknowledged with, even
+  if the stream leader dies right after.
+- **A write is never applied twice.** A client that retries after a lost
+  ack reuses the event id, and the log keeps one copy.
+- **Compare-and-set never loses an update.** An append that expects version
+  `v` lands only if the document is at `v`. A conflict means the append did
+  not land.
+- **The projection never claims more than it shows.** When the projection
+  says it has applied sequence `n` (what `WaitFor` and read-your-writes rely
+  on), every event up to `n` is visible, and an atomic batch is visible whole
+  or not at all. Its applied sequence never goes backwards.
+- **The leader's read is linearizable.** `commitlog.Log.Latest` reflects
+  every write acknowledged before the read started. `Log.Current` may be
+  answered by a follower that is a moment behind; it never shows a version
+  that was not written. Writes may use it as their precondition, because
+  the leader checks the precondition again.
+
+## How it is tested
+
+`internal/faults` is a small Jepsen-style harness that runs under
+`go test`:
+
+- `faults.Cluster`: a JetStream cluster of in-process `nats-server` nodes
+  that keep their ports and stores across restarts. Tests kill nodes,
+  restart them and make stream leaders step down.
+- `faults.Proxy`: a TCP proxy in front of each node. It cuts connections,
+  refuses new ones, adds latency, and swallows replies so that a request is
+  applied but its ack never arrives.
+- `faults.History` and `faults.RegisterModel`: every client operation is
+  recorded with its start and end time, and the history is checked with
+  [Porcupine](https://github.com/anishathalye/porcupine) against a model of
+  per-document compare-and-set registers. Operations whose outcome the client
+  never learned (timeouts) are settled from the log afterwards: if the event
+  is there, it counts as having happened at some point after it started.
+
+`TestAppendUnderFailures` (`internal/commitlog`) runs six clients writing
+three contended documents through the proxies, while a nemesis kills the
+stream leader or a follower, steps the leader down, drops acks or cuts every
+connection, one fault at a time. After healing the cluster it checks that
+every acknowledged append is in the log exactly once at its version, that no
+append reported as a conflict is in the log, that each document's log is a
+chain of compare-and-set writes with no lost update, and that the whole
+history is linearizable.
+
+`TestMaterializerUnderFailures` (`internal/projection`) runs two
+materializers, as two `flyerbase-data` pods do, against a three-node cluster
+and a Postgres reached through a proxy. Writers append single events and
+three-document batches while the nemesis crashes a materializer, cuts or
+refuses its Postgres connections, cuts its NATS connections or kills the
+stream leader. An observer takes repeatable-read snapshots of the projection
+every 20 ms and checks the promises above; after healing, every document must
+match its last event in the log.
+
+## Running it longer
+
+The default run is 8 seconds, part of `go test ./...`. To soak:
+
+```sh
+FLYERBASE_FAULTS_DURATION=10m go test -run UnderFailures -timeout 30m ./internal/commitlog ./internal/projection
+```
+
+Each run logs `FLYERBASE_FAULTS_SEED`; set it to replay the same fault
+choices. When the history is not linearizable, the test writes Porcupine's
+visualization (HTML) and the raw history (JSON) to `FLYERBASE_FAULTS_OUT`, or
+the temp directory.
+
+## What the tests found
+
+- **Spurious conflicts on a replicated log.** A clustered JetStream stream
+  refuses an expected-sequence check on a subject that has another message
+  in flight (error 10164, "wrong last sequence", with no sequence), and it
+  can keep refusing for a moment after that message was acknowledged. The
+  log reported these as conflicts although nothing else had written the
+  document. Appends and batches now retry such refusals for a few
+  milliseconds; a real mismatch (10071) is still a conflict.
+- **Stale reads from followers.** The commit log streams allow direct gets,
+  which any replica answers. About one read in 500 under load trailed the
+  latest acknowledged write. Checking whether an ack-lost append had landed
+  used such a read, so it could call a committed write a conflict. That
+  check now asks the leader, and `Log.Latest` gives callers a read that
+  cannot trail.
+
+- **The projection skipped events after a failure.** Every pod's
+  materializer shared one durable consumer, and a batch that failed to apply
+  was Nak'd while the loop carried on with later events. Acknowledging a
+  later event (the consumer acks all events up to it) also acknowledged
+  events that were delivered to another pod, or Nak'd, and not yet applied.
+  For a while, or until the ack wait ran out, the projection reported a
+  sequence it had not fully applied and showed parts of atomic batches. Now
+  one materializer per generation (or shard) applies at a time, holding a
+  Postgres advisory lock on the connection it applies with; each turn resets
+  the consumer to just after the applied sequence, checks that delivery
+  sequences have no gaps, and ends at the first failure.
+
+## Limits
+
+- Nodes are shut down in order rather than crashed, so the tests do not
+  cover writes lost from an unsynced page cache. JetStream's own sync
+  settings govern that.
+- One fault at a time, and a quorum always stays up. Losing a majority
+  stops writes; it must not lose acknowledged ones, which is not yet tested.
+- The harness runs in one process; network faults are modelled at the
+  client connections, not between the nodes.
