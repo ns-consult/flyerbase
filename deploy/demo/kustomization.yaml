@@ -13,6 +13,7 @@ resources:
   - auth-pods.yaml
   - console.yaml
   - march-guide-run.yaml
+  - spring-guide-run.yaml
 
 configurations:
   - function-images.yaml
