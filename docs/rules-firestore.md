@@ -92,8 +92,9 @@ To enforce an imported ruleset, mount the same directory into both services:
 
 These become false and are listed in the report:
 
-- `size()` of strings and maps, and list sizes other than empty or not;
-  string functions (`lower`, `split`, concatenation); regular expressions
+- `size()` of values other than document fields, documents and wildcards
+  (those read `__sizes__` and `context.paramSizes`, which the enforcement
+  point fills in); string functions (`lower`, `split`, concatenation); regular expressions
   beyond literal text and `.*`.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.
