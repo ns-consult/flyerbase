@@ -100,6 +100,13 @@ entity Collection;
 		}
 		fmt.Fprintf(&b, "  \"params\"?: %s,\n", recordType(pf, nil, "  "))
 	}
+	if len(t.paramSizes) > 0 {
+		pf := map[string]*Type{}
+		for p := range t.paramSizes {
+			pf[p] = tLong()
+		}
+		fmt.Fprintf(&b, "  \"paramSizes\"?: %s,\n", recordType(pf, nil, "  "))
+	}
 	if len(t.looked) > 0 {
 		b.WriteString("  \"lookups\"?: {\n")
 		for _, l := range t.looked {

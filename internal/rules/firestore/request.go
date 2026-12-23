@@ -105,7 +105,7 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	res := rules.Ref{Type: ti.Name, ID: strings.Join(segs[1:], "/"), Properties: props,
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
 	params := m.Params(op.Path)
-	ctx := map[string]any{"params": params}
+	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
 	if looks := m.lookups(ti, params, op); len(looks) > 0 {
 		ctx["lookups"] = looks
 	}
@@ -127,7 +127,7 @@ func (m *Manifest) List(collection string, uid string) (string, map[string]any, 
 			delete(params, k)
 		}
 	}
-	ctx := map[string]any{"params": params}
+	ctx := map[string]any{"params": params, "paramSizes": paramSizes(params)}
 	if looks := m.lookups(ti, params, Op{UID: uid}); len(looks) > 0 {
 		ctx["lookups"] = looks
 	}
@@ -169,6 +169,16 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[strin
 		}
 		if len(segs) == len(l.Path) {
 			out[name] = strings.Join(segs[1:], "/")
+		}
+	}
+	return out
+}
+
+func paramSizes(params map[string]any) map[string]any {
+	out := make(map[string]any, len(params))
+	for k, v := range params {
+		if s, ok := v.(string); ok {
+			out[k] = utf8.RuneCountInString(s)
 		}
 	}
 	return out
