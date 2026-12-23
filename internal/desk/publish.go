@@ -114,6 +114,8 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 		}
 		out.NewTask = true
 	}
+	// After the version, or without it: the task is there by then.
+	defer d.moved(problemID)
 	return d.addVersion(ctx, as, c, out, body, files)
 }
 

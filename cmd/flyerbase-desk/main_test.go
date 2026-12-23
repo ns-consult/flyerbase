@@ -21,6 +21,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/desk/desktest"
 )
 
 func TestParse(t *testing.T) {
@@ -213,12 +214,24 @@ func TestJoinTxt(t *testing.T) {
 	}
 }
 
-// The sweep runs every interval until its context ends.
+// The sweep runs every interval until its context ends: it releases lapsed
+// leases and brings the live feeds up to date. A try that fails doesn't end
+// it, and neither does it keep the other from its turn.
 func TestSweep(t *testing.T) {
-	var queries atomic.Int32
+	var leases, problems atomic.Int32
 	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/query" {
-			queries.Add(1)
+		var q struct{ Collection string }
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		var n int32
+		switch q.Collection {
+		case "leases":
+			n = leases.Add(1)
+		case "problems":
+			n = problems.Add(1)
+		}
+		if n == 1 {
+			http.Error(w, "not now", http.StatusServiceUnavailable)
+			return
 		}
 		_, _ = w.Write([]byte(`{"documents":[]}`))
 	}))
@@ -227,14 +240,42 @@ func TestSweep(t *testing.T) {
 	done := make(chan struct{})
 	go func() { sweep(ctx, &desk.Desk{Data: desk.Client{URL: data.URL}}, 10*time.Millisecond); close(done) }()
 	deadline := time.Now().Add(5 * time.Second)
-	for queries.Load() < 3 {
+	for leases.Load() < 3 || problems.Load() < 3 {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d sweeps in 5s", queries.Load())
+			t.Fatalf("%d sweeps of leases and %d of live feeds in 5s", leases.Load(), problems.Load())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
 	<-done
+}
+
+// What the desk does shows in the problem's live feed by itself, with no
+// sweep.
+func TestLiveFeed(t *testing.T) {
+	c, err := parse([]string{"-data", desktest.DataAPI(t), "-trust-payload-header", "-sweep", "0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c)}}
+	background(t.Context(), c, d)
+	nora := desk.Client{URL: c.dataURL, Auth: func(r *http.Request) error {
+		r.Header.Set(caller.PayloadHeader, base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"nora","roles":["problem-owner"]}`)))
+		return nil
+	}}
+	const file = "apiVersion: flyerbase.dev/v1alpha1\nkind: Problem\nmetadata:\n  name: maps\nspec:\n  title: Better maps\n"
+	if _, err := d.Open(t.Context(), nora, "nora", file, false); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		doc, err := nora.Get(t.Context(), "feeds/maps")
+		if err == nil && doc.Data["problem"] == "maps" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("maps's live feed: %+v, %v", doc, err)
+		}
+	}
 }
 
 // bearer sends a token with each request.

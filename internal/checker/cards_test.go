@@ -409,14 +409,17 @@ func TestWorkerRun(t *testing.T) {
 }
 
 // A checker that is told to stop finishes the check it is on, records what
-// came of it, and takes no other. Without the time to, it leaves the check
-// to the next one.
+// came of it, in the live feed too, and takes no other. Without the time
+// to, it leaves the check to the next one.
 func TestWorkerStops(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		grace time.Duration
 		done  int
-	}{{"finishes", time.Minute, 1}, {"is cut off", 0, 0}} {
+		// live is where the live feed has t1 after its hand-in's check, and
+		// t2 after its spec's.
+		live []string
+	}{{"finishes", time.Minute, 1, []string{" verified checker", " waiting-for-lock olivia lock-waiting"}}, {"is cut off", 0, 0, []string{"", ""}}} {
 		t.Run(c.name, func(t *testing.T) {
 			w, s := cardsWorld(t)
 			w.worker.Grace = c.grace
@@ -434,11 +437,17 @@ func TestWorkerStops(t *testing.T) {
 			if n, err := w.worker.Once(ctx); n != c.done || !errors.Is(err, context.Canceled) || w.runner.count() != 1 {
 				t.Errorf("hand-ins: %d verdicts, %v, after %d checks", n, err, w.runner.count())
 			}
+			if got := w.live("t1"); got != c.live[0] {
+				t.Errorf("t1 is %q in the live feed, want %q", got, c.live[0])
+			}
 			ctx, stop = context.WithCancel(context.Background())
 			defer stop()
 			s.check = func(j SpecJob) (*problems.Card, error) { stop(); return madeUp(j), nil }
 			if n, err := w.worker.Cards(ctx); n != c.done || !errors.Is(err, context.Canceled) || s.count() != 1 {
 				t.Errorf("specs: %d cards, %v, after %d checks", n, err, s.count())
+			}
+			if got := w.live("t2"); got != c.live[1] {
+				t.Errorf("t2 is %q in the live feed, want %q", got, c.live[1])
 			}
 		})
 	}

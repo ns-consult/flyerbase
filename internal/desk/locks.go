@@ -639,6 +639,9 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 		writes = slices.Delete(writes, i, i+1)
 		out.Locks = slices.DeleteFunc(out.Locks, func(p string) bool { return p == path })
 	}
+	if len(out.Locks) > 0 {
+		d.moved(problemID)
+	}
 	return out, nil
 }
 

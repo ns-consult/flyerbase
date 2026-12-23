@@ -258,6 +258,7 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 	if len(res.Writes) > 0 {
 		_, _ = d.Data.GetAt(ctx, path, res.Writes[0].Version)
 	}
+	d.moved(problemID) // a card that misses this attack is out of date
 	return rec, nil
 }
 

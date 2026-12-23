@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "tasks"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "tasks": {
+      "type": "object",
+      "description": "Where each of the problem's tasks stands, by the task's id.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting-for-lock",
+              "open",
+              "leased",
+              "checking",
+              "verified",
+              "merged",
+              "closed"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "description": "The state it moved from, once the feed has seen it move."
+          },
+          "by": {
+            "type": "object",
+            "description": "Who moved it: a holder, with the agent and seat, or \"checker\" alone.",
+            "required": [
+              "holder"
+            ],
+            "properties": {
+              "holder": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "seat": {
+                "type": "string",
+                "enum": [
+                  "house",
+                  "own",
+                  "person"
+                ]
+              }
+            }
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attention": {
+            "type": "array",
+            "description": "The reasons it needs a person.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

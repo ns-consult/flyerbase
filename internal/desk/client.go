@@ -81,10 +81,20 @@ const maxPages = 20
 
 // Query runs a structured query and reads every page, up to maxPages.
 func (c Client) Query(ctx context.Context, q query.Query) ([]dataapi.Doc, error) {
+	return c.query(ctx, q, dataapi.ConsistencyEventual)
+}
+
+// QueryLatest is Query once the projection has applied every write
+// committed so far, in every shard. What is read after it is as new.
+func (c Client) QueryLatest(ctx context.Context, q query.Query) ([]dataapi.Doc, error) {
+	return c.query(ctx, q, dataapi.ConsistencyStrong)
+}
+
+func (c Client) query(ctx context.Context, q query.Query, consistency string) ([]dataapi.Doc, error) {
 	var docs []dataapi.Doc
 	for range maxPages {
 		var res dataapi.QueryResult
-		if err := c.do(ctx, http.MethodPost, "/v1/query", dataapi.QueryRequest{Query: q}, &res); err != nil {
+		if err := c.do(ctx, http.MethodPost, "/v1/query", dataapi.QueryRequest{Query: q, Consistency: consistency}, &res); err != nil {
 			return nil, err
 		}
 		docs = append(docs, res.Documents...)

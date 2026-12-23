@@ -95,6 +95,7 @@ func (d *Desk) open(ctx context.Context, as Client, person string, p problems.Pr
 	if err != nil {
 		return Opened{}, err
 	}
+	d.moved(p.Metadata.Name)
 	return out, d.shows(ctx, path, res)
 }
 

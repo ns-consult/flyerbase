@@ -671,6 +671,7 @@ func (s *Server) handin(ctx context.Context, req *mcp.CallToolRequest, in Handin
 		}
 		// Recorded by an earlier try.
 	}
+	s.Desk.moved(l.Problem)
 	note := "handed in as " + path
 	if in.Note != "" {
 		note += ": " + in.Note

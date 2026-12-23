@@ -1429,8 +1429,63 @@ Needs a person:
       Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks.
 ```
 
-`-json` prints the feed as the tool gives it. Still to come (issue #364):
-state changes pushed to the screens as they happen.
+`-json` prints the feed as the tool gives it.
+
+### The live feed
+
+A screen that asks for the status feed every few seconds shows a move a few
+seconds late, and gets the whole feed each time. The live feed tells it when
+a task moves (issue #364). Each problem has one, the document
+`feeds/{problem}`, with where each of its tasks stands and its last move:
+
+```json
+{
+  "problem": "roadmap",
+  "tasks": {
+    "t1": {
+      "state": "leased",
+      "from": "open",
+      "by": { "holder": "alice", "agent": "claude-code", "seat": "own" },
+      "at": "2026-12-23T19:20:03Z"
+    },
+    "t2": {
+      "state": "verified",
+      "from": "checking",
+      "by": { "holder": "checker" },
+      "at": "2026-12-23T19:18:41Z"
+    },
+    "t3": {
+      "state": "waiting-for-lock",
+      "by": { "holder": "olivia", "seat": "person" },
+      "at": "2026-12-23T09:00:00Z",
+      "attention": ["lock-waiting"]
+    }
+  }
+}
+```
+
+- **`state`** is where the task stands, as in the status feed, and **`from`**
+  where it stood before. A task that hasn't moved since the feed began has no
+  `from`.
+- **`by`** is who moved it: the `holder`, `agent` and `seat` the status feed
+  names a holder with, or the holder `checker`. **`at`** is when. Nothing
+  records who marked a task done or closed it, so then `by` is left out.
+- **`attention`** lists the reasons it needs a person, if it does.
+
+Listen to it through the [realtime gateway](realtime.md), as to any document:
+`GET /v1/listen?doc=feeds/roadmap`, or a `listen` message on a WebSocket.
+Whoever reads the problem reads its live feed, on a public problem anyone. It
+says nothing that the status feed doesn't tell all of them, so it never names
+a hand-in or a verdict. For a task's title, its attempts and why it needs a
+person, a screen asks the status feed once, and again when the task moves.
+
+The desk writes it after each move of its own: a task handed out, given back,
+handed in or added, a lock, an attack. The checker does after a card, a
+verdict or a merge. Neither waits for it before it answers, and a feed that
+can't be written doesn't undo the move. The desk's sweep, once a minute,
+brings every live feed up to date, with what a failed write missed and with
+what moved without either of them, such as a task its owner closed. Each
+write names the version it read, so two at once can't undo each other.
 
 ### Reads that lag
 
