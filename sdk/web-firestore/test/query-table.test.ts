@@ -7,23 +7,23 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { initializeApp, deleteApp, type FirebaseApp } from "firebase/app";
 import { connectFirestoreEmulator, getFirestore, setLogLevel, terminate, type Firestore } from "firebase/firestore";
-import { Flyerbase } from "@flyerbase/web";
+import { Flyerbase, type FilterShape } from "@flyerbase/web";
 import { firestoreAdapter, type Data, type DataStore, type QueryRef, type WhereOp } from "../src/index.js";
 import { eventually, firestoreHost, pg, startEmulator, token, type Emulator } from "./emulators.js";
 
 interface Shape {
-  where?: { field: string; op: WhereOp; value: unknown }[];
+  where?: FilterShape[];
   orderBy?: { field: string; direction?: "asc" | "desc" }[];
 }
 const cases = JSON.parse(readFileSync(new URL("../../../../internal/query/testdata/match_cases.json", import.meta.url), "utf8")) as {
-  match: (Shape & { data: Data; want: boolean })[];
+  match: (Shape & { path?: string; data: Data; want: boolean })[];
   compare: (Shape & { a: [string, Data]; b: [string, Data]; want: number | null })[];
 };
 
 const skip = !pg ? "set FLYERBASE_TEST_PG" : !firestoreHost ? "set FIRESTORE_EMULATOR_HOST" : false;
 
 function shaped(q: QueryRef, s: Shape): QueryRef {
-  for (const w of s.where ?? []) q = q.where(w.field, w.op, w.value);
+  for (const w of s.where ?? []) q = "field" in w ? q.where(w.field, w.op, w.value) : q.where(w);
   for (const o of s.orderBy ?? []) q = q.orderBy(o.field, o.direction ?? "asc");
   return q;
 }
@@ -56,11 +56,12 @@ describe("the shared query table, as queries on both stores", { skip }, () => {
     for (const [name, db] of stores) {
       for (const [i, c] of cases.match.entries()) {
         const coll = `table/m${i}/items`;
-        await db.doc(`${coll}/d`).set(c.data);
+        const id = c.path ? c.path.slice(c.path.lastIndexOf("/") + 1) : "d";
+        await db.doc(`${coll}/${id}`).set(c.data);
         await db.doc(`${coll}/probe`).set({ probe: true });
         // The probe document is there once the projection has both writes.
         await eventually(() => db.collection(coll).get(), (s) => s.size === 2);
-        const got = (await shaped(db.collection(coll), c).get()).docs.some((d) => d.id === "d");
+        const got = (await shaped(db.collection(coll), c).get()).docs.some((d) => d.id === id);
         assert.equal(got, c.want, `${name}: match ${i} ${JSON.stringify(c)}`);
       }
     }

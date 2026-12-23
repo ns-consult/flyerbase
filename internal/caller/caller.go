@@ -42,7 +42,22 @@ type Authenticator struct {
 	// Live, if set, overrides the token's roles with the user's current
 	// ones and refuses disabled users (see ApplyLive).
 	Live LiveDirectory
+	// AppCheck, if set, verifies a Firebase App Check token in the
+	// X-Firebase-AppCheck header and puts its app id in Principal.App. A
+	// bad App Check token is refused like a bad bearer token. A missing
+	// one is refused only with RequireAppCheck (Firebase's "enforce").
+	AppCheck        AppCheckVerifier
+	RequireAppCheck bool
 }
+
+// AppCheckVerifier checks a Firebase App Check token and returns its app id.
+type AppCheckVerifier interface {
+	VerifyApp(ctx context.Context, token string) (appID string, err error)
+}
+
+// ErrAppCheckRequired means App Check is enforced and the request had no
+// App Check token.
+var ErrAppCheckRequired = fmt.Errorf("%w: App Check token required", ErrUnauthenticated)
 
 // Principal is the caller, as the gateway verified it.
 type Principal struct {
@@ -55,7 +70,9 @@ type Principal struct {
 	// Token is the verified token's claims as Firestore Security Rules see
 	// them (request.auth.token): the whole payload of a Firebase ID token,
 	// or the custom claims of a Flyerbase token. Nil when there are none.
-	Token      map[string]any
+	Token map[string]any
+	// App is the Firebase app id an App Check token proved, or "".
+	App        string
 	Roles      []string
 	OnBehalfOf string
 	AgentRev   string
@@ -122,6 +139,7 @@ func (p Principal) withAuth(r rules.Ref) rules.Ref {
 		tok = map[string]any{}
 	}
 	r.Properties["token"] = tok
+	r.Properties["app"] = p.App
 	return r
 }
 
@@ -152,7 +170,7 @@ func (p Principal) Ref() rules.Ref {
 	case event.AuthWorkload:
 		return rules.Ref{Type: "Workload", ID: p.ID, Properties: map[string]any{"roles": toAny(p.Roles)}}
 	}
-	return rules.Ref{Type: "Guest", ID: "anonymous", Properties: map[string]any{}}
+	return rules.Ref{Type: "Guest", ID: "anonymous", Properties: map[string]any{"app": p.App}}
 }
 
 // PayloadHeader carries token claims as base64url JSON. It is read only
@@ -184,6 +202,26 @@ var unauthenticated = Principal{AuthType: event.AuthUnauthenticated}
 // Principal reads the caller from the request. A request with no
 // credentials is an unauthenticated caller; a bad token is an error.
 func (a Authenticator) Principal(r *http.Request) (Principal, error) {
+	p, err := a.principal(r)
+	if err != nil || a.AppCheck == nil {
+		return p, err
+	}
+	tok := strings.TrimSpace(r.Header.Get(authn.AppCheckHeader))
+	if tok == "" {
+		if a.RequireAppCheck {
+			return Principal{}, ErrAppCheckRequired
+		}
+		return p, nil
+	}
+	app, err := a.AppCheck.VerifyApp(r.Context(), tok)
+	if err != nil {
+		return Principal{}, fmt.Errorf("%w: app check: %w", ErrUnauthenticated, err)
+	}
+	p.App = app
+	return p, nil
+}
+
+func (a Authenticator) principal(r *http.Request) (Principal, error) {
 	if a.Verifier != nil {
 		tok, ok := authn.BearerToken(r)
 		if !ok {

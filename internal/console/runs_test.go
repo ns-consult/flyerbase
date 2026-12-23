@@ -312,3 +312,43 @@ func TestSwarmRunLeadAndVerifier(t *testing.T) {
 		t.Fatalf("rejected: %+v", st)
 	}
 }
+
+// The run controller puts tasks whose claims lapsed back to open, keeping
+// the attempt; live claims and a lead's goal are left alone.
+func TestLapsedClaimsReopen(t *testing.T) {
+	f, r, _ := runsFixture(t)
+	ctx := context.Background()
+	f.s.Swarms[0].Spec.Lead = &v1alpha1.SwarmLead{Agent: f.s.Swarms[0].Spec.Members[0].Agent}
+	put := func(id string, doc map[string]any) {
+		t.Helper()
+		ev, _ := event.New(event.DocumentCreated, "boards/"+id, origin, event.DocumentData{New: doc})
+		if _, err := r.Log.Append(ctx, "boards/"+id, 0, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func(exp time.Time) map[string]any {
+		return map[string]any{"agent": "checker", "claimedAt": now.Add(-time.Minute).Format(time.RFC3339), "expiresAt": exp.Format(time.RFC3339)}
+	}
+	put("dead", map[string]any{"topic": "x", "role": "check", "status": agent.BoardClaimed, "claim": claim(now.Add(-time.Second))})
+	put("alive", map[string]any{"topic": "y", "role": "check", "status": agent.BoardClaimed, "claim": claim(now.Add(time.Minute))})
+	put("goal", map[string]any{"topic": "z", "role": v1alpha1.RoleLead, "status": agent.BoardClaimed, "claim": claim(now.Add(-time.Hour))})
+	pass(t, r)
+	state := func(id string) map[string]any {
+		l, _ := r.Log.Log("boards/" + id)
+		cur, _, _, err := l.Current(ctx, "boards/"+id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d event.DocumentData
+		_ = json.Unmarshal(cur.Data, &d)
+		return d.New
+	}
+	dead := state("dead")
+	tries, _ := dead["attempts"].([]any)
+	if dead["status"] != agent.BoardOpen || dead["claim"] != nil || len(tries) != 1 || tries[0].(map[string]any)["lapsed"] != "no heartbeat within the lease" {
+		t.Fatalf("dead = %v", dead)
+	}
+	if state("alive")["status"] != agent.BoardClaimed || state("goal")["status"] != agent.BoardClaimed {
+		t.Fatal("a live claim or the lead's goal was reopened")
+	}
+}

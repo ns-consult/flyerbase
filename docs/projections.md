@@ -16,6 +16,9 @@ check that the projection still matches the log.
 - **`flyerbase-data -materialize`** runs a supervisor that keeps one materializer
   per active or scratch generation, builds the declared indexes on each, and
   removes generations marked for dropping. It notices changes within two seconds.
+  Every `flyerbase-data` pod runs one, but only one pod applies a generation
+  (or shard) at a time: it holds a Postgres advisory lock on the connection it
+  applies with, and the others wait for it. See [consistency](consistency.md).
 - **`flyerbase projection`** changes the generations table and waits. It needs
   the Postgres URL (`-pg` or `FLYERBASE_PG_URL`) and NATS (`-nats` or
   `FLYERBASE_NATS_URL`), plus `-project`, `-env` and `-database`.

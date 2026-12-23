@@ -39,6 +39,7 @@ entity Problem in [Collection] = {
   lockers: Set<User>,          // people who may lock specs
   houseAgents: Set<Agent>,     // agents that work it as themselves
   maxLeases?: Long,            // leases one person may hold at once; 5 if unset
+  visibility?: String,         // "members" (the default) | "public": anyone reads it
 };
 
 // tasks/{id}: one small, checkable piece of the problem. contentHash is

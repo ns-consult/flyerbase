@@ -27,6 +27,7 @@ const (
 //	POST /v1/accounts:signInAnonymously
 //	POST /v1/accounts:link          Authorization: Bearer <Flyerbase token>, {"idToken": "..."}
 //	POST /v1/token                  OAuth token endpoint (form encoded), see docs/auth-api.md
+//	DELETE /v1/users/me             Authorization: Bearer <Flyerbase token>: ask to erase the caller
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", s.discovery)
@@ -39,6 +40,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/token", s.token)
 	mux.HandleFunc("POST /v1/accounts:setClaims", s.setClaims)
 	mux.HandleFunc("POST /v1/accounts:setDisabled", s.setDisabled)
+	mux.HandleFunc("DELETE /v1/users/me", s.deleteMe)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return otelhttp.NewHandler(mux, "auth")
@@ -84,6 +86,37 @@ func (s *Service) link(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := s.Link(r.Context(), caller, body.IDToken)
 	s.write(w, t, err)
+}
+
+// deleteMe asks to erase the calling user (ADR-0014): it records an
+// erasure request through EraseSelf and answers 202 with its id. Only a
+// user's own token counts: not a workload, and not an agent acting for
+// the user.
+func (s *Service) deleteMe(w http.ResponseWriter, r *http.Request) {
+	if s.EraseSelf == nil {
+		reply(w, http.StatusNotFound, map[string]string{"error": "not_found", "error_description": "self-service deletion is off"})
+		return
+	}
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		s.write(w, nil, ErrInvalidToken)
+		return
+	}
+	caller, err := s.Issuer.Verify(bearer)
+	if err != nil {
+		s.write(w, nil, err)
+		return
+	}
+	if caller.Kind != KindUser || caller.Subject == "" || caller.OnBehalfOf != "" || caller.Actor != nil {
+		s.write(w, nil, ErrForbidden)
+		return
+	}
+	id, err := s.EraseSelf(r.Context(), caller.Subject)
+	if err != nil {
+		s.write(w, nil, err)
+		return
+	}
+	reply(w, http.StatusAccepted, map[string]string{"request": id})
 }
 
 // setClaims sets a user's roles and custom claims. Body: {uid, roles,

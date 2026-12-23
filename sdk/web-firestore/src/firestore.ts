@@ -4,6 +4,9 @@ import {
   Bytes,
   DocumentReference as FsDocRef,
   FieldPath as FsFieldPath,
+  and as fsAnd,
+  documentId as fsDocumentId,
+  or as fsOr,
   FirestoreError,
   GeoPoint,
   Timestamp,
@@ -31,10 +34,13 @@ import {
   type Firestore,
   type Query as FsQuery,
   type QueryConstraint,
+  type QueryNonFilterConstraint,
+  type QueryFilterConstraint,
   type QuerySnapshot as FsQuerySnap,
   type Transaction as FsTx,
 } from "firebase/firestore";
 import { FlyerbaseError, newId, parseFieldPath } from "@flyerbase/web";
+import type { FilterShape } from "@flyerbase/web";
 import type {
   Batch,
   CollRef,
@@ -330,7 +336,7 @@ class FsDoc implements DocRef {
 }
 
 type Step =
-  | { kind: "where"; field: string; op: WhereOp; value: unknown }
+  | { kind: "where"; filter: FilterShape }
   | { kind: "orderBy"; field: string; direction: "asc" | "desc" }
   | { kind: "limit"; n: number }
   | { kind: "startAfter" | "startAt"; cursor: string };
@@ -346,8 +352,10 @@ class FsQueryRef implements QueryRef {
   protected with(s: Step): QueryRef {
     return new FsQueryRef(this.a, this.path, [...this.steps, s], this.group);
   }
-  where(field: string, op: WhereOp, value: unknown): QueryRef {
-    return this.with({ kind: "where", field, op, value });
+  where(field: string, op: WhereOp, value: unknown): QueryRef;
+  where(f: FilterShape): QueryRef;
+  where(f: string | FilterShape, op?: WhereOp, value?: unknown): QueryRef {
+    return this.with({ kind: "where", filter: typeof f === "string" ? { field: f, op: op!, value } : f });
   }
   orderBy(field: string, direction: "asc" | "desc" = "asc"): QueryRef {
     return this.with({ kind: "orderBy", field, direction });
@@ -372,11 +380,14 @@ class FsQueryRef implements QueryRef {
   /** The Firestore query; a cursor reads its document first. */
   private async build(): Promise<FsQuery> {
     const cs: QueryConstraint[] = [];
+    const filters: QueryFilterConstraint[] = [];
+    let composite = false;
     let cursor: QueryConstraint | undefined;
     for (const s of this.steps) {
       switch (s.kind) {
         case "where":
-          cs.push(fsWhere(fsField(s.field), s.op, s.value));
+          composite ||= !("field" in s.filter);
+          filters.push(this.fsFilter(s.filter));
           break;
         case "orderBy":
           cs.push(fsOrderBy(fsField(s.field), s.direction));
@@ -394,7 +405,25 @@ class FsQueryRef implements QueryRef {
     const n = this.limitOf();
     if (n !== undefined) cs.push(fsLimit(n));
     const from = this.group ? fsCollectionGroup(this.a.firestore, this.path) : fsCollection(this.a.firestore, this.path);
-    return fsQuery(from, ...cs);
+    if (composite) return fsQuery(from, fsAnd(...filters), ...(cs as QueryNonFilterConstraint[]));
+    return fsQuery(from, ...(filters as QueryConstraint[]), ...cs);
+  }
+
+  /**
+   * A Flyerbase filter as a Firestore one. __name__ becomes documentId(),
+   * with paths in this collection given as ids, as Firestore wants them in
+   * a collection query.
+   */
+  private fsFilter(f: FilterShape): QueryFilterConstraint {
+    if ("or" in f) return fsOr(...f.or.map((g) => this.fsFilter(g)));
+    if ("and" in f) return fsAnd(...f.and.map((g) => this.fsFilter(g)));
+    if (f.field !== "__name__") return fsWhere(fsField(f.field), f.op, f.value);
+    const id = (v: unknown) => {
+      if (typeof v !== "string" || this.group) return v;
+      const p = trim(v);
+      return p.startsWith(this.path + "/") ? p.slice(this.path.length + 1) : p;
+    };
+    return fsWhere(fsDocumentId(), f.op, Array.isArray(f.value) ? f.value.map(id) : id(f.value));
   }
 
   private qsnap(s: FsQuerySnap, first: boolean): QuerySnap {
@@ -568,5 +597,6 @@ class FsTxn implements Tx {
 
 /** A Flyerbase field path (backticks quote segments) as a Firestore FieldPath. */
 function fsField(field: string): FsFieldPath {
+  if (field === "__name__") return fsDocumentId();
   return new FsFieldPath(...parseFieldPath(field));
 }

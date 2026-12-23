@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/erasure"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -45,6 +46,7 @@ func run() error {
 	refreshTTL := flag.Duration("refresh-ttl", 30*24*time.Hour, "refresh token lifetime")
 	hookTimeout := flag.Duration("hook-timeout", 2*time.Second, "blocking hook timeout")
 	replicas := flag.Int("replicas", 1, "identity stream replicas")
+	selfErasure := flag.Bool("self-erasure", false, "serve DELETE /v1/users/me, which records a request in the erasure ledger (FB_{P}_{E}_ERASURE) for flyerbase-data -erasure to carry out")
 	functionRevisions := flag.Bool("function-revisions", false, "put the Knative revision of the calling pod in workload tokens; needs get on pods in function namespaces")
 	corsOrigins := flag.String("cors-origins", "", "comma-separated browser origins allowed to call the API, such as https://app.example")
 	flag.Parse()
@@ -109,6 +111,9 @@ func run() error {
 			return err
 		}
 		svc.Pods = &auth.KubePods{Client: kc}
+	}
+	if *selfErasure {
+		svc.EraseSelf = erasure.Ledger{JS: js, Project: *project, Env: *env}.RequestSelf
 	}
 	if len(cfg.EventStreams) > 0 {
 		svc.Events = auth.JetStreamEvents{JS: js, Streams: cfg.EventStreams}

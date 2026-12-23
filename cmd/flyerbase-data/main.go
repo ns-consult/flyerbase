@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
+	"github.com/ns-consult/flyerbase/internal/archive/lakehouse"
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
@@ -31,6 +32,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -54,14 +56,14 @@ func run() error {
 	db := flag.String("database", "default", "database")
 	replicas := flag.Int("replicas", 1, "commit log stream replicas")
 	shards := flag.Int("shards", 1, "commit log shards of the database, a power of two (ADR-0013); every replica must use the same number, and it cannot change once the database has data")
+	fsRuleset := flag.String("firestore-ruleset", "", "directory of a ruleset imported with `flyerbase rules import`, for its paths.json; replaces -types (docs/rules-firestore.md)")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post,events=Event")
 	approvals := flag.String("approvals", "", "collection whose new documents are approvals (approval.v1.granted / denied events), e.g. approvals")
 	materialize := flag.Bool("materialize", true, "run the projection materializer in this process")
 	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer); bearer tokens are verified against its JWKS")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
-	firebaseProject := flag.String("firebase-project", "", "also accept Firebase Auth ID tokens of this Firebase project, mapped to the Flyerbase user linked to them (needs -issuer)")
-	firebaseJWKS := flag.String("firebase-jwks", "", "JWKS URL for Firebase ID tokens (default Google's securetoken keys)")
+	firebase := auth.RegisterFirebaseFlags(flag.CommandLine)
 	indexFile := flag.String("indexes", "", "composite indexes in firestore.indexes.json format")
 	allowUnindexed := flag.Bool("allow-unindexed", false, "run queries that need a composite index that is not declared (development only)")
 	archiveOn := flag.Bool("archive", false, "copy the commit log to object storage and replay it into new generations (run in one replica, with -materialize)")
@@ -93,8 +95,8 @@ func run() error {
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
 	}
-	if *firebaseProject != "" && *issuer == "" {
-		return errors.New("-firebase-project needs -issuer")
+	if err := firebase.Check(*issuer); err != nil {
+		return err
 	}
 	if *audience == "" {
 		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
@@ -103,6 +105,12 @@ func run() error {
 	types, err := parseTypes(*typeMap)
 	if err != nil {
 		return err
+	}
+	var manifest *firestore.Manifest
+	if *fsRuleset != "" {
+		if manifest, err = firestore.LoadManifest(*fsRuleset); err != nil {
+			return err
+		}
 	}
 	specs, err := loadVectorSpecs(*vectorsFile)
 	if err != nil {
@@ -148,7 +156,8 @@ func run() error {
 		return fmt.Errorf("stream: %w", err)
 	}
 	store := &projection.Store{Pool: pool}
-	var archStore archive.Store // the log archive, with -archive
+	var archStore archive.Store    // the log archive, with -archive
+	var archTable *lakehouse.Table // its Iceberg table, with -iceberg
 	var indexes []query.Index
 	if *indexFile != "" {
 		f, err := os.Open(*indexFile)
@@ -197,6 +206,7 @@ func run() error {
 					if err != nil {
 						return err
 					}
+					archTable = tbl
 					// Every shard's archiver registers into the one table.
 					for _, arc := range arcs {
 						arc.Table = tbl
@@ -294,7 +304,7 @@ func run() error {
 		}()
 	}
 	api := &dataapi.API{
-		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types,
+		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, Firestore: manifest,
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
@@ -304,9 +314,9 @@ func run() error {
 		api.Domain = map[string]dataapi.DomainEvents{*approvals: dataapi.ApprovalEvents}
 	}
 	if *issuer != "" {
-		api.Verifier = authn.Accept(&authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL},
-			auth.FirebaseTokens(js, *project, *env, *firebaseProject, *firebaseJWKS))
+		api.Verifier = firebase.Verifier(js, *project, *env, &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL})
 	}
+	api.AppCheck, api.RequireAppCheck = firebase.AppCheckVerifier(), *firebase.RequireAppCheck
 	if *liveRoles {
 		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
 	}
@@ -322,11 +332,12 @@ func run() error {
 			return errors.New("-erasure runs beside -materialize, in the one replica that runs the archive")
 		}
 		w := &erasure.Worker{
-			Ledger:    erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
-			Eraser:    &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
-			Map:       &erasure.Map{Store: api.Store, Governance: governance},
-			Messaging: &messaging.Env{JS: js, Project: *project, Env: *env},
-			Identity:  &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
+			Ledger:     erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
+			Eraser:     &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix, Table: archTable},
+			Map:        &erasure.Map{Store: api.Store, Governance: governance},
+			Projection: api.Store,
+			Messaging:  &messaging.Env{JS: js, Project: *project, Env: *env},
+			Identity:   &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
 		}
 		if *kcIssuer != "" {
 			w.Upstreams = []*auth.KeycloakAdmin{{Issuer: *kcIssuer, ClientID: *kcClient, ClientSecret: os.Getenv("KEYCLOAK_ERASURE_CLIENT_SECRET")}}

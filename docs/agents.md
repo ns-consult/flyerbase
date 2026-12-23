@@ -468,7 +468,7 @@ spec:
   board: { collection: boards }           # the shared blackboard
   roles:
     - { name: extract }                   # lease defaults to 5m
-    - { name: check, lease: 90s }
+    - { name: check, lease: 90s, maxHold: 1h } # maxHold defaults to 6h
   budget: { tokens: 200000, window: 24h } # shared by every member session
   maxHops: 6                              # lowers members' own delegation.maxHops
 ```
@@ -489,6 +489,19 @@ members see each other's posts through document triggers on that collection.
 | `swarm.post` | Writes `{board}/{id}` with `topic`, `data` and `author`. With a `role`, the post is a task (`status: open`) for that role. Without an id, one is derived from the call, so a retried step does not post twice. |
 | `swarm.claim` | Claims an open task for one of the member's roles with a conditional write on the version it read: of members racing for a task exactly one gets `claimed: true`, the rest get `claimed: false` and a reason. A claim holds for its role's `lease`; after that another member may take the task over. |
 | `swarm.complete` | Sets `status: done` and `result` on a task the member holds. |
+
+**Leases.** A claim lasts for its role's `lease` from the claim or the
+last `swarm.heartbeat`, and never past the role's `maxHold` from the claim
+(default 6h), heartbeats or not. A claim that runs out lapses. A member
+taking the task over keeps the lapsed attempt in the task's `attempts`, and
+the console's run controller (`console.runs.enabled`) puts lapsed tasks
+back to `open` on its next pass, so members are woken to claim them again.
+The holder of a lapsed claim can't heartbeat or complete it. A lead's claim
+on a goal does not lapse; the run's rounds, budget and stop bound it.
+
+| Tool | Does |
+|---|---|
+| `swarm.heartbeat` | Renews a claim the member holds for another lease, capped at the maximum hold, with a conditional write. Answers the new `expiresAt` and `holdEndsAt`. |
 
 Reads may trail the commit log by a moment. A stale read can only make a
 claim lose, never let two win, because the write is conditional on the

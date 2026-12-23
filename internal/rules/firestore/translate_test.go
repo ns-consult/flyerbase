@@ -73,7 +73,7 @@ func TestReportsWhatDoesNotTranslate(t *testing.T) {
 service cloud.firestore {
   match /databases/{database}/documents {
     match /a/{id} {
-      allow read: if resource.data.name.size() < 20;
+      allow read: if resource.data.name.lower() == 'x';
       allow write: if request.auth != null && resource.data.score > 1.5;
       allow delete: if request.auth.uid == 'x' || getAfter(/databases/$(database)/documents/a/$(id)).data.ok;
     }
@@ -91,5 +91,94 @@ service firebase.storage {
 	}
 	if len(r.Issues) != 4 {
 		t.Errorf("issues:\n%s", r.Markdown())
+	}
+}
+
+func TestStringSize(t *testing.T) {
+	res, err := Translate(`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /msgs/{id} {
+      allow create: if request.resource.data.text is string && request.resource.data.text.size() <= 5;
+    }
+    match /names/{name} {
+      allow create: if name.size() <= 3;
+    }
+  }
+}`, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Report.Translated != 2 {
+		t.Fatal(res.Report.Markdown())
+	}
+	dir := t.TempDir()
+	if err := res.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err, res.Schema, res.Policies)
+	}
+	eng := rules.New(rs)
+	for path, want := range map[string]bool{"names/abc": true, "names/abcd": false} {
+		r, rctx, err := res.Manifest.Request(Op{Path: path, Next: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: guest, Action: "create", Resource: r, Context: rctx})
+		if err != nil || d.Allow != want {
+			t.Errorf("%s: allow %v, want %v (%v)", path, d.Allow, want, err)
+		}
+	}
+	for text, want := range map[string]bool{"héllo": true, "hello!": false} {
+		r, rctx, err := res.Manifest.Request(Op{Path: "msgs/m1", Next: map[string]any{"text": text}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: guest, Action: "create", Resource: r, Context: rctx})
+		if err != nil || d.Allow != want {
+			t.Errorf("%q: allow %v, want %v (%v)", text, d.Allow, want, err)
+		}
+	}
+}
+
+// Matches nested under {document=**} (collection group rules) apply to the
+// documents they match at the top level too.
+func TestNestedUnderRecursive(t *testing.T) {
+	res, err := Translate(`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      match /users/{uid} {
+        allow read: if request.auth.uid == uid;
+      }
+    }
+  }
+}`, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Report.Translated != 1 || len(res.Report.Issues) != 0 {
+		t.Fatal(res.Report.Markdown())
+	}
+	dir := t.TempDir()
+	if err := res.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := rules.New(rs)
+	for who, want := range map[string]bool{"alice": true, "bob": false} {
+		r, rctx, err := res.Manifest.Request(Op{Path: "users/alice", Old: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: user(who, nil), Action: "get", Resource: r, Context: rctx})
+		if err != nil || d.Allow != want {
+			t.Errorf("%s: allow %v, want %v (%v)", who, d.Allow, want, err)
+		}
 	}
 }

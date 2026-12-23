@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"flag"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -155,5 +156,64 @@ func waitRoles(t *testing.T, live *liveauth.Watcher, uid string, roles ...string
 			t.Fatalf("live roles for %s never became %v", uid, roles)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// The flags every service registers give it the same Firebase handling:
+// storage and config use Apply, the others Verifier and AppCheckVerifier.
+func TestFirebaseFlags(t *testing.T) {
+	e := setup(t)
+	fb := newFakeIssuer(t)
+	e.svc.Upstream.Upstreams = append(e.svc.Upstream.Upstreams,
+		auth.Upstream{Issuer: authn.FirebaseIssuer("acme-svc"), Audience: "acme-svc", JWKSURL: fb.srv.URL + "/certs",
+			Kind: auth.KindUser, PreserveSubject: true})
+	fbv := &authn.Verifier{Issuer: "https://auth.acme-dev.test", Audience: "fb-acme-dev", JWKSURL: e.api.URL + "/.well-known/jwks.json"}
+
+	parse := func(args ...string) *auth.FirebaseFlags {
+		fs := flag.NewFlagSet("svc", flag.ContinueOnError)
+		f := auth.RegisterFirebaseFlags(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	if err := parse("-require-app-check").Check("https://auth.acme-dev.test"); err == nil {
+		t.Fatal("-require-app-check without -firebase-app-check accepted")
+	}
+	if err := parse("-firebase-project=acme-svc").Check(""); err == nil {
+		t.Fatal("-firebase-project without -issuer accepted")
+	}
+
+	f := parse("-firebase-project=acme-svc", "-firebase-jwks="+fb.srv.URL+"/certs", "-firebase-app-check=42")
+	if err := f.Check("https://auth.acme-dev.test"); err != nil {
+		t.Fatal(err)
+	}
+	var a caller.Authenticator
+	f.Apply(&a, e.js, "acme", "dev", fbv)
+	if a.AppCheck == nil || a.RequireAppCheck {
+		t.Fatalf("App Check not applied: %+v", a)
+	}
+	idToken := fbToken(t, fb, "acme-svc", "svcUid", nil)
+	signedIn := e.signIn(200, idToken)
+	want, err := principalOf(t, a, signedIn.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := principalOf(t, a, idToken)
+	if err != nil || got.ID != want.ID || got.AuthType != want.AuthType || got.ID != "svcUid" {
+		t.Fatalf("Firebase principal %+v (%v), Flyerbase principal %+v", got, err, want)
+	}
+
+	// Without the Firebase flags a service takes Flyerbase tokens only.
+	var plain caller.Authenticator
+	parse().Apply(&plain, e.js, "acme", "dev", fbv)
+	if plain.AppCheck != nil {
+		t.Fatal("App Check set without the flag")
+	}
+	if _, err := principalOf(t, plain, idToken); !errors.Is(err, caller.ErrUnauthenticated) {
+		t.Fatalf("Firebase token without -firebase-project: %v", err)
+	}
+	if _, err := principalOf(t, plain, signedIn.AccessToken); err != nil {
+		t.Fatal(err)
 	}
 }

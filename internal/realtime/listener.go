@@ -274,7 +274,7 @@ func (l *listener) inView(ctx context.Context, path string, data map[string]any)
 			return false, false, nil
 		}
 	} else {
-		if !l.q.Scope(path) || !query.Match(l.q, data) {
+		if !l.q.Scope(path) || !query.Match(l.q, path, data) {
 			return false, false, nil
 		}
 		action, rctx = "list", map[string]any{"limit": l.q.Limit}
@@ -331,7 +331,7 @@ func (l *listener) refill(ctx context.Context, seq uint64) (bool, error) {
 	if n := len(l.window); n > 0 {
 		last := l.window[n-1]
 		c := query.Cursor{Path: last.Path}
-		for _, o := range l.q.OrderBy {
+		for _, o := range l.q.FieldOrders() {
 			v, _ := query.Lookup(last.Data, o.Field)
 			raw, err := json.Marshal(v)
 			if err != nil {

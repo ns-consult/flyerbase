@@ -3,24 +3,26 @@ package query
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 )
 
-// Match reports whether a document's data satisfies a query's filters and
-// has every field the query orders by, with the same semantics as the SQL
-// that Compile produces. The realtime gateway uses it to decide whether a
-// change belongs to a listener's query without asking the database.
-func Match(q Query, data map[string]any) bool {
+// Match reports whether a document satisfies a query's filters and has
+// every field the query orders by, with the same semantics as the SQL that
+// Compile produces. The realtime gateway uses it to decide whether a change
+// belongs to a listener's query without asking the database. docPath is the
+// document's path, which DocumentID filters compare.
+func Match(q Query, docPath string, data map[string]any) bool {
 	if data == nil {
 		return false
 	}
-	for _, o := range q.OrderBy {
+	for _, o := range q.FieldOrders() {
 		if _, ok := Lookup(data, o.Field); !ok {
 			return false
 		}
 	}
 	for _, f := range q.Where {
-		if !matchFilter(f, data) {
+		if !matchFilter(f, docPath, data) {
 			return false
 		}
 	}
@@ -47,8 +49,18 @@ func Lookup(data map[string]any, field string) (any, bool) {
 	return cur, true
 }
 
-func matchFilter(f Filter, data map[string]any) bool {
-	v, ok := Lookup(data, f.Field)
+func matchFilter(f Filter, docPath string, data map[string]any) bool {
+	switch {
+	case f.Or != nil:
+		return slices.ContainsFunc(f.Or, func(g Filter) bool { return matchFilter(g, docPath, data) })
+	case f.And != nil:
+		return !slices.ContainsFunc(f.And, func(g Filter) bool { return !matchFilter(g, docPath, data) })
+	}
+	var v any = strings.Trim(docPath, "/")
+	ok := true
+	if f.Field != DocumentID {
+		v, ok = Lookup(data, f.Field)
+	}
 	present := ok && v != nil
 	switch f.Op {
 	case OpEq:
@@ -198,7 +210,7 @@ func jsonEqual(a, b any) bool {
 // value is an array or object, whose order only the database knows; the
 // caller must then ask the database.
 func Compare(q Query, pathA string, a map[string]any, pathB string, b map[string]any) (c int, ok bool) {
-	for _, o := range q.OrderBy {
+	for _, o := range q.FieldOrders() {
 		va, _ := Lookup(a, o.Field)
 		vb, _ := Lookup(b, o.Field)
 		ra, rb := valueRank(va), valueRank(vb)
@@ -217,7 +229,7 @@ func Compare(q Query, pathA string, a map[string]any, pathB string, b map[string
 		}
 	}
 	c = strings.Compare(pathA, pathB)
-	if n := len(q.OrderBy); n > 0 && q.OrderBy[n-1].Desc() {
+	if q.PathDesc() {
 		c = -c
 	}
 	return c, true

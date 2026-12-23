@@ -21,7 +21,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	"github.com/ns-consult/flyerbase/internal/auth"
+	identity "github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
@@ -56,8 +56,7 @@ func run() error {
 	issuer := flag.String("issuer", "", "token issuer; bearer tokens are verified against its JWKS")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
-	firebaseProject := flag.String("firebase-project", "", "also accept Firebase Auth ID tokens of this Firebase project, mapped to the Flyerbase user linked to them (needs -issuer)")
-	firebaseJWKS := flag.String("firebase-jwks", "", "JWKS URL for Firebase ID tokens (default Google's securetoken keys)")
+	firebase := identity.RegisterFirebaseFlags(flag.CommandLine)
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	heartbeat := flag.Duration("heartbeat", 15*time.Second, "sync event interval on idle listeners")
 	maxDuration := flag.Duration("max-duration", time.Hour, "close SSE listeners after this long so clients reconnect with a fresh token")
@@ -70,8 +69,8 @@ func run() error {
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
 	}
-	if *firebaseProject != "" && *issuer == "" {
-		return errors.New("-firebase-project needs -issuer")
+	if err := firebase.Check(*issuer); err != nil {
+		return err
 	}
 	if *audience == "" {
 		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
@@ -126,9 +125,9 @@ func run() error {
 		AllowUnindexed: true,
 	}
 	if *issuer != "" {
-		api.Verifier = authn.Accept(&authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL},
-			auth.FirebaseTokens(js, *project, *env, *firebaseProject, *firebaseJWKS))
+		api.Verifier = firebase.Verifier(js, *project, *env, &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL})
 	}
+	api.AppCheck, api.RequireAppCheck = firebase.AppCheckVerifier(), *firebase.RequireAppCheck
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: *heartbeat, MaxDuration: *maxDuration, MaxTargets: *maxTargets, Buffer: *buffer}
 	defer gw.Close()
 	if *liveRoles {

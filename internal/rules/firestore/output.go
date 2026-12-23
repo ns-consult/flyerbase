@@ -74,10 +74,18 @@ entity Collection;
 	b.WriteString("entity Guest;\nentity Agent = {\n  \"onBehalfOf\"?: String,\n};\nentity Workload;\n")
 	types := t.sortedTypes()
 	for _, et := range types {
+		extra := []string{`"__keys__"?: Set<String>`}
+		if len(et.sizes) > 0 {
+			sz := map[string]*Type{}
+			for n := range et.sizes {
+				sz[n] = tLong()
+			}
+			extra = append(extra, `"__sizes__"?: `+recordType(sz, nil, "  "))
+		}
 		fmt.Fprintf(&b, "\n// /%s\n", et.Tmpl)
-		fmt.Fprintf(&b, "type %s__Data = %s;\n", et.Name, recordType(et.Fields.Fields, []string{`"__keys__"?: Set<String>`}, ""))
+		fmt.Fprintf(&b, "type %s__Data = %s;\n", et.Name, recordType(et.Fields.Fields, extra, ""))
 		fmt.Fprintf(&b, "entity %s in [Collection] = %s;\n", et.Name, recordType(et.Fields.Fields,
-			[]string{`"__keys__"?: Set<String>`, `"__next__"?: ` + et.Name + "__Data"}, ""))
+			append(extra, `"__next__"?: `+et.Name+"__Data"), ""))
 	}
 	params := make([]string, 0, len(t.params))
 	for p := range t.params {
@@ -91,6 +99,13 @@ entity Collection;
 			pf[p] = tString()
 		}
 		fmt.Fprintf(&b, "  \"params\"?: %s,\n", recordType(pf, nil, "  "))
+	}
+	if len(t.paramSizes) > 0 {
+		pf := map[string]*Type{}
+		for p := range t.paramSizes {
+			pf[p] = tLong()
+		}
+		fmt.Fprintf(&b, "  \"paramSizes\"?: %s,\n", recordType(pf, nil, "  "))
 	}
 	if len(t.looked) > 0 {
 		b.WriteString("  \"lookups\"?: {\n")
@@ -127,6 +142,9 @@ type TypeInfo struct {
 	Collection string           `json:"collection,omitempty"`
 	Fields     map[string]*Type `json:"fields,omitempty"`
 	Lookups    []string         `json:"lookups,omitempty"`
+	// Sizes are the fields whose size() the rules read; __doc__ is the
+	// document's own key count.
+	Sizes []string `json:"sizes,omitempty"`
 }
 
 // LookupInfo is a get() or exists() target: context.lookups.<Name>.
@@ -158,6 +176,10 @@ func (t *translator) manifest() *Manifest {
 			ti.Lookups = append(ti.Lookups, l)
 		}
 		sort.Strings(ti.Lookups)
+		for n := range et.sizes {
+			ti.Sizes = append(ti.Sizes, n)
+		}
+		sort.Strings(ti.Sizes)
 		m.Types = append(m.Types, ti)
 	}
 	for p := range t.matches {

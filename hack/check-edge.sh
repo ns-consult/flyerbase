@@ -70,6 +70,18 @@ for f in yaml.safe_load(open(root / "env/kustomization.yaml"))["resources"]:
             d["metadata"]["namespace"] = envns
         if d:
             docs.append(d)
+# The optional Firebase component's patches, applied to the example env so
+# its provider is translated too (they are JSON patches that only add).
+comp = yaml.safe_load(open(root / "firebase/kustomization.yaml"))
+for p in comp["patches"]:
+    for d in docs:
+        if d["kind"] == p["target"]["kind"] and d["metadata"]["name"] == p["target"]["name"]:
+            for op in yaml.safe_load(p["patch"]):
+                assert op["op"] == "add" and op["path"].endswith("/-"), op
+                node = d
+                for key in op["path"].strip("/").split("/")[:-1]:
+                    node = node[key]
+                node.append(op["value"])
 for d in docs:
     if d["kind"] == "Gateway":
         for l in d["spec"]["listeners"]:

@@ -437,6 +437,108 @@ func TestSwarmStall(t *testing.T) {
 	doc("s", is("status", BoardCanceled))
 }
 
+// A heartbeat renews a claim for another lease, never past the role's
+// maximum hold; a claim with no heartbeat lapses, and the member that
+// takes the task over keeps the lapsed attempt on it.
+func TestSwarmLeases(t *testing.T) {
+	url := boardAPI(t)
+	ctx := context.Background()
+	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "long"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "a", Roles: []string{"work"}}, {Agent: "b", Roles: []string{"work"}}},
+		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
+		Roles:   []v1alpha1.SwarmRole{{Name: "work", Lease: "1m", MaxHold: "3m"}},
+	}}
+	if err := sw.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	t0 := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	now := t0
+	at := func(d time.Duration) { mu.Lock(); now = t0.Add(d); mu.Unlock() }
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	trigger, _ := event.New(event.DocumentCreated, "documents/inbox/x", event.Origin{Source: "//test", AuthType: event.AuthSystem}, nil)
+	member := func(agent string) (Custom, Env) {
+		tools, err := SwarmTools(sw, agent, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tools, Env{DataURL: url, Creds: agentClaims(agent), Session: &Session{ID: "s-" + agent, Trigger: trigger}}
+	}
+	ta, envA := member("a")
+	tb, envB := member("b")
+	want := func(tools Custom, env Env, name, in string, ok func(map[string]any, error) bool) map[string]any {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			out, err := tools[name].Run(ctx, env, "call-"+name+in, json.RawMessage(in))
+			b, _ := json.Marshal(out)
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			if ok(m, err) {
+				return m
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s %s: %v %v", name, in, m, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	is := func(k string, v any) func(map[string]any, error) bool {
+		return func(r map[string]any, err error) bool { return err == nil && r[k] == v }
+	}
+	refused := func(sub string) func(map[string]any, error) bool {
+		return func(_ map[string]any, err error) bool { return err != nil && strings.Contains(err.Error(), sub) }
+	}
+	exp := func(d time.Duration) func(map[string]any, error) bool {
+		return is("expiresAt", t0.Add(d).Format(time.RFC3339))
+	}
+
+	if err := envA.data().do(ctx, http.MethodPost, "/v1/documents/boards/t1", map[string]any{"topic": "long job", "role": "work", "status": BoardOpen, "author": "ops"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(ta, envA, ToolSwarmClaim, `{"id":"t1"}`, exp(time.Minute))
+	at(50 * time.Second)
+	want(ta, envA, ToolSwarmHeartbeat, `{"id":"t1"}`, exp(110*time.Second))
+	want(tb, envB, ToolSwarmHeartbeat, `{"id":"t1"}`, refused("not claimed by you"))
+	at(100 * time.Second)
+	want(tb, envB, ToolSwarmClaim, `{"id":"t1"}`, is("claimed", false))
+	want(ta, envA, ToolSwarmHeartbeat, `{"id":"t1"}`, exp(160*time.Second))
+	at(150 * time.Second)
+	// The maximum hold caps the lease: 3m from the claim, not 1m from now.
+	want(ta, envA, ToolSwarmHeartbeat, `{"id":"t1"}`, func(r map[string]any, err error) bool {
+		return err == nil && r["expiresAt"] == t0.Add(3*time.Minute).Format(time.RFC3339) && r["holdEndsAt"] == r["expiresAt"]
+	})
+	at(3 * time.Minute)
+	want(ta, envA, ToolSwarmHeartbeat, `{"id":"t1"}`, refused("maximum of 3m0s"))
+	want(ta, envA, ToolSwarmComplete, `{"id":"t1","result":{}}`, refused("lapsed"))
+
+	// b takes it over; a's attempt stays on the task.
+	want(tb, envB, ToolSwarmClaim, `{"id":"t1"}`, is("claimed", true))
+	var d struct{ Data map[string]any }
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_ = envA.data().do(ctx, http.MethodGet, "/v1/documents/boards/t1", nil, &d)
+		if c, _ := d.Data["claim"].(map[string]any); c != nil && c["agent"] == "b" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("t1 = %v", d.Data)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	tries := anyList(d.Data["attempts"])
+	if len(tries) != 1 || !strings.Contains(fmt.Sprint(tries[0]), "maximum of 3m0s") || !strings.Contains(fmt.Sprint(tries[0]), "agent:a") {
+		t.Fatalf("attempts = %v", tries)
+	}
+	// Without a heartbeat b's claim lapses after one lease.
+	if lapsed, why := Lapsed(sw, d.Data, t0.Add(4*time.Minute)); !lapsed || why != "no heartbeat within the lease" {
+		t.Fatalf("lapsed = %v %q", lapsed, why)
+	}
+	if lapsed, _ := Lapsed(sw, d.Data, t0.Add(3*time.Minute+30*time.Second)); lapsed {
+		t.Fatal("lapsed inside the lease")
+	}
+}
+
 // Independence goes by person: a verifier acting for the person a worker
 // acted for can't verify that work, but another person's verifier can.
 func TestSwarmVerifyByPerson(t *testing.T) {

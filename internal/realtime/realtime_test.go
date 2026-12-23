@@ -478,3 +478,28 @@ func TestLiveRolesReauthorizeListeners(t *testing.T) {
 		t.Fatalf("disabled user listens: %d", s.status)
 	}
 }
+
+// TestOrAndDocumentIDListener: a listener's OR and document id filters
+// match changes as the query does (#319).
+func TestOrAndDocumentIDListener(t *testing.T) {
+	f := setup(t)
+	f.write(t, "alice", "POST", "posts/a1", doc("alice", true))
+	f.write(t, "bob", "POST", "posts/b1", doc("bob", true))
+	time.Sleep(200 * time.Millisecond)
+	q := url.Values{"query": {`{"collection":"posts","limit":10,"where":[{"or":[` +
+		`{"field":"owner","op":"==","value":"alice"},{"field":"__name__","op":"in","value":["b2","posts/b3"]}]}]}`}}.Encode()
+	s := f.listen(t, "alice", q, "")
+	if s.status != 200 {
+		t.Fatalf("status %d", s.status)
+	}
+	if ev := s.next(t); ev.kind != "snapshot" || len(ev.data["documents"].([]any)) != 1 {
+		t.Fatalf("%+v", ev)
+	}
+	f.write(t, "bob", "POST", "posts/b9", doc("bob", true)) // matches neither
+	f.write(t, "bob", "POST", "posts/b3", doc("bob", true)) // by id
+	change(t, s.next(t), Added, "posts/b3")
+	f.write(t, "alice", "POST", "posts/a2", doc("alice", true)) // by owner
+	change(t, s.next(t), Added, "posts/a2")
+	s.quiet(t)
+	s.cancel()
+}

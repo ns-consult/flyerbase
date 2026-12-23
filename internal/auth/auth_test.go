@@ -21,6 +21,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/erasure"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/event/eventtest"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -486,5 +487,54 @@ func TestDataAPIVerifierAcceptsTokens(t *testing.T) {
 	}
 	if _, err := v.Verify(context.Background(), user.RefreshToken); err == nil {
 		t.Fatal("authn accepted a refresh token")
+	}
+}
+
+// DELETE /v1/users/me records the caller's own erasure request; workloads,
+// agents acting for the user and callers without a token are refused.
+func TestDeleteMe(t *testing.T) {
+	e := setup(t)
+	del := func(want int, bearer string) map[string]string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodDelete, e.api.URL+"/v1/users/me", nil)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out map[string]string
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		if resp.StatusCode != want {
+			t.Fatalf("DELETE /v1/users/me: status %d, want %d: %v", resp.StatusCode, want, out)
+		}
+		return out
+	}
+	user := e.signIn(200, e.idp.token(t, "u-del", "flyerbase-app", nil))
+	del(404, user.AccessToken) // off until EraseSelf is set
+
+	l := erasure.Ledger{JS: e.js, Project: "acme", Env: "dev"}
+	if err := l.Create(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.EraseSelf = l.RequestSelf
+	del(401, "")
+	del(403, e.delegate(200, user.AccessToken, sa1, "").AccessToken)
+	pub := e.call("/v1/token", 200, url.Values{
+		"grant_type": {auth.GrantTokenExchange}, "subject_token_type": {auth.TokenTypeJWT},
+		"subject_token": {e.cluster.token(t, sa3, "flyerbase-auth", nil)},
+	}, "", "")
+	del(403, pub.AccessToken)
+
+	id := del(202, user.AccessToken)["request"]
+	st, err := l.State(context.Background(), id)
+	if err != nil || st.Type != event.ErasureRequested {
+		t.Fatalf("request %q: %+v %v", id, st, err)
+	}
+	var req erasure.Requested
+	if err := json.Unmarshal(st.Data, &req); err != nil || req.Scope.User != user.UID || req.RequestedBy != "user:"+user.UID {
+		t.Fatalf("requested %+v %v", req, err)
 	}
 }
