@@ -282,6 +282,10 @@ func (d *Desk) problem(ctx context.Context, id string) (problem, error) {
 	return problemOf(id, doc.Data), nil
 }
 
+// DefaultMaxLeases is how many tasks of a problem one person holds at once
+// when the problem doesn't say.
+const DefaultMaxLeases = 5
+
 // DefaultMaxAttempts is how many attempts a task's locked spec gets when
 // its problem doesn't say: then the desk stops handing the task out, and
 // the status feed says it needs a person.
@@ -289,7 +293,7 @@ const DefaultMaxAttempts = 5
 
 func problemOf(id string, m map[string]any) problem {
 	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), lockers: strs(m, "lockers"),
-		houseAgents: strs(m, "houseAgents"), maxLeases: 5, maxAttempts: DefaultMaxAttempts}
+		houseAgents: strs(m, "houseAgents"), maxLeases: DefaultMaxLeases, maxAttempts: DefaultMaxAttempts}
 	if n, ok := m["maxLeases"].(float64); ok && n >= 1 {
 		p.maxLeases = int(n)
 	}

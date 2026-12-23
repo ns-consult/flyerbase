@@ -1,0 +1,204 @@
+package desk
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// opener is a signed-in person who may open problems.
+var opener = caller.Claims{Sub: "nora", Roles: []string{"problem-owner"}}
+
+// problemFile describes a problem with every field a file can set, and
+// more lines when there are any.
+func problemFile(name string) string {
+	return `apiVersion: flyerbase.dev/v1alpha1
+kind: Problem
+metadata:
+  name: ` + name + `
+spec:
+  title: Better maps
+  description: Draw the map people want.
+  repository: https://github.com/acme/maps
+  visibility: public
+  houseAgents: [planner, lock-assistant]
+  maxLeases: 3
+  maxAttempts: 4
+  budget: 2000000
+`
+}
+
+func (w *world) open(claims caller.Claims, file string, check bool) (Opened, error) {
+	return w.desk.Open(context.Background(), as(w.url, claims), claims.Sub, file, check)
+}
+
+// A person opens a problem from its file, and owns it and locks for it.
+// Opening it again changes what the file changed and nothing else.
+func TestOpen(t *testing.T) {
+	w := newWorld(t)
+	file := problemFile("maps")
+	if o, err := w.open(opener, file, true); err != nil || !reflect.DeepEqual(o, Opened{Problem: "maps", Title: "Better maps", New: true, Checked: true}) {
+		t.Fatalf("a check says %+v, %v", o, err)
+	}
+	if _, err := w.desk.Data.Get(context.Background(), "problems/maps"); status(err) != 404 {
+		t.Fatalf("a check opened the problem: %v", err)
+	}
+	if o, err := w.open(opener, file, false); err != nil || !reflect.DeepEqual(o, Opened{Problem: "maps", Title: "Better maps", New: true}) {
+		t.Fatalf("opened %+v, %v", o, err)
+	}
+	want := map[string]any{"owner": "nora", "title": "Better maps", "description": "Draw the map people want.",
+		"repository": "https://github.com/acme/maps", "visibility": "public", "members": []any{}, "lockers": []any{"nora"},
+		"houseAgents": []any{"planner", "lock-assistant"}, "maxLeases": 3.0, "maxAttempts": 4.0, "budget": 2e6, "createdAt": stamp(w.clock)}
+	doc := w.get("problems/maps")
+	if !reflect.DeepEqual(doc, want) {
+		t.Fatalf("the problem is %v, want %v", doc, want)
+	}
+	checkSchema(t, "problems", doc)
+
+	// The owner asks others in, and they stay when the file changes.
+	w.write(opener, update("problems/maps", map[string]any{"members": []any{"alice"}, "lockers": []any{"nora", "lena"}}))
+	w.advance(time.Hour)
+	if o, err := w.open(opener, file, false); err != nil || !reflect.DeepEqual(o, Opened{Problem: "maps", Title: "Better maps"}) {
+		t.Fatalf("the same file again: %+v, %v", o, err)
+	}
+	file = `{apiVersion: flyerbase.dev/v1alpha1, kind: Problem, metadata: {name: maps}, spec: {
+  title: The best maps, repository: "https://github.com/acme/maps", maxAttempts: 4}}`
+	changed := []string{"title", "description", "visibility", "houseAgents", "maxLeases", "budget"}
+	if o, err := w.open(opener, file, true); err != nil || !reflect.DeepEqual(o, Opened{Problem: "maps", Title: "The best maps", Changed: changed, Checked: true}) {
+		t.Fatalf("a check of a changed file: %+v, %v", o, err)
+	}
+	if doc := w.get("problems/maps"); doc["title"] != "Better maps" {
+		t.Fatalf("a check changed the problem: %v", doc)
+	}
+	if o, err := w.open(opener, file, false); err != nil || !reflect.DeepEqual(o, Opened{Problem: "maps", Title: "The best maps", Changed: changed}) {
+		t.Fatalf("a changed file: %+v, %v", o, err)
+	}
+	for _, f := range []string{"description", "maxLeases", "budget"} {
+		delete(want, f)
+	}
+	want["title"], want["visibility"], want["houseAgents"] = "The best maps", "members", []any{}
+	want["members"], want["lockers"] = []any{"alice"}, []any{"nora", "lena"}
+	doc = w.get("problems/maps")
+	if !reflect.DeepEqual(doc, want) {
+		t.Fatalf("the problem is %v, want %v", doc, want)
+	}
+	checkSchema(t, "problems", doc)
+}
+
+// Who may not open or change a problem, and what a file can't change.
+func TestOpenRefuses(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	if _, err := w.open(opener, problemFile("maps"), false); err != nil {
+		t.Fatal(err)
+	}
+	const noRoleSays = "opening a problem takes the problem-owner role, which whoever runs this desk grants"
+	noRole, nobody, other := opener, opener, opener
+	noRole.Roles, nobody.Sub, other.Sub = nil, "", "omar"
+	for _, c := range []struct {
+		name   string
+		claims caller.Claims
+		file   string
+		want   string
+		is     error
+	}{
+		{"nobody", nobody, problemFile("new"), "opening a problem is a person's act", ErrNotAllowed},
+		{"no role", noRole, problemFile("new"), noRoleSays, ErrNotAllowed},
+		{"someone else's problem", other, problemFile("maps"), "the name maps is taken by a problem that someone else owns", ErrNotAllowed},
+		{"a file that doesn't load", opener, problemFile("new") + "  owner: nora\n", `unknown field "owner"`, problems.ErrProblem},
+		{"another repository", opener, strings.Replace(problemFile("maps"), "acme/maps", "acme/atlas", 1),
+			"problem maps is on https://github.com/acme/maps, and its file says https://github.com/acme/atlas: a problem's repository never changes", nil},
+		{"no repository any more", opener, strings.Replace(problemFile("maps"), "  repository: https://github.com/acme/maps\n", "", 1),
+			"problem maps is on https://github.com/acme/maps, and its file says none", nil},
+		{"a repository for one without", olivia, strings.Replace(problemFile("p1"), "acme/maps", "acme/app", 1),
+			"problem p1 is on no repository, and its file says https://github.com/acme/app", nil},
+	} {
+		for _, check := range []bool{true, false} {
+			if check && c.want == noRoleSays {
+				continue // the rules say so only when it is written
+			}
+			o, err := w.open(c.claims, c.file, check)
+			if err == nil || !strings.Contains(err.Error(), c.want) || (c.is != nil && !errors.Is(err, c.is)) || !reflect.DeepEqual(o, Opened{}) {
+				t.Errorf("%s (check %v): %+v, %v, want an error saying %q", c.name, check, o, err, c.want)
+			}
+		}
+	}
+	if _, err := w.desk.Data.Get(ctx, "problems/new"); status(err) != 404 {
+		t.Errorf("a refused problem was opened: %v", err)
+	}
+	if p := w.get("problems/maps"); p["owner"] != "nora" || p["repository"] != "https://github.com/acme/maps" {
+		t.Errorf("a refused change went through: %v", p)
+	}
+}
+
+// The projection can be behind the log, and someone can change the problem
+// while its file is applied: what they changed stays.
+func TestOpenBehindTheLog(t *testing.T) {
+	w := newWorld(t)
+	target, _ := url.Parse(w.url)
+	lag := &lagging{gets: map[string][]byte{}, queries: map[string][]byte{}, api: httputil.NewSingleHostReverseProxy(target)}
+	srv := httptest.NewServer(lag)
+	t.Cleanup(srv.Close)
+	w.desk.Data = as(srv.URL, deskClaims)
+
+	if _, err := w.open(opener, problemFile("maps"), false); err != nil {
+		t.Fatal(err)
+	}
+	lag.gets["problems/maps"] = nil
+	if o, err := w.open(opener, problemFile("maps"), false); err != nil || o.New || o.Changed != nil {
+		t.Errorf("again, with the problem not showing yet: %+v, %v", o, err)
+	}
+	doc, err := w.desk.Data.Get(context.Background(), "problems/maps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := w.snapshot("problems/maps", doc.Version)
+	w.write(opener, update("problems/maps", map[string]any{"members": []any{"alice"}, "budget": 5}))
+	lag.gets["problems/maps"] = old
+	file := strings.Replace(problemFile("maps"), "Better maps", "The best maps", 1)
+	if o, err := w.open(opener, file, false); err != nil || !reflect.DeepEqual(o.Changed, []string{"title", "budget"}) {
+		t.Errorf("a change on top of one not showing yet: %+v, %v", o, err)
+	}
+	if p := w.get("problems/maps"); p["title"] != "The best maps" || p["budget"] != 2e6 || !reflect.DeepEqual(p["members"], []any{"alice"}) {
+		t.Errorf("the problem is %v", p)
+	}
+	if lag.served != 2 {
+		t.Errorf("served %d old answers, want 2", lag.served)
+	}
+}
+
+// A read or a write the Data API can't serve is an error, not a guess, and
+// the problem shows before the desk answers.
+func TestOpenWithTheDataAPIDown(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	down := &tap{refuse: func(r *http.Request, _ []byte) bool {
+		return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "problems/maps")
+	}}
+	if o, err := w.through(down).Open(ctx, as(w.url, opener), "nora", problemFile("maps"), false); status(err) != http.StatusServiceUnavailable || !reflect.DeepEqual(o, Opened{}) {
+		t.Errorf("the problem can't be read: %+v, %v", o, err)
+	}
+	cl := as(w.url, opener)
+	cl.HTTP = &http.Client{Transport: &tap{refuse: func(_ *http.Request, body []byte) bool { return bytes.Contains(body, []byte("problems/maps")) }}}
+	if o, err := w.desk.Open(ctx, cl, "nora", problemFile("maps"), false); status(err) != http.StatusServiceUnavailable || !reflect.DeepEqual(o, Opened{}) {
+		t.Errorf("the problem can't be written: %+v, %v", o, err)
+	}
+	seen := &tap{}
+	if _, err := w.through(seen).Open(ctx, as(w.url, opener), "nora", problemFile("maps"), false); err != nil {
+		t.Fatal(err)
+	}
+	if last := seen.sent[len(seen.sent)-1]; !strings.Contains(last, "problems/maps?minVersion=") {
+		t.Errorf("the desk answered before the problem showed: %v", seen.sent)
+	}
+}
