@@ -21,7 +21,11 @@ const MaxAggregations = 5
 //   - count counts them, stopping at UpTo when it is set;
 //   - sum adds the field's numeric values, ignoring documents where it is
 //     missing or not a number; with none it is 0;
-//   - avg is their mean, null with none.
+//   - avg is their sum as a double divided by their number, null with none.
+//     A sum too large for a double makes it infinite, as in Firestore.
+//
+// NaN and the infinities, stored as strings typed double (ADR-0016), are
+// numbers here and add as doubles do.
 //
 // As in Firestore, a request that sums or averages a field only reads the
 // documents that have the field (null or not a number included), so a
@@ -81,7 +85,8 @@ func NormalizeAggregations(aggs []Aggregation) ([]Aggregation, error) {
 // extra ANDed in as for Compile. q.Limit, if set, aggregates only the first
 // that many documents in the query's order; 0 means every document, and it
 // may exceed MaxLimit. The single row has one column per aggregation, in
-// order: count as bigint, sum as exact numeric text, avg as float8.
+// order: count as bigint, sum as exact numeric text (or NaN, Infinity or
+// -Infinity), avg as "<sum> <count>" or null.
 func CompileAggregate(q Query, aggs []Aggregation, table string, extra Pred) (Compiled, error) {
 	limit := q.Limit
 	if limit < 0 {
@@ -111,7 +116,7 @@ func CompileAggregate(q Query, aggs []Aggregation, table string, extra Pred) (Co
 			p.where = append(p.where, x+" IS NOT NULL")
 		}
 	}
-	base := fmt.Sprintf("SELECT data FROM %s WHERE %s", table, strings.Join(p.where, "\n  AND "))
+	base := fmt.Sprintf("SELECT data, types FROM %s WHERE %s", table, strings.Join(p.where, "\n  AND "))
 	if limit > 0 {
 		base += fmt.Sprintf(" ORDER BY %s LIMIT %d", strings.Join(p.order, ", "), limit)
 	}
@@ -129,11 +134,17 @@ func CompileAggregate(q Query, aggs []Aggregation, table string, extra Pred) (Co
 			if err != nil {
 				return Compiled{}, err
 			}
-			num := fmt.Sprintf("CASE WHEN jsonb_typeof(%[1]s) = 'number' THEN %[1]s::numeric END", x)
+			segs, err := FieldPath(a.Field)
+			if err != nil {
+				return Compiled{}, err
+			}
+			num := fmt.Sprintf(`CASE WHEN jsonb_typeof(%[1]s) = 'number' THEN %[1]s::numeric
+				WHEN types ->> %[2]s = 'double' AND %[1]s #>> '{}' IN ('NaN', 'Infinity', '-Infinity') THEN (%[1]s #>> '{}')::numeric END`,
+				x, p.b.arg(FormatTypePath(segs)))
 			if a.Op == AggSum {
 				cols[i] = fmt.Sprintf("(SELECT coalesce(sum(%s), 0)::text FROM base)", num)
 			} else {
-				cols[i] = fmt.Sprintf("(SELECT avg(%s)::float8 FROM base)", num)
+				cols[i] = fmt.Sprintf("(SELECT sum(%[1]s)::text || ' ' || count(%[1]s) FROM base)", num)
 			}
 		}
 	}

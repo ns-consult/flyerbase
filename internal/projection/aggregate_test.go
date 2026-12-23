@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/query"
@@ -72,6 +74,56 @@ func TestAggregate(t *testing.T) {
 	} {
 		if _, err := st.Aggregate(ctx, query.Query{Collection: "cities"}, bad, nil); !errors.Is(err, query.ErrInvalid) {
 			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+}
+
+// Sums and averages treat NaN and the infinities, which documents spell as
+// strings typed double, and results out of a double's range as Firestore does.
+func TestAggregateDoubles(t *testing.T) {
+	st := seedQuery(t)
+	ctx := context.Background()
+	const huge = "1.7976931348623157e308"
+	for i, d := range []struct{ coll, data, types string }{
+		{"nan", `{"x": 5}`, ``}, {"nan", `{"x": "NaN"}`, `{"x": "double"}`},
+		{"inf", `{"x": 5}`, ``}, {"inf", `{"x": "Infinity"}`, `{"x": "double"}`},
+		{"both", `{"x": "-Infinity"}`, `{"x": "double"}`}, {"both", `{"x": "Infinity"}`, `{"x": "double"}`},
+		{"text", `{"x": 5}`, ``}, {"text", `{"x": "NaN"}`, ``}, {"text", `{"x": "Infinity"}`, `{"y": "double"}`},
+		{"huge", `{"x": ` + huge + `}`, ``}, {"huge", `{"x": ` + huge + `}`, ``},
+		{"tiny", `{"x": 5e-324}`, ``}, {"tiny", `{"x": 0}`, ``},
+		{"deep", `{"m": {"it's a": "NaN"}}`, "{\"m.`it's a`\": \"double\"}"},
+	} {
+		var types any
+		if d.types != "" {
+			types = d.types
+		}
+		if _, err := st.Pool.Exec(ctx, `INSERT INTO docs_g1 (path, collection, data, seq, types) VALUES ($1, $2, $3::jsonb, $4, $5::jsonb)`,
+			fmt.Sprintf("%s/%d", d.coll, i), d.coll, d.data, 100+i, types); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		coll, field string
+		sum, avg    any
+	}{
+		{"nan", "x", "NaN", "NaN"},
+		{"inf", "x", "Infinity", "Infinity"},
+		{"both", "x", "NaN", "NaN"},
+		{"text", "x", json.Number("5"), 5.0},
+		{"huge", "x", nil, "Infinity"}, // the sum is exact, far past a double
+		{"tiny", "x", nil, 0.0},
+		{"deep", "m.`it's a`", "NaN", "NaN"},
+	} {
+		r, err := st.Aggregate(ctx, query.Query{Collection: c.coll}, []query.Aggregation{
+			{Alias: "s", Op: "sum", Field: c.field}, {Alias: "a", Op: "avg", Field: c.field}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.sum != nil && r.Values["s"] != c.sum || r.Values["a"] != c.avg {
+			t.Errorf("%s: %v, want sum %v and avg %v", c.coll, r.Values, c.sum, c.avg)
+		}
+		if c.coll == "huge" && !strings.HasPrefix(fmt.Sprint(r.Values["s"]), "35953862697246314") {
+			t.Errorf("huge: sum %v", r.Values["s"])
 		}
 	}
 }

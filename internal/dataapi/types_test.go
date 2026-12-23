@@ -2,6 +2,8 @@ package dataapi
 
 import (
 	"encoding/json"
+	"maps"
+	"math"
 	"reflect"
 	"testing"
 
@@ -159,5 +161,75 @@ func TestTypeMap(t *testing.T) {
 		if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w}}); st != 200 {
 			t.Errorf("double %s: %d %v", v, st, out)
 		}
+	}
+}
+
+// Numeric transforms take a stored NaN or infinity as the number it is, and
+// a result out of a double's range becomes one.
+func TestTransformNonFinite(t *testing.T) {
+	f := setup(t)
+	write := func(w map[string]any) (int, map[string]any) {
+		w["path"] = "posts/nf"
+		return f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w}})
+	}
+	base := post("alice", "public", true)
+	for _, c := range []struct {
+		name   string
+		stored any
+		typ    string
+		op     string
+		by     float64
+		want   any
+		isType bool
+	}{
+		{"minimum with NaN", "NaN", "double", "minimum", 5, "NaN", true},
+		{"maximum with NaN", "NaN", "double", "maximum", 5, "NaN", true},
+		{"increment NaN", "NaN", "double", "increment", 5, "NaN", true},
+		{"increment infinity", "-Infinity", "double", "increment", 5, "-Infinity", true},
+		{"minimum with infinity", "Infinity", "double", "minimum", 5, 5.0, true},
+		{"maximum with infinity", "Infinity", "double", "maximum", 5, "Infinity", true},
+		{"overflow", math.MaxFloat64, "", "increment", math.MaxFloat64, "Infinity", true},
+		{"the string NaN is not a number", "NaN", "", "minimum", 5, 5.0, false},
+		{"minimum", 7.0, "", "minimum", 5, 5.0, false},
+		{"maximum", 7.0, "", "maximum", 5, 7.0, false},
+	} {
+		doc := maps.Clone(base)
+		doc["title"] = c.stored
+		w := map[string]any{"op": "set", "data": doc}
+		if c.typ != "" {
+			w["types"] = map[string]any{"title": c.typ}
+		}
+		if st, out := write(w); st != 200 {
+			t.Fatalf("%s: %d %v", c.name, st, out)
+		}
+		tr := []any{map[string]any{"field": "title", "op": c.op, "value": c.by}}
+		st, out := write(map[string]any{"op": "update", "updateMask": []any{}, "data": map[string]any{}, "transforms": tr})
+		if st != 200 {
+			t.Errorf("%s: %d %v", c.name, st, out)
+			continue
+		}
+		got := out["writes"].([]any)[0].(map[string]any)["transformResults"].([]any)[0]
+		if got != c.want {
+			t.Errorf("%s: result %v, want %v", c.name, got, c.want)
+		}
+		ev, _, _, err := f.log.Current(t.Context(), "posts/nf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var dd event.DocumentData
+		if err := json.Unmarshal(ev.Data, &dd); err != nil {
+			t.Fatal(err)
+		}
+		if dd.New["title"] != c.want || (dd.Types["title"] == TypeDouble) != c.isType {
+			t.Errorf("%s: stored %v typed %v, want %v", c.name, dd.New["title"], dd.Types, c.want)
+		}
+	}
+	// A write that sets a value and transforms it in one go.
+	doc := maps.Clone(base)
+	doc["title"] = "NaN"
+	st, out := write(map[string]any{"op": "set", "data": doc, "types": map[string]any{"title": "double"},
+		"transforms": []any{map[string]any{"field": "title", "op": "maximum", "value": 5}}})
+	if st != 200 || out["writes"].([]any)[0].(map[string]any)["transformResults"].([]any)[0] != "NaN" {
+		t.Errorf("set then maximum: %d %v", st, out)
 	}
 }

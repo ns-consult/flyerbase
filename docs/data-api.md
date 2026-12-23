@@ -226,7 +226,10 @@ The reply is `{"result": {"n": 2, "people": 4770000, "mean": 2385000}, "readAt":
 - `"consistency": "strong"` waits for every earlier write, as for queries.
 - `count` counts the matching documents, stopping at `upTo` if given.
 - `sum` adds the field's numeric values exactly and ignores other values; with
-  none it is 0. `avg` is their mean as a double, `null` with none.
+  none it is 0. `avg` is that sum as a double divided by their number, `null`
+  with none; a sum too large for a double makes it infinite, as in Firestore.
+  NaN and the infinities count as numbers, and a result that is one comes back
+  as the string `"NaN"`, `"Infinity"` or `"-Infinity"`.
 - As in Firestore, a request that sums or averages a field reads only documents
   that have the field, so a `count` beside it counts only those too.
 - `limit`, if set, aggregates only the first that many documents in the query's

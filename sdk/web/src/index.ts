@@ -874,11 +874,13 @@ export class Query {
   async aggregate<T extends Record<string, AggregateField>>(spec: T, opts: { minVersion?: number } = {}): Promise<AggregateSnapshot<T>> {
     const aggregations = Object.entries(spec).map(([alias, a]) => ({ alias, ...a }));
     const res = (await this.db.request("POST", "/v1/aggregate", { ...this.q, aggregations, minVersion: opts.minVersion })) as {
-      result: AggregateSnapshot<T>["data"];
+      result: Record<string, number | string | null>;
       readAt: number;
       omittedRules?: string[];
     };
-    return { data: res.result, readAt: res.readAt, ...(res.omittedRules && { omittedRules: res.omittedRules }) };
+    // JSON has no NaN or infinities: the Data API spells them as strings.
+    const data = Object.fromEntries(Object.entries(res.result).map(([k, v]) => [k, typeof v === "string" ? Number(v) : v]));
+    return { data: data as AggregateSnapshot<T>["data"], readAt: res.readAt, ...(res.omittedRules && { omittedRules: res.omittedRules }) };
   }
 
   /** The number of matching documents, counted in the database. */

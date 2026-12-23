@@ -232,6 +232,9 @@ func directTransform(tr *pb.DocumentTransform_FieldTransform) (ft fbTransform, k
 
 // transformResult is a transform's result as Firestore returns it.
 func transformResult(kind string, v any) *pb.Value {
+	if f, ok := query.ParseDouble(v); ok && (kind == "double" || kind == "number") {
+		return &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: f}}
+	}
 	switch kind {
 	case "timestamp":
 		if s, ok := v.(string); ok {

@@ -3,6 +3,9 @@ package projection
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -102,7 +105,7 @@ func (s *Store) Aggregate(ctx context.Context, q query.Query, aggs []query.Aggre
 		dest := make([]any, len(aggs))
 		counts := make([]int64, len(aggs))
 		sums := make([]string, len(aggs))
-		avgs := make([]*float64, len(aggs))
+		avgs := make([]*string, len(aggs))
 		for i, a := range aggs {
 			switch a.Op {
 			case query.AggCount:
@@ -121,16 +124,41 @@ func (s *Store) Aggregate(ctx context.Context, q query.Query, aggs []query.Aggre
 			case query.AggCount:
 				res.Values[a.Alias] = counts[i]
 			case query.AggSum:
-				res.Values[a.Alias] = json.Number(sums[i])
+				res.Values[a.Alias] = sumValue(sums[i])
 			default:
-				if avgs[i] == nil {
-					res.Values[a.Alias] = nil
-				} else {
-					res.Values[a.Alias] = *avgs[i]
+				res.Values[a.Alias] = nil
+				if avgs[i] != nil {
+					if res.Values[a.Alias], err = avgValue(*avgs[i]); err != nil {
+						return err
+					}
 				}
 			}
 		}
 		return nil
 	})
 	return res, err
+}
+
+// sumValue is a sum as JSON holds it: the exact number, or a string for NaN
+// and the infinities, as documents spell them.
+func sumValue(s string) any {
+	switch s {
+	case "NaN", "Infinity", "-Infinity":
+		return s
+	}
+	return json.Number(s)
+}
+
+// avgValue divides the "<sum> <count>" of an avg column as doubles.
+func avgValue(s string) (any, error) {
+	sum, count, _ := strings.Cut(s, " ")
+	f, err := strconv.ParseFloat(sum, 64) // out of range is an infinity
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return nil, err
+	}
+	n, err := strconv.ParseFloat(count, 64)
+	if err != nil {
+		return nil, err
+	}
+	return query.SpellDouble(f / n), nil
 }
