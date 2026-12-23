@@ -92,6 +92,24 @@ type fbQuery struct {
 	Consistency     string    `json:"consistency,omitempty"`
 }
 
+// fbAggregation is one Data API aggregation (count, sum or avg).
+type fbAggregation struct {
+	Alias string `json:"alias"`
+	Op    string `json:"op"`
+	Field string `json:"field,omitempty"`
+	UpTo  int64  `json:"upTo,omitempty"`
+}
+
+type fbAggregateRequest struct {
+	fbQuery
+	Aggregations []fbAggregation `json:"aggregations"`
+}
+
+type fbAggregateResult struct {
+	Result map[string]json.Number `json:"result"`
+	ReadAt uint64                 `json:"readAt"`
+}
+
 type fbQueryResult struct {
 	Documents  []fbDoc `json:"documents"`
 	ReadAt     uint64  `json:"readAt"`
@@ -235,6 +253,14 @@ func (c *fbClient) commit(ctx context.Context, reads []fbRead, writes []fbWrite)
 			}
 		}
 	}
+	return res, err
+}
+
+// aggregate computes aggregations in the Data API (POST /v1/aggregate).
+func (c *fbClient) aggregate(ctx context.Context, q fbQuery, aggs []fbAggregation) (fbAggregateResult, error) {
+	q.Consistency = "strong"
+	var res fbAggregateResult
+	err := c.do(ctx, http.MethodPost, "/v1/aggregate", fbAggregateRequest{fbQuery: q, Aggregations: aggs}, &res)
 	return res, err
 }
 

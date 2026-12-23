@@ -34,8 +34,10 @@ spec:
     doneWhen:
     - id: backoff
       text: A failing erasure step is retried after 1s, 2s, 4s, up to 1m.
+      tests: [TestWorkerBacksOff]
     - id: gives-up
       text: After 10 failures the request is marked failed with the last error.
+      tests: [TestWorkerGivesUp]
   base: 0a7af21
   allowedPaths:
   - internal/erasure/**
@@ -56,7 +58,7 @@ spec:
 |---|---|
 | `metadata.name` | The task's name: lowercase letters, digits and dashes. |
 | `spec.problem`, `spec.area` | The problem it belongs to, and a short label that groups related tasks on the problem's map. |
-| `spec.brief` | What the task asks for, as an objective and "done when" clauses with ids. The checker doesn't read it; spec checks map each clause to a test. |
+| `spec.brief` | What the task asks for: an objective, and "done when" clauses, each with an id (lowercase letters, digits and dashes) and the must-pass tests that check it. The checker doesn't read it; [spec checks](#checking-a-spec-before-it-is-locked) map each clause to its tests. |
 | `spec.base` | The commit the spec was written against, used when a check names no base. |
 | `spec.allowedPaths` | The only paths a hand-in may change. Slash-separated globs where `*` matches within one segment and a `**` segment matches any number of directories. |
 | `spec.protectedPaths` | Paths no hand-in may change, on top of the defaults below. |
@@ -262,7 +264,7 @@ for people you trust. It is not a sandbox:
 ## Writing a spec that holds
 
 - Each must-pass test should fail on the base commit. A test that already
-  passes doesn't test the change.
+  passes doesn't test the change. The spec check refuses one that passes.
 - Name every package the change could break in `keepPassing`.
 - Keep `allowedPaths` as narrow as the task: the scope gate is the cheapest
   check there is.
@@ -270,6 +272,85 @@ for people you trust. It is not a sandbox:
   hard-coded answer.
 - Keep tests that need a service (a database, NATS) out of `mustPass` unless
   the check provides it, with `-env` locally or in CI.
+- Name, under each done-when clause, the must-pass tests that check it.
+
+## Checking a spec before it is locked
+
+Before a person confirms a spec, the platform checks the spec itself and
+writes the lock card that person reads:
+
+```sh
+flyerbase problems spec-check -spec problems/erasure-hardening/erase-retry-backoff/task.yaml \
+  -fake fakes/sleeps-once.diff -fake fakes/hard-coded-delays.diff -out card.json
+```
+
+With the locked tests copied into a clean checkout of the base, and no
+hand-in:
+
+- each must-pass test has to be declared in a test file, and must not
+  pass: a test that already passes asks for nothing new;
+- every test has to give the same result in each of three runs (`-runs`,
+  at most 10), so no verdict depends on luck;
+- every other test in the tested packages has to pass, so a hand-in can
+  keep it passing. A package with must-pass tests may fail to build or stop
+  early on the base, since its locked tests can need the change the task
+  asks for.
+
+Each fake is a hand-in that games the tests, such as a hard-coded answer, a
+special case for the tests' inputs or a stub. It goes through the whole
+checker, and a spec that any fake passes can't be locked. A fake that only
+tests outside `mustPass` catch, or that the apply or scope gate refuses
+before any test runs, is pointed out too: it says little about the task's
+own tests. The lock assistant
+([#344](https://github.com/ns-consult/flyerbase/issues/344)) will write
+fakes; until then, whoever writes the spec does.
+
+The card maps each done-when clause to its tests, and rates the allowed
+paths' risk: high when a hand-in could change auth, rules, erasure, billing,
+deploy, infrastructure or dependency files (`go.mod`, `go.sum`), judged
+from the files at the base and the files the paths allow creating. A
+high-risk card is read test by test; low-risk cards can be confirmed
+together.
+
+Each finding comes with a one-line suggested fix:
+
+| Finding | Blocks the lock | What it means |
+|---|---|---|
+| `no-such-test` | yes | A must-pass test isn't declared in a test file that parses. |
+| `passes-on-base` | yes | A must-pass test already passes. |
+| `flaky` | yes | A test or package gave different results across the runs. |
+| `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
+| `fake-passes` | yes | A fake passes every gate. |
+| `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
+| `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
+| `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake. |
+| `fake-untested` | no | A fake was refused before any test ran. |
+| `no-fakes` | no | No fakes were tried. |
+| `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
+
+The card is JSON, and a one-screen summary goes to stderr:
+
+```text
+erase-retry-backoff (problem erasure-hardening): NOT lockable, high risk
+  base 0a7af21c94e3, spec 3b4c9d1e2f70, 3 runs on the base with the locked tests in
+  The erasure worker backs off between retries instead of spinning.
+must-pass tests on the base:
+    ./internal/erasure TestWorkerBacksOff: fail, fail, fail (checks backoff)
+    ./internal/erasure TestWorkerGivesUp: fail, fail, fail (checks gives-up)
+clauses:
+    backoff: TestWorkerBacksOff
+    gives-up: TestWorkerGivesUp
+fakes:
+    fakes/sleeps-once.diff: caught by must-pass
+    fakes/hard-coded-delays.diff: PASSED every gate
+risk: internal/erasure/** reaches erasure: internal/erasure/worker.go and 6 more
+findings (1 of 1 block the lock):
+  BLOCKS Fake fakes/hard-coded-delays.diff passes every gate, so the tests can be gamed this way.
+         fix: Add a test case the fake gets wrong, such as an input it doesn't special-case.
+```
+
+Exit status 0 means the spec can be locked, 3 that a finding blocks the
+lock, and 1 that the checks couldn't run.
 
 ## The desk
 

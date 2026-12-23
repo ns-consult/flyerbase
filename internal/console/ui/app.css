@@ -132,7 +132,8 @@ tr:last-child td { border-bottom: 0; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
 .mapwrap.wide { grid-template-columns: 1fr; }
 .graphscroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
-.graph { position: relative; }
+.graph { position: relative; transform-origin: 0 0; }
+.graphfit { position: relative; }
 .gedges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .edge { fill: none; stroke-width: 1.5; }
 .edge.plan { stroke: #a4bcfd; } .edge.dep { stroke: var(--line); stroke-width: 1.5; }
@@ -167,3 +168,29 @@ tr:last-child td { border-bottom: 0; }
   .tile.s-working, .tile.s-attention, .tile.pop, .tile.pop.s-verified::after, .feed .new,
   .edge, .gnode, .gcard { animation: none !important; }
 }
+
+/* Needs you inbox (inbox.js) and the add-a-task form. */
+.inbox { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+.inbox h2 { margin-bottom: 0; }
+.calm { color: var(--ok); font-weight: 600; margin: 6px 0 0; }
+.need { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 14px; align-items: center; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; animation: enter .5s ease-out; }
+.need .glyph { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-weight: 700; }
+.need.k-task .glyph { background: #c0104814; color: var(--bad); }
+.need.k-budget .glyph { background: #b5470814; color: var(--warn); }
+.need.k-run .glyph { background: #66708514; color: var(--muted); }
+.need .body { display: flex; flex-direction: column; gap: 3px; line-height: 1.45; }
+.need .body b { font-size: 15px; }
+.need .muted { font-size: 12px; }
+a.btn { display: inline-block; text-decoration: none; }
+@keyframes enter { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.maptitle { justify-content: space-between; align-items: center; margin: 28px 0 10px; }
+.maptitle h2 { margin: 0; }
+.adder { position: relative; }
+.adder summary { list-style: none; } .adder summary::-webkit-details-marker { display: none; }
+.adder[open] summary { background: var(--ink); }
+.adder .addtask { position: absolute; right: 0; top: 44px; z-index: 5; width: min(760px, 88vw); box-shadow: 0 12px 32px #1018282e; }
+.launch-row.two { grid-template-columns: 1fr 1fr; }
+.launch select[multiple] { min-height: 90px; }
+@media (max-width: 900px) { .need { grid-template-columns: 36px 1fr; } .need .btn { grid-column: 2; justify-self: start; } .launch-row.two { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .need { animation: none; } }

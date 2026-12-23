@@ -16,12 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/firestore"
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/ns-consult/flyerbase/internal/authn"
 )
@@ -259,5 +261,145 @@ func TestMoreRPCs(t *testing.T) {
 	}
 	if _, err := c.GetDocument(ctx, &pb.GetDocumentRequest{Name: root + "/cities/c2"}); status.Code(err) != codes.NotFound {
 		t.Errorf("get after DeleteDocument: %v, want NotFound", err)
+	}
+}
+
+// A transaction read on one replica and committed on another (#324): with
+// NATSTxns both replicas see its reads, so a write that lands between the
+// read and the commit aborts the commit. Without a shared store the second
+// replica doesn't know the transaction.
+func TestTransactionsAcrossReplicas(t *testing.T) {
+	for _, shared := range []bool{true, false} {
+		t.Run(fmt.Sprintf("shared=%v", shared), func(t *testing.T) {
+			s := startWith(t, options{verifier: unsignedTokens{}, emulator: true, replica2: true, natsTxns: shared})
+			a, b := grpcClient(t, s), grpcClient(t, stack{grpcAddr: s.grpcAddr2})
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer owner"))
+			db := "projects/" + testProject + "/databases/(default)"
+			name := root + "/counters/c"
+			set := func(n int64, txn []byte) error {
+				_, err := a.Commit(ctx, &pb.CommitRequest{Database: db, Transaction: txn, Writes: []*pb.Write{{Operation: &pb.Write_Update{Update: &pb.Document{
+					Name: name, Fields: map[string]*pb.Value{"n": {ValueType: &pb.Value_IntegerValue{IntegerValue: n}}},
+				}}}}})
+				return err
+			}
+			if err := set(1, nil); err != nil {
+				t.Fatal(err)
+			}
+			bt, err := a.BeginTransaction(ctx, &pb.BeginTransactionRequest{Database: db})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := bt.GetTransaction()
+			_, err = b.GetDocument(ctx, &pb.GetDocumentRequest{Name: name, ConsistencySelector: &pb.GetDocumentRequest_Transaction{Transaction: id}})
+			if !shared {
+				if status.Code(err) != codes.InvalidArgument {
+					t.Fatalf("read on the other replica without a shared store: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := set(2, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := set(3, id); status.Code(err) != codes.Aborted {
+				t.Fatalf("commit after a conflicting write: %v, want Aborted", err)
+			}
+			// The commit ended the transaction on every replica.
+			if _, err := b.GetDocument(ctx, &pb.GetDocumentRequest{Name: name, ConsistencySelector: &pb.GetDocumentRequest_Transaction{Transaction: id}}); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("read in an ended transaction: %v", err)
+			}
+			// Without a conflict a transaction begun on one replica commits
+			// on the other.
+			bt, err = b.BeginTransaction(ctx, &pb.BeginTransactionRequest{Database: db})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.GetDocument(ctx, &pb.GetDocumentRequest{Name: name, ConsistencySelector: &pb.GetDocumentRequest_Transaction{Transaction: bt.GetTransaction()}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := set(4, bt.GetTransaction()); err != nil {
+				t.Fatalf("commit on the other replica: %v", err)
+			}
+		})
+	}
+}
+
+// Aggregations run in the database through POST /v1/aggregate (#321); a
+// query with an end cursor, which the Data API can't express, is
+// aggregated here from the documents.
+func TestAggregations(t *testing.T) {
+	s := start(t)
+	c := client(t, s)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	for id, d := range map[string]map[string]any{
+		"LA": {"state": "CA", "pop": int64(3800000), "area": 1302.0},
+		"SF": {"state": "CA", "pop": int64(870000), "area": 121.5},
+		"SD": {"state": "CA", "pop": int64(1380000)},
+		"NY": {"state": "NY", "pop": int64(8300000), "area": 783.8},
+	} {
+		if _, err := c.Doc("cities/"+id).Set(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cities := c.Collection("cities")
+	agg := func(q firestore.Query) *firestore.AggregationQuery { return q.NewAggregationQuery() }
+	ca := cities.Where("state", "==", "CA")
+	s.calls.reset()
+	res, err := ca.NewAggregationQuery().WithCount("n").WithSum("pop", "people").WithAvg("pop", "mean").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countOf(t, res["n"]); got != 3 {
+		t.Errorf("count %d, want 3", got)
+	}
+	if got := countOf(t, res["people"]); got != 6050000 {
+		t.Errorf("sum %d, want 6050000", got)
+	}
+	if got, ok := res["mean"].(*pb.Value); !ok || got.GetDoubleValue() != 6050000.0/3 {
+		t.Errorf("avg %v (%T)", res["mean"], res["mean"])
+	}
+	if got := strings.Join(s.calls.get(), " "); got != "POST /v1/aggregate" {
+		t.Errorf("Data API calls %q, want one POST /v1/aggregate", got)
+	}
+
+	// A double sum, an avg over no documents, count upTo and a limit.
+	res, err = ca.NewAggregationQuery().WithSum("area", "area").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := res["area"].(*pb.Value); !ok || got.GetDoubleValue() != 1423.5 {
+		t.Errorf("double sum %v (%T)", res["area"], res["area"])
+	}
+	res, err = agg(cities.Where("state", "==", "TX")).WithAvg("pop", "mean").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := res["mean"].(*pb.Value); !ok || v.GetNullValue() != structpb.NullValue_NULL_VALUE || v.GetValueType() == nil {
+		t.Errorf("avg over nothing %v, want null", res["mean"])
+	}
+	n, err := agg(cities.Limit(2)).WithCount("n").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countOf(t, n["n"]); got != 2 {
+		t.Errorf("count with limit %d, want 2", got)
+	}
+
+	// An end cursor falls back to reading the documents.
+	s.calls.reset()
+	n, err = agg(cities.OrderBy("pop", firestore.Asc).EndAt(int64(1380000))).WithCount("n").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countOf(t, n["n"]); got != 2 {
+		t.Errorf("count with an end cursor %d, want 2", got)
+	}
+	if got := strings.Join(s.calls.get(), " "); !strings.Contains(got, "POST /v1/query") {
+		t.Errorf("Data API calls %q, want a query", got)
 	}
 }

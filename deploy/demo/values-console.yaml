@@ -1,0 +1,6 @@
+# The console's image digest, pinned by .github/workflows/images.yml on main.
+# A file of its own (Argo CD's demo app layers it over values.yaml), so this
+# pin never sits next to another service's and two pins can't conflict.
+images:
+  digests:
+    flyerbase-console: "sha256:b394484ecc7f1e0a5093eb45f30aab3d40ed2d3512c1ef1d7d35d6b80018f845"

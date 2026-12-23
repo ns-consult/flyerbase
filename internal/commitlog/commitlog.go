@@ -135,7 +135,11 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 		if isWrongSeq(err) {
 			// Our own earlier attempt may have landed with its ack lost.
 			if attempt > 0 || busy > 0 {
-				if seq, ok := l.landed(ctx, subj, ev.ID); ok {
+				seq, ok, err := l.landed(ctx, subj, ev.ID)
+				if err != nil {
+					return 0, err
+				}
+				if ok {
 					return seq, nil
 				}
 			}
@@ -181,14 +185,23 @@ func busyWait(ctx context.Context, n int) error {
 	}
 }
 
-func (l *Log) landed(ctx context.Context, subj, id string) (uint64, bool) {
+// An error means the check itself failed (the leader did not answer, or
+// ctx ended), so whether the write landed is unknown: the caller must not
+// report a conflict, which would tell the client a committed write failed.
+func (l *Log) landed(ctx context.Context, subj, id string) (uint64, bool, error) {
 	// Ask the leader: a follower may not have our write yet, and calling it
 	// a conflict would tell the client a committed write failed.
 	m, err := l.lastFromLeader(ctx, subj)
-	if err != nil || m.Header.Get(nats.MsgIdHdr) != id {
-		return 0, false
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return 0, false, nil
 	}
-	return m.Sequence, true
+	if err != nil {
+		return 0, false, fmt.Errorf("commitlog: checking whether %s landed: %w", subj, err)
+	}
+	if m.Header.Get(nats.MsgIdHdr) != id {
+		return 0, false, nil
+	}
+	return m.Sequence, true, nil
 }
 
 // lastFromLeader reads the last message on subj from the stream leader.
