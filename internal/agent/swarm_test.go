@@ -321,9 +321,10 @@ func TestSwarmVerifyByPerson(t *testing.T) {
 	url := boardAPI(t)
 	ctx := context.Background()
 	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "desk"}, Spec: v1alpha1.SwarmSpec{
-		Members: []v1alpha1.SwarmMember{{Agent: "w", Roles: []string{"work"}}, {Agent: "v"}},
+		Members: []v1alpha1.SwarmMember{{Agent: "planner"}, {Agent: "w", Roles: []string{"work"}}, {Agent: "v"}},
 		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
 		Roles:   []v1alpha1.SwarmRole{{Name: "work"}},
+		Lead:    &v1alpha1.SwarmLead{Agent: "planner"},
 		Verify:  &v1alpha1.SwarmVerify{Agent: "v", Per: v1alpha1.VerifyTask},
 	}}
 	if err := sw.Validate(); err != nil {
