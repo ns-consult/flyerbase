@@ -8,7 +8,7 @@
   :root { --bg: #0e1116; --panel: #161b22; --ink: #e6edf3; --muted: #8b949e; --line: #2a313c; --nav: #0a0d12; }
 }
 * { box-sizing: border-box; }
-body { margin: 0; display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; background: var(--bg); }
+body { margin: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; background: var(--bg); }
 a { color: var(--accent); text-decoration: none; }
 .nav { background: var(--nav); color: var(--nav-ink); padding: 18px 14px; display: flex; flex-direction: column; gap: 6px; }
 .brand { color: #fff; font-weight: 650; font-size: 17px; display: flex; align-items: center; gap: 9px; }
@@ -20,7 +20,7 @@ a { color: var(--accent); text-decoration: none; }
 .nav nav a.on { background: #2f6fed33; color: #fff; }
 .nav-head { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #8b949e; margin: 14px 10px 4px; }
 .nav-foot { margin-top: auto; font-size: 11px; color: #8b949e; line-height: 1.4; }
-main { padding: 28px 34px; max-width: 1280px; outline: none; }
+main { padding: 28px 34px; max-width: 1280px; outline: none; min-width: 0; }
 h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
 h2 { font-size: 15px; margin: 28px 0 10px; font-weight: 620; }
 .sub { color: var(--muted); margin: 0 0 18px; }
@@ -44,7 +44,7 @@ th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--lin
 th { color: var(--muted); font-weight: 560; background: color-mix(in srgb, var(--panel), var(--bg)); }
 tr:last-child td { border-bottom: 0; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-.board { display: grid; gap: 12px; overflow-x: auto; }
+.board { display: grid; gap: 12px; overflow-x: auto; padding-bottom: 4px; }
 .col { background: color-mix(in srgb, var(--panel), var(--bg) 40%); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 120px; }
 .col h4 { margin: 2px 4px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); display: flex; justify-content: space-between; }
 .task { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; font-size: 13px; }
@@ -76,3 +76,4 @@ tr:last-child td { border-bottom: 0; }
 .launch-row > div { display: flex; flex-direction: column; gap: 6px; }
 .runs { margin-bottom: 6px; }
 @media (max-width: 900px) { .launch-row { grid-template-columns: 1fr; } }
+.task .mono { overflow-wrap: anywhere; }

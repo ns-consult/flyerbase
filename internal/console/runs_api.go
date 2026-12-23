@@ -111,7 +111,7 @@ func (s *Server) launch(w http.ResponseWriter, r *http.Request) {
 	case req.Goal == "" || len(req.Goal) > 4000:
 		http.Error(w, "goal must be 1 to 4000 characters", http.StatusBadRequest)
 		return
-	case req.Role != "" && !hasRole(sw, req.Role):
+	case req.Role != "" && !sw.HasRole(req.Role):
 		http.Error(w, fmt.Sprintf("swarm %s has no role %q", sw.Metadata.Name, req.Role), http.StatusBadRequest)
 		return
 	case req.Tokens < 0:
