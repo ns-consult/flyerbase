@@ -323,7 +323,7 @@ func (l *listener) refill(ctx context.Context, seq uint64) (bool, error) {
 		last := l.window[n-1]
 		c := query.Cursor{Path: last.Path}
 		for _, o := range l.q.OrderBy {
-			v, _ := lookupField(last.Data, o.Field)
+			v, _ := query.Lookup(last.Data, o.Field)
 			raw, err := json.Marshal(v)
 			if err != nil {
 				return false, err
@@ -354,18 +354,4 @@ func (l *listener) refill(ctx context.Context, seq uint64) (bool, error) {
 		l.more = true
 	}
 	return true, nil
-}
-
-func lookupField(data map[string]any, field string) (any, bool) {
-	var cur any = data
-	for _, seg := range strings.Split(field, ".") {
-		m, ok := cur.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		if cur, ok = m[seg]; !ok {
-			return nil, false
-		}
-	}
-	return cur, true
 }

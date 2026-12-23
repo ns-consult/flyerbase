@@ -1,5 +1,16 @@
 {
   "_comment": "Shared by match_cases_test.go and sdk/web/test/match.test.ts, so the client's query evaluation matches the server's.",
+  "fieldPaths": [
+    {"in": "a.b-c", "segs": ["a", "b-c"], "canonical": "a.b-c"},
+    {"in": "`a`.`b c`", "segs": ["a", "b c"], "canonical": "a.`b c`"},
+    {"in": "`t\\`k`.`b\\\\s`.`x.y`", "segs": ["t`k", "b\\s", "x.y"], "canonical": "`t\\`k`.`b\\\\s`.`x.y`"},
+    {"in": "`ünï`", "segs": ["ünï"], "canonical": "`ünï`"},
+    {"in": "a b", "error": true},
+    {"in": "a.", "error": true},
+    {"in": "`a`b", "error": true},
+    {"in": "``", "error": true},
+    {"in": "`a", "error": true}
+  ],
   "match": [
     {"where": [{"field": "a", "op": "==", "value": 1}], "data": {"a": 1.0}, "want": true},
     {"where": [{"field": "a", "op": "==", "value": 1}], "data": {"a": "1"}, "want": false},
@@ -23,7 +34,13 @@
     {"where": [{"field": "m.n", "op": "==", "value": {"b": [1, 2], "a": true}}], "data": {"m": {"n": {"a": true, "b": [1, 2]}}}, "want": true},
     {"where": [{"field": "m.n", "op": "==", "value": 1}], "data": {"m": [1]}, "want": false},
     {"orderBy": [{"field": "o"}], "data": {"x": 1}, "want": false},
-    {"orderBy": [{"field": "o"}], "data": {"o": null}, "want": true}
+    {"orderBy": [{"field": "o"}], "data": {"o": null}, "want": true},
+    {"where": [{"field": "`a b`", "op": "==", "value": 1}], "data": {"a b": 1}, "want": true},
+    {"where": [{"field": "`x.y`", "op": "==", "value": 1}], "data": {"x": {"y": 1}}, "want": false},
+    {"where": [{"field": "`x.y`", "op": "==", "value": 1}], "data": {"x.y": 1}, "want": true},
+    {"where": [{"field": "`m`.`it's`.`t\\`k`", "op": "<", "value": 2}], "data": {"m": {"it's": {"t`k": 1}}}, "want": true},
+    {"where": [{"field": "`b\\\\s`", "op": ">", "value": 0}], "data": {"b\\s": 1}, "want": true},
+    {"where": [{"field": "`ünï`", "op": "!=", "value": 0}], "orderBy": [{"field": "`ünï`"}], "data": {"ünï": 1}, "want": true}
   ],
   "compare": [
     {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": 1}], "b": ["c/y", {"n": 2}], "want": -1},
@@ -36,6 +53,8 @@
     {"orderBy": [{"field": "s"}], "a": ["c/x", {"s": "\uffff"}], "b": ["c/y", {"s": "\ud83d\ude00"}], "want": -1},
     {"orderBy": [], "where": [{"field": "n", "op": ">", "value": 0}], "a": ["c/x", {"n": 3}], "b": ["c/y", {"n": 2}], "want": 1},
     {"orderBy": [], "a": ["c/b", {}], "b": ["c/a", {}], "want": 1},
-    {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": [1]}], "b": ["c/y", {"n": 2}], "want": null}
+    {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": [1]}], "b": ["c/y", {"n": 2}], "want": null},
+    {"orderBy": [{"field": "`a b`", "direction": "desc"}], "a": ["c/x", {"a b": 1}], "b": ["c/y", {"a b": 2}], "want": 1},
+    {"orderBy": [{"field": "`a`.b"}], "where": [{"field": "a.b", "op": ">", "value": 0}], "a": ["c/x", {"a": {"b": 2}}], "b": ["c/y", {"a": {"b": 1}}], "want": 1}
   ]
 }

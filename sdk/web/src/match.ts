@@ -23,13 +23,14 @@ const inequality = new Set<WhereOp>(["<", "<=", ">", ">=", "!=", "not-in"]);
 
 /** The query as the server runs it: default limit, inequality fields ordered. */
 export function normalize(q: QueryShape): Required<Pick<QueryShape, "limit">> & QueryShape {
-  const orderBy = (q.orderBy ?? []).map((o) => ({ field: o.field, direction: o.direction ?? "asc" }));
-  for (const f of q.where ?? []) {
+  const orderBy = (q.orderBy ?? []).map((o) => ({ field: canonical(o.field), direction: o.direction ?? "asc" }));
+  const where = q.where?.map((f) => ({ ...f, field: canonical(f.field) }));
+  for (const f of where ?? []) {
     if (inequality.has(f.op) && !orderBy.some((o) => o.field === f.field)) {
       orderBy.push({ field: f.field, direction: "asc" });
     }
   }
-  return { ...q, orderBy, limit: q.limit || DEFAULT_LIMIT };
+  return { ...q, ...(where && { where }), orderBy, limit: q.limit || DEFAULT_LIMIT };
 }
 
 /** Whether a document path is in the collection or collection group q reads. */
@@ -67,9 +68,53 @@ export function compare(q: QueryShape, pathA: string, a: Data, pathB: string, b:
   return order.length > 0 && order[order.length - 1].direction === "desc" ? -c : c;
 }
 
+const IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/**
+ * Splits a field path in Firestore's syntax: dotted segments, where a
+ * segment that is not an identifier is quoted with backticks and a backtick
+ * or backslash in it is escaped with a backslash. A port of query.FieldPath.
+ */
+export function parseFieldPath(f: string): string[] {
+  const bad = (why: string) => new Error(`field ${JSON.stringify(f)}: ${why}`);
+  if (f === "") throw bad("empty field path");
+  const segs: string[] = [];
+  let i = 0;
+  for (;;) {
+    let seg = "";
+    if (f[i] === "`") {
+      i++;
+      while (i < f.length && f[i] !== "`") {
+        if (f[i] === "\\" && ++i === f.length) break;
+        seg += f[i++];
+      }
+      if (i >= f.length) throw bad("unterminated backtick");
+      i++;
+      if (seg === "") throw bad("empty segment");
+    } else {
+      let j = f.indexOf(".", i);
+      if (j < 0) j = f.length;
+      seg = f.slice(i, j);
+      i = j;
+      if (!IDENT.test(seg)) throw bad("a segment that is not an identifier must be quoted with backticks");
+    }
+    segs.push(seg);
+    if (i === f.length) return segs;
+    if (f[i] !== ".") throw bad("expected a dot after a quoted segment");
+    if (++i === f.length) throw bad("empty segment");
+  }
+}
+
+/** Joins segments into a field path, quoting those that need it (query.FormatFieldPath). */
+export function formatFieldPath(segs: readonly string[]): string {
+  return segs.map((s) => (IDENT.test(s) ? s : "`" + s.replace(/[\\`]/g, (c) => "\\" + c) + "`")).join(".");
+}
+
+const canonical = (f: string): string => formatFieldPath(parseFieldPath(f));
+
 function lookup(data: Data, field: string): { ok: boolean; value?: unknown } {
   let cur: unknown = data;
-  for (const seg of field.split(".")) {
+  for (const seg of parseFieldPath(field)) {
     if (cur === null || typeof cur !== "object" || Array.isArray(cur) || !(seg in (cur as Data))) return { ok: false };
     cur = (cur as Data)[seg];
   }

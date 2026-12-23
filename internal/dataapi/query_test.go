@@ -63,6 +63,22 @@ func TestQueryThroughAPI(t *testing.T) {
 		t.Fatalf("%v", out)
 	}
 
+	// Quoted field paths reach the same fields (#320), and any name parses.
+	st, out = f.query(t, "alice", map[string]any{
+		"collection": "posts", "limit": 10,
+		"where": []any{map[string]any{"field": "`no such.fïeld`", "op": "!=", "value": "x"}},
+	})
+	if st != 200 || docPaths(out) != "" {
+		t.Fatalf("%d %v", st, out)
+	}
+	st, out = f.query(t, "alice", map[string]any{
+		"collection": "posts", "limit": 10,
+		"where": []any{map[string]any{"field": "`owner`", "op": "==", "value": "alice"}},
+	})
+	if st != 200 || docPaths(out) != "posts/a1,posts/a2" {
+		t.Fatalf("%d %v", st, out)
+	}
+
 	// Paging carries a cursor.
 	st, out = f.query(t, "alice", map[string]any{
 		"collection": "posts", "limit": 1,
