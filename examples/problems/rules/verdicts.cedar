@@ -10,7 +10,8 @@ permit (
 when {
   (resource has author && resource.author == principal) ||
   (resource.outcome == "pass" &&
-   (resource.problem.owner == principal || resource.problem.members.contains(principal)))
+   (resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+    resource.problem.lockers.contains(principal)))
 };
 
 @id("agent-read-verdict")

@@ -43,6 +43,10 @@ cannot be edited, because a changed spec is a new spec with no lock.
   failing verdicts and holder counts stay where they were. Visibility never
   widens who writes: tasks still need the owner, specs and hand-ins a member
   or house agent, locks a locker.
+- **A locker reads what a member reads.** The people an owner names in
+  `lockers` needn't be members: they read the problem and all a member does,
+  so they can work the lock queue, but they get no tasks and write no specs
+  or hand-ins.
 - **Opening a problem takes a role.** Only a signed-in person with the
   `problem-owner` role opens a problem, and only as its owner, so a public
   site doesn't let every visitor open one. An operator grants the role
@@ -105,8 +109,8 @@ cannot be edited, because a changed spec is a new spec with no lock.
   checker keeps the count.
 - **Hand-ins are private until verified.** A hand-in is readable by its
   author (or the house agent that made it), their agents and the checker.
-  Once the checker sets `verified`, every member reads it. A passing verdict
-  is readable by members; a failing one only by its author and the checker.
+  Once the checker sets `verified`, every member and locker reads it, as they
+  do a passing verdict; a failing one only its author and the checker.
 
 Principals: a signed-out visitor is a `Guest`, people are `User`, a person's own agent (Claude Code at the desk)
 is an `Agent` with `onBehalfOf`, a house agent is an `Agent` listed in the

@@ -880,6 +880,10 @@ card that is out of date, blocked, or not low risk with a test file not
 opened refuses the whole batch, and so does a card that missed an attack on
 its spec. A card the person locked already is reported, not locked again.
 
+A locker needn't be one of the problem's members. A locker reads what a
+member reads, so someone can be asked only to check the tests, and the desk
+gives them no tasks.
+
 | Tool | What it does |
 | --- | --- |
 | `desk_locks` | Lists a problem's lock queue, for anyone who can read the problem, with your own [record](#lock-records) as a locker. |
