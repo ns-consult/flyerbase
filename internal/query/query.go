@@ -249,8 +249,9 @@ func (q Query) Normalize() (_ Query, err error) {
 	case q.CollectionGroup != "" && q.Collection != "":
 		return q, fmt.Errorf("%w: give collection or collectionGroup, not both", ErrInvalid)
 	case q.CollectionGroup != "":
-		if !segment.MatchString(q.CollectionGroup) {
-			return q, fmt.Errorf("%w: collection group %q must match %s", ErrInvalid, q.CollectionGroup, segment)
+		// Any collection id: only declared indexes need an identifier.
+		if strings.Contains(q.CollectionGroup, "/") {
+			return q, fmt.Errorf("%w: collection group %q is a path, not a collection id", ErrInvalid, q.CollectionGroup)
 		}
 	default:
 		if err := checkCollection(q.Collection); err != nil {

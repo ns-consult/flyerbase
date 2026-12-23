@@ -408,10 +408,12 @@ func compileParts(q Query, extra Pred) (parts, error) {
 	}
 	// The group is inlined, not bound, so that Postgres can prove the
 	// predicate of the partial composite index (IndexDDL) at plan time.
-	// Normalize checked a collection group; a collection whose last segment
-	// is not an identifier can have no declared index and needs no literal.
+	// A group that is not an identifier can have no declared index and needs
+	// no literal; a collection group query then binds it.
 	if lit := groupLiteral(q.Group()); lit != "" {
 		where = append(where, GroupColumn+" = "+lit)
+	} else if q.IsGroup() {
+		where = append(where, GroupColumn+" = "+b.arg(q.CollectionGroup))
 	}
 	preds := make([]Pred, 0, len(q.Where)+1)
 	for _, f := range q.Where {
