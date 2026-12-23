@@ -22,6 +22,7 @@ on:
       - internal/storage/**
       - internal/archive/**
       - hack/upgrade.sh
+      - hack/minimal.sh
       - hack/dev-up.sh
       - deploy/dev/versions.env
       - .github/workflows/upgrade.yml
@@ -74,12 +75,19 @@ jobs:
       - run: make upgrade
         env:
           FROM: ${{ steps.from.outputs.ref }}
+      # The minimal chart profile (values-minimal.yaml) on the same cluster,
+      # with the images the upgrade built.
+      - run: make minimal
+        env:
+          TAG: to
+          SKIP_BUILD: "1"
       - name: Diagnostics on failure
         if: failure()
         run: |
           export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
           kubectl -n fb-demo-dev get pods,cluster.postgresql.cnpg.io -o wide || true
           helm -n fb-demo-dev history demo-dev || true
+          kubectl -n fb-mini-dev get pods,cluster.postgresql.cnpg.io -o wide || true
           for d in flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-archiver flyerbase-rules flyerbase-storage flyerbase-dispatcher; do
             echo "--- $d"; kubectl -n fb-demo-dev logs deploy/$d --tail=80 || true
             echo "--- $d (previous)"; kubectl -n fb-demo-dev logs deploy/$d --previous --tail=40 2>/dev/null || true

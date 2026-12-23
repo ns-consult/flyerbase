@@ -24,6 +24,10 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | Postgres | A CloudNativePG `Cluster` for the projection | `postgres.create` |
 | RoleBinding | Lets the [rollouts service](../../../docs/rollouts.md) shift traffic between function revisions | `rollouts.bindRole` |
 
+For a small install, [`values-minimal.yaml`](values-minimal.yaml) runs only
+the core: data, rules, realtime and the Auth API, one replica each, with
+every optional component off ([minimal install](../../../docs/install-minimal.md)).
+
 Cluster-wide pieces are installed once, outside this chart, by the Argo CD
 app of apps in [`deploy/argocd`](../../argocd): NATS, CloudNativePG, Knative
 Serving, the identity stack, the rollouts service, and the Function
