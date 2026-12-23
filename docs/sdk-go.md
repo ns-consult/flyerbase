@@ -134,7 +134,7 @@ for _, h := range res.Hits {
 ```
 
 `Search` finds the documents nearest to the text over the collection's
-vector index (`POST /v1/search`, [vectors](vectors.md)), nearest first, with
+vector index (`POST /v1/search`, [Data API](data-api.md#search)), nearest first, with
 their cosine distance. The rules decide which documents come back, as for a
 query. The index follows the projection, so a document just written may
 take a moment to appear even with `SearchMinVersion`.
