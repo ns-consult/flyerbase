@@ -3,4 +3,4 @@
 # chart's tag.
 images:
   digests:
-    flyerbase-checker: ""
+    flyerbase-checker: "sha256:37bad54e4b4433082fa39a1861792688e219afb7de2f5a96a364b82129fd2e93"
