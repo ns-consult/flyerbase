@@ -3,7 +3,7 @@
 `github.com/ns-consult/flyerbase/sdk/go/flyerbase` is the Go client for the
 [Data API](data-api.md), for servers, functions, agent tools and scripts. It
 uses only the standard library, and nothing from the rest of the repository.
-Listeners, storage and search are still to come (#391).
+Storage and search are still to come (#391).
 
 ```go
 import "github.com/ns-consult/flyerbase/sdk/go/flyerbase"
@@ -95,6 +95,34 @@ written.
 A transaction that only reads commits nothing. To act on a decision made
 from reads alone, call `tx.Check(ctx)`: it asks the log whether every read
 is still current, and returning its conflict from `fn` runs `fn` again.
+
+## Listeners
+
+```go
+l := db.Collection("posts").Where(flyerbase.Where("owner", "==", uid)).Limit(50).Listen(ctx)
+defer l.Close()
+for {
+    v, err := l.Next(ctx)
+    if err != nil {
+        return err // a refused listener's *Error, ErrListenerClosed, or ctx's error
+    }
+    for _, c := range v.Changes {
+        fmt.Println(c.Type, c.Doc.Path, c.NewIndex)
+    }
+    // v.Docs is the whole view, in query order.
+}
+```
+
+`Query.Listen` follows a query's first page and `DocumentRef.Listen` one
+document, over the realtime gateway's server-sent events
+([realtime](realtime.md)). The first `View` holds the current documents, all
+`Added`; each later one holds the changes of one write (all the changes of a
+batch or transaction together) and the view after them. The listener
+reconnects by itself, with the last event id, so the gateway resumes without
+a new snapshot when nothing was missed; when something was, a new snapshot
+replaces the view, again with every document `Added`. A refused listener (a query the rules don't allow) ends: `Next`
+returns its `*Error`. `WithRealtimeURL` points listeners at a gateway on
+another address than the Data API.
 
 ## Errors
 
