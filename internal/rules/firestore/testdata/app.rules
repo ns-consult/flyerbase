@@ -46,7 +46,7 @@ service cloud.firestore {
 
     match /{document=**} {
       allow read: if isAdmin();
-      allow write: if request.resource.data.size() < 10;
+      allow write: if isAdmin() && request.resource.data.size() < 10;
     }
   }
 }

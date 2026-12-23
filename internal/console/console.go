@@ -339,6 +339,9 @@ type Task struct {
 	// Verification is the verifier's verdict; Findings its reason.
 	Verification map[string]any `json:"verification,omitempty"`
 	Findings     string         `json:"findings,omitempty"`
+	// Attempts is how many earlier tries the task has had: rejected, or
+	// whose claim lapsed.
+	Attempts int `json:"attempts,omitempty"`
 	// Release is why a worker handed the task back.
 	Release map[string]any `json:"release,omitempty"`
 	// Tokens is what the latest attempt spent on model calls, recorded
@@ -425,6 +428,7 @@ func boardTask(raw []byte) (Task, bool) {
 		t.Tokens = int(n)
 	}
 	if l, ok := d.New["attempts"].([]any); ok {
+		t.Attempts = len(l)
 		for _, a := range l {
 			m, _ := a.(map[string]any)
 			n, _ := m["tokens"].(float64)

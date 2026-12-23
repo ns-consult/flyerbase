@@ -121,6 +121,18 @@ func (l Ledger) RequestUser(ctx context.Context, by, uid string) (string, error)
 	return l.request(ctx, by, Scope{User: uid})
 }
 
+// RequestSelf records uid's own request to erase their personal data
+// (DELETE /v1/users/me on the Auth API) and returns the request id.
+func (l Ledger) RequestSelf(ctx context.Context, uid string) (string, error) {
+	if uid == "" || strings.Contains(uid, "/") {
+		return "", fmt.Errorf("erasure: %q is not a uid", uid)
+	}
+	id := event.NewID()
+	o := event.Origin{Source: "//flyerbase/erasure", AuthType: event.AuthUser, AuthID: uid, Sensitivity: event.Confidential}
+	_, err := l.append(ctx, id, 0, event.ErasureRequested, o, Requested{Request: id, RequestedBy: "user:" + uid, Scope: Scope{User: uid}})
+	return id, err
+}
+
 func (l Ledger) request(ctx context.Context, by string, sc Scope) (string, error) {
 	id := event.NewID()
 	o := event.Origin{Source: "//flyerbase/erasure", AuthType: event.AuthOperator, AuthID: by, Sensitivity: event.Confidential}

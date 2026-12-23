@@ -136,7 +136,7 @@ function taskCard(t) {
   const claim = t.claim && t.status === "claimed" ? `claimed by ${t.claim.agent}, lease ends ${ago(t.claim.expiresAt)}` : null;
   const plan = [t.parent && `part of ${t.parent}`, t.dependsOn && t.dependsOn.length && `waits for ${t.dependsOn.join(", ")}`,
     t.rounds && `${t.rounds} plan${t.rounds > 1 ? "s" : ""}`, t.stalls && `${t.stalls} setback${t.stalls > 1 ? "s" : ""} in a row`,
-    t.stalled && "stalled: waiting for a replan"].filter(Boolean).join(" · ");
+    t.stalled && "stalled: waiting for a replan", t.attempts && `${t.attempts} earlier attempt${t.attempts > 1 ? "s" : ""}`].filter(Boolean).join(" · ");
   const v = t.verification;
   const cap = t.brief && t.brief.maxTokens;
   const earlier = (t.attemptTokens || []).filter((n) => n > 0);

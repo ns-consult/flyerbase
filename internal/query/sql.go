@@ -119,7 +119,31 @@ func fieldExpr(field string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("(data #> '{%s}')", strings.Join(segs, ",")), nil
+	return "(data #> " + pathLiteral(segs) + ")", nil
+}
+
+// pathLiteral renders segments as a text[] literal. Identifier segments are
+// written bare, as '{a,b}', which is what the expression indexes created
+// before quoted paths hold. Any other segment is double-quoted in the array
+// and the literal is an escape string (E'...'), so it reads the same
+// whatever standard_conforming_strings is. NULL is quoted too: bare, the
+// array parser takes it for a null element.
+func pathLiteral(segs []string) string {
+	plain := true
+	elems := make([]string, len(segs))
+	for i, s := range segs {
+		if segment.MatchString(s) && !strings.EqualFold(s, "null") {
+			elems[i] = s
+			continue
+		}
+		plain = false
+		elems[i] = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+	}
+	arr := "{" + strings.Join(elems, ",") + "}"
+	if plain {
+		return "'" + arr + "'"
+	}
+	return "E'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(arr) + "'"
 }
 
 // rank is fb_rank for a Go value decoded from JSON.
@@ -145,7 +169,7 @@ func rank(v any) (int, error) {
 
 // nested builds {"a":{"b":v}} for containment.
 func nested(field string, v any) map[string]any {
-	segs, _ := FieldPath(field)
+	segs, _ := FieldPath(field) // checked by fieldExpr first
 	out := v
 	for i := len(segs) - 1; i >= 0; i-- {
 		out = map[string]any{segs[i]: out}

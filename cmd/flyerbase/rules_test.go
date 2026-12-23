@@ -17,7 +17,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /posts/{id} {
       allow read: if resource.data.published == true;
-      allow write: if request.auth.uid == request.resource.data.owner && request.resource.data.title.size() < 80;
+      allow write: if request.auth.uid == request.resource.data.owner && request.resource.data.title.lower() == "x";
     }
   }
 }`), 0o644); err != nil {

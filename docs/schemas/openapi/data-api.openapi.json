@@ -881,7 +881,8 @@
         "additionalProperties": false,
         "properties": {
           "field": {
-            "type": "string"
+            "type": "string",
+            "description": "A field path: dotted segments, with a segment that is not an identifier quoted in backticks (a.`b c`)."
           },
           "op": {
             "enum": [
@@ -910,7 +911,8 @@
         "additionalProperties": false,
         "properties": {
           "field": {
-            "type": "string"
+            "type": "string",
+            "description": "A field path: dotted segments, with a segment that is not an identifier quoted in backticks (a.`b c`)."
           },
           "direction": {
             "enum": [

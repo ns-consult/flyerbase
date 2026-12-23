@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -116,7 +117,8 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 		opts = append(opts, jetstream.WithExpectLastSequencePerSubject(expect))
 	}
 	var lastErr error
-	for attempt := range retries {
+	busy := 0
+	for attempt := 0; attempt < retries; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
@@ -132,10 +134,18 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 		}
 		if isWrongSeq(err) {
 			// Our own earlier attempt may have landed with its ack lost.
-			if attempt > 0 {
+			if attempt > 0 || busy > 0 {
 				if seq, ok := l.landed(ctx, subj, ev.ID); ok {
 					return seq, nil
 				}
+			}
+			if isSubjectBusy(err) && busy < maxBusyRetries {
+				busy++
+				if err := busyWait(ctx, busy); err != nil {
+					return 0, err
+				}
+				attempt-- // a busy subject is not a failed attempt
+				continue
 			}
 			return 0, fmt.Errorf("%w: %s", ErrConflict, path)
 		}
@@ -144,16 +154,95 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 	return 0, lastErr
 }
 
-func (l *Log) landed(ctx context.Context, subj, id string) (uint64, bool) {
-	s, err := l.JS.Stream(ctx, l.names().Stream())
-	if err != nil {
-		return 0, false
+// maxBusyRetries bounds how often one append retries a subject that the
+// cluster reports busy. Each wait is a few milliseconds.
+const maxBusyRetries = 30
+
+// isSubjectBusy matches the error a clustered stream gives when another
+// message to the same subject is still being replicated (10164, "wrong last
+// sequence" with no sequence). The leader refuses expected-sequence checks
+// on such a subject rather than check against a state about to change, and
+// it can still refuse for a moment after the other message was
+// acknowledged. Nothing was written, so retrying with the same expected
+// version is safe: if the other message did change the document, the retry
+// gets a real mismatch (10071), which is the conflict.
+func isSubjectBusy(err error) bool {
+	var apiErr *jetstream.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode == 10164
+}
+
+func busyWait(ctx context.Context, n int) error {
+	d := time.Duration(min(n, 5)) * time.Millisecond
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
 	}
-	m, err := s.GetLastMsgForSubject(ctx, subj)
+}
+
+func (l *Log) landed(ctx context.Context, subj, id string) (uint64, bool) {
+	// Ask the leader: a follower may not have our write yet, and calling it
+	// a conflict would tell the client a committed write failed.
+	m, err := l.lastFromLeader(ctx, subj)
 	if err != nil || m.Header.Get(nats.MsgIdHdr) != id {
 		return 0, false
 	}
 	return m.Sequence, true
+}
+
+// lastFromLeader reads the last message on subj from the stream leader.
+// The streams allow direct gets, which any replica answers, including one
+// that is behind; the leader has every acknowledged write.
+func (l *Log) lastFromLeader(ctx context.Context, subj string) (*jetstream.RawStreamMsg, error) {
+	req, err := json.Marshal(map[string]string{"last_by_subj": subj})
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+	}
+	prefix := l.JS.Options().APIPrefix
+	if prefix == "" {
+		prefix = jetstream.DefaultAPIPrefix
+	} else if !strings.HasSuffix(prefix, ".") {
+		prefix += "."
+	}
+	res, err := l.JS.Conn().RequestWithContext(ctx, prefix+"STREAM.MSG.GET."+l.names().Stream(), req)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Message *struct {
+			Subject string    `json:"subject"`
+			Seq     uint64    `json:"seq"`
+			Header  []byte    `json:"hdrs"`
+			Data    []byte    `json:"data"`
+			Time    time.Time `json:"time"`
+		} `json:"message"`
+		Error *jetstream.APIError `json:"error"`
+	}
+	if err := json.Unmarshal(res.Data, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Error != nil {
+		if resp.Error.ErrorCode == jetstream.JSErrCodeMessageNotFound {
+			return nil, jetstream.ErrMsgNotFound
+		}
+		return nil, resp.Error
+	}
+	if resp.Message == nil {
+		return nil, jetstream.ErrInvalidJetStreamResponse
+	}
+	m := &jetstream.RawStreamMsg{Subject: resp.Message.Subject, Sequence: resp.Message.Seq, Data: resp.Message.Data, Time: resp.Message.Time}
+	if len(resp.Message.Header) > 0 {
+		if m.Header, err = nats.DecodeHeadersMsg(resp.Message.Header); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
 }
 
 // Version returns a document's current version from the log itself, 0 if it
@@ -177,8 +266,9 @@ func (l *Log) Version(ctx context.Context, path string) (uint64, error) {
 	return m.Sequence, nil
 }
 
-// isWrongSeq matches both the stream-wide (10071) and the per-subject
-// (10164) expected-sequence errors; we use the per-subject one.
+// isWrongSeq matches the expected-sequence errors: a real mismatch (10071,
+// which carries the sequence found) and a clustered stream's refusal to
+// check a subject with a message in flight (10164, see isSubjectBusy).
 func isWrongSeq(err error) bool {
 	var apiErr *jetstream.APIError
 	return errors.As(err, &apiErr) &&
@@ -192,16 +282,37 @@ func FormatSeq(seq uint64) string { return strconv.FormatUint(seq, 10) }
 // with its version. found is false if the document was never written or its
 // latest event is a delete. Writes read through here rather than the
 // projection, so a lagging projection never causes a stale read-modify-write.
+//
+// Any replica may answer, so on a replicated log the result can trail the
+// latest acknowledged write by a moment (a follower catching up). That is
+// safe as the precondition of an append, which the leader checks, but not as
+// proof that a document is still at a version: use Latest for that.
 func (l *Log) Current(ctx context.Context, path string) (ev *event.Event, version uint64, found bool, err error) {
+	return l.current(ctx, path, false)
+}
+
+// Latest is Current answered by the stream leader: it reflects every write
+// acknowledged before it was called (linearizable), at the cost of a
+// request the leader must serve.
+func (l *Log) Latest(ctx context.Context, path string) (ev *event.Event, version uint64, found bool, err error) {
+	return l.current(ctx, path, true)
+}
+
+func (l *Log) current(ctx context.Context, path string, leader bool) (ev *event.Event, version uint64, found bool, err error) {
 	subj, err := l.names().Document(path)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	s, err := l.JS.Stream(ctx, l.names().Stream())
-	if err != nil {
-		return nil, 0, false, err
+	var m *jetstream.RawStreamMsg
+	if leader {
+		m, err = l.lastFromLeader(ctx, subj)
+	} else {
+		var s jetstream.Stream
+		if s, err = l.JS.Stream(ctx, l.names().Stream()); err != nil {
+			return nil, 0, false, err
+		}
+		m, err = s.GetLastMsgForSubject(ctx, subj)
 	}
-	m, err := s.GetLastMsgForSubject(ctx, subj)
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
 		return nil, 0, false, nil
 	}

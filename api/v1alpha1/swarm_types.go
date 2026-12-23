@@ -119,6 +119,9 @@ type SwarmRole struct {
 	// Lease is how long a claim holds before another member may take the
 	// task over, such as 5m. Empty means DefaultLease.
 	Lease string `json:"lease,omitempty"`
+	// MaxHold is the longest one claim may last, heartbeats or not, such
+	// as 6h. Empty means DefaultMaxHold.
+	MaxHold string `json:"maxHold,omitempty"`
 }
 
 // SwarmBudget bounds the whole swarm: tokens every member session draws
@@ -141,6 +144,8 @@ type SwarmBudget struct {
 const (
 	// DefaultLease is a claim's lease when its role names none.
 	DefaultLease = 5 * time.Minute
+	// DefaultMaxHold is the longest a claim lasts when its role names none.
+	DefaultMaxHold = 6 * time.Hour
 	// DefaultBudgetWindow is a swarm budget's window when it names none.
 	DefaultBudgetWindow = 24 * time.Hour
 	// DefaultMaxTasks caps a lead's tasks per goal when it names none.
@@ -255,6 +260,13 @@ func (s *Swarm) Validate() error {
 				add("spec.roles[%d].lease %q must be a positive duration, such as 5m", i, r.Lease)
 			}
 		}
+		if r.MaxHold != "" {
+			if d, err := time.ParseDuration(r.MaxHold); err != nil || d <= 0 {
+				add("spec.roles[%d].maxHold %q must be a positive duration, such as 6h", i, r.MaxHold)
+			} else if l, err := time.ParseDuration(r.Lease); err == nil && d < l {
+				add("spec.roles[%d].maxHold %s is shorter than its lease %s", i, r.MaxHold, r.Lease)
+			}
+		}
 	}
 	if len(s.Spec.Members) == 0 {
 		add("spec.members needs at least one agent")
@@ -361,4 +373,16 @@ func (s *Swarm) Lease(role string) time.Duration {
 		}
 	}
 	return DefaultLease
+}
+
+// MaxHold is the longest one claim on a role's task may last.
+func (s *Swarm) MaxHold(role string) time.Duration {
+	for _, r := range s.Spec.Roles {
+		if r.Name == role && r.MaxHold != "" {
+			if d, err := time.ParseDuration(r.MaxHold); err == nil {
+				return d
+			}
+		}
+	}
+	return DefaultMaxHold
 }

@@ -9,7 +9,7 @@ export {
   type FlagDetails,
   type RemoteConfigOptions,
 } from "./config.js";
-import { compare, inScope, matches, normalize } from "./match.js";
+import { compare, formatFieldPath, inScope, matches, normalize, parseFieldPath } from "./match.js";
 import { eventPosition, readEvents } from "./sse.js";
 import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
 
@@ -23,6 +23,18 @@ export {
 } from "./cache.js";
 
 export type Data = { [field: string]: unknown };
+
+/**
+ * A field path from its segments, for a field name that is not an
+ * identifier: fieldPath("address", "zip code") is "address.`zip code`".
+ * Queries, orders and DocumentSnapshot.get take it wherever they take a field.
+ */
+export function fieldPath(...segments: string[]): string {
+  return formatFieldPath(segments);
+}
+
+/** The segments of a field path; throws if it is not one. */
+export { parseFieldPath };
 
 export type TokenSource = string | undefined | (() => string | undefined | Promise<string | undefined>);
 
@@ -124,7 +136,13 @@ export class DocumentSnapshot {
   }
   get(field: string): unknown {
     let cur: unknown = this.fields;
-    for (const seg of field.split(".")) {
+    let segs: string[];
+    try {
+      segs = parseFieldPath(field);
+    } catch {
+      segs = field.split("."); // not a field path: plain dotted names, as before
+    }
+    for (const seg of segs) {
       if (cur === null || typeof cur !== "object") return undefined;
       cur = (cur as Data)[seg];
     }
