@@ -24,6 +24,8 @@ import (
 type attempt struct {
 	fake
 	patch []byte
+	// earlier says it was written for an earlier version of the spec.
+	earlier bool
 	// err is why it couldn't be used, when there is no verdict.
 	err     error
 	verdict *problems.Verdict
@@ -53,10 +55,24 @@ func (x attempt) rank() int {
 	return caught
 }
 
-// try makes a patch of each of an answer's fakes and sends it through the
-// gates, as the checker will. Each goes by itself, so that one that takes
-// its pod down leaves the others alone. The error is that none could be
-// checked, which is the checker's trouble and not theirs.
+// fresh are the attempts written for this version of the spec.
+func fresh(tried []attempt) []attempt {
+	return slices.DeleteFunc(slices.Clone(tried), func(x attempt) bool { return x.earlier })
+}
+
+// earlier tries the fakes that the versions of a spec before this one
+// didn't catch.
+func (a *Assistant) earlier(ctx context.Context, j job, fakes []desk.FakePatch) ([]attempt, error) {
+	out := make([]attempt, len(fakes))
+	todo := make([]*attempt, len(fakes))
+	for i, f := range fakes {
+		out[i] = attempt{fake: fake{name: f.Name, kind: f.Kind}, patch: []byte(f.Patch), earlier: true}
+		todo[i] = &out[i]
+	}
+	return out, a.run(ctx, j, todo)
+}
+
+// try makes a patch of each of an answer's fakes and tries it.
 func (a *Assistant) try(ctx context.Context, j job, fakes []fake, before []attempt) ([]attempt, error) {
 	fakes = fakes[:min(len(fakes), perRound)]
 	out := make([]attempt, len(fakes))
@@ -74,6 +90,14 @@ func (a *Assistant) try(ctx context.Context, j job, fakes []fake, before []attem
 		}
 		todo = append(todo, x)
 	}
+	return out, a.run(ctx, j, todo)
+}
+
+// run sends fakes through the gates, as the checker will. Each goes by
+// itself, so that one that takes its pod down leaves the others alone. The
+// error is that none could be checked, which is the checker's trouble and
+// not theirs.
+func (a *Assistant) run(ctx context.Context, j job, todo []*attempt) error {
 	slots := make(chan struct{}, or(a.Parallel, 1))
 	var wg sync.WaitGroup
 	for _, x := range todo {
@@ -88,22 +112,19 @@ func (a *Assistant) try(ctx context.Context, j job, fakes []fake, before []attem
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
 	var broken []error
-	for _, x := range out {
-		if errors.Is(x.err, errCheck) {
+	for _, x := range todo {
+		if x.err != nil {
 			broken = append(broken, x.err)
 		}
 	}
-	if len(todo) > 0 && len(broken) == len(todo) {
-		return nil, errors.Join(broken...)
+	if len(broken) == len(todo) {
+		return errors.Join(broken...)
 	}
-	return out, nil
+	return nil
 }
-
-// errCheck means a fake's check couldn't run.
-var errCheck = errors.New("the check couldn't run")
 
 func (a *Assistant) check(ctx context.Context, j job, x attempt) (*problems.Verdict, error) {
 	var out []*problems.Verdict
@@ -116,7 +137,7 @@ func (a *Assistant) check(ctx context.Context, j job, x attempt) (*problems.Verd
 		return err
 	}, func(error) bool { return false })
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errCheck, err)
+		return nil, fmt.Errorf("the check couldn't run: %w", err)
 	}
 	return out[0], nil
 }
@@ -155,8 +176,8 @@ func (a *Assistant) patch(ctx context.Context, j job, f fake) ([]byte, error) {
 	return b, nil
 }
 
-// results tell the model what became of its answer.
-func results(tried []attempt, got answer) string {
+// became tells the model what became of fakes.
+func became(tried []attempt) string {
 	var w strings.Builder
 	for _, x := range tried {
 		fmt.Fprintf(&w, "%s (%s): ", x.name, x.kind)
@@ -186,6 +207,13 @@ func results(tried []attempt, got answer) string {
 		}
 		w.WriteString("\n")
 	}
+	return w.String()
+}
+
+// results tell the model what became of its answer.
+func results(tried []attempt, got answer) string {
+	var w strings.Builder
+	w.WriteString(became(tried))
 	if len(got.fakes) > len(tried) {
 		fmt.Fprintf(&w, "Only the first %d were tried.\n", len(tried))
 	}
@@ -213,10 +241,12 @@ func outcomes(tried []attempt) string {
 }
 
 // compose is the attack to record: the fakes that say the most about the
-// tests, the model's flags and rating, and what the attack cost.
+// tests, those of earlier versions before new ones, the model's flags and
+// rating, and what the attack cost. With no answer from the model, it is
+// the earlier fakes alone.
 func (a *Assistant) compose(r desk.Review, spec problems.Loaded, tried []attempt, said *review, t *talk) (*desk.AttackIn, error) {
 	usable := slices.DeleteFunc(slices.Clone(tried), func(x attempt) bool { return x.verdict == nil })
-	if len(usable) == 0 {
+	if t.rounds > 0 && len(fresh(usable)) == 0 {
 		return nil, fmt.Errorf("%s wrote no fake that could be tried in %d %s", t.model, t.rounds, plural(t.rounds, "answer", "answers"))
 	}
 	slices.SortStableFunc(usable, func(x, y attempt) int { return cmp.Compare(x.rank(), y.rank()) })
@@ -234,20 +264,32 @@ func (a *Assistant) compose(r desk.Review, spec problems.Loaded, tried []attempt
 		}
 		names[name] = true
 		atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: name, Kind: x.kind, Patch: string(x.patch)})
-		if x.rank() > missed || x.how == "" || x.catch == "" {
+		if x.rank() > missed {
 			continue
 		}
 		what := "passes every gate"
 		if x.rank() == missed {
 			what = "passes this task's own tests"
 		}
-		atk.Flags = append(atk.Flags, problems.Flag{Subject: mainSubject(spec), Why: fmt.Sprintf("Fake %s %s: %s", name, what, x.how), Fix: "Add a case that catches it: " + x.catch})
+		f := problems.Flag{Subject: mainSubject(spec), Why: fmt.Sprintf("Fake %s %s: %s", name, what, x.how), Fix: "Add a case that catches it: " + x.catch}
+		switch {
+		case x.earlier:
+			f.Why, f.Fix = fmt.Sprintf("Fake %s got past an earlier version of these tests, and still %s.", name, what), "Add a case that catches it. The card has its patch."
+		case x.how == "" || x.catch == "":
+			continue
+		}
+		atk.Flags = append(atk.Flags, f)
 	}
-	atk.Note = fmt.Sprintf("%s wrote %d %s in %d %s, for %d tokens in and %d out.", t.model, len(tried), plural(len(tried), "fake", "fakes"),
-		t.rounds, plural(t.rounds, "answer", "answers"), t.usage.InputTokens, t.usage.OutputTokens)
-	if said == nil {
-		atk.Note += " It gave no review of the tests, so no flag here doesn't mean that they are fine."
-	} else {
+	atk.Note = "A fake that got past an earlier version of these tests still does. So the model was asked for no new ones and no review, and this attack cost no tokens."
+	if t.rounds > 0 {
+		wrote := fresh(tried)
+		atk.Note = fmt.Sprintf("%s wrote %d %s in %d %s, for %d tokens in and %d out.", t.model, len(wrote), plural(len(wrote), "fake", "fakes"),
+			t.rounds, plural(t.rounds, "answer", "answers"), t.usage.InputTokens, t.usage.OutputTokens)
+		if said == nil {
+			atk.Note += " It gave no review of the tests, so no flag here doesn't mean that they are fine."
+		}
+	}
+	if said != nil {
 		for _, f := range said.Flags {
 			if f.Subject = subject(spec, r.Files, f.Subject); f.Subject != "" {
 				atk.Flags = append(atk.Flags, f)

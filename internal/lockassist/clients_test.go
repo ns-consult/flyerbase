@@ -177,6 +177,74 @@ func TestFromRepositoryToLock(t *testing.T) {
 	}
 }
 
+// A hole in a spec's tests, from the attack that finds it to the version
+// that closes it, with everything real but the model: a version that still
+// has it costs no tokens, and the card of the one that doesn't says so.
+func TestFromHoleToStrongerTests(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	url := desktest.DataAPI(t)
+	d := &desk.Desk{Data: as(url, deskToken)}
+	srv := httptest.NewServer((&desk.Server{Desk: d, DataURL: url, Auth: caller.Authenticator{TrustPayloadHeader: true}, Version: "test"}).Handler())
+	t.Cleanup(srv.Close)
+	if _, err := d.Open(ctx, as(url, olivia), "olivia", problemFile, false); err != nil {
+		t.Fatal(err)
+	}
+	model := &script{}
+	repo := newRepo(t)
+	mcp := MCPDesk{Server: &mcpclient.Server{Endpoint: srv.URL, HTTP: &http.Client{Transport: claimed{assistant}}, Client: "lock-assistant"}}
+	t.Cleanup(mcp.Server.Close)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Assistant{Desk: mcp, Model: GatewayModel{Gateway: agent.Gateway{URL: gateway(t, model)}, Tokens: tokens{}},
+		Runner: checker.Local{Checker: problems.Checker{TempDir: t.TempDir()}}, Repo: repo, Problems: []string{"p1"}, ModelName: "lock-assistant",
+		TempDir: t.TempDir(), Log: log}
+	w := &checker.Worker{Data: as(url, theirs), Repo: &checker.Repo{URL: repo.URL, Remote: repo.Remote, Dir: filepath.Join(t.TempDir(), "mirror")},
+		Specs: checker.Local{Checker: problems.Checker{TempDir: t.TempDir()}}, Problems: []string{"p1"}, TempDir: t.TempDir(), Log: log}
+
+	// round publishes a version of the spec, has it attacked and checked, and
+	// returns the queue's card.
+	round := func(body, test string, answers ...any) (string, desk.QueueCard) {
+		t.Helper()
+		p, err := d.Publish(ctx, as(url, planner), desk.Caller{Agent: planner.Sub, Model: planner.AgentRev}, "p1", body, map[string]string{"tests/double_test.go": test})
+		if err != nil {
+			t.Fatal(err)
+		}
+		model.answers, model.asked = answers, nil
+		if n, err := a.Once(ctx); n != 1 || err != nil || len(model.asked) != len(answers) {
+			t.Fatalf("Once: %d, %v after %d calls; want %d calls", n, err, len(model.asked), len(answers))
+		}
+		if n, err := w.Cards(ctx); n != 1 || err != nil {
+			t.Fatalf("Cards: %d, %v", n, err)
+		}
+		q, err := d.Locks(ctx, as(url, olivia), "olivia", "p1")
+		if err != nil || len(q.Cards) != 1 || q.Cards[0].Spec != p.Spec {
+			t.Fatalf("the queue: %+v, %v", q, err)
+		}
+		return p.Spec, q.Cards[0]
+	}
+
+	first, card := round(specBody("t1"), lockedTest, answersAll+fine)
+	if card.State != desk.CardBlocked || card.Earlier != nil {
+		t.Fatalf("the first version: %+v", card)
+	}
+	_, card = round(specBody("t1")+"# the same tests\n", lockedTest)
+	if want := []desk.EarlierFake{{Name: "answers", Spec: first, Now: desk.EarlierPasses}}; card.State != desk.CardBlocked || !slices.Equal(card.Earlier, want) {
+		t.Fatalf("a version with the same hole: %+v, want %+v", card, want)
+	}
+	second := card.Spec
+
+	stronger := strings.Replace(lockedTest, "{2, 3}", "{2, 3, 5}", 1)
+	body := strings.Replace(specBody("t1"), sum(lockedTest), sum(stronger), 1)
+	_, card = round(body, stronger, stub+fine, broken+fine)
+	if said := model.said(0); !strings.Contains(said, "\nFake answers (hard-coded), written for an earlier version of this spec, which this one has to catch:\ndiff --git a/calc/double.go b/calc/double.go\n") ||
+		!strings.Contains(said, "\nanswers (hard-coded): caught: ./calc TestDouble failed\n") {
+		t.Errorf("the model wasn't told of the earlier fake:\n%s", said)
+	}
+	if want := []desk.EarlierFake{{Name: "answers", Spec: second, Now: desk.EarlierCaught}}; card.State != desk.CardReady || !slices.Equal(card.Earlier, want) {
+		t.Fatalf("a version without the hole: %+v, want %+v", card, want)
+	}
+}
+
 // Trouble on the way to the desk or the gateway isn't their answer.
 func TestClientsInTrouble(t *testing.T) {
 	t.Parallel()

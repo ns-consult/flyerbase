@@ -108,6 +108,15 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	var earlier string
+	for _, c := range q.Cards {
+		if len(c.Earlier) > 0 {
+			earlier += fmt.Sprintf("  %s: %s\n", printable(c.Task, false), earlierSays(c.Earlier))
+		}
+	}
+	if earlier != "" {
+		_, _ = fmt.Fprintf(d.stdout, "\nFakes that got past earlier versions of a spec, on its newest:\n%s", earlier)
+	}
 	var next []string
 	if n[desk.CardReady] > 0 {
 		next = append(next, "Lock the ready ones, after a look at the list: flyerbase desk confirm -problem "+problem+" -ready")
@@ -126,6 +135,25 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	}
 	_, err := fmt.Fprintf(d.stdout, "\n%s\n", strings.Join(next, "\n"))
 	return err
+}
+
+// earlierSays sums up what a card says of the fakes that got past earlier
+// versions of its spec, and names those that its tests don't catch.
+func earlierSays(fakes []desk.EarlierFake) string {
+	names := map[string][]string{}
+	for _, f := range fakes {
+		names[f.Now] = append(names[f.Now], printable(f.Name, false))
+	}
+	var out []string
+	if n := len(names[desk.EarlierCaught]); n > 0 {
+		out = append(out, fmt.Sprintf("%d caught", n))
+	}
+	for _, s := range []struct{ now, say string }{{desk.EarlierPasses, "not caught"}, {desk.EarlierUntested, "untested"}} {
+		if n := names[s.now]; len(n) > 0 {
+			out = append(out, fmt.Sprintf("%d %s (%s)", len(n), s.say, strings.Join(n, ", ")))
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // yourLocks is the line on the caller's own record as a locker of the
@@ -197,7 +225,9 @@ func (d *deskCLI) card(args []string) error {
 		return err
 	}
 	if *fakes != "" {
-		if err := d.saveFakes(*fakes, v.FakePatches); err != nil {
+		if len(v.FakePatches) == 0 {
+			_, _ = fmt.Fprintln(d.stderr, "No fake got past this card's must-pass tests, so there is none to save.")
+		} else if _, err := d.saveFakes(*fakes, v.FakePatches); err != nil {
 			return err
 		}
 	}
@@ -215,19 +245,16 @@ func (d *deskCLI) card(args []string) error {
 }
 
 // saveFakes writes each fake to a file of its own in dir, as flyerbase
-// problems spec-check -fake takes them.
-func (d *deskCLI) saveFakes(dir string, fakes []desk.FakePatch) error {
-	if len(fakes) == 0 {
-		_, err := fmt.Fprintln(d.stderr, "No fake got past this card's must-pass tests, so there is none to save.")
-		return err
-	}
+// problems spec-check -fake takes them, and returns the files in turn.
+func (d *deskCLI) saveFakes(dir string, fakes []desk.FakePatch) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return nil, err
 	}
+	var files []string
 	taken := map[string]bool{}
 	for _, f := range fakes {
 		if filepath.Base(f.Name) != f.Name || !filepath.IsLocal(f.Name) {
-			return fmt.Errorf("the desk sent a fake named %q, which can't be a file's name", f.Name)
+			return nil, fmt.Errorf("the desk sent a fake named %q, which can't be a file's name", f.Name)
 		}
 		// Two lock assistants can give their fakes the same name.
 		name := f.Name
@@ -237,11 +264,12 @@ func (d *deskCLI) saveFakes(dir string, fakes []desk.FakePatch) error {
 		taken[name] = true
 		file := filepath.Join(dir, name+".diff")
 		if err := os.WriteFile(file, []byte(f.Patch), 0o644); err != nil {
-			return err
+			return nil, err
 		}
 		_, _ = fmt.Fprintln(d.stderr, "Saved", file)
+		files = append(files, file)
 	}
-	return nil
+	return files, nil
 }
 
 func (d *deskCLI) printCard(v desk.CardView) error {
@@ -250,6 +278,9 @@ func (d *deskCLI) printCard(v desk.CardView) error {
 	_, _ = fmt.Fprintf(w, "Card %s (%s) on spec %s of task %s: %s.\n\n", card, stateSays(v.State), printable(v.Spec, false),
 		printable(v.Task, false), printable(v.TaskTitle, false))
 	_, _ = fmt.Fprint(w, printable(v.Body.Summary(), true), recordLines(v.Records))
+	if len(v.Earlier) > 0 {
+		_, _ = fmt.Fprintf(w, "\nFakes that got past earlier versions of the spec, on this one: %s.\n", earlierSays(v.Earlier))
+	}
 	if len(v.Files) > 0 {
 		_, _ = fmt.Fprintf(w, "\nThe spec locks %d test %s. Read them before you lock it.\n", len(v.Files), plural(len(v.Files), "file", "files"))
 		for _, f := range v.Files {

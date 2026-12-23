@@ -99,6 +99,16 @@ func TestCompose(t *testing.T) {
 		}
 	}
 
+	// Of fakes that say as much, those of earlier versions go first.
+	tried := attempts(8, 10)
+	for i := range 3 {
+		tried[i].earlier = true
+	}
+	if in, err := (&Assistant{}).compose(r, spec, tried, nil, talk); err != nil || len(in.Fakes) != problems.MaxAttackFakes || in.Fakes[3].Name != "f2" ||
+		!strings.HasPrefix(in.Note, "gemini-3.8-flash wrote 5 fakes in 2 answers, ") {
+		t.Errorf("with earlier fakes: %+v, %v", in, err)
+	}
+
 	// A model that says too much is cut short, not refused.
 	long := &review{Note: strings.Repeat("n", 2000), Risk: &problems.AttackRisk{Level: "high", Why: strings.Repeat("w", 2000)},
 		Flags: slices.Repeat([]problems.Flag{{Subject: "TestDouble", Why: strings.Repeat("w", 2000), Fix: "f\nf"}}, 30)}

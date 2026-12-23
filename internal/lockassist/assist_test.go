@@ -257,6 +257,24 @@ func (w *world) once(t *testing.T, want int) error {
 	return err
 }
 
+// earlier has the desk give fakes that got past earlier versions of the
+// first spec, each by its name and what it makes of Double.
+func (w *world) earlier(t *testing.T, fakes ...string) {
+	t.Helper()
+	base, err := w.Repo.Head(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &w.desk.waits[0].Review
+	for i := 0; i < len(fakes); i += 2 {
+		b, err := w.Repo.Patch(context.Background(), base, map[string][]byte{"calc/double.go": []byte("package calc\n\n" + fakes[i+1] + "\n")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Earlier = append(r.Earlier, desk.FakePatch{Name: fakes[i], Kind: "special-case", Patch: string(b)})
+	}
+}
+
 // writes is a fake that writes calc/double.go anew.
 func writes(name, kind, body string) string {
 	return fmt.Sprintf("=== FAKE %[1]s (%[2]s)\nHOW: how %[1]s works.\nCATCH: what catches %[1]s.\n--- WRITE calc/double.go\n<<<<<<< NEW\npackage calc\n\n%[3]s\n>>>>>>> END\n", name, kind, body)
@@ -302,9 +320,9 @@ func TestAttack(t *testing.T) {
 			t.Errorf("the first message lacks %q:\n%s", part, w.model.said(0))
 		}
 	}
-	for _, part := range []string{"half_test", "not for you", "README"} {
+	for _, part := range []string{"half_test", "not for you", "README", "earlier versions"} {
 		if strings.Contains(w.model.said(0), part) {
-			t.Errorf("the first message has %q, which a fake may not change:\n%s", part, w.model.said(0))
+			t.Errorf("the first message has %q, which a fake may not change, or which there is nothing to say of:\n%s", part, w.model.said(0))
 		}
 	}
 	if len(two.Messages) != 3 || !reflect.DeepEqual(two.Messages[0], one.Messages[0]) || two.Messages[1].Role != "assistant" || two.Messages[1].Content[0].Signature != "c2ln" {
@@ -587,6 +605,137 @@ func TestAttackLater(t *testing.T) {
 		if err := w.once(t, 0); err == nil || len(w.model.asked) != i+3 {
 			t.Fatalf("try %d didn't come: %v after %d calls", i+2, err, len(w.model.asked))
 		}
+	}
+}
+
+// What Double becomes in fakes of earlier versions.
+const (
+	double1     = "func Double(n int) int { return 1 }"
+	doubleKnown = "func Double(n int) int { return map[int]int{2: 4, 3: 6}[n] }"
+	doubleNot0  = "func Double(n int) int {\n\tif n == 0 {\n\t\treturn 1\n\t}\n\treturn 2 * n\n}"
+)
+
+// A fake that got past an earlier version of the tests and still does is
+// attack enough, and costs no tokens.
+func TestAttackWithAnOldHole(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, waiting("t1"))
+	w.earlier(t, "one", double1, "not-zero", doubleNot0, "known", doubleKnown)
+	if err := w.once(t, 1); err != nil || len(w.model.asked) != 0 {
+		t.Fatalf("%v after %d calls", err, len(w.model.asked))
+	}
+	var fakes []problems.AttackFake
+	for _, i := range []int{2, 1, 0} { // what gets through first
+		f := w.desk.waits[0].Review.Earlier[i]
+		fakes = append(fakes, problems.AttackFake{Name: f.Name, Kind: f.Kind, Patch: f.Patch})
+	}
+	want := desk.AttackIn{Problem: "p1", Spec: "spec-t1", Fakes: fakes, Flags: []problems.Flag{
+		{Subject: "calc/double_test.go", Why: "Fake known got past an earlier version of these tests, and still passes every gate.", Fix: "Add a case that catches it. The card has its patch."},
+		{Subject: "calc/double_test.go", Why: "Fake not-zero got past an earlier version of these tests, and still passes this task's own tests.", Fix: "Add a case that catches it. The card has its patch."},
+	}, Note: "A fake that got past an earlier version of these tests still does. So the model was asked for no new ones and no review, and this attack cost no tokens."}
+	if got := w.desk.attacks[0]; !reflect.DeepEqual(got, want) {
+		t.Errorf("recorded %+v, want %+v", got, want)
+	}
+}
+
+// Once the fakes of earlier versions are caught, the model is told so and
+// asked for others, and the attack holds both.
+func TestAttackPastEarlierFakes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, waiting("t1"), stub+writes("again", "other", doubleNot0)+fine, broken+writes("one", "other", "func Double(n int) int { return 4 }")+fine)
+	w.earlier(t, "one", double1, "not-zero", doubleNot0)
+	if err := w.once(t, 1); err != nil || len(w.model.asked) != 2 {
+		t.Fatalf("%v after %d calls", err, len(w.model.asked))
+	}
+	for _, part := range []string{
+		"##### calc/double.go\n" + doubleGo,
+		"\nThis is what became of the fakes that were written for earlier versions of the spec:\n\n<results nonce=",
+		"\none (special-case): caught: ./calc TestDouble failed\n", "\nnot-zero (special-case): passes the task's own tests, but others caught it: ",
+		">\nYour fakes have to get past these tests in other ways.\n\nWrite 3 fakes",
+	} {
+		if !strings.Contains(w.model.said(0), part) {
+			t.Errorf("the first message lacks %q:\n%s", part, w.model.said(0))
+		}
+	}
+	if want := "again (other): couldn't be used: it is the same change as not-zero\n"; !strings.Contains(w.model.said(1), want) || strings.Contains(w.model.said(1), "one (special-case)") {
+		t.Errorf("the second message should say %q, and nothing of the earlier ones:\n%s", want, w.model.said(1))
+	}
+	got := w.desk.attacks[0]
+	var names []string
+	for _, f := range got.Fakes {
+		names = append(names, f.Name+" "+f.Kind)
+	}
+	if want := []string{"not-zero special-case", "one special-case", "stub stub", "one-2 other"}; !slices.Equal(names, want) {
+		t.Errorf("recorded fakes %v, want %v", names, want)
+	}
+	if len(got.Flags) != 1 || got.Flags[0].Why != "Fake not-zero got past an earlier version of these tests, and still passes this task's own tests." || got.Risk == nil ||
+		got.Note != "gemini-3.8-flash wrote 4 fakes in 2 answers, for 2000 tokens in and 1000 out." {
+		t.Errorf("recorded %+v", got)
+	}
+
+	// That the earlier ones are caught doesn't make an attack.
+	for _, answers := range [][]any{{"No.", "No."}, {&agent.APIError{Status: 400, Msg: "no"}}} {
+		w := newWorld(t, waiting("t1"), answers...)
+		w.earlier(t, "one", double1)
+		if err := w.once(t, 0); err == nil || len(w.model.asked) != len(answers) || len(w.runner.names) != 1 {
+			t.Errorf("%v after %d calls and %d checks", err, len(w.model.asked), len(w.runner.names))
+		}
+	}
+}
+
+// When none of the earlier fakes can be checked, it is the checks that are
+// broken, until the spec's next turn says that it is the fakes.
+func TestAttackWhenEarlierFakesCannotBeChecked(t *testing.T) {
+	t.Parallel()
+	world := func() *world {
+		w := newWorld(t, waiting("t1"), answersAll+fine)
+		w.earlier(t, "one", double1, "not-zero", doubleNot0)
+		return w
+	}
+	w := world()
+	w.runner.before = func(name string, _ int) error {
+		if name == "one" || name == "not-zero" {
+			return errors.New("no pod")
+		}
+		return nil
+	}
+	if err := w.once(t, 0); err == nil || !strings.Contains(err.Error(), "the check couldn't run: no pod") || len(w.model.asked) != 0 {
+		t.Fatalf("the first time: %v after %d calls", err, len(w.model.asked))
+	}
+	w.clock = w.clock.Add(time.Hour)
+	if err := w.once(t, 1); err != nil || !strings.Contains(w.model.said(0), "one (special-case): couldn't be used: the check couldn't run: no pod\n") {
+		t.Fatalf("the second time: %v, %d calls", err, len(w.model.asked))
+	}
+	if f := w.desk.attacks[0].Fakes; len(f) != 1 || f[0].Name != "answers" {
+		t.Errorf("recorded %+v", f)
+	}
+
+	// One that can be checked is enough to go on.
+	w = world()
+	w.runner.before = func(name string, _ int) error {
+		if name == "one" {
+			return errors.New("no pod")
+		}
+		return nil
+	}
+	if err := w.once(t, 1); err != nil || len(w.model.asked) != 1 || len(w.desk.attacks[0].Fakes) != 2 {
+		t.Errorf("one of two: %v after %d calls, %+v", err, len(w.model.asked), w.desk.attacks)
+	}
+
+	// An assistant that is told to stop asks for nothing more.
+	w = world()
+	w.runner.before = func(string, int) error { return errors.New("no pod") }
+	if err := w.once(t, 0); err == nil {
+		t.Fatal("no check ran, and no error")
+	}
+	w.clock = w.clock.Add(time.Hour)
+	ctx, stop := context.WithCancel(context.Background())
+	w.runner.before = func(string, int) error {
+		stop()
+		return errors.New("no pod")
+	}
+	if n, _ := w.Once(ctx); n != 0 || len(w.model.asked) != 0 {
+		t.Errorf("once stopped: %d attacks after %d calls", n, len(w.model.asked))
 	}
 }
 

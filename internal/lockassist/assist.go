@@ -4,7 +4,9 @@
 // shows a model the spec, its tests and the code they are about, and asks
 // for fakes: hand-ins that game the tests rather than do the task. It tries
 // each fake as the checker will, tells the model what the tests caught, asks
-// once more, and records the attack on the desk.
+// once more, and records the attack on the desk. On a new version of a spec
+// it first tries the fakes that the versions before it didn't catch. If one
+// still gets through, it records that, and asks the model nothing.
 //
 // The model only writes text. It gets no tools, everything it reads about
 // the spec is fenced as data, and the code it writes runs where hand-ins
@@ -317,13 +319,24 @@ func (a *Assistant) write(ctx context.Context, out desk.ReviewOut, st *state, lo
 	}
 
 	t := &talk{family: r.Family, st: st, log: log}
-	var tried []attempt
 	var said *review
-	say := ask(out.Brief, src)
+	tried, err := a.earlier(ctx, j, r.Earlier)
+	if err != nil && (st.failures == 0 || ctx.Err() != nil) {
+		// Most likely nothing can be checked now, new fakes neither. The
+		// next time, go on without them.
+		return nil, err
+	}
+	if len(tried) > 0 {
+		log.Info("tried the fakes that earlier versions didn't catch", "fakes", outcomes(tried))
+	}
+	if slices.ContainsFunc(tried, func(x attempt) bool { return x.rank() == passes }) {
+		return a.compose(r, j.spec, tried, said, t) // it can't be locked as it is
+	}
+	say := ask(out.Brief, src, tried)
 	for t.rounds < or(a.Rounds, DefaultRounds) {
 		text, err := a.ask(ctx, t, say)
 		if err != nil {
-			if len(tried) == 0 || a.halted != nil || ctx.Err() != nil {
+			if len(fresh(tried)) == 0 || a.halted != nil || ctx.Err() != nil {
 				return nil, err
 			}
 			log.Warn("no further answer: recording what the ones before gave", "err", err)
