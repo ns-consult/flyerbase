@@ -332,11 +332,12 @@ func run() error {
 			return errors.New("-erasure runs beside -materialize, in the one replica that runs the archive")
 		}
 		w := &erasure.Worker{
-			Ledger:    erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
-			Eraser:    &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
-			Map:       &erasure.Map{Store: api.Store, Governance: governance},
-			Messaging: &messaging.Env{JS: js, Project: *project, Env: *env},
-			Identity:  &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
+			Ledger:     erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
+			Eraser:     &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
+			Map:        &erasure.Map{Store: api.Store, Governance: governance},
+			Projection: api.Store,
+			Messaging:  &messaging.Env{JS: js, Project: *project, Env: *env},
+			Identity:   &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
 		}
 		if *kcIssuer != "" {
 			w.Upstreams = []*auth.KeycloakAdmin{{Issuer: *kcIssuer, ClientID: *kcClient, ClientSecret: os.Getenv("KEYCLOAK_ERASURE_CLIENT_SECRET")}}

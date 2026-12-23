@@ -366,3 +366,26 @@ func (s *Store) waitUntil(ctx context.Context, seq uint64, timeout time.Duration
 func Collection(docPath string) string {
 	return path.Dir(strings.Trim(docPath, "/"))
 }
+
+// Vacuum runs a plain VACUUM on every generation's table, so the dead
+// tuples an erasure leaves (the old row versions with the erased data)
+// are marked free for reuse (ADR-0014, section 5). It takes no exclusive
+// lock; the bytes go once Postgres reuses the space or a later VACUUM FULL
+// rewrites the table.
+func (s *Store) Vacuum(ctx context.Context) (int, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT gen FROM projection_generations
+		WHERE state <> 'dropping' AND to_regclass('docs_g' || gen) IS NOT NULL ORDER BY gen`)
+	if err != nil {
+		return 0, err
+	}
+	gens, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
+		return 0, err
+	}
+	for _, g := range gens {
+		if _, err := s.Pool.Exec(ctx, "VACUUM "+Table(g)); err != nil {
+			return 0, fmt.Errorf("vacuum %s: %w", Table(g), err)
+		}
+	}
+	return len(gens), nil
+}
