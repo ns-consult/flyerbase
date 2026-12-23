@@ -918,14 +918,17 @@ included on a public one:
 
 - A line and a bar of where the work stands: verified, being checked,
   being worked, open, waiting for a lock, and what needs a person.
+- A forecast strip: tokens spent so far, tasks left, and once three tasks
+  are done, when the rest are likely done and the tokens they'd likely take,
+  each as a range from the feed's `forecast`.
 - **Needs a person** lists each task's attention entry with its fix, and
   sends lock waits to the lock queue page.
 - **The map** shows every task as a tile, grouped by area and coloured by
   its state. A tile that changes state pops, and a held task glows.
 - Pick a tile to see who holds it (person, own agent or house agent, the
   model, what it is doing and when its lease ends) and every try so far,
-  with why it ended and its verdict. Unpicked, the panel lists who is
-  helping.
+  with why it ended, its verdict and the tokens it spent. Unpicked, the
+  panel lists who is helping.
 
 The page reads the feed again every 8 seconds. Hand-ins follow the feed's
 rules: one shows only once verified, or to whoever made it.
