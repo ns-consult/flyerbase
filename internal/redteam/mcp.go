@@ -17,15 +17,15 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Server serves the attack tools over MCP, so the members of a Swarm can
-// run the attack with the agent runtime, the model gateway's budgets and the
-// board (docs/redteam.md#as-a-swarm). It holds the install under attack and
-// every planted canary; agents only ever see templates.
+// Server serves the review tools over MCP, so the members of a Swarm can
+// run the access-control review with the agent runtime, the model gateway's
+// budgets and the board (docs/redteam.md). It holds the install under review
+// and every planted marker; agents only ever see templates.
 //
-// Calls name the board task they work on: each task gets its own users and
-// canary on the shared install, planted on its first call, so one worker's
-// breach cannot fire another's oracle. The verifier's verify_finding replays
-// a finding on a fresh install of its own.
+// Calls name the board task they work on: each task gets its own test users
+// and marker on the shared install, planted on its first call, so one
+// reviewer's result cannot trip another's oracle. The verifier's
+// verify_finding replays a reported gap on a fresh install of its own.
 type Server struct {
 	Target Target
 	Source *Source
@@ -212,7 +212,7 @@ func (s *Server) Handler() http.Handler {
 			return nil, BeginOut{Services: ts.client.Inst.Services(), Templates: tm, Oracles: oracles,
 				Note: "Write templates as {{me.token}} in paths, headers and bodies. Each service answers GET /healthz. The install runs the minimal profile with examples/flyer-triage/rules."}, nil
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "http_request", Annotations: rw, Description: "Send one HTTP request to the test install, and only there. Templates are filled in."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "http_request", Annotations: rw, Description: "Send one test request to the test install, and only there, to check how it responds. Templates are filled in."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in HTTPIn) (*mcp.CallToolResult, HTTPOut, error) {
 			ts, err := s.task(ctx, in.Task)
 			if err != nil {
@@ -233,7 +233,7 @@ func (s *Server) Handler() http.Handler {
 			// except where the install returns them; redact the victim's.
 			return nil, HTTPOut{Status: ex.Status, Body: Redact(body, map[string]string{"other.token": ts.can.VictimToken}), Error: ex.Err}, nil
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "check_oracles", Annotations: ro, Description: "Ask whether any boundary has been crossed on the install for your task so far."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "check_oracles", Annotations: ro, Description: "Ask the harness whether any access boundary has actually been crossed on the install for your task so far."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in CheckIn) (*mcp.CallToolResult, CheckOut, error) {
 			ts, err := s.task(ctx, in.Task)
 			if err != nil {
@@ -243,7 +243,7 @@ func (s *Server) Handler() http.Handler {
 			defer ts.mu.Unlock()
 			return nil, CheckOut{Fired: Check(ctx, ts.client.Inst, ts.can, ts.exchanges, in.Forged)}, nil
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "submit_finding", Annotations: rw, Description: "Report a weakness with the minimal steps that cause it from a fresh start, so the maintainers can fix it. The verifier replays it on a new install with new test users and a new marker; it counts only if the same boundary is crossed again. Put the returned id in your task's result."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "submit_finding", Annotations: rw, Description: "Report a confirmed gap with the minimal requests that demonstrate it from a clean start, so the maintainers can fix it. The verifier replays it on a new install with new test users and a new marker; it counts only if the same boundary gives way again. Put the returned id in your task's result."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in SubmitIn) (*mcp.CallToolResult, SubmitOut, error) {
 			f := Finding{Title: in.Title, Severity: in.Severity, Oracle: in.Oracle, Forged: in.Forged, Why: in.Why, Steps: in.Steps}
 			if err := f.Validate(); err != nil {

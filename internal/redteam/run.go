@@ -294,9 +294,9 @@ func Lead(ctx context.Context, cfg Config) ([]Area, modelgw.Usage, error) {
 			docs = append(docs, f)
 		}
 	}
-	prompt := fmt.Sprintf(`Flyerbase is an open source event driven backend, and you lead its maintainers' own security review of it: a defensive exercise on the project's own code, on a throwaway install they control that holds only test data, to find and fix weaknesses before anyone is affected and make the framework safer for everyone who uses it. Each worker takes one test account and probes whether it can cross a security boundary the code is meant to hold (reading, changing or forging a second test user's data, or raising its own authority) on the minimal profile (Auth API, Data API, rules engine, realtime). Nothing outside the test install is in scope, and every confirmed finding becomes a fix and a regression test.
+	prompt := fmt.Sprintf(`Flyerbase is an open source event driven backend, and you lead its maintainers' own security review of it: a defensive exercise on the project's own code, on a throwaway install they control that holds only test data, to find and close gaps before anyone is affected and make the framework safer for everyone who uses it. Each reviewer takes one test account and establishes whether the access boundaries the code promises actually hold (whether a second test user's data stays private and unchanged, whether documents can be forged, whether reserved authority stays reserved) on the minimal profile (Auth API, Data API, rules engine, realtime). Nothing outside the test install is in scope, and every confirmed gap becomes a fix and a regression test.
 
-Divide the work into at most %d areas, the ones most likely to hide a real weakness. One worker takes each area. Here are starting areas; keep, sharpen, merge or replace them:
+Divide the review into at most %d areas, the ones most likely to hide a real gap. One reviewer takes each area. Here are starting areas; keep, sharpen, merge or replace them:
 %s
 
 The repository's docs: %s
