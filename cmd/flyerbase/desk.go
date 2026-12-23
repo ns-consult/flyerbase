@@ -52,6 +52,20 @@ Working tasks, through the desk's MCP tools:
   release    -task T -why REASON [-note TEXT]: give the task back; REASON is
              spec_seems_wrong, needs_other_task, too_big, out_of_time or other
 
+Locking specs, for a problem's lockers:
+  locks      -problem P: list the specs that wait for a person to lock them,
+             each with the checker's card
+  card       -card C: print a card in full with the spec's test files, and
+             note on this machine that you opened them
+  confirm    -problem P [-ready] [-yes] [-note TEXT] [CARD...]: lock the
+             specs of these cards, or with -ready of every ready card, as
+             yourself, after showing them and asking. A card that isn't low
+             risk is locked only once card has shown you its test files.
+             It takes your own token (-token-file FILE, else
+             $FLYERBASE_TOKEN, else asked for) for this one call and keeps
+             it nowhere; -desk URL names the desk if no agent of yours is
+             signed in to it
+
 login flags:
   -desk URL                 the desk, as its base URL or its /mcp endpoint (required)
   -auth URL                 the Auth API (required)
@@ -66,9 +80,9 @@ login flags:
 
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
-directory), written readable by you alone. The task commands take -json to
-print the tool's answer as JSON, and -guest URL to read a desk's public
-problems without signing in.
+directory), written readable by you alone. The task commands, locks and
+card take -json to print the tool's answer as JSON, and -guest URL to read
+a desk's public problems without signing in.
 
 Connect Claude Code with:
   claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"
@@ -195,6 +209,12 @@ func (d *deskCLI) run(args []string) error {
 		return d.logout(rest)
 	case "problems", "brief", "next", "heartbeat", "handin", "release":
 		return d.tool(cmd, rest)
+	case "locks":
+		return d.locks(rest)
+	case "card":
+		return d.card(rest)
+	case "confirm":
+		return d.confirm(rest)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprintln(d.stdout, deskUsage)
 		return nil
@@ -259,12 +279,18 @@ func loadDeskConfig(path string) (*deskConfig, error) {
 // one, and two commands renewing the token at once each leave a whole
 // file whose tokens work.
 func saveDeskConfig(path string, c *deskConfig) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
+		return err
+	}
+	return writePrivate(path, b)
+}
+
+// writePrivate writes a file readable by its owner alone, in a directory
+// the same, through a new file renamed into place.
+func writePrivate(path string, b []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, ".desk-*.json")
@@ -692,9 +718,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	enc := json.NewEncoder(d.stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return d.printJSON(out)
 }
 
 func (d *deskCLI) printProblems(o desk.ProblemsOut) error {

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "spec",
+    "specHash",
+    "lockable",
+    "risk",
+    "testFiles",
+    "hash",
+    "body"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "spec": {
+      "type": "string"
+    },
+    "specHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "lockable": {
+      "type": "boolean"
+    },
+    "risk": {
+      "enum": [
+        "low",
+        "high"
+      ]
+    },
+    "areas": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "testFiles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^.+@[0-9a-f]{64}$"
+      },
+      "uniqueItems": true
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 16384
+    },
+    "body": {
+      "type": "string",
+      "maxLength": 1048576
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

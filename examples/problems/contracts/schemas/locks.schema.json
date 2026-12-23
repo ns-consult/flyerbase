@@ -25,6 +25,21 @@
     "by": {
       "type": "string"
     },
+    "card": {
+      "type": "string"
+    },
+    "cardHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "opened": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^.+@[0-9a-f]{64}$"
+      },
+      "uniqueItems": true
+    },
     "note": {
       "type": "string"
     },

@@ -1,6 +1,7 @@
 package desk
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -20,6 +22,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -35,9 +38,10 @@ func as(url string, c caller.Claims) Client {
 }
 
 var (
-	deskClaims = caller.Claims{Sub: "flyerbase-desk", Kind: "workload", Roles: []string{"desk"}}
-	olivia     = caller.Claims{Sub: "olivia", Roles: []string{"problem-owner"}}
-	house      = caller.Claims{Sub: "house", Kind: "agent", AgentRev: "house-1", Scope: "problems:read problems:spec problems:handin"}
+	deskClaims    = caller.Claims{Sub: "flyerbase-desk", Kind: "workload", Roles: []string{"desk"}}
+	checkerClaims = caller.Claims{Sub: "flyerbase-checker", Kind: "workload", Roles: []string{"checker"}}
+	olivia        = caller.Claims{Sub: "olivia", Roles: []string{"problem-owner"}}
+	house         = caller.Claims{Sub: "house", Kind: "agent", AgentRev: "house-1", Scope: "problems:read problems:spec problems:handin"}
 )
 
 // problemsAPI serves a Data API with the shared problems' rules, from
@@ -66,7 +70,7 @@ func problemsAPI(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	types := map[string]string{"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock",
+	types := map[string]string{"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock", "cards": "Card",
 		"holders": "Holder", "leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict"}
 	collections := map[string]string{}
 	for c, e := range types {
@@ -198,10 +202,42 @@ func (w *world) specAs(problem, task, id, hash, body string) {
 		"body": body, "files": map[string]any{"tests/double_test.go": lockedTest}}))
 }
 
+// lock has the checker write a low-risk card for spec, and olivia lock
+// the spec on it.
 func (w *world) lock(problem, task, spec, body string, minutes int) {
 	w.t.Helper()
+	at := w.clock.Add(time.Duration(minutes) * time.Minute)
+	path, data := w.card(testCard(problem, task, body, true, problems.RiskLow), spec, at)
 	w.write(olivia, create("locks/l-"+spec, map[string]any{"problem": problem, "task": task, "spec": spec,
-		"specHash": sum(body), "by": "olivia", "createdAt": stamp(w.clock.Add(time.Duration(minutes) * time.Minute))}))
+		"specHash": sum(body), "by": "olivia", "card": lastSegment(path), "cardHash": data["hash"], "createdAt": stamp(at)}))
+}
+
+// testCard is a spec check's card on a spec whose body is body, and whose
+// one locked test is lockedTest.
+func testCard(problem, task, body string, lockable bool, risk string) problems.Card {
+	c := problems.Card{Problem: problem, Task: task, Lockable: lockable, Risk: problems.Risk{Level: risk},
+		Spec:         problems.SpecDigest{SHA256: sum(body), Tests: []problems.FileDigest{{Path: "calc/double_test.go", SHA256: sum(lockedTest)}}},
+		AllowedPaths: []string{"calc/**"}, Runs: 3}
+	if risk != problems.RiskLow {
+		c.Risk.Areas = []string{"auth"}
+		c.Risk.Reasons = []string{"calc/** reaches auth: calc/auth/token.go"}
+	}
+	if !lockable {
+		c.Findings = []problems.Finding{{Kind: problems.FindFakePasses, Blocks: true, Subject: "stub",
+			Detail: "the fake stub passed every gate", Fix: "test what Double returns for more inputs"}}
+	}
+	return c
+}
+
+// card has the checker write a card for spec, and returns its path and data.
+func (w *world) card(c problems.Card, spec string, at time.Time) (string, map[string]any) {
+	w.t.Helper()
+	path, data, err := CardDoc(c, spec, at)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.write(checkerClaims, create(path, data))
+	return path, data
 }
 
 // waitFor waits until the projection shows n documents of a collection
@@ -546,8 +582,14 @@ type lagging struct {
 	mu      sync.Mutex
 	gets    map[string][]byte
 	queries map[string][]byte
-	served  int
-	api     http.Handler
+	// ghosts are documents, by collection, that the log has deleted and
+	// the projection still shows: the next query of the collection gets one.
+	ghosts map[string][]byte
+	// hidden are documents the projection hasn't applied yet: the next
+	// query that would return one leaves it out.
+	hidden map[string]bool
+	served int
+	api    http.Handler
 }
 
 func (l *lagging) take(m map[string][]byte, path string) ([]byte, bool) {
@@ -559,6 +601,17 @@ func (l *lagging) take(m map[string][]byte, path string) ([]byte, bool) {
 		l.served++
 	}
 	return b, ok
+}
+
+func (l *lagging) hide(path string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.hidden[path] {
+		delete(l.hidden, path)
+		l.served++
+		return true
+	}
+	return false
 }
 
 func (l *lagging) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -574,6 +627,12 @@ func (l *lagging) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/query":
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var q struct {
+			Collection string `json:"collection"`
+		}
+		_ = json.Unmarshal(body, &q)
 		rec := httptest.NewRecorder()
 		l.api.ServeHTTP(rec, r)
 		var res map[string]any
@@ -583,13 +642,25 @@ func (l *lagging) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		docs, _ := res["documents"].([]any)
-		for i, d := range docs {
+		kept := docs[:0]
+		for _, d := range docs {
 			path, _ := d.(map[string]any)["path"].(string)
 			if b, ok := l.take(l.queries, path); ok {
 				var old any
 				_ = json.Unmarshal(b, &old)
-				docs[i] = old
+				d = old
 			}
+			if l.hide(path) {
+				continue
+			}
+			kept = append(kept, d)
+		}
+		docs = kept
+		res["documents"] = docs
+		if b, ok := l.take(l.ghosts, q.Collection); ok {
+			var ghost any
+			_ = json.Unmarshal(b, &ghost)
+			res["documents"] = append(docs, ghost)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(res)
@@ -665,6 +736,32 @@ func TestStaleReads(t *testing.T) {
 	}
 	if lag.served != 5 {
 		t.Fatalf("served %d old copies, want 5; not served: reads %v, queries %v", lag.served, keys(lag.gets), keys(lag.queries))
+	}
+}
+
+// A caller who gave a task back and asks again doesn't get the lease back
+// from a projection that still shows it.
+func TestNextAfterRelease(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	target, _ := url.Parse(w.url)
+	lag := &lagging{gets: map[string][]byte{}, queries: map[string][]byte{}, ghosts: map[string][]byte{},
+		api: httputil.NewSingleHostReverseProxy(target)}
+	srv := httptest.NewServer(lag)
+	t.Cleanup(srv.Close)
+	w.desk.Data = as(srv.URL, deskClaims)
+
+	l := w.next(alice)
+	given := w.snapshot("leases/"+l.Task, l.version)
+	if err := w.desk.Release(ctx, alice, l.Task, WhyOther, ""); err != nil {
+		t.Fatal(err)
+	}
+	lag.ghosts["leases"] = given
+	if again := w.next(alice); again.Task == l.Task || again.version == l.version {
+		t.Fatalf("alice gave %s back and got %+v", l.Task, again)
+	}
+	if lag.served != 1 {
+		t.Fatalf("served %d old copies, want 1", lag.served)
 	}
 }
 
