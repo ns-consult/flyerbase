@@ -81,8 +81,9 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	for attempt := 0; ; attempt++ {
 		res, err := a.commit(ctx, p, req, attempt > 0)
 		if unconditional && errors.Is(err, ErrConflict) && ctx.Err() != nil {
-			// Out of time to rebuild: a timeout, not a conflict.
-			return res, ctx.Err()
+			// Out of time to rebuild: a timeout, not a conflict. The
+			// conflicted batch wrote nothing.
+			return res, fmt.Errorf("%w: the batch's documents kept changing under concurrent writes: %w", ErrNotCommitted, ctx.Err())
 		}
 		if !unconditional || !errors.Is(err, ErrConflict) || attempt >= unconditionalRetries {
 			return res, err
