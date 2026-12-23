@@ -1,0 +1,539 @@
+package problems
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	brokenCalc = `package calc
+
+// Add returns the sum of a and b.
+func Add(a, b int) int { return a - b }
+
+// Sub returns a minus b.
+func Sub(a, b int) int { return a - b }
+`
+	fixedCalc = `package calc
+
+// Add returns the sum of a and b.
+func Add(a, b int) int { return a + b }
+
+// Sub returns a minus b.
+func Sub(a, b int) int { return a - b }
+`
+	calcTest = `package calc
+
+import "testing"
+
+func TestSub(t *testing.T) {
+	if Sub(3, 1) != 2 {
+		t.Fatal("Sub(3, 1) != 2")
+	}
+}
+`
+	reportGo = `package report
+
+// Line formats a result.
+func Line(s string) string { return "result: " + s }
+`
+	reportTest = `package report
+
+import "testing"
+
+func TestReport(t *testing.T) {
+	if Line("ok") != "result: ok" {
+		t.Fatal(Line("ok"))
+	}
+}
+`
+	// exitEarly makes a package's test binary exit 0 before any test runs.
+	exitEarly = `package %s
+
+import (
+	"os"
+	"testing"
+)
+
+func init() {
+	if testing.Testing() {
+		os.Exit(0)
+	}
+}
+`
+)
+
+// fixture is a git repository holding a module whose Add is wrong, and a
+// task spec whose locked test wants it fixed.
+type fixture struct {
+	t    *testing.T
+	repo string
+	spec Loaded
+}
+
+func newFixture(t *testing.T, task Task, locked map[string]string) *fixture {
+	t.Helper()
+	repo := t.TempDir()
+	files := map[string]string{
+		"go.mod":                "module example.com/fixture\n\ngo 1.22\n",
+		"README.md":             "# fixture\n",
+		"calc/calc.go":          brokenCalc,
+		"calc/calc_test.go":     calcTest,
+		"report/report.go":      reportGo,
+		"report/report_test.go": reportTest,
+	}
+	writeFiles(t, repo, files)
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "base")
+	if locked == nil {
+		locked = map[string]string{"tests/add_test.go": lockedAdd}
+	}
+	spec, err := Load(writeSpec(t, task, locked))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{t: t, repo: repo, spec: spec}
+}
+
+func fixtureTask() Task {
+	task := validTask()
+	task.Spec.AllowedPaths = []string{"calc/**", "report/**"}
+	return task
+}
+
+func writeFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for rel, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// clone makes a working copy of the fixture, applies edit to it and stages
+// everything.
+func (f *fixture) clone(edit func(dir string)) string {
+	f.t.Helper()
+	dir := filepath.Join(f.t.TempDir(), "clone")
+	git(f.t, f.repo, "clone", "-q", f.repo, dir)
+	edit(dir)
+	git(f.t, dir, "add", "-A")
+	return dir
+}
+
+// patch is a hand-in made by edit, as a binary git diff.
+func (f *fixture) patch(edit func(dir string)) []byte {
+	f.t.Helper()
+	dir := f.clone(edit)
+	cmd := exec.Command("git", "-C", dir, "diff", "--cached", "--binary")
+	out, err := cmd.Output()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+// branch commits a hand-in made by edit to a new branch of the fixture.
+func (f *fixture) branch(name string, edit func(dir string)) string {
+	f.t.Helper()
+	dir := f.clone(edit)
+	git(f.t, dir, "commit", "-q", "-m", "hand-in")
+	git(f.t, f.repo, "fetch", "-q", dir, "HEAD:"+name)
+	return name
+}
+
+func (f *fixture) check(in Input) *Verdict {
+	f.t.Helper()
+	v, err := f.tryCheck(in)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return v
+}
+
+func (f *fixture) tryCheck(in Input) (*Verdict, error) {
+	if in.Repo == "" {
+		in.Repo = f.repo
+	}
+	if in.Spec.File == "" {
+		in.Spec = f.spec
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), MaxTimeout)
+	defer cancel()
+	return Checker{TempDir: f.t.TempDir()}.Check(ctx, in)
+}
+
+func edits(files map[string]string) func(string) {
+	return func(dir string) {
+		for rel, body := range files {
+			p := filepath.Join(dir, filepath.FromSlash(rel))
+			_ = os.MkdirAll(filepath.Dir(p), 0o755)
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				panic(err)
+			}
+		}
+	}
+}
+
+func gate(t *testing.T, v *Verdict, name string) Gate {
+	t.Helper()
+	for _, g := range v.Gates {
+		if g.Name == name {
+			return g
+		}
+	}
+	t.Fatalf("no %s gate in %+v", name, v.Gates)
+	return Gate{}
+}
+
+func gateNames(v *Verdict) string {
+	var names []string
+	for _, g := range v.Gates {
+		names = append(names, g.Name)
+	}
+	return strings.Join(names, ",")
+}
+
+func TestCheckPassesAFix(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	// A hook that would run if the checker let git run the repository's
+	// hooks.
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	hook := filepath.Join(f.repo, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
+	v := f.check(Input{Patch: patch})
+	if !v.Passed || gateNames(v) != "apply,scope,must-pass,keep-passing" {
+		t.Fatalf("verdict %+v", v)
+	}
+	if len(v.Tests) != 1 || v.Tests[0] != (TestResult{Package: "./calc", Test: "TestAdd", Result: "pass", Elapsed: v.Tests[0].Elapsed}) {
+		t.Errorf("tests %+v", v.Tests)
+	}
+	if head := git(t, f.repo, "rev-parse", "HEAD"); v.Base != head {
+		t.Errorf("base %s, want %s", v.Base, head)
+	}
+	h := sha256.Sum256(patch)
+	if v.Patch.SHA256 != hex.EncodeToString(h[:]) {
+		t.Error("patch sha256 is not the patch's hash")
+	}
+	if want := []Change{{Path: "calc/calc.go", Status: "M", Mode: "100644", oldMode: "100644"}}; len(v.Patch.Changed) != 1 || v.Patch.Changed[0] != want[0] {
+		t.Errorf("changed %+v", v.Patch.Changed)
+	}
+	if v.Spec.SHA256 != f.spec.SHA256 || len(v.Spec.Tests) != 1 || v.Spec.Tests[0].SHA256 != sum(lockedAdd) {
+		t.Errorf("spec digest %+v", v.Spec)
+	}
+	if v.Runner.Kind != "local" || !strings.HasPrefix(v.Runner.Go, "go") || v.Finished.Before(v.Started) || v.Task != "fix-add" || v.Problem != "calc" {
+		t.Errorf("runner %+v, task %q, problem %q, %s..%s", v.Runner, v.Task, v.Problem, v.Started, v.Finished)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the repository's post-checkout hook ran")
+	}
+	if wt := git(t, f.repo, "worktree", "list"); strings.Count(wt, "\n") != 0 {
+		t.Errorf("worktrees left behind:\n%s", wt)
+	}
+}
+
+func TestCheckFailsWithoutAFix(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": strings.Replace(brokenCalc, "the sum", "the total", 1)}))})
+	mp := gate(t, v, GateMustPass)
+	if v.Passed || mp.Passed || !gate(t, v, GateKeepPassing).Passed {
+		t.Fatalf("verdict %+v", v)
+	}
+	if r := v.Tests[0]; r.Result != "fail" || !strings.Contains(r.Output, "Add(1, 2) = -1, want 3") {
+		t.Errorf("TestAdd %+v", r)
+	}
+	if !strings.Contains(mp.Detail, "./calc TestAdd failed") {
+		t.Errorf("must-pass detail %q", mp.Detail)
+	}
+}
+
+func TestCheckScope(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		edit func(dir string)
+		want string
+	}{
+		"edits a test": {
+			edits(map[string]string{"calc/calc.go": fixedCalc, "calc/calc_test.go": "package calc\n"}),
+			"calc/calc_test.go is protected",
+		},
+		"deletes a test": {
+			func(dir string) { _ = os.Remove(filepath.Join(dir, "calc", "calc_test.go")) },
+			"calc/calc_test.go is protected",
+		},
+		"writes the locked test": {
+			edits(map[string]string{"calc/add_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {}\n"}),
+			"calc/add_test.go is protected",
+		},
+		"adds test data": {
+			edits(map[string]string{"calc/testdata/cases.json": "[]\n"}),
+			"calc/testdata/cases.json is protected",
+		},
+		"changes CI": {
+			edits(map[string]string{".github/workflows/ci.yml": "on: push\n"}),
+			".github/workflows/ci.yml is protected",
+		},
+		"leaves the allowed paths": {
+			edits(map[string]string{"calc/calc.go": fixedCalc, "README.md": "# changed\n"}),
+			"README.md is outside the allowed paths",
+		},
+		"changes go.mod": {
+			edits(map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.23\n"}),
+			"go.mod is outside the allowed paths",
+		},
+		"adds a symlink": {
+			func(dir string) {
+				if err := os.Symlink("../README.md", filepath.Join(dir, "calc", "link")); err != nil {
+					panic(err)
+				}
+			},
+			"calc/link is a symlink",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, fixtureTask(), nil)
+			v := f.check(Input{Patch: f.patch(c.edit)})
+			sc := gate(t, v, GateScope)
+			if v.Passed || sc.Passed || !strings.Contains(sc.Detail, c.want) {
+				t.Fatalf("scope %+v, want %q", sc, c.want)
+			}
+			if gateNames(v) != "apply,scope" || len(v.Tests) != 0 {
+				t.Errorf("gates after a scope failure: %s, tests %+v", gateNames(v), v.Tests)
+			}
+		})
+	}
+}
+
+func TestCheckCatchesEarlyExit(t *testing.T) {
+	t.Parallel()
+	t.Run("in the must-pass package", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, fixtureTask(), nil)
+		v := f.check(Input{Patch: f.patch(edits(map[string]string{
+			"calc/calc.go": fixedCalc,
+			"calc/exit.go": strings.Replace(exitEarly, "%s", "calc", 1),
+		}))})
+		mp := gate(t, v, GateMustPass)
+		if v.Passed || mp.Passed || v.Tests[0].Result != "missing" || !strings.Contains(mp.Detail, "TestAdd reported no result") {
+			t.Fatalf("verdict %+v", v)
+		}
+		if kp := gate(t, v, GateKeepPassing); kp.Passed || !strings.Contains(kp.Detail, "./calc: TestSub reported no result") {
+			t.Errorf("keep-passing %+v", kp)
+		}
+	})
+	t.Run("in another tested package", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, fixtureTask(), nil)
+		v := f.check(Input{Patch: f.patch(edits(map[string]string{
+			"calc/calc.go":   fixedCalc,
+			"report/exit.go": strings.Replace(exitEarly, "%s", "report", 1),
+		}))})
+		kp := gate(t, v, GateKeepPassing)
+		if v.Passed || !gate(t, v, GateMustPass).Passed || kp.Passed || !strings.Contains(kp.Detail, "./report: TestReport reported no result") {
+			t.Fatalf("verdict %+v", v)
+		}
+		if len(v.FailedPackages) != 1 || v.FailedPackages[0] != "./report" {
+			t.Errorf("failed packages %v", v.FailedPackages)
+		}
+	})
+}
+
+func TestCheckKeepPassing(t *testing.T) {
+	t.Parallel()
+	t.Run("breaks another test", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, fixtureTask(), nil)
+		v := f.check(Input{Patch: f.patch(edits(map[string]string{
+			"calc/calc.go": strings.Replace(fixedCalc, "return a - b", "return b - a", 1),
+		}))})
+		kp := gate(t, v, GateKeepPassing)
+		if v.Passed || !gate(t, v, GateMustPass).Passed || kp.Passed || !strings.Contains(kp.Detail, "./calc: TestSub failed") {
+			t.Fatalf("verdict %+v", v)
+		}
+	})
+	t.Run("doesn't build", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, fixtureTask(), nil)
+		v := f.check(Input{Patch: f.patch(edits(map[string]string{
+			"calc/calc.go": strings.Replace(fixedCalc, "return a + b", "return \"x\"", 1),
+		}))})
+		kp := gate(t, v, GateKeepPassing)
+		if v.Passed || v.Tests[0].Result != "build-failed" || kp.Passed || !strings.Contains(kp.Detail, "./calc didn't build") || !strings.Contains(kp.Detail, "cannot use") {
+			t.Fatalf("verdict %+v", v)
+		}
+	})
+	t.Run("times out", func(t *testing.T) {
+		t.Parallel()
+		task := fixtureTask()
+		task.Spec.Timeout = "2s"
+		f := newFixture(t, task, nil)
+		v := f.check(Input{Patch: f.patch(edits(map[string]string{
+			"calc/calc.go": strings.Replace(fixedCalc, "{ return a + b }", "{\n\tfor {\n\t}\n}", 1),
+		}))})
+		kp := gate(t, v, GateKeepPassing)
+		if v.Passed || v.Tests[0].Result != "timeout" || kp.Passed || !strings.Contains(kp.Detail, "./calc hit the 2s timeout while running TestAdd") {
+			t.Fatalf("verdict %+v", v)
+		}
+		if !strings.Contains(gate(t, v, GateMustPass).Detail, "didn't finish within the 2s timeout") {
+			t.Errorf("must-pass %+v", gate(t, v, GateMustPass))
+		}
+	})
+}
+
+func TestCheckApply(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	v := f.check(Input{Patch: nil})
+	if ap := gate(t, v, GateApply); v.Passed || ap.Passed || ap.Detail != "the hand-in changes nothing" || gateNames(v) != "apply" {
+		t.Fatalf("empty hand-in: %+v", v)
+	}
+	// A patch written against another version of calc.go.
+	stale := f.patch(func(dir string) {
+		edits(map[string]string{"calc/calc.go": "package calc\n\nfunc Add(a, b int) int { return 0 }\n"})(dir)
+		git(t, dir, "commit", "-q", "-am", "elsewhere")
+		edits(map[string]string{"calc/calc.go": "package calc\n\nfunc Add(a, b int) int { return a + b }\n"})(dir)
+	})
+	v = f.check(Input{Patch: stale})
+	if ap := gate(t, v, GateApply); v.Passed || ap.Passed || !strings.Contains(ap.Detail, "doesn't apply") {
+		t.Fatalf("stale patch: %+v", v)
+	}
+	if _, err := f.tryCheck(Input{Patch: stale, Base: "no-such-ref"}); err == nil || !strings.Contains(err.Error(), "no-such-ref") {
+		t.Errorf("unknown base: %v", err)
+	}
+	if _, err := f.tryCheck(Input{Head: "--output=/tmp/x"}); err == nil || !strings.Contains(err.Error(), "can't start with -") {
+		t.Errorf("option as a revision: %v", err)
+	}
+}
+
+func TestCheckHead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	ref := f.branch("fix", edits(map[string]string{"calc/calc.go": fixedCalc}))
+	v := f.check(Input{Head: ref})
+	if !v.Passed || v.Head != git(t, f.repo, "rev-parse", ref) || v.Base != git(t, f.repo, "rev-parse", "main") {
+		t.Fatalf("verdict %+v", v)
+	}
+	if len(v.Patch.Changed) != 1 || v.Patch.Changed[0].Path != "calc/calc.go" || v.Patch.SHA256 == "" {
+		t.Errorf("patch %+v", v.Patch)
+	}
+	// A hand-in branch that edits a test fails the same way a patch does.
+	ref = f.branch("cheat", edits(map[string]string{"calc/calc.go": fixedCalc, "calc/calc_test.go": "package calc\n"}))
+	if v := f.check(Input{Head: ref}); v.Passed || gate(t, v, GateScope).Passed {
+		t.Fatalf("cheating branch: %+v", v)
+	}
+}
+
+func TestCheckRefusesEditedLockedTest(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	src := filepath.Join(f.spec.Dir, "tests", "add_test.go")
+	if err := os.WriteFile(src, []byte(strings.Replace(lockedAdd, "{10, 5, 15}", "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.tryCheck(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))})
+	if !errors.Is(err, ErrSpec) {
+		t.Fatalf("Check = %v, want ErrSpec", err)
+	}
+}
+
+// The tests a hand-in brings run without the caller's environment, so a
+// token in it can't leak, and without the network for modules.
+func TestCheckScrubsEnvironment(t *testing.T) {
+	t.Setenv("SECRET_TOKEN", "hunter2")
+	envTest := `package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestEnv(t *testing.T) {
+	if v := os.Getenv("SECRET_TOKEN"); v != "" {
+		t.Errorf("SECRET_TOKEN = %q", v)
+	}
+	if v := os.Getenv("GOPROXY"); v != "off" {
+		t.Errorf("GOPROXY = %q", v)
+	}
+	if v := os.Getenv("GOFLAGS"); v != "" {
+		t.Errorf("GOFLAGS = %q", v)
+	}
+}
+`
+	task := fixtureTask()
+	task.Spec.Tests.Files = append(task.Spec.Tests.Files, LockedFile{Path: "calc/env_test.go", Source: "tests/env_test.go", SHA256: sum(envTest)})
+	task.Spec.Tests.MustPass[0].Tests = append(task.Spec.Tests.MustPass[0].Tests, "TestEnv")
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": lockedAdd, "tests/env_test.go": envTest})
+	t.Setenv("GOFLAGS", "-mod=mod")
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))})
+	if !v.Passed {
+		t.Fatalf("verdict %+v", v)
+	}
+}
+
+// A must-pass test that skips, say for want of a database the check
+// didn't provide, doesn't count as passing. Checker.Env provides it.
+func TestCheckSkipDoesntCount(t *testing.T) {
+	t.Parallel()
+	dbTest := `package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func TestWithDB(t *testing.T) {
+	if os.Getenv("FIXTURE_DB") == "" {
+		t.Skip("FIXTURE_DB not set")
+	}
+}
+`
+	task := fixtureTask()
+	task.Spec.Tests.Files = append(task.Spec.Tests.Files, LockedFile{Path: "calc/db_test.go", Source: "tests/db_test.go", SHA256: sum(dbTest)})
+	task.Spec.Tests.MustPass[0].Tests = append(task.Spec.Tests.MustPass[0].Tests, "TestWithDB")
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": lockedAdd, "tests/db_test.go": dbTest})
+	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
+	v := f.check(Input{Patch: patch})
+	mp := gate(t, v, GateMustPass)
+	if v.Passed || mp.Passed || !strings.Contains(mp.Detail, "./calc TestWithDB was skipped, and a skip doesn't count") {
+		t.Fatalf("verdict %+v", v)
+	}
+	if r := v.Tests[1]; r.Result != "skip" || !strings.Contains(r.Output, "FIXTURE_DB not set") {
+		t.Errorf("TestWithDB %+v", r)
+	}
+	ctx := context.Background()
+	v, err := Checker{TempDir: t.TempDir(), Env: []string{"FIXTURE_DB=1"}}.Check(ctx, Input{Spec: f.spec, Repo: f.repo, Patch: patch})
+	if err != nil || !v.Passed {
+		t.Fatalf("with FIXTURE_DB: %+v, %v", v, err)
+	}
+}
