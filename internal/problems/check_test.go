@@ -485,6 +485,11 @@ func TestCheckRefusesEditedLockedTest(t *testing.T) {
 	if !errors.Is(err, ErrSpec) {
 		t.Fatalf("Check = %v, want ErrSpec", err)
 	}
+	// It's the spec's fault, which a contributor may read about, not a
+	// holdout's.
+	if isHoldoutError(err) {
+		t.Fatalf("Check = %v, a HoldoutError", err)
+	}
 }
 
 // The tests a hand-in brings run without the caller's environment, so a

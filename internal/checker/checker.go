@@ -1,0 +1,646 @@
+// Package checker is the platform's checker (issue #345): a workload that
+// checks every hand-in to a shared problem against the spec it was handed
+// in on, and records the verdict as the checker, the one principal the
+// rules let write verdicts (examples/problems).
+//
+// A Worker finds hand-ins with no verdict, fetches the repository's branch
+// and the hand-in's pull request into a local mirror, and runs the check
+// through a Runner, which decides where the hand-in's code runs. When the
+// spec pins a holdout, the check runs its hidden tests too, on at most
+// three hand-ins: each run takes one of the holdout's three slots in the
+// same transaction as the verdict, so a fourth can't be recorded. A
+// passing verdict marks the hand-in verified, in that transaction too.
+package checker
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/query"
+)
+
+// HoldoutSlots is how many hand-ins one holdout judges. One bit leaks per
+// hand-in, whether the hidden tests passed, so after three the holdout is
+// spent and later hand-ins are checked without it.
+const HoldoutSlots = 3
+
+// HoldoutFile is the name a holdout's file has beside its sources.
+const HoldoutFile = "holdout.yaml"
+
+// Check names on a verdict the checker wrote without running the check:
+// the hand-in or its spec can't be checked.
+const (
+	CheckHandin = "hand-in"
+	CheckSpec   = "spec"
+)
+
+// Worker checks the hand-ins to some problems.
+type Worker struct {
+	// Data reads and writes with the checker's own credentials: a
+	// workload token with the checker role.
+	Data desk.Client
+	// Repo is where the hand-ins' pull requests are.
+	Repo *Repo
+	// Runner runs the checks.
+	Runner Runner
+	// Problems are the ids of the problems whose hand-ins are checked.
+	Problems []string
+	// Protected are more paths no hand-in may change.
+	Protected []string
+	// TempDir holds each check's spec and holdout files: os.TempDir() by
+	// default.
+	TempDir string
+	// Retry is the wait before a hand-in whose check couldn't run is
+	// tried again, doubled on each failure up to an hour: a minute by
+	// default.
+	Retry time.Duration
+	// Log logs each verdict and each hand-in that couldn't be checked:
+	// slog.Default() by default.
+	Log *slog.Logger
+	// Now is the clock: time.Now by default.
+	Now func() time.Time
+
+	mu    sync.Mutex
+	later map[string]retry
+}
+
+// retry is when a hand-in that couldn't be checked is tried again.
+type retry struct {
+	at       time.Time
+	failures int
+}
+
+// Once checks every hand-in that has no verdict yet, oldest first, and
+// returns how many verdicts it recorded. A hand-in whose check couldn't
+// run is logged and tried again later; the error is the first problem
+// that couldn't be read at all.
+func (w *Worker) Once(ctx context.Context) (int, error) {
+	recorded := 0
+	for _, p := range w.Problems {
+		todo, err := w.pending(ctx, p)
+		if err != nil {
+			return recorded, fmt.Errorf("problem %s: %w", p, err)
+		}
+		for _, h := range todo {
+			if ctx.Err() != nil {
+				return recorded, ctx.Err()
+			}
+			if !w.due(h.Path) {
+				continue
+			}
+			ok, err := w.check(ctx, h)
+			switch {
+			case err != nil:
+				n := w.failed(h.Path)
+				w.log().WarnContext(ctx, "hand-in not checked", "handin", h.Path, "failures", n, "err", err)
+			case ok:
+				w.done(h.Path)
+				recorded++
+			default:
+				w.done(h.Path)
+			}
+		}
+	}
+	return recorded, nil
+}
+
+// Run checks hand-ins every interval until ctx ends.
+func (w *Worker) Run(ctx context.Context, every time.Duration) {
+	for {
+		if n, err := w.Once(ctx); err != nil && ctx.Err() == nil {
+			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+// pending lists the problem's hand-ins that have no verdict, oldest first.
+func (w *Worker) pending(ctx context.Context, problem string) ([]dataapi.Doc, error) {
+	handins, err := w.byProblem(ctx, "handins", problem)
+	if err != nil {
+		return nil, err
+	}
+	verdicts, err := w.byProblem(ctx, "verdicts", problem)
+	if err != nil {
+		return nil, err
+	}
+	judged := map[string]bool{}
+	for _, v := range verdicts {
+		judged[path.Base(v.Path)] = true
+	}
+	var todo []dataapi.Doc
+	for _, h := range handins {
+		if !judged[path.Base(h.Path)] {
+			todo = append(todo, h)
+		}
+	}
+	oldestFirst(todo)
+	return todo, nil
+}
+
+// oldestFirst sorts hand-ins by when they were handed in, and those handed
+// in at once by path, so every checker takes them in the same order.
+func oldestFirst(docs []dataapi.Doc) {
+	sort.SliceStable(docs, func(i, j int) bool {
+		a, b := str(docs[i].Data, "createdAt"), str(docs[j].Data, "createdAt")
+		if a != b {
+			return a < b
+		}
+		return docs[i].Path < docs[j].Path
+	})
+}
+
+func (w *Worker) byProblem(ctx context.Context, collection, problem string) ([]dataapi.Doc, error) {
+	return w.Data.Query(ctx, query.Query{Collection: collection, Where: []query.Filter{{Field: "problem", Op: "==", Value: problem}}})
+}
+
+func (w *Worker) byTask(ctx context.Context, collection, task string) ([]dataapi.Doc, error) {
+	return w.Data.Query(ctx, query.Query{Collection: collection, Where: []query.Filter{{Field: "task", Op: "==", Value: task}}})
+}
+
+// refusal is a hand-in the checker can't check, for a reason its author
+// should know: a verdict that fails on one check, named for whose fault it
+// is.
+type refusal struct {
+	check, detail string
+}
+
+func (r *refusal) Error() string { return r.check + ": " + r.detail }
+
+func refuse(check, format string, args ...any) error {
+	return &refusal{check: check, detail: fmt.Sprintf(format, args...)}
+}
+
+// errWaiting means the hand-in can't be checked yet, such as when its
+// spec pins a holdout nobody has stored: no verdict, and a later try.
+var errWaiting = errors.New("not ready to check")
+
+// check checks one hand-in and records its verdict. It reports false when
+// another checker recorded one first.
+func (w *Worker) check(ctx context.Context, h dataapi.Doc) (bool, error) {
+	id := path.Base(h.Path)
+	task, specHash := str(h.Data, "task"), str(h.Data, "specHash")
+	tmp, err := os.MkdirTemp(w.TempDir, "flyerbase-checker-")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+
+	c := &handinCheck{w: w, h: h, id: id, task: task, specHash: specHash, tmp: tmp}
+	res, err := c.run(ctx)
+	var r *refusal
+	switch {
+	case errors.As(err, &r):
+		// Name the spec's files as the spec does, not where this check
+		// put them.
+		r.detail = strings.ReplaceAll(r.detail, tmp+string(filepath.Separator), "")
+		return w.record(ctx, c, nil, r)
+	case err != nil:
+		return false, err
+	}
+	return w.record(ctx, c, &res, nil)
+}
+
+// handinCheck is one hand-in on its way through the checker.
+type handinCheck struct {
+	w             *Worker
+	h             dataapi.Doc
+	id, task, tmp string
+	specHash      string
+	spec          problems.Loaded
+	holdout       *problems.LoadedHoldout
+	slot          int  // the holdout slot the hidden tests' run takes
+	spent         bool // the spec's holdout has judged HoldoutSlots hand-ins
+	pinned        bool // the spec pins a holdout
+	base, head    string
+}
+
+func (c *handinCheck) run(ctx context.Context) (Result, error) {
+	n, err := c.w.Repo.PullRequest(str(c.h.Data, "patch"))
+	if err != nil {
+		return Result{}, &refusal{check: CheckHandin, detail: err.Error()}
+	}
+	if err := c.loadSpec(ctx); err != nil {
+		return Result{}, err
+	}
+	if err := c.loadHoldout(ctx); err != nil {
+		return Result{}, err
+	}
+	if c.base, c.head, err = c.w.Repo.Fetch(ctx, n); err != nil {
+		if errors.Is(err, ErrNoPullRequest) {
+			return Result{}, &refusal{check: CheckHandin, detail: err.Error()}
+		}
+		return Result{}, err
+	}
+	res, err := c.w.Runner.Run(ctx, Job{Spec: c.spec, Holdout: c.holdout, Repo: c.w.Repo.Dir, Base: c.base, Head: c.head,
+		Protected: c.w.Protected})
+	var unusable *problems.HoldoutError
+	switch {
+	case errors.As(err, &unusable):
+		// What's wrong with a holdout can name its hidden tests, so it
+		// goes to the log and never on the verdict the hand-in's author
+		// reads. loadHoldout checked it already, so this is the runner's.
+		return Result{}, fmt.Errorf("the runner couldn't use holdout %.12s: %w", c.spec.Spec.Tests.Holdout, err)
+	case errors.Is(err, problems.ErrSpec):
+		return Result{}, &refusal{check: CheckSpec, detail: err.Error()}
+	case err != nil:
+		return Result{}, err
+	case res.Verdict == nil:
+		return Result{}, errors.New("the runner returned no verdict")
+	case res.Verdict.Task != c.spec.Metadata.Name || res.Verdict.Spec.SHA256 != c.specHash:
+		return Result{}, fmt.Errorf("the runner's verdict is for task %s spec %.12s, not task %s spec %.12s",
+			res.Verdict.Task, res.Verdict.Spec.SHA256, c.spec.Metadata.Name, c.specHash)
+	case c.holdout == nil && res.Hidden != nil:
+		return Result{}, errors.New("the runner ran hidden tests the check didn't give it")
+	}
+	return res, nil
+}
+
+// loadSpec finds the spec the hand-in names among its task's, checks that
+// someone locked it, and writes it with its locked tests into the check's
+// directory.
+func (c *handinCheck) loadSpec(ctx context.Context) error {
+	specs, err := c.w.byTask(ctx, "specs", c.task)
+	if err != nil {
+		return err
+	}
+	var spec *dataapi.Doc
+	for i := range specs {
+		if str(specs[i].Data, "hash") == c.specHash {
+			spec = &specs[i]
+			break
+		}
+	}
+	if spec == nil {
+		return refuse(CheckSpec, "task %s has no spec %.12s", c.task, c.specHash)
+	}
+	locks, err := c.w.byTask(ctx, "locks", c.task)
+	if err != nil {
+		return err
+	}
+	locked := false
+	for _, l := range locks {
+		locked = locked || str(l.Data, "specHash") == c.specHash
+	}
+	if !locked {
+		return refuse(CheckSpec, "nobody has locked spec %.12s of task %s, so there is nothing agreed to check against", c.specHash, c.task)
+	}
+	file, err := writeFiles(filepath.Join(c.tmp, "spec"), desk.SpecFile, str(spec.Data, "body"), spec.Data["files"])
+	if err != nil {
+		return refuse(CheckSpec, "spec %.12s: %v", c.specHash, err)
+	}
+	if c.spec, err = problems.Load(file); err != nil {
+		return refuse(CheckSpec, "spec %.12s doesn't load: %v", c.specHash, err)
+	}
+	if c.spec.SHA256 != c.specHash {
+		return refuse(CheckSpec, "spec %.12s's file has sha256 %.12s", c.specHash, c.spec.SHA256)
+	}
+	if c.spec.Spec.Problem != str(c.h.Data, "problem") || c.spec.Metadata.Name != c.task {
+		return refuse(CheckSpec, "spec %.12s is for problem %s task %s, not problem %s task %s", c.specHash,
+			c.spec.Spec.Problem, c.spec.Metadata.Name, str(c.h.Data, "problem"), c.task)
+	}
+	return nil
+}
+
+// loadHoldout finds the holdout the spec pins and, unless it has judged
+// HoldoutSlots hand-ins already, the slot this hand-in's run takes. A
+// holdout nobody stored, or one that can't be used, makes the hand-in
+// wait: why goes to the log, never on a verdict, because it can name the
+// hidden tests.
+func (c *handinCheck) loadHoldout(ctx context.Context) error {
+	pin := c.spec.Spec.Tests.Holdout
+	if pin == "" {
+		return nil
+	}
+	c.pinned = true
+	runs, err := c.w.byTask(ctx, "holdoutRuns", c.task)
+	if err != nil {
+		return err
+	}
+	taken := 0
+	for _, r := range runs {
+		if str(r.Data, "holdout") == pin {
+			taken++
+		}
+	}
+	if taken >= HoldoutSlots {
+		c.spent = true
+		return nil
+	}
+	c.slot = taken + 1
+	docs, err := c.w.byTask(ctx, "holdouts", c.task)
+	if err != nil {
+		return err
+	}
+	var unusable error
+	for i, d := range docs {
+		body := str(d.Data, "body")
+		if sha(body) != pin {
+			if str(d.Data, "hash") == pin {
+				unusable = errors.Join(unusable, fmt.Errorf("%s: its file's sha256 is %.12s, not the %.12s it says", d.Path, sha(body), pin))
+			}
+			continue // another holdout, or not what its writer said
+		}
+		h, err := c.useHoldout(filepath.Join(c.tmp, "holdout-"+strconv.Itoa(i)), body, d.Data["files"])
+		if err != nil {
+			unusable = errors.Join(unusable, fmt.Errorf("%s: %w", d.Path, err))
+			continue // another copy may have the right sources
+		}
+		c.holdout = &h
+		return nil
+	}
+	if unusable != nil {
+		return fmt.Errorf("%w: holdout %.12s of task %s can't be used: %w", errWaiting, pin, c.task, unusable)
+	}
+	return fmt.Errorf("%w: spec %.12s pins holdout %.12s, which nobody has stored for task %s", errWaiting, c.specHash, pin, c.task)
+}
+
+// useHoldout writes a holdout's file and sources into dir, and checks that
+// the spec can be checked with it.
+func (c *handinCheck) useHoldout(dir, body string, sources any) (problems.LoadedHoldout, error) {
+	file, err := writeFiles(dir, HoldoutFile, body, sources)
+	if err != nil {
+		return problems.LoadedHoldout{}, err
+	}
+	h, err := problems.LoadHoldout(file)
+	if err != nil {
+		return problems.LoadedHoldout{}, err
+	}
+	if err := c.spec.CheckHoldout(h); err != nil {
+		return problems.LoadedHoldout{}, err
+	}
+	return h, nil
+}
+
+// record writes the verdict, the holdout's run when hidden tests ran, and
+// verified on a pass, all in one transaction. It reports false when
+// another checker recorded a verdict first.
+func (w *Worker) record(ctx context.Context, c *handinCheck, res *Result, r *refusal) (bool, error) {
+	now := w.now().UTC().Format(time.RFC3339Nano)
+	v := map[string]any{"problem": str(c.h.Data, "problem"), "task": c.task, "handin": c.id, "specHash": c.specHash,
+		"outcome": "fail", "createdAt": now}
+	for _, k := range []string{"author", "agent"} {
+		if s := str(c.h.Data, k); s != "" {
+			v[k] = s
+		}
+	}
+	writes := []dataapi.BatchWrite{{Op: "create", Path: "verdicts/" + c.id, Data: v}}
+	if r != nil {
+		v["checks"] = []any{map[string]any{"name": r.check, "passed": false, "detail": r.detail}}
+	} else {
+		if err := verdictFields(v, res.Verdict); err != nil {
+			return false, err
+		}
+		if c.pinned {
+			hd := map[string]any{"ran": res.Hidden != nil}
+			if res.Hidden != nil {
+				hd["passed"] = res.Hidden.Passed
+			}
+			if c.spent {
+				hd["spent"] = true
+			}
+			v["holdout"] = hd
+		}
+		if res.Hidden != nil {
+			report, err := compactJSON(res.Hidden, maxBody)
+			if err != nil {
+				return false, err
+			}
+			writes = append(writes, dataapi.BatchWrite{Op: "create", Path: runPath(c.task, c.spec.Spec.Tests.Holdout, c.slot),
+				Data: map[string]any{"problem": str(c.h.Data, "problem"), "task": c.task, "handin": c.id,
+					"holdout": c.spec.Spec.Tests.Holdout, "slot": c.slot, "passed": res.Hidden.Passed, "report": report,
+					"createdAt": now}})
+		}
+		if res.Verdict.Passed {
+			v["outcome"] = "pass"
+			writes = append(writes, dataapi.BatchWrite{Op: "update", Path: c.h.Path, Data: map[string]any{"verified": true},
+				UpdateMask: []string{"verified"}})
+		}
+	}
+	res2, err := w.Data.Commit(ctx, writes...)
+	if err != nil {
+		var e *desk.Error
+		if errors.As(err, &e) && e.Status == http.StatusConflict && e.Path == "verdicts/"+c.id {
+			return false, nil
+		}
+		return false, fmt.Errorf("record the verdict on %s: %w", c.h.Path, err)
+	}
+	w.log().InfoContext(ctx, "verdict", "handin", c.h.Path, "task", c.task, "outcome", v["outcome"], "holdout", v["holdout"])
+	// Wait for the projection to show the writes, so the next hand-in's
+	// count of the holdout's runs includes this one.
+	var top uint64
+	for _, wr := range res2.Writes {
+		top = max(top, wr.Version)
+	}
+	if _, err := w.Data.GetAt(ctx, "verdicts/"+c.id, top); err != nil {
+		w.log().WarnContext(ctx, "read back the verdict", "handin", c.h.Path, "err", err)
+	}
+	return true, nil
+}
+
+// runPath is the document for a holdout's run in slot n: the task, the
+// holdout's hash, and n, so two runs can't take one slot.
+func runPath(task, holdout string, n int) string {
+	return "holdoutRuns/" + task + "-" + holdout[:16] + "-" + strconv.Itoa(n)
+}
+
+// maxBody is the most a verdict's JSON or a holdout's report may take on
+// its document.
+const maxBody = 256 << 10
+
+// verdictFields puts the verdict's gates, commits, runner and JSON on its
+// document.
+func verdictFields(doc map[string]any, v *problems.Verdict) error {
+	checks := make([]any, 0, len(v.Gates))
+	for _, g := range v.Gates {
+		c := map[string]any{"name": g.Name, "passed": g.Passed}
+		if g.Detail != "" {
+			c["detail"] = g.Detail
+		}
+		checks = append(checks, c)
+	}
+	doc["checks"] = checks
+	for k, s := range map[string]string{"base": v.Base, "head": v.Head, "patch": v.Patch.SHA256} {
+		if s != "" {
+			doc[k] = s
+		}
+	}
+	runner := map[string]any{"kind": v.Runner.Kind}
+	for k, s := range map[string]string{"image": v.Runner.Image, "go": v.Runner.Go} {
+		if s != "" {
+			runner[k] = s
+		}
+	}
+	doc["runner"] = runner
+	body, err := compactJSON(v, maxBody)
+	if err != nil {
+		return err
+	}
+	doc["body"] = body
+	return nil
+}
+
+// compactJSON is v as JSON in at most limit bytes: as it is when it fits,
+// then with only the tests that didn't pass, then with their output cut,
+// then with no tests at all.
+func compactJSON(v any, limit int) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil || len(b) <= limit {
+		return string(b), err
+	}
+	var tests *[]problems.TestResult
+	switch x := v.(type) {
+	case *problems.Verdict:
+		c := *x
+		v, tests = &c, &c.Tests
+	case *problems.HoldoutReport:
+		c := *x
+		v, tests = &c, &c.Tests
+	default:
+		return "", fmt.Errorf("%T is %d bytes of JSON, over %d", v, len(b), limit)
+	}
+	for step := 0; step < 3; step++ {
+		switch step {
+		case 0:
+			var failed []problems.TestResult
+			for _, t := range *tests {
+				if t.Result != "pass" {
+					failed = append(failed, t)
+				}
+			}
+			*tests = failed
+		case 1:
+			cut := make([]problems.TestResult, len(*tests))
+			for i, t := range *tests {
+				if len(t.Output) > 2<<10 {
+					t.Output = t.Output[:2<<10] + "\n[cut]"
+				}
+				cut[i] = t
+			}
+			*tests = cut
+		case 2:
+			*tests = nil
+		}
+		if b, err = json.Marshal(v); err != nil || len(b) <= limit {
+			return string(b), err
+		}
+	}
+	return "", fmt.Errorf("%T is %d bytes of JSON without its tests, over %d", v, len(b), limit)
+}
+
+// writeFiles writes a spec's or holdout's file and its sources into a new
+// directory dir, as they sit beside each other, and returns the file's
+// path. A source whose name would land outside dir, or on the file
+// itself, is refused.
+func writeFiles(dir, name, body string, sources any) (string, error) {
+	files := map[string]string{}
+	if sources != nil {
+		m, ok := sources.(map[string]any)
+		if !ok {
+			return "", errors.New("its files aren't a map of names to sources")
+		}
+		for k, v := range m {
+			s, ok := v.(string)
+			if !ok {
+				return "", fmt.Errorf("file %q isn't text", k)
+			}
+			files[k] = s
+		}
+	}
+	for k := range files {
+		if !filepath.IsLocal(filepath.FromSlash(k)) || path.Clean(k) == name {
+			return "", fmt.Errorf("file %q would land outside its directory", k)
+		}
+	}
+	files[name] = body
+	for k, s := range files {
+		p := filepath.Join(dir, filepath.FromSlash(k))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(dir, name), nil
+}
+
+func (w *Worker) due(p string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r, ok := w.later[p]
+	return !ok || !w.now().Before(r.at)
+}
+
+// failed puts the hand-in off: a minute, then twice as long after each
+// failure, up to an hour. It returns how many times it has failed.
+func (w *Worker) failed(p string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.later == nil {
+		w.later = map[string]retry{}
+	}
+	r := w.later[p]
+	r.failures++
+	wait := w.Retry
+	if wait <= 0 {
+		wait = time.Minute
+	}
+	for i := 1; i < r.failures && wait < time.Hour; i++ {
+		wait *= 2
+	}
+	r.at = w.now().Add(min(wait, time.Hour))
+	w.later[p] = r
+	return r.failures
+}
+
+func (w *Worker) done(p string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.later, p)
+}
+
+func (w *Worker) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
+}
+
+func (w *Worker) log() *slog.Logger {
+	if w.Log != nil {
+		return w.Log
+	}
+	return slog.Default()
+}
+
+func str(m map[string]any, k string) string {
+	s, _ := m[k].(string)
+	return s
+}
+
+func sha(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
