@@ -1,7 +1,7 @@
 // The data surface an app's seam module codes against. @flyerbase/web's
 // Flyerbase client satisfies it as is, and firestoreAdapter provides it over
 // firebase/firestore, so call sites stay the same while a slice moves.
-import type { Data, FilterShape, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, Data, FilterShape, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
 
 export type { Data, Unsubscribe, WhereOp, WriteOptions };
 
@@ -64,6 +64,9 @@ export interface QueryRef {
   startAfter(cursor: string): QueryRef;
   startAt(cursor: string): QueryRef;
   get(): Promise<QuerySnap>;
+  /** Aggregations from @flyerbase/web's count(), sum() and average(), computed by the store. */
+  aggregate<T extends Record<string, AggregateField>>(spec: T): Promise<{ data: AggregateSnapshot<T>["data"] }>;
+  count(): Promise<number>;
   onSnapshot(next: (snap: QuerySnap) => void, error?: (e: Error) => void, opts?: ListenOptions): Unsubscribe;
 }
 

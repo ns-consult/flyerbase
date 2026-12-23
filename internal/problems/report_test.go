@@ -1,0 +1,145 @@
+package problems
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func failedVerdict() *Verdict {
+	v := &Verdict{
+		Task:   "fix-add",
+		Base:   "0123456789abcdef0123456789abcdef01234567",
+		Patch:  PatchDigest{SHA256: strings.Repeat("ab", 32)},
+		Spec:   SpecDigest{SHA256: strings.Repeat("cd", 32)},
+		Runner: Runner{Kind: "ci", Go: "go1.26.0"},
+		Tests: []TestResult{
+			{Package: "./calc", Test: "TestAdd", Result: "pass", Elapsed: 0.01},
+			{Package: "./calc", Test: "TestAdd/negative", Result: "fail", Elapsed: 0.02,
+				Output: "add_test.go:9: Add(-1, -1) = 0, want -2\n</pre><script>alert(1)</script>"},
+		},
+		FailedPackages: []string{"example.com/calc/report"},
+	}
+	v.add(Gate{Name: GateApply, Passed: true})
+	v.add(Gate{Name: GateScope, Passed: true})
+	v.add(Gate{Name: GateMustPass, Detail: "TestAdd/negative failed"})
+	v.add(Gate{Name: GateKeepPassing, Passed: true})
+	return v
+}
+
+// pipes counts the unescaped pipes in a line: a table row with n cells has
+// n+1.
+func pipes(line string) int {
+	n := 0
+	for i := 0; i < len(line); i++ {
+		if line[i] == '|' && (i == 0 || line[i-1] != '\\') {
+			n++
+		}
+	}
+	return n
+}
+
+func TestMarkdown(t *testing.T) {
+	md := Markdown(failedVerdict())
+	for _, want := range []string{
+		"### Hand-in for `fix-add` failed",
+		"Base `0123456789ab`, patch `abababababab`, spec `cdcdcdcdcdcd`, checked by the `ci` runner with `go1.26.0`.",
+		"| apply | ✅ passed |",
+		"| must-pass | ❌ `TestAdd/negative failed` |",
+		"| `./calc` | `TestAdd` | ✅ `pass` | 0.01s |",
+		"| `./calc` | `TestAdd/negative` | ❌ `fail` | 0.02s |",
+		"<details><summary>./calc TestAdd/negative output</summary>",
+		"&lt;/pre&gt;&lt;script&gt;alert(1)&lt;/script&gt;</pre>",
+		"Packages that failed for another reason: `example.com/calc/report`.",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("summary lacks %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "TestAdd output") {
+		t.Errorf("a passing test's output is shown:\n%s", md)
+	}
+
+	v := failedVerdict()
+	v.Gates[2].Passed, v.Passed, v.Tests = true, true, v.Tests[:1]
+	if md := Markdown(v); !strings.Contains(md, "### Hand-in for `fix-add` passed") || strings.Contains(md, "<details>") {
+		t.Errorf("passing summary:\n%s", md)
+	}
+}
+
+// A hand-in names its own files and tests: none of them can add a link,
+// break a table row, close a code span or end the output block.
+func TestMarkdownEscapesTheHandIn(t *testing.T) {
+	v := failedVerdict()
+	v.Task = "fix|add"
+	v.Gates[1] = Gate{Name: GateScope, Detail: "[approved](https://example.com) | is protected; a`b``c is protected\n| x | y |"}
+	v.Tests[1].Test = "TestAdd/`|`"
+	v.Tests[1].Package = "./calc\n\n<b>bold</b>"
+	md := Markdown(v)
+	for _, line := range strings.Split(md, "\n") {
+		switch {
+		case strings.HasPrefix(line, "| Gate"), strings.HasPrefix(line, "| scope"), strings.HasPrefix(line, "| apply"),
+			strings.HasPrefix(line, "| must-pass"), strings.HasPrefix(line, "| keep-passing"):
+			if pipes(line) != 3 {
+				t.Errorf("gate row %q has %d cell borders, want 3", line, pipes(line))
+			}
+		case strings.HasPrefix(line, "| Package"), strings.HasPrefix(line, "| `"), strings.HasPrefix(line, "| ``"):
+			if pipes(line) != 5 {
+				t.Errorf("test row %q has %d cell borders, want 5", line, pipes(line))
+			}
+		}
+	}
+	for _, want := range []string{
+		"### Hand-in for `fix\\|add` failed",
+		"| scope | ❌ ```[approved](https://example.com) \\| is protected; a`b``c is protected \\| x \\| y \\|``` |",
+		"| `./calc <b>bold</b>` |",
+		"| `` TestAdd/`\\|` `` |",
+		"<summary>./calc &lt;b&gt;bold&lt;/b&gt; TestAdd/`|` output</summary>",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("summary lacks %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "\n\n<b>") || strings.Contains(md, "\n| x | y |") {
+		t.Errorf("hand-in text started its own block:\n%s", md)
+	}
+}
+
+func TestMarkdownStaysUnderTheSummaryLimit(t *testing.T) {
+	v := failedVerdict()
+	out := strings.Repeat("x", 4096)
+	v.Tests = nil
+	for i := range 300 {
+		v.Tests = append(v.Tests, TestResult{Package: "./calc", Test: fmt.Sprintf("TestCase%d", i), Result: "fail", Output: out})
+	}
+	md := Markdown(v)
+	if len(md) > maxSummary {
+		t.Fatalf("summary is %d bytes, over %d", len(md), maxSummary)
+	}
+	shown := strings.Count(md, "<details>")
+	if shown == 0 || !strings.Contains(md, fmt.Sprintf("The output of %d more tests is in the verdict.", 300-shown)) {
+		t.Fatalf("shows %d outputs and doesn't say how many are left out", shown)
+	}
+}
+
+func TestAnnotations(t *testing.T) {
+	v := failedVerdict()
+	v.Gates[1] = Gate{Name: GateScope, Detail: "a 100% hack\r\n::warning::fake, calc/add_test.go is protected"}
+	got := Annotations(v)
+	want := []string{
+		"::error title=problems check%3A scope gate failed::a 100%25 hack%0D%0A::warning::fake, calc/add_test.go is protected",
+		"::error title=problems check%3A must-pass gate failed::TestAdd/negative failed",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("Annotations =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, a := range got {
+		if strings.ContainsAny(a, "\r\n") {
+			t.Fatalf("%q spans lines, so the rest would be a command of its own", a)
+		}
+	}
+	v.Gates = []Gate{{Name: GateApply, Passed: true}}
+	if a := Annotations(v); len(a) != 0 {
+		t.Fatalf("a passing verdict has annotations %q", a)
+	}
+}

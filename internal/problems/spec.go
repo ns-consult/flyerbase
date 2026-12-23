@@ -146,6 +146,12 @@ func Load(file string) (Loaded, error) {
 	if err != nil {
 		return Loaded{}, err
 	}
+	return Parse(file, b)
+}
+
+// Parse validates a task spec read from elsewhere, such as the body the
+// desk stores with a spec; file names it and places its locked sources.
+func Parse(file string, b []byte) (Loaded, error) {
 	var t Task
 	if err := yaml.UnmarshalStrict(b, &t); err != nil {
 		return Loaded{}, fmt.Errorf("%w %s: %w", ErrSpec, file, err)

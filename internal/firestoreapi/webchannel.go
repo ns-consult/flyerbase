@@ -132,14 +132,10 @@ func (wc *webChannel) open(w http.ResponseWriter, r *http.Request, rpc string) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	auth := authHeader(r)
-	if auth == "" {
-		auth = headerFrom(form.Get("headers"), "authorization")
-	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	sid := hex.EncodeToString(b)
-	ctx, cancel := context.WithCancel(metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", auth)))
+	ctx, cancel := context.WithCancel(metadata.NewIncomingContext(context.Background(), callerMD(r, form.Get("headers"))))
 	sess := &wcSession{ctx: ctx, cancel: cancel, in: make(chan []byte, 64), notify: make(chan struct{})}
 	wc.mu.Lock()
 	wc.sessions[sid] = sess

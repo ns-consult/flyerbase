@@ -48,6 +48,7 @@ func (a *API) principal(r *http.Request) (Principal, error) {
 //	PATCH  /v1/documents/{path}?updateMask=a,b update fields
 //	DELETE /v1/documents/{path}                delete
 //	POST   /v1/query                           structured query
+//	POST   /v1/aggregate                       count, sum, avg over a query
 //	POST   /v1/search                          semantic search (vector index)
 //	POST   /v1/batch                           atomic batch of writes
 //	POST   /v1/transactions/commit             writes plus the reads they depend on
@@ -55,6 +56,7 @@ func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/documents/", a.serve)
 	mux.HandleFunc("POST /v1/query", a.serveQuery)
+	mux.HandleFunc("POST /v1/aggregate", a.serveAggregate)
 	mux.HandleFunc("POST /v1/search", a.serveSearch)
 	mux.HandleFunc("POST /v1/batch", a.serveCommit(false))
 	mux.HandleFunc("POST /v1/transactions/commit", a.serveCommit(true))
@@ -156,6 +158,27 @@ func (a *API) serveQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := a.Query(r.Context(), p, req)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, res)
+}
+
+func (a *API) serveAggregate(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	var req AggregateRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		fail(w, fmt.Errorf("%w: %w", ErrBadInput, err))
+		return
+	}
+	res, err := a.Aggregate(r.Context(), p, req)
 	if err != nil {
 		fail(w, err)
 		return

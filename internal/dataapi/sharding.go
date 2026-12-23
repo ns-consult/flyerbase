@@ -65,6 +65,15 @@ func (a *API) waitFor(ctx context.Context, minVersion uint64) error {
 	return a.Store.WaitForShard(ctx, v.Shard, v.Seq, a.readWait())
 }
 
+// WaitForShard waits, as long as a read with minVersion would, until the
+// projection has applied shard k's stream up to seq (0: no wait).
+func (a *API) WaitForShard(ctx context.Context, k int, seq uint64) error {
+	if seq == 0 {
+		return nil
+	}
+	return a.Store.WaitForShard(ctx, k, seq, a.readWait())
+}
+
 // appendBatch commits a batch to one log, or to one shard of a sharded
 // database, and returns API versions. A batch across shards is a bad
 // request (ADR-0013 rejects them for now).

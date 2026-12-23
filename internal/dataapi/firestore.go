@@ -57,7 +57,9 @@ func (a *API) firestorePlan(p Principal, top, coll string, limit int) (rules.Pla
 	if err != nil {
 		return rules.PlanRequest{}, fmt.Errorf("%w: no match statement covers %s", ErrDenied, coll)
 	}
-	fctx["limit"] = limit
+	if limit > 0 { // an aggregation without a limit has none, as request.query.limit
+		fctx["limit"] = limit
+	}
 	return rules.PlanRequest{
 		Subject: p.Ref(), Action: "list", ResourceType: typ, Context: fctx,
 		Parents: []rules.Ref{{Type: "Collection", ID: top}},

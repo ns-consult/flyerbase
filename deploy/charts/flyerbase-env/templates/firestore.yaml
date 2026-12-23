@@ -1,0 +1,70 @@
+{{- if .Values.firestore.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-firestore" -}}
+{{- if gt (int .Values.firestore.replicas) 1 }}
+{{- fail "firestore.replicas: one replica until issue #324 (transactions and WebChannel sessions live in memory)" }}
+{{- end }}
+# The Firestore-compatible endpoint (docs/firestore-api.md): unchanged
+# Firebase SDKs reach this env by pointing their host setting at it. gRPC
+# for the Admin, Android, Apple and Node SDKs; REST and WebChannel for the
+# web SDKs. Callers' tokens pass through to the Data API and realtime
+# gateway, which verify them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-firestore
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: grpc
+      port: 8091
+      targetPort: grpc
+      appProtocol: kubernetes.io/h2c
+    - name: http
+      port: 8092
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-firestore
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.firestore.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      # Listen and Write streams end with the pod; the SDKs reconnect.
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: firestore
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -grpc=:8091
+            - -http=:8092
+            - -flyerbase=http://flyerbase-data:8080
+            - -realtime=http://flyerbase-realtime:8080
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-firestore") .) | trim | nindent 12 }}
+          ports:
+            - name: grpc
+              containerPort: 8091
+            - name: http
+              containerPort: 8092
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+          resources:
+            {{- toYaml (.Values.firestore.resources | default .Values.resources) | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+{{- end }}
