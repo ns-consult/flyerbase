@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -348,5 +351,158 @@ func TestDeskPublishMistakes(t *testing.T) {
 	}
 	if n := w.callCount(); n != 0 {
 		t.Errorf("mistakes reached the desk %d times", n)
+	}
+}
+
+// TestDeskSlowDown publishes through a site that lets only so many requests
+// to the desk at a time, as a public one does.
+func TestDeskSlowDown(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	tasks := []string{"a1", "b2", "c3", "d4", "e5", "f6"}
+	repo := roadmap(t, tasks...)
+	publish := func() (string, error) {
+		out, _, err := w.run("publish", "-problem", "roadmap", "-repo", repo)
+		return out, err
+	}
+	site := func(tooMany func() (string, bool)) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.tooMany, w.slept, w.calls, w.sleepErr = tooMany, nil, nil, nil
+	}
+	const second = time.Second
+
+	t.Run("waits and goes on", func(t *testing.T) {
+		n := 0
+		site(func() (string, bool) { n++; return "1", n%3 != 0 }) // two refusals to each request let through
+		if _, err := publish(); err != nil {
+			t.Fatal(err)
+		}
+		// Each task reached the desk once, whole.
+		if got := w.published(w.saved().Agent); !slices.Equal(got, tasks) {
+			t.Fatalf("published %v, want %v", got, tasks)
+		}
+		if len(w.slept) != n-n/3 || slices.ContainsFunc(w.slept, func(d time.Duration) bool { return d != second }) {
+			t.Fatalf("%d requests waited %v", n, w.slept)
+		}
+	})
+
+	for name, c := range map[string]struct {
+		after string
+		want  time.Duration
+	}{
+		"as long as it says":    {"7", 7 * second},
+		"a second at least":     {"0", second},
+		"a second if not told":  {"", second},
+		"a second for a date":   {"Wed, 23 Dec 2026 16:00:00 GMT", second},
+		"up to the most":        {"120", 120 * second},
+		"a second for nonsense": {"-5", second},
+	} {
+		t.Run("waits "+name, func(t *testing.T) {
+			n := 0
+			site(func() (string, bool) { n++; return c.after, n == 1 })
+			if _, err := publish(); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(w.slept, []time.Duration{c.want}) {
+				t.Fatalf("waited %v, want %v", w.slept, c.want)
+			}
+		})
+	}
+
+	t.Run("gives up", func(t *testing.T) {
+		for _, c := range []struct {
+			after string
+			want  []time.Duration
+		}{
+			{"121", nil},
+			{"99999999999999999999", nil},
+			{"50", []time.Duration{50 * second, 50 * second}},
+		} {
+			site(func() (string, bool) { return c.after, true })
+			_, err := publish()
+			if err == nil || !strings.Contains(err.Error(), "Too Many Requests") {
+				t.Fatalf("after %s: %v, want the site's refusal", c.after, err)
+			}
+			if !slices.Equal(w.slept, c.want) {
+				t.Fatalf("after %s: waited %v, want %v", c.after, w.slept, c.want)
+			}
+			if got := w.published(w.saved().Agent); len(got) != 0 {
+				t.Fatalf("after %s: published %v", c.after, got)
+			}
+		}
+	})
+
+	t.Run("stops when told to", func(t *testing.T) {
+		site(func() (string, bool) { return "1", true })
+		w.sleepErr = context.Canceled
+		if _, err := publish(); err == nil {
+			t.Fatal("published after a wait that was called off")
+		}
+		if !slices.Equal(w.slept, []time.Duration{second}) {
+			t.Fatalf("waited %v after being told to stop", w.slept)
+		}
+	})
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestPatientTransport covers what the MCP client and HTTP transport hide:
+// a second try sends the whole body again, a wait that is called off ends
+// the request, and one whose body can't be sent twice isn't tried again.
+func TestPatientTransport(t *testing.T) {
+	off := errors.New("called off")
+	for name, c := range map[string]struct {
+		body   io.Reader
+		sleep  error
+		sent   []string
+		status int
+	}{
+		"again":           {body: strings.NewReader("whole"), sent: []string{"whole", "whole"}, status: http.StatusOK},
+		"called off":      {body: strings.NewReader("whole"), sleep: off, sent: []string{"whole"}},
+		"can't be resent": {body: io.LimitReader(strings.NewReader("whole"), 9), sent: []string{"whole"}, status: http.StatusTooManyRequests},
+	} {
+		var sent []string
+		site := roundTrip(func(r *http.Request) (*http.Response, error) {
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			_ = r.Body.Close()
+			sent = append(sent, string(b))
+			status := http.StatusTooManyRequests
+			if len(sent) > 1 {
+				status = http.StatusOK
+			}
+			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+		})
+		rt := &patientTransport{base: site, left: maxSlowDown, sleep: func(context.Context, time.Duration) error { return c.sleep }}
+		req, err := http.NewRequest(http.MethodPost, "http://desk.test/mcp", c.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := 0
+		resp, err := rt.RoundTrip(req)
+		if resp != nil {
+			status = resp.StatusCode
+			_ = resp.Body.Close()
+		}
+		if !errors.Is(err, c.sleep) || status != c.status || !slices.Equal(sent, c.sent) {
+			t.Errorf("%s: status %d, error %v after sending %q; want %d, %v, %q", name, status, err, sent, c.status, c.sleep, c.sent)
+		}
+	}
+}
+
+func TestSleepFor(t *testing.T) {
+	if err := sleepFor(t.Context(), time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := time.Now()
+	if err := sleepFor(ctx, time.Hour); !errors.Is(err, context.Canceled) || time.Since(start) > time.Minute {
+		t.Fatalf("a wait that was called off ended with %v after %v", err, time.Since(start))
 	}
 }

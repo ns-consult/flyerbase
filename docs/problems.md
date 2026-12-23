@@ -874,7 +874,9 @@ is wrong comes out at once: a spec that doesn't load or names another task
 than its directory, a test that doesn't match its pin. A spec file can be 64
 KiB, each of its tests 256 KiB, and the tests 512 KiB together. A task that
 the desk refuses doesn't hold up the others, and the command then exits with
-status 3.
+status 3. A public desk takes only so many requests at a time: when it says
+so, the desk commands wait as long as it asks and go on, for up to two
+minutes a call.
 
 Whoever publishes a spec is on the record as its writer, and nobody locks a
 spec that they or their agent wrote:

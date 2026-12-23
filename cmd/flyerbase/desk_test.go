@@ -45,6 +45,11 @@ type deskWorld struct {
 	allStale  bool            // the desk answers every token 401
 	calls     []deskCall
 	confirmed map[string]bool // cards the stand-in desk has locked
+	// tooMany, when set, says which requests the site in front of the desk
+	// answers 429, and after how long to try again.
+	tooMany  func() (retryAfter string, refuse bool)
+	slept    []time.Duration // the waits the commands made
+	sleepErr error           // what a wait ends with
 }
 
 type deskCall struct {
@@ -146,6 +151,11 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		return srv
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	w.desk = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if after, refuse := w.busy(); refuse {
+			rw.Header().Set("Retry-After", after)
+			http.Error(rw, "Too many requests. Slow down and try again.", http.StatusTooManyRequests)
+			return
+		}
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 			w.mu.Lock()
 			stale := w.allStale || w.refused[tok]
@@ -174,6 +184,23 @@ func briefFiles(problem string) map[string]string {
 		return map[string]string{desk.SpecFile: cliSpec(), "../escaped_test.go": cliLockedTest}
 	}
 	return map[string]string{desk.SpecFile: cliSpec(), "tests/double_test.go": cliLockedTest}
+}
+
+func (w *deskWorld) busy() (string, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.tooMany == nil {
+		return "", false
+	}
+	return w.tooMany()
+}
+
+// sleep stands in for a wait.
+func (w *deskWorld) sleep(_ context.Context, d time.Duration) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.slept = append(w.slept, d)
+	return w.sleepErr
 }
 
 func (w *deskWorld) clock() time.Time {
@@ -254,7 +281,7 @@ func (w *deskWorld) run(args ...string) (string, string, error) {
 func (w *deskWorld) runIn(stdin string, args ...string) (string, string, error) {
 	var out, errOut bytes.Buffer
 	d := &deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
-		getenv: func(k string) string { return w.env[k] }}
+		sleep: w.sleep, getenv: func(k string) string { return w.env[k] }}
 	err := d.run(append([]string{args[0], "-config", w.config}, args[1:]...))
 	return out.String(), errOut.String(), err
 }

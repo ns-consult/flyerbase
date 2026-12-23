@@ -42,7 +42,7 @@ jobs:
       - name: Ask the desk
         id: desk
         run: |
-          if curl -fsS -o /dev/null --retry 3 --retry-all-errors --max-time 20 "$DESK/healthz"; then
+          if curl -fsS -o /dev/null --retry 3 --retry-all-errors --max-time 20 "$DESK/problems/"; then
             echo "up=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning title=Nothing published::The desk at $DESK doesn't answer. Run this workflow again once it does."
