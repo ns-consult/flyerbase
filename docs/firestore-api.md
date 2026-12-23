@@ -123,6 +123,15 @@ the Data API can't express, is aggregated in the service from the documents.
 A sum is an integer whenever it is a whole number, since JSON doesn't say
 whether the summed values were doubles.
 
+A `Listen` target's resume token is its realtime listener's event id. The
+service sends it with `CURRENT` and after every change, and a target added
+with one (an SDK reconnecting) resumes the gateway listener from it: with
+nothing missed the target is current at once and no documents are resent,
+and missed changes arrive as changes unless the gateway has to send a new
+snapshot, which resets the target. A token the gateway can't read starts the
+target over. Read times are per stream and only move forward, but are not
+yet one consistent point across a stream's targets.
+
 ## SDK suites
 
 CI runs four suites of the Firebase SDKs, unchanged, against

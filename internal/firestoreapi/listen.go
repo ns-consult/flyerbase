@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
@@ -134,16 +135,49 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 	if err := l.send(targetChange(pb.TargetChange_ADD, id)); err != nil {
 		return err
 	}
-	resumed := len(t.GetResumeToken()) > 0
-	go l.follow(tctx, db, id, doc, q, resumed)
+	go l.follow(tctx, db, id, doc, q, string(t.GetResumeToken()))
 	return nil
 }
 
-// follow relays one realtime listener's events as Firestore watch changes,
-// reconnecting with a fresh snapshot when the gateway resets or expires it.
-func (l *listenStream) follow(ctx context.Context, db string, id int32, doc string, q *fbQuery, reset bool) {
+// eventSeq is an event id as one log position: on a sharded database a
+// query listener's ids hold one sequence per shard ("12.0.7.30"), and the
+// position every shard has passed is min * shards (ADR-0013).
+func eventSeq(id string) (uint64, bool) {
+	parts := strings.Split(id, ".")
+	var lo uint64
+	for i, p := range parts {
+		n, err := strconv.ParseUint(p, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		if i == 0 || n < lo {
+			lo = n
+		}
+	}
+	return lo * uint64(len(parts)), true
+}
+
+// tokenFor tells the SDK the target's resume token: the realtime event id
+// it has seen up to, which the gateway resumes from (Last-Event-ID).
+func (l *listenStream) tokenFor(id int32, token string) error {
+	return l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
+		TargetChangeType: pb.TargetChange_NO_CHANGE, TargetIds: []int32{id}, ResumeToken: []byte(token),
+	}}})
+}
+
+// follow relays one realtime listener's events as Firestore watch changes.
+// Resume tokens are the gateway's event ids: a target added with one, and
+// every reconnect after a dropped connection or an expired listener,
+// resumes from it, so the gateway sends a snapshot only when the target
+// missed changes it cannot replay. A token the gateway refuses (from
+// another server, say) starts over with a snapshot, as Firestore does.
+func (l *listenStream) follow(ctx context.Context, db string, id int32, doc string, q *fbQuery, token string) {
+	reset := token != "" // the SDK holds documents: a snapshot replaces them
+	current := false
 	for ctx.Err() == nil {
-		err := l.s.fb.listen(ctx, l.tok, doc, q, func(ev sseEvent) error {
+		seen := false
+		err := l.s.fb.listen(ctx, l.tok, doc, q, token, func(ev sseEvent) error {
+			seen = true
 			switch ev.Event {
 			case "snapshot":
 				var snap rtSnapshot
@@ -155,7 +189,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 						return err
 					}
 				}
-				reset = true
+				reset, current, token = true, true, ev.ID
 				for _, d := range snap.Documents {
 					if err := l.send(docChange(l.s.toDoc(db, d), id)); err != nil {
 						return err
@@ -179,17 +213,50 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				if c.More {
 					return nil
 				}
-				seq, err := strconv.ParseUint(ev.ID, 10, 64)
-				if err != nil {
+				token = ev.ID
+				seq, ok := eventSeq(ev.ID)
+				if !ok {
 					seq = c.Version
 				}
+				if current {
+					if err := l.tokenFor(id, token); err != nil {
+						return err
+					}
+				}
 				return l.consistent(seq)
-			case "reset", "expired":
+			case "sync":
+				seq, ok := eventSeq(ev.ID)
+				if !ok || seq == 0 {
+					return nil
+				}
+				token = ev.ID
+				if !current {
+					// Resumed with nothing to replay: the SDK's documents
+					// are the target's view as of the token.
+					current = true
+					if err := l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
+						TargetChangeType: pb.TargetChange_CURRENT, TargetIds: []int32{id},
+						ResumeToken: []byte(token), ReadTime: versionTime(seq),
+					}}}); err != nil {
+						return err
+					}
+				} else if err := l.tokenFor(id, token); err != nil {
+					return err
+				}
+				return l.consistent(seq)
+			case "reset":
+				token = ""
+				return errReconnect
+			case "expired":
 				return errReconnect
 			}
 			return nil
 		})
 		if errors.Is(err, errReconnect) || err == nil {
+			continue
+		}
+		if !seen && token != "" && status.Code(err) == codes.InvalidArgument {
+			token, reset = "", true
 			continue
 		}
 		if ctx.Err() != nil {

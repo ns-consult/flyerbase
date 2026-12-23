@@ -302,7 +302,7 @@ type sseEvent struct {
 
 // listen opens a realtime listener (doc or query) and sends its events to
 // fn until ctx ends or the stream closes.
-func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, fn func(sseEvent) error) error {
+func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, resume string, fn func(sseEvent) error) error {
 	v := url.Values{}
 	if doc != "" {
 		v.Set("doc", doc)
@@ -319,6 +319,9 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, fn f
 	}
 	if a := appCheck(ctx); a != "" {
 		req.Header.Set("X-Firebase-AppCheck", a)
+	}
+	if resume != "" {
+		req.Header.Set("Last-Event-ID", resume)
 	}
 	res, err := c.http.Do(req)
 	if err != nil {

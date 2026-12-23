@@ -30,7 +30,7 @@ Every event's `id` is a log sequence. The events are:
 
 **Resuming.** Reconnect with `Last-Event-ID: <id>` (or `?resumeAfter=<id>`). If
 nothing the listener follows was written after that sequence, the gateway sends
-no snapshot and continues. Otherwise, or if the commit log no longer holds the
+no snapshot: it sends `sync` at once and continues. Otherwise, or if the commit log no longer holds the
 sequence after it, it sends a new snapshot, which replaces the client's view.
 
 **Transactions.** Changes from one batch or transaction share a `transactionId`

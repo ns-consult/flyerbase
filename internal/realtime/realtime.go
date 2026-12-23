@@ -210,7 +210,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if fresh {
 		sse.send("snapshot", start, s)
 	} else {
-		fl.Flush()
+		// A resume that missed nothing: say so at once, as the WebSocket
+		// does, so the client knows it is current without waiting for a
+		// change or the next heartbeat.
+		sse.send("sync", start, start.sync())
 	}
 	attrs := metric.WithAttributes(attribute.String("stream", g.Scope.Stream()))
 	listeners.Add(ctx, 1, attrs)
