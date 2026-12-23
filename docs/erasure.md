@@ -90,7 +90,41 @@ flyerbase erase reapply -project acme -env prod -by ops@example.com 2026-12-01T0
 
 It prints one new request id per request it found, each with the same
 documents. Requests older than 30 days have no details left, so keep
-backups for less than that (#296 sets 21 days).
+backups for less than that.
+
+### Postgres backups
+
+`postgres.backup.enabled` backs the projection database up to Cloud
+Storage with the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/):
+WAL continuously and a base backup every day (`schedule`). Install the
+plugin next to the CloudNativePG operator first; it needs cert-manager.
+
+```yaml
+postgres:
+  backup:
+    enabled: true
+    destinationPath: gs://acme-backups/prod
+```
+
+Backups and their WAL are kept for `retentionDays` (21). Cloud Storage
+keeps deleted objects for `softDeleteDays` (7, the bucket default) more, so
+a backup is gone 28 days after it was taken, inside the 30 day window. The
+chart refuses a longer retention unless `allowPastErasureWindow` is set,
+and then old backups can hold erased data past the window. On GKE, grant
+the Kubernetes service account `{release}-pg` object access on the bucket;
+elsewhere set `credentialsSecret` to a Secret with a service account key
+under `credentials.json`.
+
+To restore, the runbook is:
+
+1. Create a new Cluster that bootstraps from the backup (`bootstrap.recovery`
+   with an `externalClusters` entry for the plugin, `serverName` the old
+   Cluster's name), with a recovery target time if needed. Note the time T
+   of the backup or target.
+2. Point `postgres.existingSecret` at the new Cluster's app Secret, or
+   rename it into place, and let the materializer catch up from the log.
+3. Run `flyerbase erase reapply` with T, as above, so every erasure since
+   T is applied to the restored rows again.
 
 ## Erasing a user: the personal data map
 
