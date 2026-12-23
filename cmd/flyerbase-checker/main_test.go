@@ -144,7 +144,7 @@ func TestRunOnce(t *testing.T) {
 	for _, refused := range []string{"tasks", "handins"} {
 		data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var q dataapi.QueryRequest
-			if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Query.Collection == refused {
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Collection == refused {
 				http.Error(w, `{"error":"no"}`, http.StatusForbidden)
 				return
 			}
