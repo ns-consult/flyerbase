@@ -130,7 +130,15 @@ func testErase(t *testing.T, shards int) {
 	if got := f.subjectMsgs(t, "posts/p1"); len(got) != 1 || got[0] != event.DocumentErased {
 		t.Fatalf("left on the subject: %v", got)
 	}
-	if _, err := f.api.Get(ctx, alice, "posts/p1", 0); !errors.Is(err, dataapi.ErrNotFound) {
+	// Read at the erased event's version: Erase waits for the log's durable
+	// readers, not for a projection read to reflect it.
+	erased := commitlog.Version{Seq: res.ErasedSeq}
+	if shards > 1 {
+		if erased.Shard, err = subject.ShardOf("posts/p1", shards); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.api.Get(ctx, alice, "posts/p1", erased.Encode(shards)); !errors.Is(err, dataapi.ErrNotFound) {
 		t.Fatalf("read after erasure: %v", err)
 	}
 	// Other documents are untouched, and the path can be created again.
