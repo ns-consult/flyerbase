@@ -49,7 +49,27 @@ type Pred interface {
 	sql(b *builder) (string, error)
 }
 
+// FilterPred is the predicate of a normalized filter, composite or not.
+func FilterPred(f Filter) Pred {
+	switch {
+	case f.Or != nil:
+		return Or(filterPreds(f.Or)...)
+	case f.And != nil:
+		return And(filterPreds(f.And)...)
+	}
+	return Cmp(f.Field, f.Op, f.Value)
+}
+
+func filterPreds(fs []Filter) []Pred {
+	out := make([]Pred, len(fs))
+	for i, f := range fs {
+		out[i] = FilterPred(f)
+	}
+	return out
+}
+
 // Cmp compares a field with a value using one of the filter operators.
+// The field DocumentID compares the document path with document paths.
 func Cmp(field, op string, value any) Pred { return cmp{field, op, value} }
 
 // And holds when every p holds. And() is true.
@@ -194,6 +214,9 @@ func jsonList(v any) ([]string, error) {
 }
 
 func (c cmp) sql(b *builder) (string, error) {
+	if c.field == DocumentID {
+		return c.pathSQL(b)
+	}
 	x, err := fieldExpr(c.field)
 	if err != nil {
 		return "", err
@@ -275,6 +298,34 @@ func (c cmp) sql(b *builder) (string, error) {
 	return "", fmt.Errorf("%w: operator %q", ErrInvalid, c.op)
 }
 
+// pathSQL compares the document path, in the order of the path tie-break key.
+func (c cmp) pathSQL(b *builder) (string, error) {
+	switch c.op {
+	case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe:
+		s, ok := c.value.(string)
+		if !ok {
+			return "", fmt.Errorf("%w: %s compares with a document path", ErrInvalid, DocumentID)
+		}
+		op := map[string]string{OpEq: "=", OpNe: "<>", OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">="}[c.op]
+		return fmt.Sprintf(`(path COLLATE "C" %s %s::text COLLATE "C")`, op, b.arg(s)), nil
+	case OpIn, OpNotIn:
+		var ps []string
+		for _, v := range asList(c.value) {
+			s, ok := v.(string)
+			if !ok {
+				return "", fmt.Errorf("%w: %s compares with document paths", ErrInvalid, DocumentID)
+			}
+			ps = append(ps, s)
+		}
+		in := fmt.Sprintf("path = ANY(%s::text[])", b.arg(ps))
+		if c.op == OpNotIn {
+			return "(NOT " + in + ")", nil
+		}
+		return "(" + in + ")", nil
+	}
+	return "", fmt.Errorf("%w: %s cannot filter on %s", ErrInvalid, c.op, DocumentID)
+}
+
 func (j junction) sql(b *builder) (string, error) {
 	if len(j.preds) == 0 {
 		return map[string]string{"AND": "true", "OR": "false"}[j.op], nil
@@ -314,7 +365,8 @@ func (c constant) sql(*builder) (string, error) {
 }
 
 // Compiled is a query ready to run. Rows have columns path, data, seq, then
-// one JSON value per order field, which make up the next cursor.
+// one JSON value per order field (OrderBy: the query's FieldOrders), which
+// make up the next cursor with the path.
 type Compiled struct {
 	SQL     string
 	Args    []any
@@ -343,7 +395,7 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 	}
 	preds := make([]Pred, 0, len(q.Where)+1)
 	for _, f := range q.Where {
-		preds = append(preds, Cmp(f.Field, f.Op, f.Value))
+		preds = append(preds, FilterPred(f))
 	}
 	if extra != nil {
 		preds = append(preds, extra)
@@ -362,7 +414,8 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 	}
 	var keys []key
 	cols := []string{"path", "data", "seq"}
-	for _, o := range q.OrderBy {
+	fields := q.FieldOrders()
+	for _, o := range fields {
 		x, _ := fieldExpr(o.Field)
 		where = append(where, x+" IS NOT NULL") // ordering leaves out missing fields
 		cols = append(cols, x)
@@ -371,15 +424,14 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 			key{"fb_str(" + x + `) COLLATE "C"`, o.Desc()},
 			key{x, o.Desc()})
 	}
-	lastDesc := len(q.OrderBy) > 0 && q.OrderBy[len(q.OrderBy)-1].Desc()
-	keys = append(keys, key{`path COLLATE "C"`, lastDesc})
+	keys = append(keys, key{`path COLLATE "C"`, q.PathDesc()})
 
 	if tok := q.StartAt + q.StartAfter; tok != "" {
 		c, err := DecodeCursor(tok)
 		if err != nil {
 			return Compiled{}, err
 		}
-		if len(c.Values) != len(q.OrderBy) {
+		if len(c.Values) != len(fields) {
 			return Compiled{}, fmt.Errorf("%w: cursor does not match the query's order", ErrInvalid)
 		}
 		var vals []string
@@ -416,5 +468,5 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 	}
 	sql := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d",
 		strings.Join(cols, ", "), table, strings.Join(where, "\n  AND "), strings.Join(order, ", "), q.Limit)
-	return Compiled{SQL: sql, Args: b.args, OrderBy: q.OrderBy}, nil
+	return Compiled{SQL: sql, Args: b.args, OrderBy: fields}, nil
 }

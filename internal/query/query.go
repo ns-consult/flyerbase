@@ -61,12 +61,49 @@ type Query struct {
 	StartAfter string `json:"startAfter,omitempty"`
 }
 
-// Filter compares a field with a value.
+// Filter compares a field with a value, or combines filters: a composite
+// filter sets exactly one of Or and And, and no field. Field may be
+// DocumentID to filter on the document path.
 type Filter struct {
-	Field string `json:"field"`
-	Op    string `json:"op"`
-	Value any    `json:"value"`
+	Field string   `json:"field,omitempty"`
+	Op    string   `json:"op,omitempty"`
+	Value any      `json:"value,omitempty"`
+	Or    []Filter `json:"or,omitempty"`
+	And   []Filter `json:"and,omitempty"`
 }
+
+// MarshalJSON writes a field filter's value even when it is null, and a
+// composite filter without field keys.
+func (f Filter) MarshalJSON() ([]byte, error) {
+	if f.IsComposite() {
+		type composite struct {
+			Or  []Filter `json:"or,omitempty"`
+			And []Filter `json:"and,omitempty"`
+		}
+		return json.Marshal(composite{f.Or, f.And})
+	}
+	type field struct {
+		Field string `json:"field"`
+		Op    string `json:"op"`
+		Value any    `json:"value"`
+	}
+	return json.Marshal(field{f.Field, f.Op, f.Value})
+}
+
+// IsComposite reports whether f combines other filters.
+func (f Filter) IsComposite() bool { return f.Or != nil || f.And != nil }
+
+// DocumentID is the field name that filters and orders by the document
+// path, as Firestore's FieldPath.documentId(). Its values are document
+// paths; in a collection query a bare document id is taken as one in that
+// collection. Paths order as strings in code point order, which within one
+// collection is Firestore's order of document ids.
+const DocumentID = "__name__"
+
+// MaxDisjunctions is Firestore's limit on a query's filters in disjunctive
+// normal form, where each value of an in or array-contains-any filter
+// counts as a disjunction.
+const MaxDisjunctions = 30
 
 // Order sorts by a field.
 type Order struct {
@@ -253,35 +290,242 @@ func (q Query) Normalize() (_ Query, err error) {
 		}
 		ordered[o.Field] = true
 	}
-	arrayOps := 0
-	q.Where = slices.Clone(q.Where)
-	for i, f := range q.Where {
-		if q.Where[i].Field, err = canonicalField(f.Field); err != nil {
-			return q, err
-		}
-		f.Field = q.Where[i].Field
-		switch f.Op {
-		case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe, OpArrayContains:
-		case OpIn, OpNotIn, OpArrayContainsAny:
-			vs, ok := f.Value.([]any)
-			if !ok || len(vs) == 0 || len(vs) > MaxInValues {
-				return q, fmt.Errorf("%w: %s on %q needs a list of 1 to %d values", ErrInvalid, f.Op, f.Field, MaxInValues)
+	n := normalizer{q: &q, ordered: ordered}
+	if q.Where, err = n.filters(q.Where); err != nil {
+		return q, err
+	}
+	if n.notIn && n.disjunctive {
+		return q, fmt.Errorf("%w: not-in cannot be combined with or, in or array-contains-any", ErrInvalid)
+	}
+	dnf, err := disjuncts(q.Where)
+	if err != nil {
+		return q, err
+	}
+	for _, conj := range dnf {
+		arrayOps := 0
+		for _, f := range conj {
+			if f.Op == OpArrayContains || f.Op == OpArrayContainsAny {
+				arrayOps++
 			}
-		default:
-			return q, fmt.Errorf("%w: operator %q", ErrInvalid, f.Op)
 		}
-		if f.Op == OpArrayContains || f.Op == OpArrayContainsAny {
-			arrayOps++
-		}
-		if isInequality(f.Op) && !ordered[f.Field] {
-			q.OrderBy = append(q.OrderBy, Order{Field: f.Field, Direction: "asc"})
-			ordered[f.Field] = true
+		if arrayOps > 1 {
+			return q, fmt.Errorf("%w: at most one array-contains or array-contains-any filter in each disjunction", ErrInvalid)
 		}
 	}
-	if arrayOps > 1 {
-		return q, fmt.Errorf("%w: at most one array-contains or array-contains-any filter", ErrInvalid)
+	// Inequality fields are ordered after the explicit orders, as in
+	// Firestore. The document path always breaks ties, so an inequality on
+	// it needs no order of its own.
+	// An explicit last order by DocumentID stays last.
+	var byID []Order
+	if k := len(q.OrderBy); k > 0 && q.OrderBy[k-1].Field == DocumentID {
+		q.OrderBy, byID = q.OrderBy[:k-1], slices.Clone(q.OrderBy[k-1:])
+	}
+	for _, f := range n.inequalities {
+		if !ordered[f] {
+			q.OrderBy = append(q.OrderBy, Order{Field: f, Direction: "asc"})
+			ordered[f] = true
+		}
+	}
+	q.OrderBy = append(q.OrderBy, byID...)
+	for i, o := range q.OrderBy {
+		if o.Field == DocumentID && i != len(q.OrderBy)-1 {
+			return q, fmt.Errorf("%w: an order by %s must be the last order", ErrInvalid, DocumentID)
+		}
 	}
 	return q, nil
+}
+
+type normalizer struct {
+	q            *Query
+	ordered      map[string]bool
+	inequalities []string
+	notIn        bool
+	disjunctive  bool // an or, in or array-contains-any filter
+}
+
+// filters validates and canonicalizes a list of filters, recursively.
+func (n *normalizer) filters(fs []Filter) ([]Filter, error) {
+	if fs == nil {
+		return nil, nil
+	}
+	out := make([]Filter, len(fs))
+	for i, f := range fs {
+		var err error
+		if out[i], err = n.filter(f); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (n *normalizer) filter(f Filter) (Filter, error) {
+	if f.IsComposite() {
+		if f.Field != "" || f.Op != "" || f.Value != nil || (f.Or != nil && f.And != nil) {
+			return f, fmt.Errorf("%w: a composite filter has either or or and, and no field, op or value", ErrInvalid)
+		}
+		subs := f.Or
+		if subs == nil {
+			subs = f.And
+		}
+		if len(subs) == 0 {
+			return f, fmt.Errorf("%w: an empty composite filter", ErrInvalid)
+		}
+		if len(f.Or) > 1 {
+			n.disjunctive = true
+		}
+		out, err := n.filters(subs)
+		if err != nil {
+			return f, err
+		}
+		if f.Or != nil {
+			return Filter{Or: out}, nil
+		}
+		return Filter{And: out}, nil
+	}
+	var err error
+	if f.Field, err = canonicalField(f.Field); err != nil {
+		return f, err
+	}
+	switch f.Op {
+	case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe, OpArrayContains:
+	case OpIn, OpNotIn, OpArrayContainsAny:
+		vs, ok := f.Value.([]any)
+		if !ok || len(vs) == 0 || len(vs) > MaxInValues {
+			return f, fmt.Errorf("%w: %s on %q needs a list of 1 to %d values", ErrInvalid, f.Op, f.Field, MaxInValues)
+		}
+		if f.Op == OpNotIn {
+			n.notIn = true
+		} else {
+			n.disjunctive = true
+		}
+	default:
+		return f, fmt.Errorf("%w: operator %q", ErrInvalid, f.Op)
+	}
+	if f.Field == DocumentID {
+		if f, err = n.documentIDFilter(f); err != nil {
+			return f, err
+		}
+	}
+	if isInequality(f.Op) && f.Field != DocumentID && !slices.Contains(n.inequalities, f.Field) {
+		n.inequalities = append(n.inequalities, f.Field)
+	}
+	return f, nil
+}
+
+// documentIDFilter checks a filter on DocumentID and turns its values into
+// document paths.
+func (n *normalizer) documentIDFilter(f Filter) (Filter, error) {
+	if f.Op == OpArrayContains || f.Op == OpArrayContainsAny {
+		return f, fmt.Errorf("%w: %s cannot filter on %s", ErrInvalid, f.Op, DocumentID)
+	}
+	toPath := func(v any) (string, error) {
+		s, ok := v.(string)
+		s = strings.Trim(s, "/")
+		if !ok || s == "" {
+			return "", fmt.Errorf("%w: %s filters take document paths or ids, not %v", ErrInvalid, DocumentID, v)
+		}
+		if !strings.Contains(s, "/") {
+			if n.q.IsGroup() {
+				return "", fmt.Errorf("%w: a collection group query filters %s by a full document path, not the id %q", ErrInvalid, DocumentID, s)
+			}
+			s = n.q.Collection + "/" + s
+		}
+		if segs := strings.Split(s, "/"); len(segs)%2 != 0 || slices.Contains(segs, "") {
+			return "", fmt.Errorf("%w: %q is not a document path", ErrInvalid, s)
+		}
+		return s, nil
+	}
+	if vs, ok := f.Value.([]any); ok && (f.Op == OpIn || f.Op == OpNotIn) {
+		out := make([]any, len(vs))
+		for i, v := range vs {
+			p, err := toPath(v)
+			if err != nil {
+				return f, err
+			}
+			out[i] = p
+		}
+		f.Value = out
+		return f, nil
+	}
+	p, err := toPath(f.Value)
+	f.Value = p
+	return f, err
+}
+
+// disjuncts expands ANDed filters into disjunctive normal form: a list of
+// conjunctions of field filters, ORed. It fails once the form, counting
+// each in and array-contains-any value as a disjunction, would pass
+// MaxDisjunctions.
+func disjuncts(fs []Filter) ([][]Filter, error) {
+	out := [][]Filter{nil}
+	for _, f := range fs {
+		var alts [][]Filter
+		switch {
+		case f.Or != nil:
+			for _, sub := range f.Or {
+				d, err := disjuncts([]Filter{sub})
+				if err != nil {
+					return nil, err
+				}
+				alts = append(alts, d...)
+			}
+		case f.And != nil:
+			d, err := disjuncts(f.And)
+			if err != nil {
+				return nil, err
+			}
+			alts = d
+		default:
+			alts = [][]Filter{{f}}
+		}
+		if len(out)*len(alts) > MaxDisjunctions {
+			return nil, errTooManyDisjunctions
+		}
+		next := make([][]Filter, 0, len(out)*len(alts))
+		for _, a := range out {
+			for _, b := range alts {
+				next = append(next, append(slices.Clip(a), b...))
+			}
+		}
+		out = next
+	}
+	count := 0
+	for _, conj := range out {
+		c := 1
+		for _, f := range conj {
+			if f.Op == OpIn || f.Op == OpArrayContainsAny {
+				c *= len(asList(f.Value))
+			}
+		}
+		if count += c; count > MaxDisjunctions {
+			return nil, errTooManyDisjunctions
+		}
+	}
+	return out, nil
+}
+
+var errTooManyDisjunctions = fmt.Errorf("%w: the filters make more than %d disjunctions in disjunctive normal form", ErrInvalid, MaxDisjunctions)
+
+// Disjuncts returns a normalized query's filters in disjunctive normal form.
+func (q Query) Disjuncts() [][]Filter {
+	d, _ := disjuncts(q.Where)
+	return d
+}
+
+// FieldOrders are the orders by document fields, leaving out an order by
+// DocumentID. Cursors carry one value for each.
+func (q Query) FieldOrders() []Order {
+	if n := len(q.OrderBy); n > 0 && q.OrderBy[n-1].Field == DocumentID {
+		return q.OrderBy[:n-1]
+	}
+	return q.OrderBy
+}
+
+// PathDesc reports whether the document path, the last key of the order,
+// sorts descending: as an order by DocumentID says, else as the last order.
+func (q Query) PathDesc() bool {
+	n := len(q.OrderBy)
+	return n > 0 && q.OrderBy[n-1].Desc()
 }
 
 // Cursor is a position in a query's order: the order fields' values of a

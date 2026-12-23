@@ -9,7 +9,7 @@ const cases = JSON.parse(
   readFileSync(new URL("../../../../internal/query/testdata/match_cases.json", import.meta.url), "utf8"),
 ) as {
   fieldPaths: { in: string; segs?: string[]; canonical?: string; error?: boolean }[];
-  match: (Omit<QueryShape, "collection"> & { data: Record<string, unknown>; want: boolean })[];
+  match: (Omit<QueryShape, "collection"> & { path?: string; data: Record<string, unknown>; want: boolean })[];
   compare: (Omit<QueryShape, "collection"> & {
     a: [string, Record<string, unknown>];
     b: [string, Record<string, unknown>];
@@ -18,7 +18,7 @@ const cases = JSON.parse(
 };
 
 test("client-side matching agrees with the server's case table", () => {
-  cases.match.forEach((c, i) => assert.equal(matches({ collection: "c", ...c }, c.data), c.want, `match ${i}`));
+  cases.match.forEach((c, i) => assert.equal(matches({ collection: "c", ...c }, c.path ?? "c/doc", c.data), c.want, `match ${i}`));
 });
 
 test("client-side ordering agrees with the server's case table", () => {
@@ -38,4 +38,11 @@ test("field paths parse as the server parses them", () => {
     assert.equal(formatFieldPath(segs), c.canonical, c.in);
   }
   assert.equal(fieldPath("address", "zip code"), "address.`zip code`");
+});
+
+test("or, and and documentId build the Data API's filters", async () => {
+  const { or, and, filter, documentId } = await import("../src/index.js");
+  assert.deepEqual(or(filter("a", "==", 1), and(filter(documentId(), "in", ["x"]))), {
+    or: [{ field: "a", op: "==", value: 1 }, { and: [{ field: "__name__", op: "in", value: ["x"] }] }],
+  });
 });

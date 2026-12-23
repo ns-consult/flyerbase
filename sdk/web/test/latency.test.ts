@@ -27,7 +27,7 @@ function fakeBackend() {
       const q = url.searchParams.get("query");
       const coll = q ? (JSON.parse(q).collection as string) : undefined;
       const match = (p: string, data?: Record<string, unknown>) =>
-        doc ? p === doc : p.startsWith(coll + "/") && (data === undefined || matches(JSON.parse(q!), data));
+        doc ? p === doc : p.startsWith(coll + "/") && (data === undefined || matches(JSON.parse(q!), p, data));
       const limit = q ? (JSON.parse(q).limit as number | undefined) : undefined;
       const initial = [...docs]
         .filter(([p, d]) => match(p, d.data))

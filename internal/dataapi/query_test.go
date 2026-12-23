@@ -79,6 +79,17 @@ func TestQueryThroughAPI(t *testing.T) {
 		t.Fatalf("%d %v", st, out)
 	}
 
+	// OR and document id filters (#319); the rules still hold bob's draft back.
+	st, out = f.query(t, "alice", map[string]any{
+		"collection": "posts", "limit": 10, "orderBy": []any{map[string]any{"field": "__name__", "direction": "desc"}},
+		"where": []any{map[string]any{"or": []any{
+			map[string]any{"field": "owner", "op": "==", "value": "alice"},
+			map[string]any{"field": "__name__", "op": "==", "value": "b1"}}}},
+	})
+	if st != 200 || docPaths(out) != "posts/a2,posts/a1" {
+		t.Fatalf("%d %v", st, out)
+	}
+
 	// Paging carries a cursor.
 	st, out = f.query(t, "alice", map[string]any{
 		"collection": "posts", "limit": 1,

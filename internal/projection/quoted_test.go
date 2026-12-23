@@ -58,7 +58,7 @@ func TestQuotedFieldPaths(t *testing.T) {
 			}
 			for _, d := range r.Docs {
 				nq, _ := c.q.Normalize()
-				if !query.Match(nq, d.Data) {
+				if !query.Match(nq, d.Path, d.Data) {
 					t.Errorf("Match disagrees with SQL on %s", d.Path)
 				}
 			}
