@@ -165,6 +165,11 @@ polling. CI also runs them through three replicas behind Envoy, set up as
 the gateway routes them, and kills one replica mid-run
 ([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
 
+The [Android](../test/firebase-android/README.md) and
+[Apple](../test/firebase-apple/README.md) SDKs, also unchanged, run a smoke
+test over gRPC when the endpoint changes, and weekly: writes and reads,
+queries, contending transactions and a listener with local writes.
+
 ## Compatibility
 
 The Firebase JS SDK's own Firestore integration tests run weekly against
