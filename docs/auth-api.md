@@ -296,7 +296,12 @@ metadata:
   namespace: fb-demo-dev
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: flyerbase-auth-pods}
 subjects:
-  - {kind: ServiceAccount, name: default, namespace: identity}
+  - {kind: ServiceAccount, name: auth-api, namespace: identity}
 ```
 
 Answers are cached by pod uid, since a pod's revision never changes.
+
+The hosted demo runs with it on: `deploy/identity/auth-pods.yaml` gives the
+Auth API its own service account and the ClusterRole, and
+`deploy/demo/auth-pods.yaml` binds it in `fb-demo-dev`. Everywhere else it
+is off unless you pass the flag.

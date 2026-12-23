@@ -10,6 +10,7 @@ resources:
   - seaweedfs.yaml
   - publisher.yaml
   - flyer-demo.yaml
+  - auth-pods.yaml
 
 configurations:
   - function-images.yaml

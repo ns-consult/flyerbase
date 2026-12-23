@@ -1,0 +1,14 @@
+# Lets the Auth API (identity/auth-api) read the demo's function pods, to put
+# their revision in workload tokens (deploy/identity/auth-pods.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-auth-pods
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: flyerbase-auth-pods
+subjects:
+  - kind: ServiceAccount
+    name: auth-api
+    namespace: identity
