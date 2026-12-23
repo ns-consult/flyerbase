@@ -126,7 +126,17 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 				}
 				return seqs, nil
 			}
-			if isSubjectBusy(err) {
+			if apiErr.ErrorCode == errCodeBatchIncomplete {
+				// The stream still had this batch open from an attempt whose
+				// answer came too late, or lost part of it. It has dropped
+				// it now, so the next attempt starts afresh. Attempts share
+				// the batch's id for that: under one of its own, each would
+				// leave a batch open that counts toward the most a stream
+				// takes, until it times out.
+				lastErr = ErrBusy
+				continue
+			}
+			if isSubjectBusy(err) || apiErr.ErrorCode == errCodeBatchesInFlight {
 				lastErr = ErrBusy
 				if busy++; busy%maxBusyRetries == 0 {
 					continue
@@ -154,6 +164,16 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 // message id that is already in the stream (within its Duplicates window).
 // Nothing of the batch is written.
 const errCodeBatchDuplicate = 10201
+
+// JetStream's answers to a batch it did not take. Nothing of it is written.
+const (
+	// errCodeBatchIncomplete: its messages did not come one after another,
+	// such as when a second attempt starts while the first is still open.
+	errCodeBatchIncomplete = 10176
+	// errCodeBatchesInFlight: the stream has as many batches open as it
+	// takes at a time, which is 50 unless the server is set up otherwise.
+	errCodeBatchesInFlight = 10210
+)
 
 // findBatch returns the sequences at which writes' message ids were stored.
 func (l *Log) findBatch(ctx context.Context, writes []Write) ([]uint64, error) {

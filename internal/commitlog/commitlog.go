@@ -29,11 +29,11 @@ var ErrConflict = errors.New("document version conflict")
 var ErrUnknownOutcome = errors.New("write outcome unknown")
 
 // ErrBusy means the append was refused for as long as it was retried because
-// another message to the same document was still being replicated, as when
-// the stream leader has lost its followers. Nothing was written and nothing
-// says the document changed, so it is not a conflict: the same append can
-// be sent again.
-var ErrBusy = errors.New("document busy: another write to it is still being replicated")
+// the log was still busy with others: with one to the same document, as when
+// the stream leader has lost its followers, or with as many batches as a
+// stream takes at a time. Nothing was written and nothing says the document
+// changed, so it is not a conflict: the same append can be sent again.
+var ErrBusy = errors.New("the commit log is busy with other writes")
 
 // ErrFull means JetStream refused the append because its storage is full:
 // nothing was written. Writes work again once storage is freed (commit log
