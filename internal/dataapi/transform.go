@@ -89,23 +89,36 @@ func checkTransforms(ts []Transform, mask []string) error {
 
 // applyTransforms changes doc in place and returns each transform's
 // result: the new value, or nil for the array transforms, as Firestore.
-func applyTransforms(doc map[string]any, ts []Transform, now time.Time) []any {
+//
+// typeOf is a field's type before the transforms: a value of type double may
+// be a NaN or an infinity (ADR-0016). A numeric result that is one is
+// spelled as documents spell them; doubles lists those fields' type map keys.
+func applyTransforms(doc map[string]any, typeOf func(segs []string) string, ts []Transform, now time.Time) (results []any, doubles []string) {
 	out := make([]any, len(ts))
 	for i, t := range ts {
 		segs := fieldSegs(t.Field)
 		cur, _ := lookupPath(doc, segs)
+		if f, ok := query.ParseDouble(cur); ok && typeOf(segs) == TypeDouble {
+			cur = f
+		}
 		var next any
+		var num float64
+		numeric := false
 		switch t.Op {
 		case TransformServerTimestamp:
 			next = now.UTC().Format(timestampLayout)
 		case TransformIncrement:
 			c, _ := cur.(float64)
-			next = c + t.Value.(float64)
+			num, numeric = c+t.Value.(float64), true
 		case TransformMaximum, TransformMinimum:
-			v := t.Value.(float64)
-			next = v
-			if c, ok := cur.(float64); ok && (t.Op == TransformMaximum) == (c > v) {
-				next = c
+			num, numeric = t.Value.(float64), true
+			if c, ok := cur.(float64); ok {
+				// With a NaN on either side both give NaN, as Firestore does.
+				if t.Op == TransformMaximum {
+					num = max(c, num)
+				} else {
+					num = min(c, num)
+				}
 			}
 		case TransformArrayUnion:
 			arr, _ := cur.([]any)
@@ -126,12 +139,17 @@ func applyTransforms(doc map[string]any, ts []Transform, now time.Time) []any {
 			}
 			next = nonNil(kept)
 		}
+		if numeric {
+			if next = query.SpellDouble(num); next != any(num) {
+				doubles = append(doubles, query.FormatTypePath(segs))
+			}
+		}
 		setPath(doc, segs, next)
 		if t.Op != TransformArrayUnion && t.Op != TransformArrayRemove {
 			out[i] = next
 		}
 	}
-	return out
+	return out, doubles
 }
 
 func nonNil(a []any) []any {

@@ -601,8 +601,12 @@ func (s *server) aggregateInDB(st pb.Firestore_RunAggregationQueryServer, p plan
 // integer, sum an integer when it is a whole number that fits (the Data API
 // sums exactly, and JSON doesn't say whether the summed values were
 // doubles), avg a double, and an avg over no documents is null.
-func aggValue(op string, n json.Number) *pb.Value {
-	if n == "" {
+func aggValue(op string, v any) *pb.Value {
+	if f, ok := query.ParseDouble(v); ok {
+		return &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: f}}
+	}
+	n, ok := v.(json.Number)
+	if !ok {
 		return &pb.Value{ValueType: &pb.Value_NullValue{}}
 	}
 	if op != "avg" {

@@ -77,4 +77,38 @@ func TestNonFiniteDoubles(t *testing.T) {
 	if got := run(pb.StructuredQuery_UnaryFilter_IS_NOT_NAN); len(got) != 3 {
 		t.Errorf("IS_NOT_NAN: %v", got)
 	}
+
+	// Sums, averages and numeric transforms take them as numbers.
+	x := &pb.StructuredQuery_FieldReference{FieldPath: "x"}
+	ast, err := g.RunAggregationQuery(ctx, &pb.RunAggregationQueryRequest{Parent: root,
+		QueryType: &pb.RunAggregationQueryRequest_StructuredAggregationQuery{StructuredAggregationQuery: &pb.StructuredAggregationQuery{
+			QueryType: &pb.StructuredAggregationQuery_StructuredQuery{StructuredQuery: &pb.StructuredQuery{
+				From: []*pb.StructuredQuery_CollectionSelector{{CollectionId: "notes"}}}},
+			Aggregations: []*pb.StructuredAggregationQuery_Aggregation{
+				{Alias: "sum", Operator: &pb.StructuredAggregationQuery_Aggregation_Sum_{Sum: &pb.StructuredAggregationQuery_Aggregation_Sum{Field: x}}},
+				{Alias: "avg", Operator: &pb.StructuredAggregationQuery_Aggregation_Avg_{Avg: &pb.StructuredAggregationQuery_Aggregation_Avg{Field: x}}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar, err := ast.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"sum", "avg"} {
+		if v := ar.GetResult().GetAggregateFields()[a]; !math.IsNaN(v.GetDoubleValue()) {
+			t.Errorf("%s: %v, want NaN", a, v)
+		}
+	}
+	res, err := g.Commit(ctx, &pb.CommitRequest{Database: db, Writes: []*pb.Write{{
+		Operation:  &pb.Write_Update{Update: &pb.Document{Name: root + "/notes/nan"}},
+		UpdateMask: &pb.DocumentMask{},
+		UpdateTransforms: []*pb.DocumentTransform_FieldTransform{{FieldPath: "x",
+			TransformType: &pb.DocumentTransform_FieldTransform_Minimum{Minimum: &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: 5}}}}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := res.GetWriteResults()[0].GetTransformResults()[0]; !math.IsNaN(v.GetDoubleValue()) {
+		t.Errorf("minimum with NaN: %v", v)
+	}
 }

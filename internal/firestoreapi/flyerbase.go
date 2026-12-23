@@ -110,8 +110,9 @@ type fbAggregateRequest struct {
 }
 
 type fbAggregateResult struct {
-	Result map[string]json.Number `json:"result"`
-	ReadAt uint64                 `json:"readAt"`
+	// A number, null, or a string for NaN and the infinities.
+	Result map[string]any `json:"result"`
+	ReadAt uint64         `json:"readAt"`
 }
 
 type fbQueryResult struct {

@@ -1289,11 +1289,22 @@
         "properties": {
           "result": {
             "type": "object",
-            "description": "count: integer; sum: number, exact, 0 when nothing was summed; avg: number, or null when nothing was averaged.",
+            "description": "count: integer; sum: number, exact, 0 when nothing was summed; avg: number, or null when nothing was averaged. NaN and the infinities are the strings NaN, Infinity and -Infinity.",
             "additionalProperties": {
-              "type": [
-                "number",
-                "null"
+              "anyOf": [
+                {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                {
+                  "enum": [
+                    "NaN",
+                    "Infinity",
+                    "-Infinity"
+                  ]
+                }
               ]
             }
           },

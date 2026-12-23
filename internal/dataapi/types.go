@@ -114,6 +114,18 @@ func nextTypes(kind string, old, given map[string]string, mask []string, ts []Tr
 	return out, nil
 }
 
+// typeBefore is a field's type in a write's document before its transforms:
+// the write's own, or the stored one for a field a masked write leaves
+// alone. An entry the write gives for a field it only transforms is about
+// the result, so it doesn't count.
+func typeBefore(segs []string, masked bool, old, given map[string]string, mask []string) string {
+	k := query.FormatTypePath(segs)
+	if masked && !slices.ContainsFunc(mask, func(m string) bool { return pathsMeet(segs, fieldSegs(m)) }) {
+		return old[k]
+	}
+	return given[k]
+}
+
 // checkTypes reports an entry that names a missing value or one of the
 // wrong shape.
 func checkTypes(doc map[string]any, types map[string]string) error {

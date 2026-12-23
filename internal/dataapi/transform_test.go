@@ -15,7 +15,7 @@ func TestApplyTransforms(t *testing.T) {
 	now := time.Date(2026, 12, 23, 1, 2, 3, 456789000, time.UTC)
 	doc := map[string]any{"n": 2.0, "tags": []any{"a", "b"}, "m": map[string]any{"hi": 1.0}}
 	orig := map[string]any{"hi": 1.0}
-	got := applyTransforms(doc, []Transform{
+	got, _ := applyTransforms(doc, untyped, []Transform{
 		{Field: "n", Op: TransformIncrement, Value: 3.0},
 		{Field: "m.hi", Op: TransformMaximum, Value: 0.5},
 		{Field: "m.lo", Op: TransformMinimum, Value: -1.0},
@@ -35,12 +35,12 @@ func TestApplyTransforms(t *testing.T) {
 		t.Fatalf("results %v", got)
 	}
 	doc2 := map[string]any{"m": orig}
-	applyTransforms(doc2, []Transform{{Field: "m.hi", Op: TransformIncrement, Value: 1.0}}, now)
+	applyTransforms(doc2, untyped, []Transform{{Field: "m.hi", Op: TransformIncrement, Value: 1.0}}, now)
 	if orig["hi"] != 1.0 {
 		t.Fatal("transform changed a map shared with the old document")
 	}
 	tags := map[string]any{"t": []any{"a", "b", "a"}}
-	applyTransforms(tags, []Transform{{Field: "t", Op: TransformArrayRemove, Value: []any{"a"}}}, now)
+	applyTransforms(tags, untyped, []Transform{{Field: "t", Op: TransformArrayRemove, Value: []any{"a"}}}, now)
 	if !reflect.DeepEqual(tags["t"], []any{"b"}) {
 		t.Fatalf("arrayRemove %v", tags)
 	}
@@ -65,10 +65,12 @@ func TestMaskPaths(t *testing.T) {
 	}
 }
 
+func untyped([]string) string { return "" }
+
 func TestQuotedFieldPaths(t *testing.T) {
 	doc := map[string]any{"a.b": map[string]any{"c d": 1.0}, "x": 1.0}
 	applyMask(doc, map[string]any{"a.b": map[string]any{"c d": 2.0}, "n-1": true}, []string{"`a.b`.`c d`", "n-1", "x"})
-	applyTransforms(doc, []Transform{{Field: "`a.b`.`e\\`f`", Op: TransformIncrement, Value: 1.0}}, time.Now())
+	applyTransforms(doc, untyped, []Transform{{Field: "`a.b`.`e\\`f`", Op: TransformIncrement, Value: 1.0}}, time.Now())
 	want := map[string]any{"a.b": map[string]any{"c d": 2.0, "e`f": 1.0}, "n-1": true}
 	if !reflect.DeepEqual(doc, want) {
 		t.Fatalf("%v", doc)
@@ -96,7 +98,7 @@ func TestQuotedFieldPaths(t *testing.T) {
 		}
 	}
 	// Server timestamps keep six fraction digits, so they order as strings.
-	got := applyTransforms(map[string]any{}, []Transform{{Field: "at", Op: TransformServerTimestamp}}, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	got, _ := applyTransforms(map[string]any{}, untyped, []Transform{{Field: "at", Op: TransformServerTimestamp}}, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	if got[0] != "2026-01-02T03:04:05.000000Z" {
 		t.Fatalf("server timestamp %v", got[0])
 	}
