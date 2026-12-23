@@ -3,6 +3,7 @@
 import {
   Bytes,
   DocumentReference as FsDocRef,
+  FieldPath as FsFieldPath,
   FirestoreError,
   GeoPoint,
   Timestamp,
@@ -33,7 +34,7 @@ import {
   type QuerySnapshot as FsQuerySnap,
   type Transaction as FsTx,
 } from "firebase/firestore";
-import { FlyerbaseError, newId } from "@flyerbase/web";
+import { FlyerbaseError, newId, parseFieldPath } from "@flyerbase/web";
 import type {
   Batch,
   CollRef,
@@ -174,7 +175,13 @@ class Snap implements DocSnap {
   }
   get(field: string): unknown {
     let cur: unknown = this.fields;
-    for (const seg of field.split(".")) {
+    let segs: string[];
+    try {
+      segs = parseFieldPath(field);
+    } catch {
+      segs = field.split(".");
+    }
+    for (const seg of segs) {
       if (cur === null || typeof cur !== "object") return undefined;
       cur = (cur as Data)[seg];
     }
@@ -369,10 +376,10 @@ class FsQueryRef implements QueryRef {
     for (const s of this.steps) {
       switch (s.kind) {
         case "where":
-          cs.push(fsWhere(s.field, s.op, s.value));
+          cs.push(fsWhere(fsField(s.field), s.op, s.value));
           break;
         case "orderBy":
-          cs.push(fsOrderBy(s.field, s.direction));
+          cs.push(fsOrderBy(fsField(s.field), s.direction));
           break;
         case "limit":
           break;
@@ -557,4 +564,9 @@ class FsTxn implements Tx {
     this.written.push({ path: r.path, deleted: true });
     return this;
   }
+}
+
+/** A Flyerbase field path (backticks quote segments) as a Firestore FieldPath. */
+function fsField(field: string): FsFieldPath {
+  return new FsFieldPath(...parseFieldPath(field));
 }

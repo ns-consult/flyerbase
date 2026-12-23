@@ -3,6 +3,7 @@ package query
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -24,6 +25,12 @@ func TestSharedCases(t *testing.T) {
 			Data map[string]any `json:"data"`
 			Want bool           `json:"want"`
 		} `json:"match"`
+		FieldPaths []struct {
+			In        string   `json:"in"`
+			Segs      []string `json:"segs"`
+			Canonical string   `json:"canonical"`
+			Error     bool     `json:"error"`
+		} `json:"fieldPaths"`
 		Compare []struct {
 			caseQuery
 			A    [2]json.RawMessage `json:"a"`
@@ -33,6 +40,15 @@ func TestSharedCases(t *testing.T) {
 	}
 	if err := json.Unmarshal(b, &cases); err != nil {
 		t.Fatal(err)
+	}
+	for _, c := range cases.FieldPaths {
+		segs, err := FieldPath(c.In)
+		switch {
+		case c.Error && err == nil:
+			t.Errorf("field path %q accepted", c.In)
+		case !c.Error && (err != nil || !slices.Equal(segs, c.Segs) || FormatFieldPath(segs) != c.Canonical):
+			t.Errorf("field path %q: %q %v", c.In, segs, err)
+		}
 	}
 	norm := func(c caseQuery) Query {
 		q, err := Query{Collection: "c", Where: c.Where, OrderBy: c.OrderBy}.Normalize()
