@@ -27,6 +27,13 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			st.Tasks = []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen,
 				Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
 			return nil, st, nil
+		case "followed":
+			st.Live = "v1/listen?doc=feeds%2Ffollowed"
+			st.Counts[desk.StateOpen], st.Counts[desk.StateLeased], st.Counts[desk.StateNoLock] = 1, 1, 1
+			st.Tasks = []desk.TaskStatus{{Task: "f1", Title: "One", State: desk.StateOpen},
+				{Task: "f2", Title: "Two", State: desk.StateLeased, Holder: &desk.Holder{Holder: "alice", Seat: desk.SeatOwn, Since: at}},
+				{Task: "f3", Title: "Three", State: desk.StateNoLock, Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
+			return nil, st, nil
 		case "planning":
 			st.Summary = &desk.Summary{Text: "Planning the first tasks.", Agent: "house", At: at.Add(-10 * time.Second)}
 			return nil, st, nil

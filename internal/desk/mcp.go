@@ -28,6 +28,9 @@ type Server struct {
 	Desk *Desk
 	// DataURL is the Data API, for the calls made as the caller.
 	DataURL string
+	// RealtimeURL is the realtime gateway, for the live feeds (Listen). Nil
+	// turns them off.
+	RealtimeURL *url.URL
 	// HTTP is the client for those calls; nil means http.DefaultClient.
 	HTTP *http.Client
 	// Auth verifies callers' credentials, as the Data API does.
@@ -309,6 +312,9 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		Description: "Read a problem's status: each task's state on its map, who holds it and what they are doing, its attempts and their hand-ins, and why it needs a person, if it does. Needs no sign-in for a public problem."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Status, error) {
 			st, err := s.Desk.Status(ctx, s.as(req), s.viewer(ctx, req), in.Problem)
+			if err == nil && s.RealtimeURL != nil {
+				st.Live = liveAt(st.Problem)
+			}
 			return nil, st, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolNext,

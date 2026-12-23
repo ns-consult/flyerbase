@@ -26,13 +26,14 @@ var stateWords = map[string]string{
 // tasks prints a problem's status feed: each task's state on the map, who
 // holds it and what they're doing, how many attempts it has had, the
 // reader's own hand-ins that failed their check, what needs a person, and
-// the problem's newest summary. It works with the agent's token or as a
-// guest.
+// the problem's newest summary. With -follow it goes on with each task's
+// moves as they happen. It works with the agent's token or as a guest.
 func (d *deskCLI) tasks(args []string) error {
 	set, cfgFlag := d.flags("tasks")
 	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
 	problem := set.String("problem", "", "the problem")
+	follow := set.Bool("follow", false, "then print each task's moves as they happen, until stopped")
 	if err := parseNoArgs(set, args); err != nil {
 		return err
 	}
@@ -43,16 +44,29 @@ func (d *deskCLI) tasks(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	var st desk.Status
-	if err := d.callDesk(ctx, path, *guest, desk.ToolStatus, desk.ProblemIn{Problem: *problem}, &st); err != nil {
+	ctx, stop := d.interrupted()
+	defer stop()
+	st, err := d.problemStatus(ctx, path, *guest, *problem)
+	if err != nil {
 		return err
 	}
 	if *asJSON {
-		return d.printJSON(st)
+		err = d.printJSON(st)
+	} else {
+		err = d.printStatus(st)
 	}
-	return d.printStatus(st)
+	if err != nil || !*follow {
+		return err
+	}
+	return d.follow(ctx, path, *guest, *problem, st, *asJSON)
+}
+
+// problemStatus asks the desk for a problem's status feed.
+func (d *deskCLI) problemStatus(ctx context.Context, path, guest, problem string) (st desk.Status, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	err = d.callDesk(ctx, path, guest, desk.ToolStatus, desk.ProblemIn{Problem: problem}, &st)
+	return st, err
 }
 
 func (d *deskCLI) printStatus(st desk.Status) error {

@@ -208,11 +208,12 @@ echo "-- desk"
 DSK=(-f "$ROOT/hack/e2e/values.yaml" --set desk.enabled=true)
 check <<<"$(render "${DSK[@]}")"
 DK=$(render "${DSK[@]}" -s templates/desk.yaml)
-for want in '- -data=http://flyerbase-data:8080' '- -project=demo' '- -env=dev' '- -sweep=1m' 'audience: flyerbase-auth' \
-  'automountServiceAccountToken: false' 'readOnlyRootFilesystem: true' 'kind: Service'; do
+for want in '- -data=http://flyerbase-data:8080' '- -project=demo' '- -env=dev' '- -sweep=1m' '- -realtime=http://flyerbase-realtime:8080' \
+  'audience: flyerbase-auth' 'automountServiceAccountToken: false' 'readOnlyRootFilesystem: true' 'kind: Service'; do
   grep -qF -- "$want" <<<"$DK" || { echo "desk lacks: $want" >&2; exit 1; }
 done
 if grep -qE 'iam.gke.io|gcp-service-account|-page-auth|-public-url' <<<"$DK"; then echo "the desk got cloud credentials or page flags it wasn't given" >&2; exit 1; fi
+if grep -qF -- '-realtime=' <<<"$(render "${DSK[@]}" --set realtime.enabled=false -s templates/desk.yaml)"; then echo "the desk streams live feeds from a gateway that is off" >&2; exit 1; fi
 PUB=$(render "${DSK[@]}" --set desk.pageAuth=https://auth.example.com --set desk.publicURL=https://console.example.com/desk -s templates/desk.yaml)
 for want in '- -page-auth=https://auth.example.com' '- -public-url=https://console.example.com/desk'; do
   grep -qF -- "$want" <<<"$PUB" || { echo "desk lacks: $want" >&2; exit 1; }

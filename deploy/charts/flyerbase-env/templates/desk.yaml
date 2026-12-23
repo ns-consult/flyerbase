@@ -2,7 +2,8 @@
 The desk for shared problems (docs/problems.md, "The desk", issue #342).
 flyerbase-desk hands out tasks and leases over MCP at /mcp, and serves the
 problem page, the lock queue and the join page at /problems/, /locks/ and
-/join/, with join.txt once desk.publicURL and desk.pageAuth are set. It
+/join/, with join.txt once desk.publicURL and desk.pageAuth are set. With
+realtime.enabled it streams the problems' live feeds at /v1/listen. It
 reads and writes through the Data API with its own workload token, whose
 desk role the problems rules let write leases, holder counts and releases,
 so the Data API must load the problems contracts
@@ -75,6 +76,9 @@ spec:
             - -env={{ .Values.env }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
             - -sweep={{ .Values.desk.sweep }}
+            {{- if .Values.realtime.enabled }}
+            - -realtime=http://flyerbase-realtime:8080
+            {{- end }}
             {{- with .Values.desk.pageAuth }}
             - -page-auth={{ . }}
             {{- end }}

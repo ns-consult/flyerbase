@@ -50,6 +50,8 @@ type deskWorld struct {
 	tooMany  func() (retryAfter string, refuse bool)
 	slept    []time.Duration // the waits the commands made
 	sleepErr error           // what a wait ends with
+	// live, when set, answers the desk's live feed.
+	live http.HandlerFunc
 }
 
 type deskCall struct {
@@ -167,6 +169,10 @@ func newDeskWorld(t *testing.T) *deskWorld {
 				return
 			}
 		}
+		if r.URL.Path == desk.ListenPath && w.live != nil {
+			w.live(rw, r)
+			return
+		}
 		h.ServeHTTP(rw, r)
 	}))
 	t.Cleanup(w.desk.Close)
@@ -282,7 +288,8 @@ func (w *deskWorld) run(args ...string) (string, string, error) {
 func (w *deskWorld) runIn(stdin string, args ...string) (string, string, error) {
 	var out, errOut bytes.Buffer
 	d := &deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
-		sleep: w.sleep, getenv: func(k string) string { return w.env[k] }}
+		sleep: w.sleep, getenv: func(k string) string { return w.env[k] },
+		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }}
 	err := d.run(append([]string{args[0], "-config", w.config}, args[1:]...))
 	return out.String(), errOut.String(), err
 }

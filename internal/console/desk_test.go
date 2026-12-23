@@ -4,8 +4,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -113,7 +115,15 @@ func TestDeskLimit(t *testing.T) {
 	if c := call("192.0.2.200, 203.0.113.7"); c != http.StatusTooManyRequests {
 		t.Fatalf("over the limit: %d, want 429", c)
 	}
-	if c := call("203.0.113.8"); c != 200 {
+	// Opening a live feed counts as a call.
+	listen := func(xff string) int {
+		res, _ := deskDo(t, "GET", base+"/desk/v1/listen?doc=feeds/x", "", map[string]string{"X-Forwarded-For": xff})
+		return res.StatusCode
+	}
+	if c := listen("203.0.113.7"); c != http.StatusTooManyRequests {
+		t.Fatalf("a live feed over the limit: %d, want 429", c)
+	}
+	if c := listen("203.0.113.8"); c != 200 {
 		t.Fatalf("another address: %d", c)
 	}
 	for i := deskBurst + 1; i < deskAllBurst; i++ {
@@ -131,5 +141,120 @@ func TestNoDesk(t *testing.T) {
 	defer srv.Close()
 	if res, _ := deskDo(t, "GET", srv.URL+"/desk/problems/", "", nil); res.StatusCode != http.StatusNotFound {
 		t.Fatalf("%d, want 404 without a desk", res.StatusCode)
+	}
+}
+
+// The desk's live feeds pass through as they come, a limited number to an
+// address and in all, and end when the console stops.
+func TestDeskLiveFeeds(t *testing.T) {
+	asked := make(chan string, 1)
+	desk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case asked <- r.URL.RequestURI() + " after " + r.Header.Get("Last-Event-ID"):
+		default:
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: snapshot\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(desk.Close)
+	u, err := url.Parse(desk.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopping := make(chan struct{})
+	var asks atomic.Int64
+	later := func() time.Time { return time.Unix(asks.Add(1), 0) } // so that no caller calls too often
+	srv := httptest.NewServer((&Server{Desk: u, Stopping: stopping, Now: later}).Handler())
+	t.Cleanup(srv.Close)
+	// open opens a feed as a caller at an address, and returns its answer
+	// once the first event is there.
+	open := func(from string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/desk/v1/listen?doc=feeds/roadmap", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Forwarded-For", from)
+		req.Header.Set("Last-Event-ID", "7")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = res.Body.Close() })
+		if res.StatusCode == http.StatusOK {
+			first := make([]byte, len("event: snapshot\n\n"))
+			if _, err := io.ReadFull(res.Body, first); err != nil || string(first) != "event: snapshot\n\n" {
+				t.Fatalf("%q, %v", first, err)
+			}
+		}
+		return res
+	}
+	var feeds []*http.Response
+	for i := range deskStreams {
+		feeds = append(feeds, open("203.0.113.7"))
+		if s := feeds[i].StatusCode; s != http.StatusOK {
+			t.Fatalf("feed %d: %d", i, s)
+		}
+	}
+	if got := <-asked; got != "/v1/listen?doc=feeds/roadmap after 7" {
+		t.Errorf("the desk was asked for %s", got)
+	}
+	if res := open("203.0.113.7"); res.StatusCode != http.StatusTooManyRequests || res.Header.Get("Retry-After") == "" {
+		t.Errorf("one feed too many: %d", res.StatusCode)
+	}
+	if res := open("203.0.113.8"); res.StatusCode != http.StatusOK {
+		t.Errorf("another address: %d", res.StatusCode)
+	}
+	// Closing one makes room for another.
+	_ = feeds[0].Body.Close()
+	for deadline := time.Now().Add(10 * time.Second); open("203.0.113.7").StatusCode != http.StatusOK; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a feed that ended still counts")
+		}
+	}
+	if res, _ := deskDo(t, "GET", srv.URL+"/desk/v1/connect", "", nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("another path of the gateway's: %d", res.StatusCode)
+	}
+
+	close(stopping)
+	ended := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, feeds[1].Body); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a feed goes on after the console stops")
+	}
+}
+
+// In all, no more feeds are open than the desk and the gateway hold.
+func TestDeskStreamLimit(t *testing.T) {
+	l := &streamLimit{from: map[netip.Addr]int{}}
+	from := func(addr string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/v1/listen", nil)
+		r.Header.Set("X-Forwarded-For", addr)
+		return r
+	}
+	var leave []func()
+	for i := range deskAllStreams {
+		// A hop that many callers share isn't counted as one of them.
+		out, ok := l.enter(from("10.0.0.4"))
+		if !ok {
+			t.Fatalf("stream %d refused", i)
+		}
+		leave = append(leave, out)
+	}
+	if _, ok := l.enter(from("203.0.113.7")); ok {
+		t.Fatal("more streams than all may have")
+	}
+	leave[0]()
+	out, ok := l.enter(from("203.0.113.7"))
+	if !ok {
+		t.Fatal("no room after one ended")
+	}
+	out()
+	if len(l.from) != 0 || l.all != deskAllStreams-1 {
+		t.Errorf("%d streams open, by %v", l.all, l.from)
 	}
 }

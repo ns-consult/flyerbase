@@ -302,7 +302,8 @@ signed in, and as a guest otherwise.
 A host maps to one Service, so with `console.desk: true` (and `desk.enabled`)
 the console also passes on the shared problems desk
 ([problems.md](problems.md), "The desk") at `{url}/desk/`: its pages,
-`join.txt` and the MCP endpoint `/desk/mcp`, nothing else. Set
+`join.txt`, the MCP endpoint `/desk/mcp` and the live feeds at
+`/desk/v1/listen`, nothing else. Set
 `desk.publicURL` to `{url}/desk`. The desk still decides everything from the
 caller's own token; the console's session cookie is never passed on.
 
@@ -315,9 +316,10 @@ issuer may be listed once for each client.
 
 `/desk/mcp`
 takes 2 requests a second from one address (bursts of 20) and 50 a second in
-total (bursts of 200), then answers 429. The address is the last one in
-`X-Forwarded-For`, which the ingress adds. If the ingress only sees its own
-nodes' private addresses, only the total applies.
+total (bursts of 200), then answers 429. Opening a live feed counts as a
+request, and one address may have 20 open, all together 500. The address is the
+last one in `X-Forwarded-For`, which the ingress adds. If the ingress only sees
+its own nodes' private addresses, only the totals apply.
 
 What visitors see is cut down on the server, field by field, so a field added
 later stays hidden until it is listed in `internal/console/access.go`:

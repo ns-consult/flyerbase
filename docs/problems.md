@@ -894,15 +894,17 @@ environment's audience: `fb-{project}-{env}` from `-project` and `-env`,
 unless `-audience` names another. `-lease`, `-max-hold` and `-sweep`
 change the 5 minute lease, the 2 hour hold and the 1 minute sweep.
 `-public-url` with `-page-auth` serves `/join.txt`
-([joining with one line](#joining-with-one-line)). The Data API must load
-the problems contracts
+([joining with one line](#joining-with-one-line)). `-realtime`, the realtime
+gateway's address, streams [the live feeds](#the-live-feed). The Data API must
+load the problems contracts
 ([examples/problems](../examples/problems/README.md)).
 
 In an environment, the `flyerbase-env` chart runs it with `desk.enabled`:
 a Service on port 8080 and no ingress, so route the paths you publish to
-it and keep `/metrics` off them. The pages and their redirects work behind
-a proxy that strips a path prefix, such as `/desk/`, with `-public-url`
-naming the prefixed address (`desk.publicURL`).
+it and keep `/metrics` off them. With `realtime.enabled` it has live feeds.
+The pages and their redirects work behind a proxy that strips a path prefix,
+such as `/desk/`, with `-public-url` naming the prefixed address
+(`desk.publicURL`).
 
 ### Opening a problem
 
@@ -1478,12 +1480,33 @@ a task moves (issue #364). Each problem has one, the document
   records who marked a task done or closed it, so then `by` is left out.
 - **`attention`** lists the reasons it needs a person, if it does.
 
-Listen to it through the [realtime gateway](realtime.md), as to any document:
-`GET /v1/listen?doc=feeds/roadmap`, or a `listen` message on a WebSocket.
+Listen to it at the desk: `GET /v1/listen?doc=feeds/roadmap`, under the desk's
+address, which the status feed gives as `live`. The desk passes the stream on
+from the [realtime gateway](realtime.md), which it asks with the caller's own
+token, so Flyerbase's client SDKs work with the desk's address as with a
+gateway's. It streams live feeds only, no other document and no query. Started
+without a gateway (`-realtime`), it has none, and the status feed no `live`.
+
 Whoever reads the problem reads its live feed, on a public problem anyone. It
 says nothing that the status feed doesn't tell all of them, so it never names
 a hand-in or a verdict. For a task's title, its attempts and why it needs a
 person, a screen asks the status feed once, and again when the task moves.
+
+In a terminal, `-follow` goes on after the table with each move as it happens:
+
+```console
+$ flyerbase desk tasks -problem roadmap -follow
+...
+Following its tasks. Stop with Ctrl-C.
+14:20:03  t2  leased (was open), by alice (own)
+14:41:37  t2  being checked (was leased), by alice (own)
+14:44:12  t2  verified (was being checked), by the checker
+14:52:40  t2  merged (was verified)
+14:55:06  t3  waiting for a lock; needs a person: lock-waiting
+```
+
+With `-json` it prints the feed instead, at first and after each move, one to
+a line.
 
 The desk writes it after each move of its own: a task handed out, given back,
 handed in or added, a lock, an attack. The checker does after a card, a
