@@ -1,0 +1,6 @@
+# The checker's image digest, pinned by .github/workflows/images.yml on main,
+# in a file of its own like values-desk.yaml. Until the first pin, the
+# chart's tag.
+images:
+  digests:
+    flyerbase-checker: ""

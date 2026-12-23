@@ -164,16 +164,19 @@ jobs:
   # The checker image (deploy/checker/Dockerfile, issue #345): flyerbase-checker
   # and the check executor its sandbox pods run, with the Go toolchain, git and
   # this repository's modules, which checks need and buildpacks leave out. It is
-  # rebuilt with the others, so its module cache keeps up with main's go.mod. No
-  # digest is pinned yet: nothing runs the checker until the chart turns it on.
+  # rebuilt with the others, so its module cache keeps up with main's go.mod. Its
+  # digest is pinned only after the scan passes: it runs other people's code.
   checker:
     if: vars.GCP_IMAGE_REPOSITORY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       NAME: flyerbase-checker
+      VALUES: deploy/demo/values-checker.yaml
     steps:
       - uses: actions/checkout@v7
+        with:
+          ssh-key: ${{ secrets.ROLLOUT_DEPLOY_KEY }}
       - uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -204,3 +207,21 @@ jobs:
       - name: Fail on critical vulnerabilities with a fix
         if: steps.supply.outputs.scan-result == 'fail'
         run: echo "::error::Critical vulnerabilities with a fix; see the job summary and code scanning" && exit 1
+      - name: Pin the digest
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          # On top of the latest main, as the services' pins are (above).
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          for _ in 1 2 3 4 5 6; do
+            git fetch origin main
+            git reset --hard FETCH_HEAD
+            sed -i -E "s#^(    ${NAME}: ).*#\1\"${DIGEST}\"#" "$VALUES"
+            if git diff --quiet; then echo "Digest unchanged"; exit 0; fi
+            git commit -am "${NAME}: roll out ${DIGEST:7:12} [skip ci]"
+            if git push origin HEAD:main; then exit 0; fi
+            echo "main moved, trying again"
+            sleep $((RANDOM % 10 + 3))
+          done
+          exit 1
