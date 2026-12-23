@@ -20,6 +20,10 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    # policy-controller checks image signatures here, warn-only (#393).
+    managedNamespaceMetadata:
+      labels:
+        policy.sigstore.dev/include: "true"
     syncOptions:
       - CreateNamespace=true
     retry:

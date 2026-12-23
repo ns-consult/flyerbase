@@ -9,14 +9,16 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE | -head REF) [flags]
+       flyerbase problems task [-body FILE] [-repo DIR]
 
-Checks a hand-in to a shared problem's task against the task's locked
+check checks a hand-in to a shared problem's task against the task's locked
 spec. The hand-in is a git diff (-patch, - for stdin) or a commit (-head,
 taken as its change since its merge base with the base). The checker
 applies it to a clean checkout of the base, refuses changes outside the
@@ -32,21 +34,41 @@ Flags:
   -repo DIR      the git repository (default .)
   -env K=V       add a variable to the tests' environment (repeatable)
   -runner KIND   recorded in the verdict: local (default), ci or sandbox
+  -protect GLOB  a path no hand-in may change, on top of the spec's (repeatable)
   -out FILE      write the verdict there instead of stdout
+  -markdown FILE add a Markdown summary of the verdict to FILE, such as
+                 $GITHUB_STEP_SUMMARY
+  -annotate      print a GitHub Actions error for each failed gate on stdout;
+                 needs -out
 
 The verdict is JSON; a summary of the gates goes to stderr. Exit status 0
 means the hand-in passed, 3 that it failed a gate, and 1 that the check
 couldn't run: a bad spec, a locked test that doesn't match its hash, an
-unknown commit.`
+unknown commit.
+
+task reads a pull request's body (-body FILE, or stdin) and finds the line
+"Task: problems/<problem>/<task>" that makes it a hand-in. It prints that
+task's spec file, after checking that the repository at -repo has it and
+that it names that problem and task. It prints nothing when no line
+declares a task, and fails when one is malformed.`
 
 // errHandInFailed is returned when a hand-in fails a gate; main exits 3.
 var errHandInFailed = errors.New("the hand-in failed")
 
 func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	if len(args) == 0 || args[0] != "check" {
-		_, _ = fmt.Fprintln(stderr, problemsUsage)
-		return errors.New("want a subcommand: check")
+	if len(args) > 0 {
+		switch args[0] {
+		case "check":
+			return problemsCheck(args[1:], stdin, stdout, stderr)
+		case "task":
+			return problemsTask(args[1:], stdin, stdout, stderr)
+		}
 	}
+	_, _ = fmt.Fprintln(stderr, problemsUsage)
+	return errors.New("want a subcommand: check or task")
+}
+
+func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("problems check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
@@ -57,7 +79,13 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 	repo := fs.String("repo", ".", "git repository")
 	runner := fs.String("runner", "local", "local, ci or sandbox")
 	out := fs.String("out", "", "verdict file")
-	var env []string
+	markdown := fs.String("markdown", "", "file to add a Markdown summary to")
+	annotate := fs.Bool("annotate", false, "print GitHub Actions errors for failed gates")
+	var env, protect []string
+	fs.Func("protect", "a path no hand-in may change (repeatable)", func(s string) error {
+		protect = append(protect, s)
+		return nil
+	})
 	fs.Func("env", "K=V for the tests' environment (repeatable)", func(s string) error {
 		if k, _, ok := strings.Cut(s, "="); !ok || k == "" {
 			return fmt.Errorf("%q is not K=V", s)
@@ -65,7 +93,7 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		env = append(env, s)
 		return nil
 	})
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	switch {
@@ -75,31 +103,24 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		return errors.New("-spec is required")
 	case (*patchFile == "") == (*head == ""):
 		return errors.New("give one of -patch and -head")
+	case *annotate && *out == "":
+		return errors.New("-annotate prints on stdout, so give -out for the verdict")
 	}
 	switch *runner {
 	case "local", "ci", "sandbox":
 	default:
 		return fmt.Errorf("-runner %q: want local, ci or sandbox", *runner)
 	}
-	spec, err := problems.Load(*specFile)
+	v, err := runCheck(stdin, problems.Input{Repo: *repo, Base: *base, Head: *head, Runner: *runner, Protected: protect},
+		*specFile, *patchFile, env)
 	if err != nil {
-		return err
-	}
-	in := problems.Input{Spec: spec, Repo: *repo, Base: *base, Head: *head, Runner: *runner}
-	if *patchFile != "" {
-		if *patchFile == "-" {
-			in.Patch, err = io.ReadAll(stdin)
-		} else {
-			in.Patch, err = os.ReadFile(*patchFile)
+		// Say why where CI shows it, then fail as before.
+		if *markdown != "" {
+			_ = appendFile(*markdown, problems.MarkdownError(err))
 		}
-		if err != nil {
-			return err
+		if *annotate {
+			_, _ = fmt.Fprintln(stdout, problems.AnnotationError(err))
 		}
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	v, err := problems.Checker{Env: env}.Check(ctx, in)
-	if err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(v, "", "  ")
@@ -116,10 +137,90 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		return err
 	}
 	summarize(stderr, v)
+	if *markdown != "" {
+		if err := appendFile(*markdown, problems.Markdown(v)); err != nil {
+			return err
+		}
+	}
+	if *annotate {
+		for _, a := range problems.Annotations(v) {
+			_, _ = fmt.Fprintln(stdout, a)
+		}
+	}
 	if !v.Passed {
 		return errHandInFailed
 	}
 	return nil
+}
+
+// runCheck loads the spec and the hand-in and checks it.
+func runCheck(stdin io.Reader, in problems.Input, specFile, patchFile string, env []string) (*problems.Verdict, error) {
+	spec, err := problems.Load(specFile)
+	if err != nil {
+		return nil, err
+	}
+	in.Spec = spec
+	if patchFile != "" {
+		if patchFile == "-" {
+			in.Patch, err = io.ReadAll(stdin)
+		} else {
+			in.Patch, err = os.ReadFile(patchFile)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return problems.Checker{Env: env}.Check(ctx, in)
+}
+
+// appendFile adds s to the end of file, as GitHub expects for a job summary.
+func appendFile(file, s string) error {
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(s); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// problemsTask prints the spec file of the task a pull request body
+// declares, or nothing when it declares none.
+func problemsTask(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("problems task", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	bodyFile := fs.String("body", "-", "pull request body, - for stdin")
+	repo := fs.String("repo", ".", "git repository")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments %q", fs.Args())
+	}
+	var body []byte
+	var err error
+	if *bodyFile == "-" {
+		body, err = io.ReadAll(io.LimitReader(stdin, 1<<20))
+	} else {
+		body, err = os.ReadFile(*bodyFile)
+	}
+	if err != nil {
+		return err
+	}
+	dir, err := problems.TaskFromBody(string(body))
+	if err != nil || dir == "" {
+		return err
+	}
+	if _, err := problems.LoadTaskDir(*repo, dir); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, path.Join(dir, problems.SpecFile))
+	return err
 }
 
 // summarize prints one line per gate.

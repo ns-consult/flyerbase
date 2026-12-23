@@ -54,8 +54,8 @@ jobs:
             values: deploy/demo/values.yaml
           - name: flyerbase-modelgw
             values: deploy/demo/values.yaml
-          # Pinned like the others: on :main the node kept its cached image
-          # (pullPolicy IfNotPresent), so a restart ran the old console.
+          # Pinned like the others (on :main the node kept its cached image),
+          # in a file of its own so its pin can't conflict with theirs.
           - name: flyerbase-console
 <<<<<<< HEAD
             values: deploy/demo/values.yaml
