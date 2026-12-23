@@ -52,7 +52,7 @@ func (d *deskCLI) review(args []string) error {
 	}
 	var wrote []string
 	if *dir != "" {
-		if wrote, err = writeReview(*dir, o.Review); err != nil {
+		if wrote, err = writeSpecDir(*dir, o.Review.Body, o.Review.Files); err != nil {
 			return err
 		}
 	}
@@ -83,18 +83,20 @@ func emptyDir(dir string) error {
 	case err != nil:
 		return fmt.Errorf("-dir %s: %w", dir, err)
 	case len(entries) > 0:
-		return fmt.Errorf("-dir %s isn't empty: name a new directory for each review", dir)
+		return fmt.Errorf("-dir %s isn't empty: name a new directory each time", dir)
 	}
 	return nil
 }
 
-// writeReview writes a review's spec file and locked tests into dir, as a
+// writeSpecDir writes a spec file and its locked tests into dir, as a
 // spec's directory holds them, and returns their paths in dir, the spec
 // file first. A path from the desk that would land outside dir is refused.
-func writeReview(dir string, r desk.Review) ([]string, error) {
-	files := map[string]string{desk.SpecFile: r.Body}
-	for name, content := range r.Files {
-		files[name] = content
+func writeSpecDir(dir, body string, tests map[string]string) ([]string, error) {
+	files := map[string]string{desk.SpecFile: body}
+	for name, content := range tests {
+		if name != desk.SpecFile {
+			files[name] = content
+		}
 	}
 	for name := range files {
 		if !filepath.IsLocal(filepath.FromSlash(name)) {

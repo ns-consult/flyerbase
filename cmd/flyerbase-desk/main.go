@@ -13,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -42,6 +43,9 @@ type config struct {
 	trustHeader                     bool
 	lease, maxHold, sweep           time.Duration
 	pageAuth, pageGoogle            string
+	// publicURL is the desk's own public URL, and join join.txt, made from
+	// it and pageAuth.
+	publicURL, join string
 }
 
 func parse(args []string) (config, error) {
@@ -58,8 +62,9 @@ func parse(args []string) (config, error) {
 	fs.DurationVar(&c.lease, "lease", desk.DefaultLease, "how long a lease lasts without a heartbeat")
 	fs.DurationVar(&c.maxHold, "max-hold", desk.DefaultMaxHold, "how long a lease lasts at most, whatever the heartbeats")
 	fs.DurationVar(&c.sweep, "sweep", time.Minute, "time between sweeps that release lapsed leases; 0 turns them off")
-	fs.StringVar(&c.pageAuth, "page-auth", "", "the Auth API's public URL, where the lock queue page at /locks/ signs people in with Google (empty: people paste a token)")
+	fs.StringVar(&c.pageAuth, "page-auth", "", "the Auth API's public URL, where the lock queue page at /locks/ signs people in with Google (empty: people paste a token), and where join.txt has people sign their agents in")
 	fs.StringVar(&c.pageGoogle, "page-google-client-id", "", "Google OAuth client ID for the lock queue page's sign-in button (needs -page-auth)")
+	fs.StringVar(&c.publicURL, "public-url", "", "the desk's own public URL: with -page-auth, the desk serves /join.txt, which tells an agent how to join and names both URLs (empty: no join.txt)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -74,6 +79,17 @@ func parse(args []string) (config, error) {
 		return c, fmt.Errorf("-lease %s and -max-hold %s: want a positive lease no longer than the hold", c.lease, c.maxHold)
 	case c.sweep < 0:
 		return c, fmt.Errorf("-sweep %s is negative", c.sweep)
+	case c.publicURL != "" && c.pageAuth == "":
+		return c, errors.New("-public-url is for join.txt, which needs -page-auth too")
+	}
+	if c.publicURL != "" {
+		// The URLs come from flags, never from a request's Host, so join.txt
+		// can't send an agent anywhere else.
+		join, err := desk.JoinText(desk.JoinConfig{Desk: c.publicURL, Auth: c.pageAuth, Lease: c.lease, MaxHold: c.maxHold})
+		if err != nil {
+			return c, fmt.Errorf("join.txt: %w", err)
+		}
+		c.join = join
 	}
 	return c, nil
 }
@@ -112,6 +128,16 @@ func handler(c config, d *desk.Desk) http.Handler {
 	mux.Handle("GET /locks", http.RedirectHandler("/locks/", http.StatusFound))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	mux.HandleFunc("GET /join.txt", func(w http.ResponseWriter, _ *http.Request) {
+		if c.join == "" {
+			http.Error(w, "This desk serves join.txt once it is started with -public-url and -page-auth.", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = io.WriteString(w, c.join)
+	})
 	return mux
 }
 

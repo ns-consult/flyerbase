@@ -184,16 +184,36 @@ func TestMCPGuest(t *testing.T) {
 	cs := connect(t, w.mcpURL(), nil)
 	var ps ProblemsOut
 	must(t, cs, "desk_problems", map[string]any{}, &ps)
-	if len(ps.Problems) != 1 || ps.Problems[0] != (ProblemInfo{ID: "pub", Title: "Public", Visibility: "public"}) {
+	if len(ps.Problems) != 1 || ps.Problems[0] != (ProblemInfo{ID: "pub", Title: "Public", Visibility: "public", Repository: pubRepo}) {
 		t.Fatalf("a visitor sees %+v", ps.Problems)
 	}
 	var b BriefOut
 	must(t, cs, "desk_brief", TaskIn{Problem: "pub", Task: "pt1"}, &b)
-	if !strings.HasPrefix(b.Brief, `<task-brief nonce="`) || !strings.Contains(b.Brief, "Task: Public task (pt1)") {
-		t.Fatalf("brief %s", b.Brief)
+	if !strings.HasPrefix(b.Brief, `<task-brief nonce="`) || !strings.Contains(b.Brief, "Task: Public task (pt1)") || b.Files != nil {
+		t.Fatalf("brief %+v", b)
+	}
+	// Asked for, the spec's files come byte for byte, to write to disk.
+	must(t, cs, "desk_brief", TaskIn{Problem: "pub", Task: "pt1", Files: true}, &b)
+	if len(b.Files) != 2 || b.Files[SpecFile] != specBody("pub", "pt1") || b.Files["tests/double_test.go"] != lockedTest {
+		t.Fatalf("the brief's files %q", b.Files)
 	}
 	refused(t, cs, "desk_brief", TaskIn{Problem: "p1", Task: "t1"}, "403")
 	refused(t, cs, "desk_next", ProblemIn{Problem: "pub"}, "sign in")
+}
+
+// desk_next names the problem's repository in what to do next, and gives
+// the spec's files when asked, as desk_brief does.
+func TestMCPNextFiles(t *testing.T) {
+	w := newWorld(t)
+	cs := connect(t, w.mcpURL(), &house)
+	var n NextOut
+	must(t, cs, ToolNext, NextIn{Problem: "pub", Files: true}, &n)
+	if n.Lease.Task != "pt1" || !strings.Contains(n.Then, "Hand in with a pull request on "+pubRepo+" whose body has the line Task: problems/pub/pt1,") {
+		t.Fatalf("next %+v", n)
+	}
+	if len(n.Files) != 2 || n.Files[SpecFile] != specBody("pub", "pt1") || n.Files["tests/double_test.go"] != lockedTest {
+		t.Fatalf("next's files %q", n.Files)
+	}
 }
 
 // A member takes a task, keeps it, hands it in as a pull request, and the
@@ -215,7 +235,7 @@ func TestMCPMember(t *testing.T) {
 	var n NextOut
 	must(t, cs, "desk_next", ProblemIn{Problem: "p1"}, &n)
 	if n.Lease.Task != "t1" || n.Lease.Holder != "alice" || !strings.Contains(n.Brief, "Task: Task t1 (t1)") ||
-		!strings.Contains(n.Then, "Task: problems/p1/t1") {
+		!strings.Contains(n.Then, "Hand in with a pull request whose body has the line Task: problems/p1/t1,") || n.Files != nil {
 		t.Fatalf("next %+v", n)
 	}
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
