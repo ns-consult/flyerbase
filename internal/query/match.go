@@ -219,7 +219,7 @@ func Compare(q Query, pathA string, a map[string]any, pathB string, b map[string
 		}
 		c = ra - rb
 		if c == 0 {
-			c = compareScalar(va, vb)
+			c = compareScalar(orderKey(va), orderKey(vb))
 		}
 		if c != 0 {
 			if o.Desc() {
@@ -233,6 +233,14 @@ func Compare(q Query, pathA string, a map[string]any, pathB string, b map[string
 		c = -c
 	}
 	return c, true
+}
+
+// orderKey is what a value orders by: a string's OrderPrefix.
+func orderKey(v any) any {
+	if s, ok := v.(string); ok {
+		return OrderPrefix(s)
+	}
+	return v
 }
 
 func sign(c int) int {
