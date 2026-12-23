@@ -12,6 +12,7 @@ Application at this folder; Argo CD then syncs every Application here.
 | `barman-cloud` | CloudNativePG `plugin-barman-cloud` chart | Postgres base backups and WAL to Cloud Storage for envs with `postgres.backup.enabled` ([erasure](../../docs/erasure.md#postgres-backups)) |
 | `image-policy` | Sigstore policy-controller Helm chart and [`deploy/image-policy`](../image-policy) | Image signature checks, warn-only, in namespaces labelled `policy.sigstore.dev/include` ([docs](../../docs/supply-chain.md#checks-in-the-cluster)) |
 | `prometheus` | [`deploy/observability/prometheus`](../observability/prometheus) | Prometheus for rollout checks, scraping pods that set `prometheus.io/scrape` |
+| `agent-sandbox` | [`deploy/agent-sandbox`](../agent-sandbox) | The Agent Sandbox controller, which makes the shared problems checker's gVisor pods ([ADR-0012](../../docs/adr/0012-agent-sandbox.md)) |
 | `identity` | [`deploy/identity`](../identity) | Keycloak and the Auth API at id. and auth.flyer-base.com |
 | `rollouts` | [`deploy/rollouts`](../rollouts) | The rollouts service: release pointers, canaries and rollbacks ([ADR-0011](../../docs/adr/0011-rollout-engine.md)) |
 | `functions` | [`deploy/functions`](../functions) | The Function CRD and controller ([docs](../../docs/functions.md)) |
@@ -19,8 +20,8 @@ Application at this folder; Argo CD then syncs every Application here.
 | `envs` (ApplicationSet) | [`deploy/envs`](../envs) | One `flyerbase-env` release per folder, in `fb-{project}-{env}` |
 | `website` | [`deploy/website`](../website) | The project website as a Knative Service, mapped to flyer-base.com |
 
-Sync waves order them: cert-manager, NATS and CloudNativePG (0), Knative, Prometheus, the Barman Cloud plugin
-and the image policy (1),
+Sync waves order them: cert-manager, NATS and CloudNativePG (0), Knative, Prometheus, the Barman Cloud plugin,
+the image policy and Agent Sandbox (1),
 identity, rollouts, functions and the website (2), the demo and the envs (3).
 
 Versions match `deploy/dev/versions.env`, so the local cluster and GKE run the same

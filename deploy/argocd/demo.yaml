@@ -26,6 +26,7 @@ spec:
           - ../../demo/values-generated.yaml
           - ../../demo/values-console.yaml
           - ../../demo/values-desk.yaml
+          - ../../demo/values-checker.yaml
     - repoURL: git@github.com:ns-consult/flyerbase.git
       targetRevision: main
       path: deploy/demo

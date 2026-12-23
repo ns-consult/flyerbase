@@ -95,12 +95,21 @@ console:
 
 # The shared problems desk (docs/problems.md). Anyone may read a public
 # problem; the problems rules in values-generated.yaml let only its owner
-# and members change it. The checker, which would run people's code, stays
-# off. images.yml pins the desk's digest in values-desk.yaml.
+# and members change it. images.yml pins the desk's digest in values-desk.yaml.
 desk:
   enabled: true
   pageAuth: https://auth.flyer-base.com
   publicURL: https://console.flyer-base.com/desk
+
+# The checker for the roadmap problem's hand-ins (docs/problems.md, "Where
+# the check runs"). Each check gets a fresh gVisor pod on the sandbox node
+# pool, with no network, and none waits while idle. images.yml pins its
+# digest in values-checker.yaml.
+checker:
+  enabled: true
+  problems: [roadmap]
+  repository: https://github.com/ns-consult/flyerbase
+  warmPool: 0
 
 dispatcher:
   replicas: 1
