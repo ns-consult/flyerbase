@@ -118,6 +118,8 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.lockTools(people)
 	w.confirmTool(people)
 	w.reviewTools(srv) // as the desk does, for agents only
+	w.statusTool(srv)
+	w.statusTool(people)
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 			if c, err := w.issuer.Verify(tok); err == nil && c.Kind == auth.KindUser {

@@ -51,6 +51,9 @@ Working tasks, through the desk's MCP tools:
   handin     -task T -pr URL [-note TEXT]: hand the task in
   release    -task T -why REASON [-note TEXT]: give the task back; REASON is
              spec_seems_wrong, needs_other_task, too_big, out_of_time or other
+  tasks      -problem P: list a problem's tasks: each one's state, who
+             holds it and what they're doing, its attempts, and what needs
+             a person
 
 Locking specs, for a problem's lockers:
   locks      -problem P: list the specs that wait for a person to lock them,
@@ -222,6 +225,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.logout(rest)
 	case "problems", "brief", "next", "heartbeat", "handin", "release":
 		return d.tool(cmd, rest)
+	case "tasks":
+		return d.tasks(rest)
 	case "locks":
 		return d.locks(rest)
 	case "card":

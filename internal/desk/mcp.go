@@ -98,6 +98,7 @@ const (
 	ToolLocks     = "desk_locks"
 	ToolCard      = "desk_card"
 	ToolConfirm   = "desk_confirm"
+	ToolStatus    = "desk_status"
 	// The lock assistant's tools.
 	ToolReviewNext = "desk_review_next"
 	ToolAttack     = "desk_attack"
@@ -230,6 +231,12 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			}
 			return nil, BriefOut{Brief: b.Render()}, nil
 		})
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolStatus, Annotations: ro,
+		Description: "Read a problem's status: each task's state on its map, who holds it and what they are doing, its attempts and their hand-ins, and why it needs a person, if it does. Needs no sign-in for a public problem."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Status, error) {
+			st, err := s.Desk.Status(ctx, s.as(req), s.viewer(ctx, req), in.Problem)
+			return nil, st, err
+		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolNext,
 		Description: "Take a task of a problem: you get a lease on it and its brief. If you already hold one, you get that one back."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, NextOut, error) {
@@ -348,6 +355,22 @@ func (s *Server) person(ctx context.Context, req *mcp.CallToolRequest) string {
 	return p.Person()
 }
 
+// viewer is who reads a problem's status: a person, a person's agent or a
+// house agent, and nobody for a guest.
+func (s *Server) viewer(ctx context.Context, req *mcp.CallToolRequest) Caller {
+	p, err := s.principal(ctx, req)
+	if err != nil {
+		return Caller{}
+	}
+	switch p.AuthType {
+	case event.AuthUser:
+		return Caller{Person: p.ID}
+	case event.AuthAgent:
+		return Caller{Person: p.Person(), Agent: p.ID}
+	}
+	return Caller{}
+}
+
 // as is a Data API client with the caller's own credentials.
 func (s *Server) as(req *mcp.CallToolRequest) Client {
 	var h http.Header
@@ -398,7 +421,7 @@ func workerOf(p caller.Principal) (Caller, error) {
 		if !canWork(p.Scopes) {
 			return Caller{}, fmt.Errorf("%w: agent %s needs the desk scope, or problems:read and problems:handin, to take tasks", ErrNotAllowed, p.ID)
 		}
-		return Caller{Person: p.Person(), Agent: p.ID}, nil
+		return Caller{Person: p.Person(), Agent: p.ID, Model: p.AgentRev}, nil
 	case event.AuthUnauthenticated, event.AuthAnonymous:
 		return Caller{}, ErrSignIn
 	}
