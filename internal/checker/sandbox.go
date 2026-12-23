@@ -1,0 +1,358 @@
+package checker
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// CheckPath is the check executor's endpoint: POST a check as a tar
+// stream, and get back a verdict, or a hidden run's report, as JSON.
+const CheckPath = "/v1/check"
+
+// The two phases of a check in the sandbox, each in a pod of its own.
+const (
+	// PhaseGates runs every gate but the holdout, in a pod that never gets
+	// the hidden tests.
+	PhaseGates = "gates"
+	// PhaseHoldout runs only the hidden tests, in a fresh pod, for a
+	// hand-in that passed the other gates.
+	PhaseHoldout = "holdout"
+)
+
+// The entries of a check's tar stream. The spec's files go under spec/,
+// and in the holdout phase the holdout's under holdout/.
+const (
+	entryJob   = "job.json"
+	entryPack  = "base.pack"
+	entryPatch = "hand-in.patch"
+	dirSpec    = "spec"
+	dirHoldout = "holdout"
+)
+
+// request is job.json.
+type request struct {
+	Phase string `json:"phase"`
+	// Base is the commit base.pack holds, which the hand-in is checked
+	// against.
+	Base string `json:"base"`
+	// Spec and Holdout are the files of the spec and the holdout, under
+	// spec/ and holdout/.
+	Spec      string   `json:"spec"`
+	Holdout   string   `json:"holdout,omitempty"`
+	Protected []string `json:"protected,omitempty"`
+}
+
+// response is what a check executor answers.
+type response struct {
+	Verdict *problems.Verdict       `json:"verdict,omitempty"`
+	Report  *problems.HoldoutReport `json:"report,omitempty"`
+	Error   string                  `json:"error,omitempty"`
+	// Kind is the kind of error, so the checker can treat it as Local's:
+	// kindSpec, kindHoldout or kindEnvironment, or none for any other.
+	Kind string `json:"kind,omitempty"`
+}
+
+const (
+	kindSpec        = "spec"
+	kindHoldout     = "holdout"
+	kindEnvironment = "environment"
+)
+
+// checkAllowance is how long a pod may take on top of the spec's timeout:
+// go test's build allowance, the checkout and the load of the base.
+const checkAllowance = 15 * time.Minute
+
+// Pods hands out fresh check executors: sandbox.Claims claims a pod from
+// a warm pool for each.
+type Pods interface {
+	// Claim returns the base URL of a fresh executor, and release, which
+	// gives it back. If release never runs, the executor goes at lifetime.
+	Claim(ctx context.Context, lifetime time.Duration) (url string, release func(), err error)
+}
+
+// Sandbox runs each check in sandbox pods, where the hand-in's code has no
+// network and no credentials, and a pod serves one check and is
+// discarded. Each pod gets the base commit as a pack of its tree with no
+// history, the hand-in as a patch, and the spec with its locked tests, and
+// nothing else of the repository or the checker. The gates run in one
+// pod, which never gets the holdout. Only a hand-in that passed them gets
+// a second, fresh pod for the hidden tests, so its code never runs where
+// the hidden tests are until they are what it is tested with.
+type Sandbox struct {
+	Pods Pods
+	// HTTP calls the executors; nil means a client that ignores any proxy,
+	// since the pods are on the cluster's own network.
+	HTTP *http.Client
+	// Git is the git binary that packs the base: "git" by default.
+	Git string
+}
+
+// Run implements Runner.
+func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
+	r, err := problems.Checker{Git: s.Git}.Resolve(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Head: j.Head})
+	if err != nil {
+		return Result{}, err
+	}
+	pack, err := packCommit(ctx, firstOf(s.Git, "git"), j.Repo, r.Base)
+	if err != nil {
+		return Result{}, err
+	}
+	files, specFile, err := filesOf(dirSpec, j.Spec.File, j.Spec.Dir, lockedSources(j.Spec.Spec.Tests.Files))
+	if err != nil {
+		return Result{}, fmt.Errorf("spec: %w", err)
+	}
+	req := request{Phase: PhaseGates, Base: r.Base, Spec: specFile, Protected: j.Protected}
+	res, err := s.call(ctx, j.Spec.Timeout, req, pack, r.Patch, files)
+	if err != nil {
+		return Result{}, err
+	}
+	v := res.Verdict
+	if err := matches(v, j.Spec, r); err != nil {
+		return Result{}, err
+	}
+	v.Head = r.Head
+	if j.Holdout == nil || !v.Passed {
+		return Result{Verdict: v}, nil
+	}
+
+	hidden, holdoutFile, err := filesOf(dirHoldout, j.Holdout.File, j.Holdout.Dir, lockedSources(j.Holdout.Spec.Files))
+	if err != nil {
+		return Result{}, &problems.HoldoutError{Err: fmt.Errorf("%w: holdout: %w", problems.ErrSpec, err)}
+	}
+	for k, b := range hidden {
+		files[k] = b
+	}
+	req.Phase, req.Holdout = PhaseHoldout, holdoutFile
+	if res, err = s.call(ctx, j.Spec.Timeout, req, pack, r.Patch, files); err != nil {
+		return Result{}, err
+	}
+	if err := v.AddHoldout(res.Report); err != nil {
+		return Result{}, fmt.Errorf("the hidden run's report: %w", err)
+	}
+	return Result{Verdict: v, Hidden: v.HoldoutReport()}, nil
+}
+
+// matches checks that the executor's verdict is for this hand-in, spec and
+// base, from the sandbox, and hasn't run the holdout: whatever runs in the
+// pod is the hand-in's, so the verdict is only as good as these checks.
+func matches(v *problems.Verdict, spec problems.Loaded, r problems.Resolved) error {
+	pin := spec.Spec.Tests.Holdout
+	switch {
+	case v == nil:
+		return errors.New("the check executor returned no verdict")
+	case v.Task != spec.Metadata.Name || v.Problem != spec.Spec.Problem || v.Spec.SHA256 != spec.SHA256:
+		return fmt.Errorf("the check executor's verdict is for problem %s task %s spec %.12s", v.Problem, v.Task, v.Spec.SHA256)
+	case v.Base != r.Base || v.Patch.SHA256 != sha(string(r.Patch)):
+		return fmt.Errorf("the check executor's verdict is for base %.12s and patch %.12s", v.Base, v.Patch.SHA256)
+	case v.Runner.Kind != "sandbox":
+		return fmt.Errorf("the check executor's verdict is from runner %q", v.Runner.Kind)
+	case pin == "" && v.Holdout != nil, pin != "" && (v.Holdout == nil || v.Holdout.SHA256 != pin || v.Holdout.Ran):
+		return errors.New("the check executor's verdict doesn't say the spec's holdout is still to run")
+	}
+	return nil
+}
+
+// call claims a pod, sends it one phase of the check and returns its
+// answer. A pod that couldn't check is an error, of the same kind as the
+// check's own error was.
+func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, pack, patch []byte, files map[string][]byte) (response, error) {
+	body, err := tarJob(req, pack, patch, files)
+	if err != nil {
+		return response{}, err
+	}
+	lifetime := timeout + checkAllowance
+	url, release, err := s.Pods.Claim(ctx, lifetime)
+	if err != nil {
+		return response{}, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, lifetime)
+	defer cancel()
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(url, "/")+CheckPath, bytes.NewReader(body))
+	if err != nil {
+		return response{}, err
+	}
+	hreq.Header.Set("Content-Type", "application/x-tar")
+	hc := s.HTTP
+	if hc == nil {
+		hc = &http.Client{Transport: &http.Transport{Proxy: nil}}
+	}
+	hres, err := hc.Do(hreq)
+	if err != nil {
+		return response{}, fmt.Errorf("the check executor: %w", err)
+	}
+	defer func() { _ = hres.Body.Close() }()
+	var out response
+	if err := json.NewDecoder(io.LimitReader(hres.Body, 64<<20)).Decode(&out); err != nil {
+		return response{}, fmt.Errorf("the check executor's answer (%s): %w", hres.Status, err)
+	}
+	if hres.StatusCode != http.StatusOK {
+		return response{}, out.err(hres.Status)
+	}
+	switch {
+	case req.Phase == PhaseGates && (out.Verdict == nil || out.Report != nil):
+		return response{}, errors.New("the check executor's answer to the gates isn't a verdict")
+	case req.Phase == PhaseHoldout && (out.Report == nil || out.Verdict != nil):
+		return response{}, errors.New("the check executor's answer to the hidden run isn't a report")
+	}
+	return out, nil
+}
+
+// remoteError is an error a check executor reported, of the kind its
+// check's own error was.
+type remoteError struct {
+	msg  string
+	kind error
+}
+
+func (e *remoteError) Error() string { return e.msg }
+func (e *remoteError) Unwrap() error { return e.kind }
+
+func (r response) err(status string) error {
+	msg := firstOf(r.Error, status)
+	switch r.Kind {
+	case kindHoldout:
+		return &problems.HoldoutError{Err: &remoteError{msg: msg, kind: problems.ErrSpec}}
+	case kindSpec:
+		return &remoteError{msg: msg, kind: problems.ErrSpec}
+	case kindEnvironment:
+		return &remoteError{msg: "the check executor: " + msg, kind: problems.ErrEnvironment}
+	}
+	if r.Error == "" {
+		return fmt.Errorf("the check executor: %s", status)
+	}
+	return fmt.Errorf("the check executor: %s: %s", status, r.Error)
+}
+
+// packCommit packs commit with its tree and everything in it, and nothing
+// of its history: enough for a fresh repository to check it out.
+func packCommit(ctx context.Context, git, repo, commit string) ([]byte, error) {
+	tree, err := gitIn(ctx, git, repo, nil, "rev-parse", "--verify", "--quiet", commit+"^{tree}")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := gitIn(ctx, git, repo, nil, "ls-tree", "-r", "-t", "-z", "--full-tree", commit)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{commit, strings.TrimSpace(string(tree))}
+	for e := range strings.SplitSeq(strings.TrimSuffix(string(entries), "\x00"), "\x00") {
+		// mode type id<TAB>path; a submodule's commit isn't in this
+		// repository, and the scope gate keeps hand-ins off submodules.
+		meta, _, _ := strings.Cut(e, "\t")
+		if f := strings.Fields(meta); len(f) == 3 && (f[1] == "blob" || f[1] == "tree") {
+			ids = append(ids, f[2])
+		}
+	}
+	return gitIn(ctx, git, repo, []byte(strings.Join(ids, "\n")+"\n"), "pack-objects", "--stdout", "-q")
+}
+
+func gitIn(ctx context.Context, git, dir string, stdin []byte, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, git, append([]string{"-C", dir, "-c", "core.hooksPath=/dev/null"}, args...)...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+func lockedSources(files []problems.LockedFile) []string {
+	var out []string
+	for _, f := range files {
+		out = append(out, f.Source)
+	}
+	return out
+}
+
+// filesOf reads file and its sources, which are relative to dir, as tar
+// entries under prefix, and names file's entry.
+func filesOf(prefix, file, dir string, sources []string) (map[string][]byte, string, error) {
+	out := map[string][]byte{}
+	name := path.Join(prefix, filepath.Base(file))
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, "", err
+	}
+	out[name] = b
+	for _, s := range sources {
+		e := path.Join(prefix, s)
+		if e == name {
+			return nil, "", fmt.Errorf("source %s is the file itself", s)
+		}
+		if out[e], err = os.ReadFile(filepath.Join(dir, filepath.FromSlash(s))); err != nil {
+			return nil, "", err
+		}
+	}
+	return out, name, nil
+}
+
+// tarJob writes a check's tar stream: job.json, the pack, the patch, then
+// the files by name.
+func tarJob(req request, pack, patch []byte, files map[string][]byte) ([]byte, error) {
+	job, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	add := func(name string, b []byte) error {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(b)), Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		_, err := tw.Write(b)
+		return err
+	}
+	names := make([]string, 0, len(files))
+	for k := range files {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, e := range append([]string{entryJob, entryPack, entryPatch}, names...) {
+		b := files[e]
+		switch e {
+		case entryJob:
+			b = job
+		case entryPack:
+			b = pack
+		case entryPatch:
+			b = patch
+		}
+		if err := add(e, b); err != nil {
+			return nil, err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func firstOf(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}

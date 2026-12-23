@@ -1,0 +1,249 @@
+package checker
+
+import (
+	"archive/tar"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// DefaultMaxJob caps a check's tar stream: the base's pack, the patch and
+// the spec's files.
+const DefaultMaxJob = 512 << 20
+
+// Exec is the check executor in a sandbox pod. It answers POST /v1/check
+// with one check at a time, each in a fresh directory under Dir: it
+// rebuilds the base from the pack it gets, then runs the gates with
+// Checker and answers with the verdict, or in the holdout phase runs only
+// the hidden tests and answers with their report. It isolates nothing
+// beyond what Checker does: the pod is the boundary, and it serves one
+// check before it is discarded.
+type Exec struct {
+	Dir string
+	// Checker runs the check. Its TempDir is set for each check.
+	Checker problems.Checker
+	// MaxJob caps a request's body, in bytes; 0 means DefaultMaxJob.
+	MaxJob int64
+
+	mu sync.Mutex
+}
+
+// Handler serves the executor's API.
+func (e *Exec) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+CheckPath, e.serveCheck)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	return mux
+}
+
+// errJob marks a request the executor refuses before checking anything.
+var errJob = errors.New("bad check request")
+
+func (e *Exec) serveCheck(w http.ResponseWriter, req *http.Request) {
+	if !e.mu.TryLock() {
+		writeJSON(w, http.StatusConflict, response{Error: "a check is already running"})
+		return
+	}
+	defer e.mu.Unlock()
+	dir, err := os.MkdirTemp(e.Dir, "check-")
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, response{Error: err.Error()})
+		return
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	limit := e.MaxJob
+	if limit <= 0 {
+		limit = DefaultMaxJob
+	}
+	in := filepath.Join(dir, "in")
+	job, err := readJob(http.MaxBytesReader(w, req.Body, limit), in)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, response{Error: err.Error()})
+		return
+	}
+	res, err := e.check(req.Context(), dir, in, job)
+	if err != nil {
+		// Name the spec's files as the spec does, not where this check put
+		// them.
+		msg := strings.ReplaceAll(err.Error(), in+string(filepath.Separator), "")
+		slog.WarnContext(req.Context(), "check", "phase", job.Phase, "err", msg)
+		writeJSON(w, http.StatusInternalServerError, response{Error: msg, Kind: kindOf(err)})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func kindOf(err error) string {
+	var he *problems.HoldoutError
+	switch {
+	case errors.As(err, &he):
+		return kindHoldout
+	case errors.Is(err, problems.ErrSpec):
+		return kindSpec
+	case errors.Is(err, problems.ErrEnvironment):
+		return kindEnvironment
+	}
+	return ""
+}
+
+// check rebuilds the base in dir and runs the job's phase on it.
+func (e *Exec) check(ctx context.Context, dir, in string, job request) (response, error) {
+	repo, err := unpackBase(ctx, firstOf(e.Checker.Git, "git"), filepath.Join(dir, "repo"), filepath.Join(in, entryPack), job.Base)
+	if err != nil {
+		return response{}, err
+	}
+	patch, err := os.ReadFile(filepath.Join(in, entryPatch))
+	if err != nil {
+		return response{}, err
+	}
+	spec, err := problems.Load(filepath.Join(in, filepath.FromSlash(job.Spec)))
+	if err != nil {
+		return response{}, err
+	}
+	c := e.Checker
+	c.TempDir = filepath.Join(dir, "tmp")
+	if err := os.Mkdir(c.TempDir, 0o700); err != nil {
+		return response{}, err
+	}
+	input := problems.Input{Spec: spec, Repo: repo, Base: job.Base, Patch: patch, Runner: "sandbox", Protected: job.Protected}
+	if job.Phase == PhaseGates {
+		v, err := c.Check(ctx, input)
+		return response{Verdict: v}, err
+	}
+	h, err := problems.LoadHoldout(filepath.Join(in, filepath.FromSlash(job.Holdout)))
+	if err != nil {
+		return response{}, err
+	}
+	input.Holdout = &h
+	r, err := c.Holdout(ctx, input)
+	return response{Report: r}, err
+}
+
+var commitRE = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// readJob writes a check's tar stream into in and returns its job.json.
+// Only the entries a check has are taken, as regular files, each once.
+func readJob(r io.Reader, in string) (request, error) {
+	var job request
+	seen := map[string]bool{}
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return request{}, fmt.Errorf("%w: %w", errJob, err)
+		}
+		name := hdr.Name
+		top, _, _ := strings.Cut(name, "/")
+		switch {
+		case hdr.Typeflag != tar.TypeReg:
+			return request{}, fmt.Errorf("%w: %s is not a regular file", errJob, name)
+		case !filepath.IsLocal(filepath.FromSlash(name)) || path.Clean(name) != name:
+			return request{}, fmt.Errorf("%w: entry %q", errJob, name)
+		case name != entryJob && name != entryPack && name != entryPatch && top != dirSpec && top != dirHoldout,
+			top == name && (top == dirSpec || top == dirHoldout):
+			return request{}, fmt.Errorf("%w: a check has no entry %s", errJob, name)
+		case seen[name]:
+			return request{}, fmt.Errorf("%w: %s comes twice", errJob, name)
+		}
+		seen[name] = true
+		if name == entryJob {
+			dec := json.NewDecoder(io.LimitReader(tr, 1<<20))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&job); err != nil {
+				return request{}, fmt.Errorf("%w: %s: %w", errJob, entryJob, err)
+			}
+			continue
+		}
+		p := filepath.Join(in, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return request{}, err
+		}
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return request{}, err
+		}
+		_, err = io.Copy(f, tr)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return request{}, fmt.Errorf("%w: %s: %w", errJob, name, err)
+		}
+	}
+	return job, job.valid(seen)
+}
+
+// valid checks job.json against the entries that came with it. The gates
+// phase gets no holdout file at all, so its pod never holds hidden tests.
+func (job request) valid(seen map[string]bool) error {
+	holdout := false
+	for name := range seen {
+		holdout = holdout || strings.HasPrefix(name, dirHoldout+"/")
+	}
+	switch {
+	case !seen[entryJob] || !seen[entryPack] || !seen[entryPatch]:
+		return fmt.Errorf("%w: a check needs %s, %s and %s", errJob, entryJob, entryPack, entryPatch)
+	case !commitRE.MatchString(job.Base):
+		return fmt.Errorf("%w: base %q is not a commit id", errJob, job.Base)
+	case !strings.HasPrefix(job.Spec, dirSpec+"/") || !seen[job.Spec]:
+		return fmt.Errorf("%w: spec %q is not one of the spec's files", errJob, job.Spec)
+	case job.Phase == PhaseGates && (job.Holdout != "" || holdout):
+		return fmt.Errorf("%w: the gates run without the holdout", errJob)
+	case job.Phase == PhaseHoldout && (!strings.HasPrefix(job.Holdout, dirHoldout+"/") || !seen[job.Holdout]):
+		return fmt.Errorf("%w: holdout %q is not one of the holdout's files", errJob, job.Holdout)
+	case job.Phase != PhaseGates && job.Phase != PhaseHoldout:
+		return fmt.Errorf("%w: phase %q: want %s or %s", errJob, job.Phase, PhaseGates, PhaseHoldout)
+	}
+	return nil
+}
+
+// unpackBase makes a repository at repo from a pack that holds base, its
+// tree and everything in it, and marks base shallow, since its history
+// isn't there.
+func unpackBase(ctx context.Context, git, repo, pack, base string) (string, error) {
+	format := "sha1"
+	if len(base) == 64 {
+		format = "sha256"
+	}
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		return "", err
+	}
+	if _, err := gitIn(ctx, git, repo, nil, "init", "--quiet", "--object-format="+format); err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(pack)
+	if err != nil {
+		return "", err
+	}
+	if _, err := gitIn(ctx, git, repo, b, "index-pack", "--stdin"); err != nil {
+		return "", fmt.Errorf("the base's pack: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "shallow"), []byte(base+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	if _, err := gitIn(ctx, git, repo, nil, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
+		return "", fmt.Errorf("the base's pack doesn't hold commit %s", base)
+	}
+	return repo, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

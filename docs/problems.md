@@ -370,11 +370,33 @@ stores it with its sources, as `body` and `files`, the way a spec is stored.
   tests. Storing a right copy of the holdout lets them go on. A holdout
   whose own file is wrong needs a new spec.
 
-**Where the check runs.** `-runner local` runs each check in the checker's
-own process, so the hand-in's code runs next to the checker's credentials.
-It is for local development only. A runner for clusters, which runs each
-check in the code sandbox with no network and no credentials, is still to
-come (issue #345).
+**Where the check runs.** `-runner sandbox` runs each check in pods it
+claims from a warm pool of check executors (`flyerbase-check-exec`), as the
+[code sandbox](agents.md#running-code) claims its own. A pod has no network
+and no credentials, serves one check, and is deleted after it. The
+checker's image and its warm pool in the chart are still to come
+(issue #345).
+
+- **A pod gets only what the check needs.** The base commit comes as a pack
+  of its tree, with none of the repository's history. The hand-in comes as
+  its patch, and the spec with its locked tests. The checker keeps its
+  token, the mirror and every other hand-in.
+- **The hidden tests get a pod of their own.** The gates run in a pod that
+  never gets the holdout. Only a hand-in that passed them gets a second,
+  fresh pod, which runs the hidden tests alone. So the hand-in's code never
+  runs where the hidden tests are, except as the code those tests test.
+- **The checker trusts a pod's verdict only so far.** Whatever runs in the
+  pod is the hand-in's, so the checker refuses a verdict for another task,
+  spec, base or patch, or one that says the hidden tests ran already. It
+  also refuses a hidden run's report for another hand-in.
+- **The test binary still reports its own results.** As in a local check,
+  a deliberate fake can forge a test's result
+  ([what a local check doesn't isolate](#what-a-local-check-doesnt-isolate)).
+  The sandbox stops that fake from reaching anything outside the pod.
+
+`-runner local` runs each check in the checker's own process, so the
+hand-in's code runs next to the checker's credentials. It is for local
+development only.
 
 ```sh
 flyerbase-checker -trust-payload-header -data http://localhost:8080 \
@@ -386,7 +408,8 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 |---|---|
 | `-problems` | The problems whose hand-ins to check, comma-separated. |
 | `-repository` | The repository whose pull requests are the hand-ins. `-remote` is where git fetches it from, and `-branch` (default `main`) is the branch hand-ins are checked against. |
-| `-runner` | Where checks run. Only `local` so far. |
+| `-runner` | Where checks run: `sandbox`, or `local` for local development. |
+| `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 2m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
 | `-poll`, `-retry` | How often to look for hand-ins (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
@@ -399,8 +422,8 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 for people you trust. It is not a sandbox:
 
 - **The network is open.** `GOPROXY=off` stops module downloads, but a test
-  can still open connections. Checks the platform runs itself go in the code
-  sandbox with no network.
+  can still open connections. Checks the platform runs itself go in
+  [sandbox pods](#the-platforms-checker) with no network.
 - **It runs as you.** The tests can read and write anything your user can,
   including the build and module caches it shares with your other work.
 - **The test binary reports its own results.** The hand-in's code runs in

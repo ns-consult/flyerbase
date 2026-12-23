@@ -76,7 +76,8 @@ func TestClaimsRun(t *testing.T) {
 	if pol, _, _ := unstructured.NestedString(claim.Object, "spec", "lifecycle", "shutdownPolicy"); pol != "Delete" {
 		t.Fatalf("shutdownPolicy %q", pol)
 	}
-	if claim.GetLabels()[LabelRun] != "true" || !strings.HasPrefix(claim.GetName(), "run-") {
+	if claim.GetLabels()[LabelRun] != "true" || claim.GetLabels()["flyerbase.dev/sandbox-language"] != "bash" ||
+		!strings.HasPrefix(claim.GetName(), "run-") {
 		t.Fatalf("claim metadata %v %s", claim.GetLabels(), claim.GetName())
 	}
 	left, _ := client.Resource(ClaimResource).Namespace("sandboxes").List(context.Background(), metav1.ListOptions{})
@@ -98,4 +99,42 @@ func TestClaimsNotReady(t *testing.T) {
 	if len(left.Items) != 0 {
 		t.Fatal("claim left behind after a failed wait")
 	}
+}
+
+func TestClaimsClaim(t *testing.T) {
+	client := fakeClient()
+	seen := controller(t, client, "10.1.2.3", true)
+	c := &Claims{Client: client, Namespace: "sandboxes", WarmPool: "checker", Port: 9999, Poll: 5 * time.Millisecond}
+	before := time.Now().Truncate(time.Second)
+	url, release, err := c.Claim(context.Background(), 20*time.Minute)
+	if err != nil || url != "http://10.1.2.3:9999" {
+		t.Fatalf("%q %v", url, err)
+	}
+	claim := <-seen
+	if claim.GetLabels()[LabelRun] != "true" || len(claim.GetLabels()) != 1 {
+		t.Errorf("labels %v", claim.GetLabels())
+	}
+	at, _, _ := unstructured.NestedString(claim.Object, "spec", "lifecycle", "shutdownTime")
+	shutdown, err := time.Parse(time.RFC3339, at)
+	if err != nil || shutdown.Before(before.Add(22*time.Minute)) || shutdown.After(time.Now().Add(22*time.Minute)) {
+		t.Errorf("shutdownTime %s, want 22 minutes after the claim: %v", at, err)
+	}
+	ns := client.Resource(ClaimResource).Namespace("sandboxes")
+	if left, _ := ns.List(context.Background(), metav1.ListOptions{}); len(left.Items) != 1 {
+		t.Fatalf("%d claims before release, want 1", len(left.Items))
+	}
+	release()
+	if left, _ := ns.List(context.Background(), metav1.ListOptions{}); len(left.Items) != 0 {
+		t.Fatalf("%d claims after release", len(left.Items))
+	}
+	release() // a second release finds nothing to delete
+
+	// The executor's port is 8888 unless the pool says otherwise.
+	client = fakeClient()
+	controller(t, client, "10.1.2.4", true)
+	c = &Claims{Client: client, Namespace: "sandboxes", WarmPool: "checker", Poll: 5 * time.Millisecond}
+	if url, release, err = c.Claim(context.Background(), time.Minute); err != nil || url != "http://10.1.2.4:8888" {
+		t.Fatalf("the default port: %q %v", url, err)
+	}
+	release()
 }
