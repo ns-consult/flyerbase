@@ -46,6 +46,9 @@ type ReadVersion struct {
 type CommitRequest struct {
 	Reads  []ReadVersion `json:"reads,omitempty"`
 	Writes []BatchWrite  `json:"writes"`
+	// IdempotencyKey makes a repeat of this commit safe; see
+	// HeaderIdempotencyKey.
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 // CommitResult lists each write's result, in request order.
@@ -78,11 +81,35 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	for _, w := range req.Writes {
 		unconditional = unconditional && w.IfVersion == nil
 	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = keyFrom(ctx)
+	}
+	if err := checkKey(req.IdempotencyKey); err != nil {
+		return CommitResult{}, err
+	}
+	if req.IdempotencyKey != "" {
+		res, err := a.commitOnce(ctx, p, req, unconditional)
+		if err != nil && len(req.Writes) > 0 {
+			// It may have failed only because an earlier attempt with the
+			// key committed: its preconditions and rules now see that.
+			// A failed lookup comes back as ErrUnknownOutcome; else err.
+			r, ok, serr := a.storedCommit(ctx, p, req, err)
+			if ok || (errors.Is(serr, ErrUnknownOutcome) && !errors.Is(err, ErrUnknownOutcome)) {
+				return r, serr
+			}
+		}
+		return res, err
+	}
+	return a.commitOnce(ctx, p, req, unconditional)
+}
+
+func (a *API) commitOnce(ctx context.Context, p Principal, req CommitRequest, unconditional bool) (CommitResult, error) {
 	for attempt := 0; ; attempt++ {
 		res, err := a.commit(ctx, p, req, attempt > 0)
 		if unconditional && errors.Is(err, ErrConflict) && ctx.Err() != nil {
-			// Out of time to rebuild: a timeout, not a conflict.
-			return res, ctx.Err()
+			// Out of time to rebuild: a timeout, not a conflict. The
+			// conflicted batch wrote nothing.
+			return res, fmt.Errorf("%w: the batch's documents kept changing under concurrent writes: %w", ErrNotCommitted, ctx.Err())
 		}
 		if !unconditional || !errors.Is(err, ErrConflict) || attempt >= unconditionalRetries {
 			return res, err
@@ -175,6 +202,9 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		pw.ev.TransactionID = txID
 		pw.ev.TransactionSize = len(req.Writes)
 		writes[i] = commitlog.Write{Path: w.Path, Expect: pw.version, Event: pw.ev}
+		if req.IdempotencyKey != "" {
+			writes[i].MsgID = keyedMsgID(p, req.IdempotencyKey, i)
+		}
 		revs[i] = pw.revision
 		results[i] = pw.results
 	}
@@ -191,6 +221,26 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	}
 	if err != nil {
 		return CommitResult{}, err
+	}
+	if req.IdempotencyKey != "" {
+		// A repeat of a commit that committed gets the first one's
+		// sequences back from the log, not a new commit.
+		l, err := a.log(writes[0].Path)
+		if err != nil {
+			return CommitResult{}, err
+		}
+		seq, _ := a.logSeq(writes[0].Path, seqs[0])
+		stored, err := l.Event(ctx, seq)
+		if err != nil {
+			return CommitResult{}, fmt.Errorf("%w: %w", ErrUnknownOutcome, err)
+		}
+		if stored.ID != writes[0].Event.ID {
+			r, ok, err := a.storedCommit(ctx, p, req, errRepeat)
+			if !ok {
+				return CommitResult{}, fmt.Errorf("%w: the log returned another commit's sequence, which could not be read back: %w", ErrUnknownOutcome, err)
+			}
+			return r, nil
+		}
 	}
 	out := CommitResult{TransactionID: txID, Writes: make([]WriteResult, len(writes))}
 	for i, w := range writes {
@@ -303,4 +353,48 @@ func (a *API) movedRead(ctx context.Context, reads []ReadVersion) error {
 		}
 	}
 	return nil
+}
+
+// storedCommit returns the result of the commit that an earlier attempt
+// with req's key made, if there was one; otherwise err, which the attempt
+// failed with. As the batch was atomic, its first write tells.
+func (a *API) storedCommit(ctx context.Context, p Principal, req CommitRequest, err error) (CommitResult, bool, error) {
+	first := req.Writes[0]
+	l, lerr := a.log(first.Path)
+	if lerr != nil {
+		return CommitResult{}, false, err
+	}
+	r, ok, err := a.settled(ctx, l, first.Path, keyedMsgID(p, req.IdempotencyKey, 0), first.Transforms, err)
+	if !ok {
+		return CommitResult{}, false, err
+	}
+	out := CommitResult{Writes: make([]WriteResult, len(req.Writes))}
+	out.Writes[0] = r
+	for i := 1; i < len(req.Writes); i++ {
+		w := req.Writes[i]
+		l, lerr := a.log(w.Path)
+		if lerr != nil {
+			return CommitResult{}, false, lerr
+		}
+		seq, found, ferr := l.Committed(ctx, w.Path, keyedMsgID(p, req.IdempotencyKey, i))
+		if ferr != nil {
+			return CommitResult{}, false, fmt.Errorf("%w: looking up write %d of a committed batch: %w", ErrUnknownOutcome, i, ferr)
+		}
+		if !found {
+			return CommitResult{}, false, fmt.Errorf("%w: write %d of a committed batch not found", ErrUnknownOutcome, i)
+		}
+		if out.Writes[i], err = a.storedResult(ctx, l, w.Path, seq, w.Transforms); err != nil {
+			return CommitResult{}, false, fmt.Errorf("%w: %w", ErrUnknownOutcome, err)
+		}
+	}
+	if ev, err := l.Event(ctx, mustSeq(a, first.Path, r.Version)); err == nil {
+		out.TransactionID = ev.TransactionID
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("flyerbase.idempotent_repeat", true))
+	return out, true, nil
+}
+
+func mustSeq(a *API, path string, v uint64) uint64 {
+	seq, _ := a.logSeq(path, v)
+	return seq
 }

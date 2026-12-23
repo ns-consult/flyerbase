@@ -6,6 +6,7 @@
 package share
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -57,6 +59,10 @@ type Share struct {
 	// Principals are the kinds of the grantee's callers it admits. Empty
 	// means users only.
 	Principals []string `json:"principals,omitempty"`
+	// Type is the collection's rules entity type, such as Product. The env
+	// chart fills it in from data.types. It is required with When, which
+	// reads the document's attributes.
+	Type string `json:"type,omitempty"`
 	// When is an optional Cedar condition on the shared document, ANDed
 	// into the permit the rules engine generates for the share.
 	When string `json:"when,omitempty"`
@@ -144,6 +150,12 @@ func (s *Set) validate() error {
 		if !identRE.MatchString(sh.Collection) {
 			return bad("collection must be one top-level collection id, such as products")
 		}
+		if sh.Type != "" && !identRE.MatchString(sh.Type) {
+			return bad("type must be an entity type name, such as Product")
+		}
+		if sh.When != "" && sh.Type == "" {
+			return bad("when needs the collection's entity type in type")
+		}
 		if len(sh.To) == 0 {
 			return bad("to names no project environment")
 		}
@@ -201,4 +213,67 @@ func (s *Set) Covering(project, env, kind, collection string, now time.Time) (Sh
 		}
 	}
 	return Share{}, false
+}
+
+// Live holds the current Set of a running service, so a reloaded file
+// takes effect on the next request (revoking a share, ADR-0019 section 4).
+type Live struct {
+	p atomic.Pointer[Set]
+}
+
+// NewLive starts with s.
+func NewLive(s *Set) *Live {
+	l := &Live{}
+	l.Store(s)
+	return l
+}
+
+// Load returns the current Set. A nil Live shares nothing.
+func (l *Live) Load() *Set {
+	if l == nil {
+		return &Set{}
+	}
+	if s := l.p.Load(); s != nil {
+		return s
+	}
+	return &Set{}
+}
+
+// Store replaces the current Set.
+func (l *Live) Store(s *Set) { l.p.Store(s) }
+
+// Watch reloads path every interval until ctx ends. A file that fails to
+// parse is reported to logf and the current Set keeps serving, as the rules
+// engine does with a bad ruleset; a missing file shares nothing.
+func (l *Live) Watch(ctx context.Context, path string, every time.Duration, logf func(string, ...any)) {
+	var last []byte
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			b, err = []byte(`[]`), nil
+		}
+		if err != nil {
+			logf("shares: read %s: %v", path, err)
+			continue
+		}
+		if string(b) == string(last) {
+			continue
+		}
+		s, err := Parse(b)
+		if err != nil {
+			logf("shares: %s: %v; keeping the current shares", path, err)
+			last = b
+			continue
+		}
+		last = b
+		l.Store(s)
+		logf("shares: loaded %d from %s", len(s.Shares), path)
+	}
 }

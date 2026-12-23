@@ -153,6 +153,18 @@ the temp directory.
   version timed out (a CI run acknowledged only 14 increments where a
   normal run gets hundreds). Every failure is now retried with backoff.
 
+- **Transaction runners applied unknown commits twice.** Firestore's SDKs
+  run a transaction's function again after a commit whose outcome is
+  unknown, so an increment whose first commit had landed was applied
+  twice. Writes and commits now take an idempotency key (see
+  [Repeating a write safely](data-api.md#repeating-a-write-safely)): the
+  log's message ids are derived from it, so a repeat of a commit that
+  landed is refused by the log and answered with the first commit's
+  result. `TestRetriedTransactionsUnderFailures` runs increments the way
+  the runners do, settling unknown commits by repeating them with the key,
+  and checks that both counters equal the increments that committed; with
+  a new key on each repeat, as without this, it fails.
+
 ## Limits
 
 - Nodes are shut down in order rather than crashed, so the tests do not

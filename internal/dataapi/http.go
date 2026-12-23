@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,8 +33,7 @@ func PrincipalFrom(r *http.Request) (Principal, error) {
 }
 
 func (a *API) principal(r *http.Request) (Principal, error) {
-	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live,
-		AppCheck: a.AppCheck, RequireAppCheck: a.RequireAppCheck}.Principal(r)
+	p, err := a.authenticator().Principal(r)
 	if errors.Is(err, caller.ErrBadClaims) {
 		return p, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -73,6 +73,13 @@ func (a *API) Handler() http.Handler {
 			mux.ServeHTTP(w, r)
 		})
 	}
+	inner := h
+	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if k := r.Header.Get(HeaderIdempotencyKey); k != "" {
+			r = r.WithContext(WithIdempotencyKey(r.Context(), k))
+		}
+		inner.ServeHTTP(w, r)
+	})
 	return otelhttp.NewHandler(h, "dataapi")
 }
 
@@ -124,6 +131,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("ETag", strconv.Quote(strconv.FormatUint(d.Version, 10)))
+		a.governanceHeader(w, p, docPath)
 		reply(w, http.StatusOK, d)
 		return
 	case http.MethodDelete:
@@ -174,6 +182,7 @@ func (a *API) serveQuery(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	a.governanceHeader(w, p, req.Collection)
 	reply(w, http.StatusOK, res)
 }
 
@@ -243,9 +252,22 @@ func reply(w http.ResponseWriter, status int, v any) {
 func fail(w http.ResponseWriter, err error) {
 	status := Status(err)
 	msg := err.Error()
+	if status >= 500 {
+		// The client sees little of a server-side failure; the log has it.
+		slog.Error("dataapi: request failed", "status", status, "err", err)
+	}
+	body := map[string]any{}
 	switch status {
 	case http.StatusInternalServerError:
 		msg = "internal error"
+	case http.StatusGatewayTimeout:
+		if errors.Is(err, ErrUnknownOutcome) {
+			// Not "retry": a write that did commit would be applied twice.
+			msg = "the write may have committed; read the document back before retrying"
+			body["outcome"] = "unknown"
+		} else {
+			msg = "timed out"
+		}
 	case http.StatusUnauthorized:
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		msg = "invalid token"
@@ -254,8 +276,12 @@ func fail(w http.ResponseWriter, err error) {
 			w.Header().Set("Retry-After", strconv.Itoa(RetryAfter))
 			msg = "the database is starting; retry"
 		}
+		if errors.Is(err, ErrNotCommitted) {
+			w.Header().Set("Retry-After", "1")
+			msg = "not committed: " + err.Error() + "; safe to retry"
+		}
 	}
-	body := map[string]any{"error": msg}
+	body["error"] = msg
 	if vc := (*VersionConflict)(nil); errors.As(err, &vc) {
 		// The document's version in the log: retry reads with it as
 		// minVersion.
@@ -271,7 +297,7 @@ func WriteError(w http.ResponseWriter, err error) { fail(w, err) }
 // AuthenticateToken reads the caller from a bearer token that arrived
 // in-band, and returns the token's expiry (zero if none).
 func (a *API) AuthenticateToken(ctx context.Context, token string) (Principal, time.Time, error) {
-	p, exp, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live}.PrincipalFromToken(ctx, token)
+	p, exp, err := a.authenticator().PrincipalFromToken(ctx, token)
 	if errors.Is(err, caller.ErrBadClaims) {
 		return p, exp, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}

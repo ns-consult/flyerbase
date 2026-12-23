@@ -30,10 +30,20 @@ type Config struct {
 	// Txns keeps open transactions; nil keeps them in memory, which only
 	// works with one replica. Use NATSTxns behind a load balancer.
 	Txns TxnStore
+	// Self is this replica's REST and WebChannel address (host:port) as
+	// the other replicas reach it, and Peers lists them all. With both
+	// set, a WebChannel request that reaches the wrong replica is
+	// forwarded to the one holding its session (peers.go). Empty means
+	// one replica.
+	Self  string
+	Peers Peers
 }
 
 // Server is a Firestore-compatible endpoint.
-type Server struct{ s *server }
+type Server struct {
+	s   *server
+	cfg Config
+}
 
 // New returns a Server for cfg.
 func New(cfg Config) *Server {
@@ -45,11 +55,11 @@ func New(cfg Config) *Server {
 	if rt == "" {
 		rt = cfg.Flyerbase
 	}
-	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, rt: rt, http: hc, emulator: cfg.Emulator}, cfg.Txns)}
+	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, rt: rt, http: hc, emulator: cfg.Emulator}, cfg.Txns), cfg: cfg}
 }
 
 // Register adds the Firestore service to a gRPC server.
 func (s *Server) Register(g *grpc.Server) { pb.RegisterFirestoreServer(g, s.s) }
 
 // HTTPHandler serves the REST mapping and WebChannel streams.
-func (s *Server) HTTPHandler() http.Handler { return restHandler(s.s) }
+func (s *Server) HTTPHandler() http.Handler { return restHandler(s.s, s.cfg.Self, s.cfg.Peers) }

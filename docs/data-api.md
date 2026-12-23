@@ -37,6 +37,9 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | 409 | Version conflict. When the server knows which document moved, the body names it: `{"error", "path", "version"}`, with the document's version in the log |
 | 503 | `minVersion`, or the log head for `consistency=strong`, was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
+| 503 + `Retry-After: 1` | A write without a precondition did not commit: concurrent writes kept moving its document until the request ran out of time. Safe to retry |
+| 504 + `"outcome": "unknown"` | A write may or may not have committed: its acknowledgement was lost and the check after it failed too. Read the document back before retrying a write that is not idempotent (an `If-Match` write is safe to retry: it gets 409 if the first one landed) |
+| 504 | The request timed out |
 
 ### The contract
 
@@ -355,6 +358,27 @@ order.
   409 if one has moved. Nothing is written. Each read is checked in turn, and
   since versions only grow, passing every check means all of them were current
   at the first one. The web SDK's `Transaction.check()` sends this.
+
+## Repeating a write safely
+
+A client that does not know whether a write committed (a timeout, a lost
+connection, a 504 with `"outcome": "unknown"`) repeats the same request
+with the same idempotency key: the `Idempotency-Key` header on any write,
+or `idempotencyKey` in a batch or transaction commit's body. Keys are 1 to
+100 of `A-Z a-z 0-9 . _ : -`, and are scoped to the caller.
+
+- If the first attempt committed, the repeat writes nothing and returns the
+  first attempt's result (versions, event ids, update times, transform
+  results; `rulesetRevision` is empty), even if the document has changed
+  since and the repeat's preconditions or rules would now refuse it.
+- If it did not, the repeat is an ordinary write, and the first attempt can
+  no longer commit: the log refuses a second message with the same id.
+
+So a transaction runner that settles an unknown commit this way, before it
+runs the transaction function again, never applies it twice. That holds for
+two minutes after the first attempt (the commit log's deduplication window,
+`commitlog.DedupeWindow`); settle within it. The web SDK's offline queue
+sends one key per queued write.
 
 ## Write path
 

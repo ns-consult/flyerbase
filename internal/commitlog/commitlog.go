@@ -22,6 +22,26 @@ import (
 // ErrConflict means the document changed since the version the writer read.
 var ErrConflict = errors.New("document version conflict")
 
+// ErrUnknownOutcome wraps a failed append that may still have committed:
+// an attempt went unanswered (a timeout, a lost connection) and nothing
+// after it settled whether it landed. A caller should read the document
+// back before retrying anything that is not idempotent.
+var ErrUnknownOutcome = errors.New("write outcome unknown")
+
+// unsent reports whether a failed publish certainly reached no stream.
+func unsent(err error) bool {
+	return errors.Is(err, nats.ErrNoResponders) || errors.Is(err, jetstream.ErrNoStreamResponse)
+}
+
+// outcome wraps err in ErrUnknownOutcome when an earlier attempt went
+// unanswered; otherwise nothing was written and err stands as it is.
+func outcome(uncertain bool, err error) error {
+	if uncertain && !errors.Is(err, ErrUnknownOutcome) {
+		return fmt.Errorf("%w: %w", ErrUnknownOutcome, err)
+	}
+	return err
+}
+
 // Any disables the version check on an append.
 const Any = ^uint64(0)
 
@@ -61,7 +81,7 @@ func StreamConfig(s subject.Scope, replicas int) jetstream.StreamConfig {
 		Subjects:           []string{s.Prefix() + ".>", s.ReadCheckPrefix()},
 		Storage:            jetstream.FileStorage,
 		Replicas:           replicas,
-		Duplicates:         2 * time.Minute,
+		Duplicates:         DedupeWindow,
 		MaxMsgsPerSubject:  -1, // keep every version of every document
 		AllowDirect:        true,
 		AllowAtomicPublish: true, // batches and transactions
@@ -94,6 +114,15 @@ func (l *Log) Ensure(ctx context.Context, replicas int) error {
 // It returns the commit sequence, which is the document's new version.
 // Retries reuse the event id, so a commit whose ack was lost is not doubled.
 func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.Event) (uint64, error) {
+	return l.AppendKeyed(ctx, path, expect, ev, ev.ID)
+}
+
+// AppendKeyed is Append with msgID as the deduplication id instead of the
+// event's id. Repeating an append with the same msgID, even with another
+// event, returns the sequence of the one that committed and writes nothing,
+// within the stream's Duplicates window: a caller that derives msgID from
+// an idempotency key can repeat a write whose outcome it does not know.
+func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *event.Event, msgID string) (uint64, error) {
 	subj, err := l.names().Document(path)
 	if err != nil {
 		return 0, err
@@ -112,17 +141,17 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 	if retries == 0 {
 		retries = 8
 	}
-	opts := []jetstream.PublishOpt{jetstream.WithMsgID(ev.ID)}
+	opts := []jetstream.PublishOpt{jetstream.WithMsgID(msgID)}
 	if expect != Any {
 		opts = append(opts, jetstream.WithExpectLastSequencePerSubject(expect))
 	}
 	var lastErr error
-	busy := 0
+	busy, uncertain := 0, false
 	for attempt := 0; attempt < retries; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return 0, ctx.Err()
+				return 0, outcome(uncertain, ctx.Err())
 			case <-time.After(time.Duration(min(100*attempt, 1000)) * time.Millisecond):
 			}
 		}
@@ -135,9 +164,9 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 		if isWrongSeq(err) {
 			// Our own earlier attempt may have landed with its ack lost.
 			if attempt > 0 || busy > 0 {
-				seq, ok, err := l.landed(ctx, subj, ev.ID)
+				seq, ok, err := l.landed(ctx, subj, msgID)
 				if err != nil {
-					return 0, err
+					return 0, outcome(uncertain, err)
 				}
 				if ok {
 					return seq, nil
@@ -146,16 +175,16 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 			if isSubjectBusy(err) && busy < maxBusyRetries {
 				busy++
 				if err := busyWait(ctx, busy); err != nil {
-					return 0, err
+					return 0, outcome(uncertain, err)
 				}
 				attempt-- // a busy subject is not a failed attempt
 				continue
 			}
 			return 0, fmt.Errorf("%w: %s", ErrConflict, path)
 		}
-		lastErr = err
+		lastErr, uncertain = err, uncertain || !unsent(err)
 	}
-	return 0, lastErr
+	return 0, outcome(uncertain, lastErr)
 }
 
 // maxBusyRetries bounds how often one append retries a subject that the
@@ -204,11 +233,72 @@ func (l *Log) landed(ctx context.Context, subj, id string) (uint64, bool, error)
 	return m.Sequence, true, nil
 }
 
+// DedupeWindow is how long the stream remembers message ids. A write
+// repeated with the same id within it is not written again; see AppendKeyed
+// and Write.MsgID.
+const DedupeWindow = 2 * time.Minute
+
+// Committed looks among path's writes of the last DedupeWindow for the one
+// with msgID (see AppendKeyed and Write.MsgID) and returns its sequence.
+// Not found means it did not commit and, since a repeat with that id would
+// now commit instead, cannot commit later unnoticed.
+func (l *Log) Committed(ctx context.Context, path, msgID string) (uint64, bool, error) {
+	subj, err := l.names().Document(path)
+	if err != nil {
+		return 0, false, err
+	}
+	return l.findMsgID(ctx, subj, msgID)
+}
+
+// findMsgID looks for the message with msgID among subj's messages of the
+// last DedupeWindow (and a margin), and returns its sequence. It walks the
+// subject on the stream leader with message gets, which, unlike a
+// consumer, leave nothing behind.
+func (l *Log) findMsgID(ctx context.Context, subj, msgID string) (uint64, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	since := time.Now().Add(-DedupeWindow - time.Minute).UTC()
+	q := map[string]any{"start_time": since, "next_by_subj": subj}
+	for range 10000 {
+		m, err := l.msgFromLeader(ctx, q)
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			return 0, false, nil
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		if m.Header.Get(nats.MsgIdHdr) == msgID {
+			return m.Sequence, true, nil
+		}
+		q = map[string]any{"seq": m.Sequence + 1, "next_by_subj": subj}
+	}
+	return 0, false, fmt.Errorf("more than 10000 writes to %s in %s", subj, DedupeWindow)
+}
+
+// Event reads the event committed at seq from the stream leader.
+func (l *Log) Event(ctx context.Context, seq uint64) (*event.Event, error) {
+	m, err := l.msgFromLeader(ctx, map[string]any{"seq": seq})
+	if err != nil {
+		return nil, err
+	}
+	var ev event.Event
+	if err := json.Unmarshal(m.Data, &ev); err != nil {
+		return nil, err
+	}
+	return &ev, nil
+}
+
 // lastFromLeader reads the last message on subj from the stream leader.
 // The streams allow direct gets, which any replica answers, including one
 // that is behind; the leader has every acknowledged write.
 func (l *Log) lastFromLeader(ctx context.Context, subj string) (*jetstream.RawStreamMsg, error) {
-	req, err := json.Marshal(map[string]string{"last_by_subj": subj})
+	return l.msgFromLeader(ctx, map[string]any{"last_by_subj": subj})
+}
+
+// msgFromLeader asks the stream leader for one message (a STREAM.MSG.GET
+// request; direct gets may be answered by a replica that is behind).
+func (l *Log) msgFromLeader(ctx context.Context, q map[string]any) (*jetstream.RawStreamMsg, error) {
+	req, err := json.Marshal(q)
 	if err != nil {
 		return nil, err
 	}

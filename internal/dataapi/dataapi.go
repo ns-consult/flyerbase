@@ -29,6 +29,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
+	"github.com/ns-consult/flyerbase/internal/share"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -106,6 +107,14 @@ type API struct {
 	// Governance stamps sensitivity and purpose on the document events of
 	// each listed collection (from data product contracts).
 	Governance map[string]Governance
+	// Shares are the collections this project environment shares with
+	// others (ADR-0019). Their callers may only read a shared top-level
+	// collection; the rules still decide each read.
+	Shares *share.Live
+	// SharedVerifier returns the token verifier for a grantee's issuer and
+	// audience. Required with Shares; it should cache, since it is called
+	// for every request with a token the API's own Verifier refuses.
+	SharedVerifier func(share.Grantee) caller.TokenVerifier
 }
 
 // Principal is the caller, as verified at the edge and again here.
@@ -122,6 +131,14 @@ var (
 	// ErrUnavailable is a projection database that can't be reached, such
 	// as one that is hibernated and waking. Callers retry.
 	ErrUnavailable = errors.New("projection database unavailable")
+	// ErrUnknownOutcome is a write that may or may not have committed (its
+	// acknowledgement was lost and the check that followed failed too).
+	// Read the document back before retrying it.
+	ErrUnknownOutcome = commitlog.ErrUnknownOutcome
+	// ErrNotCommitted is a write that certainly did not commit, such as one
+	// without a precondition that ran out of time while concurrent writes
+	// kept moving its document. Retrying it is safe.
+	ErrNotCommitted = errors.New("not committed")
 )
 
 // RetryAfter is the Retry-After, in seconds, of an ErrUnavailable reply:
@@ -169,6 +186,11 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 	ctx, span := tracer.Start(ctx, "dataapi.get", trace.WithAttributes(attribute.String("flyerbase.path", docPath)))
 	defer func() { endSpan(span, err) }()
 	if err := checkDocPath(docPath); err != nil {
+		return Doc{}, err
+	}
+	// Before the read, so a caller from another project can't tell which
+	// documents exist outside what is shared with it.
+	if err := a.sharedGate(p, "get", docPath); err != nil {
 		return Doc{}, err
 	}
 	if minVersion > 0 {
@@ -254,21 +276,45 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	if err != nil {
 		return WriteResult{}, err
 	}
+	key := keyFrom(ctx)
+	if err := checkKey(key); err != nil {
+		return WriteResult{}, err
+	}
+	msgID := ""
+	if key != "" {
+		msgID = keyedMsgID(p, key, 0)
+	}
+	fail := func(err error) (WriteResult, error) {
+		if key == "" {
+			return WriteResult{}, err
+		}
+		r, ok, err := a.settled(ctx, l, docPath, msgID, op.transforms, err)
+		if ok {
+			span.SetAttributes(attribute.Bool("flyerbase.idempotent_repeat", true))
+			return r, nil
+		}
+		return WriteResult{}, err
+	}
 	var w prepared
 	var seq uint64
 	for attempt := 0; ; attempt++ {
 		if w, err = a.prepare(ctx, p, docPath, op); err != nil {
-			return WriteResult{}, err
+			return fail(err)
 		}
-		seq, err = l.Append(ctx, docPath, w.version, w.ev)
+		if msgID != "" {
+			seq, err = l.AppendKeyed(ctx, docPath, w.version, w.ev, msgID)
+		} else {
+			seq, err = l.Append(ctx, docPath, w.version, w.ev)
+		}
 		// Without ifVersion the caller asked for no precondition; the
 		// append's is the version prepare read, which a concurrent write
 		// can move. Read again and rebuild the event.
 		if errors.Is(err, ErrConflict) && op.expect == commitlog.Any {
 			if ctx.Err() != nil {
 				// Out of time to rebuild: the caller set no precondition,
-				// so this is a timeout, not a conflict.
-				return WriteResult{}, ctx.Err()
+				// so this is a timeout, not a conflict. The conflicted
+				// append wrote nothing.
+				return WriteResult{}, fmt.Errorf("%w: %s kept changing under concurrent writes: %w", ErrNotCommitted, docPath, ctx.Err())
 			}
 			if attempt < unconditionalRetries {
 				op.latest = true
@@ -276,9 +322,21 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 			}
 		}
 		if err != nil {
-			return WriteResult{}, err
+			return fail(err)
 		}
 		break
+	}
+	if msgID != "" {
+		// A repeat of a write that committed gets the first one's sequence
+		// back from the log, not a new commit.
+		stored, err := l.Event(ctx, seq)
+		if err != nil {
+			return WriteResult{}, fmt.Errorf("%w: %w", ErrUnknownOutcome, err)
+		}
+		if stored.ID != w.ev.ID {
+			span.SetAttributes(attribute.Bool("flyerbase.idempotent_repeat", true))
+			return a.storedResult(ctx, l, docPath, seq, op.transforms)
+		}
 	}
 	seq = a.apiVersion(docPath, seq)
 	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))
@@ -496,6 +554,9 @@ func (a *API) decide(ctx context.Context, p Principal, action, docPath string, d
 // decideDoc decides with doc as the resource, or, for a Firestore ruleset,
 // with the stored document old and the proposed document next.
 func (a *API) decideDoc(ctx context.Context, p Principal, action, docPath string, doc, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
+	if err := a.sharedGate(p, action, docPath); err != nil {
+		return rules.Decision{}, err
+	}
 	if a.Firestore != nil {
 		return a.decideFirestore(ctx, p, action, docPath, old, next, rctx)
 	}
@@ -581,8 +642,11 @@ func Status(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, ErrConflict):
 		return http.StatusConflict
-	case errors.Is(err, ErrNotLatest), Unavailable(err):
+	case errors.Is(err, ErrNotLatest), errors.Is(err, ErrNotCommitted), Unavailable(err):
 		return http.StatusServiceUnavailable
+	case errors.Is(err, ErrUnknownOutcome), errors.Is(err, context.DeadlineExceeded):
+		// The request timed out; for a write, it may have committed.
+		return http.StatusGatewayTimeout
 	case errors.Is(err, event.ErrTooDeep):
 		return http.StatusUnprocessableEntity
 	}
@@ -637,6 +701,9 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	q, err := r.Normalize()
 	if err != nil {
 		return QueryResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
+		return QueryResult{}, err
 	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.Indexes); err != nil {
@@ -740,6 +807,9 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	q.Limit = 1 // validated above; the page limit does not apply
 	if q, err = q.Normalize(); err != nil {
 		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
+		return AggregateResult{}, err
 	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.Indexes); err != nil {

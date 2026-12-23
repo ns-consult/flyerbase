@@ -24,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/share"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -54,9 +55,10 @@ func run() error {
 	name := flag.String("ruleset-name", "default", "this ruleset's rollout target name")
 	pgURL := flag.String("pg", "", "Postgres URL of the projection, so rules can read related documents (resource.event.owner); empty: they fail closed")
 	entities := flag.String("entities", "", "entity type=collection pairs the projection serves, e.g. Event=events,Approval=approvals")
+	sharesFile := flag.String("shares", "", "JSON file of the collections this environment shares with other project environments (ADR-0019): adds the SharedPrincipal type and one permit per share to the ruleset, reloaded with it")
 	flag.Parse()
 
-	rs, err := rules.LoadDir(*dir)
+	rs, err := rules.LoadDir(*dir, sharesOption(*sharesFile))
 	if err != nil {
 		return fmt.Errorf("load ruleset: %w", err)
 	}
@@ -101,7 +103,7 @@ func run() error {
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 	lib := &library{sets: map[string]*rules.RuleSet{rs.Revision: rs}}
-	w := &watcher{eng: eng, lib: lib, dir: *dir, candDir: *candDir, live: rs.Revision}
+	w := &watcher{eng: eng, lib: lib, dir: *dir, candDir: *candDir, shares: *sharesFile, live: rs.Revision}
 	w.reload()
 	if *candWeight >= 0 && w.cand != nil && w.cand.Revision != rs.Revision {
 		eng.Stage("flag", w.cand, rollout.Traffic{Stable: rs.Revision, Weight: *candWeight, Mirror: true})
@@ -184,6 +186,7 @@ type watcher struct {
 	lib     *library
 	dir     string
 	candDir string
+	shares  string // -shares file, read again on every reload
 	live    string // revision last loaded from dir
 	cand    *rules.RuleSet
 	pointer func() // re-applies the release pointer, if there is one
@@ -193,7 +196,7 @@ func (w *watcher) router() rules.Router { return rules.Router{Engine: w.eng, Loo
 
 func (w *watcher) reload() {
 	changed := false
-	if rs, err := rules.LoadDir(w.dir); err != nil {
+	if rs, err := rules.LoadDir(w.dir, sharesOption(w.shares)); err != nil {
 		slog.Warn("ruleset rejected, keeping the live one", "err", err)
 	} else if rs.Revision != w.live {
 		w.lib.add(rs)
@@ -205,7 +208,7 @@ func (w *watcher) reload() {
 		}
 	}
 	if w.candDir != "" {
-		if rs, err := rules.LoadDir(w.candDir); err != nil {
+		if rs, err := rules.LoadDir(w.candDir, sharesOption(w.shares)); err != nil {
 			slog.Warn("candidate ruleset rejected", "err", err)
 		} else if w.cand == nil || rs.Revision != w.cand.Revision {
 			w.lib.add(rs)
@@ -251,4 +254,25 @@ func (p asyncPublisher) Publish(_ context.Context, subject string, ev *event.Eve
 	}
 	_, err = p.js.PublishAsync(subject, b, jetstream.WithMsgID(ev.ID))
 	return err
+}
+
+// sharesOption reads the shares file for a ruleset load. A file that fails
+// to parse fails the load, so the live ruleset keeps serving with the
+// shares it was loaded with. A missing file shares nothing, as in the Data
+// API, so deleting it revokes every share.
+func sharesOption(path string) rules.LoadOption {
+	if path == "" {
+		return func(*rules.LoadOptions) {}
+	}
+	return func(o *rules.LoadOptions) {
+		set, err := share.Load(path)
+		if errors.Is(err, os.ErrNotExist) {
+			set, err = &share.Set{}, nil
+		}
+		if err != nil {
+			o.Err = fmt.Errorf("shares: %w", err)
+			return
+		}
+		rules.WithShares(set)(o)
+	}
 }

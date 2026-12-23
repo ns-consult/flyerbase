@@ -24,6 +24,19 @@ type Write struct {
 	// Expect is the document's current version (0: must not exist), or Any.
 	Expect uint64
 	Event  *event.Event
+	// MsgID, if set, is the write's deduplication id instead of its event
+	// id. A caller that derives it from an idempotency key can repeat a
+	// batch whose outcome it does not know: if it committed, the repeat
+	// returns the first commit's sequences and writes nothing (within the
+	// stream's Duplicates window).
+	MsgID string
+}
+
+func (w Write) msgID() string {
+	if w.MsgID != "" {
+		return w.MsgID
+	}
+	return w.Event.ID
 }
 
 // ErrBatch wraps errors about a batch's shape.
@@ -59,6 +72,106 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 	if len(batchID) > 64 {
 		return nil, fmt.Errorf("%w: batch id longer than 64 bytes", ErrBatch)
 	}
+	msgs, err := l.batchMsgs(batchID, writes, reads)
+	if err != nil {
+		return nil, err
+	}
+
+	timeout, retries := l.Timeout, l.Retries
+	if timeout == 0 {
+		timeout = 2 * time.Second
+	}
+	if retries == 0 {
+		retries = 8
+	}
+	var lastErr error
+	busy, uncertain := 0, false
+	for attempt := 0; attempt < retries; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, outcome(uncertain, ctx.Err())
+			case <-time.After(time.Duration(min(100*attempt, 1000)) * time.Millisecond):
+			}
+		}
+		last, err := l.sendBatch(ctx, msgs, timeout)
+		if err == nil {
+			// The writes are the batch's last messages.
+			seqs := make([]uint64, len(writes))
+			for i := range seqs {
+				seqs[i] = last - uint64(len(writes)-1-i)
+			}
+			return seqs, nil
+		}
+		var apiErr *jetstream.APIError
+		if errors.As(err, &apiErr) {
+			// An earlier attempt may have committed with its ack lost; the
+			// retry then trips over its own message ids or preconditions.
+			if attempt > 0 || busy > 0 {
+				seqs, ok, err := l.batchLanded(ctx, writes)
+				if err != nil {
+					return nil, outcome(uncertain, err)
+				}
+				if ok {
+					return seqs, nil
+				}
+			}
+			if apiErr.ErrorCode == errCodeBatchDuplicate {
+				// Every message id of this batch is in the stream: an earlier
+				// attempt (or an earlier request with the same ids)
+				// committed it.
+				seqs, err := l.findBatch(ctx, writes)
+				if err != nil {
+					return nil, fmt.Errorf("%w: the batch committed before, but finding it failed: %w", ErrUnknownOutcome, err)
+				}
+				return seqs, nil
+			}
+			if isSubjectBusy(err) && busy < maxBusyRetries {
+				busy++
+				if err := busyWait(ctx, busy); err != nil {
+					return nil, outcome(uncertain, err)
+				}
+				attempt--
+				continue
+			}
+			if isWrongSeq(err) {
+				return nil, fmt.Errorf("%w: %s", ErrConflict, apiErr.Description)
+			}
+			return nil, err
+		}
+		lastErr, uncertain = err, uncertain || !unsent(err)
+	}
+	return nil, outcome(uncertain, lastErr)
+}
+
+// errCodeBatchDuplicate is JetStream's answer to an atomic batch holding a
+// message id that is already in the stream (within its Duplicates window).
+// Nothing of the batch is written.
+const errCodeBatchDuplicate = 10201
+
+// findBatch returns the sequences at which writes' message ids were stored.
+func (l *Log) findBatch(ctx context.Context, writes []Write) ([]uint64, error) {
+	seqs := make([]uint64, len(writes))
+	for i, w := range writes {
+		subj, err := l.names().Document(w.Path)
+		if err != nil {
+			return nil, err
+		}
+		seq, ok, err := l.findMsgID(ctx, subj, w.msgID())
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("message %s not found on %s", w.msgID(), subj)
+		}
+		seqs[i] = seq
+	}
+	return seqs, nil
+}
+
+// batchMsgs builds the messages of one batch: read checks first, then the
+// writes, the last carrying the commit.
+func (l *Log) batchMsgs(batchID string, writes []Write, reads []Read) ([]*nats.Msg, error) {
 	msgs := make([]*nats.Msg, 0, len(reads)+len(writes))
 	written := map[string]bool{}
 	for _, w := range writes {
@@ -105,7 +218,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 		}
 		m := nats.NewMsg(subj)
 		m.Data = body
-		m.Header.Set(jetstream.MsgIDHeader, w.Event.ID)
+		m.Header.Set(jetstream.MsgIDHeader, w.msgID())
 		if w.Expect != Any {
 			m.Header.Set(jetstream.ExpectedLastSubjSeqHeader, strconv.FormatUint(w.Expect, 10))
 		}
@@ -118,62 +231,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 			m.Header.Set("Nats-Batch-Commit", "1")
 		}
 	}
-
-	timeout, retries := l.Timeout, l.Retries
-	if timeout == 0 {
-		timeout = 2 * time.Second
-	}
-	if retries == 0 {
-		retries = 8
-	}
-	var lastErr error
-	busy := 0
-	for attempt := 0; attempt < retries; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(min(100*attempt, 1000)) * time.Millisecond):
-			}
-		}
-		last, err := l.sendBatch(ctx, msgs, timeout)
-		if err == nil {
-			// The writes are the batch's last messages.
-			seqs := make([]uint64, len(writes))
-			for i := range seqs {
-				seqs[i] = last - uint64(len(writes)-1-i)
-			}
-			return seqs, nil
-		}
-		var apiErr *jetstream.APIError
-		if errors.As(err, &apiErr) {
-			// An earlier attempt may have committed with its ack lost; the
-			// retry then trips over its own message ids or preconditions.
-			if attempt > 0 || busy > 0 {
-				seqs, ok, err := l.batchLanded(ctx, writes)
-				if err != nil {
-					return nil, err
-				}
-				if ok {
-					return seqs, nil
-				}
-			}
-			if isSubjectBusy(err) && busy < maxBusyRetries {
-				busy++
-				if err := busyWait(ctx, busy); err != nil {
-					return nil, err
-				}
-				attempt--
-				continue
-			}
-			if isWrongSeq(err) {
-				return nil, fmt.Errorf("%w: %s", ErrConflict, apiErr.Description)
-			}
-			return nil, err
-		}
-		lastErr = err
-	}
-	return nil, lastErr
+	return msgs, nil
 }
 
 // expectedLastSubjSeqSubjHeader names the subject that
@@ -245,7 +303,7 @@ func (l *Log) batchLanded(ctx context.Context, writes []Write) ([]uint64, bool, 
 		if err != nil {
 			return nil, false, err
 		}
-		seq, ok, err := l.landed(ctx, subj, w.Event.ID)
+		seq, ok, err := l.landed(ctx, subj, w.msgID())
 		if err != nil || !ok {
 			return nil, false, err
 		}

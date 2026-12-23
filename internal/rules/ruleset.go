@@ -37,7 +37,14 @@ type RuleSet struct {
 // LoadDir reads a ruleset directory and validates every policy against the
 // schema. A ruleset that fails validation is never returned, so a rule that
 // names a field that cannot exist fails here, at deploy time.
-func LoadDir(dir string) (*RuleSet, error) {
+func LoadDir(dir string, opts ...LoadOption) (*RuleSet, error) {
+	var o LoadOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if o.Err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidRuleSet, o.Err)
+	}
 	schemas, _ := filepath.Glob(filepath.Join(dir, "*.cedarschema"))
 	if len(schemas) != 1 {
 		return nil, fmt.Errorf("%w: %s needs exactly one .cedarschema file, found %d", ErrInvalidRuleSet, dir, len(schemas))
@@ -60,7 +67,20 @@ func LoadDir(dir string) (*RuleSet, error) {
 	if err := s.UnmarshalCedar(schemaSrc); err != nil {
 		return nil, fmt.Errorf("%w: schema: %w", ErrInvalidRuleSet, err)
 	}
-	rs, err := s.Resolve()
+	sch := &s
+	var shared *cedar.PolicySet
+	if o.shares != nil && len(o.shares.Shares) > 0 {
+		var err error
+		if sch, err = addSharedPrincipal(sch); err != nil {
+			return nil, err
+		}
+		var src []byte
+		if shared, src, err = sharePolicies(o.shares); err != nil {
+			return nil, err
+		}
+		_, _ = fmt.Fprintf(h, "shares\x00%s\x00", src)
+	}
+	rs, err := sch.Resolve()
 	if err != nil {
 		return nil, fmt.Errorf("%w: schema: %w", ErrInvalidRuleSet, err)
 	}
@@ -85,6 +105,14 @@ func LoadDir(dir string) (*RuleSet, error) {
 			}
 			if !ps.Add(name, p) {
 				return nil, fmt.Errorf("%w: duplicate policy id %q in %s", ErrInvalidRuleSet, name, f)
+			}
+		}
+	}
+
+	if shared != nil {
+		for id, p := range shared.All() {
+			if !ps.Add(id, p) {
+				return nil, fmt.Errorf("%w: policy id %q is taken by a share", ErrInvalidRuleSet, id)
 			}
 		}
 	}

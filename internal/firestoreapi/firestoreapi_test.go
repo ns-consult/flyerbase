@@ -55,7 +55,9 @@ type stack struct {
 	// grpcAddr2 is a second replica of the service, with options.replica2.
 	grpcAddr2 string
 	http      *httptest.Server
-	calls     *calls
+	// http2 is the second replica's REST and WebChannel server.
+	http2 *httptest.Server
+	calls *calls
 	// data is the Data API's URL.
 	data string
 }
@@ -97,6 +99,9 @@ type options struct {
 	hold chan struct{}
 	// natsTxns shares open transactions between the replicas in NATS.
 	natsTxns bool
+	// peers tells the replicas each other's addresses, so WebChannel
+	// requests reach the replica holding their session.
+	peers bool
 }
 
 func startWith(t *testing.T, o options) stack {
@@ -154,7 +159,18 @@ func startWith(t *testing.T, o options) stack {
 		}
 		txns = nt
 	}
-	srv := New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns})
+	hs, hs2 := httptest.NewUnstartedServer(nil), httptest.NewUnstartedServer(nil)
+	cfg := func(self string) Config {
+		c := Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns}
+		if o.peers {
+			c.Self = self
+			c.Peers = func(context.Context) ([]string, error) {
+				return []string{hs.Listener.Addr().String(), hs2.Listener.Addr().String()}, nil
+			}
+		}
+		return c
+	}
+	srv := New(cfg(hs.Listener.Addr().String()))
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -162,11 +178,17 @@ func startWith(t *testing.T, o options) stack {
 		t.Fatal(err)
 	}
 	go func() { _ = g.Serve(lis) }()
-	hs := httptest.NewServer(srv.HTTPHandler())
+	hs.Config.Handler = srv.HTTPHandler()
+	hs.Start()
 	addr2 := ""
 	g2 := grpc.NewServer()
+	var http2 *httptest.Server
 	if o.replica2 {
-		New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns}).Register(g2)
+		srv2 := New(cfg(hs2.Listener.Addr().String()))
+		srv2.Register(g2)
+		hs2.Config.Handler = srv2.HTTPHandler()
+		hs2.Start()
+		http2 = hs2
 		lis2, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -178,6 +200,11 @@ func startWith(t *testing.T, o options) stack {
 		g.Stop()
 		g2.Stop()
 		hs.Close()
+		if http2 != nil {
+			http2.Close()
+		} else {
+			_ = hs2.Listener.Close()
+		}
 		rt.CloseClientConnections()
 		rt.Close()
 		fb.Close()
@@ -185,7 +212,7 @@ func startWith(t *testing.T, o options) stack {
 		cancel()
 		<-done
 	})
-	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, calls: cl, data: fb.URL}
+	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, http2: http2, calls: cl, data: fb.URL}
 }
 
 func client(t *testing.T, s stack) *firestore.Client {
