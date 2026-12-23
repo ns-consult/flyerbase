@@ -1,6 +1,6 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase, FlyerbaseError, Transaction, type QuerySnapshot, type DocumentSnapshot } from "../src/index.js";
+import { Flyerbase, FlyerbaseError, Transaction, average, count, documentId, fieldPath, filter, or, sum, type QuerySnapshot, type DocumentSnapshot } from "../src/index.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
 const post = (owner: string, extra: Record<string, unknown> = {}) => ({
@@ -89,6 +89,19 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
       p2.docs.map((d) => d.id),
       ["q3", "q4"],
     );
+
+    // OR and document id filters, and aggregations over the same query.
+    const either = alice.collection("posts").where(or(filter("title", "==", "q1"), filter(documentId(), "in", ["q3", "posts/q4"]))).limit(10);
+    assert.deepEqual(
+      (await either.get()).docs.map((d) => d.id),
+      ["q1", "q3", "q4"],
+    );
+    assert.equal(await either.count(), 3);
+    assert.equal(await either.count({ upTo: 2 }), 2);
+    const agg = await either.aggregate({ n: count(), s: sum("title"), a: average("title") });
+    assert.deepEqual(agg.data, { n: 3, s: 0, a: null });
+    assert.ok(agg.readAt >= v);
+    assert.equal(await alice.collection("posts").where(fieldPath("owner"), "==", "alice").limit(2).count(), 2);
   });
 
   test("batch and transaction", async () => {

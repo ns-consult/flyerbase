@@ -134,8 +134,10 @@ backups for less than that.
 
 `postgres.backup.enabled` backs the projection database up to Cloud
 Storage with the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/):
-WAL continuously and a base backup every day (`schedule`). Install the
-plugin next to the CloudNativePG operator first; it needs cert-manager.
+WAL continuously and a base backup every day (`schedule`). On GKE Argo CD
+installs the plugin next to the operator (`deploy/argocd/barman-cloud.yaml`);
+elsewhere install the `plugin-barman-cloud` chart in the operator's
+namespace first. It needs cert-manager.
 
 ```yaml
 postgres:

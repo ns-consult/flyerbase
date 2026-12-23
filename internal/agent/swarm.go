@@ -295,7 +295,11 @@ func (b board) tryClaim(ctx context.Context, env Env, id string) (map[string]any
 	}
 	exp := b.expiry(role, now, now)
 	fields["status"] = BoardClaimed
-	fields["claim"] = map[string]any{"agent": b.member.Agent, "session": env.Session.ID, "claimedAt": now.Format(time.RFC3339), "expiresAt": exp.Format(time.RFC3339)}
+	claim := map[string]any{"agent": b.member.Agent, "session": env.Session.ID, "claimedAt": now.Format(time.RFC3339), "expiresAt": exp.Format(time.RFC3339)}
+	if env.Person != "" {
+		claim["onBehalfOf"] = env.Person
+	}
+	fields["claim"] = claim
 	ok, err := b.patchIf(ctx, env, p, version, fields)
 	if err != nil || !ok {
 		return nil, err

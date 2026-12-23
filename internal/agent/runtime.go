@@ -196,6 +196,9 @@ func (rt *Runtime) Handle(ctx context.Context, trigger *event.Event) (_ *Ended, 
 		return nil, fmt.Errorf("%w: credentials: %w", ErrRetry, err)
 	}
 	env := Env{DataURL: rt.DataURL, StorageURL: rt.StorageURL, HTTP: rt.HTTP, Creds: creds, Session: s}
+	if rt.Agent.Spec.Delegation.Mode == v1alpha1.OnBehalfOf {
+		env.Person = Initiator(trigger)
+	}
 
 	first, err := rt.firstMessage(ctx, env, trigger)
 	if err != nil {

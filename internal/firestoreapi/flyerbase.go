@@ -61,10 +61,17 @@ type fbCommitResult struct {
 	} `json:"writes"`
 }
 
+// fbFilter is a field filter. A composite filter is fbComposite.
 type fbFilter struct {
 	Field string `json:"field"`
 	Op    string `json:"op"`
 	Value any    `json:"value"`
+}
+
+// fbComposite ORs or ANDs filters; exactly one of its fields is set.
+type fbComposite struct {
+	Or  []any `json:"or,omitempty"`
+	And []any `json:"and,omitempty"`
 }
 
 type fbOrder struct {
@@ -73,14 +80,14 @@ type fbOrder struct {
 }
 
 type fbQuery struct {
-	Collection      string     `json:"collection,omitempty"`
-	CollectionGroup string     `json:"collectionGroup,omitempty"`
-	Where           []fbFilter `json:"where,omitempty"`
-	OrderBy         []fbOrder  `json:"orderBy,omitempty"`
-	Limit           int        `json:"limit,omitempty"`
-	StartAt         string     `json:"startAt,omitempty"`
-	StartAfter      string     `json:"startAfter,omitempty"`
-	MinVersion      uint64     `json:"minVersion,omitempty"`
+	Collection      string    `json:"collection,omitempty"`
+	CollectionGroup string    `json:"collectionGroup,omitempty"`
+	Where           []any     `json:"where,omitempty"`
+	OrderBy         []fbOrder `json:"orderBy,omitempty"`
+	Limit           int       `json:"limit,omitempty"`
+	StartAt         string    `json:"startAt,omitempty"`
+	StartAfter      string    `json:"startAfter,omitempty"`
+	MinVersion      uint64    `json:"minVersion,omitempty"`
 }
 
 type fbQueryResult struct {
@@ -114,6 +121,18 @@ func (c *fbClient) token(ctx context.Context) string {
 	return mapToken(auth, c.emulator)
 }
 
+// appCheckHeader carries a Firebase App Check token, which the Data API and
+// realtime gateway check when -firebase-app-check is set.
+const appCheckHeader = "x-firebase-appcheck"
+
+func appCheck(ctx context.Context) string {
+	md, _ := metadata.FromIncomingContext(ctx)
+	if v := md.Get(appCheckHeader); len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
 func mapToken(auth string, emulator bool) string {
 	tok, ok := strings.CutPrefix(auth, "Bearer ")
 	if !ok || tok == "" {
@@ -140,6 +159,9 @@ func (c *fbClient) do(ctx context.Context, method, path string, body any, out an
 	}
 	if t := c.token(ctx); t != "" {
 		req.Header.Set("Authorization", "Bearer "+t)
+	}
+	if a := appCheck(ctx); a != "" {
+		req.Header.Set("X-Firebase-AppCheck", a)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.http.Do(req)
@@ -248,6 +270,9 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, fn f
 	}
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	if a := appCheck(ctx); a != "" {
+		req.Header.Set("X-Firebase-AppCheck", a)
 	}
 	res, err := c.http.Do(req)
 	if err != nil {

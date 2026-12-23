@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -16,10 +17,13 @@ import (
 	"time"
 
 	"cloud.google.com/go/firestore"
+	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -75,6 +79,18 @@ func (c *calls) get() []string {
 // way the Firebase emulators are reached.
 func start(t *testing.T) stack {
 	t.Helper()
+	return startWith(t, options{verifier: unsignedTokens{}, emulator: true})
+}
+
+type options struct {
+	verifier        caller.TokenVerifier
+	appCheck        caller.AppCheckVerifier
+	requireAppCheck bool
+	emulator        bool
+}
+
+func startWith(t *testing.T, o options) stack {
+	t.Helper()
 	pool := testenv.Postgres(t)
 	_, js := testenv.NATS(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -99,7 +115,7 @@ func start(t *testing.T) stack {
 	types := map[string]string{"cities": "Doc", "counters": "Doc", "notes": "Doc"}
 	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Doc": "cities"}}
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Source: "//flyerbase/test",
-		Verifier: unsignedTokens{}, AllowUnindexed: true}
+		Verifier: o.verifier, AppCheck: o.appCheck, RequireAppCheck: o.requireAppCheck, AllowUnindexed: true}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/listen", gw.Handler())
@@ -113,7 +129,7 @@ func start(t *testing.T) stack {
 		mux.ServeHTTP(w, r)
 	}))
 
-	srv := New(Config{Flyerbase: fb.URL, Emulator: true})
+	srv := New(Config{Flyerbase: fb.URL, Emulator: o.emulator})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -527,5 +543,145 @@ func TestOneCallPerCommit(t *testing.T) {
 	}
 	if snap.Data()["n"] != int64(2) {
 		t.Errorf("twice: n = %#v, want 2", snap.Data()["n"])
+	}
+}
+
+// OR filters, document ID filters and ordering by document ID (#319).
+func TestOrAndDocumentID(t *testing.T) {
+	s := start(t)
+	c := client(t, s)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	for id, d := range map[string]map[string]any{
+		"LA": {"state": "CA", "pop": int64(3800000)},
+		"SF": {"state": "CA", "pop": int64(870000)},
+		"NY": {"state": "NY", "pop": int64(8300000)},
+		"TO": {"state": "ON", "pop": int64(2800000)},
+		"BO": {"state": "MA", "pop": int64(650000)},
+	} {
+		if _, err := c.Doc("cities/"+id).Set(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cities := c.Collection("cities")
+	ids := func(q firestore.Query) string {
+		t.Helper()
+		docs, err := q.Documents(ctx).GetAll()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, d := range docs {
+			out = append(out, d.Ref.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	for _, tc := range []struct {
+		name string
+		q    firestore.Query
+		want string
+	}{
+		{"or", cities.WhereEntity(firestore.OrFilter{Filters: []firestore.EntityFilter{
+			firestore.PropertyFilter{Path: "state", Operator: "==", Value: "NY"},
+			firestore.PropertyFilter{Path: "pop", Operator: "<", Value: 700000},
+		}}), "BO,NY"},
+		{"and of or", cities.WhereEntity(firestore.AndFilter{Filters: []firestore.EntityFilter{
+			firestore.PropertyFilter{Path: "state", Operator: "==", Value: "CA"},
+			firestore.OrFilter{Filters: []firestore.EntityFilter{
+				firestore.PropertyFilter{Path: "pop", Operator: ">", Value: 1000000},
+				firestore.PropertyFilter{Path: "pop", Operator: "<", Value: 100},
+			}},
+		}}), "LA"},
+		{"id ==", cities.Where(firestore.DocumentID, "==", cities.Doc("SF")), "SF"},
+		{"id in", cities.Where(firestore.DocumentID, "in", []*firestore.DocumentRef{cities.Doc("TO"), cities.Doc("BO")}), "BO,TO"},
+		{"id >", cities.Where(firestore.DocumentID, ">", cities.Doc("NY")), "SF,TO"},
+		{"id desc", cities.OrderBy(firestore.DocumentID, firestore.Desc).Limit(3), "TO,SF,NY"},
+		{"id desc after", cities.OrderBy(firestore.DocumentID, firestore.Desc).StartAfter("SF"), "NY,LA,BO"},
+		{"field then id desc", cities.Where("state", "==", "CA").OrderBy("state", firestore.Asc).OrderBy(firestore.DocumentID, firestore.Desc), "SF,LA"},
+	} {
+		if got := ids(tc.q); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+
+	// The SDKs other than Go send cursors with fewer values than orders:
+	// those start before or after every document with that value, in the
+	// order of the document ID tie-break.
+	gc := grpcClient(t, s)
+	octx := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer owner"))
+	partial := func(before bool, after bool) string {
+		t.Helper()
+		cur := &pb.Cursor{Values: []*pb.Value{{ValueType: &pb.Value_StringValue{StringValue: "CA"}}}, Before: before}
+		sq := &pb.StructuredQuery{
+			From: []*pb.StructuredQuery_CollectionSelector{{CollectionId: "cities"}},
+			OrderBy: []*pb.StructuredQuery_Order{
+				{Field: &pb.StructuredQuery_FieldReference{FieldPath: "state"}, Direction: pb.StructuredQuery_ASCENDING},
+				{Field: &pb.StructuredQuery_FieldReference{FieldPath: "__name__"}, Direction: pb.StructuredQuery_DESCENDING},
+			},
+		}
+		if after {
+			sq.StartAt = cur
+		} else {
+			sq.EndAt = cur
+		}
+		rq, err := gc.RunQuery(octx, &pb.RunQueryRequest{Parent: root, QueryType: &pb.RunQueryRequest_StructuredQuery{StructuredQuery: sq}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for {
+			r, err := rq.Recv()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d := r.GetDocument(); d != nil {
+				out = append(out, path.Base(d.GetName()))
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	for _, tc := range []struct {
+		name          string
+		before, start bool
+		want          string
+	}{
+		{"start at", true, true, "SF,LA,BO,NY,TO"},
+		{"start after", false, true, "BO,NY,TO"},
+		{"end at", false, false, "SF,LA"},
+		{"end before", true, false, ""},
+	} {
+		if got := partial(tc.before, tc.start); got != tc.want {
+			t.Errorf("partial cursor %s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// A listener on an OR query.
+	it := cities.WhereEntity(firestore.OrFilter{Filters: []firestore.EntityFilter{
+		firestore.PropertyFilter{Path: "state", Operator: "==", Value: "NY"},
+		firestore.PropertyFilter{Path: "state", Operator: "==", Value: "ON"},
+	}}).Snapshots(ctx)
+	defer it.Stop()
+	seen := map[string]bool{}
+	wrote := false
+	for !seen["MO"] {
+		qs, err := it.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ch := range qs.Changes {
+			seen[ch.Doc.Ref.ID] = ch.Kind != firestore.DocumentRemoved
+		}
+		if !wrote && seen["NY"] && seen["TO"] {
+			wrote = true
+			if _, err := c.Doc("cities/MO").Set(ctx, map[string]any{"state": "ON"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if seen["LA"] || seen["SF"] || seen["BO"] {
+		t.Errorf("listener saw documents outside the OR: %v", seen)
 	}
 }
