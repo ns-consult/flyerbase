@@ -3,7 +3,7 @@
 `github.com/ns-consult/flyerbase/sdk/go/flyerbase` is the Go client for the
 [Data API](data-api.md), for servers, functions, agent tools and scripts. It
 uses only the standard library, and nothing from the rest of the repository.
-Storage and search are still to come (#391).
+Storage is still to come (#391).
 
 ```go
 import "github.com/ns-consult/flyerbase/sdk/go/flyerbase"
@@ -123,6 +123,21 @@ a new snapshot when nothing was missed; when something was, a new snapshot
 replaces the view, again with every document `Added`. A refused listener (a query the rules don't allow) ends: `Next`
 returns its `*Error`. `WithRealtimeURL` points listeners at a gateway on
 another address than the Data API.
+
+## Search
+
+```go
+res, err := db.Collection("posts").Search(ctx, "jazz night", flyerbase.SearchLimit(5))
+for _, h := range res.Hits {
+    fmt.Println(h.Path, h.Distance, h.Data["title"])
+}
+```
+
+`Search` finds the documents nearest to the text over the collection's
+vector index (`POST /v1/search`, [vectors](vectors.md)), nearest first, with
+their cosine distance. The rules decide which documents come back, as for a
+query. The index follows the projection, so a document just written may
+take a moment to appear even with `SearchMinVersion`.
 
 ## Errors
 
