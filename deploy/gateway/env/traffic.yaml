@@ -133,8 +133,10 @@ spec:
 ---
 # Firestore gRPC: unary calls like the data route, and Listen and Write
 # streams that stay open, so no request timeout; the SDKs reconnect after an
-# idle close. No retries: a Commit sent twice may apply twice, and the
-# service already settles unknown outcomes with idempotency keys.
+# idle close. Retries only when the request never reached a replica, as
+# when one has just died (a Commit sent twice may apply twice); the service
+# settles other unknown outcomes with idempotency keys.
+# test/firebase-sdks/replicas.sh runs the SDKs through the same settings.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:
@@ -158,3 +160,7 @@ spec:
     http:
       requestTimeout: 0s
       connectionIdleTimeout: 5m
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers: [connect-failure, refused-stream]

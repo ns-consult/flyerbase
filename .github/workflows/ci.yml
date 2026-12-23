@@ -304,6 +304,41 @@ jobs:
         if: failure()
         run: cat /tmp/emulator.log
 
+  firebase-sdks-replicas:
+    # The same suites through three flyerbase-firestore replicas behind a
+    # round-robin proxy, with one replica killed mid-run (#324).
+    name: Firebase SDKs, 3 replicas
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg16
+        env:
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: fb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: test/firebase-sdks
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: test/firebase-sdks/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: ./replicas.sh 'postgres://postgres:pg@localhost:5432/fb?sslmode=disable'
+      - name: Logs
+        if: failure()
+        run: tail -n 200 /tmp/fs-replicas/*.log
+
   docs:
     name: Markdown lint and links
     runs-on: ubuntu-latest

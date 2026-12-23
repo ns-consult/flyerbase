@@ -36,7 +36,9 @@ there as on the data route ([Edge](edge.md#tokens)): a Flyerbase token, or a
 Firebase ID token with the `deploy/gateway/firebase` component. A server
 using the Admin SDK sends a Flyerbase workload token, since a Google OAuth
 access token is not a JWT the edge can verify. Streams have no request
-timeout, and the edge does not retry, so a write is never sent twice by it.
+timeout, and the edge retries a request only when it never reached a
+replica (a connect failure or refused stream), so a write is never sent twice
+by it.
 
 Open transactions live in memory unless `-nats` is set: then they are kept
 in a NATS key-value bucket (`-txn-bucket`, default `FIRESTORE_TXNS`) for 270
@@ -47,7 +49,10 @@ A browser SDK stream is a WebChannel session, which runs on the replica
 that opened it. With `-self` (this replica's address, such as
 `$(POD_IP):8092`) and `-peers` (a DNS name that resolves to every replica)
 the session id names that replica, and a request that reaches another one is
-forwarded there. Only addresses that `-peers` resolves to are forwarded to.
+forwarded there. Only addresses that `-peers` resolves to are forwarded to. If
+that replica is gone, the session went with it: the request gets `Unknown
+SID`, as for any session the replica doesn't know, and the SDK opens a new
+session and resumes its listens.
 
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,
@@ -138,10 +143,10 @@ CI runs four suites of the Firebase SDKs, unchanged, against
 `flyerbase-emulator -firestore` ([test/firebase-sdks](../test/firebase-sdks/README.md)):
 `firebase-admin` and the Node client over gRPC, `firestore/lite` over REST,
 and the browser SDK in Chromium over WebChannel, both streaming and long
-polling.
+polling. CI also runs them through three replicas behind Envoy, set up as
+the gateway routes them, and kills one replica mid-run
+([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
 
 ## Not yet
 
-Routes in the shared gateway and the SDK suites against 3 replicas with one
-killed (#324). The
-conformance suite (#325) tracks what passes.
+The conformance suite (#325) tracks what passes.

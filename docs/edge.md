@@ -82,6 +82,9 @@ runs.
   limit service and arrive with quotas.
 - `BackendTrafficPolicy storage-limits`: 100 requests per second and a 120 s
   timeout on the Storage API route, with the same retry rule.
+- `BackendTrafficPolicy firestore-limits`: 1000 requests per second on the
+  Firestore routes, no request timeout (Listen and Write streams stay open),
+  a 5 minute idle timeout, and the same retry rule.
 
 ## Local cluster
 
