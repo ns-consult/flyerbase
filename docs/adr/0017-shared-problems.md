@@ -13,9 +13,9 @@ Nick asked for what [OpenGoat](https://opengoat.com/) does for open math
 problems, inside a company: one problem, often a roadmap item, that people
 across the organization contribute code or thought to, with their own
 agents and tokens, alongside agents that run unsupervised on a token
-budget. Internal to one organization is the main case; public problems may
-come later. With test-driven development, much of the work should be quick
-to check.
+budget. Internal to one organization is the main case. Nick then asked for
+Flyerbase's own problems to be public to view, with only him adding tasks.
+With test-driven development, much of the work should be quick to check.
 
 Swarms ([ADR-0015](0015-swarm-runs.md)) already have a lead that plans
 tasks and a verifier that judges them, but the verifier trusts the checks
@@ -70,10 +70,19 @@ decide whether a hand-in counts.
   a desk token and never a model login. Personal plans work public problems
   only, company seats work internal ones, and confidential problems go
   through the model gateway.
+- **Public or members-only.** Anyone, signed in or not, reads a public
+  problem: its tasks, specs, locks, leases, releases, verified hand-ins and
+  passing verdicts. Failing verdicts and unverified hand-ins stay with their
+  authors. Visibility never widens who writes: only people with the
+  `problem-owner` role open problems, only a problem's owner adds tasks, and
+  only the members the owner adds contribute. Flyerbase's own problems start
+  public with Nick as their only owner and member; other contributors wait
+  for his yes.
 - **Two kinds of screen.** Contributors use a signed-in Problems app on
   Hosting (the problem's live map, task attempts and verdicts, the lock
-  queue). Operators keep the console, which links to it. Both read the same
-  JSON.
+  queue), which shows a public problem to anyone. Operators keep the
+  console, which links to it and is never public: it reads sessions, budgets
+  and deployments. Both read the same JSON.
 - **Pilot on Flyerbase's own roadmap**, worked by the hourly scheduled runs
   and a maintainer's own Claude Code, before any other problem.
 
