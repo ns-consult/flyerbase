@@ -58,6 +58,7 @@ shares:
         issuer: https://auth.flyer-base.com   # B's Auth API
         audience: fb-storefront-prod          # B's token audience
     principals: [user, workload]  # which kinds of B's callers; agents and anonymous only if listed
+    type: Product                 # the collection's entity type; the chart fills it in from data.types
     when: 'resource.published == true'   # optional Cedar condition on the shared document
     expires: 2027-06-30T00:00:00Z         # optional
 ```
