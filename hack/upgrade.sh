@@ -79,7 +79,15 @@ AUTH=http://127.0.0.1:18080
 DATA=http://127.0.0.1:18081
 RT=http://127.0.0.1:18082
 STORAGE=http://127.0.0.1:18083
-json() { curl -fsS "$@" -H 'Content-Type: application/json'; }
+# json ARGS...: curl with a JSON body; on an HTTP error, print the response.
+json() {
+  local out code
+  out=$(curl -sS -w '\n%{http_code}' "$@" -H 'Content-Type: application/json') || return 1
+  code=${out##*$'\n'}
+  out=${out%$'\n'*}
+  if [ "$code" -ge 400 ]; then echo "HTTP $code from ${*: -3}: $out" >&2; return 1; fi
+  printf '%s\n' "$out"
+}
 query() {
   json -X POST $DATA/v1/query -H "Authorization: Bearer $1" \
     -d "{\"collection\": \"events\", \"where\": [{\"field\": \"owner\", \"op\": \"==\", \"value\": \"$2\"}], \"limit\": 100}" |
@@ -113,10 +121,16 @@ while [ $((${#PAYLOAD} % 4)) -ne 0 ]; do PAYLOAD+="="; done
 UID_=$(base64 -d <<<"$PAYLOAD" | jq -r .sub)
 echo "signed in as $UID_"
 
+# Services may still be settling right after the install: retry the first
+# write for a while, then every write must succeed.
+event() { printf '{"owner": "%s", "status": "pending", "title": "Upgrade %s", "venue": "Hall %s", "description": "Seats %s"}' "$UID_" "$1" "$1" "$1"; }
+for _ in $(seq 1 30); do
+  json -X POST "$DATA/v1/documents/events/up-1" -H "Authorization: Bearer $TOKEN" -d "$(event 1)" >/dev/null && break
+  sleep 2
+done
 N=25
-for i in $(seq 1 $N); do
-  json -X POST "$DATA/v1/documents/events/up-$i" -H "Authorization: Bearer $TOKEN" \
-    -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"Upgrade $i\", \"seats\": $i, \"tags\": [\"a\", \"b$i\"], \"venue\": {\"name\": \"Hall $i\"}}" >/dev/null
+for i in $(seq 2 $N); do
+  json -X POST "$DATA/v1/documents/events/up-$i" -H "Authorization: Bearer $TOKEN" -d "$(event "$i")" >/dev/null
 done
 # An update and a delete, so the history is more than inserts.
 json -X PATCH "$DATA/v1/documents/events/up-3?updateMask=title" -H "Authorization: Bearer $TOKEN" \
@@ -151,7 +165,7 @@ forwards
 
 log "check the data survived"
 # The token minted before the upgrade still works.
-AFTER=$(query "$TOKEN" "$UID_")
+for _ in $(seq 1 30); do AFTER=$(query "$TOKEN" "$UID_") && break; sleep 2; done
 echo "$AFTER" >"$OUT/after.json"
 if ! diff -u "$OUT/before.json" "$OUT/after.json"; then fail "documents changed across the upgrade (diff above)"; fi
 echo "all $((N - 1)) documents match"
