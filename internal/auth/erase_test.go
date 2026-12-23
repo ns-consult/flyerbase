@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -109,5 +111,64 @@ func TestEraseUserWaitsForReaders(t *testing.T) {
 	}
 	if _, err := d.Get(ctx, "u1"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleted user readable: %v", err)
+	}
+}
+
+// A link owned by a configured Keycloak realm has its Keycloak user deleted
+// before the scrub; if Keycloak fails, the links stay for the retry.
+func TestEraseUserDeletesKeycloakUser(t *testing.T) {
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	var deleted []string
+	fail := true
+	kc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/realms/demo-dev/protocol/openid-connect/token":
+			_ = r.ParseForm()
+			if r.Form.Get("grant_type") != "client_credentials" || r.Form.Get("client_secret") != "s3cret" {
+				http.Error(w, "bad client", http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"access_token":"tok"}`))
+		case r.Method == http.MethodDelete && r.Header.Get("Authorization") == "Bearer tok":
+			if fail {
+				http.Error(w, "down", http.StatusServiceUnavailable)
+				return
+			}
+			deleted = append(deleted, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusBadRequest)
+		}
+	}))
+	defer kc.Close()
+	up := &KeycloakAdmin{Issuer: kc.URL + "/realms/demo-dev", ClientID: "flyerbase-erasure", ClientSecret: "s3cret"}
+
+	d := &Directory{JS: js, Project: "acme", Env: "dev", Source: "//auth/acme/dev"}
+	if err := d.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	kcLink := ProviderLink{Issuer: up.Issuer, Subject: "kc-ann"}
+	other := ProviderLink{Issuer: "https://accounts.google.com", Subject: "g-ann"}
+	if err := d.Create(ctx, &User{UID: "u1", Providers: []ProviderLink{kcLink}, CreatedAt: time.Now()}, eraser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Link(ctx, "u1", other, "", eraser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.EraseUser(ctx, "u1", eraser, time.Second, up); err == nil {
+		t.Fatal("erase with Keycloak down succeeded")
+	}
+	st, _ := js.Stream(ctx, d.Stream())
+	if _, err := st.GetLastMsgForSubject(ctx, subject.AuthLink("acme", "dev", kcLink.Issuer, kcLink.Subject)); err != nil {
+		t.Fatalf("link scrubbed before Keycloak deleted the user: %v", err)
+	}
+	fail = false
+	r, err := d.EraseUser(ctx, "u1", eraser, time.Second, up)
+	if err != nil || r.Upstream != 1 || r.Removed != 4 {
+		t.Fatalf("retry: %+v %v", r, err)
+	}
+	if len(deleted) != 1 || deleted[0] != "/admin/realms/demo-dev/users/kc-ann" {
+		t.Errorf("deleted %v", deleted)
 	}
 }

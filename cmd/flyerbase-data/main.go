@@ -70,6 +70,8 @@ func run() error {
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
 	erasureOn := flag.Bool("erasure", false, "run the erasure worker (ADR-0014, docs/erasure.md): erase the documents that `flyerbase erase` requests and secure-delete their earlier commit log events; run in exactly one replica, with -materialize")
 	erasureBucket := flag.String("erasure-storage-bucket", "", "with -erasure, the storage service's physical bucket (its -s3-bucket), reached at -s3-endpoint with the same S3 credentials as the archive: erase objects named by the personal map and in users' owner folders; empty leaves objects as a residual")
+	kcIssuer := flag.String("erasure-keycloak-issuer", "", "with -erasure, a Keycloak realm issuer (https://{host}/realms/{realm}) whose users the worker deletes through the admin API, signing in as -erasure-keycloak-client with the secret in $KEYCLOAK_ERASURE_CLIENT_SECRET")
+	kcClient := flag.String("erasure-keycloak-client", "flyerbase-erasure", "with -erasure-keycloak-issuer, the confidential client with the realm-management manage-users role")
 	ownerFolders := flag.String("owner-folders", "users", "with -erasure-storage-bucket, the storage service's -owner-folders")
 	compactOn := flag.Bool("compact", false, "with -archive, compact the commit log: below the archived sequence keep only each document's latest event (deletes stay as tombstones), so the stream grows with live documents, not with time (docs/archive.md)")
 	compactKeep := flag.Duration("compact-keep", 7*24*time.Hour, "with -compact, keep full history in the stream for this long")
@@ -319,6 +321,9 @@ func run() error {
 			Map:       &erasure.Map{Store: api.Store, Governance: governance},
 			Messaging: &messaging.Env{JS: js, Project: *project, Env: *env},
 			Identity:  &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
+		}
+		if *kcIssuer != "" {
+			w.Upstreams = []*auth.KeycloakAdmin{{Issuer: *kcIssuer, ClientID: *kcClient, ClientSecret: os.Getenv("KEYCLOAK_ERASURE_CLIENT_SECRET")}}
 		}
 		if *erasureBucket != "" {
 			w.Storage = &storage.API{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure",

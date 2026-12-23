@@ -157,8 +157,17 @@ user can no longer sign in or refresh a token, and live sessions drop it
 within seconds. The same Google account can sign up again, as a new
 user. `completed.identity` counts the events removed.
 
-The upstream provider's own record of the user (the Keycloak user) is not
-deleted yet; `completed` lists it as a residual (#293).
+With `archive.erasure.keycloak.issuer` set, the worker first deletes the
+user from that Keycloak realm through the admin API
+(`DELETE /admin/realms/{realm}/users/{id}`), for each of the user's links
+whose issuer is the realm. It signs in with client credentials as
+`clientID` (default `flyerbase-erasure`), whose secret comes from the
+Secret named by `clientSecret` (key `client-secret`). Create that client
+in the realm as confidential, with a service account and only the
+`realm-management` role `manage-users`. If Keycloak fails, the links are
+left in place and the next attempt tries again. `completed.upstreamUsers`
+counts the users deleted. Without an issuer, `completed` lists the
+Keycloak user as a residual.
 
-Not built yet: the Keycloak user (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
+Not built yet: self-service deletion (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
 get an erasure step when a service writes them.
