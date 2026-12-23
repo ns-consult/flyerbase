@@ -69,6 +69,8 @@ sandbox:
       ports:
         - port: 8080
           protocol: TCP
+console:
+  enabled: true
 dispatcher:
   replicas: 1
   # No rollouts service here, so no release pointer bucket.

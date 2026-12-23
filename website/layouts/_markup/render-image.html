@@ -1,0 +1,19 @@
+{{- /*
+  Docs pages come from the repository's docs/ folder, whose images are
+  written relative to the markdown file for GitHub. An image under
+  docs/assets/ is served from /docs-assets/ (hugo.yaml mounts it there).
+*/ -}}
+{{- $src := .Destination -}}
+{{- $u := urls.Parse .Destination -}}
+{{- with .Page.Params.repoPath -}}
+  {{- if and (not $u.Scheme) $u.Path (not (strings.HasPrefix $u.Path "/")) -}}
+    {{- $target := path.Join (path.Dir .) $u.Path -}}
+    {{- if strings.HasPrefix $target "docs/assets/" -}}
+      {{- $src = printf "/docs-assets/%s" (strings.TrimPrefix "docs/assets/" $target) | relURL -}}
+    {{- else -}}
+      {{- errorf "render-image: %s shows %s, which is not under docs/assets/" $.Page.Params.repoPath $target -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+<img src="{{ $src | safeURL }}" alt="{{ .PlainText }}" loading="lazy" style="max-width: 100%; height: auto;">
+{{- /**/ -}}

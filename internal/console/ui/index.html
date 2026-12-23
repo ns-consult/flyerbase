@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flyerbase console</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<aside class="nav">
+  <a class="brand" href="#/"><span class="logo" aria-hidden="true"></span>Flyerbase</a>
+  <div class="env" id="env">…</div>
+  <nav>
+    <a href="#/" data-nav="overview">Overview</a>
+    <div class="nav-head">Swarms</div>
+    <div id="nav-swarms"></div>
+    <a href="#/services" data-nav="services">Services</a>
+  </nav>
+  <p class="nav-foot">Read-only. Changes go through manifests and Argo CD.</p>
+</aside>
+<main id="main" tabindex="-1">
+  <p class="muted">Loading…</p>
+</main>
+</body>
+</html>

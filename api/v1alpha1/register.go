@@ -16,7 +16,7 @@ var (
 )
 
 func addKnownTypes(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &Function{}, &FunctionList{})
+	s.AddKnownTypes(GroupVersion, &Function{}, &FunctionList{}, &SwarmRun{}, &SwarmRunList{})
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil
 }

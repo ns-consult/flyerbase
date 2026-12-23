@@ -1,0 +1,135 @@
+{{- if .Values.console.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-console" -}}
+# The console (docs/console.md). It lists this env's Deployments and
+# Functions and reads the agents stream, the commit log and the budget
+# bucket. With console.runs.enabled it also runs the SwarmRun controller,
+# which posts each run's goal on its swarm's board (ADR-0015).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyerbase-console
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flyerbase-console
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["flyerbase.dev"]
+    resources: ["functions"]
+    verbs: ["get", "list", "watch"]
+  {{- if .Values.console.runs.enabled }}
+  # The SwarmRun controller (ADR-0015): people launch and stop runs from the
+  # page, and the controller writes their status.
+  - apiGroups: ["flyerbase.dev"]
+    resources: ["swarmruns"]
+    verbs: ["get", "list", "watch", "create", "patch"]
+  - apiGroups: ["flyerbase.dev"]
+    resources: ["swarmruns/status"]
+    verbs: ["get", "update", "patch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-console
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flyerbase-console
+subjects:
+  - kind: ServiceAccount
+    name: flyerbase-console
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-console
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-console
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        {{- include "fb.scrape" "8080" | nindent 8 }}
+        {{- with .Values.modelgw.swarms }}
+        checksum/swarms: {{ toYaml . | sha256sum }}
+        {{- end }}
+    spec:
+      serviceAccountName: flyerbase-console
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: console
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            - -database={{ .Values.database }}
+            {{- if gt (int .Values.data.shards) 1 }}
+            - -shards={{ .Values.data.shards }}
+            {{- end }}
+            - -nats={{ .Values.nats.url }}
+            - -namespace={{ .Release.Namespace }}
+            - -history={{ .Values.console.history }}
+            {{- if .Values.console.runs.enabled }}
+            - -runs
+            - -replicas={{ .Values.nats.replicas }}
+            {{- end }}
+            {{- if and .Values.modelgw.enabled .Values.modelgw.swarms }}
+            - -swarms=/etc/flyerbase/swarms
+            {{- end }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-console") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          {{- if and .Values.modelgw.enabled .Values.modelgw.swarms }}
+          volumeMounts:
+            - name: swarms
+              mountPath: /etc/flyerbase/swarms
+              readOnly: true
+          {{- end }}
+      {{- if and .Values.modelgw.enabled .Values.modelgw.swarms }}
+      volumes:
+        - name: swarms
+          configMap:
+            name: {{ .Release.Name }}-swarms
+      {{- end }}
+{{- end }}

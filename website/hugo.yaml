@@ -28,6 +28,10 @@ module:
       files: ["*.md", "**/*.md", "! assets/**"]
     - source: ../docs/assets/brand
       target: static/images/brand
+    # Screenshots and figures in the docs (layouts/_markup/render-image.html).
+    - source: ../docs/assets
+      target: static/docs-assets
+      files: ["*.png", "*.svg", "*.jpg"]
 
 markup:
   goldmark:

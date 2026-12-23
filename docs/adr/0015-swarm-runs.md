@@ -1,0 +1,143 @@
+# ADR-0015: Launch swarms as SwarmRun resources
+
+| | |
+|---|---|
+| Status | Proposed |
+| Date | 2026-12-22 |
+| Deciders | Nick (asked for a UI to spin up and monitor swarms), console thread (draft) |
+| Issue | none yet; follows the console ([docs/console.md](../console.md)) |
+
+## Context
+
+Nick asked for a console "for spinning up and monitoring swarms of agents",
+backed by a Kubernetes resource. The read-only console (PR 288) can watch a
+swarm, but nothing can start one: `Swarm` and `Agent` are manifests in the
+env's Helm values and in agent images, read from files by the model gateway
+and the agent runtime ([agents](../agents.md#swarms)). A swarm today has no
+goal, no status, no way to stop and no run boundary: its board, budget and
+sessions run together forever.
+
+Research on swarm practice (project write-up "Agent swarms: orchestrators,
+verifiers and what Flyerbase should add", 2026-12-22) says:
+
+- The goal belongs to the launch, with "done when" criteria, not baked into
+  the team.
+- A lead helps work that splits into independent pieces and hurts
+  sequential work, so it must be optional; the reacting board stays the
+  default.
+- A verifier helps only when it is independent of the workers, and checks
+  that can run beat a model's opinion.
+- Status needs a phase, task counts and hard stops (budget, rounds, tasks),
+  never a silent hang.
+
+## Decision
+
+Add one namespaced custom resource, **SwarmRun**: one goal given to one
+existing Swarm. Launching a swarm is creating a SwarmRun, from `kubectl
+apply` or the console; stopping it is setting `spec.stop: true` or deleting
+it.
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: SwarmRun
+metadata: { name: weekly-venues, namespace: fb-demo-dev }
+spec:
+  swarm: flyer-triage            # a Swarm the env's model gateway loads
+  goal:
+    text: Check this week's flyers for double-booked venues
+    doneWhen: Every flyer has a check result
+  role: check                    # the role whose member takes the goal; default: the swarm's first role
+  data: {week: "2026-W52"}       # optional, handed to the goal task as-is
+  budget: {tokens: 50000}        # optional cap for this run, inside the swarm's own budget
+  stop: false
+status:
+  phase: Running                 # Pending, Running, Succeeded, Failed, BudgetExhausted, Stopped
+  correlation: 01JFX...          # the goal event's id: every event the run causes carries it
+  goal: boards/run-weekly-venues
+  tasks: {open: 1, claimed: 2, done: 4, verified: 0, rejected: 0}
+  tokens: 18234
+  sessions: 7
+  conditions: [...]
+```
+
+**The run is a causal chain.** The controller posts the goal as an open task
+on the swarm's board, at `{board}/run-{name}`, by appending a
+`document.v1.created` event to the commit log. Every event that follows from
+it, member sessions, tool calls and further board posts, already carries
+that event's id as its `correlationid` ([events](../events.md)). So the run
+needs no new bookkeeping in the agents: its tasks and sessions are the
+board documents and agent events with its correlation.
+
+**Authority.** The goal is written as `authtype: operator` with
+`authid: swarmrun/{namespace}/{name}`, without a rules decision. Who may
+launch is Kubernetes RBAC on `swarmruns`, the same authority that may change
+the Swarm itself. The agents that react are still bound by their own grants
+and the rules, as for any trigger.
+
+**Stop and budget.** The controller keeps one entry per run in a key-value
+bucket `FB_{P}_{E}_SWARMRUNS`, keyed by correlation: `{run, tokens,
+stopped}`. The model gateway, given the bucket, looks up the caller's
+correlation on each call: a stopped run's calls are refused (the session
+ends as out of budget, which every agent already handles), and a run with
+`budget.tokens` gets its own budget line next to the session and swarm
+lines. Its count is the run's token use in status.
+
+**Phases.** Pending until the goal is posted; Running while it is open or
+claimed; Succeeded when the goal task is `done` (or `verified`, once the
+swarm has a verifier); Failed when it is `rejected` or the swarm does not
+exist; BudgetExhausted when the run's or the swarm's budget runs out;
+Stopped when `spec.stop` is set. The last four are final.
+
+**Where it runs.** The controller runs inside `flyerbase-console`, one per
+env, behind `console.runs` in the chart. It already reads the commit log,
+the agents stream and the budget bucket, and it avoids another binary
+(adoption write-up: a full install already runs too many services). The
+console's Role gains `swarmruns` and `swarmruns/status`.
+
+**Lead and verifier** (next PRs, fields reserved now). The Swarm gains
+`lead` (agent, `maxTasks`, `maxRounds`) and `verify` (agent, `per: task |
+goal`). Validation refuses a verifier that is also the lead or a worker.
+With a lead, the goal goes to the lead, which posts typed tasks with a new
+`swarm.plan` tool; with a verifier, `swarm.verify` sets a task `verified`
+or `rejected` with findings, and only a verified goal succeeds. The lead is
+an ordinary Agent triggered by board changes, so the board and the log are
+its plan and its checkpoint.
+
+## Alternatives considered
+
+- **Goal on the Swarm.** The research write-up's draft puts `goal` in the
+  Swarm spec. A Swarm is the team, loaded by the gateway and every member's
+  runtime; changing it per goal would restart them and lose history between
+  goals. A run per goal keeps the team stable and gives each goal its own
+  status, budget and stop.
+- **Swarm and Agent as custom resources now, with a controller that deploys
+  members.** It is where this goes, but it needs the gateway and runtime to
+  read resources instead of files, and an Agent resource, before anything
+  can launch. SwarmRun works with the swarms that exist today.
+- **Write the goal through the Data API.** Keeps one write path and the
+  rules, but needs the console to hold a workload identity at the Auth API
+  in every env before it can launch, and the person launching is still not
+  who the rules would see. Revisit with console sign-in.
+- **A separate controller binary.** Cleaner separation, one more Deployment
+  per env.
+- **Dapr Agents or Argo Workflows for orchestration.** Both are CNCF and
+  durable, but they move the plan out of the board and the log, so the
+  console and the rules no longer see it.
+
+## Consequences
+
+- People can launch, watch and stop a swarm per goal, from the console or
+  `kubectl`, and a run can't spend past its own cap.
+- Runs are only as separate as their correlation: an agent that starts work
+  from something outside the chain (a schedule, a user write) is not part of
+  the run. The docs must say so.
+- The goal write skips the rules. Anyone who may create SwarmRuns can put a
+  task on a board; RBAC must treat `swarmruns` like `swarms`.
+- The gateway does one extra key-value read per model call when the runs
+  bucket is configured.
+
+## Reopen condition
+
+Revisit the operator write when the console gets sign-in (the launching
+person should be the author), and revisit SwarmRun as a separate resource if
+Swarm and Agent become resources whose controller can carry runs itself.

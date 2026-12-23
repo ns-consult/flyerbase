@@ -1,0 +1,156 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: swarmruns.flyerbase.dev
+spec:
+  group: flyerbase.dev
+  names:
+    kind: SwarmRun
+    listKind: SwarmRunList
+    plural: swarmruns
+    shortNames:
+    - sr
+    singular: swarmrun
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.swarm
+      name: Swarm
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.tokens
+      name: Tokens
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          SwarmRun gives one goal to one Swarm: launching a swarm is creating a
+          SwarmRun, stopping it is setting spec.stop or deleting it. The console's
+          controller posts the goal on the swarm's board and follows the run by the
+          goal event's correlation id. See docs/adr/0015-swarm-runs.md and
+          docs/console.md#runs.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: SwarmRunSpec is the goal and its limits.
+            properties:
+              budget:
+                description: RunBudget caps the model tokens of one run, inside the
+                  swarm's own budget.
+                properties:
+                  tokens:
+                    description: Tokens is the cap; zero means only the swarm's budget
+                      applies.
+                    minimum: 0
+                    type: integer
+                type: object
+              data:
+                description: Data is handed to the goal task as-is.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              goal:
+                description: Goal is what the run is for and how to tell it is done.
+                properties:
+                  doneWhen:
+                    description: |-
+                      DoneWhen says how to tell the goal is met, for the member that takes
+                      it and for a verifier.
+                    maxLength: 2000
+                    type: string
+                  text:
+                    maxLength: 4000
+                    minLength: 1
+                    type: string
+                required:
+                - text
+                type: object
+              role:
+                description: |-
+                  Role is the swarm role whose member takes the goal. Empty means the
+                  swarm's first role.
+                type: string
+              stop:
+                description: 'Stop ends the run: its agents'' model calls are refused
+                  from then on.'
+                type: boolean
+              swarm:
+                description: Swarm names a Swarm the env's model gateway loads (modelgw.swarms).
+                pattern: ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$
+                type: string
+            required:
+            - goal
+            - swarm
+            type: object
+            x-kubernetes-validations:
+            - message: swarm and goal can't change once a run exists; start another
+                run
+              rule: self.swarm == oldSelf.swarm && self.goal == oldSelf.goal
+          status:
+            description: SwarmRunStatus is where the run is.
+            properties:
+              correlation:
+                description: |-
+                  Correlation is the goal event's id. Every event the run causes,
+                  member sessions and board posts, carries it as correlationid.
+                type: string
+              finishedAt:
+                format: date-time
+                type: string
+              goal:
+                description: Goal is the board document of the goal task.
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                type: string
+              reason:
+                description: Reason says why the phase is what it is, for people.
+                type: string
+              sessions:
+                description: Sessions is how many agent sessions the run started.
+                type: integer
+              startedAt:
+                format: date-time
+                type: string
+              tasks:
+                additionalProperties:
+                  type: integer
+                description: Tasks counts the run's board documents by status.
+                type: object
+              tokens:
+                description: Tokens the run's agents spent.
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

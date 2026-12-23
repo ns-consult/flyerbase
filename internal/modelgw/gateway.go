@@ -49,6 +49,10 @@ type Gateway struct {
 	// Swarms with a token budget: every member agent's calls also draw on
 	// the swarm's count for the current window (v1alpha1.SwarmBudget).
 	Swarms []*v1alpha1.Swarm
+	// Runs, when set, names the swarm run a correlation belongs to
+	// (ADR-0015): calls in a run that is over are refused, and a run's
+	// tokens are counted on their own line, limited by its budget.
+	Runs RunStore
 	// Now is the clock swarm windows are cut by. Nil: time.Now.
 	Now    func() time.Time
 	Budget BudgetStore
@@ -83,6 +87,20 @@ func (g *Gateway) Complete(ctx context.Context, p caller.Principal, r Request) (
 		attribute.String("gen_ai.system", spec.Provider), attribute.String("flyerbase.agent", p.ID))
 
 	lines := g.budgetLines(p, r.Session, r.Correlation)
+	if g.Runs != nil && r.Correlation != "" {
+		run, ok, err := g.Runs.Run(ctx, r.Correlation)
+		if err != nil {
+			return Response{}, fmt.Errorf("swarm run: %w", err)
+		}
+		if ok && run.Stopped {
+			g.emit(ctx, p, event.BudgetExhausted, r.Session, map[string]any{
+				"session": r.Session, "scope": "run", "run": run.Name, "correlation": r.Correlation})
+			return Response{}, fmt.Errorf("%w: swarm run %s is over", ErrBudget, run.Name)
+		}
+		if ok {
+			lines = append(lines, budgetLine{key: RunKey(r.Correlation), limit: run.Tokens, scope: "run", run: run.Name})
+		}
+	}
 	left, err := g.check(ctx, p, r.Session, r.Correlation, lines)
 	if err != nil {
 		return Response{}, err
@@ -117,6 +135,7 @@ type budgetLine struct {
 	limit int // 0: counted, not limited
 	scope string
 	swarm *v1alpha1.Swarm // scope swarm
+	run   string          // scope run
 }
 
 // budgetLines are the session's counter, always first, and, with
@@ -134,7 +153,7 @@ func (g *Gateway) budgetLines(p caller.Principal, session, correlation string) [
 		if _, ok := sw.Member(p.ID); !ok || sw.Spec.Budget.Tokens <= 0 {
 			continue
 		}
-		lines = append(lines, budgetLine{key: swarmKey(sw, g.now()), limit: sw.Spec.Budget.Tokens, scope: "swarm", swarm: sw})
+		lines = append(lines, budgetLine{key: SwarmKey(sw, g.now()), limit: sw.Spec.Budget.Tokens, scope: "swarm", swarm: sw})
 	}
 	return lines
 }
@@ -161,9 +180,13 @@ func (g *Gateway) check(ctx context.Context, p caller.Principal, session, correl
 			}
 			data := map[string]any{"session": session, "used": used, "limit": l.limit, "scope": l.scope}
 			what := "session " + session
-			if l.scope == "correlation" {
+			switch l.scope {
+			case "correlation":
 				data["correlation"] = correlation
 				what = "correlation " + correlation
+			case "run":
+				data["correlation"], data["run"] = correlation, l.run
+				what = "swarm run " + l.run
 			}
 			g.emit(ctx, p, event.BudgetExhausted, session, data)
 			return 0, fmt.Errorf("%w: %s used %d of %d tokens", ErrBudget, what, used, l.limit)
@@ -201,9 +224,9 @@ func (g *Gateway) now() time.Time {
 	return time.Now()
 }
 
-// swarmKey is the swarm's counter for the window holding t. Windows are
+// SwarmKey is the swarm's counter for the window holding t. Windows are
 // cut from the Unix epoch, so every gateway replica agrees on them.
-func swarmKey(sw *v1alpha1.Swarm, t time.Time) string {
+func SwarmKey(sw *v1alpha1.Swarm, t time.Time) string {
 	w := sw.BudgetWindow()
 	return fmt.Sprintf("swarm/%s/%d", sw.Metadata.Name, t.Truncate(w).Unix())
 }

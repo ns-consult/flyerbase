@@ -56,6 +56,30 @@ modelgw:
   # grants fb-demo-dev/modelgw roles/aiplatform.user.
   gemini:
     project: flyer-base
+  # The two agents as one swarm (examples/flyer-triage/swarm.yaml): together
+  # at most 200k model tokens a day. The console shows it.
+  swarms:
+    flyer-triage.yaml: |
+      apiVersion: flyerbase.dev/v1alpha1
+      kind: Swarm
+      metadata: { name: flyer-triage }
+      spec:
+        members:
+          - { agent: flyer-extractor, roles: [extract] }
+          - { agent: flyer-checker, roles: [check] }
+        board: { collection: boards }
+        roles:
+          - { name: extract }
+          - { name: check, lease: 2m }
+        budget: { tokens: 200000, window: 24h }
+        maxHops: 4
+
+# The console (docs/console.md), reached with
+#   kubectl -n fb-demo-dev port-forward svc/flyerbase-console 8080
+# Its image runs from the :main tag (images.yml builds it but pins no digest
+# here, so this block's digest lines don't conflict with every pin).
+console:
+  enabled: true
 
 dispatcher:
   replicas: 1

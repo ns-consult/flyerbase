@@ -175,3 +175,57 @@ func TestSwarmBudget(t *testing.T) {
 		t.Fatalf("next window: %v", err)
 	}
 }
+
+// A swarm run's calls count on the run's own line and stop at its cap;
+// once the run is over every call in it is refused (ADR-0015).
+func TestSwarmRunBudgetAndStop(t *testing.T) {
+	ctx := context.Background()
+	_, js := testenv.NATS(t)
+	kv, err := js.CreateOrUpdateKeyValue(ctx, RunsBucket("demo", "dev", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := KVRuns{KV: kv}
+	if err := runs.Put(ctx, Run{Correlation: "goal-1", Name: "fb-demo-dev/weekly", Tokens: 70}); err != nil {
+		t.Fatal(err)
+	}
+	sc := &Script{Reply: func(Request) (Response, error) {
+		return Response{StopReason: EndTurn, Usage: Usage{InputTokens: 30, OutputTokens: 10}, Content: []Part{{Type: Text, Text: "ok"}}}, nil
+	}}
+	budget := &MemoryBudget{}
+	g := &Gateway{
+		Models:    map[string]v1alpha1.ModelSpec{"vision": {Provider: "fake", Model: "fake-1"}},
+		Providers: map[string]Provider{"fake": sc}, DefaultBudget: 1000, Budget: budget, Runs: runs,
+	}
+	call := func(session, correlation string) (Response, error) {
+		p := caller.Principal{AuthType: event.AuthAgent, ID: "checker"}
+		return g.Complete(ctx, p, Request{Model: "vision", Session: session, Correlation: correlation,
+			Messages: []Message{{Role: "user", Content: []Part{{Type: Text, Text: "hi"}}}}})
+	}
+	if res, err := call("s1", "goal-1"); err != nil || res.BudgetRemaining != 30 {
+		t.Fatalf("first: %+v %v", res, err)
+	}
+	if _, err := call("s2", "goal-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call("s3", "goal-1"); !errors.Is(err, ErrBudget) || !strings.Contains(err.Error(), "swarm run fb-demo-dev/weekly") {
+		t.Fatalf("run over budget: %v", err)
+	}
+	if used, _ := budget.Used(ctx, RunKey("goal-1")); used != 80 {
+		t.Fatalf("run line = %d, want 80", used)
+	}
+	// Outside the run nothing changes.
+	if _, err := call("s4", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.Put(ctx, Run{Correlation: "goal-2", Name: "fb-demo-dev/other", Stopped: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call("s5", "goal-2"); !errors.Is(err, ErrBudget) || !strings.Contains(err.Error(), "is over") {
+		t.Fatalf("stopped run: %v", err)
+	}
+	all, err := runs.All(ctx)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("all = %+v %v", all, err)
+	}
+}

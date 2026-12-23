@@ -34,3 +34,4 @@ our minds. Spikes and production data are checked against it.
 | [0012](0012-agent-sandbox.md) | Agent-generated code runs in Agent Sandbox pods behind an MCP broker | Accepted |
 | [0013](0013-commit-log-sharding.md) | Shard a database's commit log by top-level document | Proposed |
 | [0014](0014-erasure.md) | Erase personal data with a ledgered job and a 30 day window | Accepted |
+| [0015](0015-swarm-runs.md) | Launch swarms as SwarmRun resources | Proposed |

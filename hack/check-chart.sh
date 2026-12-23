@@ -33,6 +33,17 @@ grep -qF -- '- -iceberg' <<<"$ICE" || { echo "archiver lacks -iceberg" >&2; exit
 if render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true | grep -qF -- '- -iceberg'; then
   echo "iceberg rendered while off" >&2; exit 1
 fi
+echo "-- console"
+CON=$(render -f "$ROOT/hack/e2e/values.yaml" -f "$ROOT/hack/demo/values.yaml" --set-file auth.config=<(echo '{}') \
+  --set-file 'modelgw.models.vision\.yaml=hack/demo/models/vision.yaml' --set-file 'modelgw.swarms.flyer-triage\.yaml=examples/flyer-triage/swarm.yaml')
+grep -qF -- '-swarms=/etc/flyerbase/swarms' <<<"$(grep -A40 'name: console$' <<<"$CON")" || { echo "console lacks -swarms" >&2; exit 1; }
+check <<<"$CON"
+RUNS=$(render -f "$ROOT/hack/e2e/values.yaml" --set console.runs.enabled=true)
+grep -qF -- '- -runs' <<<"$RUNS" && grep -qF 'resources: ["swarmruns/status"]' <<<"$RUNS" || { echo "console.runs did not render -runs and the SwarmRun role" >&2; exit 1; }
+if grep -qF 'swarmruns' <<<"$CON"; then echo "console may touch swarmruns while runs are off" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=false | grep -qF 'name: flyerbase-console'; then
+  echo "console rendered while off" >&2; exit 1
+fi
 echo "-- erasure worker"
 grep -qF -- '- -erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "archiver lacks -erasure" >&2; exit 1; }
 grep -qF -- '- -erasure-storage-bucket=fb-demo-dev' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set storage.bucket=fb-demo-dev)" || { echo "the erasure worker lacks the storage bucket" >&2; exit 1; }
@@ -73,7 +84,7 @@ SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.e
   --set modelgw.enabled=true --set postgres.imageName=ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm \
   --set-json 'vectors.specs=[{"collection":"events","fields":["title"],"model":"embeddings","dimensions":768}]')
 check <<<"$SH"
-[ "$(grep -cF -- '- -shards=4' <<<"$SH")" = 5 ] || { echo "data.shards did not render -shards on flyerbase-data, the archiver, the vector indexer, the dispatcher and realtime" >&2; exit 1; }
+[ "$(grep -cF -- '- -shards=4' <<<"$SH")" = 6 ] || { echo "data.shards did not render -shards on flyerbase-data, the archiver, the vector indexer, the dispatcher, realtime and the console" >&2; exit 1; }
 grep -qF -- '- -iceberg' <<<"$SH" || { echo "the archiver lost -iceberg with shards" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shards'; then echo "-shards rendered with one shard" >&2; exit 1; fi
 echo "-- missing rules must fail"
