@@ -57,13 +57,9 @@ func (r *Repo) Fetch(ctx context.Context, n int) (base, head string, err error) 
 	if err := r.init(ctx); err != nil {
 		return "", "", err
 	}
-	branch := r.Branch
-	if branch == "" {
-		branch = "main"
-	}
 	pull := "refs/flyerbase/pull/" + strconv.Itoa(n)
 	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(),
-		"+refs/heads/"+branch+":refs/flyerbase/base",
+		"+refs/heads/"+r.branch()+":refs/flyerbase/base",
 		"+refs/pull/"+strconv.Itoa(n)+"/head:"+pull); err != nil {
 		if strings.Contains(err.Error(), "couldn't find remote ref refs/pull/") {
 			return "", "", fmt.Errorf("%w: %s has no pull request %d", ErrNoPullRequest, strings.TrimSuffix(r.URL, "/"), n)
@@ -77,6 +73,26 @@ func (r *Repo) Fetch(ctx context.Context, n int) (base, head string, err error) 
 		return "", "", err
 	}
 	return base, head, nil
+}
+
+// Head brings the branch into the mirror and returns its head: the base
+// a spec check runs on, as the spec's hand-ins will be checked.
+func (r *Repo) Head(ctx context.Context) (string, error) {
+	if err := r.init(ctx); err != nil {
+		return "", err
+	}
+	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(),
+		"+refs/heads/"+r.branch()+":refs/flyerbase/base"); err != nil {
+		return "", err
+	}
+	return r.commit(ctx, "refs/flyerbase/base")
+}
+
+func (r *Repo) branch() string {
+	if r.Branch != "" {
+		return r.Branch
+	}
+	return "main"
 }
 
 func (r *Repo) remote() string {
@@ -112,7 +128,9 @@ func (r *Repo) commit(ctx context.Context, ref string) (string, error) {
 }
 
 // git runs git in the mirror with no hooks and no prompts, checking every
-// object it fetches.
+// object it fetches. Its own housekeeping after a fetch runs before the
+// fetch returns, not in the background, so nothing writes to the mirror
+// while a check reads it or once its caller is done with it.
 func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
 	bin := r.Git
 	if bin == "" {
@@ -120,7 +138,7 @@ func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	sub := args[0]
 	args = append([]string{"-C", r.Dir, "-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true",
-		"-c", "transfer.fsckObjects=true"}, args...)
+		"-c", "transfer.fsckObjects=true", "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false"}, args...)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	var stderr bytes.Buffer

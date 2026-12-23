@@ -74,9 +74,21 @@ func TestHostedDemo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The weekend-guide swarm: the gateway and console read it from the
+	// release, its members from the image, so both are this one file.
+	guide, err := os.ReadFile("agents/guide/swarm.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v1alpha1.LoadSwarm("agents/guide/swarm.yaml"); err != nil {
+		t.Fatal(err)
+	}
 	gen, err := yaml.Marshal(map[string]any{
-		"rules":   map[string]any{"files": files},
-		"modelgw": map[string]any{"models": map[string]string{"vision.yaml": string(model)}},
+		"rules": map[string]any{"files": files},
+		"modelgw": map[string]any{
+			"models": map[string]string{"vision.yaml": string(model)},
+			"swarms": map[string]string{"weekend-guide.yaml": string(guide)},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +114,9 @@ func TestHostedDemo(t *testing.T) {
 	for name, file := range map[string]string{
 		"flyer-extractor": "agents/extractor/agent.yaml",
 		"flyer-checker":   "agents/checker/agent.yaml",
+		"guide-lead":      "agents/guide/lead/agent.yaml",
+		"guide-writer":    "agents/guide/writer/agent.yaml",
+		"guide-reviewer":  "agents/guide/reviewer/agent.yaml",
 	} {
 		a, err := v1alpha1.LoadAgent(file)
 		if err != nil {

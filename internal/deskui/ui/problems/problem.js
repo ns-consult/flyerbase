@@ -17,6 +17,7 @@ const seatName = { house: "house agent", own: "own agent", person: "person" };
 const reasonText = {
   "no-spec": "No spec yet", "lock-waiting": "Tests wait for a lock",
   "spec-seems-wrong": "The spec seems wrong", "over-attempts": "Out of tries",
+  "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
 };
 
 page.signedIn = () => "Signed in.";
@@ -32,6 +33,7 @@ function summary(s) {
   if (c.checking) parts.push(`${c.checking} being checked.`);
   if (c.open) parts.push(`${c.open} open.`);
   if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for their tests to be locked.`);
+  if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new task is handed out.");
   if (s.needYou) parts.push(`${s.needYou} need${s.needYou === 1 ? "s" : ""} a person.`);
   return parts.join(" ");
 }
@@ -60,14 +62,43 @@ function outlook(s) {
   const f = s.forecast || {};
   const stat = (label, value, sub) => el("div", { class: "stat" }, el("span", { class: "muted", text: label }), el("b", { text: value }), sub ? el("span", { class: "muted", text: sub }) : null);
   const left = f.left != null ? f.left : s.tasks.length - ((s.counts || {}).verified || 0) - ((s.counts || {}).merged || 0);
-  const kids = [stat("Tokens spent", tok(s.tokens || 0), "by every try so far"), stat("Tasks left", String(left), `${f.done || 0} done`)];
+  const kids = [stat("Tokens spent", s.budget ? `${tok(s.tokens || 0)} of ${tok(s.budget)}` : tok(s.tokens || 0),
+    s.budget ? `${Math.round((100 * (s.tokens || 0)) / s.budget)}% of the budget` : "by every try so far"), stat("Tasks left", String(left), `${f.done || 0} done`)];
   if (left === 0) kids.push(stat("Forecast", "Done", "every task is verified or merged"));
   else if (f.need) kids.push(stat("Forecast", "Not yet", `after ${f.need} more task${f.need === 1 ? " is" : "s are"} done`));
   else {
     kids.push(f.finishLow ? stat("Likely done", range(f.finishLow, f.finishHigh, when), "from how fast tasks finish") : stat("Likely done", "Not yet", "needs 3 finish times"));
-    kids.push(f.tokensLow ? stat("Tokens to finish", range(f.tokensLow, f.tokensHigh, tok), "from what done tasks took") : stat("Tokens to finish", "Not yet", "needs 3 token counts"));
+    kids.push(f.tokensLow ? stat("Tokens to finish", range(f.tokensLow, f.tokensHigh, tok), fits(s) || "from what done tasks took") : stat("Tokens to finish", "Not yet", "needs 3 token counts"));
   }
-  return el("section", { class: "outlook", "aria-label": "Forecast" }, kids);
+  return el("div", { class: "outlookwrap" }, el("section", { class: "outlook", "aria-label": "Forecast" }, kids), budgetBar(s));
+}
+
+// fits says whether the forecast fits in what is left of the budget.
+function fits(s) {
+  const f = s.forecast || {};
+  if (!s.budget || !f.tokensLow) return "";
+  const room = s.budget - (s.tokens || 0);
+  if (f.tokensHigh <= room) return `fits in the ${tok(Math.max(0, room))} left`;
+  if (f.tokensLow <= room) return `may not fit in the ${tok(Math.max(0, room))} left`;
+  return `won't fit in the ${tok(Math.max(0, room))} left`;
+}
+
+// budgetBar shows the budget: what is spent, and the forecast's range on
+// top of it, against the budget's end.
+function budgetBar(s) {
+  if (!s.budget) return null;
+  const f = s.forecast || {}, spent = s.tokens || 0;
+  const scale = Math.max(s.budget, spent + (f.tokensHigh || 0));
+  const pct = (n) => Math.min(100, (100 * n) / scale) + "%";
+  const used = el("span", { class: "b-used" }); used.style.width = pct(spent);
+  const lo = el("span", { class: "b-low" }); lo.style.width = pct(f.tokensLow || 0);
+  const hi = el("span", { class: "b-high" }); hi.style.width = pct(Math.max(0, (f.tokensHigh || 0) - (f.tokensLow || 0)));
+  const end = el("span", { class: "b-end", title: "budget" }); end.style.left = pct(s.budget);
+  const low = (s.attention || []).some((a) => a.reason === "budget-low" || a.reason === "budget-spent");
+  return el("div", { class: "budget" + (low ? " low" : "") },
+    el("div", { class: "brow" }, el("b", { text: "Token budget" }),
+      el("span", { class: "muted", text: f.tokensLow ? `spent, then the forecast for the tasks left; the line is the budget of ${tok(s.budget)}` : `spent of ${tok(s.budget)}` })),
+    el("div", { class: "bbar", role: "img", "aria-label": `${tok(spent)} spent of a ${tok(s.budget)} budget` + (f.tokensLow ? `, ${range(f.tokensLow, f.tokensHigh, tok)} more forecast` : "") }, used, lo, hi, end));
 }
 
 function bar(s) {
@@ -83,9 +114,15 @@ function bar(s) {
 
 function needsBox(s) {
   const list = s.tasks.flatMap((t) => (t.attention || []).map((a) => ({ t, a })));
-  if (!list.length) return null;
+  const whole = (s.attention || []).map((a) => el("div", { class: "need whole" },
+    el("span", { class: "glyph", "aria-hidden": "true", text: "$" }),
+    el("div", {}, el("b", { text: `The whole problem: ${reasonText[a.reason] || a.reason}` }), el("div", { text: a.detail }),
+      a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
+    el("span", {})));
+  if (!list.length && !whole.length) return null;
   return el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Needs a person" }), el("span", { class: "muted", text: "the agents carry on with everything else" }))),
+    whole,
     list.map(({ t, a }) => el("div", { class: "need" },
       el("span", { class: "glyph", "aria-hidden": "true", text: "!" }),
       el("div", {}, el("b", { text: `${t.title || t.task}: ${reasonText[a.reason] || a.reason}` }), el("div", { text: a.detail }),

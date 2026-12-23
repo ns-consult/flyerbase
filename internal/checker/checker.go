@@ -10,6 +10,11 @@
 // three hand-ins: each run takes one of the holdout's three slots in the
 // same transaction as the verdict, so a fourth can't be recorded. A
 // passing verdict marks the hand-in verified, in that transaction too.
+//
+// The worker writes the lock cards too (issue #344): once a lock
+// assistant has attacked a spec that waits for its lock, it runs the spec
+// check with every attack on the spec through a SpecRunner, and records
+// the card as the checker, the one principal the rules let write cards.
 package checker
 
 import (
@@ -24,6 +29,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,8 +64,11 @@ type Worker struct {
 	Data desk.Client
 	// Repo is where the hand-ins' pull requests are.
 	Repo *Repo
-	// Runner runs the checks.
+	// Runner runs the hand-ins' checks.
 	Runner Runner
+	// Specs runs the spec checks for the lock cards. With none, Cards
+	// writes no card.
+	Specs SpecRunner
 	// Problems are the ids of the problems whose hand-ins are checked.
 	Problems []string
 	// Protected are more paths no hand-in may change.
@@ -121,11 +130,15 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 	return recorded, nil
 }
 
-// Run checks hand-ins every interval until ctx ends.
+// Run checks hand-ins and writes the lock cards specs wait for, every
+// interval until ctx ends.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	for {
 		if n, err := w.Once(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", n)
+		}
+		if n, err := w.Cards(ctx); err != nil && ctx.Err() == nil {
+			w.log().WarnContext(ctx, "writing lock cards", "err", err, "written", n)
 		}
 		select {
 		case <-ctx.Done():
@@ -133,6 +146,129 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		case <-time.After(every):
 		}
 	}
+}
+
+// Cards writes the lock card each spec waits for, oldest spec first, and
+// returns how many it wrote. A spec waits for its card while a lock
+// assistant's attack on it isn't on its newest card
+// (desk.Desk.WaitingForCards); the spec check runs with every attack on
+// it, on the head of the branch, against which its hand-ins will be
+// checked. A spec whose check couldn't run is logged and tried again
+// later, as a hand-in is; the error is the first problem that couldn't be
+// read at all.
+func (w *Worker) Cards(ctx context.Context) (int, error) {
+	if w.Specs == nil {
+		return 0, nil
+	}
+	written := 0
+	d := &desk.Desk{Data: w.Data}
+	for _, p := range w.Problems {
+		waits, err := d.WaitingForCards(ctx, p)
+		if err != nil {
+			return written, fmt.Errorf("problem %s: %w", p, err)
+		}
+		for _, cw := range waits {
+			if ctx.Err() != nil {
+				return written, ctx.Err()
+			}
+			if !w.due(cw.Spec.Path) {
+				continue
+			}
+			ok, err := w.card(ctx, p, cw)
+			switch {
+			case err != nil:
+				n := w.failed(cw.Spec.Path)
+				w.log().WarnContext(ctx, "card not written", "spec", cw.Spec.Path, "attacks", len(cw.Attacks), "failures", n, "err", err)
+			case ok:
+				w.done(cw.Spec.Path)
+				written++
+			default:
+				w.done(cw.Spec.Path)
+			}
+		}
+	}
+	return written, nil
+}
+
+// card runs the spec check of a spec that waits for its card, and writes
+// the card. It reports false when another checker wrote the same card
+// first.
+func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bool, error) {
+	id, m := path.Base(cw.Spec.Path), cw.Spec.Data
+	hash, task := str(m, "hash"), str(m, "task")
+	tmp, err := os.MkdirTemp(w.TempDir, "flyerbase-checker-")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	file, err := writeFiles(filepath.Join(tmp, "spec"), desk.SpecFile, str(m, "body"), m["files"])
+	if err != nil {
+		return false, fmt.Errorf("spec %s: %w", id, err)
+	}
+	spec, err := problems.Load(file)
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("spec %s doesn't load: %w", id, err)
+	case spec.SHA256 != hash:
+		return false, fmt.Errorf("spec %s's file has sha256 %.12s, not the %.12s it says", id, spec.SHA256, hash)
+	case spec.Spec.Problem != problem || spec.Metadata.Name != task:
+		return false, fmt.Errorf("spec %s is for problem %s task %s, not problem %s task %s", id, spec.Spec.Problem,
+			spec.Metadata.Name, problem, task)
+	}
+	base, err := w.Repo.Head(ctx)
+	if err != nil {
+		return false, err
+	}
+	card, err := w.Specs.SpecCheck(ctx, SpecJob{Spec: spec, Repo: w.Repo.Dir, Base: base, Attacks: cw.Attacks})
+	if err != nil {
+		return false, err
+	}
+	if err := cardFor(card, spec, base, cw.Attacks); err != nil {
+		return false, err
+	}
+	p, data, err := desk.CardDoc(*card, id, w.now())
+	if err != nil {
+		return false, err
+	}
+	res, err := w.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: p, Data: data})
+	if err != nil {
+		var e *desk.Error
+		if errors.As(err, &e) && e.Status == http.StatusConflict && e.Path == p {
+			return false, nil
+		}
+		return false, fmt.Errorf("write card %s: %w", p, err)
+	}
+	w.log().InfoContext(ctx, "card", "spec", cw.Spec.Path, "task", task, "lockable", card.Lockable, "risk", card.Risk.Level,
+		"attacks", len(cw.Attacks))
+	// Wait for the projection to show the card, so the next look at the
+	// problem doesn't find the spec waiting for it still.
+	if len(res.Writes) > 0 {
+		if _, err := w.Data.GetAt(ctx, p, res.Writes[0].Version); err != nil {
+			w.log().WarnContext(ctx, "read back the card", "card", p, "err", err)
+		}
+	}
+	return true, nil
+}
+
+// cardFor checks the runner's card is the spec check of spec on base with
+// every attack. The desk takes a card that misses an attack for no card,
+// so the spec would wait for its card again.
+func cardFor(c *problems.Card, spec problems.Loaded, base string, attacks []problems.AttackRecord) error {
+	switch {
+	case c == nil:
+		return errors.New("the runner returned no card")
+	case c.Problem != spec.Spec.Problem || c.Task != spec.Metadata.Name || c.Spec.SHA256 != spec.SHA256:
+		return fmt.Errorf("the runner's card is for problem %s task %s spec %.12s, not problem %s task %s spec %.12s",
+			c.Problem, c.Task, c.Spec.SHA256, spec.Spec.Problem, spec.Metadata.Name, spec.SHA256)
+	case c.Base != base:
+		return fmt.Errorf("the runner's card is on base %.12s, not %.12s", c.Base, base)
+	}
+	for _, a := range attacks {
+		if !slices.ContainsFunc(c.Assistants, func(x problems.AssistantCheck) bool { return x.Attack == a.ID && x.Hash == a.Hash }) {
+			return fmt.Errorf("the runner's card doesn't run attack %s", a.ID)
+		}
+	}
+	return nil
 }
 
 // pending lists the problem's hand-ins that have no verdict, oldest first.

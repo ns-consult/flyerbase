@@ -603,6 +603,18 @@ that has used up `maxRounds` can still be completed with what is finished.
 
 `swarm.complete` also checks a result against its brief's `output` schema.
 
+**Waking only for work.** In a swarm with a lead, every member's trigger
+sees every board write, and most writes (claims, heartbeats, other roles'
+tasks) are no work for it. Before any model call the runtime skips them
+(outcome `ignored`, no session recorded): the lead wakes for an open goal,
+its own goal once it stalls, and the last planned task of its goal ending;
+a worker for an open task of its roles that waits on nothing, and for a
+finished task that one of those waited on (with a note naming it); the
+verifier for done work it checks. Swarms without a lead wake as before.
+The hosted demo's weekend-guide swarm
+([`examples/flyer-triage/agents/guide`](../examples/flyer-triage/agents/guide))
+runs this way.
+
 **Independence by person.** The verifier never verifies its own claim, and
 for members with `delegation.mode: onBehalfOf` it also can't verify work
 done for the person it acts for. Claims and verdicts record that person as
