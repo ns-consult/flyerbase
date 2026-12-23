@@ -64,8 +64,10 @@ Working tasks, through the desk's MCP tools:
 Locking specs, for a problem's lockers:
   locks      -problem P: list the specs that wait for a person to lock them,
              each with the checker's card
-  card       -card C: print a card in full with the spec's test files, and
-             note on this machine that you opened them
+  card       -card C [-fakes DIR]: print a card in full with the spec's test
+             files, and note on this machine that you opened them. It also
+             prints the fakes that got past its must-pass tests, and -fakes
+             saves them for flyerbase problems spec-check -fake
   confirm    -problem P [-ready] [-yes] [-note TEXT] [CARD...]: lock the
              specs of these cards, or with -ready of every ready card, as
              yourself, after showing them and asking. A card that isn't low
