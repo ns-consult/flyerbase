@@ -1,0 +1,199 @@
+package desk
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/query"
+)
+
+// Publishing (#347): a problem's tasks live in its repository, each a spec
+// file with its locked tests, and the desk puts them on the problem. A new
+// task is added; a changed spec becomes the task's newest version, which
+// a lock assistant attacks, the checker writes a card for and a person
+// locks. Both are written with the caller's own credentials, so the rules
+// decide who adds tasks and who drafts specs.
+
+var (
+	// ErrReplaced means the spec version was the task's before, and a newer
+	// one has replaced it.
+	ErrReplaced = errors.New("replaced already")
+	// ErrNobodyLocks means no locker of the problem could lock the spec.
+	ErrNobodyLocks = errors.New("nobody could lock it")
+)
+
+// Published is a spec version on the desk.
+type Published struct {
+	Problem string `json:"problem"`
+	Task    string `json:"task"`
+	Title   string `json:"title"`
+	// Spec is the version's document id, and SpecHash its spec file's hash.
+	Spec     string `json:"spec"`
+	SpecHash string `json:"specHash"`
+	// NewTask says the task was added with this version, and New that the
+	// version was. Neither is set when it was the task's newest already.
+	NewTask bool `json:"newTask,omitempty"`
+	New     bool `json:"new,omitempty"`
+}
+
+// Publish puts one version of a task's spec on its problem, as c, whose
+// credentials as carries: the spec file, and the locked tests it names,
+// each under the source the spec gives it. The task is named as the spec
+// is, and is added if it is new. Publishing a task's newest version again
+// changes nothing, whoever published it.
+func (d *Desk) Publish(ctx context.Context, as Client, c Caller, problemID, body string, files map[string]string) (Published, error) {
+	l, err := problems.CheckVersion(body, files)
+	if err != nil {
+		return Published{}, err
+	}
+	if l.Spec.Problem != problemID {
+		return Published{}, fmt.Errorf("the spec of task %s is for problem %q, not %s", l.Metadata.Name, l.Spec.Problem, problemID)
+	}
+	p, err := d.member(ctx, c, problemID)
+	if err != nil {
+		return Published{}, err
+	}
+	task := "tasks/" + l.Metadata.Name
+	out, err := d.publish(ctx, as, c, p, l, body, files)
+	if at, v := conflict(err); at == task {
+		// The task was added a moment ago, by someone else or by a call
+		// whose answer was lost, and the projection hadn't shown it yet.
+		if _, err := d.Data.GetAt(ctx, task, v); err != nil {
+			return Published{}, err
+		}
+		out, err = d.publish(ctx, as, c, p, l, body, files)
+	}
+	return out, err
+}
+
+// publish is Publish once the version holds together and c works on p.
+func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l problems.Loaded, body string, files map[string]string) (Published, error) {
+	name, problemID := l.Metadata.Name, p.id
+	out := Published{Problem: problemID, Task: name, Title: l.TaskTitle(), Spec: name + "-" + l.SHA256[:16], SpecHash: l.SHA256}
+	t, err := d.Data.Get(ctx, "tasks/"+name)
+	known := err == nil
+	if err != nil && status(err) != 404 {
+		return Published{}, err
+	}
+	if known {
+		if str(t.Data, "problem") != problemID {
+			return Published{}, fmt.Errorf("the name %s is taken by a task of another problem on this desk: name this one something else", name)
+		}
+		out.Title = str(t.Data, "title")
+		newest, before, err := d.versions(ctx, name, l.SHA256)
+		if err != nil {
+			return Published{}, err
+		}
+		switch {
+		case newest != "":
+			out.Spec = newest
+			return out, nil
+		case before != "":
+			return Published{}, fmt.Errorf("%w: task %s had this very version before (%s), and a newer one took its place; change something in the spec, such as a comment, to publish it again", ErrReplaced, name, before)
+		case str(t.Data, "status") != "open":
+			return Published{}, fmt.Errorf("task %s is %s, so it takes no new spec: a changed task is a new task, with a name of its own", name, str(t.Data, "status"))
+		}
+	}
+	// A spec can't be deleted, so one that nobody could ever lock would
+	// wait in the queue for good.
+	if len(p.lockers) > 0 && !slices.ContainsFunc(p.lockers, func(who string) bool { return who != c.Person }) {
+		return Published{}, fmt.Errorf("%w: you would be the spec's writer, and you are problem %s's only locker, and nobody locks a spec they wrote; publish it as one of the problem's house agents, or have its owner add a locker", ErrNobodyLocks, problemID)
+	}
+	if c.Agent != "" && c.Model == "" {
+		return Published{}, fmt.Errorf("%w: agent %s's token names no revision, so its spec couldn't say which model drafted it", ErrNotAllowed, c.Agent)
+	}
+	if !known {
+		if err := d.addTask(ctx, as, c, out, l); err != nil {
+			return Published{}, err
+		}
+		out.NewTask = true
+	}
+	return d.addVersion(ctx, as, c, out, body, files)
+}
+
+// versions finds a task's spec version with the hash: newest is its id if
+// it is the task's newest, before if a newer one has replaced it.
+func (d *Desk) versions(ctx context.Context, task, hash string) (newest, before string, err error) {
+	docs, err := d.Data.Query(ctx, query.Query{Collection: "specs", Where: []query.Filter{{Field: "task", Op: "==", Value: task}}})
+	if err != nil || len(docs) == 0 {
+		return "", "", err
+	}
+	last := docs[0]
+	for _, s := range docs {
+		if newer(bornAt(s), s.Version, bornAt(last), last.Version) {
+			last = s
+		}
+		if str(s.Data, "hash") == hash {
+			before = lastSegment(s.Path)
+		}
+	}
+	if str(last.Data, "hash") == hash {
+		return lastSegment(last.Path), "", nil
+	}
+	return "", before, nil
+}
+
+// addTask adds the task a spec is for, as the caller. An agent that adds
+// one names itself its lead, so it can't be the lock assistant that
+// attacks the task's specs.
+func (d *Desk) addTask(ctx context.Context, as Client, c Caller, p Published, l problems.Loaded) error {
+	sum := sha256.Sum256([]byte(l.Spec.Brief.Objective))
+	data := map[string]any{"problem": p.Problem, "title": p.Title, "contentHash": hex.EncodeToString(sum[:]), "status": "open", "createdAt": stamp(d.now())}
+	if c.Agent != "" {
+		data["lead"] = c.Agent
+	}
+	path := "tasks/" + p.Task
+	res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
+	if status(err) == 403 {
+		return fmt.Errorf("%w: %s can't add task %s to problem %s: its owner adds tasks, and so do its house agents and the owner's own agents that have the problems:plan scope", ErrNotAllowed, c, p.Task, p.Problem)
+	}
+	if err != nil {
+		return err
+	}
+	// The spec's rules look at its task, so the task has to show first.
+	return d.shows(ctx, path, res)
+}
+
+// addVersion adds a version of the task's spec, as the caller.
+func (d *Desk) addVersion(ctx context.Context, as Client, c Caller, p Published, body string, files map[string]string) (Published, error) {
+	data := map[string]any{"problem": p.Problem, "task": p.Task, "hash": p.SpecHash, "body": body, "createdAt": stamp(d.now())}
+	if len(files) > 0 {
+		data["files"] = files
+	}
+	if c.Person != "" {
+		data["writer"] = c.Person
+	}
+	if c.Agent != "" {
+		data["agent"], data["model"] = c.Agent, c.Model
+	}
+	path := "specs/" + p.Spec
+	res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
+	if at, _ := conflict(err); at == path {
+		// The same version, by someone else or by a call whose answer was lost.
+		return p, nil
+	}
+	if status(err) == 403 {
+		return Published{}, fmt.Errorf("%w: %s can't draft a spec for task %s: its problem's owner and members do, and their agents and the problem's house agents with the desk or problems:spec scope", ErrNotAllowed, c, p.Task)
+	}
+	if err != nil {
+		return Published{}, err
+	}
+	p.New = true
+	// Wait for the projection to show it, so the lock queue does at once.
+	return p, d.shows(ctx, path, res)
+}
+
+// shows waits for the projection to show what a commit wrote to path.
+func (d *Desk) shows(ctx context.Context, path string, res dataapi.CommitResult) error {
+	if len(res.Writes) == 0 {
+		return nil
+	}
+	_, err := d.Data.GetAt(ctx, path, res.Writes[0].Version)
+	return err
+}

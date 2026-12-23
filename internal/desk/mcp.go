@@ -63,6 +63,14 @@ func canSummarize(scopes []string) bool {
 		(slices.Contains(scopes, "problems:read") && slices.Contains(scopes, "problems:plan"))
 }
 
+// canDraft says whether an agent's scopes let it publish a task's spec:
+// desk, or both problems:read and problems:spec. Adding the task as well
+// takes problems:plan, which the rules ask for.
+func canDraft(scopes []string) bool {
+	return slices.Contains(scopes, "desk") ||
+		(slices.Contains(scopes, "problems:read") && slices.Contains(scopes, "problems:spec"))
+}
+
 // forwarded are the request headers that calls made as the caller pass on
 // to the Data API: its credentials and the cause of its writes.
 var forwarded = []string{"Authorization", caller.PayloadHeader,
@@ -112,6 +120,8 @@ const (
 	ToolAttack     = "desk_attack"
 	// The tool of a house agent that leads a problem.
 	ToolSummary = "desk_summary"
+	// The tool that puts a problem's tasks on the desk.
+	ToolPublish = "desk_publish"
 )
 
 // ProblemIn names a problem.
@@ -186,6 +196,14 @@ type AttackIn struct {
 type SummaryIn struct {
 	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Text    string `json:"text" jsonschema:"where the problem stands, in a few plain sentences, at most 1000 characters in all"`
+}
+
+// PublishIn is one version of a task's spec, as the problem's repository
+// holds it.
+type PublishIn struct {
+	Problem string            `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Spec    string            `json:"spec" jsonschema:"the task's spec file (kind ProblemTask), byte for byte; its spec.problem names the problem and its metadata.name the task"`
+	Files   map[string]string `json:"files,omitempty" jsonschema:"the locked test files, byte for byte, each under the source that the spec gives it"`
 }
 
 // ReviewOut is a spec to attack.
@@ -326,6 +344,16 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			v, err := s.Desk.Card(ctx, s.as(req), s.person(ctx, req), in.Card)
 			return nil, v, err
 		})
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolPublish,
+		Description: "Put a task on a problem, or a new version of its spec: the spec file and the locked tests it names. The version waits for a lock assistant's attack, the checker's card and a person's lock before anyone can take the task. Publishing the newest version again changes nothing. The problem's owner adds tasks, and so do its house agents that may plan; nobody locks a spec that they or their own agent wrote."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in PublishIn) (*mcp.CallToolResult, Published, error) {
+			c, err := s.drafter(ctx, req)
+			if err != nil {
+				return nil, Published{}, err
+			}
+			out, err := s.Desk.Publish(ctx, s.as(req), c, in.Problem, in.Spec, in.Files)
+			return nil, out, err
+		})
 	if !people {
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolReviewNext, Annotations: ro,
 			Description: "As a lock assistant, take the spec that has waited longest for an attack: its tests, and how to attack them. You get only specs you didn't draft or write for, whose task you didn't plan, and whose writer ran another model family than yours."},
@@ -418,6 +446,27 @@ func (s *Server) leader(ctx context.Context, req *mcp.CallToolRequest) (Caller, 
 		return Caller{}, ErrSignIn
 	}
 	return Caller{}, fmt.Errorf("%w: a summary comes from one of the problem's house agents, not a %s caller", ErrNotAllowed, p.AuthType)
+}
+
+// drafter is the caller as the one who writes a task's spec: a person, or
+// an agent with the scopes to read problems and draft specs.
+func (s *Server) drafter(ctx context.Context, req *mcp.CallToolRequest) (Caller, error) {
+	p, err := s.principal(ctx, req)
+	if err != nil {
+		return Caller{}, err
+	}
+	switch p.AuthType {
+	case event.AuthUser:
+		return Caller{Person: p.ID}, nil
+	case event.AuthAgent:
+		if !canDraft(p.Scopes) {
+			return Caller{}, fmt.Errorf("%w: agent %s needs the desk scope, or problems:read and problems:spec, to publish a spec", ErrNotAllowed, p.ID)
+		}
+		return Caller{Person: p.Person(), Agent: p.ID, Model: p.AgentRev}, nil
+	case event.AuthUnauthenticated, event.AuthAnonymous:
+		return Caller{}, ErrSignIn
+	}
+	return Caller{}, fmt.Errorf("%w: a %s caller doesn't publish specs", ErrNotAllowed, p.AuthType)
 }
 
 // person is the person the caller is or acts for, if any.

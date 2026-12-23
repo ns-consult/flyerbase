@@ -33,6 +33,7 @@ import (
 type deskWorld struct {
 	t      *testing.T
 	issuer *auth.Issuer
+	ci     *auth.Issuer // gives CI jobs their tokens
 	auth   *httptest.Server
 	desk   *httptest.Server
 	config string
@@ -74,9 +75,12 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	}
 	w.issuer = &auth.Issuer{URL: "https://auth.acme-dev.test", Audience: "fb-acme-dev", Keys: keys,
 		TTL: 15 * time.Minute, RefreshTTL: time.Hour, Now: w.clock}
+	w.ci = ciPlatform(t, w.clock)
 	svc := &auth.Service{Project: "acme", Env: "dev", Issuer: w.issuer, Dir: dir, Config: &auth.Config{
 		Clients: []auth.Client{{Name: "claude-code"}},
-	}}
+		Agents: []auth.Agent{{Name: "planner", Revision: "claude-planner-1", Workload: ciMain,
+			Scopes: []string{"problems:read", "problems:spec", "problems:plan"}}},
+	}, Upstream: &auth.Verifier{Now: w.clock, Upstreams: []auth.Upstream{{Issuer: w.ci.URL, Audience: w.ci.Audience, Kind: auth.KindWorkload}}}}
 	w.auth = httptest.NewServer(svc.Handler())
 	t.Cleanup(w.auth.Close)
 
@@ -129,8 +133,10 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.confirmTool(people)
 	w.reviewTools(srv) // as the desk does, for agents only
 	w.summaryTool(srv)
-	w.statusTool(srv)
-	w.statusTool(people)
+	for _, s := range []*mcp.Server{srv, people} {
+		w.statusTool(s)
+		w.publishTool(s)
+	}
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 			if c, err := w.issuer.Verify(tok); err == nil && c.Kind == auth.KindUser {

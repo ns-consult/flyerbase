@@ -85,6 +85,17 @@ Attacking specs, for an agent that is a lock assistant:
              rating of the risk; -file reads them as JSON, as desk_attack
              takes them
 
+Publishing tasks, from the repository that has their specs:
+  publish    -problem P [-repo DIR] [TASK...]: put the tasks in the
+             repository's problems/P on the desk, or the ones named: a new
+             task is added, a changed spec becomes its task's newest
+             version, and one that is on the desk already stays as it is.
+             All are checked before the first is sent. Your signed-in agent
+             publishes; -token-file FILE [-desk URL] publishes as yourself,
+             with your own token; and -workload-token-file FILE -auth URL
+             -desk URL as one of the problem's house agents, with the token
+             that its platform, such as a CI job's, gives it
+
 Leading a problem, for one of its house agents:
   summary    -problem P -text TEXT | -file FILE: say where the problem
              stands, in a few sentences, for everyone who reads it; -file -
@@ -105,7 +116,7 @@ login flags:
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
 directory), written readable by you alone. The task commands, locks,
-card, review and attack take -json to print the tool's answer as JSON;
+card, review, attack and publish take -json to print the answer as JSON;
 the task commands, locks and card take -guest URL to read a desk's public
 problems without signing in.
 
@@ -248,6 +259,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.attack(rest)
 	case "summary":
 		return d.summary(rest)
+	case "publish":
+		return d.publish(rest)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprintln(d.stdout, deskUsage)
 		return nil

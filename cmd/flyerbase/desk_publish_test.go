@@ -1,0 +1,352 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// ciMain is the subject of a CI job on the repository's main branch.
+const ciMain = "repo:acme/app:ref:refs/heads/main"
+
+// ciPlatform is a CI platform that gives its jobs tokens, as GitHub does.
+func ciPlatform(t *testing.T, now func() time.Time) *auth.Issuer {
+	t.Helper()
+	keys, err := auth.EphemeralKeys("ci")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := &auth.Issuer{Audience: "flyerbase-auth", Keys: keys, TTL: 5 * time.Minute, RefreshTTL: time.Hour, Now: now}
+	srv := httptest.NewServer((&auth.Service{Project: "ci", Env: "ci", Issuer: i, Config: &auth.Config{}}).Handler())
+	t.Cleanup(srv.Close)
+	i.URL = srv.URL
+	return i
+}
+
+// ciToken is a CI job's token, in a file.
+func (w *deskWorld) ciToken(sub string) string {
+	w.t.Helper()
+	tok, _, err := w.ci.Mint(auth.Claims{Claims: jwt.Claims{Subject: sub}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return w.file("ci.token", tok)
+}
+
+// publishTool gives a stand-in desk server desk_publish. The problem has
+// every task named old, takes a new version of the ones named again, and
+// refuses the ones named taken. After a task named last, it takes no more
+// from the same token.
+func (w *deskWorld) publishTool(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolPublish}, func(_ context.Context, req *mcp.CallToolRequest, in desk.PublishIn) (*mcp.CallToolResult, desk.Published, error) {
+		w.record(req, desk.ToolPublish, in)
+		l, err := problems.CheckVersion(in.Spec, in.Files)
+		if err != nil {
+			return nil, desk.Published{}, err
+		}
+		name := l.Metadata.Name
+		out := desk.Published{Problem: in.Problem, Task: name, Title: l.TaskTitle(), Spec: name + "-" + l.SHA256[:16], SpecHash: l.SHA256, New: true, NewTask: true}
+		switch {
+		case strings.HasPrefix(name, "taken"):
+			return nil, desk.Published{}, fmt.Errorf("the name %s is taken by a task of another problem on this desk: name this one something else", name)
+		case strings.HasPrefix(name, "old"):
+			out.New, out.NewTask = false, false
+		case strings.HasPrefix(name, "again"):
+			out.NewTask = false
+		case strings.HasPrefix(name, "last"):
+			w.mu.Lock()
+			w.refused[strings.TrimPrefix(req.Extra.Header.Get("Authorization"), "Bearer ")] = true
+			w.mu.Unlock()
+		}
+		return nil, out, nil
+	})
+}
+
+// roadmap is a repository whose problem roadmap has these tasks, each with
+// a locked test of its own.
+func roadmap(t *testing.T, tasks ...string) string {
+	t.Helper()
+	repo := t.TempDir()
+	for _, name := range tasks {
+		dir := filepath.Join(repo, "problems", "roadmap", name)
+		if err := os.MkdirAll(filepath.Join(dir, "testdata"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for file, content := range map[string]string{"task.yaml": taskFile(name), "testdata/" + name + "_test.go": taskTest(name)} {
+			if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(file)), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return repo
+}
+
+func taskTest(name string) string { return "package calc // " + name + "\n" }
+
+func taskFile(name string) string {
+	h := sha256.Sum256([]byte(taskTest(name)))
+	return fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: %[1]s
+spec:
+  problem: roadmap
+  title: Do %[1]s
+  brief:
+    objective: Double does what %[1]s asks.
+  allowedPaths: ["calc/**"]
+  tests:
+    files:
+    - path: calc/%[1]s_test.go
+      source: testdata/%[1]s_test.go
+      sha256: %[2]s
+    mustPass:
+    - package: ./calc
+      tests: [TestDouble]
+`, name, hex.EncodeToString(h[:]))
+}
+
+func specID(name string) string {
+	h := sha256.Sum256([]byte(taskFile(name)))
+	return name + "-" + hex.EncodeToString(h[:])[:16]
+}
+
+// published are the tasks the desk was sent, in order, all by who and each
+// as its directory has it.
+func (w *deskWorld) published(who string) []string {
+	w.t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var tasks []string
+	for _, c := range w.calls {
+		in, ok := c.in.(desk.PublishIn)
+		if !ok {
+			continue
+		}
+		l, err := problems.CheckVersion(in.Spec, in.Files)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		name := l.Metadata.Name
+		if c.who != who || !reflect.DeepEqual(in, desk.PublishIn{Problem: "roadmap", Spec: taskFile(name),
+			Files: map[string]string{"testdata/" + name + "_test.go": taskTest(name)}}) {
+			w.t.Errorf("%s published %+v, want %s to publish task %s as its directory has it", c.who, in, who, name)
+		}
+		tasks = append(tasks, name)
+	}
+	w.calls = nil
+	return tasks
+}
+
+func TestDeskPublish(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	repo := roadmap(t, "old-one", "a-new-one", "again-one")
+	out := w.must("publish", "-problem", "roadmap", "-repo", repo)
+	want := "TASK       NOW          SPEC                        TITLE\n" +
+		"a-new-one  new task     " + specID("a-new-one") + "  Do a-new-one\n" +
+		"again-one  new version  " + specID("again-one") + "  Do again-one\n" +
+		"old-one    no change    " + specID("old-one") + "    Do old-one\n" +
+		"\n2 new specs wait for a lock assistant's attack, then the checker's card, then a locker: flyerbase desk locks -problem roadmap\n"
+	if out != want {
+		t.Errorf("publish printed\n%s\nwant\n%s", out, want)
+	}
+	if got := w.published(w.saved().Agent); !reflect.DeepEqual(got, []string{"a-new-one", "again-one", "old-one"}) {
+		t.Errorf("published %v", got)
+	}
+
+	// The ones named alone, in the order given; here is the repository by
+	// default; and nothing waits when nothing changed.
+	t.Chdir(repo)
+	out = w.must("publish", "-problem", "roadmap", "old-one")
+	if want := "TASK     NOW        SPEC                      TITLE\nold-one  no change  " + specID("old-one") + "  Do old-one\n"; out != want {
+		t.Errorf("publish printed\n%s\nwant\n%s", out, want)
+	}
+	if got := w.published(w.saved().Agent); !reflect.DeepEqual(got, []string{"old-one"}) {
+		t.Errorf("published %v", got)
+	}
+	w.must("publish", "-problem", "roadmap", "old-one", "a-new-one")
+	if got := w.published(w.saved().Agent); !reflect.DeepEqual(got, []string{"old-one", "a-new-one"}) {
+		t.Errorf("published %v", got)
+	}
+}
+
+// A person publishes as themselves with their own token, to the desk their
+// agent uses or to one they name.
+func TestDeskPublishAsYourself(t *testing.T) {
+	w := newDeskWorld(t)
+	repo := roadmap(t, "one")
+	token := w.userToken("bob")
+	args := []string{"publish", "-problem", "roadmap", "-repo", repo, "-token-file", token}
+	if _, _, err := w.run(args...); err == nil || !strings.Contains(err.Error(), "name the desk with -desk") {
+		t.Fatalf("no desk named: %v", err)
+	}
+	w.must(append(args, "-desk", w.desk.URL)...)
+	w.login()
+	w.must(args...)
+	if got := w.published("bob"); !reflect.DeepEqual(got, []string{"one", "one"}) {
+		t.Fatalf("published %v", got)
+	}
+}
+
+// A CI job publishes as the house agent its platform's token stands for,
+// with nothing kept on its machine.
+func TestDeskPublishFromCI(t *testing.T) {
+	w := newDeskWorld(t)
+	repo := roadmap(t, "one", "two")
+	args := func(token string) []string {
+		return []string{"publish", "-problem", "roadmap", "-repo", repo, "-workload-token-file", token, "-auth", w.auth.URL + "/", "-desk", w.desk.URL}
+	}
+	w.must(args(w.ciToken(ciMain))...)
+	if got := w.published("planner"); !reflect.DeepEqual(got, []string{"one", "two"}) {
+		t.Fatalf("published %v", got)
+	}
+	if _, err := os.Stat(w.config); !os.IsNotExist(err) {
+		t.Errorf("the job left %s behind: %v", w.config, err)
+	}
+	b, err := os.ReadFile(w.ciToken(ciMain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.runIn(string(b), args("-")...); err != nil {
+		t.Fatalf("with the token from stdin: %v", err)
+	}
+	if got := w.published("planner"); len(got) != 2 {
+		t.Fatalf("published %v", got)
+	}
+
+	// A job on another branch isn't the house agent.
+	if _, _, err := w.run(args(w.ciToken("repo:acme/app:ref:refs/heads/wip"))...); err == nil || !strings.Contains(err.Error(), "trade the workload token: the Auth API refused (access_denied)") {
+		t.Fatalf("another branch's job: %v", err)
+	}
+	if got := w.published("planner"); got != nil {
+		t.Fatalf("another branch's job published %v", got)
+	}
+}
+
+// A task the desk refuses doesn't hold up the others, and the command
+// fails all the same.
+func TestDeskPublishRefused(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	repo := roadmap(t, "one", "taken-one", "two", "taken-two")
+	const why = "the name %s is taken by a task of another problem on this desk: name this one something else"
+	out, _, err := w.run("publish", "-problem", "roadmap", "-repo", repo)
+	if !errors.Is(err, errDeskRefused) || err.Error() != "the desk refused 2 of 4 tasks" {
+		t.Fatalf("publish: %v", err)
+	}
+	for _, line := range []string{"one        new task  " + specID("one") + "  Do one\n", "taken-two  refused   -", fmt.Sprintf(why, "taken-one") + "\n", "\n2 new specs wait"} {
+		if !strings.Contains(out, line) {
+			t.Errorf("publish printed\n%s\nwithout %q", out, line)
+		}
+	}
+	if got := w.published(w.saved().Agent); !reflect.DeepEqual(got, []string{"one", "taken-one", "taken-two", "two"}) {
+		t.Errorf("published %v", got)
+	}
+
+	out, _, err = w.run("publish", "-problem", "roadmap", "-repo", repo, "-json", "taken-one", "one")
+	var got publishedTasks
+	if e := json.Unmarshal([]byte(out), &got); e != nil || !errors.Is(err, errDeskRefused) {
+		t.Fatalf("publish -json: %q, %v, %v", out, e, err)
+	}
+	if want := (publishedTasks{Problem: "roadmap", Refused: []refusedTask{{Task: "taken-one", Why: fmt.Sprintf(why, "taken-one")}},
+		Published: []desk.Published{{Problem: "roadmap", Task: "one", Title: "Do one", Spec: specID("one"), SpecHash: got.Published[0].SpecHash, NewTask: true, New: true}}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("publish -json gave %+v, want %+v", got, want)
+	}
+	if out, _, err := w.run("publish", "-problem", "roadmap", "-repo", repo, "-json", "taken-one"); !errors.Is(err, errDeskRefused) || !strings.Contains(out, `"published": []`) {
+		t.Errorf("all refused: %q, %v", out, err)
+	}
+}
+
+// When the desk stops answering, publish stops too, and says what it had
+// published.
+func TestDeskPublishStops(t *testing.T) {
+	w := newDeskWorld(t)
+	repo := roadmap(t, "last-one", "more", "still-more")
+	out, _, err := w.run("publish", "-problem", "roadmap", "-repo", repo, "-token-file", w.userToken("bob"), "-desk", w.desk.URL)
+	if err == nil || errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "publish task more: the desk refused your token") {
+		t.Fatalf("publish: %v", err)
+	}
+	if !strings.Contains(out, "last-one  new task") || strings.Contains(out, "more") {
+		t.Errorf("publish printed\n%s", out)
+	}
+	if got := w.published("bob"); !reflect.DeepEqual(got, []string{"last-one"}) {
+		t.Errorf("published %v", got)
+	}
+
+	w.mu.Lock()
+	w.allStale = true
+	w.mu.Unlock()
+	if out, _, err := w.run("publish", "-problem", "roadmap", "-repo", repo, "-token-file", w.userToken("bob"), "-desk", w.desk.URL); err == nil || out != "" {
+		t.Errorf("nothing published: %q, %v", out, err)
+	}
+}
+
+// A mistake in the repository or in the command sends nothing.
+func TestDeskPublishMistakes(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	repo := roadmap(t, "one", "two", "three")
+	if err := os.WriteFile(filepath.Join(repo, "problems/roadmap/two/testdata/two_test.go"), []byte("package edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "problems/roadmap/three/task.yaml"), []byte(taskFile("four")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	empty := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(empty, "problems", "roadmap"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	token, ci := w.userToken("bob"), w.ciToken(ciMain)
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"-repo", repo}, []string{"-problem is required"}},
+		// Everything that is wrong, at once.
+		{[]string{"-problem", "roadmap", "-repo", repo}, []string{`names problem "roadmap" and task "four"`, "locked test testdata/two_test.go has sha256"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "one", "gone"}, []string{"problems/roadmap/gone/task.yaml: no such file"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "../one"}, []string{"is not a task directory"}},
+		{[]string{"-problem", "none", "-repo", repo}, []string{"problems/none: no such file"}},
+		{[]string{"-problem", "roadmap", "-repo", empty}, []string{"problems/roadmap has no tasks"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-desk", w.desk.URL, "one"}, []string{"your agent publishes to the desk it signed in to"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-token-file", token, "-workload-token-file", ci, "-auth", w.auth.URL, "one"}, []string{"not both"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-workload-token-file", ci, "-desk", w.desk.URL, "one"}, []string{"-workload-token-file and -auth go together"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-auth", w.auth.URL, "one"}, []string{"-workload-token-file and -auth go together"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-workload-token-file", ci, "-auth", w.auth.URL, "one"}, []string{"-desk is required"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-workload-token-file", ci, "-auth", "http://auth.example.com", "-desk", w.desk.URL, "one"}, []string{"want https, since tokens go there"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-workload-token-file", filepath.Join(empty, "gone"), "-auth", w.auth.URL, "-desk", w.desk.URL, "one"}, []string{"read workload token"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-token-file", filepath.Join(empty, "gone"), "one"}, []string{"read Flyerbase token"}},
+	} {
+		out, _, err := w.run(append([]string{"publish"}, c.args...)...)
+		if err == nil || out != "" {
+			t.Errorf("publish %q: printed %q, %v", c.args, out, err)
+			continue
+		}
+		for _, want := range c.want {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("publish %q: %v, want an error saying %q", c.args, err, want)
+			}
+		}
+	}
+	if n := w.callCount(); n != 0 {
+		t.Errorf("mistakes reached the desk %d times", n)
+	}
+}
