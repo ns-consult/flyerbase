@@ -1,7 +1,7 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase } from "@flyerbase/web";
-import { Mirror, changeFromEvent, googleWorkloadToken, timestampString, toFlyerbase, type SnapshotLike, type WrittenEventLike } from "../src/index.js";
+import { Bytes, Flyerbase, GeoPoint, Timestamp } from "@flyerbase/web";
+import { Mirror, RefPath, changeFromEvent, googleWorkloadToken, timestampString, toFlyerbase, type SnapshotLike, type WrittenEventLike } from "../src/index.js";
 import { mirrorDocuments } from "../src/functions.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
@@ -29,13 +29,14 @@ describe("Firestore values", () => {
         nothing: null,
       }),
       {
-        at: "2025-12-20T08:00:00.123456789Z",
-        where: { latitude: 51.5, longitude: -0.12 },
-        author: "users/u1",
-        blob: "aGk=",
+        // Firestore keeps microseconds, as Flyerbase does.
+        at: new Timestamp(1766217600, 123456000),
+        where: new GeoPoint(51.5, -0.12),
+        author: new RefPath("users/u1"),
+        blob: Bytes.fromBase64String("aGk="),
         n: 3,
         bad: null,
-        list: ["1970-01-01T00:00:00.000000001Z", { deep: "a/b" }],
+        list: [new Timestamp(0, 0), { deep: new RefPath("a/b") }],
         nothing: null,
       },
     );
@@ -47,7 +48,7 @@ describe("Firestore values", () => {
     const w = changeFromEvent({ ...base, data: { before: snap(undefined), after: snap({ title: "x", at: ts(1, 2) }, ts(1766221200, 42)) } });
     assert.deepEqual(w, {
       path: "posts/p1",
-      data: { title: "x", at: "1970-01-01T00:00:01.000000002Z" },
+      data: { title: "x", at: new Timestamp(1, 0) },
       time: "2025-12-20T09:00:00.000000042Z",
       origin: "api_key:uid-1",
     });

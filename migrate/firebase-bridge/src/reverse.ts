@@ -7,8 +7,8 @@
 // Firestore side the document and its ledger entry commit in one Firestore
 // transaction. Structural types only, so this file needs no Firebase SDK.
 
-import { FlyerbaseError, Transaction, type Data, type Flyerbase } from "@flyerbase/web";
-import { timestampString, toFlyerbase, type TimestampLike } from "./firestore.js";
+import { Bytes, FlyerbaseError, GeoPoint, Timestamp, Transaction, decodeData, type Data, type Flyerbase } from "@flyerbase/web";
+import { RefPath, timestampString, toFlyerbase, type TimestampLike } from "./firestore.js";
 import {
   Mirror,
   conflictCollection,
@@ -51,9 +51,16 @@ export interface FsLike {
 export interface FirestoreMirrorOptions {
   firestore: FsLike;
   /**
-   * Turns a document's JSON into Firestore values, for example RFC 3339
-   * strings back into Timestamps for the fields that held them. The
-   * default writes the JSON as it is. It must undo toFlyerbase, or every
+   * Firestore's value constructors, such as firebase-admin's
+   * `(s, n) => new Timestamp(s, n)` and `(lat, lng) => new GeoPoint(lat, lng)`.
+   * Changes carry value types (ADR-0016), and these write them back as
+   * Firestore types. Without them a timestamp is written as a Date (to the
+   * millisecond) and a geopoint as a map.
+   */
+  values?: { timestamp(seconds: number, nanoseconds: number): unknown; geoPoint(latitude: number, longitude: number): unknown };
+  /**
+   * Turns a document's data into Firestore values, in place of the default
+   * conversion from value types. It must undo toFlyerbase, or every
    * document hashes differently on the two sides.
    */
   toFirestore?: (path: string, data: Data) => Record<string, unknown>;
@@ -96,7 +103,17 @@ export class FirestoreMirror {
 
   constructor(opts: FirestoreMirrorOptions) {
     this.fs = opts.firestore;
-    this.conv = opts.toFirestore ?? ((_, d) => d);
+    const v = opts.values;
+    const out = (x: unknown): unknown => {
+      if (x instanceof Timestamp) return v ? v.timestamp(x.seconds, x.nanoseconds) : x.toDate();
+      if (x instanceof GeoPoint) return v ? v.geoPoint(x.latitude, x.longitude) : { latitude: x.latitude, longitude: x.longitude };
+      if (x instanceof Bytes) return Buffer.from(x.toUint8Array());
+      if (x instanceof RefPath) return this.fs.doc(x.path);
+      if (Array.isArray(x)) return x.map(out);
+      if (x !== null && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, out(y)]));
+      return x;
+    };
+    this.conv = opts.toFirestore ?? ((_, d) => out(d) as Record<string, unknown>);
     this.ignore = new Set(opts.ignoreOrigins ?? [bridgeWorkload]);
     this.conflicts = opts.conflicts;
   }
@@ -150,7 +167,8 @@ export interface DocumentEvent {
   sequence?: string | number;
   authtype?: string;
   authid?: string;
-  data?: { old?: Data; new?: Data };
+  /** types names the values of new that are not plain JSON (ADR-0016). */
+  data?: { old?: Data; new?: Data; types?: Record<string, string> };
 }
 
 /** changeFromDocumentEvent turns a Flyerbase document event into a Change. */
@@ -160,7 +178,7 @@ export function changeFromDocumentEvent(e: DocumentEvent): Change {
   const deleted = e.type.endsWith("document.v1.deleted") || e.type.endsWith("document.v1.erased");
   return {
     path: e.subject.slice("documents/".length),
-    data: deleted ? null : (e.data?.new ?? {}),
+    data: deleted ? null : decodeData(structuredClone(e.data?.new ?? {}), e.data?.types, (p) => new RefPath(p)),
     time: e.time,
     origin: `${e.authtype ?? "unknown"}:${e.authid ?? ""}`,
   };
