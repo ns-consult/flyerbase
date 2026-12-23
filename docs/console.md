@@ -142,6 +142,15 @@ dashed line from the orchestrator marks a task that needs you.
 
 ![The graph: orchestrator, tasks in dependency order, verifier, and a task sent back](assets/console-graph.png)
 
+A swarm whose board has no tasks yet offers **Watch a sample run** on its
+map. It replays a recorded run (an orchestrator, three workers and a
+verifier on eight tasks, one sent back once) in the browser, under a
+"Sample data, not a live run" banner. The replay calls no API and spends no
+tokens, so visitors can watch it too. It stops when a real task reaches the
+board.
+
+![A sample run replaying on an empty swarm](assets/console-sample-run.png)
+
 In the tiles view there is one tile per task, grouped by
 the area in its brief (`brief.area`), else by the goal it belongs to. A
 sentence on top says where things stand, such as "11 of 18 verified. 2 being
