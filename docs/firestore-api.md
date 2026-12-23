@@ -12,8 +12,12 @@ moves to Flyerbase by changing the SDK's host setting, not its code
 - **WebChannel**, used by the browser SDK for its Listen and Write streams.
 
 ```sh
-flyerbase-firestore -flyerbase http://flyerbase-data:8090 -grpc :8091 -http :8092
+flyerbase-firestore -flyerbase http://flyerbase-data:8080 -realtime http://flyerbase-realtime:8080 \
+  -grpc :8091 -http :8092
 ```
+
+`-realtime` defaults to the `-flyerbase` URL, which suits `flyerbase-emulator`.
+In the env chart, set `firestore.enabled` (one replica until #324).
 
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,

@@ -130,19 +130,19 @@ func startWith(t *testing.T, o options) stack {
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Source: "//flyerbase/test",
 		Verifier: o.verifier, AppCheck: o.appCheck, RequireAppCheck: o.requireAppCheck, AllowUnindexed: true}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
-	mux := http.NewServeMux()
-	mux.Handle("/v1/listen", gw.Handler())
-	mux.Handle("/v1/connect", gw.Handler())
-	mux.Handle("/", api.Handler())
+	// The Data API and realtime gateway on their own URLs, as in the env
+	// chart. The Data API's requests are recorded.
 	cl := &calls{}
+	data := api.Handler()
 	fb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cl.mu.Lock()
 		cl.log = append(cl.log, r.Method+" "+r.URL.Path)
 		cl.mu.Unlock()
-		mux.ServeHTTP(w, r)
+		data.ServeHTTP(w, r)
 	}))
+	rt := httptest.NewServer(gw.Handler())
 
-	srv := New(Config{Flyerbase: fb.URL, Emulator: o.emulator})
+	srv := New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -166,7 +166,8 @@ func startWith(t *testing.T, o options) stack {
 		g.Stop()
 		g2.Stop()
 		hs.Close()
-		fb.CloseClientConnections()
+		rt.CloseClientConnections()
+		rt.Close()
 		fb.Close()
 		gw.Close()
 		cancel()
