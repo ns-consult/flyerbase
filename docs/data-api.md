@@ -146,7 +146,8 @@ it. `nextCursor` is present when the page is full.
   a filter spells them as strings and says so in `types`, as in `{"field": "x",
   "op": "<", "value": "Infinity", "types": {"value": "double"}}` (`"value.0"`
   for the first of a list). `!=` and `not-in` skip documents
-  where the field is missing or null.
+  where the field is missing or null, and a null in a `not-in` list makes the
+  filter match nothing.
 - **Order by** leaves out documents that lack the field. A string orders by its
   first 256 characters; strings alike that far, and arrays or objects over 128
   bytes, order by document path. Firestore does the same past 1500 bytes.

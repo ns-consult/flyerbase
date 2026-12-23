@@ -185,7 +185,7 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 | Doesn't work yet | Issue |
 |---|---|
 | A write that changes nothing still makes a new version of the document | #524 |
-| Edge cases in merges, and `null` in the list of `in`, `not-in` and `array-contains-any` | #530 |
+| Edge cases in merges, and `null` in the list of `in` and `array-contains-any` | #530 |
 
 One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`. One
