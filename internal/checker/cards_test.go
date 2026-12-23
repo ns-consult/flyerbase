@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -232,9 +233,12 @@ func TestCheckerWritesCards(t *testing.T) {
 
 // A card the runner made for another problem, task, spec or base, or that
 // leaves out an attack or names one at another hash, is never written:
-// the spec would wait for its card again.
+// the spec would wait for its card again. The checker refuses it itself,
+// before the rules would.
 func TestCardWriterDistrustsTheRunner(t *testing.T) {
 	w, s := cardsWorld(t)
+	var log strings.Builder
+	w.worker.Log = slog.New(slog.NewTextHandler(&log, nil))
 	a1 := w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
 	w.attack(critic, "s2", map[string]string{"plus-one": wrongDouble})
 	for _, c := range []struct {
@@ -262,12 +266,16 @@ func TestCardWriterDistrustsTheRunner(t *testing.T) {
 		s.check = func(j SpecJob) (*problems.Card, error) { return c.edit(madeUp(j)), nil }
 		w.advance(2 * time.Hour) // past any wait
 		before := s.count()
+		log.Reset()
 		w.cards(0)
 		if s.count() != before+1 {
 			t.Fatalf("%s: the spec check didn't run", c.name)
 		}
 		if n := len(w.cardsOn("s2")); n != 0 {
 			t.Fatalf("%s: %d cards written", c.name, n)
+		}
+		if !strings.Contains(log.String(), "card not written") || !strings.Contains(log.String(), "the runner") {
+			t.Fatalf("%s: the checker didn't refuse the runner's card: %s", c.name, log.String())
 		}
 	}
 	s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
@@ -399,6 +407,9 @@ func TestWorkerRun(t *testing.T) {
 func TestCardWriterLosesTheRace(t *testing.T) {
 	w, s := cardsWorld(t)
 	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	s.check = func(SpecJob) (*problems.Card, error) { return nil, errors.New("no sandbox became ready") }
+	w.cards(0)
+	w.advance(time.Minute)
 	s.check = func(j SpecJob) (*problems.Card, error) {
 		c := madeUp(j)
 		p, data, err := desk.CardDoc(*c, "s2", w.now())

@@ -139,20 +139,23 @@ func TestRunOnce(t *testing.T) {
 	if err := run(append([]string{"-once", "-data", data.URL + "/nope", "-mirror", t.TempDir()}, base...), &out); err == nil {
 		t.Fatal("a Data API that refuses, no error")
 	}
-	// The hand-ins are read, and the specs waiting for cards aren't.
-	tasksRefused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var q dataapi.QueryRequest
-		if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Query.Collection == "tasks" {
-			http.Error(w, `{"error":"no"}`, http.StatusForbidden)
-			return
+	// Either half failing is an error: the hand-ins are read and the specs
+	// waiting for cards aren't, or the other way round.
+	for _, refused := range []string{"tasks", "handins"} {
+		data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var q dataapi.QueryRequest
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Query.Collection == refused {
+				http.Error(w, `{"error":"no"}`, http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte(`{"documents":[]}`))
+		}))
+		t.Cleanup(data.Close)
+		out.Reset()
+		if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err == nil ||
+			out.String() != "recorded 0 verdicts, wrote 0 cards\n" {
+			t.Fatalf("a Data API that refuses the %s: %q, %v", refused, out.String(), err)
 		}
-		_, _ = w.Write([]byte(`{"documents":[]}`))
-	}))
-	t.Cleanup(tasksRefused.Close)
-	out.Reset()
-	if err := run(append([]string{"-once", "-data", tasksRefused.URL, "-mirror", t.TempDir()}, base...), &out); err == nil ||
-		out.String() != "recorded 0 verdicts, wrote 0 cards\n" {
-		t.Fatalf("a Data API that refuses the tasks: %q, %v", out.String(), err)
 	}
 }
 
