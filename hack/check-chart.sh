@@ -67,7 +67,7 @@ grep -qF -- '- -runs' <<<"$RUNS" && grep -qF 'resources: ["swarmruns/status"]' <
 if grep -qF 'swarmruns' <<<"$CON"; then echo "console may touch swarmruns while runs are off" >&2; exit 1; fi
 PUB=$(render -f "$ROOT/hack/e2e/values.yaml" --set console.public.url=https://console.example --set console.public.issuer=https://id.example/realms/r)
 check <<<"$PUB"
-for want in '- -public-url=https://console.example' '- -owners-file=/etc/flyerbase/console-access/owners' 'secretName: flyerbase-console-access'; do
+for want in 'name: http-80' 'targetPort: 8080' '- -public-url=https://console.example' '- -owners-file=/etc/flyerbase/console-access/owners' 'secretName: flyerbase-console-access'; do
   grep -qF -- "$want" <<<"$PUB" || { echo "console.public did not render $want" >&2; exit 1; }
 done
 if grep -qF 'console-access' <<<"$CON"; then echo "console mounts access secret while not public" >&2; exit 1; fi
