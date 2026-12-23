@@ -124,15 +124,11 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	sum := sha256.Sum256(patch)
 	v.Patch.SHA256 = hex.EncodeToString(sum[:])
 
-	work := filepath.Join(tmp, "work")
-	if _, err := c.git(ctx, repo, nil, "worktree", "add", "--quiet", "--detach", work, v.Base); err != nil {
-		return nil, fmt.Errorf("checkout of %s: %w", v.Base, err)
+	work, done, err := c.checkout(ctx, repo, v.Base, tmp)
+	if err != nil {
+		return nil, err
 	}
-	defer func() {
-		bg := context.WithoutCancel(ctx)
-		_, _ = c.git(bg, repo, nil, "worktree", "remove", "--force", work)
-		_, _ = c.git(bg, repo, nil, "worktree", "prune")
-	}()
+	defer done()
 
 	// Gate 1: the hand-in applies cleanly to the base and changes something.
 	if len(bytes.TrimSpace(patch)) == 0 {
@@ -167,27 +163,51 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	v.add(Gate{Name: GateScope, Passed: true})
 
 	// The locked tests go in over whatever is there.
-	for i, f := range in.Spec.Spec.Tests.Files {
-		if err := writeInside(work, f.Path, locked[i]); err != nil {
-			return nil, fmt.Errorf("locked test %s: %w", f.Path, err)
-		}
+	if err := writeLocked(work, in.Spec, locked); err != nil {
+		return nil, err
 	}
 
 	// Gates 3 and 4 come from one go test run.
-	if err := c.runTests(ctx, in.Spec, work, tmp, genv, v); err != nil {
+	o, err := c.goTest(ctx, in.Spec, work, tmp, genv)
+	if err != nil {
 		return nil, err
 	}
+	o.judge(in.Spec, v)
 	return v, nil
 }
 
-func (c Checker) runTests(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars, v *Verdict) error {
+// checkout adds a detached worktree of commit under tmp. done removes it.
+func (c Checker) checkout(ctx context.Context, repo, commit, tmp string) (work string, done func(), err error) {
+	work = filepath.Join(tmp, "work")
+	if _, err := c.git(ctx, repo, nil, "worktree", "add", "--quiet", "--detach", work, commit); err != nil {
+		return "", nil, fmt.Errorf("checkout of %s: %w", commit, err)
+	}
+	return work, func() {
+		bg := context.WithoutCancel(ctx)
+		_, _ = c.git(bg, repo, nil, "worktree", "remove", "--force", work)
+		_, _ = c.git(bg, repo, nil, "worktree", "prune")
+	}, nil
+}
+
+// writeLocked copies the locked tests into work, over whatever is there.
+func writeLocked(work string, spec Loaded, locked [][]byte) error {
+	for i, f := range spec.Spec.Tests.Files {
+		if err := writeInside(work, f.Path, locked[i]); err != nil {
+			return fmt.Errorf("locked test %s: %w", f.Path, err)
+		}
+	}
+	return nil
+}
+
+// goTest runs the spec's packages once in work.
+func (c Checker) goTest(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars) (outcome, error) {
 	env, err := c.testEnv(genv, tmp)
 	if err != nil {
-		return err
+		return outcome{}, err
 	}
 	gomod, err := os.ReadFile(filepath.Join(work, "go.mod"))
 	if err != nil {
-		return fmt.Errorf("the base has no go.mod at its root: %w", err)
+		return outcome{}, fmt.Errorf("the base has no go.mod at its root: %w", err)
 	}
 	pkgs := testPackages(spec)
 	declared := c.listTests(ctx, work, env, pkgs)
@@ -218,14 +238,14 @@ func (c Checker) runTests(ctx context.Context, spec Loaded, work, tmp string, ge
 	if err := cmd.Start(); err != nil {
 		_ = pw.Close()
 		<-done
-		return fmt.Errorf("go test: %w", err)
+		return outcome{}, fmt.Errorf("go test: %w", err)
 	}
 	_ = cmd.Wait() // a failing test is a verdict, not an error
 	killGroup(cmd)
 	_ = pw.Close()
 	res := <-done
 	if res.err != nil {
-		return fmt.Errorf("reading go test output: %w", res.err)
+		return outcome{}, fmt.Errorf("reading go test output: %w", res.err)
 	}
 	run := res.run
 	o := outcome{
@@ -235,8 +255,7 @@ func (c Checker) runTests(ctx context.Context, spec Loaded, work, tmp string, ge
 	if errors.Is(rctx.Err(), context.DeadlineExceeded) {
 		o.killedAfter = limit
 	}
-	o.judge(spec, v)
-	return nil
+	return o, nil
 }
 
 // outcome is one go test run and what the checker knows about it.
@@ -265,15 +284,11 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 		p := o.run.pkgs[ip]
 		for _, name := range m.Tests {
 			musts[ip][name] = true
-			r := TestResult{Package: m.Package, Test: name, Result: "missing"}
-			t := testOf(p, name)
-			switch {
-			case p != nil && p.failedBuild != "":
-				r.Result = "build-failed"
-			case t != nil && t.result != "":
-				r.Result, r.Elapsed = t.result, t.elapsed
-			case p != nil && p.timedOut:
-				r.Result = "timeout"
+			r := TestResult{Package: m.Package, Test: name}
+			var t *testRun
+			r.Result, t = resultOf(p, name)
+			if t != nil && t.result != "" {
+				r.Elapsed = t.elapsed
 			}
 			if r.Result != "pass" {
 				if t != nil {
@@ -367,6 +382,22 @@ func keys[V any](m map[string]V) map[string]bool {
 		out[k] = true
 	}
 	return out
+}
+
+// resultOf is a test's result in a package's run: pass, fail or skip as
+// the test reported it, build-failed, timeout, or missing when nothing was
+// reported. It also returns the test's run, if there is one.
+func resultOf(p *pkgRun, name string) (string, *testRun) {
+	t := testOf(p, name)
+	switch {
+	case p != nil && p.failedBuild != "":
+		return "build-failed", t
+	case t != nil && t.result != "":
+		return t.result, t
+	case p != nil && p.timedOut:
+		return "timeout", t
+	}
+	return "missing", t
 }
 
 func testOf(p *pkgRun, name string) *testRun {

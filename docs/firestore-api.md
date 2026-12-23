@@ -72,8 +72,13 @@ so Firestore's limits on disjunctions are checked there.
 (each write on its own, as BulkWriter and `recursiveDelete` use it) and
 `ListDocuments` (existing documents in name order; Flyerbase has no
 "missing" documents, so `showMissing` changes nothing).
+`RunAggregationQuery` computes count, sum and average in the database
+through `/v1/aggregate`; only a query with an end cursor or an offset, which
+the Data API can't express, is aggregated in the service from the documents.
+A sum is an integer whenever it is a whole number, since JSON doesn't say
+whether the summed values were doubles.
 
 ## Not yet
 
-`ListCollectionIds`, server-side aggregations (#321), more than one replica (#324). The
+`ListCollectionIds`, more than one replica (#324). The
 conformance suite (#325) tracks what passes.

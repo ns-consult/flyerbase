@@ -150,7 +150,11 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 			// An earlier attempt may have committed with its ack lost; the
 			// retry then trips over its own message ids or preconditions.
 			if attempt > 0 || busy > 0 {
-				if seqs, ok := l.batchLanded(ctx, writes); ok {
+				seqs, ok, err := l.batchLanded(ctx, writes)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
 					return seqs, nil
 				}
 			}
@@ -233,20 +237,21 @@ func (l *Log) sendBatch(ctx context.Context, msgs []*nats.Msg, timeout time.Dura
 
 // batchLanded reports whether every write is the latest message on its
 // subject, which means an earlier attempt committed the batch.
-func (l *Log) batchLanded(ctx context.Context, writes []Write) ([]uint64, bool) {
+// An error means the check failed and the outcome is unknown.
+func (l *Log) batchLanded(ctx context.Context, writes []Write) ([]uint64, bool, error) {
 	seqs := make([]uint64, len(writes))
 	for i, w := range writes {
 		subj, err := l.names().Document(w.Path)
 		if err != nil {
-			return nil, false
+			return nil, false, err
 		}
-		seq, ok := l.landed(ctx, subj, w.Event.ID)
-		if !ok {
-			return nil, false
+		seq, ok, err := l.landed(ctx, subj, w.Event.ID)
+		if err != nil || !ok {
+			return nil, false, err
 		}
 		seqs[i] = seq
 	}
-	return seqs, true
+	return seqs, true, nil
 }
 
 // Head returns the stream's last sequence.

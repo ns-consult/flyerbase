@@ -264,9 +264,16 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		// Without ifVersion the caller asked for no precondition; the
 		// append's is the version prepare read, which a concurrent write
 		// can move. Read again and rebuild the event.
-		if errors.Is(err, ErrConflict) && op.expect == commitlog.Any && attempt < unconditionalRetries && ctx.Err() == nil {
-			op.latest = true
-			continue
+		if errors.Is(err, ErrConflict) && op.expect == commitlog.Any {
+			if ctx.Err() != nil {
+				// Out of time to rebuild: the caller set no precondition,
+				// so this is a timeout, not a conflict.
+				return WriteResult{}, ctx.Err()
+			}
+			if attempt < unconditionalRetries {
+				op.latest = true
+				continue
+			}
 		}
 		if err != nil {
 			return WriteResult{}, err

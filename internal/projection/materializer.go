@@ -80,13 +80,6 @@ type Materializer struct {
 
 func (m *Materializer) sharded() bool { return m.Shard.N > 1 }
 
-// setupError is a consumer setup failure, which Run returns rather than
-// retries, as it did before it retried anything.
-type setupError struct{ err error }
-
-func (e setupError) Error() string { return e.err.Error() }
-func (e setupError) Unwrap() error { return e.err }
-
 // lockKey names the advisory lock of this generation (or shard) of this
 // database, in this schema.
 func (m *Materializer) lockKey() string {
@@ -133,10 +126,9 @@ func (m *Materializer) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		var se setupError
-		if errors.As(err, &se) {
-			return se.err
-		}
+		// Everything is retried, consumer setup too: during a leader
+		// election the consumer lookup times out, and a materializer that
+		// gave up then would leave the projection behind for good.
 		log.Warn("projection: materializer stopped; starting again", "generation", m.Gen, "err", err, "in", wait)
 		select {
 		case <-ctx.Done():
@@ -171,7 +163,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 
 	cons, err := m.consumer(ctx, log)
 	if err != nil {
-		return setupError{err}
+		return err
 	}
 	delivered, err := m.reset(ctx)
 	if err != nil {
@@ -229,6 +221,17 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 				msgs = append(msgs, msg)
 				continue
 			case <-time.After(m.txWait()):
+				// Slow is not gone: a cut connection or a new consumer
+				// leader can hold the rest back for longer than the wait.
+				// Apply part of the batch only if the stream no longer has
+				// the next member; otherwise start the turn again.
+				pending, err := m.txPending(ctx, msgs)
+				if err != nil {
+					return fmt.Errorf("atomic batch incomplete after %s: %w", m.txWait(), err)
+				}
+				if pending {
+					return fmt.Errorf("atomic batch incomplete after %s: the rest is in the stream but was not delivered; starting again from the applied sequence", m.txWait())
+				}
 				log.Warn("projection: atomic batch incomplete in the stream; applying what it holds (compacted)",
 					"have", len(msgs))
 			case <-ctx.Done():
@@ -317,6 +320,72 @@ func txRemaining(msgs []jetstream.Msg) int {
 		n++
 	}
 	return max(size-n, 0)
+}
+
+// txPending reports whether the stream still holds the event after the
+// last of msgs as part of the same atomic batch: batches commit with
+// consecutive sequences, so that is where the next missing member is. It
+// asks the stream leader, as a lagging replica answering a direct get
+// could miss an event that is there.
+func (m *Materializer) txPending(ctx context.Context, msgs []jetstream.Msg) (bool, error) {
+	last := msgs[len(msgs)-1]
+	md, err := last.Metadata()
+	if err != nil {
+		return false, err
+	}
+	var head struct {
+		TxID string `json:"transactionid"`
+	}
+	if err := json.Unmarshal(last.Data(), &head); err != nil {
+		return false, err
+	}
+	data, found, err := m.leaderGet(ctx, md.Sequence.Stream+1)
+	if err != nil || !found {
+		return false, err
+	}
+	var next struct {
+		TxID string `json:"transactionid"`
+	}
+	_ = json.Unmarshal(data, &next)
+	return next.TxID == head.TxID, nil
+}
+
+// leaderGet reads the message at seq from the stream leader.
+func (m *Materializer) leaderGet(ctx context.Context, seq uint64) ([]byte, bool, error) {
+	req, err := json.Marshal(map[string]uint64{"seq": seq})
+	if err != nil {
+		return nil, false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	prefix := m.JS.Options().APIPrefix
+	if prefix == "" {
+		prefix = jetstream.DefaultAPIPrefix
+	} else if !strings.HasSuffix(prefix, ".") {
+		prefix += "."
+	}
+	res, err := m.JS.Conn().RequestWithContext(ctx, prefix+"STREAM.MSG.GET."+m.stream(), req)
+	if err != nil {
+		return nil, false, err
+	}
+	var resp struct {
+		Message *struct {
+			Data []byte `json:"data"`
+		} `json:"message"`
+		Error *jetstream.APIError `json:"error"`
+	}
+	if err := json.Unmarshal(res.Data, &resp); err != nil {
+		return nil, false, err
+	}
+	switch {
+	case resp.Error != nil && resp.Error.ErrorCode == jetstream.JSErrCodeMessageNotFound:
+		return nil, false, nil
+	case resp.Error != nil:
+		return nil, false, resp.Error
+	case resp.Message == nil:
+		return nil, false, jetstream.ErrInvalidJetStreamResponse
+	}
+	return resp.Message.Data, true, nil
 }
 
 func upsertSQL(gen int) string {
