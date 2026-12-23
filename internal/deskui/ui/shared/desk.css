@@ -144,3 +144,17 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .stat b { font-size: 22px; font-variant-numeric: tabular-nums; }
 .stat .muted { font-size: 12px; }
 .chip.ok { background: #ecfdf3; color: var(--ok); }
+/* the token budget */
+.outlookwrap { display: flex; flex-direction: column; gap: 10px; }
+.budget { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.budget.low { border-color: #fda29b; background: #fffbfa; }
+.brow { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.brow .muted { font-size: 12px; }
+.bbar { position: relative; display: flex; height: 12px; border-radius: 99px; background: #f2f4f7; overflow: visible; }
+.bbar span { display: block; height: 100%; transition: width .6s ease; }
+.b-used { background: var(--ink); border-radius: 99px 0 0 99px; }
+.b-low { background: #84adff; }
+.b-high { background: repeating-linear-gradient(45deg, #b2ccff, #b2ccff 4px, #eff4ff 4px, #eff4ff 8px); }
+.bbar .b-end { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--bad); }
+.need.whole .glyph { background: #fef0c7; color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .bbar span { transition: none; } }

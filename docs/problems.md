@@ -945,7 +945,10 @@ included on a public one:
   being worked, open, waiting for a lock, and what needs a person.
 - A forecast strip: tokens spent so far, tasks left, and once three tasks
   are done, when the rest are likely done and the tokens they'd likely take,
-  each as a range from the feed's `forecast`.
+  each as a range from the feed's `forecast`. With a token budget, a bar
+  shows what is spent, the forecast's range on top of it and the budget's
+  end, and **Needs a person** opens with the problem's own `budget-low` or
+  `budget-spent` item and its fix.
 - **Needs a person** lists each task's attention entry with its fix, and
   sends lock waits to the lock queue page.
 - **The map** shows every task as a tile, grouped by area and coloured by
@@ -959,6 +962,8 @@ The page reads the feed again every 8 seconds. Hand-ins follow the feed's
 rules: one shows only once verified, or to whoever made it.
 
 ![The problem page](assets/problem-map.png)
+
+![The token budget on the problem page](assets/problem-budget.png)
 
 ### The lock queue page
 
