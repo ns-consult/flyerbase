@@ -22,6 +22,26 @@ import (
 // ErrConflict means the document changed since the version the writer read.
 var ErrConflict = errors.New("document version conflict")
 
+// ErrUnknownOutcome wraps a failed append that may still have committed:
+// an attempt went unanswered (a timeout, a lost connection) and nothing
+// after it settled whether it landed. A caller should read the document
+// back before retrying anything that is not idempotent.
+var ErrUnknownOutcome = errors.New("write outcome unknown")
+
+// unsent reports whether a failed publish certainly reached no stream.
+func unsent(err error) bool {
+	return errors.Is(err, nats.ErrNoResponders) || errors.Is(err, jetstream.ErrNoStreamResponse)
+}
+
+// outcome wraps err in ErrUnknownOutcome when an earlier attempt went
+// unanswered; otherwise nothing was written and err stands as it is.
+func outcome(uncertain bool, err error) error {
+	if uncertain && !errors.Is(err, ErrUnknownOutcome) {
+		return fmt.Errorf("%w: %w", ErrUnknownOutcome, err)
+	}
+	return err
+}
+
 // Any disables the version check on an append.
 const Any = ^uint64(0)
 
@@ -117,12 +137,12 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 		opts = append(opts, jetstream.WithExpectLastSequencePerSubject(expect))
 	}
 	var lastErr error
-	busy := 0
+	busy, uncertain := 0, false
 	for attempt := 0; attempt < retries; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return 0, ctx.Err()
+				return 0, outcome(uncertain, ctx.Err())
 			case <-time.After(time.Duration(min(100*attempt, 1000)) * time.Millisecond):
 			}
 		}
@@ -137,7 +157,7 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 			if attempt > 0 || busy > 0 {
 				seq, ok, err := l.landed(ctx, subj, ev.ID)
 				if err != nil {
-					return 0, err
+					return 0, outcome(uncertain, err)
 				}
 				if ok {
 					return seq, nil
@@ -146,16 +166,16 @@ func (l *Log) Append(ctx context.Context, path string, expect uint64, ev *event.
 			if isSubjectBusy(err) && busy < maxBusyRetries {
 				busy++
 				if err := busyWait(ctx, busy); err != nil {
-					return 0, err
+					return 0, outcome(uncertain, err)
 				}
 				attempt-- // a busy subject is not a failed attempt
 				continue
 			}
 			return 0, fmt.Errorf("%w: %s", ErrConflict, path)
 		}
-		lastErr = err
+		lastErr, uncertain = err, uncertain || !unsent(err)
 	}
-	return 0, lastErr
+	return 0, outcome(uncertain, lastErr)
 }
 
 // maxBusyRetries bounds how often one append retries a subject that the

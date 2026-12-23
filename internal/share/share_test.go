@@ -17,6 +17,7 @@ const example = `{"shares": [{
   "collection": "products",
   "to": [{"project": "storefront", "env": "prod", "issuer": "https://auth.example"}],
   "principals": ["user", "workload"],
+  "type": "Product",
   "when": "resource.published == true",
   "expires": "2027-06-30T00:00:00Z"
 }, {
@@ -105,6 +106,19 @@ func TestLoad(t *testing.T) {
 	var nilSet *Set
 	if _, ok := nilSet.Covering("b", "dev", "user", "posts", time.Now()); ok {
 		t.Error("nil set covers nothing")
+	}
+}
+
+func TestWhenNeedsType(t *testing.T) {
+	ok := `"to": [{"project": "b", "env": "dev", "issuer": "https://a"}]`
+	if _, err := Parse([]byte(`[{"name": "a", "collection": "posts", "when": "resource.x", ` + ok + `}]`)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("when without type: %v", err)
+	}
+	if _, err := Parse([]byte(`[{"name": "a", "collection": "posts", "type": "bad type", ` + ok + `}]`)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("bad type: %v", err)
+	}
+	if _, err := Parse([]byte(`[{"name": "a", "collection": "posts", "type": "Post", "when": "resource.x", ` + ok + `}]`)); err != nil {
+		t.Error(err)
 	}
 }
 

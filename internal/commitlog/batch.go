@@ -127,12 +127,12 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 		retries = 8
 	}
 	var lastErr error
-	busy := 0
+	busy, uncertain := 0, false
 	for attempt := 0; attempt < retries; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, outcome(uncertain, ctx.Err())
 			case <-time.After(time.Duration(min(100*attempt, 1000)) * time.Millisecond):
 			}
 		}
@@ -152,7 +152,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 			if attempt > 0 || busy > 0 {
 				seqs, ok, err := l.batchLanded(ctx, writes)
 				if err != nil {
-					return nil, err
+					return nil, outcome(uncertain, err)
 				}
 				if ok {
 					return seqs, nil
@@ -161,7 +161,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 			if isSubjectBusy(err) && busy < maxBusyRetries {
 				busy++
 				if err := busyWait(ctx, busy); err != nil {
-					return nil, err
+					return nil, outcome(uncertain, err)
 				}
 				attempt--
 				continue
@@ -171,9 +171,9 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 			}
 			return nil, err
 		}
-		lastErr = err
+		lastErr, uncertain = err, uncertain || !unsent(err)
 	}
-	return nil, lastErr
+	return nil, outcome(uncertain, lastErr)
 }
 
 // expectedLastSubjSeqSubjHeader names the subject that
