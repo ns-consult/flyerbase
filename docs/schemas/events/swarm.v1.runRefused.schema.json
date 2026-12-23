@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/swarm.v1.runRefused.schema.json",
+  "title": "dev.flyerbase.swarm.v1.runRefused data",
+  "description": "The model gateway refused a call made in a swarm run (ADR-0015): the run used its token budget, or the run is over.",
+  "type": "object",
+  "required": [
+    "run",
+    "correlation",
+    "agent",
+    "session",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "run": {
+      "description": "The SwarmRun, namespace/name.",
+      "type": "string",
+      "minLength": 1
+    },
+    "correlation": {
+      "description": "The run's goal event id.",
+      "type": "string",
+      "minLength": 1
+    },
+    "agent": {
+      "description": "The member agent whose call was refused.",
+      "type": "string",
+      "minLength": 1
+    },
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "description": "budget: the run used its tokens. stopped: the run is over.",
+      "enum": [
+        "budget",
+        "stopped"
+      ]
+    },
+    "used": {
+      "description": "Tokens the run used (reason budget).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "limit": {
+      "description": "The run's token budget (reason budget).",
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}
