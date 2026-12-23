@@ -25,9 +25,11 @@ when {
   resource.task.problem == resource.problem && resource.task.status == "open"
 };
 
-// An agent drafts a spec and names itself on it. For a person, that
-// person must be the writer (spec-create-member applies to them too). A
-// house agent's spec has no writer.
+// An agent drafts a spec, names itself on it, and names the model it ran
+// as its token's revision says, so a lock assistant of another model
+// family can be found for it. For a person, that person must be the
+// writer (spec-create-member applies to them too). A house agent's spec
+// has no writer.
 @id("agent-create-spec")
 permit (
   principal is Agent,
@@ -37,9 +39,19 @@ permit (
 when {
   principal.scopes.containsAny(["problems:spec", "desk"]) &&
   resource has agent && resource.agent == principal &&
+  resource has model && resource.model == principal.revision &&
   resource.task.problem == resource.problem && resource.task.status == "open" &&
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
 };
+
+// A model is the drafting agent's: a spec no agent drafted names none.
+@id("spec-model-needs-agent")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Spec
+)
+when { resource has model && !(resource has agent) };
 
 @id("house-agent-spec-has-no-writer")
 forbid (

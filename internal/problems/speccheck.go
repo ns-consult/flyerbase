@@ -20,7 +20,7 @@ const (
 	MaxRuns     = 10
 )
 
-// Kinds of finding on a lock card. The first five block the lock; the rest
+// Kinds of finding on a lock card. The first six block the lock; the rest
 // are for the person confirming it to weigh.
 const (
 	FindNoSuchTest     = "no-such-test"
@@ -28,6 +28,7 @@ const (
 	FindFlaky          = "flaky"
 	FindBaseFails      = "base-fails"
 	FindFakePasses     = "fake-passes"
+	FindSameFamily     = "same-family"
 	FindSkipsOnBase    = "skips-on-base"
 	FindUnlistedTest   = "unlisted-test"
 	FindFakeUntested   = "fake-untested"
@@ -37,6 +38,8 @@ const (
 	FindUnmappedClause = "unmapped-clause"
 	FindClauseTest     = "clause-test-not-must-pass"
 	FindUnmappedTest   = "unmapped-test"
+	FindFamilyUnknown  = "family-unknown"
+	FindAssistantFlag  = "assistant-flag"
 )
 
 // SpecInput is a spec to check before anyone locks it.
@@ -52,6 +55,10 @@ type SpecInput struct {
 	Runs int
 	// Runner is recorded on the card: local (the default), ci or sandbox.
 	Runner string
+	// Attack is a lock assistant's attack on the spec, as the desk
+	// recorded it: its fakes go through the checker after Fakes, and its
+	// flags and risk rating go on the card.
+	Attack *AttackRecord
 }
 
 // Fake is a hand-in, as a git diff, that a strong spec's tests catch.
@@ -82,6 +89,8 @@ type Card struct {
 	Runs  int        `json:"runs"`
 	// Fakes are the fakes that went through the checker.
 	Fakes []FakeCheck `json:"fakes,omitempty"`
+	// Assistant is the lock assistant's attack, if one was checked.
+	Assistant *AssistantCheck `json:"assistant,omitempty"`
 	// Findings come blocking ones first, each with a suggested fix.
 	Findings []Finding `json:"findings,omitempty"`
 	Runner   Runner    `json:"runner"`
@@ -134,9 +143,10 @@ type Finding struct {
 // checkout of the base and no hand-in, each must-pass test has to exist
 // and not pass, and every test has to give the same result in each run;
 // every other test has to pass, unless it can't build or run without the
-// change the task asks for. Each fake goes through the whole checker and
-// has to fail it. The card also maps the brief's clauses to tests and
-// rates the risk of the allowed paths.
+// change the task asks for. Each fake, the lock assistant's included, goes
+// through the whole checker and has to fail it. The card also maps the
+// brief's clauses to tests, rates the risk of the allowed paths and
+// carries the assistant's flags.
 //
 // An error means the checks couldn't run: a bad spec, an unknown commit,
 // no git or go. A spec that fails them gets a card with Lockable false.
@@ -164,6 +174,12 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 		return nil, err
 	}
 	card.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
+	fakes := in.Fakes
+	if in.Attack != nil {
+		if fakes, err = card.assist(*in.Attack, in.Spec, fakes); err != nil {
+			return nil, err
+		}
+	}
 
 	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-spec-check-")
 	if err != nil {
@@ -214,12 +230,12 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	card.Clauses, more = mapClauses(s.Brief.DoneWhen, card.Tests)
 	findings = append(findings, more...)
 
-	if len(in.Fakes) == 0 {
+	if len(fakes) == 0 {
 		findings = append(findings, Finding{Kind: FindNoFakes,
 			Detail: "No fakes were tried, so nothing shows the tests can't be gamed.",
 			Fix:    "Run the spec check with fakes: a hard-coded answer, a special case for the tests' inputs, a stub."})
 	}
-	for _, fk := range in.Fakes {
+	for _, fk := range fakes {
 		v, err := c.Check(ctx, Input{Spec: in.Spec, Repo: repo, Base: card.Base, Patch: fk.Patch, Runner: in.Runner})
 		if err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Name, err)
@@ -230,6 +246,7 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 			findings = append(findings, *f)
 		}
 	}
+	findings = append(findings, card.assistantFindings()...)
 	sort.SliceStable(findings, func(i, j int) bool { return findings[i].Blocks && !findings[j].Blocks })
 	card.Findings = findings
 	card.Lockable = !slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocks })

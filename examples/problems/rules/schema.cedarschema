@@ -50,18 +50,21 @@ entity Task in [Collection] = {
   title: String,
   contentHash: String,
   status: String,              // "open" | "done" | "closed"
+  lead?: Agent,                // the lead agent that planned it, if one did
 };
 
 // specs/{id}: one version of a task's tests. hash covers the test files
 // and the holdout's reference. writer is the person who wrote it or whose
-// agent did; a house agent's spec has no writer, only agent. A new version
-// is a new spec.
+// agent did; a house agent's spec has no writer, only agent. model is the
+// drafting agent's revision, the model it ran. A new version is a new
+// spec.
 entity Spec in [Collection] = {
   problem: Problem,
   task: Task,
   hash: String,
   writer?: User,
   agent?: Agent,
+  model?: String,
 };
 
 // locks/{id}: a person's yes to one spec version. The checker only checks
@@ -90,6 +93,23 @@ entity Card in [Collection] = {
   lockable: Bool,
   risk: String,                // "low" | "high"
   testFiles: Set<String>,
+  hash: String,
+};
+
+// attacks/{spec}-{key}: a lock assistant's attack on one spec version
+// (issue #344): the fakes it wrote, the tests it flags and its rating of
+// the risk. body is the attack as JSON and hash its sha256. Only the desk
+// writes one, once it has checked that the assistant didn't draft the
+// spec, doesn't act for its writer, didn't plan the task as its lead and,
+// where both models are known, is of another model family than the
+// writer's. person is the person the assistant acts for.
+entity Attack in [Collection] = {
+  problem: Problem,
+  task: Task,
+  spec: Spec,
+  specHash: String,
+  assistant: Agent,
+  person?: User,
   hash: String,
 };
 
@@ -153,6 +173,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Holder, Lease, Release, Handin, Verdict],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Holder, Lease, Release, Handin, Verdict],
   context: RequestContext,
 };

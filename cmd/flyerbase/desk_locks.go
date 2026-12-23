@@ -28,13 +28,25 @@ import (
 // guest. Locking takes the person's own token, for that one call, and
 // keeps it nowhere: agents never lock (docs/problems.md).
 
+// unattacked is how a queue's count tells an unchecked spec that no lock
+// assistant has attacked yet from one that waits for the checker.
+const unattacked = "unattacked"
+
 // queueStates are the states a queue lists, in its order, as a count says
 // them.
 var queueStates = []struct{ state, say string }{
 	{desk.CardReady, "ready"},
 	{desk.CardReadFirst, "to read first"},
 	{desk.CardBlocked, "blocked"},
+	{unattacked, "waiting for a lock assistant"},
 	{desk.CardUnchecked, "waiting for the checker"},
+}
+
+func countedState(c desk.QueueCard) string {
+	if c.State == desk.CardUnchecked && c.Attacks == 0 {
+		return unattacked
+	}
+	return c.State
 }
 
 // locks prints a problem's lock queue.
@@ -73,7 +85,7 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	}
 	n := map[string]int{}
 	for _, c := range q.Cards {
-		n[c.State]++
+		n[countedState(c)]++
 	}
 	var counts []string
 	for _, s := range queueStates {
@@ -105,6 +117,9 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	}
 	if n[desk.CardBlocked] > 0 {
 		next = append(next, "A blocked card's spec needs a new version: flyerbase desk card -card CARD says what the check found.")
+	}
+	if n[unattacked] > 0 {
+		next = append(next, "A lock assistant attacks each new spec before the checker writes its card: an agent takes one with flyerbase desk review -problem "+problem)
 	}
 	if len(next) == 0 {
 		return nil

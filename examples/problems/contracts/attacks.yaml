@@ -1,0 +1,15 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: attacks }
+spec:
+  owner: problems
+  schema: { ref: schemas/attacks.schema.json, compatibility: backward }
+  storage:
+    collection: attacks
+    entityType: Attack
+    indexes:
+      - [problem, createdAt desc]
+      - [spec, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/attacks.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

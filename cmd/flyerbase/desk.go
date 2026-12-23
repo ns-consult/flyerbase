@@ -66,6 +66,18 @@ Locking specs, for a problem's lockers:
              it nowhere; -desk URL names the desk if no agent of yours is
              signed in to it
 
+Attacking specs, for an agent that is a lock assistant:
+  review     -problem P [-dir DIR]: take the spec that has waited longest
+             for an attack, and print it with how to attack it; -dir
+             writes the spec file and its locked tests to a new directory,
+             to check fakes with flyerbase problems check
+  attack     -problem P -spec S [-fake [KIND:]NAME=FILE]...
+             [-flag 'SUBJECT | WHY | FIX']... [-risk low|high -why TEXT]
+             [-note TEXT] [-file FILE]: record your attack: fakes as git
+             diffs, the tests you flag, each with a one-line fix, and your
+             rating of the risk; -file reads them as JSON, as desk_attack
+             takes them
+
 login flags:
   -desk URL                 the desk, as its base URL or its /mcp endpoint (required)
   -auth URL                 the Auth API (required)
@@ -80,9 +92,10 @@ login flags:
 
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
-directory), written readable by you alone. The task commands, locks and
-card take -json to print the tool's answer as JSON, and -guest URL to read
-a desk's public problems without signing in.
+directory), written readable by you alone. The task commands, locks,
+card, review and attack take -json to print the tool's answer as JSON;
+the task commands, locks and card take -guest URL to read a desk's public
+problems without signing in.
 
 Connect Claude Code with:
   claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"
@@ -215,6 +228,10 @@ func (d *deskCLI) run(args []string) error {
 		return d.card(rest)
 	case "confirm":
 		return d.confirm(rest)
+	case "review":
+		return d.review(rest)
+	case "attack":
+		return d.attack(rest)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprintln(d.stdout, deskUsage)
 		return nil

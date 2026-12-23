@@ -1,0 +1,228 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// The lock assistant's commands, for an agent that attacks specs before
+// people lock them (docs/problems.md, "The lock assistant"): take the
+// spec that has waited longest, try fakes on it locally, and record the
+// attack.
+
+// review takes the spec that has waited longest for an attack, prints it
+// and what to do, and with -dir writes the spec file and its locked tests
+// there, so fakes can be checked locally.
+func (d *deskCLI) review(args []string) error {
+	set, cfgFlag := d.flags("review")
+	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
+	problem := set.String("problem", "", "the problem")
+	dir := set.String("dir", "", "write the spec file and its locked tests to this new directory")
+	if err := parseNoArgs(set, args); err != nil {
+		return err
+	}
+	if *problem == "" {
+		return errors.New("-problem is required")
+	}
+	if *dir != "" {
+		if err := emptyDir(*dir); err != nil {
+			return err
+		}
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var o desk.ReviewOut
+	if err := d.callDesk(ctx, path, "", desk.ToolReviewNext, desk.ProblemIn{Problem: *problem}, &o); err != nil {
+		return err
+	}
+	var wrote []string
+	if *dir != "" {
+		if wrote, err = writeReview(*dir, o.Review); err != nil {
+			return err
+		}
+	}
+	if *asJSON {
+		return d.printJSON(o)
+	}
+	r := o.Review
+	_, _ = fmt.Fprintf(d.stdout, "Attack spec %s of task %s (problem %s); %d %s for an attack.\n\n%s\n%s\n",
+		printable(r.Spec, false), printable(r.Task, false), printable(r.Problem, false), r.Waiting, plural(r.Waiting, "spec waits", "specs wait"),
+		printable(o.Brief, true), printable(o.Then, true))
+	if len(wrote) > 0 {
+		spec := filepath.Join(*dir, wrote[0])
+		_, _ = fmt.Fprintf(d.stdout, "\nWrote the spec and its locked %s to %s. Check a fake with:\n  flyerbase problems check -spec %s -patch FAKE.diff\n",
+			plural(len(wrote)-1, "test", "tests"), *dir, spec)
+	}
+	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake stub:stub=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY\n",
+		printable(r.Problem, false), printable(r.Spec, false))
+	return err
+}
+
+// emptyDir checks that dir doesn't exist yet, or is an empty directory, so
+// writing a review there overwrites nothing.
+func emptyDir(dir string) error {
+	entries, err := os.ReadDir(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("-dir %s: %w", dir, err)
+	case len(entries) > 0:
+		return fmt.Errorf("-dir %s isn't empty: name a new directory for each review", dir)
+	}
+	return nil
+}
+
+// writeReview writes a review's spec file and locked tests into dir, as a
+// spec's directory holds them, and returns their paths in dir, the spec
+// file first. A path from the desk that would land outside dir is refused.
+func writeReview(dir string, r desk.Review) ([]string, error) {
+	files := map[string]string{desk.SpecFile: r.Body}
+	for name, content := range r.Files {
+		files[name] = content
+	}
+	for name := range files {
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return nil, fmt.Errorf("the desk sent a test file at %q, outside the spec's directory", printable(name, false))
+		}
+	}
+	wrote := []string{desk.SpecFile}
+	for _, name := range sortedKeys(files) {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(p, []byte(files[name]), 0o644); err != nil {
+			return nil, err
+		}
+		if name != desk.SpecFile {
+			wrote = append(wrote, name)
+		}
+	}
+	return wrote, nil
+}
+
+// attack records a lock assistant's attack on a spec: its fakes, from
+// diff files, the tests it flags and its rating of the risk, from flags
+// or a JSON file as desk_attack takes them.
+func (d *deskCLI) attack(args []string) error {
+	set, cfgFlag := d.flags("attack")
+	asJSON := set.Bool("json", false, "print the recorded attack as JSON, as flyerbase problems spec-check -attack reads it")
+	problem := set.String("problem", "", "the problem")
+	spec := set.String("spec", "", "the spec, from flyerbase desk review")
+	file := set.String("file", "", "the attack as JSON: fakes, flags, risk and note, as desk_attack takes them")
+	risk := set.String("risk", "", "your rating of the spec's risk: low or high")
+	why := set.String("why", "", "why you rate it so, in one line")
+	note := set.String("note", "", "anything else the person locking the spec should know")
+	var atk problems.Attack
+	set.Func("fake", "a fake as [KIND:]NAME=FILE, its patch a git diff in FILE; KIND is hard-coded, special-case, stub or other (repeatable)", func(s string) error {
+		f, err := fakeFlag(s)
+		atk.Fakes = append(atk.Fakes, f)
+		return err
+	})
+	set.Func("flag", "a weak test as 'SUBJECT | WHY | FIX', the fix one line (repeatable)", func(s string) error {
+		parts := strings.Split(s, " | ")
+		if len(parts) != 3 {
+			return fmt.Errorf("want SUBJECT | WHY | FIX, with \" | \" between them, not %q", s)
+		}
+		atk.Flags = append(atk.Flags, problems.Flag{Subject: strings.TrimSpace(parts[0]), Why: strings.TrimSpace(parts[1]), Fix: strings.TrimSpace(parts[2])})
+		return nil
+	})
+	if err := parseNoArgs(set, args); err != nil {
+		return err
+	}
+	switch {
+	case *problem == "":
+		return errors.New("-problem is required")
+	case *spec == "":
+		return errors.New("-spec is required")
+	case (*risk == "") != (*why == ""):
+		return errors.New("-risk and -why go together")
+	}
+	if *file != "" {
+		var in problems.Attack
+		b, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		dec := json.NewDecoder(strings.NewReader(string(b)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			return fmt.Errorf("-file %s: %w", *file, err)
+		}
+		atk.Fakes = append(in.Fakes, atk.Fakes...)
+		atk.Flags = append(in.Flags, atk.Flags...)
+		atk.Risk, atk.Note = in.Risk, in.Note
+	}
+	if *risk != "" {
+		atk.Risk = &problems.AttackRisk{Level: *risk, Why: *why}
+	}
+	if *note != "" {
+		atk.Note = *note
+	}
+	// Check here what the desk checks, so a mistake costs no round trip.
+	if err := atk.Validate(); err != nil {
+		return err
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var rec problems.AttackRecord
+	in := desk.AttackIn{Problem: *problem, Spec: *spec, Fakes: atk.Fakes, Flags: atk.Flags, Risk: atk.Risk, Note: atk.Note}
+	if err := d.callDesk(ctx, path, "", desk.ToolAttack, in, &rec); err != nil {
+		return err
+	}
+	if *asJSON {
+		return d.printJSON(rec)
+	}
+	_, err = fmt.Fprintf(d.stdout, "Recorded your attack on spec %s of task %s (problem %s): %d %s and %d %s, as %s.\n"+
+		"The checker runs your fakes in the spec check, and the card a person locks from carries your flags.\n",
+		printable(rec.Spec, false), printable(rec.Task, false), printable(rec.Problem, false),
+		len(atk.Fakes), plural(len(atk.Fakes), "fake", "fakes"), len(atk.Flags), plural(len(atk.Flags), "flag", "flags"), printable(rec.ID, false))
+	return err
+}
+
+// fakeFlag reads -fake [KIND:]NAME=FILE.
+func fakeFlag(s string) (problems.AttackFake, error) {
+	left, file, ok := strings.Cut(s, "=")
+	if !ok || left == "" || file == "" {
+		return problems.AttackFake{}, fmt.Errorf("want [KIND:]NAME=FILE, not %q", s)
+	}
+	f := problems.AttackFake{Name: left, Kind: problems.FakeOther}
+	if kind, name, ok := strings.Cut(left, ":"); ok {
+		f.Kind, f.Name = kind, name
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return f, err
+	}
+	f.Patch = string(b)
+	return f, nil
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
