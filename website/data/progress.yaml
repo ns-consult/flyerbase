@@ -1,13 +1,58 @@
 # "Latest progress" on the home page, newest first. Add an entry when a track
 # lands something a visitor would notice. `link` is a site path (a docs page)
 # or empty; keep it to pages on this site.
-updated: 2026-12-20
+updated: 2026-12-23
 demo:
   title: Flyer triage demo
   done: 9
   total: 9
   note: The whole walkthrough runs end to end, and it is hosted at demo.flyer-base.com, where you can upload a flyer of your own and watch the agents work.
 items:
+  - date: 2026-12-23
+    area: Data
+    title: Share a collection with another project
+    text: A project can let another project read one of its collections. The grant can be limited to certain kinds of caller, a rule and an expiry date. Remove it, and reads stop within seconds and open listeners close.
+    link: /docs/guides/sharing/
+  - date: 2026-12-23
+    area: SDK
+    title: A Go SDK for servers, functions and agent tools
+    text: Documents, queries, batches, transactions, listeners, search and storage, using only the Go standard library.
+    link: /docs/guides/sdk-go/
+  - date: 2026-12-23
+    area: Firebase
+    title: Unchanged Firebase SDKs, in progress
+    text: A Firestore-compatible endpoint speaks gRPC, REST and WebChannel, so a Firebase app changes only its host setting. Write semantics, strong reads, OR filters, any field name and aggregations are in. It is off by default while conformance with the SDKs' own tests and running many replicas are still being built.
+    link: /docs/guides/firestore-api/
+  - date: 2026-12-23
+    area: Firebase
+    title: Bring your Firestore rules and Firebase sign-in
+    text: The flyerbase rules import command translates a firestore.rules file into Flyerbase rules. Apps that keep Firebase Auth can send Firebase ID tokens to the data, realtime, storage, messaging and config services.
+    link: /docs/guides/rules-firestore/
+  - date: 2026-12-23
+    area: Privacy
+    title: Erase a person's data everywhere
+    text: Erasure reaches the commit log, the archive, backups, identity, storage, push tokens and agent sessions within 30 days, with a ledger of what was done. People can delete their own account, a setting that is off by default.
+    link: /docs/guides/erasure/
+  - date: 2026-12-23
+    area: Trust
+    title: Signed images, SBOMs and tested failures
+    text: CI signs every image, attaches an SBOM and scans for vulnerabilities, and a warn-only signature check at admission is ready for the cluster. Fault-injection tests kill leaders and cut connections without losing an acknowledged write, and an upgrade test upgrades a running install without losing data.
+    link: /docs/guides/consistency/
+  - date: 2026-12-23
+    area: Console
+    title: A console for swarms, on the internet
+    text: Watch, launch and stop swarms of agents at console.flyer-base.com. Anyone can look, and only the owner can change things.
+    link: /docs/guides/console/
+  - date: 2026-12-22
+    area: Scale
+    title: One database across many streams
+    text: A database's commit log can be sharded across several streams, with each document on one shard, so a busy database can spread its writes over several stream leaders.
+    link: /docs/guides/scaling/
+  - date: 2026-12-22
+    area: Agents
+    title: Swarms, contracts, sandboxes and approvals
+    text: Swarms of agents share a board with roles, a budget and a hop cap. Contracts declare a data product once. Agents run the code they write in a sandbox, and a person approves risky tools before they run.
+    link: /docs/guides/agents/
   - date: 2026-12-20
     area: Migration
     title: The Firebase migration kit is complete
@@ -23,48 +68,3 @@ items:
     title: Bring your files across too
     text: Copy a Cloud Storage bucket across and register its objects with one command, mirror new uploads and deletes as they happen, and rewrite the Firebase download links stored in your documents.
     link: /docs/guides/storage/
-  - date: 2026-12-20
-    area: Contracts
-    title: Published schemas for events
-    text: Document and storage events now have JSON Schemas, the first step toward contract tests that stop a breaking change before it ships.
-    link: /docs/guides/events/
-  - date: 2026-12-20
-    area: Migration
-    title: Bring your Firebase users with their uids
-    text: Import a Firebase Auth export in bulk, and sign-in keeps each person's Firebase uid, so existing documents and rules keep working.
-    link: /docs/guides/migrating-from-firebase/
-  - date: 2026-12-20
-    area: Breadth
-    title: Remote Config in the Web SDK
-    text: The Web SDK reads flags and config over OFREP, the OpenFeature remote evaluation protocol.
-    link: /docs/guides/config/
-  - date: 2026-12-19
-    area: Roadmap
-    title: Phases 1 to 4 are done
-    text: The walking skeleton, database, safe change and breadth phases are all complete. Agents are in progress.
-    link: ""
-  - date: 2026-12-19
-    area: Database
-    title: Idle databases scale to zero
-    text: A project's Postgres hibernates when nobody is using it. The Data API keeps answering and wakes it on the next request.
-    link: /docs/guides/projections/
-  - date: 2026-12-19
-    area: Breadth
-    title: Push messaging
-    text: Device tokens, topics and fan-out with delivery receipts, sent through Web Push, FCM and APNs, all under the same rules.
-    link: /docs/guides/messaging/
-  - date: 2026-12-19
-    area: Breadth
-    title: Hosting with preview channels
-    text: Immutable releases, channels for previews, and redirects, rewrites and headers, deployed with the flyerbase CLI.
-    link: /docs/guides/hosting/
-  - date: 2026-12-19
-    area: Demo
-    title: The flyer triage demo is hosted
-    text: Upload your own flyer at demo.flyer-base.com and watch the agents extract, check and publish it in about ten seconds.
-    link: https://demo.flyer-base.com/
-  - date: 2026-12-19
-    area: Safe change
-    title: Rollouts checked against Prometheus
-    text: Canary steps on the cluster are judged on live metrics, and installs are GitOps per environment.
-    link: /docs/guides/rollouts/

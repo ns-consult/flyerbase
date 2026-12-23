@@ -97,9 +97,10 @@ roadmap:
     left: []
   - phase: "5"
     name: Agents
-    status: started
+    status: now
     text: Agent principals, delegation, tools over MCP, a model gateway, budgets.
-    shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary, Gemini provider]
+    shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary, Gemini provider, Tools over MCP, Semantic memory, Budget per chain of events, Live shadow comparison, Swarms, Contracts, Sandbox for generated code, Human approval for risky tools, Iceberg archive, Go SDK, Console for swarms]
+    left: [Shared problems where people and agents work against locked tests]
   - phase: "M"
     name: Firebase migration
     status: done
@@ -107,11 +108,19 @@ roadmap:
     shipped: [Migration guide, Firebase uids kept on sign-in, Bulk user import, Firestore and Storage bridge, Backfill and parity check, Reverse bridge, Storage import and link rewrite, Firestore adapter for the Web SDK]
   - phase: "F"
     name: Firestore compatibility
-    status: started
+    status: now
     text: Unchanged Firebase SDKs (web, Admin, Android, Apple) talk to Flyerbase; the only client change is the SDK's host setting.
-    shipped: [Spike with four SDKs passing unchanged]
-    left: [Firestore write semantics in the Data API, Firestore value types, Strong reads, OR and document ID filters, Any field name in queries, Count sum and average, Firestore-compatible service, Firebase ID tokens, Many replicas, Conformance with the SDKs' own tests, Security Rules to Cedar]
+    shipped: [Spike with four SDKs passing unchanged, Firestore write semantics in the Data API, Strong reads, OR and document ID filters, Any field name in queries, Count sum and average, Firebase ID tokens, Security Rules to Cedar]
+    left: [Firestore value types (web SDK done), Firestore-compatible service (built and off by default), Many replicas, Conformance with the SDKs' own tests]
   - phase: "6"
     name: Scale
-    status: next
-    text: Sharding, multi-cluster, a WebAssembly runtime.
+    status: now
+    text: Sharding, cross-project sharing, multi-cluster and a WebAssembly runtime. An object-native projection on SlateDB was measured, and Postgres stays.
+    shipped: [Write benchmark, Sharded commit log, Cross-project sharing]
+    left: [Multi-cluster placement (designed), WebAssembly functions (designed and parked)]
+  - phase: "T"
+    name: Trust
+    status: now
+    text: Proof that data survives failures and upgrades, that images are what CI built, and that personal data can be erased.
+    shipped: [Fault-injection and consistency tests, Upgrade test, Signed images with SBOMs, Vulnerability scan, Erasure across every store, Self-service account deletion (off by default)]
+    left: [Enforce signatures at admission (warn-only today)]
