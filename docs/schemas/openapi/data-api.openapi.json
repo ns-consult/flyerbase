@@ -1011,6 +1011,13 @@
           "value": {
             "description": "A list of 1 to 30 values for in, not-in and array-contains-any."
           },
+          "types": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Names the values that are NaN or an infinity, which value spells as \"NaN\", \"Infinity\" or \"-Infinity\": {\"value\": \"double\"}, or {\"value.0\": \"double\"} for the first of a list. Without it they are strings."
+          },
           "or": {
             "type": "array",
             "minItems": 1,

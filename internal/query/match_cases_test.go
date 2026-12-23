@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+type matchCase struct {
+	Path  string            `json:"path"`
+	Data  map[string]any    `json:"data"`
+	Types map[string]string `json:"types"`
+	Want  bool              `json:"want"`
+}
+
 type caseQuery struct {
 	Where   []Filter `json:"where"`
 	OrderBy []Order  `json:"orderBy"`
@@ -22,10 +29,14 @@ func TestSharedCases(t *testing.T) {
 	var cases struct {
 		Match []struct {
 			caseQuery
-			Path string         `json:"path"`
-			Data map[string]any `json:"data"`
-			Want bool           `json:"want"`
+			matchCase
 		} `json:"match"`
+		// NaN and the infinities, spelled as Flyerbase stores them, which
+		// Firestore would take for strings.
+		MatchDoubles []struct {
+			caseQuery
+			matchCase
+		} `json:"matchDoubles"`
 		FieldPaths []struct {
 			In        string   `json:"in"`
 			Segs      []string `json:"segs"`
@@ -34,14 +45,16 @@ func TestSharedCases(t *testing.T) {
 		} `json:"fieldPaths"`
 		Compare []struct {
 			caseQuery
-			A    [2]json.RawMessage `json:"a"`
-			B    [2]json.RawMessage `json:"b"`
-			Want *int               `json:"want"`
+			A    []json.RawMessage `json:"a"` // path, data and maybe types
+			B    []json.RawMessage `json:"b"`
+			Want *int              `json:"want"`
 		} `json:"compare"`
 		// Strings alike past what orders them here, which Firestore still
 		// tells apart (OrderPrefix), so the adapter's run against Firestore
 		// leaves these out.
 		CompareLong json.RawMessage `json:"compareLong"`
+		// As MatchDoubles.
+		CompareDoubles json.RawMessage `json:"compareDoubles"`
 	}
 	if err := json.Unmarshal(b, &cases); err != nil {
 		t.Fatal(err)
@@ -62,27 +75,28 @@ func TestSharedCases(t *testing.T) {
 		}
 		return q
 	}
-	for i, c := range cases.Match {
-		if got := Match(norm(c.caseQuery), orDefault(c.Path, "c/doc"), c.Data); got != c.Want {
+	for i, c := range slices.Concat(cases.Match, cases.MatchDoubles) {
+		if got := Match(norm(c.caseQuery), Document{Path: orDefault(c.Path, "c/doc"), Data: c.Data, Types: c.Types}); got != c.Want {
 			t.Errorf("match %d: %v, want %v", i, got, c.Want)
 		}
 	}
-	doc := func(r [2]json.RawMessage) (string, map[string]any) {
-		var p string
-		var d map[string]any
-		if json.Unmarshal(r[0], &p) != nil || json.Unmarshal(r[1], &d) != nil {
+	doc := func(r []json.RawMessage) (d Document) {
+		if json.Unmarshal(r[0], &d.Path) != nil || json.Unmarshal(r[1], &d.Data) != nil ||
+			len(r) > 2 && json.Unmarshal(r[2], &d.Types) != nil {
 			t.Fatal("bad case")
 		}
-		return p, d
+		return d
 	}
 	long := cases.Compare[:0:0]
 	if err := json.Unmarshal(cases.CompareLong, &long); err != nil || len(long) == 0 {
 		t.Fatal("no compareLong cases", err)
 	}
-	for i, c := range slices.Concat(cases.Compare, long) {
-		pa, a := doc(c.A)
-		pb, b := doc(c.B)
-		got, ok := Compare(norm(c.caseQuery), pa, a, pb, b)
+	doubles := cases.Compare[:0:0]
+	if err := json.Unmarshal(cases.CompareDoubles, &doubles); err != nil || len(doubles) == 0 {
+		t.Fatal("no compareDoubles cases", err)
+	}
+	for i, c := range slices.Concat(cases.Compare, long, doubles) {
+		got, ok := Compare(norm(c.caseQuery), doc(c.A), doc(c.B))
 		switch {
 		case c.Want == nil && ok:
 			t.Errorf("compare %d: %d, want undecided", i, got)

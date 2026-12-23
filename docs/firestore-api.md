@@ -177,14 +177,13 @@ for `firebase@13.5.1` (2026-12-23):
 | Suite | Protocol | Passed | Failed | Pass rate |
 |---|---|---|---|---|
 | `firestore/lite` | REST | 198 | 0 | 100% |
-| `firestore` in Node | gRPC | 540 | 13 | 97.6% |
+| `firestore` in Node | gRPC | 544 | 9 | 98.4% |
 
 Tests the suite itself skips against an emulator (pipelines, and features
 the Firestore emulator lacks) aren't counted. What fails, by issue:
 
 | Doesn't work yet | Issue |
 |---|---|
-| Ordering NaN and infinities among numbers, in `orderBy` and range filters | #489 |
 | A write that changes nothing still makes a new version of the document | #524 |
 | Edge cases in merges, vector ranges, and `null` in `in` lists | #530 |
 

@@ -140,7 +140,12 @@ it. `nextCursor` is present when the page is full.
   it sets the direction of the path tie-break, and cursors carry no value for it.
 - **Ordering** follows Firestore: by type first (null, boolean, number, string,
   array, object), then by value, with strings in code point order. A range filter
-  only matches values of its operand's type. `!=` and `not-in` skip documents
+  only matches values of its operand's type. NaN orders before every other
+  number, `==` and `!=` compare it with itself, and no range, `in` or
+  `array-contains` matches it. JSON has no number for NaN and the infinities:
+  a filter spells them as strings and says so in `types`, as in `{"field": "x",
+  "op": "<", "value": "Infinity", "types": {"value": "double"}}` (`"value.0"`
+  for the first of a list). `!=` and `not-in` skip documents
   where the field is missing or null.
 - **Order by** leaves out documents that lack the field. A string orders by its
   first 256 characters; strings alike that far, and arrays or objects over 128
@@ -357,8 +362,8 @@ order.
   mask doesn't touch and takes the write's for what it does (an entry outside
   the mask is a 400). A `serverTimestamp` types its field. An entry that names
   no value, or one of the wrong shape, is a 400. Documents carry `types` on
-  reads and queries, and events in their data; rules, filters and indexes never
-  see it.
+  reads and queries, and events in their data. Rules never see it, and filters
+  and indexes only use it to tell NaN and the infinities from strings.
 - **All or nothing.** Every write is authorized as it would be alone. If any is
   denied, invalid or out of date, nothing is written. The events are appended
   with JetStream atomic batch publish (NATS 2.12+), so the log holds all of them,

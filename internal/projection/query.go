@@ -64,8 +64,8 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 			}
 			res.Docs = append(res.Docs, d)
 			last = query.Cursor{Path: d.Path}
-			for _, v := range vals {
-				last.Values = append(last.Values, json.RawMessage(v))
+			for i, v := range vals {
+				last.Add(c.OrderBy[i].Field, v, d.Types)
 			}
 		}
 		if err := rows.Err(); err != nil {

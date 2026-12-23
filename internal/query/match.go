@@ -1,28 +1,46 @@
 package query
 
 import (
+	stdcmp "cmp"
 	"encoding/json"
 	"math"
 	"slices"
 	"strings"
 )
 
+// Document is a document as Match and Compare read it.
+type Document struct {
+	Path string
+	Data map[string]any
+	// Types is the document's type map (ADR-0016).
+	Types map[string]string
+}
+
+// value is the value at a field path, a NaN or infinity as a float64, and
+// whether it is present.
+func (d Document) value(field string) (any, bool) {
+	v, ok := Lookup(d.Data, field)
+	if _, special := ParseDouble(v); special {
+		v = typed(v, d.Types[typeKey(field)])
+	}
+	return v, ok
+}
+
 // Match reports whether a document satisfies a query's filters and has
 // every field the query orders by, with the same semantics as the SQL that
 // Compile produces. The realtime gateway uses it to decide whether a change
-// belongs to a listener's query without asking the database. docPath is the
-// document's path, which DocumentID filters compare.
-func Match(q Query, docPath string, data map[string]any) bool {
-	if data == nil {
+// belongs to a listener's query without asking the database. q is normalized.
+func Match(q Query, d Document) bool {
+	if d.Data == nil {
 		return false
 	}
 	for _, o := range q.FieldOrders() {
-		if _, ok := Lookup(data, o.Field); !ok {
+		if _, ok := Lookup(d.Data, o.Field); !ok {
 			return false
 		}
 	}
 	for _, f := range q.Where {
-		if !matchFilter(f, docPath, data) {
+		if !matchFilter(f, d) {
 			return false
 		}
 	}
@@ -49,17 +67,17 @@ func Lookup(data map[string]any, field string) (any, bool) {
 	return cur, true
 }
 
-func matchFilter(f Filter, docPath string, data map[string]any) bool {
+func matchFilter(f Filter, d Document) bool {
 	switch {
 	case f.Or != nil:
-		return slices.ContainsFunc(f.Or, func(g Filter) bool { return matchFilter(g, docPath, data) })
+		return slices.ContainsFunc(f.Or, func(g Filter) bool { return matchFilter(g, d) })
 	case f.And != nil:
-		return !slices.ContainsFunc(f.And, func(g Filter) bool { return !matchFilter(g, docPath, data) })
+		return !slices.ContainsFunc(f.And, func(g Filter) bool { return !matchFilter(g, d) })
 	}
-	var v any = strings.Trim(docPath, "/")
+	var v any = strings.Trim(d.Path, "/")
 	ok := true
 	if f.Field != DocumentID {
-		v, ok = Lookup(data, f.Field)
+		v, ok = d.value(f.Field)
 	}
 	present := ok && v != nil
 	switch f.Op {
@@ -68,7 +86,7 @@ func matchFilter(f Filter, docPath string, data map[string]any) bool {
 	case OpNe:
 		return present && !jsonEqual(v, f.Value)
 	case OpLt, OpLe, OpGt, OpGe:
-		if !ok || valueRank(v) != valueRank(f.Value) {
+		if !ok || valueRank(v) != valueRank(f.Value) || isNaN(v) || isNaN(f.Value) {
 			return false
 		}
 		c := compareScalar(v, f.Value)
@@ -82,18 +100,20 @@ func matchFilter(f Filter, docPath string, data map[string]any) bool {
 		}
 		return c >= 0
 	case OpIn:
-		return ok && containsEqual(f.Value, v)
+		return ok && !isNaN(v) && containsEqual(f.Value, v)
 	case OpNotIn:
-		return present && !containsEqual(f.Value, v)
+		return present && (isNaN(v) || !containsEqual(f.Value, v))
 	case OpArrayContains:
 		arr, isArr := v.([]any)
-		return isArr && containsEqual(arr, f.Value)
+		want, _ := spelled(f.Value) // an array's values compare without types
+		return isArr && !isNaN(f.Value) && containsEqual(arr, want)
 	case OpArrayContainsAny:
 		arr, isArr := v.([]any)
 		if !isArr {
 			return false
 		}
-		for _, want := range asList(f.Value) {
+		for _, want := range withoutNaN(asList(f.Value)) {
+			want, _ = spelled(want)
 			if containsEqual(arr, want) {
 				return true
 			}
@@ -143,7 +163,8 @@ func number(v any) (float64, bool) {
 }
 
 // compareScalar orders two values of the same rank (null, boolean, number
-// or string); strings compare by bytes, which is code point order.
+// or string). NaN equals itself and comes before every other number; strings
+// compare by bytes, which is code point order.
 func compareScalar(a, b any) int {
 	switch x := a.(type) {
 	case bool:
@@ -162,13 +183,7 @@ func compareScalar(a, b any) int {
 	}
 	fa, _ := number(a)
 	fb, _ := number(b)
-	switch {
-	case fa < fb:
-		return -1
-	case fa > fb:
-		return 1
-	}
-	return 0
+	return stdcmp.Compare(fa, fb)
 }
 
 // jsonEqual is jsonb equality: numbers compare by value, objects by keys.
@@ -209,10 +224,10 @@ func jsonEqual(a, b any) bool {
 // by path in the last order field's direction. ok is false when an order
 // value is an array or object, whose order only the database knows; the
 // caller must then ask the database.
-func Compare(q Query, pathA string, a map[string]any, pathB string, b map[string]any) (c int, ok bool) {
+func Compare(q Query, a, b Document) (c int, ok bool) {
 	for _, o := range q.FieldOrders() {
-		va, _ := Lookup(a, o.Field)
-		vb, _ := Lookup(b, o.Field)
+		va, _ := a.value(o.Field)
+		vb, _ := b.value(o.Field)
 		ra, rb := valueRank(va), valueRank(vb)
 		if ra < 0 || rb < 0 || ra > 3 || rb > 3 {
 			return 0, false
@@ -228,7 +243,7 @@ func Compare(q Query, pathA string, a map[string]any, pathB string, b map[string
 			return sign(c), true
 		}
 	}
-	c = strings.Compare(pathA, pathB)
+	c = strings.Compare(a.Path, b.Path)
 	if q.PathDesc() {
 		c = -c
 	}

@@ -44,6 +44,15 @@ func quoteNumbers(k string) string {
 	return b.String()
 }
 
+// typeKey is a query field's key in a document's type map.
+func typeKey(field string) string {
+	segs, err := FieldPath(field)
+	if err != nil {
+		return ""
+	}
+	return FormatTypePath(segs)
+}
+
 // FormatTypePath is the canonical type map key (ADR-0016) for segments:
 // Firestore's field path syntax, with array positions as bare numbers.
 func FormatTypePath(segs []string) string {
