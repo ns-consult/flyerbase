@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
@@ -96,10 +97,10 @@ func (m *Manifest) Request(op Op) (rules.Ref, map[string]any, error) {
 	segs := strings.Split(strings.Trim(op.Path, "/"), "/")
 	props := map[string]any{}
 	if op.Old != nil {
-		props = shapeDoc(op.Old, ti.Fields)
+		props = shapeDoc(op.Old, ti)
 	}
 	if op.Next != nil {
-		props["__next__"] = shapeDoc(op.Next, ti.Fields)
+		props["__next__"] = shapeDoc(op.Next, ti)
 	}
 	res := rules.Ref{Type: ti.Name, ID: strings.Join(segs[1:], "/"), Properties: props,
 		Parents: []rules.Ref{{Type: "Collection", ID: segs[0]}}}
@@ -176,8 +177,8 @@ func (m *Manifest) lookups(ti *TypeInfo, params map[string]any, op Op) map[strin
 // shapeDoc keeps the fields whose values fit the types the rules expect,
 // and adds __keys__. A value of another type is left out, so a rule that
 // reads it fails closed, as a type error does in Firestore.
-func shapeDoc(doc map[string]any, fields map[string]*Type) map[string]any {
-	out := shapeRecord(doc, fields)
+func shapeDoc(doc map[string]any, ti *TypeInfo) map[string]any {
+	out := shapeRecord(doc, ti.Fields)
 	keys := make([]any, 0, len(doc))
 	names := make([]string, 0, len(doc))
 	for k := range doc {
@@ -190,6 +191,24 @@ func shapeDoc(doc map[string]any, fields map[string]*Type) map[string]any {
 		keys = append(keys, k)
 	}
 	out["__keys__"] = keys
+	if len(ti.Sizes) > 0 {
+		sizes := map[string]any{}
+		for _, n := range ti.Sizes {
+			if n == "__doc__" {
+				sizes[n] = len(keys)
+				continue
+			}
+			switch v := doc[n].(type) {
+			case string:
+				sizes[n] = utf8.RuneCountInString(v)
+			case []any:
+				sizes[n] = len(v)
+			case map[string]any:
+				sizes[n] = len(v)
+			}
+		}
+		out["__sizes__"] = sizes
+	}
 	return out
 }
 

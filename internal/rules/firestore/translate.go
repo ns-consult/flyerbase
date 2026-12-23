@@ -90,6 +90,8 @@ type entityType struct {
 	Fields *Type
 	// Lookups the type's policies read, by name.
 	lookups map[string]bool
+	// Fields whose size() the rules read, from __sizes__.
+	sizes map[string]bool
 }
 
 type lookup struct {
@@ -249,7 +251,7 @@ func (t *translator) typeFor(tmpl Template) *entityType {
 	for i := 2; t.types[name] != nil; i++ {
 		name = fmt.Sprintf("%s%d", typeName(tmpl), i)
 	}
-	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}}
+	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}, sizes: map[string]bool{}}
 	t.types[name] = et
 	t.byKey[tmpl.key()] = et
 	return et
@@ -338,8 +340,10 @@ func (t *translator) emitAll() string {
 			emitted++
 		}
 		switch {
-		case emitted == 0:
+		case emitted == 0 && t.untranslated > before:
 			rep.Dropped++
+		case emitted == 0:
+			rep.Translated++ // allow ... if false: nothing to permit
 		case t.untranslated > before:
 			rep.Partial++
 		default:
@@ -1182,6 +1186,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		return expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards)
 	case "size":
+		if recv.docField != nil || recv.docRoot == "resource" || recv.docRoot == "next" {
+			return t.sizeOf(recv)
+		}
 		if recv.k == kExpr && recv.t.Kind == "Set" {
 			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
 		}
@@ -1233,6 +1240,22 @@ func (t *translator) call(c *Call, en *env) *val {
 	}
 	fail("method %s() is not translated", m.Name)
 	return nil
+}
+
+// sizeOf reads the size of a document field, or of the document, from
+// __sizes__, which the enforcement point fills in: Cedar cannot count.
+func (t *translator) sizeOf(v *val) *val {
+	doc, name := v.docRoot, "__doc__"
+	if v.docField != nil {
+		doc, name = v.docField.Doc, v.docField.Field
+	}
+	base, guards := "resource", []string{}
+	if doc == "next" || doc == "request" {
+		base, guards = "resource.__next__", []string{"resource has __next__"}
+	}
+	t.cur.sizes[name] = true
+	sz := base + ".__sizes__"
+	return expr(attr(sz, name), tLong(), guards, []string{base + " has __sizes__", has(sz, name)})
 }
 
 func (t *translator) nsCall(name string, c *Call) *val {

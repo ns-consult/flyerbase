@@ -73,7 +73,7 @@ func TestReportsWhatDoesNotTranslate(t *testing.T) {
 service cloud.firestore {
   match /databases/{database}/documents {
     match /a/{id} {
-      allow read: if resource.data.name.size() < 20;
+      allow read: if resource.data.name.lower() == 'x';
       allow write: if request.auth != null && resource.data.score > 1.5;
       allow delete: if request.auth.uid == 'x' || getAfter(/databases/$(database)/documents/a/$(id)).data.ok;
     }
@@ -91,5 +91,41 @@ service firebase.storage {
 	}
 	if len(r.Issues) != 4 {
 		t.Errorf("issues:\n%s", r.Markdown())
+	}
+}
+
+func TestStringSize(t *testing.T) {
+	res, err := Translate(`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /msgs/{id} {
+      allow create: if request.resource.data.text is string && request.resource.data.text.size() <= 5;
+    }
+  }
+}`, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Report.Translated != 1 {
+		t.Fatal(res.Report.Markdown())
+	}
+	dir := t.TempDir()
+	if err := res.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err, res.Schema, res.Policies)
+	}
+	eng := rules.New(rs)
+	for text, want := range map[string]bool{"héllo": true, "hello!": false} {
+		r, rctx, err := res.Manifest.Request(Op{Path: "msgs/m1", Next: map[string]any{"text": text}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: guest, Action: "create", Resource: r, Context: rctx})
+		if err != nil || d.Allow != want {
+			t.Errorf("%q: allow %v, want %v (%v)", text, d.Allow, want, err)
+		}
 	}
 }
