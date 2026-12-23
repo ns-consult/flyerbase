@@ -1,0 +1,310 @@
+// Package faults injects failures into the services Flyerbase depends on, so
+// tests can check that its data guarantees hold while parts of the system
+// fail: an in-process JetStream cluster whose nodes can be killed, restarted
+// and made to step down, a TCP proxy that cuts connections and swallows
+// replies, and a linearizability checker over recorded histories (see
+// docs/consistency.md).
+package faults
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+// Cluster is a JetStream cluster of in-process nats-server nodes. Each node
+// keeps its ports and store directory across restarts, as a pod with a
+// persistent volume would.
+type Cluster struct {
+	t     testing.TB
+	mu    sync.Mutex
+	nodes []*node
+}
+
+type node struct {
+	name                    string
+	clientPort, clusterPort int
+	dir                     string
+	srv                     *server.Server // nil while the node is down
+}
+
+// NewCluster starts an n-node cluster and waits until JetStream has a meta
+// leader. The cluster is shut down when the test ends.
+func NewCluster(t testing.TB, n int) *Cluster {
+	t.Helper()
+	c := &Cluster{t: t}
+	for i := range n {
+		c.nodes = append(c.nodes, &node{
+			name: fmt.Sprintf("n%d", i), clientPort: freePort(t), clusterPort: freePort(t), dir: t.TempDir(),
+		})
+	}
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() { defer wg.Done(); c.Restart(i) }()
+	}
+	wg.Wait()
+	t.Cleanup(func() {
+		for i := range c.nodes {
+			c.Kill(i)
+		}
+	})
+	c.WaitReady(30 * time.Second)
+	return c
+}
+
+func freePort(t testing.TB) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func (c *Cluster) options(n *node) *server.Options {
+	var routes []string
+	for _, o := range c.nodes {
+		if o != n {
+			routes = append(routes, fmt.Sprintf("nats://127.0.0.1:%d", o.clusterPort))
+		}
+	}
+	o := &server.Options{
+		ServerName: n.name, Host: "127.0.0.1", Port: n.clientPort,
+		JetStream: true, StoreDir: n.dir, NoLog: true, NoSigs: true,
+	}
+	if len(c.nodes) == 1 {
+		return o
+	}
+	o.Cluster = server.ClusterOpts{
+		Name: "faults", Host: "127.0.0.1", Port: n.clusterPort, NoAdvertise: true,
+		ConnectRetries: 120,
+	}
+	o.Routes = server.RoutesFromStr(strings.Join(routes, ","))
+	return o
+}
+
+// Size is the number of nodes.
+func (c *Cluster) Size() int { return len(c.nodes) }
+
+// Addr is node i's client address (host:port); it does not change across
+// restarts.
+func (c *Cluster) Addr(i int) string { return fmt.Sprintf("127.0.0.1:%d", c.nodes[i].clientPort) }
+
+// URLs is a client URL list of every node, for connections that bypass any
+// proxy (setup and final checks).
+func (c *Cluster) URLs() string {
+	var urls []string
+	for i := range c.nodes {
+		urls = append(urls, "nats://"+c.Addr(i))
+	}
+	return strings.Join(urls, ",")
+}
+
+// Name is node i's server name, as stream cluster info reports it.
+func (c *Cluster) Name(i int) string { return c.nodes[i].name }
+
+// Index returns the node with the given server name, or -1.
+func (c *Cluster) Index(name string) int {
+	for i, n := range c.nodes {
+		if n.name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// Up reports whether node i is running.
+func (c *Cluster) Up(i int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nodes[i].srv != nil
+}
+
+// Kill shuts node i down. Its store stays on disk for Restart. Shutdown is
+// orderly (the process does not lose unsynced writes the way a power cut
+// would); what clients see is the same as a crashed pod: connections drop
+// and the node stops voting.
+func (c *Cluster) Kill(i int) {
+	c.mu.Lock()
+	s := c.nodes[i].srv
+	c.nodes[i].srv = nil
+	c.mu.Unlock()
+	if s != nil {
+		s.Shutdown()
+		s.WaitForShutdown()
+	}
+}
+
+// Restart starts node i again (or for the first time) on the same ports and
+// store directory. It does nothing if the node is up.
+func (c *Cluster) Restart(i int) {
+	c.t.Helper()
+	c.mu.Lock()
+	n := c.nodes[i]
+	if n.srv != nil {
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Unlock()
+	var s *server.Server
+	var err error
+	// The client port of a node that just shut down can take a moment to
+	// free up.
+	for range 50 {
+		s, err = server.NewServer(c.options(n))
+		if err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		c.t.Errorf("restart %s: %v", n.name, err)
+		return
+	}
+	go s.Start()
+	if !s.ReadyForConnections(20 * time.Second) {
+		c.t.Errorf("restart %s: not ready", n.name)
+	}
+	c.mu.Lock()
+	n.srv = s
+	c.mu.Unlock()
+}
+
+// RestartAll starts every node that is down.
+func (c *Cluster) RestartAll() {
+	for i := range c.nodes {
+		c.Restart(i)
+	}
+}
+
+// Connect opens a client connection straight to the cluster (no proxy) and
+// closes it when the test ends.
+func (c *Cluster) Connect(t testing.TB) (*nats.Conn, jetstream.JetStream) {
+	t.Helper()
+	return connect(t, c.URLs())
+}
+
+func connect(t testing.TB, urls string) (*nats.Conn, jetstream.JetStream) {
+	t.Helper()
+	nc, err := nats.Connect(urls,
+		nats.MaxReconnects(-1), nats.ReconnectWait(25*time.Millisecond),
+		nats.ReconnectJitter(10*time.Millisecond, 10*time.Millisecond),
+		nats.PingInterval(time.Second), nats.MaxPingsOutstanding(2),
+		nats.IgnoreDiscoveredServers(), nats.RetryOnFailedConnect(true),
+		nats.Timeout(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return nc, js
+}
+
+// WaitReady waits until JetStream answers account info requests, which needs
+// a meta leader, and the meta leader sees every node, so a stream can be
+// placed on all of them.
+func (c *Cluster) WaitReady(timeout time.Duration) {
+	c.t.Helper()
+	_, js := c.Connect(c.t)
+	deadline := time.Now().Add(timeout)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, err := js.AccountInfo(ctx)
+		cancel()
+		if err == nil && c.peersKnown() {
+			return
+		}
+		if time.Now().After(deadline) {
+			c.t.Fatalf("jetstream not ready: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (c *Cluster) peersKnown() bool {
+	if len(c.nodes) == 1 {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Only the meta leader answers; it must see every node with current
+	// stats.
+	for _, n := range c.nodes {
+		if n.srv != nil && len(n.srv.JetStreamClusterPeers()) == len(c.nodes) {
+			return true
+		}
+	}
+	return false
+}
+
+// StreamLeader returns the node leading stream, or -1 if it has none (or
+// the request failed, as it does during an election).
+func (c *Cluster) StreamLeader(ctx context.Context, js jetstream.JetStream, stream string) int {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	s, err := js.Stream(ctx, stream)
+	if err != nil {
+		return -1
+	}
+	info := s.CachedInfo()
+	if info.Cluster == nil {
+		return -1
+	}
+	return c.Index(info.Cluster.Leader)
+}
+
+// WaitHealthy waits until stream has a leader and every replica is current,
+// so final checks read a settled log.
+func (c *Cluster) WaitHealthy(js jetstream.JetStream, stream string, timeout time.Duration) {
+	c.t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		s, err := js.Stream(ctx, stream)
+		cancel()
+		if err == nil {
+			info := s.CachedInfo()
+			ok := info.Cluster != nil && info.Cluster.Leader != "" && len(info.Cluster.Replicas) == len(c.nodes)-1
+			if ok {
+				for _, r := range info.Cluster.Replicas {
+					ok = ok && r.Current && !r.Offline
+				}
+			}
+			if ok {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			c.t.Fatalf("stream %s not healthy after %s: %v", stream, timeout, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// StepDown asks stream's leader to hand over to another replica.
+func StepDown(nc *nats.Conn, stream string) error {
+	_, err := nc.Request(jetstream.DefaultAPIPrefix+"STREAM.LEADER.STEPDOWN."+stream, nil, 2*time.Second)
+	return err
+}
+
+// Rand is a test's random source. Seed it from Seed so a failing run can
+// be replayed.
+func Rand(t testing.TB) *rand.Rand {
+	t.Helper()
+	seed := Seed(t)
+	return rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+}
