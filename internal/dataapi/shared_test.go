@@ -153,6 +153,7 @@ func TestSharedReadsOnly(t *testing.T) {
 		{"batch", shop, http.MethodPost, "/v1/batch", map[string]any{"writes": []any{map[string]any{"op": "delete", "path": "posts/p1"}}}},
 		{"transaction", shop, http.MethodPost, "/v1/transactions/commit", map[string]any{"writes": []any{map[string]any{"op": "update", "path": "posts/p1", "data": map[string]any{"title": "x"}}}}},
 		{"other collection", shop, http.MethodGet, "/v1/documents/orders/o1", nil},
+		{"missing document elsewhere", shop, http.MethodGet, "/v1/documents/orders/nope", nil},
 		{"subcollection", shop, http.MethodGet, "/v1/documents/posts/p1/comments/c1", nil},
 		{"query other", shop, http.MethodPost, "/v1/query", map[string]any{"collection": "orders", "limit": 10}},
 		{"query subcollection", shop, http.MethodPost, "/v1/query", map[string]any{"collection": "posts/p1/comments", "limit": 10}},

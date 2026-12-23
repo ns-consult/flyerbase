@@ -180,6 +180,11 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 	if err := checkDocPath(docPath); err != nil {
 		return Doc{}, err
 	}
+	// Before the read, so a caller from another project can't tell which
+	// documents exist outside what is shared with it.
+	if err := a.sharedGate(p, "get", docPath); err != nil {
+		return Doc{}, err
+	}
 	if minVersion > 0 {
 		if err := a.waitFor(ctx, minVersion); err != nil {
 			return Doc{}, err
