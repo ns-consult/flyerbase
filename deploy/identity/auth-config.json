@@ -13,7 +13,13 @@
      "scopes": ["flyers:read", "events:write"], "triggers": ["dev.flyerbase.object.v1.finalized"]},
     {"name": "flyer-checker", "revision": "flyer-checker-31694607da",
      "workload": "system:serviceaccount:fb-demo-dev:flyer-checker",
-     "scopes": ["events:read", "events:check"]}
+     "scopes": ["events:read", "events:check"]},
+    {"name": "guide-lead", "revision": "guide-lead-3334ddddf4",
+     "workload": "system:serviceaccount:fb-demo-dev:guide-lead", "scopes": ["boards:write"]},
+    {"name": "guide-writer", "revision": "guide-writer-3e0d3a35fb",
+     "workload": "system:serviceaccount:fb-demo-dev:guide-writer", "scopes": ["boards:write"]},
+    {"name": "guide-reviewer", "revision": "guide-reviewer-7e38746b16",
+     "workload": "system:serviceaccount:fb-demo-dev:guide-reviewer", "scopes": ["boards:write"]}
   ],
   "workloads": [
     {"name": "publisher", "workload": "system:serviceaccount:fb-demo-dev:publisher", "roles": ["publisher"]},

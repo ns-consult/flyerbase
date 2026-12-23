@@ -1,0 +1,23 @@
+# A small lead-and-verifier swarm for the hosted demo's console graph
+# (docs/agents.md, "Lead and verifier"). A run's goal is a weekend guide
+# from a few events: the lead plans one blurb per event and an intro that
+# waits on them, the writer writes each, and the reviewer checks each
+# against the facts it was given. The model gateway caps the whole swarm at
+# 100k tokens a day and each attempt at one task at 15k; a SwarmRun adds
+# its own cap. Members skip board writes that are no work for them without
+# a model call (internal/agent/swarm_wake.go).
+apiVersion: flyerbase.dev/v1alpha1
+kind: Swarm
+metadata: { name: weekend-guide }
+spec:
+  members:
+    - { agent: guide-lead }
+    - { agent: guide-writer, roles: [write] }
+    - { agent: guide-reviewer }
+  board: { collection: boards }
+  roles:
+    - { name: write, lease: 3m, maxHold: 15m }
+  lead: { agent: guide-lead, maxTasks: 6, maxRounds: 2, maxStalls: 2 }
+  verify: { agent: guide-reviewer, per: task, required: true, maxAttempts: 2 }
+  budget: { tokens: 100000, window: 24h, taskTokens: 15000 }
+  maxHops: 10

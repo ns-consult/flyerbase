@@ -1,0 +1,21 @@
+# Writes one blurb or the intro of a weekend guide. It acts as itself.
+apiVersion: flyerbase.dev/v1alpha1
+kind: Agent
+metadata:
+  name: guide-writer
+spec:
+  model: { ref: vision }
+  prompt: { file: prompt.md }
+  triggers:
+    - type: dev.flyerbase.document.v1.created
+      subject: documents/boards/*
+    - type: dev.flyerbase.document.v1.updated
+      subject: documents/boards/*
+  delegation: { mode: self, maxHops: 10 }
+  budget: { turns: 4, toolCallsPerSession: 6, tokensPerSession: 15000 }
+  tools:
+    - platform: data.get
+      collections: [boards]
+    - platform: swarm.claim
+    - platform: swarm.complete
+    - platform: swarm.release
