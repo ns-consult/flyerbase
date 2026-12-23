@@ -341,7 +341,10 @@ token whose audience is the Auth API; it never holds a user's token.
 - records `model.v1.usage` per call and `budget.v1.exhausted` when a session
   or a chain runs out (`scope` `session` or `correlation`), on `fb.{p}.{e}.agent.{agent}.usage`, so cost per step, session,
   agent and user is a query over events;
-- traces calls with the OpenTelemetry generative AI attribute names.
+- traces calls with the OpenTelemetry generative AI attribute names;
+- finishes the calls in progress when it is told to stop, as in a rollout, for
+  up to `-grace` (default 10m, chart `modelgw.graceSeconds`), since each may
+  have cost its tokens already.
 
 Providers:
 

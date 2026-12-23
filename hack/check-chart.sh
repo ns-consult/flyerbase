@@ -159,7 +159,8 @@ check <<<"$(render "${CHK[@]}")"
 # The e2e values turn the agents' sandbox on too, so look at the checker's own manifests.
 CK=$(render "${CHK[@]}" -s templates/checker.yaml)
 for want in '- -runner=sandbox' '- -sandbox-warm-pool=demo-dev-checker' '- -problems=roadmap,docs' '- -repository=https://github.com/acme/app' \
-  'runtimeClassName: gvisor' 'automountServiceAccountToken: false' 'egress: []' 'audience: flyerbase-auth'; do
+  'runtimeClassName: gvisor' 'automountServiceAccountToken: false' 'egress: []' 'audience: flyerbase-auth' \
+  'type: Recreate' '- -grace=3600s' 'terminationGracePeriodSeconds: 3630' 'progressDeadlineSeconds: 4200' 'expirationSeconds: 21780'; do
   grep -qF -- "$want" <<<"$CK" || { echo "checker lacks: $want" >&2; exit 1; }
 done
 [ "$(grep -cF 'readOnlyRootFilesystem: true' <<<"$CK")" = 2 ] || { echo "the checker and its executor pods need read-only roots" >&2; exit 1; }
@@ -180,13 +181,22 @@ check <<<"$(render "${LA[@]}")"
 AS=$(render "${LA[@]}" -s templates/lockassistant.yaml)
 for want in 'command: ["/usr/local/bin/flyerbase-lock-assistant"]' '- -problems=roadmap,docs' '- -tasks=t1,t2' '- -model=lock-assistant' '- -spec-tokens=200000' \
   '- -repository=https://github.com/acme/app' '- -runner=sandbox' '- -sandbox-warm-pool=demo-dev-checker' 'serviceAccountName: lock-assistant' \
-  'name: flyerbase-checker' 'audience: flyerbase-auth' 'readOnlyRootFilesystem: true' 'type: Recreate'; do
+  'name: flyerbase-checker' 'audience: flyerbase-auth' 'readOnlyRootFilesystem: true' 'type: Recreate' \
+  '- -grace=3600s' 'terminationGracePeriodSeconds: 3630' 'progressDeadlineSeconds: 4200' 'expirationSeconds: 21780'; do
   grep -qF -- "$want" <<<"$AS" || { echo "the lock assistant lacks: $want" >&2; exit 1; }
 done
 if grep -qE 'iam.gke.io|gcp-service-account' <<<"$AS"; then echo "the lock assistant got cloud credentials" >&2; exit 1; fi
 # All its specs together are held to lockAssistant.tokens at the gateway, beside other agents' budgets.
 grep -qF -- '"-budgets={\"lock-assistant\":600000,\"other\":5}"' <<<"$(render "${LA[@]}" --set modelgw.budgets.other=5 -s templates/modelgw.yaml)" ||
   { echo "lockAssistant.tokens isn't the gateway's budget for it" >&2; exit 1; }
+# A rollout lets the calls in progress finish.
+MGW=$(render "${LA[@]}" -s templates/modelgw.yaml)
+for want in '- -grace=600s' 'terminationGracePeriodSeconds: 630'; do
+  grep -qF -- "$want" <<<"$MGW" || { echo "the model gateway lacks: $want" >&2; exit 1; }
+done
+# Their tokens last through the grace, and an hour without one.
+grep -qF 'expirationSeconds: 3600' <<<"$(render "${LA[@]}" --set lockAssistant.graceSeconds=0 -s templates/lockassistant.yaml)" ||
+  { echo "a worker with no grace needs a token of an hour" >&2; exit 1; }
 # Only while it is on may its pods reach the checker's executor pods.
 [ "$(grep -cF 'app.kubernetes.io/name: flyerbase-lock-assistant' <<<"$(render "${LA[@]}" -s templates/checker.yaml)")" = 1 ] ||
   { echo "the executor pods don't let the lock assistant in" >&2; exit 1; }

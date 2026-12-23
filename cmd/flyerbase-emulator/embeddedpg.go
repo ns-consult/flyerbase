@@ -61,9 +61,11 @@ func startPostgres(dataDir string) (url string, stop func(), err error) {
 
 // startRetrying runs start, trying again up to twice when the binaries
 // download failed: Maven Central sometimes answers with an error status,
-// which the library reports as "no version found", or not at all. Other
-// failures (initdb, the port) are returned at once, so a half-written data
-// directory is never initialized twice.
+// which the library reports as "no version found", or not at all. It limits
+// how often one address may ask, so an address that many share, such as an
+// office's, can be refused for longer than the tries last. Other failures
+// (initdb, the port) are returned at once, so a half-written data directory
+// is never initialized twice.
 func startRetrying(start func() error, wait time.Duration) error {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -74,7 +76,7 @@ func startRetrying(start func() error, wait time.Duration) error {
 			return err
 		}
 	}
-	return err
+	return fmt.Errorf("couldn't download it from Maven Central, which limits how often one address may ask; try again in a few minutes: %w", err)
 }
 
 func downloadFailed(err error) bool {

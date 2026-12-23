@@ -281,6 +281,20 @@ How it decides ([`internal/siteauth`](../internal/siteauth)):
 Metrics are on their own port (`-metrics-addr`, 9090), which the Service
 doesn't expose, so a public host never serves them.
 
+### Shared problems beside the swarms
+
+With the desk on (next section), its shared problems show on the overview,
+first among the swarms, and in the menu. Each card says how many items are
+done, being worked or ready for an agent, and opens the problem's live map.
+No agent starts an item before a person locks its tests, so the card says who
+is next: a person, when tests are ready to lock, or the lock assistant and
+the spec check, which go first. "Needs you" lists tests ready to lock, items
+that need a person, and a lock assistant that isn't running while new tests
+wait for it. The cards read the desk again every 20 seconds, with the owner's
+token when they are signed in, and as a guest otherwise.
+
+![The roadmap beside the swarms](assets/console-problems.png)
+
 ### The desk under /desk/
 
 A host maps to one Service, so with `console.desk: true` (and `desk.enabled`)

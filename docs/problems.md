@@ -425,7 +425,7 @@ and the checker run the checker image,
 [`deploy/checker/Dockerfile`](../deploy/checker/Dockerfile): the Go
 toolchain, git and this repository's modules, since a check can't download
 any. A base whose `go.mod` needs a module the image lacks waits for the next
-image, which `images.yml` builds whenever main's Go code or `go.mod` changes.
+image, which `images.yml` builds whenever its code on main or `go.mod` changes.
 [`hack/checker-image-smoke.sh`](../hack/checker-image-smoke.sh) checks real
 hand-ins in the image with a read-only root, under gVisor in CI.
 
@@ -443,6 +443,14 @@ checkouts, the build cache and the test binaries. The checker itself gets no
 cloud credentials: it fetches pull requests over https, claims pods with a
 Role that covers only claims in its namespace, and writes verdicts with its
 own token, which needs the `checker` role in the Auth API's config.
+
+A rollout doesn't cut a check short. Told to stop, the checker finishes the
+hand-in or the spec check it is on, for up to `checker.graceSeconds`, an hour
+unless set, and takes no other. The new version starts once the old one has
+ended, so no check runs twice. The kubelet renews no token of a pod that is
+stopping, so the chart asks for a service account token that lasts through
+the grace: 6 times as long, since the one it has may have only a fifth of its
+life left.
 
 - **A pod gets only what the check needs.** The base commit comes as a pack
   of its tree, with none of the repository's history. The hand-in comes as
@@ -491,6 +499,7 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
 | `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
+| `-grace` | How long the check in progress may go on once the checker is told to stop with SIGTERM or SIGINT (default 0: it is cut off). A second signal ends it at once. |
 | `-once` | Check the hand-ins and write the cards waiting now, mark the tasks whose work has merged, then exit. |
 | `-mirror` | The directory for the repository's local mirror. |
 
@@ -588,6 +597,7 @@ Each finding comes with a one-line suggested fix:
 | `fake-passes` | yes | A fake passes every gate. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
+| `no-build-on-base` | no | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake. |
 | `fake-untested` | no | A fake was refused before any test ran, or doesn't build with the locked tests. |
@@ -1158,7 +1168,9 @@ checker's sandbox pods, with no network and no credentials.
 - `-spec-tokens` is the most one version of a spec may cost, all tries
   together. A spec that it couldn't attack is tried again after an hour, then
   after twice as long each time, up to a day, while it has tokens left. A
-  restart forgets what a spec has cost so far.
+  restart forgets what a spec has cost so far, so a rollout lets the
+  assistant finish the spec it is on, for up to `lockAssistant.graceSeconds`,
+  an hour unless set. The new version starts after that.
 - The [model gateway](agents.md#model-gateway)'s budget for the agent is the
   most they may all cost. The assistant makes every call under one session,
   so that the gateway counts them together. It starts to count anew after a
@@ -1169,6 +1181,9 @@ assistant asks again after an hour. It also checks that the model that
 answers is of the family that its revision at the Auth API names, since the
 desk goes by that name to keep it from specs its own family wrote. When it
 isn't, the assistant stops until somebody restarts it.
+
+Its log says when it starts on a spec, each time it asks the model and what
+the answer cost, what became of the fakes, and why it has nothing to attack.
 
 The `flyerbase-env` chart runs it with `lockAssistant.enabled`, for the
 problems and the repository of `checker`, whose image and executor pods it
@@ -1192,6 +1207,7 @@ limits, and `lockAssistant.tokens` becomes the gateway's budget. It needs:
 | `-rounds`, `-parallel` | How many times to ask for fakes on a spec (default 2), and how many fakes to try at a time (default 1). |
 | `-repository`, `-runner` | The repository and where the fakes run, with the same flags as [the checker](#the-platforms-checker). |
 | `-poll`, `-once` | How often to look for specs (default 1m), or attack those waiting now and exit. |
+| `-grace` | How long the spec in progress may go on once the assistant is told to stop with SIGTERM or SIGINT (default 0: it is cut off). A second signal ends it at once. |
 
 ### Lock records
 

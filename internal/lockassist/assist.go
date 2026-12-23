@@ -28,6 +28,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/checker"
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
@@ -106,6 +107,9 @@ type Assistant struct {
 	CodeBytes int
 	// Parallel is how many fakes it tries at a time.
 	Parallel int
+	// Grace is how long the spec it is on may go on once the context of Run
+	// or Once has ended. With none, what the spec has cost by then is lost.
+	Grace time.Duration
 
 	// TempDir holds the specs while it works on them: os.TempDir by default.
 	TempDir string
@@ -117,6 +121,7 @@ type Assistant struct {
 
 	halted error
 	specs  map[string]*state
+	quiet  map[string]string // why each problem had nothing to attack
 }
 
 // state is what the assistant remembers of a spec.
@@ -133,12 +138,12 @@ type state struct {
 }
 
 // Run attacks the specs that wait, and looks for new ones every so often,
-// until ctx ends. While the model gateway refuses it, it asks only once an
-// hour.
+// until ctx ends and the spec it is on then is done, or Grace is over.
+// While the model gateway refuses it, it asks only once an hour.
 func (a *Assistant) Run(ctx context.Context, every time.Duration) {
 	for ctx.Err() == nil {
 		wait := every
-		if _, err := a.Once(ctx); err != nil && ctx.Err() == nil {
+		if _, err := a.Once(ctx); err != nil {
 			a.log().Error("lock assistant", "err", err)
 			if errors.Is(err, ErrStopped) {
 				wait = max(every, time.Hour)
@@ -152,23 +157,30 @@ func (a *Assistant) Run(ctx context.Context, every time.Duration) {
 // how many attacks it recorded. A spec it couldn't attack is tried again
 // after an hour, then after twice as long each time, up to a day. The error
 // joins what went wrong, and is ErrStopped if that ended the work early.
+// Once ctx ends it takes no other spec, which is no error.
 func (a *Assistant) Once(ctx context.Context) (int, error) {
 	if a.halted != nil {
 		return 0, a.halted
 	}
+	work, cancel := drain.Context(ctx, a.Grace)
+	defer cancel()
 	n := 0
 	var failed []error
 	for _, p := range a.Problems {
 		skip := a.waiting()
-		for {
+		for ctx.Err() == nil {
 			out, err := a.Desk.ReviewNext(ctx, p, skip)
 			if errors.Is(err, desk.ErrNoReview) {
+				a.idle(p, err)
 				break
 			}
 			if err != nil {
-				failed = append(failed, fmt.Errorf("problem %s: %w", p, err))
+				if ctx.Err() == nil {
+					failed = append(failed, fmt.Errorf("problem %s: %w", p, err))
+				}
 				break
 			}
+			delete(a.quiet, p)
 			r := out.Review
 			if slices.Contains(skip, r.Spec) {
 				failed = append(failed, fmt.Errorf("problem %s: the desk gave spec %s, which the assistant had passed over", p, r.Spec))
@@ -180,12 +192,8 @@ func (a *Assistant) Once(ctx context.Context) (int, error) {
 				st.never = true
 				continue
 			}
-			err = a.attack(ctx, out, st)
-			if ctx.Err() != nil {
-				return n, errors.Join(append(failed, ctx.Err())...)
-			}
-			if err != nil {
-				failed = append(failed, fmt.Errorf("spec %s of task %s: %w", r.Spec, r.Task, err))
+			if err := a.attack(work, out, st); err != nil {
+				failed = append(failed, fmt.Errorf("spec %s of task %s: %w (%d tokens so far)", r.Spec, r.Task, err, st.tokens))
 				if errors.Is(err, ErrStopped) {
 					return n, errors.Join(failed...)
 				}
@@ -196,6 +204,18 @@ func (a *Assistant) Once(ctx context.Context) (int, error) {
 		}
 	}
 	return n, errors.Join(failed...)
+}
+
+// idle logs why a problem has no spec to attack, once until that changes.
+func (a *Assistant) idle(problem string, why error) {
+	if a.quiet[problem] == why.Error() {
+		return
+	}
+	if a.quiet == nil {
+		a.quiet = map[string]string{}
+	}
+	a.quiet[problem] = why.Error()
+	a.log().Info("nothing to attack", "problem", problem, "why", why)
 }
 
 // state is what the assistant remembers of a spec.
@@ -235,6 +255,7 @@ func (a *Assistant) attack(ctx context.Context, out desk.ReviewOut, st *state) e
 	r := out.Review
 	log := a.log().With("problem", r.Problem, "task", r.Task, "spec", r.Spec)
 	if st.unsent == nil {
+		log.Info("attacking a spec", "waiting", r.Waiting, "tokens", st.tokens)
 		in, err := a.write(ctx, out, st, log)
 		if err != nil {
 			return err
@@ -295,7 +316,7 @@ func (a *Assistant) write(ctx context.Context, out desk.ReviewOut, st *state, lo
 		return nil, err
 	}
 
-	t := &talk{family: r.Family, st: st}
+	t := &talk{family: r.Family, st: st, log: log}
 	var tried []attempt
 	var said *review
 	say := ask(out.Brief, src)
@@ -328,7 +349,8 @@ func (a *Assistant) write(ctx context.Context, out desk.ReviewOut, st *state, lo
 
 // talk is the assistant's exchange with the model about one spec.
 type talk struct {
-	st *state
+	st  *state
+	log *slog.Logger
 	// family is the model family that the desk knows the assistant by.
 	family   string
 	messages []modelgw.Message
@@ -358,11 +380,14 @@ func (a *Assistant) ask(ctx context.Context, t *talk, say string) (string, error
 	if req.Session == "" {
 		req.Session = DefaultSession
 	}
+	t.log.Info("asking the model", "round", t.rounds+1, "size", t.size, "maxTokens", req.MaxTokens)
+	start := a.now()
 	res, err := a.complete(ctx, t, req)
 	if err != nil {
 		return "", err
 	}
 	t.rounds++
+	t.log.Info("the model answered", "round", t.rounds, "tokens", res.Usage.Total(), "took", a.now().Sub(start), "budgetLeft", res.BudgetRemaining)
 	t.st.tokens += res.Usage.Total()
 	t.usage.InputTokens += res.Usage.InputTokens
 	t.usage.OutputTokens += res.Usage.OutputTokens
@@ -391,7 +416,7 @@ func (a *Assistant) ask(ctx context.Context, t *talk, say string) (string, error
 // complete asks the gateway, more than once if it couldn't answer.
 func (a *Assistant) complete(ctx context.Context, t *talk, req modelgw.Request) (modelgw.Response, error) {
 	var res modelgw.Response
-	err := a.again(ctx, a.log(), "asking the model", func() (err error) {
+	err := a.again(ctx, t.log, "asking the model", func() (err error) {
 		cctx, cancel := context.WithTimeout(ctx, callLimit)
 		defer cancel()
 		res, err = a.Model.Complete(cctx, req)

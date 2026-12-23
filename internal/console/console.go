@@ -139,6 +139,9 @@ type Overview struct {
 	Launch bool `json:"launch"`
 	// AddTasks says whether this viewer may add tasks to a board by hand.
 	AddTasks bool `json:"addTasks,omitempty"`
+	// Desk says the shared problems desk answers under desk/, for the page
+	// to list its problems beside the swarms.
+	Desk bool `json:"desk,omitempty"`
 	// Viewer is who is looking and whether they may change things.
 	Viewer    Viewer         `json:"viewer"`
 	Namespace string         `json:"namespace"`
@@ -187,7 +190,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	v := s.viewer(r)
 	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch && v.CanWrite, AddTasks: s.Launch && s.BoardLog != nil && v.CanWrite,
-		Viewer: v, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
+		Desk: s.Desk != nil, Viewer: v, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
 	svcs, err := s.services(ctx)
 	if err != nil {
 		o.Errors = append(o.Errors, err.Error())

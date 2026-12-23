@@ -5,10 +5,13 @@ name: images
 # GitHub OIDC, and pins each new digest in its deploy/ kustomization so Argo CD
 # rolls out a new Knative revision. The checker image is the exception: it
 # needs the Go toolchain and git at run time, so it has a Dockerfile.
+#
+# A push builds only the images whose code it changed (hack/image-changed.sh),
+# so the other pods keep running. A manual run builds all of them.
 on:
   push:
     branches: [main]
-    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", "deploy/checker/**", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
+    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", "deploy/checker/**", "hack/image-changed.sh", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
   workflow_dispatch:
 
 permissions:
@@ -97,8 +100,24 @@ jobs:
           service_account: ${{ vars.GCP_IMAGE_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v3
         if: steps.exists.outputs.ok == 'true'
-      - name: Build and push with Cloud Native Buildpacks
+      - uses: actions/setup-go@v7
+        if: steps.exists.outputs.ok == 'true' && github.event_name == 'push'
+        with:
+          go-version-file: go.mod
+      - name: Check that its code changed
         if: steps.exists.outputs.ok == 'true'
+        id: code
+        env:
+          IMAGE: ${{ vars.GCP_IMAGE_REPOSITORY }}/${{ matrix.name }}
+          FILES: ${{ matrix.kustomization }} ${{ matrix.values }}
+          NAME: ${{ matrix.name }}
+        run: |
+          state=changed
+          if [ "$GITHUB_EVENT_NAME" = push ]; then state=$(hack/image-changed.sh "$IMAGE" "$FILES" "$NAME"); fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build and push with Cloud Native Buildpacks
+        if: steps.code.outputs.state == 'changed'
         id: image
         env:
           REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
@@ -117,7 +136,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Pin the digest
-        if: steps.exists.outputs.ok == 'true'
+        if: steps.code.outputs.state == 'changed'
         env:
           IMAGE: ${{ steps.image.outputs.image }}
           DIGEST: ${{ steps.image.outputs.digest }}
@@ -152,7 +171,7 @@ jobs:
       - name: Sign, attach the SBOM and scan
         id: supply
         uses: ./.github/actions/sign-and-scan
-        if: steps.exists.outputs.ok == 'true'
+        if: steps.code.outputs.state == 'changed'
         with:
           image: ${{ steps.image.outputs.image }}
           digest: ${{ steps.image.outputs.digest }}
@@ -182,8 +201,24 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_IMAGE_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v3
+      - uses: actions/setup-go@v7
+        if: github.event_name == 'push'
+        with:
+          go-version-file: go.mod
+      - name: Check that its code changed
+        id: code
+        env:
+          IMAGE: ${{ vars.GCP_IMAGE_REPOSITORY }}/flyerbase-checker
+        run: |
+          state=changed
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            state=$(hack/image-changed.sh "$IMAGE" "$VALUES" "flyerbase-checker flyerbase-check-exec flyerbase-lock-assistant" deploy/checker)
+          fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and push
         id: image
+        if: steps.code.outputs.state == 'changed'
         env:
           REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
           REGION: ${{ vars.GCP_REGION }}
@@ -199,6 +234,7 @@ jobs:
           echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Sign, attach the SBOM and scan
         id: supply
+        if: steps.code.outputs.state == 'changed'
         uses: ./.github/actions/sign-and-scan
         with:
           image: ${{ steps.image.outputs.image }}
@@ -208,6 +244,7 @@ jobs:
         if: steps.supply.outputs.scan-result == 'fail'
         run: echo "::error::Critical vulnerabilities with a fix; see the job summary and code scanning" && exit 1
       - name: Pin the digest
+        if: steps.code.outputs.state == 'changed'
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |

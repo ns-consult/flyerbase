@@ -106,6 +106,7 @@ async function loadOverview() {
   renderViewer(overview.viewer || {});
   viewAsVisitor(!!overview.viewer && overview.viewer.canWrite === false);
   renderNav();
+  problemsNav(overview);
   return overview;
 }
 
@@ -123,6 +124,10 @@ async function pageOverview() {
   const o = await loadOverview();
   const inbox = el("div", { class: "empty", text: "Checking what needs a person…" });
   inboxView(o).then((v) => inbox.replaceWith(v)).catch(() => inbox.remove());
+  // The desk's shared problems sit first among the swarms.
+  const problems = el("div", { class: "contents" });
+  const none = o.swarms.length ? null : el("p", { class: "empty", text: "No swarms. Add one under modelgw.swarms in the env's values." });
+  problemCards(o, problems).then((k) => { if (k && none) none.remove(); });
   const counts = {};
   for (const s of o.services) counts[s.state] = (counts[s.state] || 0) + 1;
   show(
@@ -131,15 +136,21 @@ async function pageOverview() {
     errors(o.errors),
     inbox,
     el("h2", { text: "Swarms" }),
-    o.swarms.length ? el("div", { class: "grid" }, o.swarms.map((s) => el("a", { class: "card", href: "#/swarms/" + encodeURIComponent(s.name) },
+    none,
+    el("div", { class: "grid" }, problems, o.swarms.map((s) => el("a", { class: "card", href: "#/swarms/" + encodeURIComponent(s.name) },
       el("h3", {}, state(s.ready === s.members.length ? "ready" : s.ready ? "progressing" : "down"), s.name),
       el("div", { class: "muted", text: `${s.members.length} agents: ${s.members.join(", ")}` }),
       budget(s.budget),
       el("div", { class: "row" }, s.running ? el("span", { class: "pill", text: `${s.running} running` }) : null,
-        ["open", "claimed", "done"].map((k) => el("span", { class: "pill", text: `${s.board[k] || 0} ${k}` })))))) :
-      el("p", { class: "empty", text: "No swarms. Add one under modelgw.swarms in the env's values." }),
+        ["open", "claimed", "done"].map((k) => el("span", { class: "pill", text: `${s.board[k] || 0} ${k}` })))))),
     el("h2", {}, "Services ", el("span", { class: "muted", text: Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") })),
     serviceTable(o.services));
+  if (o.desk) refresh = setInterval(async () => {
+    if (document.visibilityState !== "visible") return;
+    // The cards also say when the lock assistant, a service, is down.
+    const now = await get("api/overview").catch(() => o);
+    problemCards({ ...o, services: now.services }, problems);
+  }, 20000);
 }
 
 async function pageServices() {

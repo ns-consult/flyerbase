@@ -56,6 +56,8 @@ spec:
   replicas: 1
   strategy:
     type: Recreate
+  # The next one waits until this one is done with the spec it is on.
+  progressDeadlineSeconds: {{ add (int64 .Values.lockAssistant.graceSeconds) 600 }}
   selector:
     matchLabels:
       {{- include "fb.selector" $ctx | nindent 6 }}
@@ -67,6 +69,7 @@ spec:
         {{- include "fb.scrape" "8080" | nindent 8 }}
     spec:
       serviceAccountName: lock-assistant
+      terminationGracePeriodSeconds: {{ add (int64 .Values.lockAssistant.graceSeconds) 30 }}
       {{- include "fb.podSecurity" . | nindent 6 }}
       containers:
         - name: lock-assistant
@@ -93,6 +96,7 @@ spec:
             - -sandbox-namespace={{ .Release.Namespace }}
             - -sandbox-ready-timeout={{ .Values.checker.readyTimeout }}
             - -poll={{ .Values.lockAssistant.poll }}
+            - -grace={{ int64 .Values.lockAssistant.graceSeconds }}s
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-lock-assistant") .) | trim | nindent 12 }}
           ports:
@@ -127,6 +131,6 @@ spec:
             sources:
               - serviceAccountToken:
                   audience: flyerbase-auth
-                  expirationSeconds: 3600
+                  expirationSeconds: {{ include "fb.graceTokenSeconds" .Values.lockAssistant.graceSeconds }}
                   path: token
 {{- end }}

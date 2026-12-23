@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -44,6 +46,7 @@ func TestParse(t *testing.T) {
 		{[]string{"-problems", "p1", "-repository", "https://github.com/acme/calc", "-runner", "local"}, "set -auth"},
 		{append([]string{"-poll", "0s"}, base...), "must be positive"},
 		{append([]string{"-retry", "-1s"}, base...), "must be positive"},
+		{append([]string{"-grace", "-1s"}, base...), "-grace -1s can't be negative"},
 		{append(base, "extra"), "unexpected arguments"},
 	} {
 		if _, err := parse(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -57,8 +60,15 @@ func TestParse(t *testing.T) {
 	}
 	w := worker(c, checker.Local{})
 	if w.Repo.URL != "https://github.com/acme/calc" || len(w.Problems) != 2 || len(w.Protected) != 2 || w.Retry != time.Minute ||
-		w.Specs == nil {
+		w.Grace != 0 || w.Specs == nil {
 		t.Fatalf("worker %+v", w)
+	}
+	c.grace = time.Hour
+	if w := worker(c, checker.Local{}); w.Grace != time.Hour {
+		t.Errorf("a worker with a grace of %s, want an hour", w.Grace)
+	}
+	if c, err := parse(append([]string{"-grace", "9s"}, base...)); err != nil || c.grace != 9*time.Second {
+		t.Errorf("-grace 9s is %s, %v", c.grace, err)
 	}
 	if w := worker(c, &checker.Sandbox{}); w.Specs == nil {
 		t.Fatal("the sandbox runner writes no cards")
@@ -159,5 +169,44 @@ func TestRunOnce(t *testing.T) {
 			out.String() != nothing {
 			t.Fatalf("a Data API that refuses the %s: %q, %v", refused, out.String(), err)
 		}
+	}
+}
+
+// Without -once it goes on until it is told to stop.
+func TestRun(t *testing.T) {
+	asked, once := make(chan struct{}), sync.Once{}
+	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		once.Do(func() { close(asked) })
+		_, _ = w.Write([]byte(`{"documents":[]}`))
+	}))
+	t.Cleanup(data.Close)
+	args := append([]string{"-data", data.URL, "-mirror", t.TempDir(), "-addr", "127.0.0.1:0"}, base...)
+	ended := make(chan error, 1)
+	go func() { ended <- run(args, &strings.Builder{}) }()
+	select {
+	case <-asked:
+	case err := <-ended:
+		t.Fatalf("it ended by itself: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("it never looked for hand-ins")
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("it ended by itself: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("it didn't stop")
+	}
+	if err := run(append(args, "-addr", "not an address"), &strings.Builder{}); err == nil {
+		t.Error("an address it can't listen on, no error")
 	}
 }
