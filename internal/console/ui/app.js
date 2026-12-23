@@ -240,36 +240,6 @@ function runsTable(runs, onStop) {
     })));
 }
 
-function launchForm(d, onDone) {
-  const goal = el("textarea", { id: "goal", rows: 2, required: true, maxlength: 4000, placeholder: "Check this week's flyers for double-booked venues" });
-  const done = el("input", { id: "done", maxlength: 2000, placeholder: "Every flyer has a check result" });
-  const role = el("select", { id: "role" }, (d.spec.roles || []).map((r) => el("option", { value: r.name, text: r.name })));
-  const tokens = el("input", { id: "tokens", type: "number", min: 0, step: 1000, placeholder: "no cap" });
-  const msg = el("span", { class: "muted", role: "status" });
-  const btn = el("button", { class: "btn", type: "submit", text: "Launch" });
-  const form = el("form", { class: "launch card" },
-    el("label", { for: "goal", text: "Goal" }), goal,
-    el("div", { class: "launch-row" },
-      el("div", {}, el("label", { for: "done", text: "Done when" }), done),
-      d.spec.lead ? el("div", {}, el("label", { text: "Goes to" }), el("div", { class: "mono", text: `${d.spec.lead.agent} (lead)` }))
-        : el("div", {}, el("label", { for: "role", text: "Goes to role" }), role),
-      el("div", {}, el("label", { for: "tokens", text: "Token cap" }), tokens)),
-    el("div", { class: "row" }, btn, msg));
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    btn.disabled = true; msg.textContent = "Launching…";
-    try {
-      const r = await send("api/swarms/" + encodeURIComponent(d.name) + "/runs",
-        { goal: goal.value, doneWhen: done.value, role: d.spec.lead ? "" : role.value, tokens: Number(tokens.value || 0) });
-      msg.textContent = `Launched ${r.name}. The goal is posted on the board within a few seconds.`;
-      goal.value = ""; done.value = "";
-      onDone();
-    } catch (err) { msg.textContent = "Could not launch: " + err.message; }
-    btn.disabled = false;
-  });
-  return form;
-}
-
 function feedLine(a, fresh) {
   return el("div", { class: "k-" + a.kind + (fresh ? " new" : "") },
     el("time", { text: clock(a.time) }),
@@ -324,7 +294,8 @@ async function pageSwarm(name, taskId) {
     errors(d.errors),
     budget(d.budget),
     el("h2", { text: "Runs" }),
-    overview.launch ? launchForm(d, refreshRuns) : el("p", { class: "muted", text: overview.viewer && overview.viewer.canWrite === false
+    overview.launch ? el("details", { class: "starter", open: d.runs.length ? false : "open" },
+      el("summary", { text: "Start a run" }), launchForm(d, refreshRuns)) : el("p", { class: "muted", text: overview.viewer && overview.viewer.canWrite === false
       ? "Only the owner can start and stop runs. You are seeing the public view." : "Launching is off in this console (console.runs.enabled)." }),
     runsView(d.runs),
     el("div", { class: "row maptitle" }, el("h2", { text: "Map" }), adder), tmap.root,
