@@ -16,7 +16,7 @@ const stateName = Object.fromEntries(states);
 const seatName = { house: "house agent", own: "own agent", person: "person" };
 const reasonText = {
   "no-spec": "The planner drafts its tests next", "lock-waiting": "Tests wait for a lock",
-  "spec-seems-wrong": "The spec seems wrong", "over-attempts": "Out of tries",
+  "spec-seems-wrong": "The spec seems wrong", "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
 };
 
@@ -179,6 +179,8 @@ function attemptRow(a, n) {
     el("span", { class: "muted", text: [who(a), a.model, a.tokens ? tok(a.tokens) + " tokens" : "", at].filter(Boolean).join(" · ") }),
     a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
     a.verdict ? el("span", { text: "Verdict: " + a.verdict }) : null,
+    // Which checks refused it: the desk tells whoever made the hand-in.
+    (a.failed || []).map((f) => el("span", { text: `Didn't pass ${f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.handin ? el("span", {}, "Hand-in: ", safeLink(a.handin, a.handin)) : null);
 }
 

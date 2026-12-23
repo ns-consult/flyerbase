@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -166,7 +167,8 @@ func TestTrack(t *testing.T) {
 		"author": "alice", "patch": pubRepo + "/pull/1", "createdAt": stamp(w.now())}))
 	stays("alice's hand-ins that don't count")
 	w.verdict(l, h, "pass")
-	moved("the checker passes it", "t1", FeedTask{State: StateVerified, From: StateChecking, By: byChecker, At: w.logged("verdicts/" + h)})
+	moved("the checker passes it", "t1", FeedTask{State: StateVerified, From: StateChecking, By: byChecker, At: w.logged("verdicts/" + h),
+		Attention: []string{NeedsMerge}})
 	w.write(olivia, update("tasks/t1", map[string]any{"status": "done"}))
 	moved("it merges", "t1", FeedTask{State: StateMerged, From: StateVerified, At: *w.written("tasks/t1").UpdateTime})
 	w.write(olivia, update("tasks/t1", map[string]any{"title": "Double it"}))
@@ -271,7 +273,10 @@ func TestTrackTwoAtOnce(t *testing.T) {
 	w.next(bob)
 	err = between(func() {
 		n++
-		w.write(deskClaims, update("feeds/p1", map[string]any{"tasks": map[string]any{}}))
+		// Another task each time: writing the same feed again changes nothing.
+		w.write(deskClaims, update("feeds/p1", map[string]any{"tasks": map[string]FeedTask{
+			fmt.Sprintf("x%d", n): {State: StateOpen, At: w.now()},
+		}}))
 	}).Track(ctx, "p1")
 	if status(err) != http.StatusConflict || n != tries {
 		t.Fatalf("one that always loses tried %d times: %v", n, err)

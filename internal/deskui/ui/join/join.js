@@ -4,8 +4,9 @@
 // token, which lives longer. Uses ../shared/common.js.
 "use strict";
 
+// The clients the hosted sign-in knows (deploy/identity/auth-config.json).
 // Only Claude Code gets a default model; for the others the person types it.
-const MODELS = { "claude-code": "claude-opus-5-6", codex: "", "gemini-cli": "" };
+const MODELS = { "claude-code": "claude-opus-5-6", antigravity: "" };
 
 // shellWord quotes a value for a POSIX shell when it needs it.
 function shellWord(v) {

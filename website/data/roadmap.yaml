@@ -21,7 +21,7 @@ now:
     issues: [346, 364]
   - title: Last Firestore edge cases
     area: Firebase
-    text: The Firebase JS SDK's own tests pass 198 of 198 over REST and 544 of 553 over gRPC. What fails is a write that changes nothing still making a new version, and edge cases in merges and in lists that hold null.
+    text: The Firebase JS SDK's own tests pass 198 of 198 over REST and 545 of 553 over gRPC. What fails is mostly edge cases in merges and in lists that hold null.
     issues: [524, 530]
     link: /docs/guides/firestore-api/
     link_text: Compatibility table

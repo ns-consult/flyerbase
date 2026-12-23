@@ -28,6 +28,10 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 `If-Match: <version>` to write only if the document is still at that version.
 `If-Match: 0` means the document must not exist yet.
 
+A write that leaves the document's fields and their types as they were is
+checked like any other, but adds no event: triggers don't run, listeners hear
+nothing, and the answer has the document's current `version` and `eventId`.
+
 | Status | When |
 |---|---|
 | 400 | The path is not a document path, the body is not JSON, or the document does not fit its collection's schema |
@@ -368,7 +372,10 @@ order.
 - **All or nothing.** Every write is authorized as it would be alone. If any is
   denied, invalid or out of date, nothing is written. The events are appended
   with JetStream atomic batch publish (NATS 2.12+), so the log holds all of them,
-  with consecutive sequences, or none.
+  with consecutive sequences, or none. A write that changes nothing isn't in
+  the log: it becomes a read check (below), so the batch still commits only if
+  that document stays as it was. If no write changes anything, `transactionId`
+  is empty.
 - **Projection.** Every event of a batch carries `transactionid` and
   `transactionsize` ([events](events.md)). The materializer never ends a database
   transaction inside a batch, so queries and reads see all of it or none.
@@ -433,7 +440,9 @@ sends one key per queued write.
    - `update` and `delete` are checked against the current document, with
      `updateMask` in the context. `PUT` over an existing document counts as an
      update, with the mask set to the fields that changed.
-4. It appends a `document.v1.*` event with `If-Match`-style concurrency. The event
+4. If nothing would change, it asks the log's leader whether the document is
+   still at the version it read, and answers with that version. Otherwise it
+   appends a `document.v1.*` event with `If-Match`-style concurrency. The event
    records the caller, the ruleset revision that allowed the write, the old and
    new data, and the mask. The commit sequence becomes the new version.
 

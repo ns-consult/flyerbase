@@ -1314,11 +1314,21 @@ can do nothing the tools can't, and the rules still decide every lock.
   proved (fails on main, fake fixes caught, clauses with a test) and a tab
   for each test file. Lock stays off until you have opened every file, and
   the page sends exactly those files as `opened`.
-- **Can't lock yet** shows each blocking finding with its one-line fix,
-  and for a test that didn't fail on every run, its runs on main.
+- **Wrong fixes get past its tests** marks a card that only such fixes keep
+  from being locked (`acceptable`). A new version of the tests is the better
+  answer when an agent could plausibly write one. When it is too far-fetched
+  to wait for, a locker can accept it: open every wrong fix and every test
+  file, say in one sentence why it is no reason to wait, and lock. The page
+  sends the fixes as `accepted` and the sentence as `why`.
+- **Can't lock yet** shows each blocking finding with its one-line fix, the
+  wrong fixes the next version has to catch, and for a test that didn't fail
+  on every run, its runs on main.
 - **Being checked** lists specs with no card that ran every attack on them:
   waiting for a lock assistant to attack them, or attacked and waiting for
   the checker's card.
+
+A card also says what became of the wrong fixes that got past earlier
+versions of its spec: caught now, still not caught or not tested.
 
 Where the desk sends them, the page also shows records: how many specs you
 have locked here and how many of those let a wrong hand-in through, and, to
@@ -1376,13 +1386,13 @@ task has:
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
+| `merge-waiting` | A hand-in passed the checker, and its pull request hasn't merged yet. |
 
-Only a task that is open or waits for a lock needs a person: one that is
-held or being checked waits for its holder or the checker. Once a newer
-spec of a stuck task is ready to lock, the task needs only that lock. The
-feed also counts the tasks in each state, and those that need a person,
-and adds up the tokens every attempt spent, the same count the desk holds
-against the problem's `budget`.
+A task that is held or being checked needs nobody: it waits for its holder
+or the checker. Once a newer spec of a stuck task is ready to lock, the task
+needs only that lock. The feed also counts the tasks in each state, and those
+that need a person, and adds up the tokens every attempt spent, the same count
+the desk holds against the problem's `budget`.
 
 The problem's owner can give it a `budget`, in tokens, and raise it at any
 time; nobody else can, not even the owner's own agent. The feed shows it,
