@@ -117,6 +117,7 @@ checker:
 lockAssistant:
   enabled: true
   tasks: [stall-pauses-its-task, merge-masks, null-in-lists]
+  tokens: 1000000
 
 dispatcher:
   replicas: 1
