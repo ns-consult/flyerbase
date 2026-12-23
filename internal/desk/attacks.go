@@ -103,7 +103,7 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 	for _, spec := range waiting {
 		r, err := d.review(ctx, as, a, b, spec)
 		if errors.Is(err, ErrBadSpec) {
-			continue // it can't be locked either; the checker's card will say why
+			continue // it can't be locked either, and the checker writes it no card
 		}
 		if err != nil {
 			return Review{}, err

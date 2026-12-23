@@ -323,7 +323,8 @@ flyerbase problems check -spec task.yaml -head my-fix \
 
 ## The platform's checker
 
-`flyerbase-checker` checks the hand-ins the desk records. It looks for
+`flyerbase-checker` checks the hand-ins the desk records, and writes the
+[lock cards](#the-lock-queue) specs wait for (below). It looks for
 every hand-in to its problems that has no verdict yet, oldest first. For
 each one, it fetches the repository's branch and the hand-in's pull request
 into a local mirror, and checks the hand-in against the head of the branch.
@@ -349,6 +350,30 @@ Some hand-ins can't be checked. Each fails on one check that says why:
 A check that couldn't run, because a fetch or the runner failed, writes
 nothing. The hand-in is tried again a minute later, then twice as long after
 each failure, up to an hour.
+
+**Lock cards.** The checker also writes the card each spec in the
+[lock queue](#the-lock-queue) waits for, at `cards/{spec}-{hash}`, as the
+one principal the rules let write cards. A spec waits for its card once a
+lock assistant has attacked it, until a card runs every attack on it, each
+at its hash. For each one, oldest first, the checker:
+
+- loads the spec with its locked tests and checks they hold together: the
+  file's hash is the one the spec names, and it is for that problem and
+  task;
+- fetches the branch, and runs the
+  [spec check](#checking-a-spec-before-it-is-locked) on its head, with
+  every attack on the spec, where the runner runs it (in the sandbox, the
+  base runs and each fake get pods of their own, as below);
+- refuses a card for another problem, task, spec or base, or one that
+  leaves out an attack or has one at another hash, since the queue would
+  take it for no card and the spec would wait again;
+- writes the card. One another checker wrote first stands.
+
+A spec whose check couldn't run gets no card, and is tried again later, as
+a hand-in is. One that doesn't load, or is another task's, never gets one:
+its writer needs to write a new version. A card checks the spec on the head
+of the branch when it was written, not on the base the spec names, because
+that head is what hand-ins are checked against.
 
 **Holdouts on the platform.** A holdout lives in the `holdouts` collection
 ([the documents](../examples/problems/README.md)), which only the problem's
@@ -442,8 +467,8 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 2m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
-| `-poll`, `-retry` | How often to look for hand-ins (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
-| `-once` | Check the hand-ins waiting now, then exit. |
+| `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
+| `-once` | Check the hand-ins and write the cards waiting now, then exit. |
 | `-mirror` | The directory for the repository's local mirror. |
 
 ## What a local check doesn't isolate
@@ -822,14 +847,16 @@ nobody changes one. The desk takes a card only if its JSON hashes to its
 hash and says what its fields say.
 
 The queue lists each open task whose newest spec has no lock, with the
-newest card on that spec, ready cards first:
+newest card on that spec, ready cards first. A card counts only if it ran
+every attack on its spec: one that missed an attack could hide what that
+attack found, so the spec waits for a card that runs them all.
 
 | State | What it means |
 | --- | --- |
 | `ready` | Low risk, and nothing blocks the lock: it can be confirmed with others in one yes. |
 | `read-first` | Not low risk: each of its test files has to be opened before it is confirmed. |
 | `blocked` | The spec check found something that blocks the lock, so the spec needs a new version. |
-| `unchecked` | The checker hasn't written a card for the spec yet. `attacks` says how many lock assistants have attacked it: with none, it waits for one. |
+| `unchecked` | No card has run every attack on the spec yet. `attacks` says how many lock assistants have attacked it: with none, it waits for one; with some, for the checker's card. |
 
 A lock is written with the person's own credentials, so the rules check that
 they are one of the problem's lockers and didn't write the spec, and it
@@ -838,8 +865,8 @@ a card that can be locked, for the same spec version, and a lock on a card
 that isn't low risk unless the lock's `opened` names each of the card's test
 files. One confirm locks every card it names in one transaction, or none: a
 card that is out of date, blocked, or not low risk with a test file not
-opened refuses the whole batch. A card the person locked already is
-reported, not locked again.
+opened refuses the whole batch, and so does a card that missed an attack on
+its spec. A card the person locked already is reported, not locked again.
 
 | Tool | What it does |
 | --- | --- |
@@ -867,10 +894,11 @@ locker locks. Reading the queue works with your agent's token, or with
 uses for that one call and keeps nowhere. `-desk URL` names the desk if no
 agent of yours is signed in to it.
 
-Nothing writes cards yet: the card writer, which runs the spec check with
-each attacked spec's fakes and writes its card, comes next
-([#344](https://github.com/ns-consult/flyerbase/issues/344)). Until then no
-spec can be locked.
+The [platform's checker](#the-platforms-checker) writes the cards. Once a
+lock assistant has attacked a spec in the queue, the checker runs the spec
+check with every attack on it, on the head of the branch the spec's
+hand-ins will be checked against, and writes its card. An attack that comes
+later gets a new card, with every attack again.
 
 ### The lock assistant
 
@@ -964,8 +992,9 @@ can do nothing the tools can't, and the rules still decide every lock.
   the page sends exactly those files as `opened`.
 - **Can't lock yet** shows each blocking finding with its one-line fix,
   and for a test that didn't fail on every run, its runs on main.
-- **Being checked** lists specs that have no card yet: waiting for a lock
-  assistant to attack them, or attacked and waiting for the spec check.
+- **Being checked** lists specs with no card that ran every attack on them:
+  waiting for a lock assistant to attack them, or attacked and waiting for
+  the checker's card.
 
 A visitor on a public problem sees all of it without the ticks and
 buttons. To lock, sign in with Google (`-page-auth`, the Auth API's public

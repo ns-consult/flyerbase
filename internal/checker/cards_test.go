@@ -1,0 +1,451 @@
+package checker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/query"
+)
+
+// The desk, and reviewer and critic, house agents that attack specs as
+// lock assistants, on models of two families.
+var (
+	deskToken = caller.Claims{Sub: "flyerbase-desk", Kind: "workload", Roles: []string{"desk"}}
+	reviewer  = caller.Claims{Sub: "reviewer", Kind: "agent", AgentRev: "gpt-5.1", Scope: "problems:read"}
+	critic    = caller.Claims{Sub: "critic", Kind: "agent", AgentRev: "gemini-3-pro", Scope: "problems:read"}
+)
+
+// specs runs the spec checks for the cards and keeps each job; check,
+// when set, runs in place of the local spec check.
+type specs struct {
+	Local
+	mu    sync.Mutex
+	jobs  []SpecJob
+	check func(SpecJob) (*problems.Card, error)
+}
+
+func (s *specs) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error) {
+	s.mu.Lock()
+	s.jobs = append(s.jobs, j)
+	check := s.check
+	s.mu.Unlock()
+	if check != nil {
+		return check(j)
+	}
+	return s.Local.SpecCheck(ctx, j)
+}
+
+func (s *specs) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.jobs)
+}
+
+// madeUp is the card a spec check of j would write if it found nothing,
+// made up without running anything.
+func madeUp(j SpecJob) *problems.Card {
+	c := &problems.Card{Task: j.Spec.Metadata.Name, Problem: j.Spec.Spec.Problem, Lockable: true,
+		Risk: problems.Risk{Level: problems.RiskLow}, Base: j.Base, Spec: problems.SpecDigest{SHA256: j.Spec.SHA256},
+		AllowedPaths: j.Spec.Spec.AllowedPaths, Runs: problems.DefaultRuns}
+	for _, f := range j.Spec.Spec.Tests.Files {
+		c.Spec.Tests = append(c.Spec.Tests, problems.FileDigest{Path: f.Path, SHA256: f.SHA256})
+	}
+	for _, a := range j.Attacks {
+		c.Assistants = append(c.Assistants, problems.AssistantCheck{Attack: a.ID, Hash: a.Hash, Agent: a.Assistant, Model: a.Model})
+	}
+	return c
+}
+
+// cardsWorld is newWorld with open task t2, whose spec s2 the house agent
+// drafted and nobody has locked, and house agents reviewer and critic.
+// The worker writes cards with specs, which runs them locally.
+func cardsWorld(t *testing.T) (*world, *specs) {
+	t.Helper()
+	w := newWorld(t, nil)
+	w.write(olivia, dataapi.BatchWrite{Op: "update", Path: "problems/p1", UpdateMask: []string{"houseAgents"},
+		Data: map[string]any{"houseAgents": []any{"house", "reviewer", "critic"}}})
+	w.write(olivia, create("tasks/t2", map[string]any{"problem": "p1", "title": "Double, again", "contentHash": sha("t2"),
+		"status": "open", "createdAt": w.stamp(5)}))
+	w.spec("t2", "s2", specBody("t2", ""))
+	s := &specs{Local: Local{Checker: problems.Checker{TempDir: t.TempDir()}}}
+	w.worker.Specs = s
+	return w, s
+}
+
+// patch is the diff that changes the base's calc/double.go to body.
+func (w *world) patch(body string) string {
+	w.t.Helper()
+	writeFile(w.t, w.remote, "calc/double.go", body)
+	d := git(w.t, w.remote, "diff")
+	git(w.t, w.remote, "checkout", "-q", "--", "calc/double.go")
+	return d + "\n"
+}
+
+// attack has who attack spec through the desk with fakes: versions of
+// calc/double.go by name.
+func (w *world) attack(who caller.Claims, spec string, fakes map[string]string) problems.AttackRecord {
+	w.t.Helper()
+	var atk problems.Attack
+	for _, name := range slices.Sorted(maps.Keys(fakes)) {
+		atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: name, Kind: problems.FakeOther, Patch: w.patch(fakes[name])})
+	}
+	d := &desk.Desk{Data: as(w.url, deskToken), Now: w.now}
+	rec, err := d.Attack(context.Background(), as(w.url, who), desk.Assistant{Agent: who.Sub, Model: who.AgentRev}, "p1", spec, atk)
+	if err != nil {
+		w.t.Fatalf("%s attacks %s: %v", who.Sub, spec, err)
+	}
+	return rec
+}
+
+func (w *world) cards(want int) {
+	w.t.Helper()
+	n, err := w.worker.Cards(context.Background())
+	if err != nil || n != want {
+		w.t.Fatalf("Cards wrote %d cards, %v; want %d", n, err, want)
+	}
+}
+
+// queued is task's entry in p1's lock queue, as olivia reads it.
+func (w *world) queued(task string) desk.QueueCard {
+	w.t.Helper()
+	q, err := (&desk.Desk{Data: as(w.url, deskToken), Now: w.now}).Locks(context.Background(), as(w.url, olivia), "olivia", "p1")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	for _, c := range q.Cards {
+		if c.Task == task {
+			return c
+		}
+	}
+	w.t.Fatalf("task %s isn't in the queue %+v", task, q.Cards)
+	return desk.QueueCard{}
+}
+
+// cardsOn are the cards written for spec, by their bodies.
+func (w *world) cardsOn(spec string) []problems.Card {
+	w.t.Helper()
+	docs, err := w.reader.Query(context.Background(), query.Query{Collection: "cards",
+		Where: []query.Filter{{Field: "spec", Op: "==", Value: spec}}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var out []problems.Card
+	for _, d := range docs {
+		var c problems.Card
+		if err := json.Unmarshal([]byte(str(d.Data, "body")), &c); err != nil {
+			w.t.Fatal(err)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func attackIDs(c problems.Card) []string {
+	var ids []string
+	for _, a := range c.Assistants {
+		ids = append(ids, a.Attack)
+	}
+	return ids
+}
+
+// Once a lock assistant has attacked a spec, the checker runs the spec
+// check with the attack on the head of the branch and writes the card,
+// which the queue then shows. A later attack gets a card with every
+// attack, on the head the branch has moved to.
+func TestCheckerWritesCards(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.cards(0) // s2 waits for an attack, not a card
+	if s.count() != 0 {
+		t.Fatalf("%d spec checks before any attack", s.count())
+	}
+	a1 := w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	if e := w.queued("t2"); e.State != desk.CardUnchecked || e.Attacks != 1 {
+		t.Fatalf("t2 before its card %+v", e)
+	}
+	w.cards(1)
+	head := git(t, w.remote, "rev-parse", "main")
+	j := s.jobs[0]
+	if j.Base != head || j.Repo != w.worker.Repo.Dir || j.Spec.SHA256 != sha(specBody("t2", "")) || len(j.Attacks) != 1 || j.Attacks[0].ID != a1.ID {
+		t.Fatalf("the spec check's job %+v", j)
+	}
+	e := w.queued("t2")
+	if e.State != desk.CardReady || e.Attacks != 1 || !strings.HasPrefix(e.Card, "s2-") {
+		t.Fatalf("t2 with its card %+v", e)
+	}
+	cs := w.cardsOn("s2")
+	if len(cs) != 1 {
+		t.Fatalf("%d cards on s2", len(cs))
+	}
+	c := cs[0]
+	if c.Base != head || c.Task != "t2" || !c.Lockable || c.Runner.Kind != "local" || len(c.Fakes) != 1 || !c.Fakes[0].Caught ||
+		c.Fakes[0].Attack != a1.ID || !slices.Equal(attackIDs(c), []string{a1.ID}) {
+		t.Fatalf("s2's card %+v", c)
+	}
+	w.cards(0) // its card runs every attack
+	if s.count() != 1 {
+		t.Fatalf("%d spec checks, want 1", s.count())
+	}
+	if len(w.worker.later) != 0 {
+		t.Fatalf("still waiting on %v", w.worker.later)
+	}
+
+	// The branch moves on, and critic finds a fake the tests let through:
+	// the new card runs both attacks on the new head, and blocks the lock.
+	writeFile(t, w.remote, "README.md", "calc\n")
+	git(t, w.remote, "add", "-A")
+	git(t, w.remote, "commit", "-q", "-m", "readme")
+	head2 := git(t, w.remote, "rev-parse", "main")
+	a2 := w.attack(critic, "s2", map[string]string{"inputs": fakeDouble})
+	w.cards(1)
+	e = w.queued("t2")
+	if e.State != desk.CardBlocked || e.Attacks != 2 || e.Blocking == 0 {
+		t.Fatalf("t2 after critic's attack %+v", e)
+	}
+	var newest problems.Card
+	for _, c := range w.cardsOn("s2") {
+		if c.Base == head2 {
+			newest = c
+		}
+	}
+	ids := []string{a1.ID, a2.ID}
+	got := attackIDs(newest)
+	slices.Sort(ids)
+	slices.Sort(got)
+	if newest.Lockable || !slices.Equal(got, ids) || len(newest.Fakes) != 2 ||
+		!slices.ContainsFunc(newest.Findings, func(f problems.Finding) bool { return f.Kind == problems.FindFakePasses && f.Blocks }) {
+		t.Fatalf("s2's card after critic's attack %+v", newest)
+	}
+	w.cards(0)
+}
+
+// A card the runner made for another problem, task, spec or base, or that
+// leaves out an attack or names one at another hash, is never written:
+// the spec would wait for its card again.
+func TestCardWriterDistrustsTheRunner(t *testing.T) {
+	w, s := cardsWorld(t)
+	a1 := w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	w.attack(critic, "s2", map[string]string{"plus-one": wrongDouble})
+	for _, c := range []struct {
+		name string
+		edit func(*problems.Card) *problems.Card
+	}{
+		{"no card", func(*problems.Card) *problems.Card { return nil }},
+		{"another problem", func(c *problems.Card) *problems.Card { c.Problem = "p2"; return c }},
+		{"another task", func(c *problems.Card) *problems.Card { c.Task = "t1"; return c }},
+		{"another spec", func(c *problems.Card) *problems.Card { c.Spec.SHA256 = sha("another spec"); return c }},
+		{"another base", func(c *problems.Card) *problems.Card { c.Base = strings.Repeat("0", 40); return c }},
+		{"an attack left out", func(c *problems.Card) *problems.Card {
+			c.Assistants = slices.DeleteFunc(c.Assistants, func(a problems.AssistantCheck) bool { return a.Attack == a1.ID })
+			return c
+		}},
+		{"an attack at another hash", func(c *problems.Card) *problems.Card {
+			for i := range c.Assistants {
+				if c.Assistants[i].Attack == a1.ID {
+					c.Assistants[i].Hash = sha("another attack")
+				}
+			}
+			return c
+		}},
+	} {
+		s.check = func(j SpecJob) (*problems.Card, error) { return c.edit(madeUp(j)), nil }
+		w.advance(2 * time.Hour) // past any wait
+		before := s.count()
+		w.cards(0)
+		if s.count() != before+1 {
+			t.Fatalf("%s: the spec check didn't run", c.name)
+		}
+		if n := len(w.cardsOn("s2")); n != 0 {
+			t.Fatalf("%s: %d cards written", c.name, n)
+		}
+	}
+	s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+	w.advance(2 * time.Hour)
+	w.cards(1)
+}
+
+// A spec whose check can't run waits a minute, then twice as long after
+// each failure, as a hand-in does; one that doesn't load, or is another
+// task's, gets no card and is never checked.
+func TestCardWriterRetries(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	s.check = func(SpecJob) (*problems.Card, error) { return nil, errors.New("no sandbox became ready") }
+	w.cards(0)
+	w.cards(0)
+	if n := s.count(); n != 1 {
+		t.Fatalf("%d tries in the first minute", n)
+	}
+	w.advance(time.Minute)
+	w.cards(0)
+	w.advance(time.Minute)
+	w.cards(0)
+	if n := s.count(); n != 2 {
+		t.Fatalf("%d tries in three minutes, want 2: the second wait is two minutes", n)
+	}
+	s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+	w.advance(time.Minute)
+	w.cards(1)
+	if len(w.worker.later) != 0 {
+		t.Fatalf("still waiting on %v", w.worker.later)
+	}
+
+	// Task t3's spec doesn't load, t4's is task t9's, t5's problem p2's,
+	// and t6's file isn't the one its hash names.
+	for i, id := range []string{"t3", "t4", "t5", "t6"} {
+		w.write(olivia, create("tasks/"+id, map[string]any{"problem": "p1", "title": "Bad spec " + id, "contentHash": sha(id),
+			"status": "open", "createdAt": w.stamp(10 + i)}))
+	}
+	w.spec("t3", "s3", "apiVersion: [not a spec\n")
+	w.spec("t4", "s4", specBody("t9", ""))
+	w.spec("t5", "s5", strings.Replace(specBody("t5", ""), "problem: p1", "problem: p2", 1))
+	w.specAs("t6", "s6", sha("another file"), specBody("t6", ""), lockedTest)
+	for _, id := range []string{"s3", "s4", "s5"} {
+		w.attack(reviewer, id, map[string]string{"plus-one": wrongDouble})
+	}
+	// The desk records no attack on a spec whose file isn't its hash's,
+	// so this one is written as if it had.
+	atk := problems.Attack{Fakes: []problems.AttackFake{{Name: "plus-one", Kind: problems.FakeOther, Patch: w.patch(wrongDouble)}}}
+	body, hash, err := atk.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.write(deskToken, create("attacks/s6-reviewer", map[string]any{"problem": "p1", "task": "t6", "spec": "s6",
+		"specHash": sha("another file"), "assistant": "reviewer", "model": reviewer.AgentRev, "fakes": 1, "flags": 0,
+		"body": body, "hash": hash, "createdAt": w.stamp(20)}))
+	before := s.count()
+	w.cards(0)
+	if s.count() != before {
+		t.Fatalf("%d spec checks of specs that can't be checked", s.count()-before)
+	}
+	for _, id := range []string{"s3", "s4", "s5", "s6"} {
+		if n := len(w.cardsOn(id)); n != 0 {
+			t.Fatalf("%d cards for %s, which can't be checked", n, id)
+		}
+		if _, ok := w.worker.later["specs/"+id]; !ok {
+			t.Fatalf("%s isn't waiting: %v", id, w.worker.later)
+		}
+	}
+}
+
+// A branch the checker can't fetch writes no card, and the spec waits.
+func TestCardWriterNeedsTheBranch(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+	w.worker.Repo.Branch = "gone"
+	w.cards(0)
+	if n := len(w.cardsOn("s2")); n != 0 || s.count() != 0 {
+		t.Fatalf("%d cards on s2 after %d spec checks", n, s.count())
+	}
+	if _, ok := w.worker.later["specs/s2"]; !ok {
+		t.Fatalf("s2 isn't waiting: %v", w.worker.later)
+	}
+	w.worker.Repo.Branch = ""
+	w.advance(time.Minute)
+	w.cards(1)
+}
+
+// A problem the checker can't read is an error.
+func TestCardWriterCantRead(t *testing.T) {
+	w, _ := cardsWorld(t)
+	w.worker.Data = as(w.url+"/nope", checkerToken)
+	if n, err := w.worker.Cards(context.Background()); err == nil || n != 0 {
+		t.Fatalf("Cards wrote %d, %v: want an error", n, err)
+	}
+}
+
+// Run checks hand-ins and writes cards until it is stopped.
+func TestWorkerRun(t *testing.T) {
+	w, s := cardsWorld(t)
+	pullRequest(t, w.remote, 1, rightDouble)
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		w.worker.Run(ctx, 10*time.Millisecond)
+		close(done)
+	}()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		_, err := w.reader.Get(context.Background(), "verdicts/h1")
+		if err == nil && len(w.cardsOn("s2")) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no verdict (%v) or no card after a minute", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}
+
+// A card another checker wrote first stands, and this one forgets the
+// spec.
+func TestCardWriterLosesTheRace(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		c := madeUp(j)
+		p, data, err := desk.CardDoc(*c, "s2", w.now())
+		if err != nil {
+			return nil, err
+		}
+		w.write(checkerToken, create(p, data))
+		return c, nil
+	}
+	w.cards(0)
+	if n := len(w.cardsOn("s2")); n != 1 {
+		t.Fatalf("%d cards on s2", n)
+	}
+	if len(w.worker.later) != 0 {
+		t.Fatalf("still waiting on %v", w.worker.later)
+	}
+}
+
+// With no spec runner, the worker writes no card.
+func TestCardWriterNeedsASpecRunner(t *testing.T) {
+	w, _ := cardsWorld(t)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	w.worker.Specs = nil
+	w.cards(0)
+	if n := len(w.cardsOn("s2")); n != 0 {
+		t.Fatalf("%d cards on s2", n)
+	}
+}
+
+func TestRepoHead(t *testing.T) {
+	remote := newRemote(t, nil)
+	r := &Repo{URL: repoURL, Remote: remote, Dir: filepath.Join(t.TempDir(), "mirror")}
+	head, err := r.Head(context.Background())
+	if err != nil || head != git(t, remote, "rev-parse", "main") {
+		t.Fatalf("head %s, %v", head, err)
+	}
+	git(t, remote, "checkout", "-q", "-b", "next")
+	writeFile(t, remote, "next.txt", "next\n")
+	git(t, remote, "add", "-A")
+	git(t, remote, "commit", "-q", "-m", "next")
+	git(t, remote, "checkout", "-q", "main")
+	r.Branch = "next"
+	if head, err = r.Head(context.Background()); err != nil || head != git(t, remote, "rev-parse", "next") {
+		t.Fatalf("head of next %s, %v", head, err)
+	}
+	r.Branch = "gone"
+	if _, err := r.Head(context.Background()); err == nil {
+		t.Fatal("the head of a branch the remote doesn't have")
+	}
+}

@@ -57,13 +57,9 @@ func (r *Repo) Fetch(ctx context.Context, n int) (base, head string, err error) 
 	if err := r.init(ctx); err != nil {
 		return "", "", err
 	}
-	branch := r.Branch
-	if branch == "" {
-		branch = "main"
-	}
 	pull := "refs/flyerbase/pull/" + strconv.Itoa(n)
 	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(),
-		"+refs/heads/"+branch+":refs/flyerbase/base",
+		"+refs/heads/"+r.branch()+":refs/flyerbase/base",
 		"+refs/pull/"+strconv.Itoa(n)+"/head:"+pull); err != nil {
 		if strings.Contains(err.Error(), "couldn't find remote ref refs/pull/") {
 			return "", "", fmt.Errorf("%w: %s has no pull request %d", ErrNoPullRequest, strings.TrimSuffix(r.URL, "/"), n)
@@ -77,6 +73,26 @@ func (r *Repo) Fetch(ctx context.Context, n int) (base, head string, err error) 
 		return "", "", err
 	}
 	return base, head, nil
+}
+
+// Head brings the branch into the mirror and returns its head: the base
+// a spec check runs on, as the spec's hand-ins will be checked.
+func (r *Repo) Head(ctx context.Context) (string, error) {
+	if err := r.init(ctx); err != nil {
+		return "", err
+	}
+	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(),
+		"+refs/heads/"+r.branch()+":refs/flyerbase/base"); err != nil {
+		return "", err
+	}
+	return r.commit(ctx, "refs/flyerbase/base")
+}
+
+func (r *Repo) branch() string {
+	if r.Branch != "" {
+		return r.Branch
+	}
+	return "main"
 }
 
 func (r *Repo) remote() string {
