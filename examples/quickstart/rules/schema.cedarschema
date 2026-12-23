@@ -1,0 +1,46 @@
+// The quickstart's rules schema: people, and one collection of notes.
+// `flyerbase-emulator -types notes=Note` maps the notes collection to Note,
+// so a document's fields are the entity's attributes.
+
+entity Team;
+entity User in [Team] = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Agent = {
+  roles: Set<String>,
+  scopes: Set<String>,
+  hops: Long,
+  revision: String,
+  onBehalfOf?: String,
+};
+entity Workload = {
+  roles: Set<String>,
+};
+
+entity Collection;
+entity Note in [Collection] = {
+  owner: User,
+  text: String,
+  shared?: Bool,
+};
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+  hops?: Long,
+  onBehalfOf?: String,
+};
+
+action get, list appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Note],
+  context: RequestContext,
+};
+action create, update, delete appliesTo {
+  principal: [User, Agent, Workload],
+  resource: [Note],
+  context: RequestContext,
+};

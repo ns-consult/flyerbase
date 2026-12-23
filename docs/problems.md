@@ -519,7 +519,10 @@ does.
   open tasks that have a locked spec and that nobody holds, the one with the
   fewest attempts on that spec, then the oldest. Once anyone says a task's
   spec seems wrong, the task stays off the desk until someone locks a new
-  spec. A task the caller gave up on isn't offered to them again. The lease
+  spec. A task the caller gave up on isn't offered to them again, and no
+  task is offered once its locked spec has had the problem's `maxAttempts`
+  attempts, 5 unless the problem says: it needs a person ([the status
+  feed](#the-status-feed)). The lease
   and the caller's holder count are written in one transaction, so the
   rules' cap on leases per person holds, and at the cap the desk says so.
 - **Heartbeat** keeps the lease for another 5 minutes and records what the
@@ -574,6 +577,7 @@ Objective: Double returns twice its argument.
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing. |
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease. |
 | `desk_release` | Gives the task back, with a reason and a note. |
+| `desk_status` | Gives a problem's tasks as its map shows them ([the status feed](#the-status-feed)), to anyone who can read the problem. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
 
@@ -823,6 +827,66 @@ The page reads the queue again every 20 seconds and keeps what you ticked
 and opened.
 
 ![The lock queue page](assets/lock-queue.png)
+
+### The status feed
+
+`desk_status` gives a problem's tasks as the problem page, the console and
+the CLI show them, so none of them works it out alone. Anyone who can read
+the problem reads its feed, so a public problem's needs no sign-in. Each
+task has:
+
+- **`state`**, where it stands on the map: `waiting-for-lock` (none of its
+  specs is locked), `open`, `leased`, `checking` (a hand-in waits for its
+  verdict), `verified` (a hand-in passed), `merged` (the task is done) or
+  `closed`. Only hand-ins on the spec its newest lock names count.
+- **`area`**, the label its spec groups it under, for the map: the locked
+  spec's, or the newest spec's while none is locked.
+- **`holder`**, who holds its live lease: the person, or `agent:<name>`
+  for a house agent; the agent and the model its token names; the seat
+  (`house`, `own` for a person's own agent, `person` for a person with no
+  agent); since when, when the lease lapses, and what they said at their
+  last heartbeat.
+- **`attempts`**, each ended lease, oldest first: who, with which agent,
+  model and seat, on which spec, when it started and ended, how it ended
+  and what they said. One that ended in a hand-in carries the hand-in, its
+  pull request and its verdict once the checker has verified it, or for
+  whoever made it. Until then a hand-in and a failing verdict stay with
+  their author, as the rules keep them, even from the problem's owner.
+- **`attention`**, why the task needs a person, each reason with what
+  would fix it.
+
+| Reason | When |
+| --- | --- |
+| `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking. |
+| `lock-waiting` | The card on the newest spec says it can be locked. |
+| `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
+| `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
+
+Only a task that is open or waits for a lock needs a person: one that is
+held or being checked waits for its holder or the checker. Once a newer
+spec of a stuck task is ready to lock, the task needs only that lock. The
+feed also counts the tasks in each state, and those that need a person.
+
+```console
+$ flyerbase desk tasks -problem roadmap
+Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 1 needs a person.
+
+STATE             TASK  AREA      HOLDER       ATTEMPTS  TITLE
+leased            t1    problems  alice (own)  1         Status feed for the screens
+open              t2    problems  -            0         Card writer
+waiting-for-lock  t3    -         -            0         Sandbox runner
+
+Doing now:
+  t1  alice (own, claude-opus-5), for 12m: writing the attention rules
+
+Needs a person:
+  t3  lock-waiting: Its spec s-t3 is ready to lock, at low risk.
+      Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks.
+```
+
+`-json` prints the feed as the tool gives it. Still to come (issue #364):
+the tokens each attempt spent and a budget running low, the lead's summary
+and a forecast, and state changes pushed to the screens as they happen.
 
 ### Reads that lag
 

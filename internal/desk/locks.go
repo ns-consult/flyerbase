@@ -252,6 +252,7 @@ type board struct {
 	cards   map[string][]card        // spec id -> its cards, newest first
 	locked  map[string][]string      // spec id -> who locked it
 	attacks map[string][]dataapi.Doc // spec id -> the lock assistants' attacks on it
+	locks   []dataapi.Doc            // the locks themselves
 	bad     []error                  // cards that don't hold together
 }
 
@@ -304,6 +305,7 @@ func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
 	if err != nil {
 		return nil, err
 	}
+	b.locks = locks
 	for _, l := range locks {
 		b.locked[str(l.Data, "spec")] = append(b.locked[str(l.Data, "spec")], str(l.Data, "by"))
 	}

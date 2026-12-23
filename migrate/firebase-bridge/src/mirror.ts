@@ -4,7 +4,8 @@
 // ledger entry per document, written in the same transaction as the document.
 
 import { createHash } from "node:crypto";
-import { FlyerbaseError, Transaction, type Data, type DocumentSnapshot, type Flyerbase } from "@flyerbase/web";
+import { Bytes, DocumentReference, FlyerbaseError, GeoPoint, Timestamp, Transaction, type Data, type DocumentSnapshot, type Flyerbase } from "@flyerbase/web";
+import { RefPath } from "./firestore.js";
 
 /** One change read from the source side, such as a Firestore trigger. */
 export interface Change {
@@ -71,8 +72,16 @@ export function ledgerPath(path: string): string {
   return `${ledgerCollection}/${createHash("sha256").update(path).digest("hex").slice(0, 32)}`;
 }
 
-/** JSON with sorted keys, so equal data hashes equal whatever the key order. */
+/**
+ * JSON with sorted keys, so equal data hashes equal whatever the key order.
+ * Value types are tagged, so a Timestamp and its string differ, and a
+ * reference hashes the same whether it came from Firestore or Flyerbase.
+ */
 export function canonicalJSON(v: unknown): string {
+  if (v instanceof Timestamp) return canonicalJSON({ $timestamp: v.valueOf() });
+  if (v instanceof Bytes) return canonicalJSON({ $bytes: v.toBase64() });
+  if (v instanceof GeoPoint) return canonicalJSON({ $geopoint: [v.latitude, v.longitude] });
+  if (v instanceof RefPath || v instanceof DocumentReference) return canonicalJSON({ $reference: v.path });
   if (Array.isArray(v)) return `[${v.map(canonicalJSON).join(",")}]`;
   if (v !== null && typeof v === "object" && !(v instanceof Date)) {
     const o = v as Record<string, unknown>;
@@ -83,6 +92,16 @@ export function canonicalJSON(v: unknown): string {
       .join(",")}}`;
   }
   return JSON.stringify(v);
+}
+
+/** v with each RefPath made a DocumentReference of db, which the web SDK writes as a reference. */
+export function withRefs(v: unknown, db: Flyerbase): unknown {
+  if (v instanceof RefPath) return db.doc(v.path);
+  if (Array.isArray(v)) return v.map((x) => withRefs(x, db));
+  if (v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withRefs(x, db)]));
+  }
+  return v;
 }
 
 /** A content hash of a document's data; "" for no document. */
@@ -238,7 +257,7 @@ export class Mirror {
             if (change.data === null) {
               if (doc.exists) tx.delete(ref);
             } else {
-              tx.set(ref, change.data);
+              tx.set(ref, withRefs(change.data, this.db) as Data);
             }
             const entry: LedgerEntry = { path: change.path, time, origin: change.origin, hash, deleted: change.data === null };
             tx.set(this.db.doc(ledgerPath(change.path)), entry as unknown as Data);
