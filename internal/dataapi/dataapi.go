@@ -533,6 +533,9 @@ func Status(err error) int {
 type QueryRequest struct {
 	query.Query
 	MinVersion uint64 `json:"minVersion,omitempty"`
+	// Consistency "strong" waits for every write committed before the
+	// query (see WaitStrong); "" or "eventual" reads the projection as is.
+	Consistency string `json:"consistency,omitempty"`
 }
 
 // QueryResult is one page of results.
@@ -557,6 +560,14 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	ctx, span := tracer.Start(ctx, "dataapi.query", trace.WithAttributes(
 		attribute.String("flyerbase.collection", r.Collection), attribute.String("flyerbase.collection_group", r.CollectionGroup)))
 	defer func() { endSpan(span, err) }()
+	if err := checkConsistency(r.Consistency); err != nil {
+		return QueryResult{}, err
+	}
+	if r.Consistency == ConsistencyStrong {
+		if err := a.WaitStrong(ctx, ""); err != nil {
+			return QueryResult{}, err
+		}
+	}
 	if r.MinVersion > 0 {
 		if err := a.waitFor(ctx, r.MinVersion); err != nil {
 			return QueryResult{}, err

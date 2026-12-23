@@ -15,7 +15,7 @@ listeners use the [realtime gateway](realtime.md), not this API.
 
 | Method | Path | Meaning |
 |---|---|---|
-| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. |
+| `GET` | `/v1/documents/{path}?minVersion=N` | Read. With `minVersion`, the read waits until the projection has reached that version, which gives read-your-writes. With `consistency=strong`, it waits until the projection has applied every write committed before the read, through any replica. |
 | `POST` | `/v1/documents/{collection}/{id}` | Create. Returns 409 if the document already exists. |
 | `PUT` | `/v1/documents/{path}` | Set: replace the document, or create it. |
 | `PATCH` | `/v1/documents/{path}?updateMask=a,b` | Update the listed fields. A field that is in the mask but missing from the body is removed. |
@@ -35,7 +35,7 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | 403 | The rules deny the request, or no rules cover the collection |
 | 404 | The document does not exist |
 | 409 | Version conflict. When the server knows which document moved, the body names it: `{"error", "path", "version"}`, with the document's version in the log |
-| 503 | `minVersion` was not reached in time |
+| 503 | `minVersion`, or the log head for `consistency=strong`, was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
 
 ### The contract
@@ -82,7 +82,9 @@ The compiler is [`internal/query`](../internal/query).
 }
 ```
 
-The reply is `{documents, readAt, nextCursor}`. `readAt` is the log sequence that
+`"consistency": "strong"` makes the query wait until the projection has applied
+every write committed before it, through any replica (it reads the log head
+first). The reply is `{documents, readAt, nextCursor}`. `readAt` is the log sequence that
 every returned document is consistent with; a realtime listener continues from
 it. `nextCursor` is present when the page is full.
 

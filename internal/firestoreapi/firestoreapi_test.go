@@ -49,8 +49,10 @@ func (unsignedTokens) Verify(_ context.Context, token string) (json.RawMessage, 
 
 type stack struct {
 	grpcAddr string
-	http     *httptest.Server
-	calls    *calls
+	// grpcAddr2 is a second replica of the service, with options.replica2.
+	grpcAddr2 string
+	http      *httptest.Server
+	calls     *calls
 }
 
 // calls records the Data API requests the service makes.
@@ -84,6 +86,10 @@ type options struct {
 	appCheck        caller.AppCheckVerifier
 	requireAppCheck bool
 	emulator        bool
+	// replica2 starts a second replica of the service.
+	replica2 bool
+	// hold delays the projection until it is closed.
+	hold chan struct{}
 }
 
 func startWith(t *testing.T, o options) stack {
@@ -101,8 +107,15 @@ func startWith(t *testing.T, o options) stack {
 	}
 	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		if o.hold != nil {
+			select {
+			case <-o.hold:
+			case <-ctx.Done():
+				return
+			}
+		}
 		_ = (&projection.Materializer{JS: js, Scope: scope, Store: st, Gen: 1}).Run(ctx)
-		close(done)
 	}()
 	rs, err := rules.LoadDir("testdata/ruleset")
 	if err != nil {
@@ -135,8 +148,20 @@ func startWith(t *testing.T, o options) stack {
 	}
 	go func() { _ = g.Serve(lis) }()
 	hs := httptest.NewServer(srv.HTTPHandler())
+	addr2 := ""
+	g2 := grpc.NewServer()
+	if o.replica2 {
+		New(Config{Flyerbase: fb.URL, Emulator: o.emulator}).Register(g2)
+		lis2, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = g2.Serve(lis2) }()
+		addr2 = lis2.Addr().String()
+	}
 	t.Cleanup(func() {
 		g.Stop()
+		g2.Stop()
 		hs.Close()
 		fb.CloseClientConnections()
 		fb.Close()
@@ -144,7 +169,7 @@ func startWith(t *testing.T, o options) stack {
 		cancel()
 		<-done
 	})
-	return stack{grpcAddr: lis.Addr().String(), http: hs, calls: cl}
+	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, calls: cl}
 }
 
 func client(t *testing.T, s stack) *firestore.Client {
@@ -540,5 +565,46 @@ func TestOneCallPerCommit(t *testing.T) {
 	}
 	if snap.Data()["n"] != int64(2) {
 		t.Errorf("twice: n = %#v, want 2", snap.Data()["n"])
+	}
+}
+
+// A write through one replica of the service is visible to a read through
+// another at once (#318): reads are strong, so they wait for the
+// projection to reach the commit log's head, even though the second
+// replica never saw the write. The projection is held back to make the
+// lag certain.
+func TestStrongReadsAcrossReplicas(t *testing.T) {
+	for _, read := range []string{"get", "query"} {
+		t.Run(read, func(t *testing.T) {
+			hold := make(chan struct{})
+			s := startWith(t, options{verifier: unsignedTokens{}, emulator: true, replica2: true, hold: hold})
+			a := client(t, s)
+			b := client(t, stack{grpcAddr: s.grpcAddr2})
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			for _, id := range []string{"SF", "LA"} {
+				if _, err := a.Doc("cities/"+id).Set(ctx, map[string]any{"state": "CA"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			time.AfterFunc(300*time.Millisecond, func() { close(hold) })
+			if read == "get" {
+				snap, err := b.Doc("cities/LA").Get(ctx)
+				if err != nil {
+					t.Fatalf("read through the other replica: %v", err)
+				}
+				if snap.Data()["state"] != "CA" {
+					t.Fatalf("read %v", snap.Data())
+				}
+				return
+			}
+			docs, err := b.Collection("cities").Where("state", "==", "CA").Documents(ctx).GetAll()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(docs) != 2 {
+				t.Fatalf("query through the other replica: %d documents, want 2", len(docs))
+			}
+		})
 	}
 }
