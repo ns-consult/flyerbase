@@ -10,10 +10,10 @@ images:
   # .github/workflows/images.yml pins each service's digest here on main.
   digests:
     flyerbase-data: "sha256:0aa3ae260681ac53cfd501470b33aee6add63d7df1d9a9d79dff86c158ca025c"
-    flyerbase-dispatcher: "sha256:445e504f9045a157faef3aa05097bc74e715e981c27a73e263a58a8f361d7c0e"
+    flyerbase-dispatcher: "sha256:77a6dff1a662fed1c7f3c6aefd555181a4bc607d290e01bf66d3fc3e06660763"
     flyerbase-modelgw: "sha256:7e49b4dfbfa87d648544e5c886411a43e6962291cf483738c07a2b9db410b13d"
-    flyerbase-rules: "sha256:5071bb671fb9b4217c7e20b2f2f6d30b458a4181cd4743ce20ce95b36bc3238e"
-    flyerbase-storage: "sha256:27b55969d9553d1e43d783626395e41440ba7f9244d7ce7e5c958603b291cbeb"
+    flyerbase-rules: "sha256:78bf5cee0fc9082048d3f3d12c959f29cb55b5cd8e3373cb71fd0159c529a669"
+    flyerbase-storage: "sha256:8ce13f15aa693f194019e1c901525cf40c9a15a2ad9bd418182e824efa155250"
 
 auth:
   # Agents exchange tokens in cluster; tokens still carry the public issuer.
@@ -92,7 +92,7 @@ dispatcher:
 agents:
   # demo-images.yml pins both images to the flyer-triage digest on main.
   - name: flyer-extractor
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:12532ab02506f95211f883e14b6224703acd4d77b09569c3f82f9e2911d59cb6
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:82ada5c6d609b3b023125fe20de2d0c83b002ac0f6d6fa04f5a172a7e93facd2
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/extractor/agent.yaml
     scaling: { minScale: 1 }
@@ -100,7 +100,7 @@ agents:
       storage: { bucket: uploads, prefix: flyers/ }
     delivery: { timeout: 2m }
   - name: flyer-checker
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:12532ab02506f95211f883e14b6224703acd4d77b09569c3f82f9e2911d59cb6
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:82ada5c6d609b3b023125fe20de2d0c83b002ac0f6d6fa04f5a172a7e93facd2
     program: /flyer-checker
     manifest: /flyer-triage/agents/checker/agent.yaml
     scaling: { minScale: 1 }
