@@ -24,8 +24,9 @@ var stateWords = map[string]string{
 }
 
 // tasks prints a problem's status feed: each task's state on the map, who
-// holds it and what they're doing, how many attempts it has had, and what
-// needs a person. It works with the agent's token or as a guest.
+// holds it and what they're doing, how many attempts it has had, what
+// needs a person, and the problem's newest summary. It works with the
+// agent's token or as a guest.
 func (d *deskCLI) tasks(args []string) error {
 	set, cfgFlag := d.flags("tasks")
 	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
@@ -56,7 +57,7 @@ func (d *deskCLI) tasks(args []string) error {
 func (d *deskCLI) printStatus(st desk.Status) error {
 	problem := printable(st.Problem, false)
 	if len(st.Tasks) == 0 {
-		_, err := fmt.Fprintf(d.stdout, "Problem %s has no tasks yet.\n", problem)
+		_, err := fmt.Fprintf(d.stdout, "Problem %s has no tasks yet.\n%s", problem, summaryLines(st.Summary, st.At))
 		return err
 	}
 	var counts []string
@@ -84,7 +85,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	if f := forecastLine(st.Forecast); f != "" {
 		_, _ = fmt.Fprintln(d.stdout, f)
 	}
-	_, _ = fmt.Fprintln(d.stdout)
+	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
 	var doing, needs []string
@@ -120,6 +121,17 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	}
 	_, err := fmt.Fprintf(d.stdout, "\nNeeds a person:\n%s\n", strings.Join(needs, "\n"))
 	return err
+}
+
+// summaryLines are the lines of a problem's newest summary, with who
+// wrote it and how long before at, or none if it has none.
+func summaryLines(s *desk.Summary, at time.Time) string {
+	if s == nil {
+		return ""
+	}
+	who := printable(strings.Join(nonEmpty(s.Agent, s.Model), ", "), false)
+	text := strings.ReplaceAll(printable(s.Text, true), "\n", "\n  ")
+	return fmt.Sprintf("Summary by %s, %s ago:\n  %s\n", who, held(at.Sub(s.At)), text)
 }
 
 // needLines say why a task needs a person, or the whole problem when task
