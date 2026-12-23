@@ -306,11 +306,83 @@ flyerbase problems check -spec task.yaml -head my-fix \
 - **A holdout judges few hand-ins.** Each check that runs the hidden tests
   still tells a contributor one thing: whether their hand-in passed them.
   So a holdout judges at most three hand-ins per task, and then it's spent
-  and needs replacing. The desk counts this once the platform runs checks
-  itself (issue #345).
+  and needs replacing. [The platform's checker](#the-platforms-checker)
+  keeps the count.
 - **Contributors' own checks don't have it.** A check without `-holdout`
   says the spec pins a holdout that didn't run. Only the platform's checks
   run holdouts.
+
+## The platform's checker
+
+`flyerbase-checker` checks the hand-ins the desk records. It looks for
+every hand-in to its problems that has no verdict yet, oldest first. For
+each one, it fetches the repository's branch and the hand-in's pull request
+into a local mirror, and checks the hand-in against the head of the branch.
+Then it records what it found in one transaction, as the checker, the one
+principal the rules let write verdicts:
+
+- the verdict, at `verdicts/{hand-in}`, with each gate and its detail, the
+  base and head it checked, the runner, whether hidden tests ran and
+  passed, and the verdict's JSON;
+- the holdout's run, when the hidden tests ran (see below);
+- `verified` on the hand-in, when the verdict passed.
+
+A verdict judges the commit it names as `head`. If the pull request moves
+on, the verdict doesn't cover the new commits, and CI checks them again.
+
+Some hand-ins can't be checked. Each fails on one check that says why:
+
+| Check | Fails when |
+|---|---|
+| `hand-in` | Its patch isn't a pull request on the checker's repository, or the repository has no such pull request. |
+| `spec` | Its task has no spec with its hash, nobody locked that spec, the spec doesn't load or is another task's, or its locked tests don't match their hashes. |
+
+A check that couldn't run, because a fetch or the runner failed, writes
+nothing. The hand-in is tried again a minute later, then twice as long after
+each failure, up to an hour.
+
+**Holdouts on the platform.** A holdout lives in the `holdouts` collection
+([the documents](../examples/problems/README.md)), which only the problem's
+owner and lockers can read, besides the checker. The owner or a locker
+stores it with its sources, as `body` and `files`, the way a spec is stored.
+
+- **Three slots per holdout.** Each hidden run takes one of the holdout's
+  three slots, `holdoutRuns/{task}-{hash}-{n}`, in the same transaction as
+  the verdict. So a fourth can't be recorded, even with two checkers at once.
+- **The report stays with the run.** A run keeps the holdout's report, for
+  the owner and lockers.
+- **A spent holdout is skipped.** Once its three slots are taken, later
+  hand-ins are checked without it, and their verdicts say `spent`.
+- **A missing holdout makes hand-ins wait.** When a spec pins a holdout
+  nobody stored, its hand-ins get no verdict until the holdout is there.
+  So do hand-ins whose holdout can't be used: its file doesn't load, it
+  doesn't fit the spec, or a hidden test isn't the one it pins. The checker
+  logs why, but a verdict never says, because that could name the hidden
+  tests. Storing a right copy of the holdout lets them go on. A holdout
+  whose own file is wrong needs a new spec.
+
+**Where the check runs.** `-runner local` runs each check in the checker's
+own process, so the hand-in's code runs next to the checker's credentials.
+It is for local development only. A runner for clusters, which runs each
+check in the code sandbox with no network and no credentials, is still to
+come (issue #345).
+
+```sh
+flyerbase-checker -trust-payload-header -data http://localhost:8080 \
+  -problems flyerbase -repository https://github.com/ns-consult/flyerbase \
+  -runner local -once
+```
+
+| Flag | What it does |
+|---|---|
+| `-problems` | The problems whose hand-ins to check, comma-separated. |
+| `-repository` | The repository whose pull requests are the hand-ins. `-remote` is where git fetches it from, and `-branch` (default `main`) is the branch hand-ins are checked against. |
+| `-runner` | Where checks run. Only `local` so far. |
+| `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
+| `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
+| `-poll`, `-retry` | How often to look for hand-ins (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
+| `-once` | Check the hand-ins waiting now, then exit. |
+| `-mirror` | The directory for the repository's local mirror. |
 
 ## What a local check doesn't isolate
 
