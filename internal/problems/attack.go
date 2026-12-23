@@ -151,12 +151,12 @@ func (a Attack) Validate() error {
 }
 
 // checkLine checks a field that has to be one line of printable text.
-func checkLine(s string, max int, what string) error {
+func checkLine(s string, limit int, what string) error {
 	switch n := utf8.RuneCountInString(s); {
 	case strings.TrimSpace(s) == "":
 		return fmt.Errorf("%w: %s is empty", ErrAttack, what)
-	case n > max:
-		return fmt.Errorf("%w: %s has %d characters; keep it to one line of %d", ErrAttack, what, n, max)
+	case n > limit:
+		return fmt.Errorf("%w: %s has %d characters; keep it to one line of %d", ErrAttack, what, n, limit)
 	case !printableText(s, false):
 		return fmt.Errorf("%w: %s has a line break or a character that doesn't print; keep it to one line", ErrAttack, what)
 	}
@@ -165,7 +165,7 @@ func checkLine(s string, max int, what string) error {
 
 func printableText(s string, lines bool) bool {
 	for _, r := range s {
-		if r == utf8.RuneError || (unicode.IsControl(r) && !(lines && r == '\n')) {
+		if r == utf8.RuneError || (unicode.IsControl(r) && (!lines || r != '\n')) {
 			return false
 		}
 	}
