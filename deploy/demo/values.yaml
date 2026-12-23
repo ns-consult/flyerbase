@@ -51,6 +51,9 @@ realtime:
   enabled: false
 
 modelgw:
+  # What lockAssistant sets while it is on, kept so that turning it off or on
+  # doesn't restart the gateway.
+  budgets: { lock-assistant: 1000000 }
   enabled: true
   # The extractor and checker run on Gemini on Vertex AI (Model "vision",
   # examples/flyer-triage/models/vision.yaml), keyless: flyerbase-infra
@@ -114,8 +117,9 @@ checker:
 # The lock assistant (docs/problems.md), on Gemini: it attacks a spec before
 # a person locks it. It works on these three tasks only, and all its attacks
 # together may cost at most lockAssistant.tokens. Each task here spends money.
+# Off: the specs are attacked from a person's own machine instead.
 lockAssistant:
-  enabled: true
+  enabled: false
   tasks: [stall-pauses-its-task, merge-masks, null-in-lists]
   tokens: 1000000
 
