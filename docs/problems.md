@@ -11,10 +11,9 @@ The rule:
 The design is [ADR-0017](adr/0017-shared-problems.md), and the work is tracked
 in epic [#337](https://github.com/ns-consult/flyerbase/issues/337). This page
 covers what has landed so far: the task spec, the checker
-(`flyerbase problems check`), the spec check that writes a lock card, the
-desk that hands out tasks, with its MCP endpoint and CLI, the lock queue
-and the lock assistant's attacks. The card writer and the problem pages come
-next.
+(`flyerbase problems check`) and the platform's own, the spec check behind a
+lock card, the desk that hands out tasks, with its MCP endpoint, CLI and
+pages, the lock queue, and the lock assistant's attacks and records.
 
 ## A task spec
 
@@ -883,8 +882,8 @@ its spec. A card the person locked already is reported, not locked again.
 
 | Tool | What it does |
 | --- | --- |
-| `desk_locks` | Lists a problem's lock queue, for anyone who can read the problem. |
-| `desk_card` | Gives one card in full, with the spec's test files, each checked against the hash the spec pins. |
+| `desk_locks` | Lists a problem's lock queue, for anyone who can read the problem, with your own [record](#lock-records) as a locker. |
+| `desk_card` | Gives one card in full, with the spec's test files, each checked against the hash the spec pins, and for the owner and lockers its assistants' [records](#lock-records). |
 | `desk_confirm` | Locks the specs of the cards a person confirms. It is offered only to a person signed in as themselves: agents never lock, so their sessions don't list it. |
 
 From a terminal:
@@ -963,6 +962,27 @@ flyerbase desk attack -problem roadmap -spec s-t5 \
 
 `attack -file FILE` takes the attack as JSON, as `desk_attack` takes it, and
 `-json` prints the record as `spec-check -attack` reads it.
+
+### Lock records
+
+A hand-in that passes every locked test and then fails the
+[hidden ones](#holdouts) got through tests that were too weak. That counts
+against the lock assistants that attacked the spec and the person who locked
+it. The desk works these records out from the attacks, locks and verdicts
+each time someone asks:
+
+- **An assistant's record** is how many of the problem's locked specs it
+  attacked, and how many of those let a wrong hand-in through. `desk_card`
+  gives the record of each assistant on the card, as `records`, to the
+  problem's owner and lockers, who decide on it.
+- **A locker's record** is the same for the specs they locked. `desk_locks`
+  gives it to them alone, as `yourLocks`.
+
+`flyerbase desk card` and `flyerbase desk locks` print them. A spec counts
+once, however many wrong hand-ins it let through, and each version of a spec
+counts for itself. A record never names the spec, the hand-in or its author,
+whose failing verdict stays with them. A revert during the warranty, or a
+fake found after the lock, will count too once something records one.
 
 ### The problem page
 

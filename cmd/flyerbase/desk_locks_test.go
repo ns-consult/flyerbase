@@ -96,6 +96,10 @@ func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
 			v.Files = append(v.Files, desk.CardFile{Path: "calc/double_test.go", Source: "tests/double_test.go", SHA256: queueTestSHA,
 				Opened: f, Content: queueTest})
 		}
+		if id == cardT5 && person(who) == "bob" {
+			v.Records = []desk.AssistantRecord{{Agent: "cc\x1b[2J", Model: "gpt-5.1", Record: desk.Record{Specs: 4, Escaped: 1}},
+				{Agent: "house2", Record: desk.Record{Specs: 1}}, {Agent: "house3", Model: "extractor-r1"}}
+		}
 		return v, true
 	}
 	return desk.CardView{}, false
@@ -106,8 +110,14 @@ func (w *deskWorld) lockTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolLocks}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ProblemIn) (*mcp.CallToolResult, desk.Queue, error) {
 		who := w.record(req, desk.ToolLocks, in)
 		q := desk.Queue{Problem: in.Problem, Cards: []desk.QueueCard{}}
+		if in.Problem == "done" {
+			q.YourLocks = &desk.Record{Specs: 1}
+		}
 		if in.Problem != "pilot" {
 			return nil, q, nil
+		}
+		if person(who) == "bob" {
+			q.YourLocks = &desk.Record{Specs: 3, Escaped: 2}
 		}
 		for _, c := range stubQueue() {
 			if w.isConfirmed(c.Card) {
@@ -176,6 +186,7 @@ func TestDeskLockQueue(t *testing.T) {
 	}
 	for _, re := range []string{
 		`(?m)^Lock queue of problem pilot: 2 ready, 1 to read first, 1 blocked, 1 waiting for a lock assistant, 1 waiting for the checker\.$`,
+		`checker\.\nYou have locked 3 of its specs, and 2 let a wrong hand-in through\.\n\nSTATE `,
 		`(?m)^A lock assistant attacks each new spec before the checker writes its card: an agent takes one with flyerbase desk review -problem pilot$`,
 		`(?m)^STATE +TASK +RISK +CARD +BY +TITLE$`,
 		`(?m)^ready +t4 +low +` + cardT4 + ` +house +Add \x{FFFD}\[31mdouble$`,
@@ -196,11 +207,14 @@ func TestDeskLockQueue(t *testing.T) {
 	if err := json.Unmarshal([]byte(w.must("locks", "-problem", "pilot", "-json")), &q); err != nil || len(q.Cards) != 6 || q.Cards[0].Hash != strings.Repeat("4", 64) {
 		t.Fatalf("queue as JSON %+v, %v", q, err)
 	}
-	if out := w.must("locks", "-problem", "pilot", "-guest", w.desk.URL); !strings.Contains(out, cardT4) || w.lastCall().who != "" {
+	if out := w.must("locks", "-problem", "pilot", "-guest", w.desk.URL); !strings.Contains(out, cardT4) || !strings.Contains(out, "checker.\n\nSTATE ") || w.lastCall().who != "" {
 		t.Fatalf("a guest's queue (by %q):\n%s", w.lastCall().who, out)
 	}
 	if out := w.must("locks", "-problem", "quiet"); out != "No spec of problem quiet waits for a lock.\n" {
 		t.Fatalf("an empty queue: %q", out)
+	}
+	if out := w.must("locks", "-problem", "done"); out != "No spec of problem done waits for a lock.\nYou have locked 1 of its specs, and none let a wrong hand-in through.\n" {
+		t.Fatalf("an empty queue of specs locked: %q", out)
 	}
 	if _, _, err := w.run("locks"); err == nil || !strings.Contains(err.Error(), "-problem is required") {
 		t.Fatalf("no problem: %v", err)
@@ -218,7 +232,11 @@ func TestDeskCard(t *testing.T) {
 	for _, want := range []string{
 		"Card " + cardT5 + " (read its test files first) on spec s-t5 of task t5: Sign-in.",
 		"t5 (problem pilot): lockable, high risk",
-		"The spec locks 1 test file. Read them before you lock it.",
+		"\n\nIts lock assistants' records on this problem:\n" +
+			"  cc\uFFFD[2J, gpt-5.1: attacked 4 locked specs, and 1 let a wrong hand-in through\n" +
+			"  house2: attacked 1 locked spec, and none let a wrong hand-in through\n" +
+			"  house3, extractor-r1: no spec it attacked is locked yet\n\n" +
+			"The spec locks 1 test file. Read them before you lock it.",
 		"=== calc/double_test.go (sha256 " + queueTestSHA[:12] + ", the spec's tests/double_test.go) ===\npackage calc\n",
 		"\tt.Log(\"\uFFFD[2J\")\n}\n=== end of calc/double_test.go ===",
 		"Lock it with: flyerbase desk confirm -problem pilot " + cardT5,
@@ -245,7 +263,7 @@ func TestDeskCard(t *testing.T) {
 		cardT4: "Lock it with: flyerbase desk confirm -problem pilot " + cardT4,
 		cardT8: "You wrote this spec, so another of the problem's lockers locks it.",
 	} {
-		if out := w.must("card", "-card", card); !strings.Contains(out, want) {
+		if out := w.must("card", "-card", card); !strings.Contains(out, want) || strings.Contains(out, "records") {
 			t.Fatalf("card %s doesn't say %q:\n%s", card, want, out)
 		}
 	}

@@ -315,13 +315,13 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, ReleaseOut{Released: true}, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,
-		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, and unchecked ones wait for the checker."},
+		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, and unchecked ones wait for the checker. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Queue, error) {
 			q, err := s.Desk.Locks(ctx, s.as(req), s.person(ctx, req), in.Problem)
 			return nil, q, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolCard, Annotations: ro,
-		Description: "Read one lock card in full, with the spec's locked test files: what the spec check found, the fakes it ran, the clauses each test checks and the risk."},
+		Description: "Read one lock card in full, with the spec's locked test files: what the spec check found, the fakes it ran, the clauses each test checks and the risk. The problem's owner and lockers also get each lock assistant's record here: the locked specs it attacked, and those of them that let a wrong hand-in through."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in CardIn) (*mcp.CallToolResult, CardView, error) {
 			v, err := s.Desk.Card(ctx, s.as(req), s.person(ctx, req), in.Card)
 			return nil, v, err
