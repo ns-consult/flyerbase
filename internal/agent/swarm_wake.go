@@ -41,7 +41,9 @@ func (rt *Runtime) boardWake(ctx context.Context, env Env, e *event.Event) (skip
 	}
 	me := rt.name()
 	m, _ := sw.Member(me)
-	b := board{sw: sw, member: m, mine: sw.RolesOf(me)}
+	// Tasks can settle at the same moment. With strong reads the last of
+	// their events sees them all, so somebody always wakes for what's next.
+	b := board{sw: sw, member: m, mine: sw.RolesOf(me), strong: true}
 	doc, status := d.New, d.New["status"]
 	isLead := sw.Spec.Lead.Agent == me
 	v := sw.Spec.Verify
@@ -84,6 +86,7 @@ func (rt *Runtime) boardWake(ctx context.Context, env Env, e *event.Event) (skip
 		}
 	}
 	if len(m.Roles) > 0 && b.finished(status) {
+		var ready []string
 		for _, t := range strs(goal["tasks"]) {
 			if t == id {
 				continue
@@ -99,9 +102,16 @@ func (rt *Runtime) boardWake(ctx context.Context, env Env, e *event.Event) (skip
 			if next["status"] != BoardOpen || !slices.Contains(m.Roles, role) || !slices.Contains(strs(next["dependsOn"]), id) {
 				continue
 			}
-			if why, err := b.waiting(ctx, env, next); err != nil || why == "" {
-				return "", "Task " + t + " no longer waits on anything: claim it.", err
+			why, err := b.waiting(ctx, env, next)
+			if err != nil {
+				return "", "", err
 			}
+			if why == "" {
+				ready = append(ready, t)
+			}
+		}
+		if len(ready) > 0 {
+			return "", "These tasks no longer wait on anything: " + strings.Join(ready, ", ") + ". Claim and finish each in turn.", nil
 		}
 	}
 	return "nothing to do on this task", "", nil

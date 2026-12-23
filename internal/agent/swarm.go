@@ -81,6 +81,8 @@ type board struct {
 	member v1alpha1.SwarmMember
 	mine   []string // roles the member claims for, the lead role included
 	now    func() time.Time
+	// strong reads see every write committed before them (boardWake).
+	strong bool
 }
 
 func (b board) path(id string) (string, error) {
@@ -149,6 +151,9 @@ func (b board) task(ctx context.Context, env Env, id string) (string, map[string
 	if tr := env.Session.Trigger; tr != nil && tr.Subject == "documents/"+p && tr.Sequence != "" {
 		// Woken by this document's event: read at least that version.
 		q = "?minVersion=" + url.QueryEscape(tr.Sequence)
+	}
+	if b.strong {
+		q = "?consistency=strong"
 	}
 	if err := env.data().do(ctx, http.MethodGet, "/v1/documents/"+p+q, nil, &d); err != nil {
 		return "", nil, 0, err

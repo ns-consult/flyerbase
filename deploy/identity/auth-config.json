@@ -16,7 +16,7 @@
      "scopes": ["events:read", "events:check"]},
     {"name": "guide-lead", "revision": "guide-lead-3334ddddf4",
      "workload": "system:serviceaccount:fb-demo-dev:guide-lead", "scopes": ["boards:write"]},
-    {"name": "guide-writer", "revision": "guide-writer-3e0d3a35fb",
+    {"name": "guide-writer", "revision": "guide-writer-91ceafdde5",
      "workload": "system:serviceaccount:fb-demo-dev:guide-writer", "scopes": ["boards:write"]},
     {"name": "guide-reviewer", "revision": "guide-reviewer-7e38746b16",
      "workload": "system:serviceaccount:fb-demo-dev:guide-reviewer", "scopes": ["boards:write"]}
