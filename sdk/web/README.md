@@ -63,6 +63,18 @@ reports the error and stops.
 
 Errors are `FlyerbaseError` with the HTTP `status`; `conflict` is true for 409.
 
+### Value types
+
+`Timestamp`, `Bytes`, `GeoPoint`, a `Date` and a `DocumentReference` may be
+written anywhere in a document, in arrays and maps too, and in filter values
+(`where("at", ">=", Timestamp.now())`). They are sent as plain JSON with a
+`types` map ([value types](../../docs/data-api.md), ADR-0016), so a write
+that holds one goes to `POST /v1/batch` as a batch of one. `data()` and
+`get()` return them as `Timestamp`, `Bytes`, `GeoPoint` and
+`DocumentReference`; a `Date` comes back as a `Timestamp`, as in Firestore.
+Timestamps keep microseconds. The cache and listeners keep the type map, so
+offline reads and local writes return the same classes.
+
 ## Offline
 
 Give the client a cache and it keeps what it reads, so reads keep working

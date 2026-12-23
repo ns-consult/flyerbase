@@ -13,6 +13,9 @@ import { compare, DOCUMENT_ID, formatFieldPath, inScope, matches, normalize, par
 export type { FilterShape } from "./match.js";
 import { eventPosition, readEvents } from "./sse.js";
 import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
+import { decodeData, encodeData, encodeFilterValue, nextTypes, type RefLike, type TypeMap } from "./types.js";
+
+export { Bytes, GeoPoint, Timestamp, type TypeMap } from "./types.js";
 
 export {
   indexedDBCache,
@@ -125,6 +128,10 @@ export class DocumentSnapshot {
      * not confirmed yet (latency compensation, in listeners).
      */
     readonly hasPendingWrites = false,
+    /** @internal The type map of fields (ADR-0016): the values that are not plain JSON. */
+    readonly types?: TypeMap,
+    /** @internal For document references in the data. */
+    private readonly db?: Flyerbase,
   ) {}
   get id(): string {
     return this.path.slice(this.path.lastIndexOf("/") + 1);
@@ -132,11 +139,21 @@ export class DocumentSnapshot {
   get exists(): boolean {
     return this.fields !== undefined;
   }
+  /**
+   * The document's fields. Timestamps, bytes, geopoints and document
+   * references come back as Timestamp, Bytes, GeoPoint and DocumentReference.
+   */
   data(): Data | undefined {
+    if (this.fields === undefined) return undefined;
+    const db = this.db;
+    return decodeData(structuredClone(this.fields), this.types, (p) => (db ? new DocumentReference(db, p) : p));
+  }
+  /** @internal The fields as the Data API holds them: plain JSON, with types naming the rest. */
+  raw(): Data | undefined {
     return this.fields === undefined ? undefined : structuredClone(this.fields);
   }
   get(field: string): unknown {
-    let cur: unknown = this.fields;
+    let cur: unknown = this.data();
     let segs: string[];
     try {
       segs = parseFieldPath(field);
@@ -262,11 +279,18 @@ interface DocJSON {
   path: string;
   data: Data;
   version: number;
+  types?: TypeMap;
 }
 
-const toSnapshot = (d: DocJSON) => new DocumentSnapshot(d.path, d.data, d.version);
-const cachedSnapshot = (d: CachedDoc) => new DocumentSnapshot(d.path, d.data, d.version, true);
-const toCached = (s: DocumentSnapshot): CachedDoc => ({ path: s.path, data: s.data(), version: s.version });
+const toSnapshot = (d: DocJSON, db: Flyerbase) => new DocumentSnapshot(d.path, d.data, d.version, false, false, d.types, db);
+const cachedSnapshot = (d: CachedDoc, db: Flyerbase) => new DocumentSnapshot(d.path, d.data, d.version, true, false, d.types, db);
+const toCached = (s: DocumentSnapshot): CachedDoc => ({ path: s.path, data: s.raw(), version: s.version, ...(s.types && { types: s.types }) });
+const isRef = (v: unknown): v is RefLike => v instanceof DocumentReference;
+/** A write's data in the Data API's form, with its type map if it has one. */
+function encodeWrite(data: Data, update = false): { data: Data; types?: TypeMap } {
+  const e = encodeData(data, isRef, update);
+  return Object.keys(e.types).length > 0 ? e : { data: e.data };
+}
 
 /** The server could not be reached: fetch threw, as it does offline. */
 const unreachable = (e: unknown) => !(e instanceof FlyerbaseError) && !(e instanceof SyntaxError);
@@ -416,14 +440,15 @@ export class Flyerbase {
    * client's unconfirmed writes to the document applied on top.
    */
   overlay(server: DocumentSnapshot): DocumentSnapshot {
-    let data = server.data();
+    let data = server.raw();
+    let types = server.types;
     let pending = false;
     for (const l of this.locals) {
       if (l.w.path !== server.path || (l.version !== undefined && l.version <= server.version)) continue;
-      data = applyLocal(data, l.w);
+      [data, types] = applyLocal(data, types, l.w);
       pending = true;
     }
-    return pending ? new DocumentSnapshot(server.path, data, server.version, server.fromCache, true) : server;
+    return pending ? new DocumentSnapshot(server.path, data, server.version, server.fromCache, true, types, this) : server;
   }
 
   /**
@@ -521,6 +546,18 @@ export class Flyerbase {
       ...(typeof w.ifVersion === "number" ? ifMatch({ ifVersion: w.ifVersion }) : {}),
       ...(w.key ? { "Idempotency-Key": w.key } : {}),
     };
+    if (w.types && w.op !== "delete") {
+      // Single-document writes take plain JSON; a typed one goes as a batch of one.
+      const bw: BatchWriteJSON = {
+        op: w.op,
+        path: w.path,
+        data: w.data,
+        types: w.types,
+        ...(w.op === "update" && { updateMask: Object.keys(w.data ?? {}) }),
+        ...(typeof w.ifVersion === "number" && { ifVersion: w.ifVersion }),
+      };
+      return this.request<CommitResult>("POST", "/v1/batch", { writes: [bw], ...(w.key && { idempotencyKey: w.key }) }).then((r) => r.writes[0]);
+    }
     switch (w.op) {
       case "create":
         return this.request("POST", doc, w.data, h);
@@ -541,10 +578,13 @@ export class Flyerbase {
       switch (w.op) {
         case "create":
         case "set":
-          return c.putDocs([{ path: w.path, data: structuredClone(w.data), version }]);
+          return c.putDocs([{ path: w.path, data: structuredClone(w.data), version, ...(w.types && { types: w.types }) }]);
         case "update": {
           const cur = await c.getDoc(w.path);
-          if (cur?.data) await c.putDocs([{ path: w.path, data: applyUpdate(cur.data, w.data ?? {}), version }]);
+          if (cur?.data) {
+            const [data, types] = applyLocal(cur.data, cur.types, w);
+            await c.putDocs([{ path: w.path, data, version, ...(types && { types }) }]);
+          }
           return;
         }
         case "delete":
@@ -689,14 +729,14 @@ export class DocumentReference {
     const q = opts.minVersion ? `?minVersion=${opts.minVersion}` : "";
     let snap: DocumentSnapshot;
     try {
-      snap = toSnapshot(await this.db.request<DocJSON>("GET", `/v1/documents/${encodePath(this.path)}${q}`));
+      snap = toSnapshot(await this.db.request<DocJSON>("GET", `/v1/documents/${encodePath(this.path)}${q}`), this.db);
     } catch (e) {
       if (e instanceof FlyerbaseError && e.status === 404) {
         snap = new DocumentSnapshot(this.path, undefined, 0);
       } else {
         if (source === "default" && this.db.cache && unreachable(e)) {
           const c = await this.db.cached((c) => c.getDoc(this.path));
-          if (c) return cachedSnapshot(c);
+          if (c) return cachedSnapshot(c, this.db);
         }
         throw e;
       }
@@ -715,7 +755,7 @@ export class DocumentReference {
     if (!this.db.cache) throw new Error("source cache needs a cache in FlyerbaseOptions");
     const c = await this.db.cached((c) => c.getDoc(this.path));
     if (!c) throw new FlyerbaseError(404, `${this.path} is not in the cache`);
-    return cachedSnapshot(c);
+    return cachedSnapshot(c, this.db);
   }
 
   /**
@@ -723,17 +763,17 @@ export class DocumentReference {
    * this and the other writes resolve once the server has the write.
    */
   create(data: Data): Promise<WriteResult> {
-    return this.db.write({ op: "create", path: this.path, data });
+    return this.db.write({ op: "create", path: this.path, ...encodeWrite(data) });
   }
 
   /** Writes the whole document, creating it if needed. */
   set(data: Data, opts: WriteOptions = {}): Promise<WriteResult> {
-    return this.db.write({ op: "set", path: this.path, data, ifVersion: opts.ifVersion });
+    return this.db.write({ op: "set", path: this.path, ...encodeWrite(data), ifVersion: opts.ifVersion });
   }
 
   /** Changes the given fields (dotted paths allowed); the document must exist. */
   update(fields: Data, opts: WriteOptions = {}): Promise<WriteResult> {
-    return this.db.write({ op: "update", path: this.path, data: fields, ifVersion: opts.ifVersion });
+    return this.db.write({ op: "update", path: this.path, ...encodeWrite(fields, true), ifVersion: opts.ifVersion });
   }
 
   delete(opts: WriteOptions = {}): Promise<WriteResult> {
@@ -801,7 +841,7 @@ export class Query {
   where(field: string, op: WhereOp, value: unknown): Query;
   where(f: FilterShape): Query;
   where(f: string | FilterShape, op?: WhereOp, value?: unknown): Query {
-    const next = typeof f === "string" ? { field: f, op: op!, value } : f;
+    const next = typeof f === "string" ? { field: f, op: op!, value: encodeFilterValue(value, isRef) } : encodeFilter(f);
     return new Query(this.db, { ...this.q, where: [...(this.q.where ?? []), next] });
   }
   orderBy(field: string, direction: "asc" | "desc" = "asc"): Query {
@@ -869,7 +909,7 @@ export class Query {
       }
       throw e;
     }
-    const docs = res.documents.map(toSnapshot);
+    const docs = res.documents.map((d) => toSnapshot(d, this.db));
     await this.db.cached(async (c) => {
       await c.putDocs(docs.map(toCached));
       await c.putQuery(key, { paths: docs.map((d) => d.path), readAt: res.readAt });
@@ -889,7 +929,7 @@ export class Query {
       const docs: DocumentSnapshot[] = [];
       for (const p of q.paths) {
         const d = await c.getDoc(p);
-        if (d?.data) docs.push(cachedSnapshot(d));
+        if (d?.data) docs.push(cachedSnapshot(d, this.db));
       }
       return new QuerySnapshot(docs, q.readAt, docs.map((doc) => ({ type: "added", doc })), undefined, true);
     });
@@ -934,18 +974,19 @@ export class Query {
       for (const path of touched) {
         const base = server.get(path);
         let known = base !== undefined;
-        let data = base?.data();
+        let data = base?.raw();
+        let types = base?.types;
         for (const w of local) {
           if (w.path !== path) continue;
           if (w.op === "update" && !known) continue; // can't apply to a document not seen
-          data = applyLocal(data, w);
+          [data, types] = applyLocal(data, types, w);
           known = true;
         }
-        if (known && matches(q, path, data)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, false, true));
+        if (known && matches(q, path, data)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, false, true, types, this.db));
       }
       let undecided = false;
       const cmp = (a: DocumentSnapshot, b: DocumentSnapshot) => {
-        const c = compare(q, a.path, a.data()!, b.path, b.data()!);
+        const c = compare(q, a.path, a.raw()!, b.path, b.raw()!);
         if (c === undefined) undecided = true;
         return c ?? 0;
       };
@@ -963,7 +1004,7 @@ export class Query {
 
     const emit = (serverChanges?: DocumentChange[]) => {
       const v = view();
-      const key = canonicalJSON(v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.data()] : [d.path, d.data()])));
+      const key = canonicalJSON(v.map((d) => (meta ? [d.path, d.version, d.hasPendingWrites, d.raw(), d.types] : [d.path, d.raw(), d.types])));
       if (key === shownKey) return;
       const plain = !v.some((d) => d.hasPendingWrites) && !shown.some((d) => d.hasPendingWrites);
       const changes = serverChanges && plain ? serverChanges : diff(shown, v);
@@ -1055,7 +1096,7 @@ export class CollectionReference extends Query {
       { collection: this.path, text, limit: opts.limit, minVersion: opts.minVersion },
     );
     return {
-      hits: res.documents.map((d) => ({ doc: toSnapshot(d), distance: d.distance })),
+      hits: res.documents.map((d) => ({ doc: toSnapshot(d, this.db), distance: d.distance })),
       model: res.model,
     };
   }
@@ -1084,6 +1125,7 @@ interface BatchWriteJSON {
   path: string;
   data?: Data;
   updateMask?: string[];
+  types?: TypeMap;
   ifVersion?: number;
 }
 
@@ -1097,15 +1139,15 @@ export class WriteBatch {
   constructor(protected readonly db: Flyerbase) {}
 
   create(ref: DocumentReference, data: Data): this {
-    this.writes.push({ op: "create", path: ref.path, data });
+    this.writes.push({ op: "create", path: ref.path, ...encodeWrite(data) });
     return this;
   }
   set(ref: DocumentReference, data: Data, opts: WriteOptions = {}): this {
-    this.writes.push({ op: "set", path: ref.path, data, ifVersion: opts.ifVersion });
+    this.writes.push({ op: "set", path: ref.path, ...encodeWrite(data), ifVersion: opts.ifVersion });
     return this;
   }
   update(ref: DocumentReference, fields: Data, opts: WriteOptions = {}): this {
-    this.writes.push({ op: "update", path: ref.path, data: fields, updateMask: Object.keys(fields), ifVersion: opts.ifVersion });
+    this.writes.push({ op: "update", path: ref.path, ...encodeWrite(fields, true), updateMask: Object.keys(fields), ifVersion: opts.ifVersion });
     return this;
   }
   delete(ref: DocumentReference, opts: WriteOptions = {}): this {
@@ -1193,7 +1235,8 @@ function parentOf(path: string): string {
 
 /** What a listener compares to skip a repeat: the data, plus metadata if asked. */
 function snapshotKey(s: DocumentSnapshot, metadata: boolean): string {
-  return canonicalJSON(metadata ? [s.version, s.hasPendingWrites, s.fromCache, s.data() ?? null] : [s.data() ?? null]);
+  const d = [s.raw() ?? null, s.types ?? null];
+  return canonicalJSON(metadata ? [s.version, s.hasPendingWrites, s.fromCache, ...d] : d);
 }
 
 /**
@@ -1209,17 +1252,25 @@ function canonicalJSON(v: unknown): string {
   );
 }
 
-/** data after the local write w; undefined: the document does not exist. */
-function applyLocal(data: Data | undefined, w: PendingWrite): Data | undefined {
+/** data and its type map after the local write w; undefined data: the document does not exist. */
+function applyLocal(data: Data | undefined, types: TypeMap | undefined, w: PendingWrite): [Data | undefined, TypeMap | undefined] {
   switch (w.op) {
     case "create":
     case "set":
-      return structuredClone(w.data);
+      return [structuredClone(w.data), nextTypes(w.op, types, w.types, [])];
     case "update":
-      return data === undefined ? undefined : applyUpdate(data, w.data ?? {});
+      if (data === undefined) return [undefined, undefined];
+      return [applyUpdate(data, w.data ?? {}), nextTypes("update", types, w.types, Object.keys(w.data ?? {}))];
     case "delete":
-      return undefined;
+      return [undefined, undefined];
   }
+}
+
+/** A filter with its values in the Data API's form. */
+function encodeFilter(f: FilterShape): FilterShape {
+  if ("or" in f) return { or: f.or.map(encodeFilter) };
+  if ("and" in f) return { and: f.and.map(encodeFilter) };
+  return { ...f, value: encodeFilterValue(f.value, isRef) };
 }
 
 interface ListenHandlers {
@@ -1261,14 +1312,14 @@ function listen(db: Flyerbase, params: string, h: ListenHandlers): Unsubscribe {
           switch (ev.event) {
             case "snapshot":
               lastId = ev.id;
-              h.snapshot((data.documents as DocJSON[]).map(toSnapshot), data.readAt);
+              h.snapshot((data.documents as DocJSON[]).map((d) => toSnapshot(d, db)), data.readAt);
               break;
             case "change":
               lastId = ev.id;
               h.change(
                 {
                   type: data.type,
-                  doc: new DocumentSnapshot(data.path, data.type === "removed" ? undefined : data.data, data.version),
+                  doc: new DocumentSnapshot(data.path, data.type === "removed" ? undefined : data.data, data.version, false, false, data.type === "removed" ? undefined : data.types, db),
                 },
                 eventPosition(ev.id),
                 data.newIndex ?? -1,
