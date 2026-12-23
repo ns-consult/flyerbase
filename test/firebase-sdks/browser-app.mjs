@@ -15,6 +15,21 @@ const run = Date.now().toString(36) + (params.has("longpoll") ? "lp" : "st");
 const results = [];
 const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: String(detail) });
 
+// A plain fetch has none of the SDK's retries: with replicas.sh, one in
+// flight to the replica being killed fails. The write sets a value, so
+// sending it twice is harmless.
+async function fetchAgain(url, init) {
+  for (let i = 0; ; i++) {
+    try {
+      const res = await fetch(url, init);
+      if (res.ok || i === 2) return res;
+    } catch (e) {
+      if (i === 2) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 async function main() {
   const ref = doc(db, "notes", `web-${run}`);
   await setDoc(ref, { n: 1, at: Timestamp.fromMillis(1700000000000), text: "héllo ✓" });
@@ -69,10 +84,10 @@ async function main() {
       remote.push(snap.get("n"));
       if (snap.get("n") === 99) { clearTimeout(t); unsub(); resolve(); }
     }, reject);
-    setTimeout(() => fetch(`http://127.0.0.1:8092/v1/projects/demo/databases/(default)/documents:commit`, {
+    setTimeout(() => fetchAgain(`http://127.0.0.1:8092/v1/projects/demo/databases/(default)/documents:commit`, {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer owner" },
       body: JSON.stringify({ writes: [{ update: { name: `projects/demo/databases/(default)/documents/notes/web-${run}`, fields: { n: { integerValue: "99" } } }, updateMask: { fieldPaths: ["n"] } }] }),
-    }), 500);
+    }).catch(reject), 500);
   });
   check("onSnapshot doc sees a write from another client", remote.at(-1) === 99, remote.join());
   await deleteDoc(ref);
