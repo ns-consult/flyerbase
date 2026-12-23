@@ -30,8 +30,12 @@ function copyButton(label, value, done) {
   return b;
 }
 
+// The desk's address is the page's parent, so a desk served under a path
+// prefix, such as /desk/, is named with it.
+const deskURL = new URL("..", location.href).href.replace(/\/$/, "");
+
 function command(client, model) {
-  const parts = ["flyerbase", "desk", "login", "-desk", location.origin];
+  const parts = ["flyerbase", "desk", "login", "-desk", deskURL];
   if (config.authUrl) parts.push("-auth", config.authUrl);
   parts.push("-client", client, "-model", model || "<model>");
   const login = parts.map((p) => (p === "<model>" ? p : shellWord(p))).join(" ");
@@ -98,7 +102,7 @@ async function start() {
       step(2, "Run this in your terminal", cmd, el("div", { class: "jrow" }, copyButton("Copy commands", () => cmd.textContent, "Copied."))),
       tokenStep,
       step(4, "Start your agent", el("p", {}, "It now has the desk's tools, signed in as your agent. Ask it to take a task, or point it at ",
-        safeLink(location.origin + "/join.txt", "join.txt"), " for the house rules."))),
+        safeLink(deskURL + "/join.txt", "join.txt"), " for the house rules."))),
     el("p", { class: "muted", text: "Watch what everyone's agents are doing on the Map." }));
   if (error) { main.prepend(el("p", { class: "jerror", text: error })); error = ""; }
 }

@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Operations drills (docs/operations.md): run the runbooks against a live
+# install and check that no acknowledged write is lost.
+#
+#   1. A lost NATS node: delete each NATS pod in turn while writing.
+#   2. A lost app pod: delete the Data API pod.
+#   3. Postgres lost: delete the database cluster and its volume, let Helm
+#      re-create it, and check the projection is rebuilt from the commit log.
+#   4. A failed upgrade: upgrade to an image that doesn't exist, then roll
+#      back with helm rollback.
+#
+# On top of `make dev-up` and `make upgrade`, which leaves the demo-dev env
+# installed in fb-demo-dev with three NATS replicas and the archive on.
+#
+# Usage: make dev-up && make upgrade && make drills
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+export KUBECONFIG=${KUBECONFIG:-$ROOT/.dev/kubeconfig}
+export PATH=$ROOT/.dev/bin:$PATH
+NS=${NS:-fb-demo-dev}
+RELEASE=${RELEASE:-demo-dev}
+PG=$RELEASE-pg
+log() { printf '\n== %s\n' "$*"; }
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  kubectl -n $NS get pods,cluster.postgresql.cnpg.io -o wide >&2 || true
+  kubectl -n nats get pods -o wide >&2 || true
+  exit 1
+}
+
+PIDS=()
+forwards() {
+  kubectl -n $NS port-forward svc/flyerbase-auth 18090:8080 >/dev/null 2>&1 & PIDS+=($!)
+  kubectl -n $NS port-forward svc/flyerbase-data 18091:8080 >/dev/null 2>&1 & PIDS+=($!)
+  for p in 18090 18091; do
+    for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$p/healthz" && break; sleep 1; done
+  done
+}
+unforward() { [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2>/dev/null || true; PIDS=(); sleep 1; }
+reforward() { unforward; forwards; }
+trap unforward EXIT
+AUTH=http://127.0.0.1:18090
+DATA=http://127.0.0.1:18091
+
+# write ID: one write; prints its version, or nothing if it wasn't acknowledged.
+write() {
+  curl -sS -m 20 -X POST "$DATA/v1/documents/events/drill-$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"owner\": \"$UID_\", \"status\": \"pending\", \"title\": \"$1\", \"venue\": \"Drill hall\", \"description\": \"Drill\"}" 2>/dev/null |
+    jq -r '.version // empty' 2>/dev/null || true
+}
+ACKED=()  # id=version of every acknowledged write
+ack() { local v; v=$(write "$1"); if [ -n "$v" ]; then ACKED+=("$1=$v"); return 0; fi; return 1; }
+# check_acked: every acknowledged write reads back at its version or later.
+check_acked() {
+  local missing=0 id v got
+  for kv in "${ACKED[@]}"; do
+    id=${kv%%=*} v=${kv#*=}
+    got=""
+    for _ in $(seq 1 30); do
+      got=$(curl -sS -m 10 "$DATA/v1/documents/events/drill-$id?minVersion=$v" -H "Authorization: Bearer $TOKEN" 2>/dev/null | jq -r '.data.title // empty' 2>/dev/null || true)
+      [ "$got" = "$id" ] && break
+      sleep 1
+    done
+    [ "$got" = "$id" ] || { echo "lost: events/drill-$id (version $v)" >&2; missing=$((missing + 1)); }
+  done
+  [ $missing -eq 0 ] || fail "$missing of ${#ACKED[@]} acknowledged writes are gone"
+  echo "all ${#ACKED[@]} acknowledged writes read back"
+}
+# count: this user's events the query sees (the projection, not the log).
+count() {
+  curl -sS -m 10 -X POST "$DATA/v1/query" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"collection\": \"events\", \"where\": [{\"field\": \"owner\", \"op\": \"==\", \"value\": \"$UID_\"}], \"limit\": 500}" 2>/dev/null |
+    jq -r '.documents | length' 2>/dev/null || echo 0
+}
+wait_ready() {
+  kubectl -n $NS wait --for=condition=Available deploy --all --timeout=5m >/dev/null
+  kubectl -n $NS wait --for=condition=Ready cluster.postgresql.cnpg.io/$PG --timeout=5m >/dev/null
+}
+
+kubectl -n $NS get deploy flyerbase-data >/dev/null 2>&1 || fail "no $RELEASE install in $NS: run make upgrade first"
+forwards
+SIGNIN=$(curl -fsS -X POST $AUTH/v1/accounts:signInAnonymously)
+TOKEN=$(jq -r .access_token <<<"$SIGNIN")
+UID_=$(jq -r .uid <<<"$SIGNIN")
+[ -n "$TOKEN" ] && [ "$TOKEN" != null ] || fail "no token: $SIGNIN"
+# A new anonymous user, so their events are exactly the drill's writes.
+if ! ack warmup; then fail "the first write failed; is the env healthy?"; fi
+
+log "1. a lost NATS node"
+for i in 0 1 2; do
+  kubectl -n nats delete pod "nats-$i" --wait=false >/dev/null
+  failed=0
+  for j in $(seq 1 15); do ack "nats$i-$j" || failed=$((failed + 1)); sleep 1; done
+  echo "nats-$i deleted: $failed of 15 writes during the restart were not acknowledged"
+  kubectl -n nats wait --for=condition=Ready "pod/nats-$i" --timeout=5m >/dev/null
+done
+ack after-nats || fail "writes fail with every NATS pod back"
+check_acked
+
+log "2. a lost app pod"
+kubectl -n $NS delete pod -l app.kubernetes.io/name=flyerbase-data --wait=false >/dev/null
+sleep 2
+wait_ready
+reforward
+ack after-data-pod || fail "writes fail after the Data API pod came back"
+check_acked
+
+log "3. Postgres lost"
+BEFORE=$(count)
+echo "the projection has $BEFORE drill documents"
+kubectl -n $NS delete cluster.postgresql.cnpg.io/$PG --wait=true >/dev/null
+kubectl -n $NS delete pvc -l cnpg.io/cluster=$PG --wait=true >/dev/null 2>&1 || true
+# Helm re-creates what it owns; the services restart to pick up the new
+# database's credentials and rebuild the projection from the log.
+helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values --wait --timeout 10m >/dev/null
+kubectl -n $NS rollout restart deploy >/dev/null
+wait_ready
+reforward
+AFTER=0
+for _ in $(seq 1 120); do AFTER=$(count); [ "$AFTER" -ge "$BEFORE" ] && break; sleep 2; done
+[ "$AFTER" -ge "$BEFORE" ] || fail "the rebuilt projection has $AFTER drill documents, want $BEFORE"
+echo "the rebuilt projection has all $AFTER"
+ack after-pg || fail "writes fail on the new database"
+check_acked
+
+log "4. a failed upgrade, rolled back"
+GOOD=$(helm -n $NS history $RELEASE -o json | jq -r 'last.revision')
+if helm upgrade $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS --reuse-values \
+  --set images.tag=does-not-exist --wait --timeout 90s >/dev/null 2>&1; then
+  fail "an upgrade to a missing image reported success"
+fi
+echo "the upgrade failed as it should; serving continues on the old pods"
+ack during-failed-upgrade || fail "writes stopped while the bad upgrade was pending"
+helm rollback $RELEASE "$GOOD" -n $NS --wait --timeout 5m >/dev/null
+wait_ready
+reforward
+ack after-rollback || fail "writes fail after the rollback"
+check_acked
+
+echo "PASS: drills kept all ${#ACKED[@]} acknowledged writes through a lost NATS node, a lost pod, a lost database and a failed upgrade"

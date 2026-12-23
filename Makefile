@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: help build test lint fmt tidy clean generate envtest dev-up dev-down e2e upgrade minimal demo preview site site-serve
+.PHONY: drills help build test lint fmt tidy clean generate envtest dev-up dev-down e2e upgrade minimal demo preview site site-serve
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -48,6 +48,9 @@ e2e: ## Install the walking skeleton on the dev cluster and test it end to end (
 
 minimal: ## Install the minimal chart profile (core data, auth, realtime) and check it serves (after dev-up)
 	hack/minimal.sh
+
+drills: ## Run the operations drills (lost NATS node, lost pod, lost database, failed upgrade) on the upgraded env (after upgrade)
+	hack/drills.sh
 
 upgrade: ## Install FROM (a git ref), write data, upgrade to this checkout and check it survived (after dev-up; FROM=origin/main)
 	hack/upgrade.sh

@@ -214,3 +214,9 @@ a.btn { display: inline-block; text-decoration: none; }
 .steps .k-lead { border-left-color: var(--ink); } .steps .k-work { border-left-color: #f79009; } .steps .k-check { border-left-color: var(--accent); }
 .btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 @media (prefers-reduced-motion: reduce) { .steps li { animation: none; } }
+/* the sample replay on an empty map */
+.sample-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 18px; border: 1px dashed var(--line, #d0d5dd); border-radius: 10px; }
+.sample-offer span:first-child { color: inherit; font-weight: 560; }
+.sample-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: #fffaeb; border: 1px solid #fedf89; color: #93370d; margin-bottom: 10px; }
+.sample-banner span { flex: 1; min-width: 240px; }
+.sample-banner .btn.ghost { color: #93370d; border-color: #f79009; padding: 4px 12px; font-size: 13px; }

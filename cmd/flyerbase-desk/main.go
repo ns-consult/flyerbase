@@ -41,6 +41,7 @@ func main() {
 type config struct {
 	addr, dataURL, authURL, saToken string
 	issuer, audience, jwksURL       string
+	project, env                    string
 	trustHeader                     bool
 	lease, maxHold, sweep           time.Duration
 	pageAuth, pageGoogle            string
@@ -57,6 +58,8 @@ func parse(args []string) (config, error) {
 	fs.StringVar(&c.authURL, "auth", "", "Auth API base URL, where the desk exchanges its service account token for its workload token, which needs the desk role")
 	fs.StringVar(&c.saToken, "sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth)")
 	fs.StringVar(&c.issuer, "issuer", "", "token issuer (the Auth API's -issuer); callers' bearer tokens are verified against its JWKS")
+	fs.StringVar(&c.project, "project", "demo", "project, for the default audience")
+	fs.StringVar(&c.env, "env", "dev", "environment, for the default audience")
 	fs.StringVar(&c.audience, "audience", "", "token audience (default fb-{project}-{env})")
 	fs.StringVar(&c.jwksURL, "jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	fs.BoolVar(&c.trustHeader, "trust-payload-header", false, "read callers' claims from X-Jwt-Payload without verifying them and, without -auth, send the desk's own the same way (tests and local development only)")
@@ -82,6 +85,11 @@ func parse(args []string) (config, error) {
 		return c, fmt.Errorf("-sweep %s is negative", c.sweep)
 	case c.publicURL != "" && c.pageAuth == "":
 		return c, errors.New("-public-url is for join.txt, which needs -page-auth too")
+	}
+	if c.audience == "" {
+		// The Auth API mints tokens for fb-{project}-{env}: an empty
+		// audience would refuse every one of them.
+		c.audience = fmt.Sprintf("fb-%s-%s", c.project, c.env)
 	}
 	if c.publicURL != "" {
 		// The URLs come from flags, never from a request's Host, so join.txt
@@ -118,6 +126,21 @@ func deskAuth(c config) func(*http.Request) error {
 }
 
 // handler serves the desk's MCP endpoint and its health check.
+// slash sends a page's address without its trailing slash on to the
+// page, relative to the address asked for, so a desk served under a path
+// prefix that its proxy strips, such as /desk/, keeps the prefix. The
+// query, such as the problem page's ?problem=, goes along.
+func slash(page string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		to := page + "/"
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusFound)
+	})
+}
+
 func handler(c config, d *desk.Desk) http.Handler {
 	auth := caller.Authenticator{TrustPayloadHeader: c.trustHeader}
 	if c.issuer != "" {
@@ -130,9 +153,9 @@ func handler(c config, d *desk.Desk) http.Handler {
 	for _, p := range deskui.Paths {
 		mux.Handle("GET "+p, pages)
 	}
-	mux.Handle("GET /locks", http.RedirectHandler("/locks/", http.StatusFound))
-	mux.Handle("GET /problems", http.RedirectHandler("/problems/", http.StatusFound))
-	mux.Handle("GET /join", http.RedirectHandler("/join/", http.StatusFound))
+	for _, page := range []string{"locks", "problems", "join"} {
+		mux.Handle("GET /"+page, slash(page))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	mux.HandleFunc("GET /join.txt", func(w http.ResponseWriter, _ *http.Request) {

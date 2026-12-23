@@ -23,6 +23,7 @@ on:
       - internal/archive/**
       - hack/upgrade.sh
       - hack/minimal.sh
+      - hack/drills.sh
       - hack/dev-up.sh
       - deploy/dev/versions.env
       - .github/workflows/upgrade.yml
@@ -75,6 +76,9 @@ jobs:
       - run: make upgrade
         env:
           FROM: ${{ steps.from.outputs.ref }}
+      # The operations drills (docs/operations.md) on the upgraded env:
+      # lost NATS node, lost pod, lost database, failed upgrade.
+      - run: make drills
       # The minimal chart profile (values-minimal.yaml) on the same cluster,
       # with the images the upgrade built.
       - run: make minimal
