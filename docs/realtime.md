@@ -39,7 +39,7 @@ Every event's `id` is a log sequence. The events are:
 | `change` | `{type, path, data, types, version, eventId, transactionId, newIndex, more}`. `type` is `added`, `modified` or `removed`; `data` is absent for `removed`, and `types` names the values that are not plain JSON, as on reads ([data-api.md](data-api.md#batches-and-transactions)). `newIndex` is the document's position in the view afterwards (-1 when removed). One log event can cause several changes, which share an id; all but the last carry `more: true`. Apply them together: take every changed document out of the view, then insert the others at `newIndex`, in ascending order. |
 | `sync` | `{position}`: the listener is consistent with the log up to `position`, writes it doesn't follow included. Sent on the heartbeat when the listener is idle (and with `sync=progress`, each time the log moves past it), so the client's resume token keeps up with the log. |
 | `reset` | The gateway could not keep the view (for example the projection did not catch up in time). Reconnect without a resume token to get a fresh snapshot. |
-| `expired` | The listener's token expired, or the listener reached its maximum duration (`-max-duration`, one hour by default), whichever came first. Reconnect with a fresh token and resume. |
+| `expired` | The listener's token expired, or the listener reached its maximum duration (`-max-duration`, one hour by default), whichever came first, or the gateway is stopping, as in a deploy. Reconnect with a fresh token and resume. |
 
 **Resuming.** Reconnect with `Last-Event-ID: <id>` (or `?resumeAfter=<id>`). If
 nothing the listener follows was written after that sequence, the gateway sends
@@ -74,7 +74,8 @@ error}`, for one target or the connection; the connection stays open) and
 
 If the token expires and no fresh one arrived, the gateway closes the connection
 (also for a token sent in the `Authorization` header when it connected)
-with code 4001. Anything other than JSON text closes it with 4002. A user who is
+with code 4001. A gateway that is stopping, as in a deploy, closes it with 1001:
+connect again and resume. Anything other than JSON text closes it with 4002. A user who is
 disabled or deleted while connected is closed with 4003, and a change to their
 roles re-authorizes their listeners as a fresh token would (see
 [Live roles](auth-api.md#live-roles-and-disabled-users)). Tokens are

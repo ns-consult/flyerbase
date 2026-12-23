@@ -109,6 +109,26 @@ write after the backup is applied again from the log. Compaction may have
 removed older versions of a document since then; replaying its latest
 version gives the same result.
 
+## A deploy or a node upgrade
+
+There is nothing to do: a service that is told to stop finishes what it has
+begun ([`internal/drain`](../internal/drain)).
+
+1. For 5 seconds it goes on taking requests, because Kubernetes sends some
+   to a stopping pod until every node knows about it. Each answer closes its
+   connection, so clients move to another pod.
+2. Then it takes no more, ends open listeners, which reconnect and resume,
+   and gives the requests in flight up to 10 seconds.
+
+That fits in the default `terminationGracePeriodSeconds` of 30. A service
+that gives requests longer needs a longer one. `make upgrade` restarts every
+service at once and fails if one request goes unanswered.
+
+This covers the Auth API, the console, the data service, the realtime
+gateway, rollouts, rules, storage, the model gateway and agents. Config,
+hosting, messaging, tools, the sandbox and the Firestore endpoint finish the
+requests they have, but stop taking new ones at once.
+
 ## A failed upgrade
 
 `helm upgrade --wait` (or an Argo CD sync) fails when the new pods don't

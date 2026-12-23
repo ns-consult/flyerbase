@@ -256,6 +256,25 @@ func TestOverviewWithoutBackends(t *testing.T) {
 	}
 }
 
+// The live feed ends when the console is told to stop.
+func TestLiveFeedStops(t *testing.T) {
+	f := setup(t)
+	stopping := make(chan struct{})
+	f.s.Stopping = stopping
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.srv.URL+"/api/swarms/triage/live", nil)
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Body.Close() }()
+	close(stopping)
+	if _, err := io.ReadAll(r.Body); err != nil {
+		t.Errorf("the feed didn't end: %v", err)
+	}
+}
+
 // The live feed streams member steps and board changes as they land.
 func TestLiveFeed(t *testing.T) {
 	f := setup(t)

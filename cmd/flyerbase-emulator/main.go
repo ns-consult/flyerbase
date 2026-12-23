@@ -36,6 +36,7 @@ import (
 	"github.com/ns-consult/flyerbase/docs/schemas"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/firestoreapi"
 	"github.com/ns-consult/flyerbase/internal/openapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -223,12 +224,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
+	srv.RegisterOnShutdown(gw.End)
 	if *fsGRPC != "" {
 		if err := serveFirestore(ctx, "http://"+ln.Addr().String(), *fsGRPC, *fsHTTP); err != nil {
 			return err
@@ -239,10 +235,7 @@ func run() error {
 	// The first line on stdout is the URL, for test harnesses.
 	fmt.Printf("http://%s\n", ln.Addr())
 	slog.Info("flyerbase emulator", "url", "http://"+ln.Addr().String(), "stream", scope.Stream(), "shards", *shards, "log", dir)
-	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return drain.ServeListener(ctx, srv, ln, 5*time.Second)
 }
 
 // unsignedTokens takes a JWT's payload, or a bare base64url payload,

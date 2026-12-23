@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -167,8 +168,12 @@ func serve(custom Custom, args []string) error {
 	bucket := o.fs.String("rollouts-bucket", "", "follow the agent's release pointer in this KV bucket (FB_{PROJECT}_{ENV}_ROLLOUTS)")
 	_ = o.fs.Parse(args)
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	told, stop := drain.Signals()
 	defer stop()
+	// What the sessions need goes on until the last of them has ended.
+	const grace = 30 * time.Second
+	ctx, cancel := drain.Context(told, drain.Linger+grace)
+	defer cancel()
 	nc, js, err := connect(*o.natsURL)
 	if err != nil {
 		return err
@@ -206,22 +211,14 @@ func serve(custom Custom, args []string) error {
 		h = router.Handler()
 	}
 	srv := &http.Server{Addr: *addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
 	revs := make([]string, 0, len(rts))
 	for _, rt := range rts {
 		revs = append(revs, rt.revision())
 	}
 	slog.Info("agent listening", "agent", a.Metadata.Name, "revisions", strings.Join(revs, ","),
 		"triggers", strings.Join(triggerTypes(a), ","))
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	defer cancel() // first of the defers, so that nothing holds up the others
+	return drain.Serve(told, srv, grace)
 }
 
 // follow applies the agent's current release pointer, then every change.

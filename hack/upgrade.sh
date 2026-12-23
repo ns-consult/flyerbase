@@ -223,3 +223,24 @@ done
 SNAP=$(timeout 10 curl -sSN "$RT/v1/listen?doc=events/up-2" -H "Authorization: Bearer $NEW" 2>/dev/null | grep -m1 -A1 '^event: snapshot' || true)
 grep -q '"Upgrade 2"' <<<"$SNAP" || fail "realtime snapshot of events/up-2 after the upgrade: ${SNAP:-nothing}"
 echo "upgrade from ${FROM} kept every write and takes new ones"
+
+# The upgrade above stopped the old version's pods. This stops the new
+# version's, all at once, which must finish what they have begun (#587).
+log "no request fails while every service restarts"
+(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/bin-to/rollprobe" ./hack/rollprobe)
+docker build -q --build-arg CMD=rollprobe -t flyerbase-e2e/rollprobe:to "$OUT/bin-to" >/dev/null
+kind load docker-image --name "$CLUSTER" flyerbase-e2e/rollprobe:to >/dev/null
+kubectl -n $NS delete pod rollprobe --ignore-not-found >/dev/null
+kubectl -n $NS run rollprobe --restart=Never --image=flyerbase-e2e/rollprobe:to --image-pull-policy=Never \
+  --env=TOKEN="$NEW" -- -uid="$UID_" -doc=events/up-2 -object="e2e/objects/flyers/$UID_/upgrade.png" >/dev/null
+kubectl -n $NS wait --for=condition=Ready pod/rollprobe --timeout=2m >/dev/null
+kubectl -n $NS logs -f rollprobe >"$OUT/rollprobe.log" & PIDS+=($!)
+sleep 5
+kubectl -n $NS rollout restart deploy >/dev/null
+for d in $(kubectl -n $NS get deploy -o name); do kubectl -n $NS rollout status "$d" --timeout=5m >/dev/null; done
+# The old pods go on for a while after the new ones are ready.
+sleep 25
+kubectl -n $NS delete pod rollprobe >/dev/null # it reports when it is told to stop
+for _ in $(seq 1 20); do grep -q '^result:' "$OUT/rollprobe.log" && break; sleep 1; done
+cat "$OUT/rollprobe.log"
+grep -qx 'result: 0 failed' "$OUT/rollprobe.log" || fail "requests failed while the services restarted (above)"

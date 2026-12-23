@@ -11,9 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -33,6 +32,9 @@ import (
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
+
+// grace is how long requests in flight have to finish at shutdown.
+const grace = 10 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -89,8 +91,11 @@ func run() error {
 		types[k] = v
 	}
 	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	told, stop := drain.Signals()
 	defer stop()
+	// What the requests need goes on until the last of them is answered.
+	ctx, cancel := drain.Context(told, drain.Linger+grace)
+	defer cancel()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-realtime")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -153,15 +158,8 @@ func run() error {
 		h = hibernate.Middleware(&hibernate.Tracker{KV: kv}, h)
 	}
 	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(h), ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
+	srv.RegisterOnShutdown(gw.End)
 	slog.Info("listening", "addr", *addr, "stream", scope.Stream())
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	defer cancel() // first of the defers, so that nothing holds up the others
+	return drain.Serve(told, srv, grace)
 }

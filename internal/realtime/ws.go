@@ -104,6 +104,11 @@ func (t *wsTarget) send(kind string, pos position, v any) {
 // cannot set headers on a WebSocket. A token in the Authorization header,
 // checked as on any request, also works.
 func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
+	over, leave, ok := g.enter(w)
+	if !ok {
+		return
+	}
+	defer leave()
 	p, exp, err := g.API.AuthenticateExpires(r)
 	if err != nil {
 		dataapi.WriteError(w, err)
@@ -123,6 +128,13 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	c := &wsConn{conn: conn, cancel: cancel}
 	defer func() { _ = conn.CloseNow() }()
+	go func() {
+		select {
+		case <-over:
+			_ = conn.Close(websocket.StatusGoingAway, "this gateway is stopping; connect again")
+		case <-ctx.Done():
+		}
+	}()
 
 	attrs := metric.WithAttributes(attribute.String("stream", g.Scope.Stream()), attribute.String("transport", "websocket"))
 	maxTargets := g.MaxTargets
@@ -280,7 +292,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				}
 				listeners.Add(tctx, 1, attrs)
 				defer listeners.Add(context.WithoutCancel(tctx), -1, attrs)
-				g.follow(tctx, t, l, start, 0, t.reauth)
+				g.follow(tctx, t, l, start, 0, t.reauth, nil)
 				if ctx.Err() == nil && tctx.Err() == nil {
 					c.write(ctx, ServerMessage{Type: "closed", Target: t.id})
 				}

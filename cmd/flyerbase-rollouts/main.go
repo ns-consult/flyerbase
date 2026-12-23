@@ -12,18 +12,20 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
+
+// grace is how long requests in flight have to finish at shutdown.
+const grace = 10 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -42,8 +44,11 @@ func run() error {
 	kn := flag.Bool("knative", false, "also move Knative Service traffic for kind function (needs in-cluster RBAC)")
 	flag.Parse()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	told, stop := drain.Signals()
 	defer stop()
+	// What the requests need goes on until the last of them is answered.
+	ctx, cancel := drain.Context(told, drain.Linger+grace)
+	defer cancel()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-rollouts")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -110,15 +115,7 @@ func run() error {
 	})
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
 	slog.Info("listening", "addr", *addr, "bucket", kv.Bucket())
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	defer cancel() // first of the defers, so that nothing holds up the others
+	return drain.Serve(told, srv, grace)
 }
