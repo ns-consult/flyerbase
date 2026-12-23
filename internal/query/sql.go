@@ -7,7 +7,12 @@ import (
 )
 
 // SQLFunctions are the helpers compiled queries call. They are IMMUTABLE so
-// that expression indexes can use them.
+// that expression indexes can use them, so a change to one that changes its
+// results needs a new name: indexes hold the old results.
+//
+// A value orders by three keys: fb_rank, fb_key and fb_val. The last two are
+// cut to a bounded size, because a btree entry over about 2700 bytes fails
+// the write, which would stop the projection. See OrderPrefix.
 const SQLFunctions = `
 CREATE OR REPLACE FUNCTION fb_rank(v jsonb) RETURNS int
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
@@ -19,10 +24,42 @@ CREATE OR REPLACE FUNCTION fb_str(v jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT CASE WHEN jsonb_typeof(v) = 'string' THEN v #>> '{}' ELSE '' END
 $$;
+CREATE OR REPLACE FUNCTION fb_key(v jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN jsonb_typeof(v) = 'string' THEN left(v #>> '{}', 256) ELSE '' END
+$$;
+CREATE OR REPLACE FUNCTION fb_val(v jsonb) RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE jsonb_typeof(v)
+    WHEN 'string' THEN 'null'::jsonb
+    WHEN 'array' THEN CASE WHEN octet_length(v::text) <= 128 THEN v ELSE '[]'::jsonb END
+    WHEN 'object' THEN CASE WHEN octet_length(v::text) <= 128 THEN v ELSE '{}'::jsonb END
+    ELSE v END
+$$;
 CREATE OR REPLACE FUNCTION fb_group(c text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT substring(c from '[^/]*$')
 $$;`
+
+// orderPrefixLen is how many characters of a string fb_key keeps.
+const orderPrefixLen = 256
+
+// OrderPrefix is the part of a string that orders it: its first 256
+// characters. Strings alike that far order by document path. Firestore does
+// the same past 1500 bytes. Filters always compare whole strings.
+func OrderPrefix(s string) string {
+	if len(s) <= orderPrefixLen {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == orderPrefixLen {
+			return s[:i]
+		}
+		n++
+	}
+	return s
+}
 
 // GroupColumn is the stored generated column on a generation table that holds
 // the collection group (the last segment of the collection path). Composite
@@ -239,10 +276,10 @@ func (c cmp) sql(b *builder) (string, error) {
 			return "", err
 		}
 		str, _ := c.value.(string)
-		// The rank and string keys are implied by the equality; stating them
+		// The three order keys are implied by the equality; stating them
 		// lets a composite index (IndexDDL) use this field as a prefix.
-		return fmt.Sprintf(`(data @> %[1]s AND %[2]s = %[3]s AND fb_rank(%[2]s) = %[4]d AND fb_str(%[2]s) COLLATE "C" = %[5]s::text COLLATE "C")`,
-			k, x, v, r, b.arg(str)), nil
+		return fmt.Sprintf(`(data @> %[1]s AND %[2]s = %[3]s AND fb_rank(%[2]s) = %[4]d AND fb_key(%[2]s) COLLATE "C" = %[5]s::text COLLATE "C" AND fb_val(%[2]s) = fb_val(%[3]s))`,
+			k, x, v, r, b.arg(OrderPrefix(str))), nil
 	case OpNe:
 		v, err := b.jsonArg(c.value)
 		if err != nil {
@@ -259,13 +296,15 @@ func (c cmp) sql(b *builder) (string, error) {
 		}
 		op := map[string]string{OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">="}[c.op]
 		if s, ok := c.value.(string); ok {
-			return fmt.Sprintf(`(fb_rank(%[1]s) = 3 AND fb_str(%[1]s) COLLATE "C" %[2]s %[3]s::text COLLATE "C")`, x, op, b.arg(s)), nil
+			// The cut key narrows an index scan; the whole string decides.
+			return fmt.Sprintf(`(fb_rank(%[1]s) = 3 AND fb_key(%[1]s) COLLATE "C" %[2]s= %[3]s::text COLLATE "C" AND fb_str(%[1]s) COLLATE "C" %[4]s %[5]s::text COLLATE "C")`,
+				x, op[:1], b.arg(OrderPrefix(s)), op, b.arg(s)), nil
 		}
 		v, err := b.jsonArg(c.value)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("(fb_rank(%[1]s) = %[2]d AND %[1]s %[3]s %[4]s)", x, r, op, v), nil
+		return fmt.Sprintf("(fb_rank(%[1]s) = %[2]d AND fb_val(%[1]s) %[3]s %[4]s)", x, r, op, v), nil
 	case OpIn, OpNotIn:
 		vs, err := jsonList(c.value)
 		if err != nil {
@@ -443,8 +482,8 @@ func compileParts(q Query, extra Pred) (parts, error) {
 		cols = append(cols, x)
 		keys = append(keys,
 			key{"fb_rank(" + x + ")", o.Desc()},
-			key{"fb_str(" + x + `) COLLATE "C"`, o.Desc()},
-			key{x, o.Desc()})
+			key{"fb_key(" + x + `) COLLATE "C"`, o.Desc()},
+			key{"fb_val(" + x + ")", o.Desc()})
 	}
 	keys = append(keys, key{`path COLLATE "C"`, q.PathDesc()})
 
@@ -459,7 +498,7 @@ func compileParts(q Query, extra Pred) (parts, error) {
 		var vals []string
 		for _, raw := range c.Values {
 			v := b.arg(string(raw)) + "::jsonb"
-			vals = append(vals, "fb_rank("+v+")", "fb_str("+v+`) COLLATE "C"`, v)
+			vals = append(vals, "fb_rank("+v+")", "fb_key("+v+`) COLLATE "C"`, "fb_val("+v+")")
 		}
 		vals = append(vals, b.arg(c.Path)+`::text COLLATE "C"`)
 		var ors []string
