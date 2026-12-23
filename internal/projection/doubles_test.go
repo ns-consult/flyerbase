@@ -144,6 +144,32 @@ func TestSpecialDoubles(t *testing.T) {
 		}
 	}
 	t.Run("without an index", check)
+
+	// In an array NaN matches nothing, and an infinity itself.
+	list := query.Document{Path: "q/a", Data: map[string]any{"l": []any{"NaN", "Infinity", 2.0}}, Types: map[string]string{"l.0": "double", "l.1": "double"}}
+	data, _ := json.Marshal(list.Data)
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO docs_g1 (path, collection, data, seq, types) VALUES ($1, 'q', $2::jsonb, 100, $3)`,
+		list.Path, string(data), list.Types); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		op    string
+		value any
+		want  int
+	}{
+		{"array-contains", math.NaN(), 0},
+		{"array-contains", math.Inf(1), 1},
+		{"array-contains-any", []any{math.NaN(), math.Inf(-1)}, 0},
+		{"array-contains-any", []any{math.NaN(), 2}, 1},
+	} {
+		q := query.Query{Collection: "q", Where: []query.Filter{{Field: "l", Op: c.op, Value: c.value}}}
+		if got := run(q); len(got) != c.want {
+			t.Errorf("%s %v: %d documents from SQL, want %d", c.op, c.value, len(got), c.want)
+		}
+		if n, err := q.Normalize(); err != nil || query.Match(n, list) != (c.want == 1) {
+			t.Errorf("%s %v: Match is not %v (%v)", c.op, c.value, c.want == 1, err)
+		}
+	}
 	ix := query.Index{Group: "p", Fields: []query.Order{{Field: "g", Direction: "asc"}, {Field: field, Direction: "asc"}}}
 	if err := st.EnsureIndexes(ctx, 1, []query.Index{ix}, true); err != nil {
 		t.Fatal(err)

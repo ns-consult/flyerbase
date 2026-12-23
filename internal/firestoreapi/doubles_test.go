@@ -97,4 +97,18 @@ func TestSpecialDoublesInQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	next("z-nan w-zero")
+
+	// Whether a change belongs to the query depends on its type too.
+	below := notes.Where("n", "<=", inf).OrderBy("n", firestore.Asc).Snapshots(ctx)
+	defer below.Stop()
+	it = below
+	next("w-zero v-inf")
+	if _, err := c.Doc("notes/a-ninf").Set(ctx, map[string]any{"n": -inf}); err != nil {
+		t.Fatal(err)
+	}
+	next("a-ninf w-zero v-inf")
+	if _, err := c.Doc("notes/w-zero").Set(ctx, map[string]any{"n": nan}); err != nil {
+		t.Fatal(err)
+	}
+	next("a-ninf v-inf")
 }
