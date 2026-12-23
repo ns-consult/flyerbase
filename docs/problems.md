@@ -274,8 +274,9 @@ for people you trust. It is not a sandbox:
 ## The desk
 
 The desk hands out tasks and keeps track of who works on what. Its engine is
-`internal/desk`; the MCP endpoint that agents call and the `flyerbase desk`
-CLI come next ([#342](https://github.com/ns-consult/flyerbase/issues/342)).
+`internal/desk`, and `flyerbase-desk` serves it to agents over MCP; a
+`flyerbase desk` CLI comes next
+([#342](https://github.com/ns-consult/flyerbase/issues/342)).
 It writes with its own workload credentials, role `desk`, the only ones the
 [rules](../examples/problems/README.md) let write leases, holder counts and
 releases. A caller is a person, a person's agent or a house agent. The
@@ -329,6 +330,73 @@ Objective: Double returns twice its argument.
 </task-brief nonce="5c0e19a2b7d4f683">
 ```
 
+### Connecting an agent
+
+`flyerbase-desk` serves MCP at `/mcp` (streamable HTTP), with `/healthz` and
+`/metrics`, and sweeps lapsed leases every minute. Its tools:
+
+| Tool | What it does |
+| --- | --- |
+| `desk_problems` | Lists the problems the caller can read, and whether it works on each. |
+| `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
+| `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
+| `desk_heartbeat` | Keeps the lease and says what the holder is doing. |
+| `desk_handin` | Records the pull request that hands the task in, and ends the lease. |
+| `desk_release` | Gives the task back, with a reason and a note. |
+
+These take tasks:
+
+- a person, signed in;
+- a person's own agent, with the `desk` scope that client agents get by
+  default ([Auth API](auth-api.md#client-agents)), or with both
+  `problems:read` and `problems:handin`. It holds its leases as its person,
+  so they count toward that person's limit, and its hand-ins name both;
+- a house agent, which works as itself.
+
+The `desk` scope lets an agent read problems, draft specs and hand in for
+its person. It never plans tasks or locks specs.
+
+A hand-in is a pull request whose body names its task with a line
+`Task: problems/<problem>/<task>`. `desk_handin` writes it to `handins`
+with the caller's credentials, so the rules check whom it is from, and then
+ends the lease. The checker decides whether it passes.
+
+Claude Code connects with an entry like this in `.mcp.json`, where
+`FLYERBASE_DESK_TOKEN` holds a client agent token:
+
+```json
+{
+  "mcpServers": {
+    "flyerbase-desk": {
+      "type": "http",
+      "url": "https://desk.example.com/mcp",
+      "headers": {"Authorization": "Bearer ${FLYERBASE_DESK_TOKEN}"}
+    }
+  }
+}
+```
+
+A client agent token lasts 15 minutes. The desk answers a token it can't
+verify, such as an expired one, with 401 before any tool runs, so a client
+that fetches a new token on 401 carries on: Claude Code does that with a
+`headersHelper` command in place of `headers`. Signing in from the
+`flyerbase desk` CLI, which gives such a command, comes next. A request with
+no token at all is a guest's, who can read public problems.
+
+To run the desk, list it in the Auth API's config with the `desk` role:
+
+```json
+"workloads": [
+  {"name": "flyerbase-desk", "workload": "system:serviceaccount:<namespace>:flyerbase-desk", "roles": ["desk"]}
+]
+```
+
+and start it with `-data` (the Data API), `-auth` (the Auth API, where it
+exchanges its projected service account token, `-sa-token`, for its own),
+and `-issuer` to verify callers' tokens. `-lease`, `-max-hold` and `-sweep`
+change the 5 minute lease, the 2 hour hold and the 1 minute sweep. The
+chart doesn't deploy it yet.
+
 ### Reads that lag
 
 The desk reads from the projection, which can be a moment behind the log.
@@ -337,5 +405,6 @@ never overwrites a newer lease: the write conflicts, and the desk reads the
 lease again at the version the conflict names. A lease that reads as lapsed
 is checked against the log before the desk acts on it, so a heartbeat is
 never refused, and a held task never handed out, because the projection
-hadn't caught up. A holder count the projection doesn't show yet is counted
-all the same.
+hadn't caught up. A lease the projection doesn't show yet, such as one
+granted a moment before a hand-in, is looked up in the log. A holder count
+the projection doesn't show yet is counted all the same.

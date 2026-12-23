@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -16,6 +17,10 @@ import (
 
 // specFile is what a task's spec file is called in its directory.
 const specFile = "task.yaml"
+
+// ErrBadSpec is a locked spec that can't be handed out: its file or a
+// locked test isn't what was locked, or it doesn't parse.
+var ErrBadSpec = errors.New("the locked spec can't be handed out")
 
 // Brief is what a task asks for: its locked spec, the spec's locked test
 // files and how earlier attempts ended.
@@ -82,10 +87,10 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	// The rules make a lock name its spec's hash field, but can't hash the
 	// body; this is where the body is held to what a person agreed to.
 	if hex.EncodeToString(sum[:]) != b.SpecHash {
-		return Brief{}, fmt.Errorf("spec %s doesn't match the hash its lock names, so it can't be handed out", b.Spec)
+		return Brief{}, fmt.Errorf("%w: spec %s doesn't match the hash its lock names", ErrBadSpec, b.Spec)
 	}
 	if b.spec, err = problems.Parse(specFile, []byte(b.Body)); err != nil {
-		return Brief{}, err
+		return Brief{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
 	}
 	if files, ok := s.Data["files"].(map[string]any); ok {
 		b.Files = map[string]string{}
@@ -98,7 +103,7 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	for _, f := range b.spec.Spec.Tests.Files {
 		sum := sha256.Sum256([]byte(b.Files[f.Source]))
 		if _, ok := b.Files[f.Source]; !ok || hex.EncodeToString(sum[:]) != f.SHA256 {
-			return Brief{}, fmt.Errorf("spec %s: locked test %s is missing or doesn't match its pinned hash", b.Spec, f.Source)
+			return Brief{}, fmt.Errorf("%w: spec %s: locked test %s is missing or doesn't match its pinned hash", ErrBadSpec, b.Spec, f.Source)
 		}
 	}
 	if b.Attempts, err = d.graveyard(ctx, task); err != nil {

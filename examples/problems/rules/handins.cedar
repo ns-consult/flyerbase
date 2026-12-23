@@ -21,7 +21,7 @@ permit (
   resource is Handin
 )
 when {
-  principal.scopes.contains("problems:read") &&
+  principal.scopes.containsAny(["problems:read", "desk"]) &&
   (principal has onBehalfOf ||
    (resource.problem.houseAgents.contains(principal) &&
     ((resource has agent && resource.agent == principal) ||
@@ -51,7 +51,7 @@ permit (
   resource is Handin
 )
 when {
-  principal.scopes.contains("problems:handin") &&
+  principal.scopes.containsAny(["problems:handin", "desk"]) &&
   resource has agent && resource.agent == principal &&
   resource.task.problem == resource.problem && resource.task.status == "open" &&
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
