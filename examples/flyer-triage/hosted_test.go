@@ -5,9 +5,12 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/cedar-policy/cedar-go/x/exp/schema"
 	"sigs.k8s.io/yaml"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
@@ -51,6 +54,97 @@ func hostedRuleFiles(t *testing.T) map[string]string {
 	return out
 }
 
+// problemsValues are the shared problems contracts' release values
+// (examples/problems): the desk needs their types, rules and indexes in the
+// demo's Data API.
+type problemsValues struct {
+	Data  map[string]any `json:"data"`
+	Rules struct {
+		Files map[string]string `json:"files"`
+	} `json:"rules"`
+}
+
+// addProblems adds the shared problems rules to the demo's, with one schema
+// for both, and returns the contracts' data values.
+func addProblems(t *testing.T, files map[string]string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile("../problems/contracts.values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v problemsValues
+	if err := yaml.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range v.Rules.Files {
+		if _, dup := files[name]; dup {
+			t.Fatalf("the demo and the problems contracts both have a rule file %s", name)
+		}
+		files[name] = body
+	}
+	problems, err := os.ReadFile("../problems/rules/schema.cedarschema")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["schema.cedarschema"] = mergeSchemas(t, files["schema.cedarschema"], string(problems))
+	return v.Data
+}
+
+// mergeSchemas is base plus add's own entities and actions. A ruleset has
+// one schema and Cedar declares each name once, so where both name an
+// entity base's stays, which must have every attribute add's has, and an
+// action applies to what either says.
+func mergeSchemas(t *testing.T, base, add string) string {
+	t.Helper()
+	var bs, as schema.Schema
+	if err := bs.UnmarshalCedar([]byte(base)); err != nil {
+		t.Fatal(err)
+	}
+	if err := as.UnmarshalCedar([]byte(add)); err != nil {
+		t.Fatal(err)
+	}
+	b, a := bs.AST(), as.AST()
+	for name, e := range a.Entities {
+		if have, dup := b.Entities[name]; dup {
+			for attr, typ := range e.Shape {
+				if !reflect.DeepEqual(have.Shape[attr], typ) {
+					t.Fatalf("entity %s: %s differs between the two schemas", name, attr)
+				}
+			}
+			continue
+		}
+		b.Entities[name] = e
+	}
+	for name, act := range a.Actions {
+		have, dup := b.Actions[name]
+		if !dup {
+			b.Actions[name] = act
+			continue
+		}
+		for _, p := range act.AppliesTo.Principals {
+			if !slices.Contains(have.AppliesTo.Principals, p) {
+				have.AppliesTo.Principals = append(have.AppliesTo.Principals, p)
+			}
+		}
+		for _, r := range act.AppliesTo.Resources { // actions declared together share one list
+			if !slices.Contains(have.AppliesTo.Resources, r) {
+				have.AppliesTo.Resources = append(have.AppliesTo.Resources, r)
+			}
+		}
+	}
+	for name, typ := range a.CommonTypes {
+		if _, dup := b.CommonTypes[name]; !dup {
+			b.CommonTypes[name] = typ
+		}
+	}
+	out, err := schema.NewSchemaFromAST(b).MarshalCedar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "// The demo's schema and examples/problems/rules/schema.cedarschema as one.\n" +
+		strings.ReplaceAll(string(out), "\t", "  ")
+}
+
 // TestHostedDemo keeps deploy/demo in step with this example: the rules and
 // model the Helm release gets, and the agent revisions the cluster's Auth
 // API lists. Regenerate with:
@@ -58,6 +152,7 @@ func hostedRuleFiles(t *testing.T) map[string]string {
 //	go test ./examples/flyer-triage -run TestHostedDemo -update
 func TestHostedDemo(t *testing.T) {
 	files := hostedRuleFiles(t)
+	data := addProblems(t, files)
 
 	// The combined ruleset must load, as the rules service will load it.
 	dir := t.TempDir()
@@ -84,6 +179,7 @@ func TestHostedDemo(t *testing.T) {
 		t.Fatal(err)
 	}
 	gen, err := yaml.Marshal(map[string]any{
+		"data":  data,
 		"rules": map[string]any{"files": files},
 		"modelgw": map[string]any{
 			"models": map[string]string{"vision.yaml": string(model)},

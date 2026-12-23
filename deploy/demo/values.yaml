@@ -83,6 +83,8 @@ modelgw:
 # its pin never touches the other services' lines here.
 console:
   enabled: true
+  # The desk below, at https://console.flyer-base.com/desk/.
+  desk: true
   # Swarm runs (ADR-0015): the owner launches and stops runs from the
   # console; visitors only watch. Needs the SwarmRun CRD (deploy/crds).
   runs:
@@ -90,6 +92,15 @@ console:
   public:
     url: https://console.flyer-base.com
     issuer: https://id.flyer-base.com/realms/demo-dev
+
+# The shared problems desk (docs/problems.md). Anyone may read a public
+# problem; the problems rules in values-generated.yaml let only its owner
+# and members change it. The checker, which would run people's code, stays
+# off. images.yml pins the desk's digest in values-desk.yaml.
+desk:
+  enabled: true
+  pageAuth: https://auth.flyer-base.com
+  publicURL: https://console.flyer-base.com/desk
 
 dispatcher:
   replicas: 1

@@ -22,6 +22,7 @@ spec:
           - $repo/deploy/demo/values.yaml
           - $repo/deploy/demo/values-generated.yaml
           - $repo/deploy/demo/values-console.yaml
+          - $repo/deploy/demo/values-desk.yaml
     - repoURL: git@github.com:ns-consult/flyerbase.git
       targetRevision: main
       path: deploy/demo

@@ -23,7 +23,8 @@
   ],
   "workloads": [
     {"name": "publisher", "workload": "system:serviceaccount:fb-demo-dev:publisher", "roles": ["publisher"]},
-    {"name": "demo-host", "workload": "system:serviceaccount:fb-demo-dev:flyer-demo", "roles": ["admin", "demo-host"]}
+    {"name": "demo-host", "workload": "system:serviceaccount:fb-demo-dev:flyer-demo", "roles": ["admin", "demo-host"]},
+    {"name": "flyerbase-desk", "workload": "system:serviceaccount:fb-demo-dev:flyerbase-desk", "roles": ["desk"]}
   ],
   "eventStreams": ["FB_DEMO_DEV_STORAGE"],
   "maxHops": 4

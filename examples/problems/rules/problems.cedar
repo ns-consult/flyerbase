@@ -79,7 +79,7 @@ permit (
 when { principal.roles.contains("desk") || principal.roles.contains("checker") };
 
 // Loop and depth control: no agent acts more than three agents deep.
-@id("agent-hop-limit")
+@id("problem-agent-hop-limit")
 forbid (
   principal is Agent,
   action,
@@ -88,7 +88,7 @@ forbid (
 when { principal.hops > 3 };
 
 // Agents never delete.
-@id("agent-no-delete")
+@id("problem-agent-no-delete")
 forbid (
   principal is Agent,
   action == Action::"delete",
