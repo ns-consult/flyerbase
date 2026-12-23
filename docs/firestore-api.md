@@ -165,8 +165,8 @@ for `firebase@13.5.1` (2026-12-23):
 
 | Suite | Protocol | Passed | Failed | Pass rate |
 |---|---|---|---|---|
-| `firestore/lite` | REST | 192 | 6 | 97.0% |
-| `firestore` in Node | gRPC | 472 | 81 | 85.4% |
+| `firestore/lite` | REST | 198 | 0 | 100% |
+| `firestore` in Node | gRPC | 534 | 19 | 96.6% |
 
 Tests the suite itself skips against an emulator (pipelines, and features
 the Firestore emulator lacks) aren't counted. What fails, by issue:
@@ -175,6 +175,7 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 |---|---|
 | Ordering NaN and infinities among numbers, and aggregations that overflow | #489 |
 | A write that changes nothing still makes a new version of the document | #524 |
+| Edge cases in merges, refused listens, vector ranges, and `null` in `in` lists | #530 |
 
 One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`.
