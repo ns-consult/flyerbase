@@ -58,10 +58,11 @@ document in one commit, a delete with an exists precondition, and array
 transforms with timestamps, bytes or references in them fall back to
 reading the documents and writing them whole with `ifVersion`.
 
-Firestore's types that JSON can't carry are kept in a `_fstypes` field
-that mirrors the document's shape (`{"a": {"b": "timestamp"}}`), so a mask
-path `p` carries its types as `_fstypes.p`. ADR-0016's `types` map will
-replace it (#317). Timestamps are stored with six fraction digits so they
+Firestore's types that JSON can't carry go in the Data API's `types` map
+beside the document (ADR-0016, [data-api.md](data-api.md#batches-and-transactions)),
+so rules, queries and other clients see plain data. A masked write sends
+only the types its mask touches, and an increment by a double types its
+field. Reads, queries and realtime changes bring the map back. Timestamps are stored with six fraction digits so they
 order as strings. Field paths use Firestore's syntax, backticks included.
 Update times come from the commit log sequence. Queries map to
 `/v1/query`, listeners to `/v1/listen`. OR and nested AND filters become

@@ -56,6 +56,8 @@ type stack struct {
 	grpcAddr2 string
 	http      *httptest.Server
 	calls     *calls
+	// data is the Data API's URL.
+	data string
 }
 
 // calls records the Data API requests the service makes.
@@ -183,7 +185,7 @@ func startWith(t *testing.T, o options) stack {
 		cancel()
 		<-done
 	})
-	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, calls: cl}
+	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, calls: cl, data: fb.URL}
 }
 
 func client(t *testing.T, s stack) *firestore.Client {

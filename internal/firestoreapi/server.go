@@ -42,7 +42,7 @@ func (s *server) toDoc(db string, d fbDoc) *pb.Document {
 	ut := versionTime(d.Version)
 	return &pb.Document{
 		Name:   db + "/documents/" + d.Path,
-		Fields: jsonToDoc(d.Data, db),
+		Fields: jsonToDoc(d.Data, d.Types, db),
 		// Flyerbase keeps no create time; the update time stands in.
 		CreateTime: ut,
 		UpdateTime: ut,
@@ -213,7 +213,7 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		}
 		st := &docState{version: d.Version, exists: found, fields: map[string]*pb.Value{}}
 		if found {
-			st.fields = jsonToDoc(d.Data, db)
+			st.fields = jsonToDoc(d.Data, d.Types, db)
 		}
 		if t != nil {
 			t.mu.Lock()
@@ -307,11 +307,11 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		v := st.version
 		switch {
 		case st.exists:
-			data, err := docToJSON(st.fields, db)
+			data, types, err := docToJSON(st.fields, db)
 			if err != nil {
 				return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 			}
-			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, IfVersion: &v})
+			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, Types: types, IfVersion: &v})
 		case v > 0:
 			fbw = append(fbw, fbWrite{Op: "delete", Path: path, IfVersion: &v})
 		}

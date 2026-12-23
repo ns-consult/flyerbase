@@ -153,6 +153,10 @@ curl -s "$AUTH/v1/token" \
   -d client_id=claude-code -d model=claude-opus-5-5
 ```
 
+`flyerbase desk login` makes this exchange for you and keeps the agent's
+tokens, renewing them as it goes
+([shared problems](problems.md#signing-in-your-own-agent)).
+
 The answer is a 15 minute token and a refresh token for the agent. The token has:
 
 - `sub` = `client:{client_id}:{uid}`, `kind` = `agent`: one agent per person
@@ -161,9 +165,10 @@ The answer is a 15 minute token and a refresh token for the agent. The token has
   agent and then the person, as for any on-behalf-of token
   ([rules](rules.md#agents));
 - `scope` = the requested scope within the client's grant, `desk` by default;
-- `agent_revision` = the `model` the person declared. Flyerbase cannot check
-  it, since the model runs on the person's own subscription: treat it as a
-  label, not evidence.
+- `agent_revision` = the `model` the person declared, or `undeclared` when
+  they declared none, since every agent event names a revision. Flyerbase
+  cannot check it, since the model runs on the person's own subscription:
+  treat it as a label, not evidence.
 
 The refresh token (`grant_type=refresh_token`) gives the agent its next token
 and never a user token. Each refresh reads the person again, so a disabled
