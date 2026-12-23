@@ -367,6 +367,17 @@ console:
   # are over.
   runs:
     enabled: false
+  # On the internet (docs/console.md, "On the internet"): with url set,
+  # anyone may view a stripped, read-only console and only owners signed in
+  # through issuer may change things. The Secret holds two keys, created by
+  # hand: owners (emails, one per line) and session-key (32+ random bytes).
+  # The chart makes no route: map the url to the flyerbase-console Service
+  # (deploy/demo/console.yaml does it with a Knative DomainMapping).
+  public:
+    url: ""
+    issuer: ""
+    clientId: flyerbase-console
+    secretName: flyerbase-console-access
 
 # Agents, each run as a Function (templates/agents.yaml). The image holds
 # the program and its Agent manifest. For example, the flyer triage demo:

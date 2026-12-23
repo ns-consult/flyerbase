@@ -1250,7 +1250,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Fields to write; dotted paths reach into nested maps. A field in the mask but absent from data is removed."
+            "description": "Fields to write, as field paths (dotted segments, backticks around a segment that is not an identifier) that reach into nested maps. A field in the mask but absent from data is removed."
           },
           "ifVersion": {
             "$ref": "#/components/schemas/Version"
@@ -1457,7 +1457,7 @@
         "properties": {
           "field": {
             "type": "string",
-            "description": "A dotted path into the document."
+            "description": "A field path into the document: dotted segments, with a segment that is not an identifier quoted in backticks."
           },
           "op": {
             "enum": [

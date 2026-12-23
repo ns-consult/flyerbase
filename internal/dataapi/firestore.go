@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -34,6 +35,9 @@ func (a *API) decideFirestore(ctx context.Context, p Principal, action, docPath 
 	}
 	merged := maps.Clone(fctx)
 	maps.Copy(merged, rctx)
+	if m, ok := merged["updateMask"].([]any); ok {
+		merged["updateMask"] = visibleMask(m)
+	}
 	d, err := caller.Decide(ctx, a.Rules, p, rules.Request{Action: action, Resource: res, Context: merged})
 	if err != nil {
 		if rules.IsBadInput(err) {
@@ -60,4 +64,18 @@ func (a *API) firestorePlan(p Principal, top, coll string, limit int) (rules.Pla
 		Subject: p.Ref(), Action: "list", ResourceType: typ, Context: fctx,
 		Parents: []rules.Ref{{Type: "Collection", ID: top}},
 	}, nil
+}
+
+// visibleMask drops stored-alongside fields such as the _fstypes sidecar
+// from an update mask: diff().affectedKeys() is about the app's fields.
+func visibleMask(mask []any) []any {
+	out := make([]any, 0, len(mask))
+	for _, f := range mask {
+		s, _ := f.(string)
+		top, _, _ := strings.Cut(s, ".")
+		if !firestore.HiddenFields[top] {
+			out = append(out, f)
+		}
+	}
+	return out
 }
