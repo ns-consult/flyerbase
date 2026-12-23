@@ -100,9 +100,12 @@ func (v *Verifier) Verify(ctx context.Context, raw, kind string) (*Upstream, *Up
 		return nil, nil, ErrInvalidToken
 	}
 	var up *Upstream
+	// One issuer may be listed once for each client whose tokens it signs:
+	// take the entry for this token's audience, checked below.
 	for i := range v.Upstreams {
-		if v.Upstreams[i].Issuer == peek.Issuer && v.Upstreams[i].Kind == kind {
-			up = &v.Upstreams[i]
+		u := &v.Upstreams[i]
+		if u.Issuer == peek.Issuer && u.Kind == kind && (up == nil || peek.Audience.Contains(u.Audience)) {
+			up = u
 		}
 	}
 	if up == nil {

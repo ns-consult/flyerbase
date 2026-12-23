@@ -288,7 +288,16 @@ the console also passes on the shared problems desk
 ([problems.md](problems.md), "The desk") at `{url}/desk/`: its pages,
 `join.txt` and the MCP endpoint `/desk/mcp`, nothing else. Set
 `desk.publicURL` to `{url}/desk`. The desk still decides everything from the
-caller's own token; the console's session cookie is never passed on. `/desk/mcp`
+caller's own token; the console's session cookie is never passed on.
+
+The desk's pages use the console's sign-in. When an owner signs in, the console
+also swaps their ID token at the Auth API for Flyerbase tokens. It keeps the
+refresh token in an HttpOnly cookie that only `/auth/` gets, and `POST
+/auth/token` gives the pages 15-minute access tokens. For that, list the issuer
+in the Auth API's `upstreams` with the console's client id as its audience. An
+issuer may be listed once for each client.
+
+`/desk/mcp`
 takes 2 requests a second from one address (bursts of 20) and 50 a second in
 total (bursts of 200), then answers 429. The address is the last one in
 `X-Forwarded-For`, which the ingress adds. If the ingress only sees its own

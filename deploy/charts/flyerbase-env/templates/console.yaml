@@ -111,6 +111,9 @@ spec:
             {{- if .Values.console.desk }}
             {{- if not .Values.desk.enabled }}{{ fail "console.desk serves the desk under /desk/, which needs desk.enabled" }}{{ end }}
             - -desk=http://flyerbase-desk:8080
+            {{- if .Values.console.public.url }}
+            - -auth={{ .Values.auth.url | default .Values.auth.issuer }}
+            {{- end }}
             {{- end }}
             {{- if .Values.console.runs.enabled }}
             - -runs

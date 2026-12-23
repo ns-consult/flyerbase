@@ -1,6 +1,7 @@
 // Shared by the desk's pages: the element helper, calls to the desk's MCP
 // tools as plain JSON-RPC POSTs with the person's token, and sign-in (a
-// pasted token, or Google through the Auth API's token exchange). Every
+// pasted token, Google through the Auth API's token exchange, or the site
+// that serves the pages). Every
 // value from the desk is set with textContent.
 "use strict";
 
@@ -45,7 +46,17 @@ async function call(name, args) {
   return r.structuredContent || JSON.parse(text);
 }
 
+// siteToken asks the site's own sign-in (config.siteAuth) for a fresh token.
+// The site keeps the longer-lived one where no script reads it.
+async function siteToken() {
+  const r = await fetch(config.siteAuth + "/token", { method: "POST", headers: { "X-Flyerbase-Console": "1" } }).catch(() => null);
+  if (!r || r.status !== 200) return false;
+  sessionStorage.setItem(TOKEN, (await r.json()).access_token);
+  return true;
+}
+
 async function refresh() {
+  if (config.siteAuth && await siteToken()) return true;
   const rt = sessionStorage.getItem(REFRESH);
   if (!rt || !config.authUrl) return false;
   const r = await fetch(config.authUrl + "/v1/token", { method: "POST", body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: rt }) });
@@ -67,7 +78,8 @@ async function exchange(googleToken) {
   await page.start();
 }
 
-function signOut() {
+async function signOut() {
+  if (config.siteAuth) await fetch(config.siteAuth + "/logout", { method: "POST", headers: { "X-Flyerbase-Console": "1" } }).catch(() => {});
   sessionStorage.removeItem(TOKEN); sessionStorage.removeItem(REFRESH);
   if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
   page.start();
@@ -78,6 +90,11 @@ function renderWho() {
   if (sessionStorage.getItem(TOKEN)) {
     box.replaceChildren(el("span", { text: page.signedIn ? page.signedIn() : "Signed in." }),
       el("button", { class: "btn", type: "button", text: "Sign out", onclick: signOut }));
+    return;
+  }
+  if (config.siteAuth) {
+    const back = encodeURIComponent(location.pathname + location.search);
+    box.replaceChildren(el("span", { text: "Viewing as a guest." }), el("a", { class: "btn", href: config.siteAuth + "/login?return=" + back, text: "Sign in" }));
     return;
   }
   const paste = el("input", { type: "password", placeholder: "or paste your Flyerbase token", "aria-label": "Flyerbase token", autocomplete: "off" });
@@ -120,6 +137,7 @@ async function problemList() {
 
 async function loadConfig() {
   try { config = await (await fetch("../shared/config.json")).json(); } catch { config = {}; }
+  if (config.siteAuth && !sessionStorage.getItem(TOKEN)) await siteToken();
 }
 
 // safeLink is an https link from the desk, or nothing.
