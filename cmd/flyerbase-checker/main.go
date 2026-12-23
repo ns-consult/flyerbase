@@ -5,8 +5,11 @@
 // checker role. Hand-ins are pull requests on one repository, checked
 // against the head of its branch.
 //
-// -runner local runs each check in this process, so a hand-in's code runs
-// next to the checker's credentials: it is for local development only.
+// -runner sandbox runs each check in sandbox pods it claims from a warm
+// pool of check executors (flyerbase-check-exec), where the hand-in's code
+// has no network and no credentials. -runner local runs each check in this
+// process, so a hand-in's code runs next to the checker's credentials: it
+// is for local development only.
 package main
 
 import (
@@ -32,7 +35,11 @@ import (
 	"github.com/ns-consult/flyerbase/internal/checker"
 	"github.com/ns-consult/flyerbase/internal/desk"
 	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/sandbox"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 func main() {
@@ -48,8 +55,16 @@ type config struct {
 	problems, protect               []string
 	repo                            checker.Repo
 	runner                          string
+	sandbox                         sandboxConfig
 	poll, retry                     time.Duration
 	once                            bool
+}
+
+// sandboxConfig is where -runner sandbox claims its pods.
+type sandboxConfig struct {
+	warmPool, namespace, kubecfg string
+	port                         int
+	readyTimeout                 time.Duration
 }
 
 func parse(args []string) (config, error) {
@@ -66,7 +81,12 @@ func parse(args []string) (config, error) {
 	fs.StringVar(&c.repo.Remote, "remote", "", "where git fetches the repository from (default: -repository with .git)")
 	fs.StringVar(&c.repo.Branch, "branch", "main", "the branch pull requests merge into, which hand-ins are checked against")
 	fs.StringVar(&c.repo.Dir, "mirror", filepath.Join(os.TempDir(), "flyerbase-checker", "mirror"), "directory for the repository's local mirror")
-	fs.StringVar(&c.runner, "runner", "", `where checks run: "local", in this process (local development only)`)
+	fs.StringVar(&c.runner, "runner", "", `where checks run: "sandbox", in fresh sandbox pods, or "local", in this process (local development only)`)
+	fs.StringVar(&c.sandbox.warmPool, "sandbox-warm-pool", "", "with -runner sandbox: the SandboxWarmPool of check executor pods to claim from")
+	fs.StringVar(&c.sandbox.namespace, "sandbox-namespace", "", "namespace of the warm pool and its claims (default: this pod's)")
+	fs.IntVar(&c.sandbox.port, "sandbox-port", 8888, "the check executor's port in its pod")
+	fs.DurationVar(&c.sandbox.readyTimeout, "sandbox-ready-timeout", 2*time.Minute, "how long to wait for a claimed pod")
+	fs.StringVar(&c.sandbox.kubecfg, "kubeconfig", "", "kubeconfig file for claiming pods (default: in-cluster config)")
 	fs.Func("protect", "a path no hand-in may change, as a glob such as problems/**; repeatable", func(s string) error {
 		c.protect = append(c.protect, s)
 		return nil
@@ -90,8 +110,12 @@ func parse(args []string) (config, error) {
 		return c, errors.New("set -problems, the problems whose hand-ins to check")
 	case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
 		return c, fmt.Errorf("-repository %q: want the https address of a repository", c.repo.URL)
-	case c.runner != "local":
-		return c, fmt.Errorf(`-runner %q: only "local" runs checks so far, in this process, for local development`, c.runner)
+	case c.runner != "sandbox" && c.runner != "local":
+		return c, fmt.Errorf(`-runner %q: want "sandbox", or "local" for local development`, c.runner)
+	case c.runner == "sandbox" && c.sandbox.warmPool == "":
+		return c, errors.New("-runner sandbox needs -sandbox-warm-pool, the warm pool of check executor pods")
+	case c.runner == "sandbox" && (c.sandbox.port <= 0 || c.sandbox.port > 65535 || c.sandbox.readyTimeout <= 0):
+		return c, fmt.Errorf("-sandbox-port %d and -sandbox-ready-timeout %s: want a port and a positive wait", c.sandbox.port, c.sandbox.readyTimeout)
 	case c.authURL == "" && !c.trustHeader:
 		return c, errors.New("set -auth, the Auth API that gives the checker its workload token, or -trust-payload-header for local development")
 	case c.poll <= 0 || c.retry <= 0:
@@ -121,12 +145,52 @@ func checkerAuth(c config) func(*http.Request) error {
 	}
 }
 
-func worker(c config) *checker.Worker {
+// runnerOf is where checks run.
+func runnerOf(c config) (checker.Runner, error) {
+	if c.runner == "local" {
+		slog.Warn("the local runner runs each hand-in's code in this process, next to the checker's credentials: use it for local development only")
+		return checker.Local{Checker: problems.Checker{}}, nil
+	}
+	claims, err := c.sandbox.claims()
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("checking in sandbox pods", "namespace", claims.Namespace, "warmPool", claims.WarmPool)
+	return &checker.Sandbox{Pods: claims}, nil
+}
+
+func (s sandboxConfig) claims() (*sandbox.Claims, error) {
+	var cfg *rest.Config
+	var err error
+	if s.kubecfg != "" {
+		cfg, err = clientcmd.BuildConfigFromFlags("", s.kubecfg)
+	} else {
+		cfg, err = rest.InClusterConfig()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("kubernetes config: %w", err)
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	ns := s.namespace
+	if ns == "" {
+		b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+		if err != nil {
+			return nil, errors.New("set -sandbox-namespace: not running in a pod")
+		}
+		ns = strings.TrimSpace(string(b))
+	}
+	return &sandbox.Claims{Client: dyn, Namespace: ns, WarmPool: s.warmPool, Port: s.port, ReadyTimeout: s.readyTimeout}, nil
+}
+
+func worker(c config, r checker.Runner) *checker.Worker {
 	repo := c.repo
 	return &checker.Worker{
 		Data:      desk.Client{URL: c.dataURL, Auth: checkerAuth(c)},
 		Repo:      &repo,
-		Runner:    checker.Local{Checker: problems.Checker{}},
+		Runner:    r,
 		Problems:  c.problems,
 		Protected: c.protect,
 		Retry:     c.retry,
@@ -147,8 +211,11 @@ func run(args []string, stdout io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	slog.Warn("the local runner runs each hand-in's code in this process, next to the checker's credentials: use it for local development only")
-	w := worker(c)
+	r, err := runnerOf(c)
+	if err != nil {
+		return err
+	}
+	w := worker(c, r)
 	if c.once {
 		n, err := w.Once(ctx)
 		_, _ = fmt.Fprintf(stdout, "recorded %d %s\n", n, map[bool]string{true: "verdict", false: "verdicts"}[n == 1])
