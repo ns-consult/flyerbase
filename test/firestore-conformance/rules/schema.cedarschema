@@ -1,5 +1,5 @@
-// Schema for the firestoreapi tests: every collection maps to Doc, and any
-// signed-in user may do anything.
+// Schema for the Firebase JS SDK conformance run: every collection maps to
+// Doc (-types '*=Doc'), and open.cedar lets anyone do anything.
 entity User = { roles: Set<String> };
 entity Guest;
 entity Collection;
