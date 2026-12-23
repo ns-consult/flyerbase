@@ -1,9 +1,13 @@
 package share
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -101,5 +105,67 @@ func TestLoad(t *testing.T) {
 	var nilSet *Set
 	if _, ok := nilSet.Covering("b", "dev", "user", "posts", time.Now()); ok {
 		t.Error("nil set covers nothing")
+	}
+}
+
+func TestLiveWatch(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "shares.json")
+	if err := os.WriteFile(p, []byte(example), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := NewLive(s)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	var logs []string
+	go l.Watch(ctx, p, 5*time.Millisecond, func(f string, a ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		logs = append(logs, fmt.Sprintf(f, a...))
+	})
+	wait := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if cond() {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %s", what)
+	}
+
+	// A broken file keeps the current shares.
+	if err := os.WriteFile(p, []byte(`[{"name": "BAD"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait("the bad file to be reported", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(logs) > 0 && strings.Contains(logs[len(logs)-1], "keeping the current shares")
+	})
+	if len(l.Load().Shares) != 2 {
+		t.Fatal("a bad file replaced the shares")
+	}
+	// Removing a share revokes it.
+	if err := os.WriteFile(p, []byte(`[]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait("the share to go", func() bool { return len(l.Load().Shares) == 0 })
+	// So does removing the file.
+	if err := os.WriteFile(p, []byte(example), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait("the shares to come back", func() bool { return len(l.Load().Shares) == 2 })
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	wait("the file's removal", func() bool { return len(l.Load().Shares) == 0 })
+
+	var nilLive *Live
+	if len(nilLive.Load().Shares) != 0 {
+		t.Error("nil Live shares nothing")
 	}
 }

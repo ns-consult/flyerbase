@@ -93,6 +93,9 @@ func (a *API) Search(ctx context.Context, p Principal, r SearchRequest) (_ Searc
 			return SearchResult{}, err
 		}
 	}
+	if err := a.sharedQueryGate(p, r.Collection, ""); err != nil {
+		return SearchResult{}, err
+	}
 	spec, ok := a.Vectors.Specs[r.Collection]
 	if !ok {
 		return SearchResult{}, fmt.Errorf("%w for collection %q", ErrNoIndex, r.Collection)

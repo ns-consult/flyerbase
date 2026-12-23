@@ -23,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/archive/lakehouse"
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/erasure"
@@ -33,6 +34,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
+	"github.com/ns-consult/flyerbase/internal/share"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -89,6 +91,8 @@ func run() error {
 	saToken := flag.String("sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth), for -vectors")
 	governanceJSON := flag.String("governance", "", `collection -> {"sensitivity", "purpose": [...]} as JSON, stamped on the collection's document events (data product contracts, docs/contracts.md)`)
 	liveRoles := flag.Bool("live-roles", true, "follow the identity stream so role changes and disabled users take effect within seconds, not at token expiry (internal/liveauth)")
+	sharesFile := flag.String("shares", "", "JSON file of the collections this environment shares read-only with other project environments (ADR-0019, docs/adr/0019-cross-project-sharing.md); reloaded every -shares-interval, so removing a share revokes it")
+	sharesEvery := flag.Duration("shares-interval", 10*time.Second, "how often -shares is reloaded")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	flag.Parse()
 
@@ -317,6 +321,20 @@ func run() error {
 		api.Verifier = firebase.Verifier(js, *project, *env, &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL})
 	}
 	api.AppCheck, api.RequireAppCheck = firebase.AppCheckVerifier(), *firebase.RequireAppCheck
+	if *sharesFile != "" {
+		if api.Verifier == nil {
+			return errors.New("-shares needs -issuer: a shared caller is a verified token from another project")
+		}
+		set, err := share.Load(*sharesFile)
+		if err != nil {
+			return fmt.Errorf("shares: %w", err)
+		}
+		api.Shares = share.NewLive(set)
+		api.SharedVerifier = dataapi.NewSharedVerifiers(func(g share.Grantee) caller.TokenVerifier {
+			return &authn.Verifier{Issuer: g.Issuer, Audience: g.Aud(), JWKSURL: g.JWKS}
+		})
+		go api.Shares.Watch(ctx, *sharesFile, *sharesEvery, func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...)) })
+	}
 	if *liveRoles {
 		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
 	}

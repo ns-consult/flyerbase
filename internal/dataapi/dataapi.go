@@ -29,6 +29,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
+	"github.com/ns-consult/flyerbase/internal/share"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -106,6 +107,14 @@ type API struct {
 	// Governance stamps sensitivity and purpose on the document events of
 	// each listed collection (from data product contracts).
 	Governance map[string]Governance
+	// Shares are the collections this project environment shares with
+	// others (ADR-0019). Their callers may only read a shared top-level
+	// collection; the rules still decide each read.
+	Shares *share.Live
+	// SharedVerifier returns the token verifier for a grantee's issuer and
+	// audience. Required with Shares; it should cache, since it is called
+	// for every request with a token the API's own Verifier refuses.
+	SharedVerifier func(share.Grantee) caller.TokenVerifier
 }
 
 // Principal is the caller, as verified at the edge and again here.
@@ -496,6 +505,9 @@ func (a *API) decide(ctx context.Context, p Principal, action, docPath string, d
 // decideDoc decides with doc as the resource, or, for a Firestore ruleset,
 // with the stored document old and the proposed document next.
 func (a *API) decideDoc(ctx context.Context, p Principal, action, docPath string, doc, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
+	if err := a.sharedGate(p, action, docPath); err != nil {
+		return rules.Decision{}, err
+	}
 	if a.Firestore != nil {
 		return a.decideFirestore(ctx, p, action, docPath, old, next, rctx)
 	}
@@ -638,6 +650,9 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	if err != nil {
 		return QueryResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
+	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
+		return QueryResult{}, err
+	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.Indexes); err != nil {
 			return QueryResult{}, err
@@ -740,6 +755,9 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	q.Limit = 1 // validated above; the page limit does not apply
 	if q, err = q.Normalize(); err != nil {
 		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if err := a.sharedQueryGate(p, q.Collection, q.CollectionGroup); err != nil {
+		return AggregateResult{}, err
 	}
 	if !a.AllowUnindexed {
 		if err := query.CheckIndexes(q, a.Indexes); err != nil {
