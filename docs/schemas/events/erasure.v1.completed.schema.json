@@ -11,6 +11,7 @@
     "documents": { "type": "integer", "minimum": 0, "description": "Documents erased." },
     "events": { "type": "integer", "minimum": 0, "description": "Earlier commit log events secure-deleted." },
     "identity": { "type": "integer", "minimum": 0, "description": "Identity events (the user's earlier events and provider links) secure-deleted, for a user request." },
+    "upstreamUsers": { "type": "integer", "minimum": 0, "description": "Users deleted from upstream identity providers (Keycloak), for a user request." },
     "objects": { "type": "integer", "minimum": 0, "description": "Storage objects deleted, from the personal map's objects patterns and the user's owner folders." },
     "agentSessions": { "type": "integer", "minimum": 0, "description": "Agent sessions on the user's behalf secure-deleted, for a user request." },
     "messaging": { "type": "integer", "minimum": 0, "description": "Device token registry messages secure-deleted, for a user request." },

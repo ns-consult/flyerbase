@@ -47,6 +47,8 @@ fi
 echo "-- erasure worker"
 grep -qF -- '- -erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "archiver lacks -erasure" >&2; exit 1; }
 grep -qF -- '- -erasure-storage-bucket=fb-demo-dev' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set storage.bucket=fb-demo-dev)" || { echo "the erasure worker lacks the storage bucket" >&2; exit 1; }
+KC="$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set archive.erasure.keycloak.issuer=https://id.example.com/realms/demo-dev --set archive.erasure.keycloak.clientSecret=kc-erasure)"
+grep -qF -- '- -erasure-keycloak-issuer=https://id.example.com/realms/demo-dev' <<<"$KC" && grep -qF 'name: kc-erasure' <<<"$KC" || { echo "the erasure worker lacks the Keycloak admin client" >&2; exit 1; }
 if grep -qF -- '- -erasure' <<<"$ICE"; then echo "erasure rendered while off" >&2; exit 1; fi
 [ "$(grep -cF -- '-governance={\"users\":{\"personal\":{\"subject\":\"id\"}}}' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set data.governance.users.personal.subject=id)")" = 2 ] || { echo "flyerbase-data and the erasure worker should both get the governance map" >&2; exit 1; }
 echo "-- correlation budget"

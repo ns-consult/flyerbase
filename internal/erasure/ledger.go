@@ -59,6 +59,9 @@ type Completed struct {
 	// Identity is how many identity events (the user's earlier events and
 	// provider links) were secure-deleted.
 	Identity int `json:"identity,omitempty"`
+	// UpstreamUsers is how many users were deleted from upstream identity
+	// providers (Keycloak).
+	UpstreamUsers int `json:"upstreamUsers,omitempty"`
 	// Objects is how many storage objects were deleted.
 	Objects int `json:"objects,omitempty"`
 	// AgentSessions is how many agent sessions on the user's behalf were
