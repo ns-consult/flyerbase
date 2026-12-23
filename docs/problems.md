@@ -611,18 +611,20 @@ does.
 
 - **Next** gives the caller a task and a lease on it. A caller that already
   holds a live lease gets that one back. Otherwise the desk picks, from the
-  open tasks that have a locked spec and that nobody holds, the one with the
-  fewest attempts on that spec, then the oldest. Once anyone says a task's
-  spec seems wrong, the task stays off the desk until someone locks a new
-  spec. A task the caller gave up on isn't offered to them again, and no
-  task is offered once its locked spec has had the problem's `maxAttempts`
-  attempts, 5 unless the problem says: it needs a person ([the status
-  feed](#the-status-feed)). Once the problem's attempts have spent its
-  `budget`, if its owner set one, no task is offered to anyone, and the
-  desk says how much was spent of how much; a lease already held runs on,
-  so its holder can finish. The lease
-  and the caller's holder count are written in one transaction, so the
-  rules' cap on leases per person holds, and at the cap the desk says so.
+  open tasks that have a locked spec and that nobody holds, the one with
+  the fewest attempts on that spec, then the oldest. A task with a hand-in
+  on that spec stays off the desk while the hand-in waits for its verdict,
+  and for good once it passed; if it failed, the task is offered again.
+  Once anyone says a task's spec seems wrong, the task stays off the desk
+  until someone locks a new spec. A task the caller gave up on isn't
+  offered to them again, and no task is offered once its locked spec has
+  had the problem's `maxAttempts` attempts, 5 unless the problem says: it
+  needs a person ([the status feed](#the-status-feed)). Once the problem's
+  attempts have spent its `budget`, if its owner set one, no task is
+  offered to anyone, and the desk says how much was spent of how much; a
+  lease already held runs on, so its holder can finish. The lease and the
+  caller's holder count are written in one transaction, so the rules' cap
+  on leases per person holds, and at the cap the desk says so.
 - **Heartbeat** keeps the lease for another 5 minutes and records what the
   holder is doing, in at most 200 characters, for the problem page, and the
   tokens the attempt has spent so far, by the holder's own count. The count

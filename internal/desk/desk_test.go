@@ -813,6 +813,53 @@ func TestNextAfterRelease(t *testing.T) {
 	}
 }
 
+// A task whose hand-in passed, or waits for its verdict, isn't handed out
+// again. One whose hand-in failed is, and so is one with a newer lock,
+// since its hand-ins were on another spec.
+func TestNextAfterAHandIn(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	claims := map[Caller]caller.Claims{alice: {Sub: "alice"}, bob: {Sub: "bob"}}
+	handIn := func(c Caller) (Lease, string) {
+		t.Helper()
+		l := w.next(c)
+		id := w.handIn(claims[c], c, l, "https://github.com/o/r/pull/7")
+		w.waitFor(w.desk.Data, "leases", "problem", "p1", 0)
+		w.advance(time.Second)
+		return l, id
+	}
+	nothing := func(when string) {
+		t.Helper()
+		for _, c := range []Caller{alice, bob, {Agent: "house"}} {
+			if l, err := w.desk.Next(ctx, c, "p1"); !errors.Is(err, ErrNoTask) {
+				t.Fatalf("%s, %s got %+v, %v", when, c, l, err)
+			}
+		}
+	}
+	l1, id1 := handIn(alice)
+	l3, id3 := handIn(bob)
+	if l1.Task != "t1" || l3.Task != "t3" {
+		t.Fatalf("alice had %s and bob %s", l1.Task, l3.Task)
+	}
+	nothing("while both hand-ins wait for their verdicts")
+
+	w.verdict(l1, id1, "fail")
+	w.verdict(l3, id3, "pass")
+	again, id1 := handIn(bob)
+	if again.Task != "t1" {
+		t.Fatalf("after alice's hand-in failed, bob got %s", again.Task)
+	}
+	w.verdict(again, id1, "pass")
+	nothing("once both tasks have a hand-in that passed")
+
+	changed := specBody("p1", "t1") + "# and for negative numbers\n"
+	w.spec("p1", "t1", "s-t1-2", changed)
+	w.lock("p1", "t1", "s-t1-2", changed, 1)
+	if l := w.next(alice); l.Task != "t1" || l.SpecHash != sum(changed) {
+		t.Fatalf("after a new lock on t1, alice got %+v", l)
+	}
+}
+
 // Attempts count per task, even when two tasks lock the same spec file:
 // an attempt at one is no attempt at the other.
 func TestNextCountsAttemptsPerTask(t *testing.T) {
