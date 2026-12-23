@@ -33,3 +33,14 @@ forbid (
   action in [Action::"update", Action::"delete"],
   resource is Release
 );
+
+// Anyone reads why a public problem's leases ended.
+@id("public-read-release")
+permit (
+  principal,
+  action in [Action::"get", Action::"list"],
+  resource is Release
+)
+when {
+  resource.problem has visibility && resource.problem.visibility == "public"
+};

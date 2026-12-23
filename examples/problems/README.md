@@ -12,7 +12,7 @@ the checker decides.
 
 | Collection | Entity | What it is | Who writes it |
 |---|---|---|---|
-| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit | Its owner |
+| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit, visibility | Its owner, opened by someone with the `problem-owner` role |
 | `tasks` | `Task` | One small, checkable piece, with the hash of its statement | The owner or a lead agent; desk and checker set `status` |
 | `specs` | `Spec` | One version of a task's tests, with their hash | A member or an agent. Create-only |
 | `locks` | `Lock` | A person's yes to one exact spec version | A locker who did not write the spec. Create-only |
@@ -29,6 +29,20 @@ not change after the fact are create-only for that reason: a locked spec
 cannot be edited, because a changed spec is a new spec with no lock.
 
 ## What the rules guarantee
+
+- **Anyone reads a public problem; the same people write it.** A problem
+  with `visibility: public` can be read by anyone, signed in or not: the
+  problem, its tasks, specs, locks, leases and releases, its verified
+  hand-ins and its passing verdicts (issue #375). Unverified hand-ins,
+  failing verdicts and holder counts stay where they were. Visibility never
+  widens who writes: tasks still need the owner, specs and hand-ins a member
+  or house agent, locks a locker.
+- **Opening a problem takes a role.** Only a signed-in person with the
+  `problem-owner` role opens a problem, and only as its owner, so a public
+  site doesn't let every visitor open one. An operator grants the role
+  through the Auth API's `POST /v1/accounts:setClaims`, so no account is
+  named here. One person can run a problem alone: as its owner and only
+  locker, they lock the specs a house agent drafts, which have no writer.
 
 - **Only the checker writes verdicts.** `verdict-checker-only` refuses
   everyone else, people, agents and the desk included, and nobody changes a
@@ -50,7 +64,7 @@ cannot be edited, because a changed spec is a new spec with no lock.
   Once the checker sets `verified`, every member reads it. A passing verdict
   is readable by members; a failing one only by its author and the checker.
 
-Principals: people are `User`, a person's own agent (Claude Code at the desk)
+Principals: a signed-out visitor is a `Guest`, people are `User`, a person's own agent (Claude Code at the desk)
 is an `Agent` with `onBehalfOf`, a house agent is an `Agent` listed in the
 problem's `houseAgents`, and the desk and checker are `Workload`s with roles
 `desk` and `checker`. Agent scopes are `problems:read`, `problems:spec`,
