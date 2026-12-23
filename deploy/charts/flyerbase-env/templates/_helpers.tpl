@@ -80,3 +80,39 @@ port that serves /metrics. */}}
 prometheus.io/scrape: "true"
 prometheus.io/port: {{ . | quote }}
 {{- end -}}
+
+{{/* The shares file (ADR-0019): each share with its collection's entity type from data.types. */}}
+{{- define "fb.sharesJSON" -}}
+{{- $out := list -}}
+{{- range .Values.shares -}}
+{{- $s := deepCopy . -}}
+{{- if and (not (hasKey $s "type")) (hasKey ($.Values.data.types | default dict) $s.collection) -}}
+{{- $_ := set $s "type" (index $.Values.data.types $s.collection) -}}
+{{- end -}}
+{{- $out = append $out $s -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{- define "fb.sharesArg" -}}
+{{- if .Values.shares }}
+- -shares=/etc/flyerbase/shares/shares.json
+{{- end }}
+{{- end -}}
+
+{{/* Not a subPath mount, so an edited ConfigMap reaches the running pods and the services reload it. */}}
+{{- define "fb.sharesMount" -}}
+{{- if .Values.shares }}
+- name: shares
+  mountPath: /etc/flyerbase/shares
+  readOnly: true
+{{- end }}
+{{- end -}}
+
+{{- define "fb.sharesVolume" -}}
+{{- if .Values.shares }}
+- name: shares
+  configMap:
+    name: {{ .Release.Name }}-shares
+{{- end }}
+{{- end -}}

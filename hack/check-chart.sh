@@ -53,6 +53,15 @@ fi
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=false | grep -qF 'name: flyerbase-console'; then
   echo "console rendered while off" >&2; exit 1
 fi
+echo "-- shares"
+SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.types.products=Product \
+  --set 'shares[0].name=catalog' --set 'shares[0].collection=products' --set 'shares[0].when=resource.published' \
+  --set 'shares[0].to[0].project=shop' --set 'shares[0].to[0].env=prod' --set 'shares[0].to[0].issuer=https://auth.example')
+check <<<"$SH"
+[ "$(grep -cF -- '- -shares=/etc/flyerbase/shares/shares.json' <<<"$SH")" = 3 ] || { echo "data, realtime and rules must all get -shares" >&2; exit 1; }
+grep -qF '"type":"Product"' <<<"$SH" || { echo "shares did not take the collection's type from data.types" >&2; exit 1; }
+if grep -qF 'subPath: shares' <<<"$SH"; then echo "shares must not be a subPath mount, or edits never reach the pods" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shares='; then echo "-shares rendered with no shares" >&2; exit 1; fi
 echo "-- firestore"
 FS=$(render -f "$ROOT/hack/e2e/values.yaml" --set firestore.enabled=true)
 check <<<"$FS"

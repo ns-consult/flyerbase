@@ -85,6 +85,7 @@ spec:
             {{- if .Values.data.indexes }}
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}
+            {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- if .Values.vectors.enabled }}
             - -vectors=/etc/flyerbase/vectors/vectors.json
             - -modelgw=http://flyerbase-modelgw:8080
@@ -109,8 +110,9 @@ spec:
           resources:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if or .Values.data.indexes .Values.vectors.enabled }}
+          {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares }}
           volumeMounts:
+            {{- include "fb.sharesMount" . | trim | nindent 12 }}
             {{- if .Values.data.indexes }}
             - name: indexes
               mountPath: /etc/flyerbase/indexes
@@ -125,8 +127,9 @@ spec:
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or .Values.data.indexes .Values.vectors.enabled }}
+      {{- if or .Values.data.indexes .Values.vectors.enabled .Values.shares }}
       volumes:
+        {{- include "fb.sharesVolume" . | trim | nindent 8 }}
         {{- if .Values.data.indexes }}
         - name: indexes
           configMap:
