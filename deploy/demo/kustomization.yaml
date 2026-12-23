@@ -19,7 +19,7 @@ configurations:
 images:
   - name: flyer-triage
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage
-    digest: sha256:196b59a81b95d2152f38e1161e016b9fcc03e20016eab5019578408eb3d837b4
+    digest: sha256:8ddfb0a17e2c3fa7649cbe1f5d240a0a1a51ff1c31db0b2be9cacebd7f245dc2
   - name: flyer-publisher
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-publisher
     digest: sha256:51f6caa1b4be7e399bbc22c350f57ea5b698395b8b2da0c7357a187650fd8ec1
