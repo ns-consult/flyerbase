@@ -105,11 +105,12 @@ Flyerbase gets a safer framework.
    [public issue](https://github.com/ns-consult/flyerbase/issues?q=label%3Aredteam)
    when confirmed, then fixed and kept as a test that every later build replays.
 
-This is a commitment, not yet a track record, and no run has finished. The
-obstacle right now: the major models we have tried decline to take the attacker's
-side, even against our own throwaway install. That is a sensible safeguard, and we
-are working on a way to run this that fits within it. When the first run finishes,
-its model and date will be listed here. To report a problem yourself, see
+This is a commitment, not yet a track record, and no run has produced a result
+yet. The obstacle right now: the major models we have tried decline to send
+requests that cross a security boundary on a running system, even on our own
+throwaway install and even when it is framed as a defensive review. That is a
+sensible safeguard, and we are working on a way to run this that fits within it.
+When the first run produces a result, its model and date will be listed here. To report a problem yourself, see
 [SECURITY.md](SECURITY.md).
 
 ## Repository layout
