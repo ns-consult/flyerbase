@@ -77,16 +77,20 @@ func (b board) plan() Tool {
 	return Tool{
 		Writes: true,
 		Def: modelgw.Tool{Name: toolName(ToolSwarmPlan),
-			Description: fmt.Sprintf("Split a goal you claimed into tasks for the swarm's roles (%v). Give each task one objective, the output it must hand back as a JSON Schema, what it must not touch, and the ids of tasks it waits for. At most %d tasks and %d plans per goal; plan again only to replace rejected or released work. Complete the goal with swarm.complete once its tasks are finished. Keep your ledger current each round.", b.roles(), l.Tasks(), l.Rounds()),
-			InputSchema: schema(`{"type":"object","properties":{"goal":{"type":"string","description":"The goal's board id"},"tasks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"id":{"type":"string","description":"Optional board id, so other tasks can depend on it"},"role":{"type":"string"},"objective":{"type":"string"},"output":{"type":"object","description":"JSON Schema the result must match"},"boundaries":{"type":"string"},"dependsOn":{"type":"array","items":{"type":"string"}},"data":{"type":"object"}},"required":["role","objective"]}},"ledger":{"type":"object","description":"Your plan ledger, kept on the goal for people and later rounds: facts, the bet you are making, lines of work, what is ruled out, dated decisions","properties":{"facts":{"type":"array","items":{"type":"string"}},"bet":{"type":"string"},"ruledOut":{"type":"array","items":{"type":"string"}},"decisions":{"type":"array","items":{"type":"string"}}}}},"required":["goal","tasks"]}`)},
+			Description: fmt.Sprintf("Split a goal you claimed into tasks for the swarm's roles (%v). Give each task one objective, the output it must hand back as a JSON Schema, what it must not touch, and the ids of tasks it waits for. At most %d tasks and %d plans per goal; plan again only to replace rejected or released work. Complete the goal with swarm.complete once its tasks are finished. Keep your ledger current each round. "+stallNote(l), b.roles(), l.Tasks(), l.Rounds()),
+			InputSchema: schema(`{"type":"object","properties":{"goal":{"type":"string","description":"The goal's board id"},"resume":{"type":"array","items":{"type":"string"},"description":"When the goal is stalled: ids of paused tasks to keep; the other paused tasks are canceled"},"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","description":"Optional board id, so other tasks can depend on it"},"role":{"type":"string"},"objective":{"type":"string"},"output":{"type":"object","description":"JSON Schema the result must match"},"boundaries":{"type":"string"},"dependsOn":{"type":"array","items":{"type":"string"}},"data":{"type":"object"}},"required":["role","objective"]}},"ledger":{"type":"object","description":"Your plan ledger, kept on the goal for people and later rounds: facts, the bet you are making, lines of work, what is ruled out, dated decisions","properties":{"facts":{"type":"array","items":{"type":"string"}},"bet":{"type":"string"},"ruledOut":{"type":"array","items":{"type":"string"}},"decisions":{"type":"array","items":{"type":"string"}}}}},"required":["goal","tasks"]}`)},
 		Run: func(ctx context.Context, env Env, callID string, in json.RawMessage) (any, error) {
 			var a struct {
 				Goal   string
 				Tasks  []Brief
+				Resume []string
 				Ledger map[string]any
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
 				return nil, err
+			}
+			if len(a.Tasks) == 0 && len(a.Resume) == 0 {
+				return nil, apiErr(errors.New("a plan needs at least one task, or paused tasks to resume"))
 			}
 			if err := b.checkBriefs(callID, a.Goal, a.Tasks); err != nil {
 				return nil, apiErr(err)
@@ -122,11 +126,21 @@ func (b board) plan() Tool {
 				if a.Ledger != nil {
 					fields["ledger"] = a.Ledger
 				}
+				stalled := doc["stalled"] == true
+				if stalled {
+					// This plan is the replan: the count starts again.
+					fields["stalled"], fields["stalls"] = false, 0
+				} else if len(a.Resume) > 0 {
+					return nil, apiErr(fmt.Errorf("goal %s is not stalled: there is nothing paused to resume", p))
+				}
 				ok, err := b.patchIf(ctx, env, p, version, fields)
 				if err != nil {
 					return nil, err
 				}
 				if ok {
+					if stalled {
+						b.resume(ctx, env, doc, a.Resume)
+					}
 					break
 				}
 				if attempt == claimAttempts {
@@ -163,9 +177,6 @@ func (b board) plan() Tool {
 
 // checkBriefs fills in missing ids and checks the briefs on their own.
 func (b board) checkBriefs(callID, goal string, ts []Brief) error {
-	if len(ts) == 0 {
-		return errors.New("a plan needs at least one task")
-	}
 	seen := map[string]bool{}
 	for i := range ts {
 		t := &ts[i]
@@ -259,7 +270,8 @@ func (b board) finished(status any) bool {
 }
 
 // unfinished says why the lead cannot complete its goal yet. Empty means
-// it can: every planned task is finished, rejected or released.
+// it can: every planned task is finished, rejected, released, or paused
+// or canceled by a stall.
 func (b board) unfinished(ctx context.Context, env Env, goal map[string]any) (string, error) {
 	ids := strs(goal["tasks"])
 	if len(ids) == 0 {
@@ -271,7 +283,7 @@ func (b board) unfinished(ctx context.Context, env Env, goal map[string]any) (st
 		if err != nil && !notFound(err) {
 			return "", err
 		}
-		if st := t["status"]; err != nil || (!b.finished(st) && st != BoardRejected && st != BoardReleased) {
+		if st := t["status"]; err != nil || (!b.finished(st) && !slices.Contains([]any{BoardRejected, BoardReleased, BoardPaused, BoardCanceled}, st)) {
 			left = append(left, fmt.Sprintf("%s is %v", id, statusOr(t, "missing")))
 		}
 	}
@@ -361,7 +373,7 @@ func (b board) release() Tool {
 						ok, err = b.patchIf(ctx, env, p, version, map[string]any{"status": BoardReleased,
 							"release": map[string]any{"agent": b.member.Agent, "reason": a.Reason, "details": a.Details, "at": b.now().UTC().Format(time.RFC3339)}})
 						if ok {
-							return map[string]any{"released": true, "path": p}, nil
+							return map[string]any{"released": true, "path": p, "stalled": b.progress(ctx, env, doc, false)}, nil
 						}
 						if err == nil {
 							err = fmt.Errorf("task %s changed while releasing it", p)
@@ -493,7 +505,11 @@ func (b board) tryVerify(ctx context.Context, env Env, id, verdict, findings str
 	if !ok {
 		return nil, fmt.Errorf("%s changed while verifying it; read it again", p)
 	}
-	return map[string]any{"recorded": true, "path": p, "status": fields["status"], "reopened": reopened}, nil
+	stalled := false
+	if doc["parent"] != nil {
+		stalled = b.progress(ctx, env, doc, verdict == BoardVerified)
+	}
+	return map[string]any{"recorded": true, "path": p, "status": fields["status"], "reopened": reopened, "stalled": stalled}, nil
 }
 
 func anyList(v any) []any {

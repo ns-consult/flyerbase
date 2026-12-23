@@ -1,0 +1,1307 @@
+package firestore
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Options tune a translation.
+type Options struct {
+	// Source names the rules file in comments and the report.
+	Source string
+	// Workloads permits Flyerbase workloads everything, as Firebase's server
+	// SDKs bypass Security Rules.
+	Workloads bool
+	// DelegatedAgents lets an agent acting for a user do what the rules let
+	// that user do. The Data API evaluates the user too, so this never
+	// widens anything (docs/rules.md, "Agents").
+	DelegatedAgents bool
+}
+
+// DefaultOptions match Firebase: server code bypasses the rules, and an
+// agent acting for a user gets that user's access.
+func DefaultOptions() Options {
+	return Options{Source: "firestore.rules", Workloads: true, DelegatedAgents: true}
+}
+
+// Result is a translated ruleset.
+type Result struct {
+	Schema   string
+	Policies string
+	Manifest *Manifest
+	Report   *Report
+}
+
+// Translate parses and translates a firestore.rules source.
+func Translate(src string, opts Options) (*Result, error) {
+	f, err := Parse(src)
+	if err != nil {
+		return nil, err
+	}
+	return TranslateFile(f, opts)
+}
+
+type rule struct {
+	allow *Allow
+	tmpl  Template
+	sc    *scope
+}
+
+type scope struct {
+	parent *scope
+	funcs  map[string]*Func
+	wild   map[string]bool
+	dbVar  string
+}
+
+func (s *scope) fn(name string) (*Func, *scope) {
+	for c := s; c != nil; c = c.parent {
+		if f, ok := c.funcs[name]; ok {
+			return f, c
+		}
+	}
+	return nil, nil
+}
+
+func (s *scope) isWild(name string) bool {
+	for c := s; c != nil; c = c.parent {
+		if c.wild[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scope) db() string {
+	for c := s; c != nil; c = c.parent {
+		if c.dbVar != "" {
+			return c.dbVar
+		}
+	}
+	return ""
+}
+
+type entityType struct {
+	Name   string
+	Tmpl   Template
+	Fields *Type
+	// Lookups the type's policies read, by name.
+	lookups map[string]bool
+}
+
+type lookup struct {
+	Name  string
+	Type  *entityType
+	Parts []LookupPart
+}
+
+type translator struct {
+	opts    Options
+	infer   bool
+	types   map[string]*entityType
+	byKey   map[string]*entityType
+	token   *Type
+	params  map[string]bool
+	lookups map[string]*lookup // by key
+	looked  []*lookup
+	rules   []rule
+	matches map[string]Template
+	issues  map[string]Issue
+	report  *Report
+
+	cur          *entityType
+	depth        int
+	untranslated int
+}
+
+type bail struct{ msg string }
+
+func fail(format string, args ...any) { panic(bail{fmt.Sprintf(format, args...)}) }
+
+// TranslateFile translates a parsed rules file.
+func TranslateFile(f *File, opts Options) (*Result, error) {
+	t := &translator{
+		opts: opts, types: map[string]*entityType{}, byKey: map[string]*entityType{},
+		token: tRecord(), params: map[string]bool{}, lookups: map[string]*lookup{},
+		matches: map[string]Template{}, issues: map[string]Issue{},
+		report: &Report{Source: opts.Source},
+	}
+	if f.Version != "2" {
+		t.issue(1, SevApprox, "rules_version is not '2': recursive wildcards are read with version 2 semantics (zero or more segments)")
+	}
+	for _, s := range f.Services {
+		if s.Name != "cloud.firestore" {
+			t.issue(s.Line, SevSkipped, "service %s is not translated; only cloud.firestore is", s.Name)
+			continue
+		}
+		t.collect(s.Body, nil, &scope{})
+	}
+	if len(t.rules) == 0 {
+		return nil, fmt.Errorf("no allow statements for cloud.firestore found")
+	}
+	// Types: one per match template, plus catch-alls for recursive ones.
+	for _, r := range t.rules {
+		t.typeFor(r.tmpl)
+	}
+
+	// Pass 1 infers attribute types; pass 2 writes policies with them.
+	static := map[string]Issue{}
+	for k, v := range t.issues {
+		static[k] = v
+	}
+	t.infer = true
+	t.emitAll()
+	for _, et := range t.types {
+		et.Fields.settle()
+	}
+	t.token.settle()
+	t.infer = false
+	t.issues = static
+	for _, et := range t.types {
+		et.lookups = map[string]bool{}
+	}
+	policies := t.emitAll()
+
+	res := &Result{Policies: policies, Schema: t.schema(), Manifest: t.manifest(), Report: t.report}
+	for _, is := range t.issues {
+		res.Report.Issues = append(res.Report.Issues, is)
+	}
+	sort.Slice(res.Report.Issues, func(i, j int) bool {
+		a, b := res.Report.Issues[i], res.Report.Issues[j]
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		return a.Msg < b.Msg
+	})
+	return res, nil
+}
+
+func (t *translator) issue(line int, sev, format string, args ...any) {
+	if t.infer {
+		return
+	}
+	is := Issue{Line: line, Severity: sev, Msg: fmt.Sprintf(format, args...)}
+	t.issues[fmt.Sprintf("%d\x00%s\x00%s", is.Line, is.Severity, is.Msg)] = is
+}
+
+func (t *translator) collect(b *Block, prefix Template, parent *scope) {
+	sc := &scope{parent: parent, funcs: map[string]*Func{}, wild: map[string]bool{}}
+	for _, f := range b.Funcs {
+		sc.funcs[f.Name] = f
+	}
+	for _, m := range b.Matches {
+		inner := &scope{parent: sc, wild: map[string]bool{}, funcs: map[string]*Func{}}
+		path := append(append(Template{}, prefix...), m.Path...)
+		for _, s := range m.Path {
+			if s.Var != "" {
+				inner.wild[s.Var] = true
+			}
+		}
+		// Strip /databases/{db}/documents.
+		if len(prefix) == 0 && len(path) >= 3 && path[0].Lit == "databases" && path[1].Var != "" && path[2].Lit == "documents" {
+			inner.dbVar = path[1].Var
+			delete(inner.wild, path[1].Var)
+			path = path[3:]
+		} else if len(prefix) == 0 {
+			t.issue(m.Line, SevSkipped, "match %s is not under /databases/{database}/documents", Template(m.Path))
+			continue
+		}
+		for _, s := range path[:max(0, len(path)-1)] {
+			if s.Recursive {
+				t.issue(m.Line, SevSkipped, "recursive wildcard before the end of %s", path)
+			}
+		}
+		t.collectMatch(m, path, inner)
+	}
+}
+
+func (t *translator) collectMatch(m *Match, path Template, sc *scope) {
+	for _, f := range m.Body.Funcs {
+		sc.funcs[f.Name] = f
+	}
+	if len(path) > 0 {
+		t.matches[path.String()] = path
+		for _, a := range m.Body.Allows {
+			t.rules = append(t.rules, rule{allow: a, tmpl: path, sc: sc})
+		}
+	} else if len(m.Body.Allows) > 0 {
+		t.issue(m.Line, SevSkipped, "allow directly under /databases/{database}/documents matches no document")
+	}
+	for _, sub := range m.Body.Matches {
+		inner := &scope{parent: sc, wild: map[string]bool{}, funcs: map[string]*Func{}}
+		for _, s := range sub.Path {
+			if s.Var != "" {
+				inner.wild[s.Var] = true
+			}
+		}
+		t.collectMatch(sub, append(append(Template{}, path...), sub.Path...), inner)
+	}
+}
+
+func (t *translator) typeFor(tmpl Template) *entityType {
+	if et, ok := t.byKey[tmpl.key()]; ok {
+		return et
+	}
+	name := typeName(tmpl)
+	for i := 2; t.types[name] != nil; i++ {
+		name = fmt.Sprintf("%s%d", typeName(tmpl), i)
+	}
+	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}}
+	t.types[name] = et
+	t.byKey[tmpl.key()] = et
+	return et
+}
+
+func (t *translator) sortedTypes() []*entityType {
+	out := make([]*entityType, 0, len(t.types))
+	for _, et := range t.types {
+		out = append(out, et)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+var methodActions = map[string][]string{
+	"read": {"get", "list"}, "write": {"create", "update", "delete"},
+	"get": {"get"}, "list": {"list"}, "create": {"create"}, "update": {"update"}, "delete": {"delete"},
+}
+
+var actionOrder = []string{"get", "list", "create", "update", "delete"}
+
+func (t *translator) emitAll() string {
+	var b strings.Builder
+	src := t.opts.Source
+	fmt.Fprintf(&b, "// Generated by `flyerbase rules import` from %s.\n// Edit the rules file and import again rather than editing this file.\n", src)
+	rep := t.report
+	*rep = Report{Source: src}
+	ids := map[string]int{}
+	for _, r := range t.rules {
+		a := r.allow
+		rep.Allows++
+		acts := map[string]bool{}
+		for _, m := range a.Methods {
+			as, ok := methodActions[m]
+			if !ok {
+				t.issue(a.Line, SevUntranslated, "unknown method %q", m)
+				continue
+			}
+			for _, x := range as {
+				acts[x] = true
+			}
+		}
+		var actList []string
+		for _, x := range actionOrder {
+			if acts[x] {
+				actList = append(actList, `Action::"`+x+`"`)
+			}
+		}
+		if len(actList) == 0 {
+			rep.Dropped++
+			continue
+		}
+		before := t.untranslated
+		emitted := 0
+		for _, et := range t.sortedTypes() {
+			cs, ok := covers(r.tmpl, et.Tmpl)
+			if !ok {
+				continue
+			}
+			t.cur = et
+			cond := "true"
+			if a.Cond != nil {
+				cond = t.cond(a.Cond, &env{sc: r.sc}, false)
+			}
+			var guards []string
+			for _, c := range cs {
+				t.params[c.Var] = true
+				p := attr("context.params", c.Var)
+				guards = append(guards, "context has params", has("context.params", c.Var), p+" == "+cedarString(c.Lit))
+			}
+			cond = and(append(guards, cond)...)
+			if cond == "false" {
+				continue
+			}
+			id := fmt.Sprintf("fs-L%d-%s", a.Line, et.Name)
+			if n := ids[id]; n > 0 {
+				id = fmt.Sprintf("%s-%d", id, n+1)
+			}
+			ids[id]++
+			fmt.Fprintf(&b, "\n// %s:%d (match /%s): %s\n", src, a.Line, r.tmpl, a.Src)
+			fmt.Fprintf(&b, "@id(%s)\npermit (\n  principal,\n  action in [%s],\n  resource is %s\n)", cedarString(id), strings.Join(actList, ", "), et.Name)
+			if cond != "true" {
+				fmt.Fprintf(&b, "\nwhen {\n  %s\n}", cond)
+			}
+			b.WriteString(";\n")
+			emitted++
+		}
+		switch {
+		case emitted == 0:
+			rep.Dropped++
+		case t.untranslated > before:
+			rep.Partial++
+		default:
+			rep.Translated++
+		}
+	}
+	if t.opts.Workloads {
+		b.WriteString("\n// Firebase server SDKs bypass Security Rules; Flyerbase workloads do too.\n@id(\"fs-workloads\")\npermit (principal is Workload, action, resource);\n")
+	}
+	if t.opts.DelegatedAgents {
+		b.WriteString("\n// An agent acting for a user gets that user's access: the user is\n// evaluated as well, so this never widens it.\n@id(\"fs-delegated-agents\")\npermit (principal is Agent, action, resource)\nwhen { principal has onBehalfOf };\n")
+	}
+	return b.String()
+}
+
+// and joins conditions, folding constants.
+func and(xs ...string) string {
+	var out []string
+	for _, x := range xs {
+		switch x {
+		case "true", "":
+			continue
+		case "false":
+			return "false"
+		}
+		out = append(out, x)
+	}
+	if len(out) == 0 {
+		return "true"
+	}
+	if len(out) == 1 {
+		return out[0]
+	}
+	return strings.Join(out, " && ")
+}
+
+func or(x, y string) string {
+	switch {
+	case x == "true" || y == "true":
+		return "true"
+	case x == "false":
+		return y
+	case y == "false":
+		return x
+	}
+	return "(" + x + ") || (" + y + ")"
+}
+
+type thunk struct {
+	e   Expr
+	env *env
+}
+
+type env struct {
+	sc     *scope
+	vars   map[string]thunk
+	parent *env // the env of the function's caller
+}
+
+func (en *env) lookup(name string) (thunk, bool) {
+	th, ok := en.vars[name]
+	return th, ok
+}
+
+// cond translates a boolean expression so that an error, which denies in
+// Firestore, reads as false. Negation is pushed down to the atoms, where
+// guards and errors are handled.
+func (t *translator) cond(e Expr, en *env, neg bool) string {
+	switch x := e.(type) {
+	case *Binary:
+		if x.Op == "&&" || x.Op == "||" {
+			l, r := t.cond(x.X, en, neg), t.cond(x.Y, en, neg)
+			if (x.Op == "&&") != neg {
+				return paren(and(l, r))
+			}
+			return or(l, r)
+		}
+	case *Unary:
+		if x.Op == "!" {
+			return t.cond(x.X, en, !neg)
+		}
+	case *Lit:
+		if b, ok := x.Value.(bool); ok {
+			return strconv.FormatBool(b != neg)
+		}
+	case *Ternary:
+		c, nc := t.cond(x.C, en, false), t.cond(x.C, en, true)
+		return or(paren(and(c, t.cond(x.T, en, neg))), paren(and(nc, t.cond(x.F, en, neg))))
+	case *Ident:
+		if th, ok := en.lookup(x.Name); ok {
+			return t.cond(th.e, th.env, neg)
+		}
+	case *Call:
+		if id, ok := x.Fn.(*Ident); ok {
+			if f, def := en.sc.fn(id.Name); f != nil {
+				inner, ok := t.inline(f, def, x, en)
+				if ok {
+					t.depth++
+					defer func() { t.depth-- }()
+					return t.cond(f.Return, inner, neg)
+				}
+			}
+		}
+	}
+	return t.atom(e, en, neg)
+}
+
+func paren(s string) string {
+	if s == "true" || s == "false" || !strings.Contains(s, " ") {
+		return s
+	}
+	return "(" + s + ")"
+}
+
+func (t *translator) inline(f *Func, def *scope, c *Call, en *env) (*env, bool) {
+	if t.depth > 20 {
+		t.issue(c.L, SevUntranslated, "function %s: calls nest deeper than 20", f.Name)
+		return nil, false
+	}
+	if len(c.Args) != len(f.Params) {
+		t.issue(c.L, SevUntranslated, "function %s takes %d arguments, called with %d", f.Name, len(f.Params), len(c.Args))
+		return nil, false
+	}
+	inner := &env{sc: def, vars: map[string]thunk{}, parent: en}
+	for i, p := range f.Params {
+		inner.vars[p] = thunk{c.Args[i], en}
+	}
+	for _, l := range f.Lets {
+		inner.vars[l.Name] = thunk{l.Value, &env{sc: def, vars: cloneVars(inner.vars), parent: en}}
+	}
+	return inner, true
+}
+
+func cloneVars(m map[string]thunk) map[string]thunk {
+	out := make(map[string]thunk, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// atom translates one non-logical boolean expression. Anything it cannot
+// translate becomes false, which narrows access and is reported.
+func (t *translator) atom(e Expr, en *env, neg bool) (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			b, ok := r.(bail)
+			if !ok {
+				panic(r)
+			}
+			t.issue(e.line(), SevUntranslated, "%s (treated as false)", b.msg)
+			t.untranslated++
+			out = "false"
+		}
+	}()
+	v := t.val(e, en)
+	if v.k != kExpr {
+		fail("not a boolean: %s", v.describe())
+	}
+	if !unify(v.t, tBool(), t.infer) {
+		fail("not a boolean: %s", v.t)
+	}
+	body := v.cedar
+	if neg {
+		body = "!" + paren(body)
+	}
+	return paren(and(append(append([]string{}, v.guards...), body)...))
+}
+
+type kind int
+
+const (
+	kExpr kind = iota
+	kNull
+	kRequest
+	kAuth
+	kQuery
+	kMethod
+	kResource
+	kReqResource
+	kPath
+	kGet
+	kDiff
+	kNS
+	kSize
+)
+
+// val is a translated value. A kExpr carries Cedar text, its type and the
+// guards (has tests) that must hold for it to evaluate without error.
+type val struct {
+	k      kind
+	cedar  string
+	t      *Type
+	guards []string
+
+	// Document roots: resource.data, request.resource.data, get().data.
+	docRoot    string // "resource", "next" or "lookup"
+	keys       string
+	keysGuards []string
+
+	// For fields: the guards of the parent, and the presence test.
+	parentGuards []string
+	presence     string
+
+	// For path segments in get() and exists().
+	param    string
+	authUID  bool
+	docField *LookupPart
+	str      *string
+
+	look   *lookup
+	parts  []LookupPart
+	ns     string
+	durLit string
+}
+
+func (v *val) describe() string {
+	switch v.k {
+	case kNull:
+		return "null"
+	case kRequest:
+		return "request"
+	case kAuth:
+		return "request.auth"
+	case kResource:
+		return "resource"
+	case kReqResource:
+		return "request.resource"
+	case kPath:
+		return "a path"
+	case kGet:
+		return "a get() result"
+	case kDiff:
+		return "a map diff"
+	case kNS:
+		return v.ns
+	case kSize:
+		return "size()"
+	}
+	return v.cedar
+}
+
+func expr(cedar string, t *Type, guards ...[]string) *val {
+	v := &val{k: kExpr, cedar: cedar, t: t}
+	for _, g := range guards {
+		v.guards = appendGuards(v.guards, g...)
+	}
+	return v
+}
+
+func appendGuards(gs []string, more ...string) []string {
+	out := append([]string{}, gs...)
+outer:
+	for _, m := range more {
+		for _, g := range out {
+			if g == m {
+				continue outer
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func (t *translator) val(e Expr, en *env) *val {
+	switch x := e.(type) {
+	case *Lit:
+		switch v := x.Value.(type) {
+		case string:
+			s := v
+			return &val{k: kExpr, cedar: cedarString(v), t: tString(), str: &s}
+		case int64:
+			return expr(strconv.FormatInt(v, 10), tLong())
+		case float64:
+			if v == float64(int64(v)) {
+				return expr(strconv.FormatInt(int64(v), 10), tLong())
+			}
+			fail("Cedar has no floating point numbers (%v)", v)
+		case bool:
+			return expr(strconv.FormatBool(v), tBool())
+		case nil:
+			return &val{k: kNull}
+		}
+	case *Ident:
+		return t.ident(x, en)
+	case *ListLit:
+		elem := &Type{}
+		var parts []string
+		var guards []string
+		for _, el := range x.Elems {
+			v := t.val(el, en)
+			if v.k != kExpr {
+				fail("list element is %s", v.describe())
+			}
+			if elem.Kind == "" && v.t.Kind != "" {
+				elem = v.t
+			} else if !unify(v.t, elem, t.infer) {
+				fail("list mixes %s and %s", elem, v.t)
+			}
+			parts = append(parts, v.cedar)
+			guards = appendGuards(guards, v.guards...)
+		}
+		return expr("["+strings.Join(parts, ", ")+"]", tSet(elem), guards)
+	case *MapLit:
+		fail("map literals are not translated")
+	case *Member:
+		return t.member(t.val(x.X, en), x.Name)
+	case *Index:
+		i := t.val(x.Index, en)
+		if i.str == nil {
+			fail("index with a computed key")
+		}
+		return t.member(t.val(x.X, en), *i.str)
+	case *Unary:
+		if x.Op == "!" {
+			return expr(paren(t.cond(x.X, en, true)), tBool())
+		}
+		v := t.val(x.X, en)
+		if v.k != kExpr || !unify(v.t, tLong(), t.infer) {
+			fail("negating %s", v.describe())
+		}
+		if v.durLit != "" {
+			d := strings.TrimPrefix(v.durLit, "-")
+			if d == v.durLit {
+				d = "-" + d
+			}
+			return &val{k: kExpr, cedar: `duration("` + d + `")`, t: tDuration(), durLit: d}
+		}
+		return expr("-"+paren(v.cedar), tLong(), v.guards)
+	case *Binary:
+		switch x.Op {
+		case "&&", "||":
+			return expr(paren(t.cond(x, en, false)), tBool())
+		case "==", "!=":
+			return t.compare(t.val(x.X, en), t.val(x.Y, en), x.Op)
+		case "<", "<=", ">", ">=":
+			return t.order(t.val(x.X, en), t.val(x.Y, en), x.Op)
+		case "in":
+			return t.in(t.val(x.X, en), t.val(x.Y, en))
+		case "is":
+			id, ok := x.Y.(*Ident)
+			if !ok {
+				fail("is needs a type name")
+			}
+			return t.is(t.val(x.X, en), id.Name)
+		case "+", "-", "*":
+			return t.arith(t.val(x.X, en), t.val(x.Y, en), x.Op)
+		}
+		fail("operator %s is not translated", x.Op)
+	case *Ternary:
+		tv := t.val(x.T, en)
+		if tv.k == kExpr && tv.t.Kind == "Bool" {
+			return expr(paren(t.cond(x, en, false)), tBool())
+		}
+		fail("conditional expression that is not a boolean")
+	case *PathLit:
+		return t.path(x, en)
+	case *Call:
+		return t.call(x, en)
+	}
+	fail("expression is not translated")
+	return nil
+}
+
+var namespaces = map[string]bool{"duration": true, "timestamp": true, "math": true, "hashing": true, "latlng": true, "string": true, "int": true, "float": true, "bool": true, "path": true, "debug": true, "get": true, "exists": true, "getAfter": true, "existsAfter": true}
+
+func (t *translator) ident(x *Ident, en *env) *val {
+	if th, ok := en.lookup(x.Name); ok {
+		return t.val(th.e, th.env)
+	}
+	if en.sc.isWild(x.Name) {
+		t.params[x.Name] = true
+		v := expr(attr("context.params", x.Name), tString(), []string{"context has params", has("context.params", x.Name)})
+		v.param = x.Name
+		return v
+	}
+	switch x.Name {
+	case "request":
+		return &val{k: kRequest}
+	case "resource":
+		return &val{k: kResource}
+	}
+	if x.Name == en.sc.db() {
+		fail("the database wildcard %s is only translated inside paths", x.Name)
+	}
+	if namespaces[x.Name] {
+		return &val{k: kNS, ns: x.Name}
+	}
+	fail("unknown name %s", x.Name)
+	return nil
+}
+
+func (t *translator) docRoot(which string) *val {
+	switch which {
+	case "resource":
+		return &val{k: kExpr, cedar: "resource", t: t.cur.Fields, docRoot: which,
+			keys: "resource.__keys__", keysGuards: []string{"resource has __keys__"}}
+	case "next":
+		return &val{k: kExpr, cedar: "resource.__next__", t: t.cur.Fields, docRoot: which,
+			guards: []string{"resource has __next__"}, keys: "resource.__next__.__keys__",
+			keysGuards: []string{"resource has __next__", "resource.__next__ has __keys__"}}
+	}
+	return nil
+}
+
+func (t *translator) member(x *val, name string) *val {
+	switch x.k {
+	case kRequest:
+		switch name {
+		case "auth":
+			return &val{k: kAuth}
+		case "time":
+			return expr("context.now", tDatetime())
+		case "resource":
+			return &val{k: kReqResource}
+		case "method":
+			return &val{k: kMethod}
+		case "query":
+			return &val{k: kQuery}
+		}
+		fail("request.%s is not translated", name)
+	case kAuth:
+		g := []string{"principal is User"}
+		switch name {
+		case "uid":
+			v := expr("principal.uid", tString(), g, []string{"principal has uid"})
+			v.authUID = true
+			return v
+		case "token":
+			return expr("principal.token", t.token, g, []string{"principal has token"})
+		}
+		fail("request.auth.%s is not translated", name)
+	case kQuery:
+		if name == "limit" {
+			return expr("context.limit", tLong(), []string{"context has limit"})
+		}
+		fail("request.query.%s is not translated", name)
+	case kResource, kReqResource:
+		switch name {
+		case "data":
+			if x.k == kResource {
+				return t.docRoot("resource")
+			}
+			return t.docRoot("next")
+		case "id":
+			t.params["__id__"] = true
+			return expr("context.params.__id__", tString(), []string{"context has params", "context.params has __id__"})
+		}
+		fail("resource.%s is not translated", name)
+	case kGet:
+		if name == "data" {
+			c := "context.lookups." + x.look.Name
+			return &val{k: kExpr, cedar: c, t: x.look.Type.Fields, docRoot: "lookup",
+				guards: []string{"context has lookups", "context.lookups has " + x.look.Name}}
+		}
+		fail("get().%s is not translated", name)
+	case kNS:
+		return &val{k: kNS, ns: x.ns + "." + name}
+	case kExpr:
+		if !unify(x.t, tRecord(), t.infer) {
+			fail("%s is not a map", x.cedar)
+		}
+		slot := x.t.field(name)
+		v := expr(attr(x.cedar, name), slot, x.guards, []string{has(x.cedar, name)})
+		v.parentGuards = x.guards
+		v.presence = has(x.cedar, name)
+		if x.docRoot == "resource" || x.docRoot == "next" {
+			// Root fields: presence through __keys__, which works whatever
+			// the value's type.
+			v.parentGuards = x.keysGuards
+			v.presence = x.keys + ".contains(" + cedarString(name) + ")"
+			doc := x.docRoot
+			if doc == "next" {
+				doc = "request"
+			}
+			v.docField = &LookupPart{Field: name, Doc: doc}
+		}
+		return v
+	}
+	fail("%s.%s is not translated", x.describe(), name)
+	return nil
+}
+
+func (t *translator) compare(x, y *val, op string) *val {
+	if x.k == kNull {
+		x, y = y, x
+	}
+	if x.k == kMethod || y.k == kMethod {
+		if y.k == kMethod {
+			x, y = y, x
+		}
+		if y.str == nil || methodActions[*y.str] == nil {
+			fail("request.method compared with something other than a method name")
+		}
+		var parts []string
+		for _, a := range methodActions[*y.str] {
+			parts = append(parts, `action == Action::"`+a+`"`)
+		}
+		c := strings.Join(parts, " || ")
+		if op == "!=" {
+			c = "!" + paren(c)
+		}
+		return expr(paren(c), tBool())
+	}
+	if y.k == kNull {
+		var present string
+		var guards []string
+		switch {
+		case x.k == kNull:
+			present = "false"
+		case x.k == kAuth:
+			present = "principal is User"
+		case x.k == kResource || x.docRoot == "resource":
+			present = `!(action == Action::"create")`
+		case x.k == kReqResource || x.docRoot == "next":
+			present = "resource has __next__"
+		case x.k == kGet:
+			present = t.exists(x.look)
+		case x.k == kExpr && x.presence != "":
+			present, guards = x.presence, x.parentGuards
+		case x.k == kExpr && len(x.guards) > 0:
+			present = and(x.guards...)
+		case x.k == kExpr:
+			present = "true"
+		default:
+			fail("%s compared with null", x.describe())
+		}
+		if op == "==" {
+			present = "!" + paren(present)
+		}
+		return expr(paren(present), tBool(), guards)
+	}
+	if x.k == kSize || y.k == kSize {
+		return t.sizeCmp(x, y, op)
+	}
+	if x.k != kExpr || y.k != kExpr {
+		fail("comparing %s with %s", x.describe(), y.describe())
+	}
+	t.unifyPair(x, y)
+	if x.t.Kind == "Set" || x.t.Kind == "Record" {
+		fail("comparing whole lists or maps")
+	}
+	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+}
+
+func (t *translator) unifyPair(x, y *val) {
+	if t.infer {
+		if x.t.Kind == "" {
+			unify(x.t, y.t, true)
+		} else {
+			unify(y.t, x.t, true)
+		}
+		return
+	}
+	if x.t.String() != y.t.String() {
+		fail("comparing %s with %s", x.t, y.t)
+	}
+}
+
+func (t *translator) sizeCmp(x, y *val, op string) *val {
+	flip := map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+	if y.k == kSize {
+		x, y = y, x
+		op = flip[op]
+	}
+	n, err := strconv.ParseInt(y.cedar, 10, 64)
+	if err != nil || y.t.Kind != "Long" {
+		fail("size() compared with something other than a number")
+	}
+	empty := x.cedar + ".isEmpty()"
+	switch {
+	case (op == "==" && n == 0) || (op == "<" && n == 1) || (op == "<=" && n == 0):
+		return expr(empty, tBool(), x.guards)
+	case (op == "!=" && n == 0) || (op == ">" && n == 0) || (op == ">=" && n == 1):
+		return expr("!"+empty, tBool(), x.guards)
+	}
+	fail("Cedar cannot count a list's elements (size() %s %d)", op, n)
+	return nil
+}
+
+func (t *translator) order(x, y *val, op string) *val {
+	if x.k == kSize || y.k == kSize {
+		return t.sizeCmp(x, y, op)
+	}
+	if x.k != kExpr || y.k != kExpr {
+		fail("ordering %s and %s", x.describe(), y.describe())
+	}
+	if t.infer && x.t.Kind == "" && y.t.Kind == "" {
+		unify(x.t, tLong(), true)
+	}
+	t.unifyPair(x, y)
+	switch x.t.Kind {
+	case "Long", "datetime", "duration":
+	case "":
+	default:
+		fail("Cedar cannot order %s values", x.t)
+	}
+	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
+}
+
+func (t *translator) in(x, y *val) *val {
+	if y.k != kExpr {
+		fail("in %s", y.describe())
+	}
+	if y.keys != "" && x.str != nil {
+		return expr(y.keys+".contains("+x.cedar+")", tBool(), y.guards, y.keysGuards)
+	}
+	if y.t.Kind == "Record" && x.str != nil {
+		y.t.field(*x.str)
+		return expr(has(y.cedar, *x.str), tBool(), y.guards)
+	}
+	if x.k != kExpr {
+		fail("%s in a list", x.describe())
+	}
+	if !unify(y.t, tSet(nil), t.infer) {
+		fail("in needs a list, got %s", y.t)
+	}
+	if !unify(y.t.Elem, x.t, t.infer) && !unify(x.t, y.t.Elem, t.infer) {
+		fail("%s in a list of %s", x.t, y.t.Elem)
+	}
+	return expr(y.cedar+".contains("+x.cedar+")", tBool(), x.guards, y.guards)
+}
+
+var typeNames = map[string]func() *Type{
+	"string": tString, "int": tLong, "number": tLong, "bool": tBool,
+	"timestamp": tDatetime, "duration": tDuration,
+	"list": func() *Type { return tSet(nil) }, "map": tRecord,
+}
+
+func (t *translator) is(x *val, name string) *val {
+	mk, ok := typeNames[name]
+	if !ok {
+		fail("type %s is not translated", name)
+	}
+	if x.k != kExpr {
+		fail("%s is %s", x.describe(), name)
+	}
+	want := mk()
+	if x.presence != "" {
+		// The enforcement point drops values that don't fit the schema, so
+		// a field of the declared type is present exactly when it is that type.
+		if !t.infer && x.t.Kind != want.Kind {
+			return expr("false", tBool())
+		}
+		unify(x.t, want, t.infer)
+		return expr("true", tBool(), x.guards)
+	}
+	if x.t.Kind == want.Kind {
+		return expr("true", tBool(), x.guards)
+	}
+	return expr("false", tBool())
+}
+
+func (t *translator) arith(x, y *val, op string) *val {
+	if x.k != kExpr || y.k != kExpr {
+		fail("arithmetic on %s", x.describe())
+	}
+	if x.t.Kind == "datetime" {
+		switch {
+		case y.t.Kind == "duration" && op == "+":
+			return expr(x.cedar+".offset("+y.cedar+")", tDatetime(), x.guards, y.guards)
+		case y.t.Kind == "duration" && op == "-" && y.durLit != "":
+			d := strings.TrimPrefix(y.durLit, "-")
+			if d == y.durLit {
+				d = "-" + d
+			}
+			return expr(x.cedar+`.offset(duration("`+d+`"))`, tDatetime(), x.guards, y.guards)
+		case y.t.Kind == "datetime" && op == "-":
+			return expr(x.cedar+".durationSince("+y.cedar+")", tDuration(), x.guards, y.guards)
+		}
+		fail("timestamp arithmetic %s %s %s", x.t, op, y.t)
+	}
+	if x.t.Kind == "String" || y.t.Kind == "String" {
+		fail("Cedar has no string concatenation")
+	}
+	if !unify(x.t, tLong(), t.infer) || !unify(y.t, tLong(), t.infer) {
+		fail("arithmetic on %s and %s", x.t, y.t)
+	}
+	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tLong(), x.guards, y.guards)
+}
+
+func (t *translator) path(p *PathLit, en *env) *val {
+	parts := p.Parts
+	if len(parts) >= 3 && parts[0].Lit == "databases" && parts[2].Lit == "documents" {
+		if id, ok := parts[1].Expr.(*Ident); (!ok || id.Name != en.sc.db()) && parts[1].Lit != "(default)" {
+			fail("path into another database")
+		}
+		parts = parts[3:]
+	} else {
+		fail("path does not start with /databases/$(database)/documents")
+	}
+	out := make([]LookupPart, 0, len(parts))
+	for _, pt := range parts {
+		if pt.Expr == nil {
+			out = append(out, LookupPart{Lit: pt.Lit})
+			continue
+		}
+		v := t.val(pt.Expr, en)
+		switch {
+		case v.str != nil:
+			out = append(out, LookupPart{Lit: *v.str})
+		case v.param != "":
+			out = append(out, LookupPart{Param: v.param})
+		case v.authUID:
+			out = append(out, LookupPart{Auth: "uid"})
+		case v.docField != nil:
+			out = append(out, *v.docField)
+		default:
+			fail("path segment %s is not a wildcard, request.auth.uid, a document field or a string", v.describe())
+		}
+	}
+	return &val{k: kPath, parts: out}
+}
+
+func (t *translator) lookupFor(parts []LookupPart) *lookup {
+	if len(parts) == 0 || len(parts)%2 != 0 {
+		fail("get() and exists() need a document path")
+	}
+	var key strings.Builder
+	for _, p := range parts {
+		fmt.Fprintf(&key, "%s|%s|%s|%s|%s/", p.Lit, p.Param, p.Auth, p.Field, p.Doc)
+	}
+	if l, ok := t.lookups[key.String()]; ok {
+		t.cur.lookups[l.Name] = true
+		return l
+	}
+	// The most specific non-recursive template that fits.
+	var best *entityType
+	for _, et := range t.sortedTypes() {
+		if et.Tmpl.recursive() || len(et.Tmpl) != len(parts) {
+			continue
+		}
+		ok := true
+		for i, s := range et.Tmpl {
+			if s.Lit != "" && s.Lit != parts[i].Lit {
+				ok = false
+				break
+			}
+		}
+		if ok && (best == nil || et.Tmpl.literals() > best.Tmpl.literals()) {
+			best = et
+		}
+	}
+	if best == nil {
+		tmpl := make(Template, len(parts))
+		for i, p := range parts {
+			if p.Lit != "" {
+				tmpl[i] = Seg{Lit: p.Lit}
+			} else {
+				tmpl[i] = Seg{Var: fmt.Sprintf("p%d", i)}
+			}
+		}
+		if tmpl[0].Lit == "" {
+			fail("get() and exists() need a literal collection name")
+		}
+		best = t.typeFor(tmpl)
+	}
+	l := &lookup{Name: fmt.Sprintf("r%d", len(t.looked)), Type: best, Parts: parts}
+	t.lookups[key.String()] = l
+	t.looked = append(t.looked, l)
+	t.cur.lookups[l.Name] = true
+	return l
+}
+
+// exists is true when the looked-up entity loaded: every document is a
+// member of its collection, and a missing one is a member of nothing.
+func (t *translator) exists(l *lookup) string {
+	c := "context.lookups." + l.Name
+	coll := l.Type.Tmpl[0].Lit
+	return and("context has lookups", "context.lookups has "+l.Name, c+" in Collection::"+cedarString(coll))
+}
+
+var durUnits = map[string]string{"w": "", "d": "d", "h": "h", "m": "m", "s": "s", "ms": "ms"}
+
+func (t *translator) call(c *Call, en *env) *val {
+	if id, ok := c.Fn.(*Ident); ok {
+		if _, bound := en.lookup(id.Name); !bound {
+			if f, def := en.sc.fn(id.Name); f != nil {
+				inner, ok := t.inline(f, def, c, en)
+				if !ok {
+					fail("function %s", f.Name)
+				}
+				t.depth++
+				defer func() { t.depth-- }()
+				return t.val(f.Return, inner)
+			}
+			switch id.Name {
+			case "get", "exists":
+				if len(c.Args) != 1 {
+					fail("%s takes one path", id.Name)
+				}
+				p := t.val(c.Args[0], en)
+				if p.k != kPath {
+					fail("%s of a computed path", id.Name)
+				}
+				l := t.lookupFor(p.parts)
+				if id.Name == "exists" {
+					return expr(paren(t.exists(l)), tBool())
+				}
+				return &val{k: kGet, look: l}
+			case "getAfter", "existsAfter":
+				fail("%s needs the state after a batch, which the rules engine does not see", id.Name)
+			case "debug":
+				if len(c.Args) == 1 {
+					return t.val(c.Args[0], en)
+				}
+			}
+			fail("function %s is not translated", id.Name)
+		}
+	}
+	m, ok := c.Fn.(*Member)
+	if !ok {
+		fail("call is not translated")
+	}
+	recv := t.val(m.X, en)
+	if recv.k == kNS {
+		return t.nsCall(recv.ns+"."+m.Name, c)
+	}
+	args := make([]*val, len(c.Args))
+	for i, a := range c.Args {
+		args[i] = t.val(a, en)
+	}
+	switch m.Name {
+	case "hasAny", "hasAll", "hasOnly":
+		if len(args) != 1 || recv.k != kExpr || args[0].k != kExpr {
+			fail("%s needs a list", m.Name)
+		}
+		a := args[0]
+		if !unify(recv.t, tSet(nil), t.infer) || !unify(a.t, tSet(nil), t.infer) {
+			fail("%s on %s", m.Name, recv.t)
+		}
+		if !unify(recv.t.Elem, a.t.Elem, t.infer) && !unify(a.t.Elem, recv.t.Elem, t.infer) {
+			fail("%s mixes %s and %s", m.Name, recv.t.Elem, a.t.Elem)
+		}
+		switch m.Name {
+		case "hasAny":
+			return expr(recv.cedar+".containsAny("+a.cedar+")", tBool(), recv.guards, a.guards)
+		case "hasAll":
+			return expr(recv.cedar+".containsAll("+a.cedar+")", tBool(), recv.guards, a.guards)
+		}
+		return expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards)
+	case "size":
+		if recv.k == kExpr && recv.t.Kind == "Set" {
+			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
+		}
+		fail("Cedar has no size() for %s", recv.t)
+	case "toSet":
+		if recv.k == kExpr && unify(recv.t, tSet(nil), t.infer) {
+			return recv
+		}
+	case "keys":
+		if recv.keys != "" {
+			return expr(recv.keys, tSet(tString()), recv.guards, recv.keysGuards)
+		}
+		fail("keys() of a nested map")
+	case "diff":
+		if recv.docRoot == "next" && len(args) == 1 && args[0].docRoot == "resource" {
+			return &val{k: kDiff}
+		}
+		fail("diff() other than request.resource.data.diff(resource.data)")
+	case "affectedKeys", "changedKeys":
+		if recv.k == kDiff {
+			if m.Name == "changedKeys" {
+				t.issue(c.L, SevApprox, "changedKeys() read as affectedKeys(): added and removed keys count as changed")
+			}
+			return expr("context.updateMask", tSet(tString()), []string{"context has updateMask"})
+		}
+	case "addedKeys", "removedKeys", "unchangedKeys":
+		fail("%s() is not translated: the enforcement point only reports the affected keys", m.Name)
+	case "get":
+		if len(args) == 2 && args[0].str != nil && recv.k == kExpr {
+			f := t.member(recv, *args[0].str)
+			d := args[1]
+			if d.k != kExpr {
+				fail("get() default is %s", d.describe())
+			}
+			if !unify(f.t, d.t, t.infer) {
+				fail("get() default is %s, field is %s", d.t, f.t)
+			}
+			return expr("(if "+has(recv.cedar, *args[0].str)+" then "+f.cedar+" else "+d.cedar+")", f.t, recv.guards, d.guards)
+		}
+		fail("map.get() with a computed key")
+	case "matches":
+		if len(args) == 1 && args[0].str != nil && recv.k == kExpr && unify(recv.t, tString(), t.infer) {
+			pat, ok := regexToLike(*args[0].str)
+			if !ok {
+				fail("regular expression %q is beyond Cedar's like patterns", *args[0].str)
+			}
+			return expr(recv.cedar+" like "+pat, tBool(), recv.guards)
+		}
+	}
+	fail("method %s() is not translated", m.Name)
+	return nil
+}
+
+func (t *translator) nsCall(name string, c *Call) *val {
+	lits := make([]Expr, len(c.Args))
+	copy(lits, c.Args)
+	switch name {
+	case "duration.value":
+		if len(lits) == 2 {
+			n, ok1 := lits[0].(*Lit)
+			u, ok2 := lits[1].(*Lit)
+			if ok1 && ok2 {
+				num, nok := n.Value.(int64)
+				unit, uok := u.Value.(string)
+				if nok && uok {
+					if unit == "w" {
+						num, unit = num*7, "d"
+					}
+					if cu, ok := durUnits[unit]; ok && cu != "" {
+						d := fmt.Sprintf("%d%s", num, cu)
+						return &val{k: kExpr, cedar: `duration("` + d + `")`, t: tDuration(), durLit: d}
+					}
+				}
+			}
+		}
+	case "timestamp.date":
+		if len(lits) == 3 {
+			var n [3]int64
+			for i, a := range lits {
+				l, ok := a.(*Lit)
+				if !ok {
+					fail("timestamp.date() with computed values")
+				}
+				v, ok := l.Value.(int64)
+				if !ok {
+					fail("timestamp.date() with non-integer values")
+				}
+				n[i] = v
+			}
+			return expr(fmt.Sprintf(`datetime("%04d-%02d-%02d")`, n[0], n[1], n[2]), tDatetime())
+		}
+	}
+	fail("%s() is not translated", name)
+	return nil
+}
+
+var likeSafe = regexp.MustCompile(`^(?:[A-Za-z0-9 _@:/,=#&'"!-]|\\[.\-+@]|\[[.\-+@]\]|\.\*)*$`)
+
+// regexToLike converts the regular expressions Cedar's like can express:
+// literal text and .* runs. Firestore matches the whole string, as like does.
+func regexToLike(re string) (string, bool) {
+	re = strings.TrimSuffix(strings.TrimPrefix(re, "^"), "$")
+	if !likeSafe.MatchString(re) {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(re); i++ {
+		switch {
+		case strings.HasPrefix(re[i:], ".*"):
+			b.WriteByte('*')
+			i++
+		case re[i] == '\\':
+			i++
+			b.WriteByte(re[i])
+		case re[i] == '[':
+			b.WriteByte(re[i+1])
+			i += 2
+		default:
+			b.WriteByte(re[i])
+		}
+	}
+	return cedarString(b.String()), true
+}

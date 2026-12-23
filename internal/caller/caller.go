@@ -46,8 +46,16 @@ type Authenticator struct {
 
 // Principal is the caller, as the gateway verified it.
 type Principal struct {
-	AuthType   event.AuthType
-	ID         string
+	AuthType event.AuthType
+	ID       string
+	// UID is the user id as the app knows it: the Firebase uid for a
+	// Firebase ID token (which differs from ID only for users the Auth API
+	// linked without preserveSubject), otherwise ID.
+	UID string
+	// Token is the verified token's claims as Firestore Security Rules see
+	// them (request.auth.token): the whole payload of a Firebase ID token,
+	// or the custom claims of a Flyerbase token. Nil when there are none.
+	Token      map[string]any
 	Roles      []string
 	OnBehalfOf string
 	AgentRev   string
@@ -100,6 +108,23 @@ func userRef(id string, roles []string, verified bool) rules.Ref {
 	}}
 }
 
+// withAuth adds the properties translated Firestore rules read:
+// uid (request.auth.uid) and token (request.auth.token). Rulesets that do
+// not declare them never see them.
+func (p Principal) withAuth(r rules.Ref) rules.Ref {
+	uid := p.UID
+	if uid == "" {
+		uid = p.ID
+	}
+	r.Properties["uid"] = uid
+	tok := p.Token
+	if tok == nil {
+		tok = map[string]any{}
+	}
+	r.Properties["token"] = tok
+	return r
+}
+
 func toAny(ss []string) []any {
 	out := make([]any, len(ss))
 	for i, s := range ss {
@@ -112,7 +137,7 @@ func toAny(ss []string) []any {
 func (p Principal) Ref() rules.Ref {
 	switch p.AuthType {
 	case event.AuthUser, event.AuthAnonymous:
-		return userRef(p.ID, p.Roles, p.AuthType == event.AuthUser)
+		return p.withAuth(userRef(p.ID, p.Roles, p.AuthType == event.AuthUser))
 	case event.AuthAgent:
 		// Rulesets that know agents declare the attributes they use; the
 		// engine drops the rest. See docs/rules.md, "Agents".
@@ -147,6 +172,11 @@ type Claims struct {
 	Hops        int      `json:"hops,omitempty"`
 	Kind        string   `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
 	FunctionRev string   `json:"function_revision,omitempty"`
+	// Custom claims of a Flyerbase token; Token and FirebaseUID are set
+	// by authn.FirebaseVerifier.
+	Custom      map[string]any `json:"claims,omitempty"`
+	Token       map[string]any `json:"token,omitempty"`
+	FirebaseUID string         `json:"firebase_uid,omitempty"`
 }
 
 var unauthenticated = Principal{AuthType: event.AuthUnauthenticated}
@@ -240,6 +270,13 @@ func principalFromClaims(raw []byte) (Principal, error) {
 		return Principal{}, ErrBadClaims
 	}
 	p := Principal{ID: c.Sub, Roles: c.Roles}
+	switch {
+	case c.Kind == "agent" || c.Kind == "workload":
+	case c.Token != nil:
+		p.UID, p.Token = c.FirebaseUID, c.Token
+	default:
+		p.Token = c.Custom
+	}
 	switch {
 	case c.Kind == "agent":
 		p.AuthType, p.OnBehalfOf, p.AgentRev = event.AuthAgent, c.ActOnBehalf, c.AgentRev

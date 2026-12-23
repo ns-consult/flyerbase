@@ -509,7 +509,7 @@ spec:
     - { agent: planner }                       # no roles: it plans, it does not work tasks
     - { agent: fixer, roles: [work] }
     - { agent: reviewer }                      # no roles, not the lead: it never checks its own work
-  lead: { agent: planner, maxTasks: 20, maxRounds: 3 }
+  lead: { agent: planner, maxTasks: 20, maxRounds: 3, maxStalls: 3 }
   verify: { agent: reviewer, per: task, required: true, maxAttempts: 3 }
 ```
 
@@ -529,6 +529,16 @@ only done.
 | `swarm.plan` | lead | Posts tasks for the goal it holds. Each brief has a `role`, one `objective`, an `output` JSON Schema the result must match, `boundaries`, and `dependsOn` ids. An optional `ledger` (facts, bet, ruledOut, decisions) is kept on the goal. Refused past `maxTasks` tasks or `maxRounds` plans per goal (defaults 20 and 3). |
 | `swarm.verify` | verifier | Sets done work `verified` or `rejected` with `findings`, a list of `checks` it ran, and the version it judged. A failed check can't be overruled: `verified` is refused while any check failed. A rejected planned task goes back to `open` with the failed attempt kept on it until its `maxAttempts` (default 3) run out. After that it stays `rejected`. |
 | `swarm.release` | any member | Hands back a claimed task without a result, with a reason: `spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time` or `other`. Use it instead of faking a result. The lead decides what happens next. |
+
+**Stalls.** Each planned task that ends a try moves its goal's stall
+count. A verified task resets it (a done one does too, unless tasks must be
+verified), and a rejection or a release adds one. At `lead.maxStalls`
+setbacks in a row (default 3) the goal stalls: its open tasks become
+`paused`, the goal gets `stalled: true` and a `setbacks` summary (attempts,
+findings, release reasons), and that write wakes the lead. The lead's next
+`swarm.plan` is the replan. It lists in `resume` the paused tasks to keep,
+and the rest become `canceled`. Tasks already claimed keep going. A goal
+that has used up `maxRounds` can still be completed with what is finished.
 
 `swarm.complete` also checks a result against its brief's `output` schema.
 
