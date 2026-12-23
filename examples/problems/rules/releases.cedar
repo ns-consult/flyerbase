@@ -8,7 +8,8 @@ permit (
   resource is Release
 )
 when {
-  resource.problem.owner == principal || resource.problem.members.contains(principal)
+  resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+  resource.problem.lockers.contains(principal)
 };
 
 @id("release-desk-create")

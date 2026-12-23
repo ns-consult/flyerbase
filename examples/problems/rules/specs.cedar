@@ -8,7 +8,8 @@ permit (
   resource is Spec
 )
 when {
-  resource.problem.owner == principal || resource.problem.members.contains(principal)
+  resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+  resource.problem.lockers.contains(principal)
 };
 
 // A member writes a spec under their own name, for an open task of the

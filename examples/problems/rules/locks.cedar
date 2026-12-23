@@ -12,7 +12,8 @@ permit (
   resource is Lock
 )
 when {
-  resource.problem.owner == principal || resource.problem.members.contains(principal)
+  resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+  resource.problem.lockers.contains(principal)
 };
 
 @id("lock-create")

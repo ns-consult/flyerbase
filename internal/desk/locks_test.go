@@ -244,6 +244,38 @@ func TestConfirm(t *testing.T) {
 	t.Fatal("the desk never handed out t4 or t5")
 }
 
+// A locker needn't be one of the problem's members. They read the queue,
+// its cards and the feed, and lock a spec, and the desk gives them no task.
+func TestLockerWhoIsNoMember(t *testing.T) {
+	w := queueWorld(t)
+	ctx := context.Background()
+	lena := caller.Claims{Sub: "lena"}
+	if _, err := w.desk.Locks(ctx, as(w.url, lena), "lena", "p1"); status(err) != 403 {
+		t.Fatalf("lena read the queue before olivia named her: %v", err)
+	}
+	w.write(olivia, update("problems/p1", map[string]any{"lockers": []any{"olivia", "lena"}}))
+	t5 := entry(w.queue(lena, "lena"), "t5")
+	v, err := w.desk.Card(ctx, as(w.url, lena), "lena", t5.Card)
+	if err != nil || v.State != CardReadFirst || len(v.Files) != 1 {
+		t.Fatalf("lena reads t5's card: %+v, %v", v, err)
+	}
+	got, err := w.desk.Confirm(ctx, as(w.url, lena), "lena", "p1", []Confirmation{{Card: t5.Card, CardHash: t5.Hash, Opened: t5.TestFiles}}, "")
+	if err != nil || len(got.Locks) != 1 {
+		t.Fatalf("lena locks t5: %+v, %v", got, err)
+	}
+	st := w.feed(&lena, Caller{Person: "lena"}, "p1", func(st Status) bool { return states(st) != "" })
+	if len(st.Tasks) != 6 {
+		t.Fatalf("lena's feed %+v", st.Tasks)
+	}
+	cs := connect(t, w.mcpURL(), &lena)
+	var ps ProblemsOut
+	must(t, cs, ToolProblems, map[string]any{}, &ps)
+	if !slices.ContainsFunc(ps.Problems, func(p ProblemInfo) bool { return p.ID == "p1" && !p.Works }) {
+		t.Fatalf("lena's problems %+v", ps.Problems)
+	}
+	refused(t, cs, ToolNext, ProblemIn{Problem: "p1"}, "lena doesn't work on problem p1")
+}
+
 // A card whose body isn't what its hash or fields say is refused.
 func TestBadCard(t *testing.T) {
 	w := newWorld(t)
