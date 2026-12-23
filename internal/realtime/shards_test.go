@@ -23,6 +23,15 @@ const testShards = 4
 
 func setupSharded(t *testing.T) fixture {
 	t.Helper()
+	f, start := setupShardedPaused(t)
+	start()
+	return f
+}
+
+// setupShardedPaused is setupSharded with the projection not yet running:
+// writes reach the log, and start begins applying them.
+func setupShardedPaused(t *testing.T) (fixture, func()) {
+	t.Helper()
 	pool := testenv.Postgres(t)
 	_, js := testenv.NATS(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -38,10 +47,14 @@ func setupSharded(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
-	go func() {
-		_ = (&projection.Supervisor{JS: js, Scope: scope, Store: st, Shards: testShards, Poll: 50 * time.Millisecond}).Run(ctx)
-		close(done)
-	}()
+	start := func() {
+		go func() {
+			_ = (&projection.Supervisor{JS: js, Scope: scope, Store: st, Shards: testShards, Poll: 50 * time.Millisecond}).Run(ctx)
+			close(done)
+		}()
+	}
+	started := false
+	run := func() { started = true; start() }
 	rs, err := rules.LoadDir("../rules/testdata/ruleset")
 	if err != nil {
 		t.Fatal(err)
@@ -59,9 +72,11 @@ func setupSharded(t *testing.T) fixture {
 		gw.Close()
 		data.Close()
 		cancel()
-		<-done
+		if started {
+			<-done
+		}
 	})
-	return fixture{data: data, rt: rt, rules: eng}
+	return fixture{data: data, rt: rt, rules: eng}, run
 }
 
 func shardOf(t *testing.T, path string) uint64 {
@@ -230,6 +245,30 @@ func TestShardedQueryListener(t *testing.T) {
 			t.Errorf("token %q: status %d, want 400", bad, b.status)
 		}
 	}
+}
+
+// A client resuming from a token the projection has not reached yet holds
+// documents the projection's snapshot lacks. The listener must wait for
+// the projection rather than start from a view without them: a change to
+// one of them is then "modified", not "added".
+func TestShardedQueryListenerResumeAheadOfProjection(t *testing.T) {
+	f, start := setupShardedPaused(t)
+	q := "query=" + url.QueryEscape(`{"collection":"posts","limit":10,"where":[{"field":"owner","op":"==","value":"alice"}]}`)
+	paths := postsInEveryShard(t, "q")
+	tok := make([]string, testShards)
+	for _, p := range paths {
+		v := f.write(t, "alice", "POST", p, doc("alice", true))
+		tok[v%testShards] = strconv.FormatUint(v/testShards, 10)
+	}
+	// The projection starts only after the listener has asked for its view.
+	time.AfterFunc(300*time.Millisecond, start)
+	r := f.listen(t, "alice", q, strings.Join(tok, "."))
+	if r.status != 200 {
+		t.Fatalf("resume status %d", r.status)
+	}
+	r.quiet(t)
+	f.write(t, "alice", "PATCH", paths[0], map[string]any{"title": "again"})
+	change(t, r.next(t), Modified, paths[0])
 }
 
 func TestPosition(t *testing.T) {
