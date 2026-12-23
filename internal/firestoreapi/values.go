@@ -13,6 +13,8 @@ import (
 	"google.golang.org/genproto/googleapis/type/latlng"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // typesField is a sidecar field in each stored document that records the
@@ -20,12 +22,17 @@ import (
 // references, geopoints and whole-valued doubles. The values themselves are
 // stored in a form Flyerbase can query and order (a timestamp is a fixed
 // width RFC 3339 string), and the sidecar restores their types on read.
+// The sidecar mirrors the document's shape: {"a": {"b": "timestamp"}} types
+// field a.b, and an array element's key is its index. So an update mask
+// path p carries its types with the mask path _fstypes.p.
 const typesField = "_fstypes"
 
-// sep joins the segments of a value's position in the sidecar's keys.
+// sep joins the segments of a value's position while types are collected.
 const sep = "\x1f"
 
-const tsLayout = "2006-01-02T15:04:05.000000000Z"
+// tsLayout keeps Firestore's microseconds in a fixed width, as the Data
+// API writes server timestamps (ADR-0016), so timestamps order as strings.
+const tsLayout = "2006-01-02T15:04:05.000000Z"
 
 // docToJSON turns Firestore fields into a Flyerbase document.
 func docToJSON(fields map[string]*pb.Value, db string) (map[string]any, error) {
@@ -39,13 +46,47 @@ func docToJSON(fields map[string]*pb.Value, db string) (map[string]any, error) {
 		out[k] = j
 	}
 	if len(types) > 0 {
-		t := map[string]any{}
-		for k, v := range types {
-			t[k] = v
-		}
-		out[typesField] = t
+		out[typesField] = nestTypes(types)
 	}
 	return out, nil
+}
+
+// nestTypes turns collected types, keyed by sep-joined positions, into the
+// sidecar's nested form.
+func nestTypes(types map[string]string) map[string]any {
+	t := map[string]any{}
+	for k, v := range types {
+		segs := strings.Split(k, sep)
+		m := t
+		for _, s := range segs[:len(segs)-1] {
+			child, ok := m[s].(map[string]any)
+			if !ok {
+				child = map[string]any{}
+				m[s] = child
+			}
+			m = child
+		}
+		m[segs[len(segs)-1]] = v
+	}
+	return t
+}
+
+// flatTypes reads a sidecar back into sep-joined positions.
+func flatTypes(t map[string]any) map[string]string {
+	out := map[string]string{}
+	var walk func(prefix string, m map[string]any)
+	walk = func(prefix string, m map[string]any) {
+		for k, v := range m {
+			switch x := v.(type) {
+			case string:
+				out[prefix+k] = x
+			case map[string]any:
+				walk(prefix+k+sep, x)
+			}
+		}
+	}
+	walk("", t)
+	return out
 }
 
 func valueToJSON(v *pb.Value, at string, types map[string]string, db string) (any, error) {
@@ -108,9 +149,7 @@ func valueToJSON(v *pb.Value, at string, types map[string]string, db string) (an
 func jsonToDoc(data map[string]any, db string) map[string]*pb.Value {
 	types := map[string]string{}
 	if t, ok := data[typesField].(map[string]any); ok {
-		for k, v := range t {
-			types[k], _ = v.(string)
-		}
+		types = flatTypes(t)
 	}
 	out := map[string]*pb.Value{}
 	for k, v := range data {
@@ -236,7 +275,18 @@ func timeVersion(t *timestamppb.Timestamp) uint64 {
 	return uint64(d / time.Microsecond)
 }
 
-// fieldPath unquotes a Firestore field path such as a.`b c` into a dotted path.
+// fieldPath is a Firestore field path as the Data API takes it.
 func fieldPath(p string) string {
-	return strings.ReplaceAll(p, "`", "")
+	// Firestore's field path syntax is the Data API's (backticks quote a
+	// segment that is not an identifier), so paths pass through as they are.
+	return p
+}
+
+// fieldSegs splits a field path into its segments.
+func fieldSegs(p string) []string {
+	segs, err := query.FieldPath(p)
+	if err != nil {
+		return strings.Split(p, ".")
+	}
+	return segs
 }

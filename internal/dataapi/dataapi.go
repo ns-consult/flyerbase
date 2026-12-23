@@ -196,7 +196,7 @@ func (a *API) Set(ctx context.Context, p Principal, docPath string, data map[str
 // into nested maps.
 func (a *API) Update(ctx context.Context, p Principal, docPath string, data map[string]any, mask []string, ifVersion uint64, tp string) (WriteResult, error) {
 	if len(mask) == 0 {
-		mask = slices.Sorted(maps.Keys(data))
+		mask = topFields(data)
 	}
 	return a.write(ctx, p, docPath, writeOp{kind: event.DocumentUpdated, data: data, mask: mask, expect: ifVersion, traceparent: tp})
 }
