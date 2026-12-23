@@ -48,6 +48,35 @@
     "stopReason": {
       "type": "string",
       "description": "end_turn, tool_use, max_tokens or refusal (provider-specific values pass through)."
+    },
+    "task": {
+      "description": "The swarm board task the call was counted on (issue #351): its swarm, id and attempt.",
+      "type": "object",
+      "required": [
+        "swarm",
+        "id",
+        "attempt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "swarm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "taskTokens": {
+      "description": "What that attempt at the task has spent, this call included.",
+      "type": "integer",
+      "minimum": 0
     }
   }
 }

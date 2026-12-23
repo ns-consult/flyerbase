@@ -377,6 +377,8 @@ func TestLeasesAndReleases(t *testing.T) {
 		{"a house agent cannot either", houseAgent("house", 1), create(lease("alice")), false},
 		{"the checker cannot grant leases", checker, create(lease("alice")), false},
 		{"a heartbeat moves the expiry", desk, update(lease("alice"), "expiresAt", "heartbeatAt"), true},
+		{"and says what the holder is doing", desk, update(lease("alice"), "expiresAt", "heartbeatAt", "note"), true},
+		{"a heartbeat cannot change the spec it holds", desk, update(lease("alice"), "expiresAt", "specHash"), false},
 		{"a heartbeat cannot move the lease to someone else", desk, update(lease("alice"), "holder"), false},
 		{"the desk ends a lease", desk, del(lease("alice")), true},
 		{"the holder cannot delete it themselves", alice, del(lease("alice")), false},

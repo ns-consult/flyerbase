@@ -20,6 +20,14 @@
     "agent": {
       "type": "string"
     },
+    "specHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 200
+    },
     "expiresAt": {
       "type": "string",
       "format": "date-time"

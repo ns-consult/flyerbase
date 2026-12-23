@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/swarm.v1.taskBudgetExhausted.schema.json",
+  "title": "dev.flyerbase.swarm.v1.taskBudgetExhausted data",
+  "description": "A member of a swarm asked the model gateway for more for a board task it holds after that attempt at the task used its token cap (Swarm spec.budget.taskTokens or the brief's maxTokens).",
+  "type": "object",
+  "required": [
+    "swarm",
+    "task",
+    "attempt",
+    "agent",
+    "session",
+    "used",
+    "limit"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "swarm": {
+      "description": "The Swarm's name.",
+      "type": "string",
+      "minLength": 1
+    },
+    "task": {
+      "description": "The task's board id.",
+      "type": "string",
+      "minLength": 1
+    },
+    "attempt": {
+      "description": "Which attempt at the task, from 1. A rejected task reopened for another try counts again.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "agent": {
+      "description": "The member agent whose call was refused.",
+      "type": "string",
+      "minLength": 1
+    },
+    "session": {
+      "type": "string",
+      "minLength": 1
+    },
+    "used": {
+      "description": "Tokens this attempt at the task used.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "specversion": "1.0",
+  "id": "01JFG1B2C3D4E5F6G7H8J9KM41",
+  "type": "dev.flyerbase.swarm.v1.taskBudgetExhausted",
+  "source": "//flyerbase/projects/acme/envs/prod/modelgw",
+  "subject": "agents/flyer-checker/sessions/01JFG1B2C3D4E5F6G7H8J9KM30",
+  "time": "2026-12-22T00:10:02.118Z",
+  "datacontenttype": "application/json",
+  "authtype": "system",
+  "correlationid": "01JFG1B2C3D4E5F6G7H8J9KM30",
+  "hops": 0,
+  "sensitivity": "internal",
+  "dataschema": "https://flyerbase.dev/schemas/events/swarm.v1.taskBudgetExhausted.schema.json",
+  "data": {
+    "swarm": "triage",
+    "task": "check-week-52",
+    "attempt": 1,
+    "agent": "flyer-checker",
+    "session": "01JFG1B2C3D4E5F6G7H8J9KM30",
+    "used": 40210,
+    "limit": 40000
+  }
+}
