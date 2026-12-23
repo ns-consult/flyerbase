@@ -182,7 +182,7 @@ next, err := event.CausedBy(root, event.DocumentCreated, "documents/events/e42",
 | Rules | `decision.v1.diverged` |
 | Agents | `agent.v1.step`, `.shadowStep`, `.sessionEnded`, `tool.v1.called`, `.returned` |
 | Models and budgets | `model.v1.usage`, `model.v1.embedded`, `budget.v1.exhausted` |
-| Swarms | `swarm.v1.loopDetected`, `swarm.v1.budgetExhausted`, `swarm.v1.taskBudgetExhausted` |
+| Swarms | `swarm.v1.loopDetected`, `swarm.v1.budgetExhausted`, `swarm.v1.taskBudgetExhausted`, `swarm.v1.runRefused` |
 | Approvals | `approval.v1.requested`, `.granted`, `.denied` |
 | Schedules | `schedule.v1.fired` |
 | Tasks | `task.v1.dispatched` |

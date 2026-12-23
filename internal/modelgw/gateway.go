@@ -96,8 +96,8 @@ func (g *Gateway) Complete(ctx context.Context, p caller.Principal, r Request) (
 			return Response{}, fmt.Errorf("swarm run: %w", err)
 		}
 		if ok && run.Stopped {
-			g.emit(ctx, p, event.BudgetExhausted, r.Session, map[string]any{
-				"session": r.Session, "scope": "run", "run": run.Name, "correlation": r.Correlation})
+			g.emit(ctx, p, event.SwarmRunRefused, r.Session, map[string]any{
+				"run": run.Name, "correlation": r.Correlation, "agent": p.ID, "session": r.Session, "reason": "stopped"})
 			return Response{}, fmt.Errorf("%w: swarm run %s is over", ErrBudget, run.Name)
 		}
 		if ok {
@@ -240,15 +240,19 @@ func (g *Gateway) check(ctx context.Context, p caller.Principal, session, correl
 				})
 				return 0, fmt.Errorf("%w: swarm %s used %d of %d tokens this window", ErrBudget, l.swarm.Metadata.Name, used, l.limit)
 			}
+			if l.scope == "run" {
+				// budget.v1.exhausted's scope can't gain "run" inside v1
+				// (widening is breaking), so a run has its own event.
+				g.emit(ctx, p, event.SwarmRunRefused, session, map[string]any{
+					"run": l.run, "correlation": correlation, "agent": p.ID, "session": session,
+					"reason": "budget", "used": used, "limit": l.limit})
+				return 0, fmt.Errorf("%w: swarm run %s used %d of %d tokens", ErrBudget, l.run, used, l.limit)
+			}
 			data := map[string]any{"session": session, "used": used, "limit": l.limit, "scope": l.scope}
 			what := "session " + session
-			switch l.scope {
-			case "correlation":
+			if l.scope == "correlation" {
 				data["correlation"] = correlation
 				what = "correlation " + correlation
-			case "run":
-				data["correlation"], data["run"] = correlation, l.run
-				what = "swarm run " + l.run
 			}
 			g.emit(ctx, p, event.BudgetExhausted, session, data)
 			return 0, fmt.Errorf("%w: %s used %d of %d tokens", ErrBudget, what, used, l.limit)
