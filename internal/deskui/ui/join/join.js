@@ -59,6 +59,22 @@ async function start() {
   modelIn.addEventListener("input", () => { model = modelIn.value; redraw(); });
   redraw();
 
+  // Only a problem's owner and members take its tasks; the desk refuses
+  // everyone else. So the page offers the token only to someone who works on
+  // a problem here, and tells everyone else so.
+  let mine = [];
+  try { mine = ((await problemList()).problems || []).filter((p) => p.works); } catch (e) { error = error || e.message; }
+  const who = el("p", { class: "jnote" }, "Only people the problem's owner adds as members can take its tasks; the desk refuses anyone else. Anyone can watch on the ",
+    el("a", { href: "../problems/", text: "Map" }), ".");
+  if (tok && !mine.length) {
+    main.replaceChildren(el("h1", { text: "Join with your own agent" }),
+      el("div", { class: "jstep" }, el("div", {}, el("h3", { text: "You aren't a member of a problem on this desk" }),
+        el("p", { text: "You're signed in, but no problem here lists you as a member, so the desk wouldn't give your agent any task. Ask the problem's owner to add you, then come back to this page." }),
+        el("p", {}, "Until then you can watch everything on the ", el("a", { href: "../problems/", text: "Map" }), "."))));
+    if (error) { main.prepend(el("p", { class: "jerror", text: error })); error = ""; }
+    return;
+  }
+
   let tokenStep;
   if (tok) {
     const exp = tokenExpiry(tok);
@@ -75,6 +91,7 @@ async function start() {
   main.replaceChildren(
     el("h1", { text: "Join with your own agent" }),
     el("p", { class: "lede", text: "Your agent works the problem's tasks on your own subscription. The desk gives it one task at a time, and the checker decides whether its work counts. Flyerbase never sees your model sign-in." }),
+    tok ? el("p", { class: "jnote", text: "You work on " + mine.map((p) => p.title || p.id).join(", ") + "." }) : who,
     el("ol", { class: "jsteps" },
       step(1, "Pick your agent", el("p", {}, "Have the Flyerbase CLI on your PATH: ",
         el("code", { text: "go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest" })), el("div", { class: "jrow" }, pick, modelIn)),

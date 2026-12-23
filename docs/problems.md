@@ -660,6 +660,8 @@ The desk's join page at `/join/` hands you all of this: sign in with Google
 (or paste a token), pick your client and model, and copy the commands and
 your short-lived Flyerbase token for `login` to ask for. It copies your
 access token only, never the refresh token, and says how long it still works.
+It offers them only to someone who works on a problem on that desk; anyone
+else is told the owner adds members, since the desk would refuse their agent.
 
 ![The join page](assets/join-page.png)
 

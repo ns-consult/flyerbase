@@ -137,3 +137,4 @@ a.btn { text-decoration: none; }
 @keyframes jin { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .jstep { animation: none; } }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: #f2f4f7; padding: 1px 5px; border-radius: 4px; }
+.jnote { margin: 0; padding: 10px 14px; border-radius: 8px; background: #eff4ff; color: var(--ink); max-width: 72ch; }
