@@ -332,9 +332,16 @@ type Task struct {
 	DependsOn []string       `json:"dependsOn,omitempty"`
 	Brief     map[string]any `json:"brief,omitempty"`
 	Rounds    int            `json:"rounds,omitempty"`
+	// Stalls is the goal's run of setbacks; Stalled means its open tasks
+	// are paused until the lead replans.
+	Stalls  int  `json:"stalls,omitempty"`
+	Stalled bool `json:"stalled,omitempty"`
 	// Verification is the verifier's verdict; Findings its reason.
 	Verification map[string]any `json:"verification,omitempty"`
 	Findings     string         `json:"findings,omitempty"`
+	// Attempts is how many earlier tries the task has had: rejected, or
+	// whose claim lapsed.
+	Attempts int `json:"attempts,omitempty"`
 	// Release is why a worker handed the task back.
 	Release map[string]any `json:"release,omitempty"`
 }
@@ -398,6 +405,10 @@ func boardTask(raw []byte) (Task, bool) {
 	if r, ok := d.New["rounds"].(float64); ok {
 		t.Rounds = int(r)
 	}
+	if r, ok := d.New["stalls"].(float64); ok {
+		t.Stalls = int(r)
+	}
+	t.Stalled, _ = d.New["stalled"].(bool)
 	if l, ok := d.New["dependsOn"].([]any); ok {
 		for _, x := range l {
 			if s, ok := x.(string); ok {
@@ -408,6 +419,9 @@ func boardTask(raw []byte) (Task, bool) {
 	t.Verification, _ = d.New["verification"].(map[string]any)
 	t.Findings, _ = t.Verification["findings"].(string)
 	t.Release, _ = d.New["release"].(map[string]any)
+	if a, ok := d.New["attempts"].([]any); ok {
+		t.Attempts = len(a)
+	}
 	if t.Status == "" {
 		t.Status = "note" // a post without a role is shared state, not a task
 	}

@@ -42,12 +42,37 @@ type Authenticator struct {
 	// Live, if set, overrides the token's roles with the user's current
 	// ones and refuses disabled users (see ApplyLive).
 	Live LiveDirectory
+	// AppCheck, if set, verifies a Firebase App Check token in the
+	// X-Firebase-AppCheck header and puts its app id in Principal.App. A
+	// bad App Check token is refused like a bad bearer token. A missing
+	// one is refused only with RequireAppCheck (Firebase's "enforce").
+	AppCheck        AppCheckVerifier
+	RequireAppCheck bool
 }
+
+// AppCheckVerifier checks a Firebase App Check token and returns its app id.
+type AppCheckVerifier interface {
+	VerifyApp(ctx context.Context, token string) (appID string, err error)
+}
+
+// ErrAppCheckRequired means App Check is enforced and the request had no
+// App Check token.
+var ErrAppCheckRequired = fmt.Errorf("%w: App Check token required", ErrUnauthenticated)
 
 // Principal is the caller, as the gateway verified it.
 type Principal struct {
-	AuthType   event.AuthType
-	ID         string
+	AuthType event.AuthType
+	ID       string
+	// UID is the user id as the app knows it: the Firebase uid for a
+	// Firebase ID token (which differs from ID only for users the Auth API
+	// linked without preserveSubject), otherwise ID.
+	UID string
+	// Token is the verified token's claims as Firestore Security Rules see
+	// them (request.auth.token): the whole payload of a Firebase ID token,
+	// or the custom claims of a Flyerbase token. Nil when there are none.
+	Token map[string]any
+	// App is the Firebase app id an App Check token proved, or "".
+	App        string
 	Roles      []string
 	OnBehalfOf string
 	AgentRev   string
@@ -80,6 +105,24 @@ func userRef(id string, roles []string, verified bool) rules.Ref {
 	}}
 }
 
+// withAuth adds the properties translated Firestore rules read:
+// uid (request.auth.uid) and token (request.auth.token). Rulesets that do
+// not declare them never see them.
+func (p Principal) withAuth(r rules.Ref) rules.Ref {
+	uid := p.UID
+	if uid == "" {
+		uid = p.ID
+	}
+	r.Properties["uid"] = uid
+	tok := p.Token
+	if tok == nil {
+		tok = map[string]any{}
+	}
+	r.Properties["token"] = tok
+	r.Properties["app"] = p.App
+	return r
+}
+
 func toAny(ss []string) []any {
 	out := make([]any, len(ss))
 	for i, s := range ss {
@@ -92,7 +135,7 @@ func toAny(ss []string) []any {
 func (p Principal) Ref() rules.Ref {
 	switch p.AuthType {
 	case event.AuthUser, event.AuthAnonymous:
-		return userRef(p.ID, p.Roles, p.AuthType == event.AuthUser)
+		return p.withAuth(userRef(p.ID, p.Roles, p.AuthType == event.AuthUser))
 	case event.AuthAgent:
 		// Rulesets that know agents declare the attributes they use; the
 		// engine drops the rest. See docs/rules.md, "Agents".
@@ -107,7 +150,7 @@ func (p Principal) Ref() rules.Ref {
 	case event.AuthWorkload:
 		return rules.Ref{Type: "Workload", ID: p.ID, Properties: map[string]any{"roles": toAny(p.Roles)}}
 	}
-	return rules.Ref{Type: "Guest", ID: "anonymous", Properties: map[string]any{}}
+	return rules.Ref{Type: "Guest", ID: "anonymous", Properties: map[string]any{"app": p.App}}
 }
 
 // PayloadHeader carries token claims as base64url JSON. It is read only
@@ -127,6 +170,11 @@ type Claims struct {
 	Hops        int      `json:"hops,omitempty"`
 	Kind        string   `json:"kind,omitempty"` // "user" (default), "agent" or "workload"
 	FunctionRev string   `json:"function_revision,omitempty"`
+	// Custom claims of a Flyerbase token; Token and FirebaseUID are set
+	// by authn.FirebaseVerifier.
+	Custom      map[string]any `json:"claims,omitempty"`
+	Token       map[string]any `json:"token,omitempty"`
+	FirebaseUID string         `json:"firebase_uid,omitempty"`
 }
 
 var unauthenticated = Principal{AuthType: event.AuthUnauthenticated}
@@ -134,6 +182,26 @@ var unauthenticated = Principal{AuthType: event.AuthUnauthenticated}
 // Principal reads the caller from the request. A request with no
 // credentials is an unauthenticated caller; a bad token is an error.
 func (a Authenticator) Principal(r *http.Request) (Principal, error) {
+	p, err := a.principal(r)
+	if err != nil || a.AppCheck == nil {
+		return p, err
+	}
+	tok := strings.TrimSpace(r.Header.Get(authn.AppCheckHeader))
+	if tok == "" {
+		if a.RequireAppCheck {
+			return Principal{}, ErrAppCheckRequired
+		}
+		return p, nil
+	}
+	app, err := a.AppCheck.VerifyApp(r.Context(), tok)
+	if err != nil {
+		return Principal{}, fmt.Errorf("%w: app check: %w", ErrUnauthenticated, err)
+	}
+	p.App = app
+	return p, nil
+}
+
+func (a Authenticator) principal(r *http.Request) (Principal, error) {
 	if a.Verifier != nil {
 		tok, ok := authn.BearerToken(r)
 		if !ok {
@@ -220,6 +288,13 @@ func principalFromClaims(raw []byte) (Principal, error) {
 		return Principal{}, ErrBadClaims
 	}
 	p := Principal{ID: c.Sub, Roles: c.Roles}
+	switch {
+	case c.Kind == "agent" || c.Kind == "workload":
+	case c.Token != nil:
+		p.UID, p.Token = c.FirebaseUID, c.Token
+	default:
+		p.Token = c.Custom
+	}
 	switch {
 	case c.Kind == "agent":
 		p.AuthType, p.OnBehalfOf, p.AgentRev = event.AuthAgent, c.ActOnBehalf, c.AgentRev

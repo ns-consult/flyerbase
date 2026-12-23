@@ -32,7 +32,8 @@ func PrincipalFrom(r *http.Request) (Principal, error) {
 }
 
 func (a *API) principal(r *http.Request) (Principal, error) {
-	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live}.Principal(r)
+	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live,
+		AppCheck: a.AppCheck, RequireAppCheck: a.RequireAppCheck}.Principal(r)
 	if errors.Is(err, caller.ErrBadClaims) {
 		return p, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}

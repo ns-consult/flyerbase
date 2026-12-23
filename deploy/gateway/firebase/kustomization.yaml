@@ -1,0 +1,30 @@
+# Optional: accept Firebase Auth ID tokens at the edge too, for apps that
+# keep Firebase Auth and call Flyerbase with their Firebase SDKs (see
+# docs/edge.md and docs/auth-api.md, "Calling services with Firebase ID
+# tokens"). Add it to an env's kustomization:
+#
+#   components:
+#     - ../firebase
+#
+# and replace demo-firebase with the Firebase project id, in the issuer and
+# the audience. The Data API and realtime must run with -firebase-project set
+# to the same id. Envoy fetches the keys from www.googleapis.com, so the
+# gateway needs egress there.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: gateway.envoyproxy.io
+      kind: SecurityPolicy
+      name: api-jwt
+    patch: |-
+      - op: add
+        path: /spec/jwt/providers/-
+        value:
+          name: firebase
+          issuer: https://securetoken.google.com/demo-firebase
+          audiences:
+            - demo-firebase
+          remoteJWKS:
+            uri: https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com
+            cacheDuration: 3600s

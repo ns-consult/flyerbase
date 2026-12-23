@@ -90,7 +90,7 @@ func TestSwarmLeadAndVerify(t *testing.T) {
 	if s.GoalRole("work") != RoleLead || !s.HasRole(RoleLead) || !slices.Contains(s.RolesOf("planner"), RoleLead) {
 		t.Fatal("the goal should go to the lead")
 	}
-	if s.Spec.Lead.Tasks() != DefaultMaxTasks || s.Spec.Lead.Rounds() != DefaultMaxRounds {
+	if s.Spec.Lead.Tasks() != DefaultMaxTasks || s.Spec.Lead.Rounds() != DefaultMaxRounds || s.Spec.Lead.Stalls() != DefaultMaxStalls {
 		t.Fatal("lead defaults")
 	}
 	for name, c := range map[string]struct {
@@ -108,6 +108,7 @@ func TestSwarmLeadAndVerify(t *testing.T) {
 		"per task without lead": {func(s *Swarm) { s.Spec.Lead = nil }, "per task needs spec.lead"},
 		"bad per":               {func(s *Swarm) { s.Spec.Verify.Per = "step" }, "must be goal or task"},
 		"too many tasks":        {func(s *Swarm) { s.Spec.Lead.MaxTasks = 500 }, "maxTasks"},
+		"too many stalls":       {func(s *Swarm) { s.Spec.Lead.MaxStalls = 50 }, "maxStalls"},
 	} {
 		s := base()
 		c.edit(&s)
@@ -119,6 +120,25 @@ func TestSwarmLeadAndVerify(t *testing.T) {
 	s.Spec.Lead = nil
 	s.Spec.Verify.Per = ""
 	if err := s.Validate(); err != nil || s.GoalRole("") != "work" || s.HasRole(RoleLead) {
+		t.Fatal(err)
+	}
+}
+
+func TestSwarmMaxHold(t *testing.T) {
+	s := Swarm{Metadata: ObjectMeta{Name: "x"}, Spec: SwarmSpec{
+		Members: []SwarmMember{{Agent: "a", Roles: []string{"work", "quick"}}},
+		Board:   SwarmBoard{Collection: "b"},
+		Roles:   []SwarmRole{{Name: "work", MaxHold: "2h"}, {Name: "quick"}},
+	}}
+	if err := s.Validate(); err != nil || s.MaxHold("work") != 2*time.Hour || s.MaxHold("quick") != DefaultMaxHold {
+		t.Fatal(err)
+	}
+	s.Spec.Roles[0].Lease, s.Spec.Roles[0].MaxHold = "3h", "2h"
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "shorter than its lease") {
+		t.Fatal(err)
+	}
+	s.Spec.Roles[0].MaxHold = "forever"
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "maxHold") {
 		t.Fatal(err)
 	}
 }

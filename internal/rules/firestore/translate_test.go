@@ -1,0 +1,184 @@
+package firestore
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ns-consult/flyerbase/internal/rules"
+)
+
+func translateFile(t *testing.T, name string) (*Result, *rules.RuleSet, string) {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DefaultOptions()
+	opts.Source = name
+	res, err := Translate(string(src), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := res.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatalf("translated ruleset does not load: %v\n%s\n%s", err, res.Schema, res.Policies)
+	}
+	return res, rs, dir
+}
+
+func TestTranslateLoads(t *testing.T) {
+	res, _, _ := translateFile(t, "app.rules")
+	if os.Getenv("FS_DUMP") != "" {
+		t.Log("\n" + res.Schema + "\n" + res.Policies + "\n" + res.Report.Markdown())
+	}
+}
+
+func TestRegexToLike(t *testing.T) {
+	for re, want := range map[string]string{
+		".*@example[.]com": `"*@example.com"`,
+		`^admin-.*$`:       `"admin-*"`,
+		`.*@example\.com`:  `"*@example.com"`,
+		"[a-z]+":           "",
+		"a|b":              "",
+	} {
+		got, ok := regexToLike(re)
+		if want == "" {
+			if ok {
+				t.Errorf("%q: got %s, want untranslatable", re, got)
+			}
+			continue
+		}
+		if got != want {
+			t.Errorf("%q: got %s, want %s", re, got, want)
+		}
+	}
+}
+
+func TestSyntaxError(t *testing.T) {
+	_, err := Translate("service cloud.firestore {\n match /databases/{d}/documents {\n allow read: if (;\n }\n}", DefaultOptions())
+	var se *SyntaxError
+	if !errors.As(err, &se) || se.Line != 3 {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestReportsWhatDoesNotTranslate(t *testing.T) {
+	res, err := Translate(`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /a/{id} {
+      allow read: if resource.data.name.lower() == 'x';
+      allow write: if request.auth != null && resource.data.score > 1.5;
+      allow delete: if request.auth.uid == 'x' || getAfter(/databases/$(database)/documents/a/$(id)).data.ok;
+    }
+  }
+}
+service firebase.storage {
+  match /b/{bucket}/o { allow read; }
+}`, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := res.Report
+	if r.Allows != 3 || r.Translated != 0 || r.Partial != 1 || r.Dropped != 2 {
+		t.Errorf("report = %+v", r)
+	}
+	if len(r.Issues) != 4 {
+		t.Errorf("issues:\n%s", r.Markdown())
+	}
+}
+
+func TestStringSize(t *testing.T) {
+	res, err := Translate(`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /msgs/{id} {
+      allow create: if request.resource.data.text is string && request.resource.data.text.size() <= 5;
+    }
+    match /names/{name} {
+      allow create: if name.size() <= 3;
+    }
+  }
+}`, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Report.Translated != 2 {
+		t.Fatal(res.Report.Markdown())
+	}
+	dir := t.TempDir()
+	if err := res.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err, res.Schema, res.Policies)
+	}
+	eng := rules.New(rs)
+	for path, want := range map[string]bool{"names/abc": true, "names/abcd": false} {
+		r, rctx, err := res.Manifest.Request(Op{Path: path, Next: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: guest, Action: "create", Resource: r, Context: rctx})
+		if err != nil || d.Allow != want {
+			t.Errorf("%s: allow %v, want %v (%v)", path, d.Allow, want, err)
+		}
+	}
+	for text, want := range map[string]bool{"héllo": true, "hello!": false} {
+		r, rctx, err := res.Manifest.Request(Op{Path: "msgs/m1", Next: map[string]any{"text": text}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: guest, Action: "create", Resource: r, Context: rctx})
+		if err != nil || d.Allow != want {
+			t.Errorf("%q: allow %v, want %v (%v)", text, d.Allow, want, err)
+		}
+	}
+}
+
+// Matches nested under {document=**} (collection group rules) apply to the
+// documents they match at the top level too.
+func TestNestedUnderRecursive(t *testing.T) {
+	res, err := Translate(`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      match /users/{uid} {
+        allow read: if request.auth.uid == uid;
+      }
+    }
+  }
+}`, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Report.Translated != 1 || len(res.Report.Issues) != 0 {
+		t.Fatal(res.Report.Markdown())
+	}
+	dir := t.TempDir()
+	if err := res.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := rules.New(rs)
+	for who, want := range map[string]bool{"alice": true, "bob": false} {
+		r, rctx, err := res.Manifest.Request(Op{Path: "users/alice", Old: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: user(who, nil), Action: "get", Resource: r, Context: rctx})
+		if err != nil || d.Allow != want {
+			t.Errorf("%s: allow %v, want %v (%v)", who, d.Allow, want, err)
+		}
+	}
+}

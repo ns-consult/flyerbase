@@ -66,3 +66,14 @@ forbid (
   action in [Action::"update", Action::"delete"],
   resource is Spec
 );
+
+// Anyone reads a public problem's specs. Holdouts are never in a spec.
+@id("public-read-spec")
+permit (
+  principal,
+  action in [Action::"get", Action::"list"],
+  resource is Spec
+)
+when {
+  resource.problem has visibility && resource.problem.visibility == "public"
+};

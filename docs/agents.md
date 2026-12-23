@@ -468,7 +468,7 @@ spec:
   board: { collection: boards }           # the shared blackboard
   roles:
     - { name: extract }                   # lease defaults to 5m
-    - { name: check, lease: 90s }
+    - { name: check, lease: 90s, maxHold: 1h } # maxHold defaults to 6h
   budget: { tokens: 200000, window: 24h } # shared by every member session
   maxHops: 6                              # lowers members' own delegation.maxHops
 ```
@@ -490,6 +490,19 @@ members see each other's posts through document triggers on that collection.
 | `swarm.claim` | Claims an open task for one of the member's roles with a conditional write on the version it read: of members racing for a task exactly one gets `claimed: true`, the rest get `claimed: false` and a reason. A claim holds for its role's `lease`; after that another member may take the task over. |
 | `swarm.complete` | Sets `status: done` and `result` on a task the member holds. |
 
+**Leases.** A claim lasts for its role's `lease` from the claim or the
+last `swarm.heartbeat`, and never past the role's `maxHold` from the claim
+(default 6h), heartbeats or not. A claim that runs out lapses. A member
+taking the task over keeps the lapsed attempt in the task's `attempts`, and
+the console's run controller (`console.runs.enabled`) puts lapsed tasks
+back to `open` on its next pass, so members are woken to claim them again.
+The holder of a lapsed claim can't heartbeat or complete it. A lead's claim
+on a goal does not lapse; the run's rounds, budget and stop bound it.
+
+| Tool | Does |
+|---|---|
+| `swarm.heartbeat` | Renews a claim the member holds for another lease, capped at the maximum hold, with a conditional write. Answers the new `expiresAt` and `holdEndsAt`. |
+
 Reads may trail the commit log by a moment. A stale read can only make a
 claim lose, never let two win, because the write is conditional on the
 version read; the tools read again a few times before giving up. `-swarm`
@@ -509,7 +522,7 @@ spec:
     - { agent: planner }                       # no roles: it plans, it does not work tasks
     - { agent: fixer, roles: [work] }
     - { agent: reviewer }                      # no roles, not the lead: it never checks its own work
-  lead: { agent: planner, maxTasks: 20, maxRounds: 3 }
+  lead: { agent: planner, maxTasks: 20, maxRounds: 3, maxStalls: 3 }
   verify: { agent: reviewer, per: task, required: true, maxAttempts: 3 }
 ```
 
@@ -529,6 +542,16 @@ only done.
 | `swarm.plan` | lead | Posts tasks for the goal it holds. Each brief has a `role`, one `objective`, an `output` JSON Schema the result must match, `boundaries`, and `dependsOn` ids. An optional `ledger` (facts, bet, ruledOut, decisions) is kept on the goal. Refused past `maxTasks` tasks or `maxRounds` plans per goal (defaults 20 and 3). |
 | `swarm.verify` | verifier | Sets done work `verified` or `rejected` with `findings`, a list of `checks` it ran, and the version it judged. A failed check can't be overruled: `verified` is refused while any check failed. A rejected planned task goes back to `open` with the failed attempt kept on it until its `maxAttempts` (default 3) run out. After that it stays `rejected`. |
 | `swarm.release` | any member | Hands back a claimed task without a result, with a reason: `spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time` or `other`. Use it instead of faking a result. The lead decides what happens next. |
+
+**Stalls.** Each planned task that ends a try moves its goal's stall
+count. A verified task resets it (a done one does too, unless tasks must be
+verified), and a rejection or a release adds one. At `lead.maxStalls`
+setbacks in a row (default 3) the goal stalls: its open tasks become
+`paused`, the goal gets `stalled: true` and a `setbacks` summary (attempts,
+findings, release reasons), and that write wakes the lead. The lead's next
+`swarm.plan` is the replan. It lists in `resume` the paused tasks to keep,
+and the rest become `canceled`. Tasks already claimed keep going. A goal
+that has used up `maxRounds` can still be completed with what is finished.
 
 `swarm.complete` also checks a result against its brief's `output` schema.
 Grant the tools in `spec.tools` like the others. The runtime offers

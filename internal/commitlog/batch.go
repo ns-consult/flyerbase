@@ -127,7 +127,8 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 		retries = 8
 	}
 	var lastErr error
-	for attempt := range retries {
+	busy := 0
+	for attempt := 0; attempt < retries; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
@@ -148,10 +149,18 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 		if errors.As(err, &apiErr) {
 			// An earlier attempt may have committed with its ack lost; the
 			// retry then trips over its own message ids or preconditions.
-			if attempt > 0 {
+			if attempt > 0 || busy > 0 {
 				if seqs, ok := l.batchLanded(ctx, writes); ok {
 					return seqs, nil
 				}
+			}
+			if isSubjectBusy(err) && busy < maxBusyRetries {
+				busy++
+				if err := busyWait(ctx, busy); err != nil {
+					return nil, err
+				}
+				attempt--
+				continue
 			}
 			if isWrongSeq(err) {
 				return nil, fmt.Errorf("%w: %s", ErrConflict, apiErr.Description)

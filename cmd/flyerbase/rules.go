@@ -1,0 +1,96 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
+)
+
+const rulesUsage = `usage: flyerbase rules import [-out DIR] [-min-coverage N] firestore.rules
+       flyerbase rules check DIR
+
+import translates Firestore Security Rules into a ruleset: schema.cedarschema,
+policies.cedar and paths.json, the manifest the Data API shapes requests
+with (docs/rules-firestore.md). It checks the ruleset as flyerbase-rules
+would load it and prints a report of what did not translate, by line.
+Anything that does not translate becomes false, so the ruleset is never
+wider than the rules file.
+
+check validates a ruleset directory against its schema, as flyerbase-rules
+does at load time.`
+
+var errCoverage = errors.New("coverage below -min-coverage")
+
+func rulesCmd(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 || (args[0] != "import" && args[0] != "check") {
+		_, _ = fmt.Fprintln(stderr, rulesUsage)
+		return errors.New("unknown command")
+	}
+	fs := flag.NewFlagSet("rules "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, rulesUsage) }
+	out := fs.String("out", "rules", "directory to write the ruleset to")
+	minCov := fs.Float64("min-coverage", 0, "fail when fewer than this percent of allow statements translate fully")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	noWorkloads := fs.Bool("no-workloads", false, "do not let Flyerbase workloads bypass the rules (Firebase server SDKs do)")
+	noAgents := fs.Bool("no-delegated-agents", false, "do not give agents acting for a user that user's access")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return errors.New("want one argument")
+	}
+	if args[0] == "check" {
+		rs, err := rules.LoadDir(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: valid, revision %s\n", fs.Arg(0), rs.Revision)
+		return nil
+	}
+
+	src, err := os.ReadFile(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	opts := firestore.DefaultOptions()
+	opts.Source = filepath.Base(fs.Arg(0))
+	opts.Workloads = !*noWorkloads
+	opts.DelegatedAgents = !*noAgents
+	res, err := firestore.Translate(string(src), opts)
+	if err != nil {
+		return err
+	}
+	if err := res.WriteDir(*out); err != nil {
+		return err
+	}
+	rs, err := rules.LoadDir(*out)
+	if err != nil {
+		return fmt.Errorf("the translated ruleset does not validate (please report this): %w", err)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res.Report); err != nil {
+			return err
+		}
+	} else {
+		_, _ = fmt.Fprint(stdout, res.Report.Markdown())
+		_, _ = fmt.Fprintf(stdout, "\nWrote %s (revision %s).\n", *out, rs.Revision)
+		if e := res.Manifest.EntitiesFlag(); e != "" {
+			_, _ = fmt.Fprintf(stdout, "get() and exists() read documents: run flyerbase-rules with -pg and -entities %s\n", e)
+		}
+	}
+	if cov := 100 * res.Report.Coverage(); cov < *minCov {
+		return fmt.Errorf("%w: %.0f%% < %.0f%%", errCoverage, cov, *minCov)
+	}
+	return nil
+}

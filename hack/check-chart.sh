@@ -14,7 +14,7 @@ if [ ! -x "$WORK/kubeconform" ]; then
 fi
 
 render() { helm template demo-dev "$CHART" -n fb-demo-dev "$@"; }
-check() { "$WORK/kubeconform" -strict -summary -skip Cluster,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 -; }
+check() { "$WORK/kubeconform" -strict -summary -skip Cluster,ObjectStore,ScheduledBackup,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 -; }
 
 helm lint --strict "$CHART" --set rules.files.a=b --set storage.bucket=b
 echo "-- production-like"
@@ -44,7 +44,21 @@ if grep -qF 'swarmruns' <<<"$CON"; then echo "console may touch swarmruns while 
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=false | grep -qF 'name: flyerbase-console'; then
   echo "console rendered while off" >&2; exit 1
 fi
+echo "-- postgres backups"
+BK="$(render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://fb-backups/demo-dev)"
+check <<<"$BK"
+for want in 'retentionPolicy: "21d"' 'barmanObjectName: demo-dev-pg-backup' 'gkeEnvironment: true' 'kind: ScheduledBackup'; do
+  grep -qF -- "$want" <<<"$BK" || { echo "backups lack: $want" >&2; exit 1; }
+done
+if render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://b/p --set postgres.backup.retentionDays=28 >/dev/null 2>&1; then
+  echo "a 28 day retention past the erasure window rendered" >&2; exit 1
+fi
+render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://b/p --set postgres.backup.retentionDays=28 --set postgres.backup.allowPastErasureWindow=true >/dev/null
+if grep -qF 'kind: ObjectStore' <<<"$(render -f "$ROOT/hack/e2e/values.yaml")"; then echo "backups rendered while off" >&2; exit 1; fi
+
 echo "-- erasure worker"
+grep -qF -- '- -self-erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "the Auth API lacks -self-erasure" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true >/dev/null 2>&1; then echo "self-service erasure rendered without the worker" >&2; exit 1; fi
 grep -qF -- '- -erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "archiver lacks -erasure" >&2; exit 1; }
 grep -qF -- '- -erasure-storage-bucket=fb-demo-dev' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set storage.bucket=fb-demo-dev)" || { echo "the erasure worker lacks the storage bucket" >&2; exit 1; }
 KC="$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set archive.erasure.keycloak.issuer=https://id.example.com/realms/demo-dev --set archive.erasure.keycloak.clientSecret=kc-erasure)"

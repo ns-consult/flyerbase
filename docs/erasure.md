@@ -22,6 +22,11 @@ document:
    subject, which overwrites the message instead of only marking it
    deleted. On a sharded database it works on the document's shard stream.
 
+When the worker has erased documents it also runs a plain `VACUUM` on
+every projection generation table (`docs_g{n}`), so the old row versions
+that still held the erased data are freed for reuse. It takes no exclusive
+lock.
+
 The erased event stays as the subject's last message, so versions and
 `ifVersion` checks keep working and the path can be created again. `Erase`
 is idempotent: run it again after any failure. A document that is missing
@@ -105,7 +110,41 @@ flyerbase erase reapply -project acme -env prod -by ops@example.com 2026-12-01T0
 
 It prints one new request id per request it found, each with the same
 documents. Requests older than 30 days have no details left, so keep
-backups for less than that (#296 sets 21 days).
+backups for less than that.
+
+### Postgres backups
+
+`postgres.backup.enabled` backs the projection database up to Cloud
+Storage with the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/):
+WAL continuously and a base backup every day (`schedule`). Install the
+plugin next to the CloudNativePG operator first; it needs cert-manager.
+
+```yaml
+postgres:
+  backup:
+    enabled: true
+    destinationPath: gs://acme-backups/prod
+```
+
+Backups and their WAL are kept for `retentionDays` (21). Cloud Storage
+keeps deleted objects for `softDeleteDays` (7, the bucket default) more, so
+a backup is gone 28 days after it was taken, inside the 30 day window. The
+chart refuses a longer retention unless `allowPastErasureWindow` is set,
+and then old backups can hold erased data past the window. On GKE, grant
+the Kubernetes service account `{release}-pg` object access on the bucket;
+elsewhere set `credentialsSecret` to a Secret with a service account key
+under `credentials.json`.
+
+To restore, the runbook is:
+
+1. Create a new Cluster that bootstraps from the backup (`bootstrap.recovery`
+   with an `externalClusters` entry for the plugin, `serverName` the old
+   Cluster's name), with a recovery target time if needed. Note the time T
+   of the backup or target.
+2. Point `postgres.existingSecret` at the new Cluster's app Secret, or
+   rename it into place, and let the materializer catch up from the log.
+3. Run `flyerbase erase reapply` with T, as above, so every erasure since
+   T is applied to the restored rows again.
 
 ## Erasing a user: the personal data map
 
@@ -196,5 +235,20 @@ left in place and the next attempt tries again. `completed.upstreamUsers`
 counts the users deleted. Without an issuer, `completed` lists the
 Keycloak user as a residual.
 
-Not built yet: self-service deletion (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
+### Self-service deletion
+
+With `auth.selfErasure` (Auth API flag `-self-erasure`), a signed-in user
+can ask to erase their own account:
+
+```sh
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://auth.example.com/v1/users/me
+```
+
+The Auth API records a user request in the ledger, made by
+`user:{uid}`, and answers 202 with its id; the worker then carries it out
+like `flyerbase erase user`. Only the user's own token counts: workload
+tokens and agents acting for the user get 403. The request can't be
+withdrawn, so the app should ask the user to confirm first.
+
+Still to build for erasure as a whole: the archive rewrite (#294). Relationship tuples are written only by tests today; they
 get an erasure step when a service writes them.

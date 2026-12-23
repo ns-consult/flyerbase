@@ -67,10 +67,13 @@ type Record struct {
 	Event         string    `parquet:"event,json"`
 }
 
-// Segment is one archived object.
+// Segment is one archived object. Rev counts rewrites: an erasure writes
+// the range again without the erased events as {first}-{last}.r{rev}.parquet
+// (ADR-0014, section 4), and only the highest revision counts.
 type Segment struct {
 	Key         string
 	First, Last uint64
+	Rev         int
 }
 
 func segmentKey(prefix, stream string, first, last uint64, day time.Time) string {
@@ -78,10 +81,31 @@ func segmentKey(prefix, stream string, first, last uint64, day time.Time) string
 		fmt.Sprintf("%020d-%020d.parquet", first, last))
 }
 
+// revisionKey is the key of seg's range at revision rev.
+func revisionKey(seg Segment, rev int) string {
+	dir := path.Dir(seg.Key)
+	name := fmt.Sprintf("%020d-%020d", seg.First, seg.Last)
+	if rev > 0 {
+		name += fmt.Sprintf(".r%d", rev)
+	}
+	return path.Join(dir, name+".parquet")
+}
+
 func parseKey(key string) (Segment, bool) {
 	base := strings.TrimSuffix(path.Base(key), ".parquet")
+	if base == path.Base(key) {
+		return Segment{}, false
+	}
+	rev := 0
+	if r, n, ok := strings.Cut(base, ".r"); ok {
+		v, err := strconv.Atoi(n)
+		if err != nil || v < 1 {
+			return Segment{}, false
+		}
+		base, rev = r, v
+	}
 	a, b, ok := strings.Cut(base, "-")
-	if !ok || base == path.Base(key) {
+	if !ok {
 		return Segment{}, false
 	}
 	first, err1 := strconv.ParseUint(a, 10, 64)
@@ -89,12 +113,13 @@ func parseKey(key string) (Segment, bool) {
 	if err1 != nil || err2 != nil || first == 0 || last < first {
 		return Segment{}, false
 	}
-	return Segment{Key: key, First: first, Last: last}, true
+	return Segment{Key: key, First: first, Last: last, Rev: rev}, true
 }
 
-// Segments lists a stream's segments in sequence order. Overlapping
-// segments, left by a crash between two different cuts of the same range,
-// are kept; readers skip sequences they have already seen.
+// Segments lists a stream's segments in sequence order, the highest
+// revision of each range only. Overlapping segments, left by a crash
+// between two different cuts of the same range, are kept; readers skip
+// sequences they have already seen.
 func Segments(ctx context.Context, st Store, prefix, stream string) ([]Segment, error) {
 	keys, err := st.List(ctx, path.Join(prefix, stream)+"/")
 	if err != nil {
@@ -107,9 +132,10 @@ func Segments(ctx context.Context, st Store, prefix, stream string) ([]Segment, 
 		}
 	}
 	slices.SortFunc(out, func(a, b Segment) int {
-		return cmp.Or(cmp.Compare(a.First, b.First), cmp.Compare(a.Last, b.Last))
+		return cmp.Or(cmp.Compare(a.First, b.First), cmp.Compare(a.Last, b.Last), cmp.Compare(b.Rev, a.Rev))
 	})
-	return out, nil
+	// Highest revision first within a range: keep it, drop the rest.
+	return slices.CompactFunc(out, func(a, b Segment) bool { return a.First == b.First && a.Last == b.Last }), nil
 }
 
 // HighWater is the highest archived sequence, 0 if none, counting only an

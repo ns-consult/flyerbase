@@ -1,0 +1,197 @@
+package firestore
+
+import (
+	"strings"
+	"unicode"
+)
+
+// Template is a document path pattern relative to /databases/{db}/documents.
+type Template []Seg
+
+func (t Template) String() string {
+	parts := make([]string, len(t))
+	for i, s := range t {
+		parts[i] = s.String()
+	}
+	return strings.Join(parts, "/")
+}
+
+// key identifies a template regardless of wildcard names.
+func (t Template) key() string {
+	parts := make([]string, len(t))
+	for i, s := range t {
+		switch {
+		case s.Recursive:
+			parts[i] = "{**}"
+		case s.Var != "":
+			parts[i] = "{}"
+		default:
+			parts[i] = s.Lit
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+func (t Template) recursive() bool { return len(t) > 0 && t[len(t)-1].Recursive }
+
+// literals counts literal segments, for picking the most specific template.
+func (t Template) literals() int {
+	n := 0
+	for _, s := range t {
+		if s.Lit != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// ParseTemplate parses "users/{uid}/posts/{post=**}".
+func ParseTemplate(s string) Template {
+	var t Template
+	for _, p := range strings.Split(strings.Trim(s, "/"), "/") {
+		if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
+			inner := p[1 : len(p)-1]
+			if name, ok := strings.CutSuffix(inner, "=**"); ok {
+				t = append(t, Seg{Var: name, Recursive: true})
+			} else {
+				t = append(t, Seg{Var: inner})
+			}
+			continue
+		}
+		t = append(t, Seg{Lit: p})
+	}
+	return t
+}
+
+// bind matches a concrete document path against t and returns the
+// wildcard values, or false. A recursive wildcard matches zero or more
+// segments (rules_version 2), anywhere in the template.
+func (t Template) bind(path []string) (map[string]string, bool) {
+	out := map[string]string{}
+	if !bindAt(t, path, out) {
+		return nil, false
+	}
+	return out, true
+}
+
+func bindAt(t Template, path []string, out map[string]string) bool {
+	if len(t) == 0 {
+		return len(path) == 0
+	}
+	s := t[0]
+	if s.Recursive {
+		for n := len(path); n >= 0; n-- {
+			if bindAt(t[1:], path[n:], out) {
+				out[s.Var] = strings.Join(path[:n], "/")
+				return true
+			}
+		}
+		return false
+	}
+	if len(path) == 0 || (s.Lit != "" && s.Lit != path[0]) {
+		return false
+	}
+	if !bindAt(t[1:], path[1:], out) {
+		return false
+	}
+	if s.Var != "" {
+		out[s.Var] = path[0]
+	}
+	return true
+}
+
+// constraint says a wildcard of the type's template must equal a literal
+// for a policy written for another template to apply.
+type constraint struct {
+	Var, Lit string
+}
+
+// covers reports whether every document of type template b that also
+// matches a can be identified by constraints on b's wildcards. It returns
+// false when the two never overlap or when the overlap cannot be stated.
+// A recursive wildcard in a matches zero or more of b's segments; one in b
+// can only be covered by a trailing one in a.
+func covers(a, b Template) ([]constraint, bool) {
+	if len(a) == 0 {
+		return nil, len(b) == 0
+	}
+	s := a[0]
+	if s.Recursive {
+		if len(a) == 1 {
+			return nil, true
+		}
+		for n := 0; n <= len(b); n++ {
+			if n > 0 && b[n-1].Recursive {
+				return nil, false
+			}
+			if cs, ok := covers(a[1:], b[n:]); ok {
+				return cs, true
+			}
+		}
+		return nil, false
+	}
+	if len(b) == 0 || b[0].Recursive {
+		return nil, false
+	}
+	bs := b[0]
+	var c *constraint
+	switch {
+	case s.Lit != "" && bs.Lit != "":
+		if s.Lit != bs.Lit {
+			return nil, false
+		}
+	case s.Lit != "" && bs.Var != "":
+		c = &constraint{Var: bs.Var, Lit: s.Lit}
+	}
+	cs, ok := covers(a[1:], b[1:])
+	if !ok {
+		return nil, false
+	}
+	if c != nil {
+		cs = append([]constraint{*c}, cs...)
+	}
+	return cs, true
+}
+
+// typeName derives a Cedar entity type name from a template:
+// users/{u}/posts/{p} becomes Users_Posts, {document=**} AnyDocument.
+func typeName(t Template) string {
+	var parts []string
+	for _, s := range t {
+		if s.Lit != "" {
+			parts = append(parts, pascal(s.Lit))
+		}
+	}
+	if len(parts) == 0 {
+		return "AnyDocument"
+	}
+	if t.recursive() {
+		parts = append(parts, "Any")
+	}
+	if t[0].Lit == "" {
+		parts = append([]string{"Any"}, parts...)
+	}
+	return strings.Join(parts, "_")
+}
+
+func pascal(s string) string {
+	var b strings.Builder
+	up := true
+	for _, r := range s {
+		if (!unicode.IsLetter(r) && !unicode.IsDigit(r)) || r > unicode.MaxASCII {
+			up = true
+			continue
+		}
+		if up {
+			b.WriteRune(unicode.ToUpper(r))
+			up = false
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if out == "" || unicode.IsDigit(rune(out[0])) {
+		out = "C" + out
+	}
+	return out
+}

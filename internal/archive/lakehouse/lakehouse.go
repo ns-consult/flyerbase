@@ -105,7 +105,9 @@ func (t *Table) Ensure(ctx context.Context) (*table.Table, error) {
 		return nil, err
 	}
 	tbl, err = t.Catalog.CreateTable(ctx, t.Ident(), Schema, catalog.WithProperties(iceberg.Properties{
-		"flyerbase.source": "commit log archive",
+		"flyerbase.source":                        "commit log archive",
+		table.MetadataDeleteAfterCommitEnabledKey: Retention[table.MetadataDeleteAfterCommitEnabledKey],
+		table.MetadataPreviousVersionsMaxKey:      Retention[table.MetadataPreviousVersionsMaxKey],
 	}))
 	if errors.Is(err, catalog.ErrTableAlreadyExists) {
 		return t.Catalog.LoadTable(ctx, t.Ident())
@@ -177,4 +179,68 @@ func (t *Table) register(ctx context.Context, keys []string) (int, error) {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
 	return len(add), nil
+}
+
+// Replace swaps the data file of segment key old for key next, the
+// segment rewritten without erased events (ADR-0014, section 4), then
+// expires every earlier snapshot so no snapshot still reads old: with
+// cleanup, iceberg-go deletes the old data file and the manifests that
+// named it. Its signature fits archive.Rewrite's swap. Running it again
+// after it succeeded does nothing.
+func (t *Table) Replace(ctx context.Context, old, next string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var err error
+	for range commitTries {
+		if err = t.replace(ctx, t.Location(old), t.Location(next)); !errors.Is(err, table.ErrCommitFailed) {
+			return err
+		}
+	}
+	return err
+}
+
+// Retention keeps old table metadata files from piling up once their
+// snapshots are expired.
+var Retention = iceberg.Properties{
+	table.MetadataDeleteAfterCommitEnabledKey: "true",
+	table.MetadataPreviousVersionsMaxKey:      "1",
+}
+
+func (t *Table) replace(ctx context.Context, old, next string) error {
+	tbl, err := t.Ensure(ctx)
+	if err != nil {
+		return err
+	}
+	have, err := Files(ctx, tbl)
+	if err != nil {
+		return err
+	}
+	if have[old] || !have[next] {
+		tx := tbl.NewTransaction()
+		if err := tx.SetProperties(Retention); err != nil {
+			return err
+		}
+		if have[old] {
+			err = tx.ReplaceDataFilesByPath(ctx, []string{old}, []string{next}, iceberg.Properties{"flyerbase.erasure": "rewrite"})
+		} else {
+			err = tx.AddDataFilesByPath(ctx, []string{next}, iceberg.Properties{"flyerbase.segments": "1"}, false)
+		}
+		if err != nil {
+			return fmt.Errorf("replace %s: %w", old, err)
+		}
+		if tbl, err = tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit: %w", err)
+		}
+	}
+	if len(tbl.Metadata().Snapshots()) <= 1 {
+		return nil
+	}
+	tx := tbl.NewTransaction()
+	if err := tx.ExpireSnapshotsWithContext(ctx, table.WithOlderThan(0), table.WithRetainLast(1)); err != nil {
+		return fmt.Errorf("expire snapshots: %w", err)
+	}
+	if _, err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
 }

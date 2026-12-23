@@ -46,3 +46,14 @@ forbid (
   resource is Lease
 )
 unless { context has updateMask && ["expiresAt", "heartbeatAt"].containsAll(context.updateMask) };
+
+// Anyone sees who works which task of a public problem.
+@id("public-read-lease")
+permit (
+  principal,
+  action in [Action::"get", Action::"list"],
+  resource is Lease
+)
+when {
+  resource.problem has visibility && resource.problem.visibility == "public"
+};

@@ -60,6 +60,12 @@ spec:
             {{- if .Values.auth.config }}
             - -config=/config/auth-config.json
             {{- end }}
+            {{- if .Values.auth.selfErasure }}
+            {{- if not .Values.archive.erasure.enabled }}
+            {{- fail "auth.selfErasure needs archive.erasure.enabled: nothing else carries the requests out" }}
+            {{- end }}
+            - -self-erasure
+            {{- end }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-auth") .) | trim | nindent 12 }}
           ports:

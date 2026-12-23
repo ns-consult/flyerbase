@@ -41,6 +41,9 @@ auth:
   config: ""
   # Base URL agents exchange tokens at. Empty means the issuer.
   url: ""
+  # Serve DELETE /v1/users/me, so users can erase their own account
+  # (docs/erasure.md). Needs archive.erasure.enabled.
+  selfErasure: false
 
 # OTLP/HTTP endpoint for traces, such as an OpenTelemetry Collector
 # (deploy/observability). Empty creates spans but exports nothing.
@@ -66,6 +69,25 @@ postgres:
   # "standard" images have and its "minimal" ones do not, for example
   # ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm.
   imageName: ""
+  # Base backups and WAL to Cloud Storage through the Barman Cloud plugin
+  # (docs/erasure.md, "Postgres backups"). The plugin must be installed
+  # next to the CloudNativePG operator.
+  backup:
+    enabled: false
+    # gs://{bucket}/{path}; the Cluster's name is the server name under it.
+    destinationPath: ""
+    # Days a backup is kept. With the bucket's soft delete it must end
+    # inside the 30 day erasure window (ADR-0014): retentionDays +
+    # softDeleteDays <= 30, unless allowPastErasureWindow is set.
+    retentionDays: 21
+    softDeleteDays: 7
+    allowPastErasureWindow: false
+    # Six-field cron (seconds first) for the daily base backup.
+    schedule: "0 0 3 * * *"
+    # Empty uses GKE workload identity: grant the Kubernetes service
+    # account {release}-pg storage access on the bucket. Otherwise a
+    # Secret with a service account key under key credentials.json.
+    credentialsSecret: ""
 
 rules:
   replicas: 2

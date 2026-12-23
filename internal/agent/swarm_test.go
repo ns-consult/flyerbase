@@ -314,3 +314,227 @@ func TestSwarmLeadAndVerifier(t *testing.T) {
 	want(w, wEnv, ToolSwarmRelease, `{"id":"c","reason":"spec_seems_wrong","details":"the test asserts on wall-clock time"}`, is("released", true))
 	want(w, wEnv, ToolSwarmClaim, `{"id":"c"}`, is("reason", "task is released"))
 }
+
+// Setbacks in a row stall a goal: a rejection or a release adds one, a
+// verified task resets the count, and at maxStalls the goal's open tasks
+// pause until the lead's replan resumes the ones it keeps.
+func TestSwarmStall(t *testing.T) {
+	url := boardAPI(t)
+	ctx := context.Background()
+	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "fix"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "planner"}, {Agent: "w", Roles: []string{"work"}}, {Agent: "v"}},
+		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
+		Roles:   []v1alpha1.SwarmRole{{Name: "work"}},
+		Lead:    &v1alpha1.SwarmLead{Agent: "planner", MaxTasks: 7, MaxStalls: 2},
+		Verify:  &v1alpha1.SwarmVerify{Agent: "v", Per: v1alpha1.VerifyTask, Required: true, MaxAttempts: 1},
+	}}
+	if err := sw.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	trigger, _ := event.New(event.DocumentCreated, "documents/inbox/x", event.Origin{Source: "//test", AuthType: event.AuthSystem}, nil)
+	member := func(agent string) (Custom, Env) {
+		tools, err := SwarmTools(sw, agent, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tools, Env{DataURL: url, Creds: agentClaims(agent), Session: &Session{ID: "s-" + agent, Trigger: trigger}}
+	}
+	lead, leadEnv := member("planner")
+	w, wEnv := member("w")
+	v, vEnv := member("v")
+	want := func(tools Custom, env Env, name, in string, ok func(map[string]any) bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			out, err := tools[name].Run(ctx, env, "call-"+name+in, json.RawMessage(in))
+			b, _ := json.Marshal(out)
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			if err == nil && ok(m) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s %s: %v %v", name, in, m, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	is := func(k string, v any) func(map[string]any) bool {
+		return func(r map[string]any) bool { return r[k] == v }
+	}
+	doc := func(id string, ok func(map[string]any) bool) map[string]any {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var d struct{ Data map[string]any }
+			err := leadEnv.data().do(ctx, http.MethodGet, "/v1/documents/boards/"+id, nil, &d)
+			if err == nil && ok(d.Data) {
+				return d.Data
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %v %v", id, d.Data, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	stalls := func(n int) func(map[string]any) bool {
+		return func(g map[string]any) bool { return num(g["stalls"]) == n }
+	}
+
+	if err := leadEnv.data().do(ctx, http.MethodPost, "/v1/documents/boards/run-s1",
+		map[string]any{"topic": "fix it", "role": v1alpha1.RoleLead, "status": BoardOpen, "author": "ops", "run": "s1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(lead, leadEnv, ToolSwarmClaim, `{"id":"run-s1"}`, is("claimed", true))
+	want(lead, leadEnv, ToolSwarmPlan, `{"goal":"run-s1","tasks":[{"id":"a","role":"work","objective":"a"},{"id":"b","role":"work","objective":"b"},{"id":"c","role":"work","objective":"c"},{"id":"d","role":"work","objective":"d"},{"id":"e","role":"work","objective":"e"}]}`,
+		func(r map[string]any) bool { return len(anyList(r["planned"])) == 5 })
+	try := func(id string) {
+		t.Helper()
+		want(w, wEnv, ToolSwarmClaim, `{"id":"`+id+`"}`, is("claimed", true))
+		want(w, wEnv, ToolSwarmComplete, `{"id":"`+id+`","result":{}}`, is("completed", true))
+	}
+	try("a")
+	want(v, vEnv, ToolSwarmVerify, `{"id":"a","verdict":"rejected","findings":"wrong file"}`, is("recorded", true))
+	doc("run-s1", stalls(1))
+	try("b")
+	want(v, vEnv, ToolSwarmVerify, `{"id":"b","verdict":"verified","findings":"ok"}`, is("recorded", true))
+	doc("run-s1", stalls(0))
+	want(w, wEnv, ToolSwarmClaim, `{"id":"c"}`, is("claimed", true))
+	want(w, wEnv, ToolSwarmRelease, `{"id":"c","reason":"spec_seems_wrong","details":"c contradicts b"}`, is("released", true))
+	doc("run-s1", stalls(1))
+	try("d")
+	want(v, vEnv, ToolSwarmVerify, `{"id":"d","verdict":"rejected","findings":"breaks b"}`, is("stalled", true))
+
+	g := doc("run-s1", func(g map[string]any) bool { return g["stalled"] == true })
+	if num(g["stalls"]) != 2 || len(anyList(g["setbacks"])) < 3 {
+		t.Fatalf("stalled goal = %v", g)
+	}
+	doc("e", is("status", BoardPaused))
+	want(w, wEnv, ToolSwarmClaim, `{"id":"e"}`, is("reason", "task is paused"))
+	want(lead, leadEnv, ToolSwarmComplete, `{"id":"run-s1","result":{}}`, func(r map[string]any) bool { return r["completed"] == true })
+
+	// A second goal: the replan resumes what it keeps and cancels the rest.
+	if err := leadEnv.data().do(ctx, http.MethodPost, "/v1/documents/boards/run-s2",
+		map[string]any{"topic": "again", "role": v1alpha1.RoleLead, "status": BoardOpen, "author": "ops", "run": "s2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(lead, leadEnv, ToolSwarmClaim, `{"id":"run-s2"}`, is("claimed", true))
+	want(lead, leadEnv, ToolSwarmPlan, `{"goal":"run-s2","tasks":[{"id":"p","role":"work","objective":"p"},{"id":"q","role":"work","objective":"q"},{"id":"r","role":"work","objective":"r"},{"id":"s","role":"work","objective":"s"}]}`,
+		func(r map[string]any) bool { return len(anyList(r["planned"])) == 4 })
+	if _, err := lead[ToolSwarmPlan].Run(ctx, leadEnv, "x", json.RawMessage(`{"goal":"run-s2","resume":["r"]}`)); err == nil || !strings.Contains(err.Error(), "not stalled") {
+		t.Fatalf("resume without a stall: %v", err)
+	}
+	for _, id := range []string{"p", "q"} {
+		want(w, wEnv, ToolSwarmClaim, `{"id":"`+id+`"}`, is("claimed", true))
+		want(w, wEnv, ToolSwarmRelease, `{"id":"`+id+`","reason":"too_big","details":"split it"}`, is("released", true))
+	}
+	doc("run-s2", func(g map[string]any) bool { return g["stalled"] == true })
+	doc("s", is("status", BoardPaused))
+	want(lead, leadEnv, ToolSwarmPlan, `{"goal":"run-s2","resume":["r"],"tasks":[{"id":"p2","role":"work","objective":"first half of p"}]}`,
+		func(r map[string]any) bool { return len(anyList(r["planned"])) == 1 })
+	doc("run-s2", func(g map[string]any) bool { return g["stalled"] == false && num(g["stalls"]) == 0 })
+	doc("r", is("status", BoardOpen))
+	doc("s", is("status", BoardCanceled))
+}
+
+// A heartbeat renews a claim for another lease, never past the role's
+// maximum hold; a claim with no heartbeat lapses, and the member that
+// takes the task over keeps the lapsed attempt on it.
+func TestSwarmLeases(t *testing.T) {
+	url := boardAPI(t)
+	ctx := context.Background()
+	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "long"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "a", Roles: []string{"work"}}, {Agent: "b", Roles: []string{"work"}}},
+		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
+		Roles:   []v1alpha1.SwarmRole{{Name: "work", Lease: "1m", MaxHold: "3m"}},
+	}}
+	if err := sw.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	t0 := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	now := t0
+	at := func(d time.Duration) { mu.Lock(); now = t0.Add(d); mu.Unlock() }
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	trigger, _ := event.New(event.DocumentCreated, "documents/inbox/x", event.Origin{Source: "//test", AuthType: event.AuthSystem}, nil)
+	member := func(agent string) (Custom, Env) {
+		tools, err := SwarmTools(sw, agent, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tools, Env{DataURL: url, Creds: agentClaims(agent), Session: &Session{ID: "s-" + agent, Trigger: trigger}}
+	}
+	ta, envA := member("a")
+	tb, envB := member("b")
+	want := func(tools Custom, env Env, name, in string, ok func(map[string]any, error) bool) map[string]any {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			out, err := tools[name].Run(ctx, env, "call-"+name+in, json.RawMessage(in))
+			b, _ := json.Marshal(out)
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			if ok(m, err) {
+				return m
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s %s: %v %v", name, in, m, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	is := func(k string, v any) func(map[string]any, error) bool {
+		return func(r map[string]any, err error) bool { return err == nil && r[k] == v }
+	}
+	refused := func(sub string) func(map[string]any, error) bool {
+		return func(_ map[string]any, err error) bool { return err != nil && strings.Contains(err.Error(), sub) }
+	}
+	exp := func(d time.Duration) func(map[string]any, error) bool {
+		return is("expiresAt", t0.Add(d).Format(time.RFC3339))
+	}
+
+	if err := envA.data().do(ctx, http.MethodPost, "/v1/documents/boards/t1", map[string]any{"topic": "long job", "role": "work", "status": BoardOpen, "author": "ops"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(ta, envA, ToolSwarmClaim, `{"id":"t1"}`, exp(time.Minute))
+	at(50 * time.Second)
+	want(ta, envA, ToolSwarmHeartbeat, `{"id":"t1"}`, exp(110*time.Second))
+	want(tb, envB, ToolSwarmHeartbeat, `{"id":"t1"}`, refused("not claimed by you"))
+	at(100 * time.Second)
+	want(tb, envB, ToolSwarmClaim, `{"id":"t1"}`, is("claimed", false))
+	want(ta, envA, ToolSwarmHeartbeat, `{"id":"t1"}`, exp(160*time.Second))
+	at(150 * time.Second)
+	// The maximum hold caps the lease: 3m from the claim, not 1m from now.
+	want(ta, envA, ToolSwarmHeartbeat, `{"id":"t1"}`, func(r map[string]any, err error) bool {
+		return err == nil && r["expiresAt"] == t0.Add(3*time.Minute).Format(time.RFC3339) && r["holdEndsAt"] == r["expiresAt"]
+	})
+	at(3 * time.Minute)
+	want(ta, envA, ToolSwarmHeartbeat, `{"id":"t1"}`, refused("maximum of 3m0s"))
+	want(ta, envA, ToolSwarmComplete, `{"id":"t1","result":{}}`, refused("lapsed"))
+
+	// b takes it over; a's attempt stays on the task.
+	want(tb, envB, ToolSwarmClaim, `{"id":"t1"}`, is("claimed", true))
+	var d struct{ Data map[string]any }
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_ = envA.data().do(ctx, http.MethodGet, "/v1/documents/boards/t1", nil, &d)
+		if c, _ := d.Data["claim"].(map[string]any); c != nil && c["agent"] == "b" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("t1 = %v", d.Data)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	tries := anyList(d.Data["attempts"])
+	if len(tries) != 1 || !strings.Contains(fmt.Sprint(tries[0]), "maximum of 3m0s") || !strings.Contains(fmt.Sprint(tries[0]), "agent:a") {
+		t.Fatalf("attempts = %v", tries)
+	}
+	// Without a heartbeat b's claim lapses after one lease.
+	if lapsed, why := Lapsed(sw, d.Data, t0.Add(4*time.Minute)); !lapsed || why != "no heartbeat within the lease" {
+		t.Fatalf("lapsed = %v %q", lapsed, why)
+	}
+	if lapsed, _ := Lapsed(sw, d.Data, t0.Add(3*time.Minute+30*time.Second)); lapsed {
+		t.Fatal("lapsed inside the lease")
+	}
+}
