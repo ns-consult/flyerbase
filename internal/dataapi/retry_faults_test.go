@@ -132,6 +132,7 @@ func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Dur
 
 	runCtx, stop := context.WithTimeout(ctx, dur)
 	defer stop()
+	running := untilEnough(runCtx, 30*time.Second)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var errs []string
@@ -142,7 +143,7 @@ func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Dur
 			defer wg.Done()
 			r := rand.New(rand.NewPCG(seed, uint64(w)))
 			var seen uint64
-			for runCtx.Err() == nil {
+			for running(func() bool { return txnDone.Load() >= 10 && blindDone.Load() >= 10 }) {
 				var req CommitRequest
 				blind := r.IntN(2) == 0
 				if blind {
@@ -171,6 +172,13 @@ func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Dur
 					txnDone.Add(1)
 				case errors.Is(err, ErrConflict) || errors.Is(err, ErrNotCommitted):
 					reruns.Add(1) // run the function again
+					// As the SDKs do: read at least the version the commit
+					// lost to, rather than the same stale one again while
+					// the projection is behind, and back off a little.
+					if vc := (*VersionConflict)(nil); !blind && errors.As(err, &vc) {
+						seen = max(seen, vc.Version)
+					}
+					time.Sleep(time.Duration(r.IntN(10)) * time.Millisecond)
 				default:
 					unsettled.Add(1)
 					mu.Lock()
@@ -185,6 +193,7 @@ func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Dur
 	nemesisDone := make(chan struct{})
 	go func() { defer close(nemesisDone); apiNemesis(runCtx, t, rng, c, admin, proxies) }()
 	<-nemesisDone
+	duringFaults := txnDone.Load()
 	for _, p := range proxies {
 		p.Down(false)
 	}
@@ -205,6 +214,7 @@ func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Dur
 	}
 	n, _ := strconv.Atoi(readLog("posts/txn")["title"].(string))
 	likes, _ := readLog("posts/blindinc")["body"].(float64)
+	t.Logf("%d transactions committed while faults ran", duringFaults)
 	t.Logf("transactions: counter %d, %d committed, %d re-run after a conflict; blind increments: %v, %d committed; %d repeats to settle, %d never settled",
 		n, txnDone.Load(), reruns.Load(), likes, blindDone.Load(), repeats.Load(), unsettled.Load())
 	for _, e := range errs {

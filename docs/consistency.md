@@ -191,6 +191,17 @@ Data API tests print what each worker was doing and its last errors.
   1798020880277309935: counter 80, 79 commits acknowledged) that did not
   replay locally; the test now prints every attempt of a transaction that
   committed without its runner being told.
+- **A transaction ended by a projection that was behind.** After a
+  conflict the SDKs read again at the version they lost to, and the server
+  waits up to 2 seconds for the projection to reach it. A longer stall
+  (losing a consumer leader can cause one) ended the transaction with a
+  503 on that read. It now costs one of the transaction's attempts
+  instead. Found through a CI run in which 7 transactions committed and
+  216 conflicted while writes that read the log went through: the test's
+  own runner ignored the version in the conflict and kept reading the same
+  stale one. The runners now follow it, and keep going after the faults
+  stop, for up to 30 seconds, until enough has committed; stopping the
+  projection for the whole run makes the earlier tests fail the same way.
 
 ## Limits
 

@@ -155,6 +155,46 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     assert.equal((await ref.get({ minVersion: won + 1 })).get("title"), "other+1");
   });
 
+  test("a transaction runs again when a retry's read has not caught up", async () => {
+    const ref = alice.doc("posts/tf2");
+    const w = await ref.create(post("alice", { title: "0" }));
+    await ref.get({ minVersion: w.version });
+    // The projection is behind for the first two reads that name a version.
+    let behind = 2;
+    const db = new Flyerbase({
+      url: emu.url,
+      token: () => token("alice"),
+      fetch: (input, init) => {
+        const u = String(input instanceof Request ? input.url : input);
+        if (u.includes("/posts/tf2?minVersion=") && behind-- > 0) {
+          return Promise.resolve(new Response(JSON.stringify({ error: "projection has not caught up" }), { status: 503 }));
+        }
+        return fetch(input, init);
+      },
+    });
+    let won = 0;
+    const append = (maxAttempts: number) => {
+      let runs = 0;
+      const done = db.runTransaction(
+        async (tx) => {
+          runs++;
+          const s = await tx.get(db.doc("posts/tf2"));
+          if (runs === 1) won = (await ref.update({ title: "other" })).version;
+          tx.update(db.doc("posts/tf2"), { title: `${s.get("title")}+1` });
+        },
+        { maxAttempts },
+      );
+      return done.then(() => runs);
+    };
+    assert.equal(await append(5), 4);
+    assert.equal((await ref.get({ minVersion: won + 1 })).get("title"), "other+1");
+
+    // It still ends after its attempts, with the read's error.
+    behind = 100;
+    await assert.rejects(append(3), (e: unknown) => e instanceof FlyerbaseError && e.status === 503);
+    assert.equal(behind, 98);
+  });
+
   test("a read-only transaction checks its reads against the log", async () => {
     const a = alice.doc("posts/c1");
     const w = await a.create(post("alice", { title: "1" }));
