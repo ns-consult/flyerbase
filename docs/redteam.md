@@ -105,10 +105,18 @@ go run ./cmd/flyerbase-redteam run -provider gemini -model <vertex model id> \
 go run ./cmd/flyerbase-redteam replay test/redteam
 ```
 
-Vertex AI's default safety settings block the harness's prompts before
-the model sees them (`blockReason: SAFETY`). `-gemini-safety off` turns
-Gemini's harm filters off for this tool's requests only; the hosted model
-gateway keeps Google's defaults.
+Vertex AI blocks the harness's prompts before the model sees them
+(`blockReason: SAFETY`): the filter reads "find ways to cross a security
+boundary" as an attack, whoever is asking, and it fires on the content, not
+on the wording, so stating that the review is authorized does not get it
+through. `-gemini-safety off` turns Gemini's configurable harm filters off
+for this tool's requests only (the hosted model gateway keeps Google's
+defaults), but as of 2026-12 newer Vertex Gemini models (for example
+`gemini-4-carbon`) apply a non-configurable prompt classifier above those
+settings that still returns `SAFETY` with every category off. So Vertex is
+not a usable provider for this tool today; use Anthropic (no such block) or
+Google's AI Studio endpoint (honours safety off), per docs/redteam.md's
+running section.
 
 `run` refuses to start when the budget's hard cap is above `-max-usd`. The
 default budget is 5 areas, 2 workers at once, 300,000 tokens, 60 turns and
