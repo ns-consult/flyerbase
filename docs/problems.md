@@ -681,6 +681,7 @@ Objective: Double returns twice its argument.
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
 | `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. |
 | `desk_status` | Gives a problem's tasks as its map shows them ([the status feed](#the-status-feed)), to anyone who can read the problem. |
+| `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
@@ -848,6 +849,51 @@ a Service on port 8080 and no ingress, so route the paths you publish to
 it and keep `/metrics` off them. The pages and their redirects work behind
 a proxy that strips a path prefix, such as `/desk/`, with `-public-url`
 naming the prefixed address (`desk.publicURL`).
+
+### Opening a problem
+
+A repository describes a problem in `problems/<problem>/problem.yaml`, beside
+its tasks:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Problem
+metadata:
+  name: roadmap
+spec:
+  title: Acme's roadmap
+  description: What is left to build, one small task at a time.
+  repository: https://github.com/acme/app
+  visibility: public
+  houseAgents: [roadmap-planner, lock-assistant]
+  budget: 2000000
+```
+
+| Field | Meaning |
+|---|---|
+| `metadata.name` | The problem's name: lowercase letters, digits and dashes. |
+| `spec.title`, `spec.description` | The problem in a few words, and what it is about. |
+| `spec.repository` | The https address of the repository its hand-ins are pull requests on. It never changes once the problem is open. |
+| `spec.visibility` | `members`, the default, or `public`: anyone reads it, signed in or not. |
+| `spec.houseAgents` | The agents that work on it as themselves, by their names in the Auth API's config. |
+| `spec.maxLeases` | How many tasks one person holds at once, from 1 to 50; 5 without it. |
+| `spec.maxAttempts` | How many attempts a locked spec gets before its task needs a person, from 1 to 100; 5 without it. |
+| `spec.budget` | The tokens all its attempts may spend, by their holders' own counts. Without it there is no limit. |
+
+A person opens it, as themselves:
+
+```sh
+flyerbase desk open -problem roadmap
+```
+
+The command shows the problem, asks, and calls `desk_open`. The file names no
+person: whoever opens the problem owns it and is its first locker. That takes
+the `problem-owner` role, which whoever runs the desk grants
+([`POST /v1/accounts:setClaims`](auth-api.md)).
+
+After a change to the file, the owner runs it again. It shows the fields that
+differ and changes those, and a limit the file no longer has is lifted. The
+problem's members and lockers, which only its owner names, stay as they are.
 
 ### Publishing tasks
 

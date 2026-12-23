@@ -87,7 +87,13 @@ Attacking specs, for an agent that is a lock assistant:
              rating of the risk; -file reads them as JSON, as desk_attack
              takes them
 
-Publishing tasks, from the repository that has their specs:
+Opening a problem and publishing its tasks, from the repository that has
+them:
+  open       -problem P [-repo DIR] [-yes]: open the problem that the
+             repository's problems/P/problem.yaml describes, as yourself,
+             after showing it and asking. You own it, and you are its first
+             locker. Run it again to bring the problem up to date with a
+             changed file. It takes your own token and -desk as confirm does
   publish    -problem P [-repo DIR] [TASK...]: put the tasks in the
              repository's problems/P on the desk, or the ones named: a new
              task is added, a changed spec becomes its task's newest
@@ -263,6 +269,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.attack(rest)
 	case "summary":
 		return d.summary(rest)
+	case "open":
+		return d.open(rest)
 	case "publish":
 		return d.publish(rest)
 	case "help", "-h", "-help", "--help":

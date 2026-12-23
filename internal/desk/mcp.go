@@ -120,13 +120,20 @@ const (
 	ToolAttack     = "desk_attack"
 	// The tool of a house agent that leads a problem.
 	ToolSummary = "desk_summary"
-	// The tool that puts a problem's tasks on the desk.
+	// The tools that put a problem and its tasks on the desk.
+	ToolOpen    = "desk_open"
 	ToolPublish = "desk_publish"
 )
 
 // ProblemIn names a problem.
 type ProblemIn struct {
 	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+}
+
+// OpenIn opens a problem, or brings it up to date with its file.
+type OpenIn struct {
+	File  string `json:"file" jsonschema:"the problem file, problem.yaml, byte for byte"`
+	Check bool   `json:"check,omitempty" jsonschema:"only say what would be opened or changed, and write nothing"`
 }
 
 // NextIn asks for a task of a problem.
@@ -408,6 +415,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, Confirmed{}, fmt.Errorf("%w: locking is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Confirm(ctx, s.as(req), p.ID, in.Problem, in.Cards, in.Note)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolOpen,
+			Description: "Open the problem that a problem file describes, as yourself, or bring one you own up to date with its file. You own the problem you open, and you are its first locker. Opening one takes the problem-owner role."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in OpenIn) (*mcp.CallToolResult, Opened, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, Opened{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, Opened{}, fmt.Errorf("%w: opening a problem is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Open(ctx, s.as(req), p.ID, in.File, in.Check)
 				return nil, out, err
 			})
 	}

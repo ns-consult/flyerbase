@@ -329,7 +329,7 @@ func TestDeskConfirm(t *testing.T) {
 	refused("-problem is required", "-yes", "-token-file", olivia, cardT4)
 	refused("name the cards to lock, or pass -ready", "-problem", "pilot", "-yes", "-token-file", olivia)
 	agentToken := w.file("agent.token", w.saved().AccessToken)
-	refused("only a person locks a spec", "-problem", "pilot", "-yes", "-token-file", agentToken, cardT4)
+	refused("only a person does this", "-problem", "pilot", "-yes", "-token-file", agentToken, cardT4)
 	refused("would come from stdin", "-problem", "pilot", "-token-file", "-", cardT4)
 
 	// -ready locks every ready card but the person's own, as the person.

@@ -1,0 +1,16 @@
+# The problem that flyerbase desk open puts on the desk
+# (docs/problems.md#opening-a-problem).
+apiVersion: flyerbase.dev/v1alpha1
+kind: Problem
+metadata:
+  name: roadmap
+spec:
+  title: Flyerbase's roadmap
+  description: >-
+    What is left to build in Flyerbase, one small task at a time. Each task's
+    tests are written and agreed on before anyone starts, and a change counts
+    once it passes them.
+  repository: https://github.com/ns-consult/flyerbase
+  visibility: public
+  houseAgents: [roadmap-planner, lock-assistant]
+  budget: 2000000

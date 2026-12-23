@@ -15,8 +15,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"sigs.k8s.io/yaml"
 
@@ -35,7 +33,7 @@ const (
 	MaxTimeout     = time.Hour
 )
 
-// MaxTitle is the most characters in a task's title.
+// MaxTitle is the most characters in a task's or a problem's title.
 const MaxTitle = 120
 
 // DefaultProtected are paths no hand-in may change, whatever the task
@@ -194,11 +192,8 @@ func (l *Loaded) validate() error {
 		return fmt.Errorf("metadata.name %q must be lowercase letters, digits and dashes", n)
 	}
 	s := l.Spec
-	if n := utf8.RuneCountInString(s.Title); n > MaxTitle {
-		return fmt.Errorf("spec.title is %d characters: keep it to %d", n, MaxTitle)
-	}
-	if s.Title != strings.TrimSpace(s.Title) || strings.ContainsFunc(s.Title, unicode.IsControl) {
-		return fmt.Errorf("spec.title %q must be one line, with no spaces around it", s.Title)
+	if err := checkTitle(s.Title); err != nil {
+		return err
 	}
 	if s.Area != "" && (len(s.Area) > 63 || !nameRE.MatchString(s.Area)) {
 		return fmt.Errorf("spec.area %q must be lowercase letters, digits and dashes", s.Area)
