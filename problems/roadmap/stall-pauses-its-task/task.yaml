@@ -9,19 +9,19 @@ spec:
   area: swarms
   brief:
     objective: >-
-      When a rejection stalls a goal, the rejected task is paused with the goal's other open tasks, even while plain reads of the board still show it as done.
+      When a rejection stalls a goal, the rejected task is paused with the goal's other open tasks, even while plain reads of the board still show them as they were before, such as done or claimed.
     doneWhen:
     - id: rejected-task-paused
       text: The task whose rejection stalls its goal ends up paused, and so do the goal's other open tasks. One that is out of attempts stays rejected.
       tests: [TestStallPausesTheRejectedTask]
-  base: 868f29a77c9a7e459bcfbef88df139eee8a9beec
+  base: c3fe13ee7f2b17e012d4538640c119ec6bf0ad7d
   allowedPaths:
   - internal/agent/*.go
   tests:
     files:
     - path: internal/agent/swarm_stall_pause_test.go
       source: testdata/swarm_stall_pause_test.go
-      sha256: da3267fc169c5d21280f2b5b0742b284e48f9ddda67dcdeb942d30ee74f44ecc
+      sha256: 9abf1faab1b8500644b53437be618c4cd68f8553b7b66ea13917d8b243e93774
     mustPass:
     - package: ./internal/agent
       tests: [TestStallPausesTheRejectedTask]

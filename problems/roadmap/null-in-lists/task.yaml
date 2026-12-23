@@ -15,16 +15,16 @@ spec:
       text: The in-memory match, which realtime listeners use, never matches a null through a null in the list.
       tests: [TestNullInListsMatch]
     - id: database
-      text: The SQL compares with the list's other values only, and a list of nulls alone still compiles.
+      text: The SQL for a list with nulls is the SQL for the same list without them, text and arguments alike. A list of nulls alone still compiles, and matches nothing.
       tests: [TestNullInListsSQL]
-  base: d9cfe451dcc2db79d4875d4caba23052b7307e7a
+  base: c3fe13ee7f2b17e012d4538640c119ec6bf0ad7d
   allowedPaths:
   - internal/query/*.go
   tests:
     files:
     - path: internal/query/null_lists_test.go
       source: testdata/null_lists_test.go
-      sha256: 1ab43b90f276c521110b80b47027d503dc3273a275740069fa0a445190c37902
+      sha256: de1af18a64f470d6b631cd92dcd0e0713e96882c88f6c5bf387eaac4b945982c
     mustPass:
     - package: ./internal/query
       tests: [TestNullInListsMatch, TestNullInListsSQL]

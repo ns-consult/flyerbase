@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -145,11 +146,51 @@ func (m *maskData) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"transactionId": "t" + strconv.FormatUint(m.seq, 10), "writes": results})
 }
 
+// maskNames turns the names the cases below use, for collections, documents,
+// fields and values, into names made up for one run. So nothing can pass by
+// knowing them.
+type maskNames map[string]string
+
+func (n maskNames) of(s string) string {
+	if _, ok := n[s]; !ok {
+		b := make([]byte, 12)
+		for i := range b {
+			b[i] = byte('a' + rand.IntN(26))
+		}
+		n[s] = string(b)
+	}
+	return n[s]
+}
+
+func (n maskNames) all(ss []string) []string {
+	out := make([]string, 0, len(ss))
+	for _, s := range ss {
+		out = append(out, n.of(s))
+	}
+	return out
+}
+
+func (n maskNames) doc(id string) string { return n.of("notes") + "/" + n.of(id) }
+
+// fields renames a document's fields and string values; "time" stays.
+func (n maskNames) fields(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		if v != "time" {
+			v = n.of(v)
+		}
+		out[n.of(k)] = v
+	}
+	return out
+}
+
 // maskClient is the Firestore service in front of a maskData that holds
-// notes/a = {title: "old", keep: "me"}.
-func maskClient(t *testing.T) (pb.FirestoreClient, context.Context) {
+// notes/a = {title: "old", keep: "me"}, each under its made-up name.
+func maskClient(t *testing.T) (pb.FirestoreClient, context.Context, maskNames) {
 	t.Helper()
-	m := &maskData{seq: 1, docs: map[string]maskDoc{"notes/a": {Path: "notes/a", Version: 1, Data: map[string]any{"title": "old", "keep": "me"}}}}
+	n := maskNames{}
+	m := &maskData{seq: 1, docs: map[string]maskDoc{n.doc("a"): {Path: n.doc("a"), Version: 1,
+		Data: map[string]any{n.of("title"): n.of("old"), n.of("keep"): n.of("me")}}}}
 	fb := httptest.NewServer(m)
 	t.Cleanup(fb.Close)
 	g := grpc.NewServer()
@@ -167,21 +208,21 @@ func maskClient(t *testing.T) (pb.FirestoreClient, context.Context) {
 	t.Cleanup(func() { _ = conn.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
-	return pb.NewFirestoreClient(conn), ctx
-}
-
-func maskStr(s string) *pb.Value {
-	return &pb.Value{ValueType: &pb.Value_StringValue{StringValue: s}}
+	return pb.NewFirestoreClient(conn), ctx, n
 }
 
 // maskMerge is setDoc(notes/{id}, fields, {mergeFields: mask}) with a
 // server timestamp in each field of stamps.
-func maskMerge(id string, fields map[string]*pb.Value, mask []string, stamps ...string) *pb.CommitRequest {
-	w := &pb.Write{
-		Operation:  &pb.Write_Update{Update: &pb.Document{Name: root + "/notes/" + id, Fields: fields}},
-		UpdateMask: &pb.DocumentMask{FieldPaths: mask},
+func maskMerge(n maskNames, id string, fields map[string]string, mask []string, stamps ...string) *pb.CommitRequest {
+	vs := map[string]*pb.Value{}
+	for k, v := range n.fields(fields) {
+		vs[k] = &pb.Value{ValueType: &pb.Value_StringValue{StringValue: v}}
 	}
-	for _, f := range stamps {
+	w := &pb.Write{
+		Operation:  &pb.Write_Update{Update: &pb.Document{Name: root + "/" + n.doc(id), Fields: vs}},
+		UpdateMask: &pb.DocumentMask{FieldPaths: n.all(mask)},
+	}
+	for _, f := range n.all(stamps) {
 		w.UpdateTransforms = append(w.UpdateTransforms, &pb.DocumentTransform_FieldTransform{FieldPath: f,
 			TransformType: &pb.DocumentTransform_FieldTransform_SetToServerValue{SetToServerValue: pb.DocumentTransform_FieldTransform_REQUEST_TIME}})
 	}
@@ -189,9 +230,9 @@ func maskMerge(id string, fields map[string]*pb.Value, mask []string, stamps ...
 }
 
 // maskFields reads notes/{id}: strings as they are, timestamps as "time".
-func maskFields(t *testing.T, ctx context.Context, c pb.FirestoreClient, id string) map[string]string {
+func maskFields(t *testing.T, ctx context.Context, c pb.FirestoreClient, n maskNames, id string) map[string]string {
 	t.Helper()
-	d, err := c.GetDocument(ctx, &pb.GetDocumentRequest{Name: root + "/notes/" + id})
+	d, err := c.GetDocument(ctx, &pb.GetDocumentRequest{Name: root + "/" + n.doc(id)})
 	if err != nil {
 		t.Fatalf("read notes/%s: %v", id, err)
 	}
@@ -215,14 +256,14 @@ func maskFields(t *testing.T, ctx context.Context, c pb.FirestoreClient, id stri
 func TestMergeFieldsWithServerTimestamp(t *testing.T) {
 	for _, c := range []struct {
 		name, id string
-		fields   map[string]*pb.Value
+		fields   map[string]string
 		mask     []string
 		stamps   []string
 		want     map[string]string
 	}{
-		{"beside a written field", "a", map[string]*pb.Value{"title": maskStr("new")}, []string{"title", "when"}, []string{"when"},
+		{"beside a written field", "a", map[string]string{"title": "new"}, []string{"title", "when"}, []string{"when"},
 			map[string]string{"title": "new", "keep": "me", "when": "time"}},
-		{"listed first", "a", map[string]*pb.Value{"title": maskStr("new")}, []string{"when", "title"}, []string{"when"},
+		{"listed first", "a", map[string]string{"title": "new"}, []string{"when", "title"}, []string{"when"},
 			map[string]string{"title": "new", "keep": "me", "when": "time"}},
 		{"alone in the mask", "a", nil, []string{"when"}, []string{"when"},
 			map[string]string{"title": "old", "keep": "me", "when": "time"}},
@@ -232,19 +273,21 @@ func TestMergeFieldsWithServerTimestamp(t *testing.T) {
 			map[string]string{"title": "old", "keep": "me", "when": "time", "seen": "time"}},
 		{"with a masked field that has no value", "a", nil, []string{"when", "title"}, []string{"when"},
 			map[string]string{"keep": "me", "when": "time"}},
-		{"with a value the mask leaves out", "a", map[string]*pb.Value{"title": maskStr("ignored")}, []string{"when"}, []string{"when"},
+		{"with a value the mask leaves out", "a", map[string]string{"title": "ignored"}, []string{"when"}, []string{"when"},
 			map[string]string{"title": "old", "keep": "me", "when": "time"}},
-		{"on a new document", "b", map[string]*pb.Value{"title": maskStr("new")}, []string{"title", "when"}, []string{"when"},
+		{"on a new document", "b", map[string]string{"title": "new"}, []string{"title", "when"}, []string{"when"},
 			map[string]string{"title": "new", "when": "time"}},
+		{"among several written fields", "a", map[string]string{"title": "new", "extra": "more", "keep": "ignored"}, []string{"extra", "when", "title", "seen"}, []string{"seen", "when"},
+			map[string]string{"title": "new", "extra": "more", "keep": "me", "when": "time", "seen": "time"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			cl, ctx := maskClient(t)
-			res, err := cl.Commit(ctx, maskMerge(c.id, c.fields, c.mask, c.stamps...))
+			cl, ctx, n := maskClient(t)
+			res, err := cl.Commit(ctx, maskMerge(n, c.id, c.fields, c.mask, c.stamps...))
 			if err != nil {
 				t.Fatalf("commit: %v", err)
 			}
-			if got := maskFields(t, ctx, cl, c.id); !maps.Equal(got, c.want) {
-				t.Errorf("document %v, want %v", got, c.want)
+			if got, want := maskFields(t, ctx, cl, n, c.id), n.fields(c.want); !maps.Equal(got, want) {
+				t.Errorf("document %v, want %v (names %v)", got, want, n)
 			}
 			if len(res.GetWriteResults()) != 1 || len(res.GetWriteResults()[0].GetTransformResults()) != len(c.stamps) {
 				t.Fatalf("results %v, want one with %d transform results", res.GetWriteResults(), len(c.stamps))
@@ -262,46 +305,55 @@ func TestMergeFieldsWithServerTimestamp(t *testing.T) {
 // what it has, and a missing one is created empty. No mask at all still
 // replaces the document.
 func TestMergeWithAnEmptyMask(t *testing.T) {
-	data := map[string]*pb.Value{"title": maskStr("ignored"), "extra": maskStr("ignored")}
+	data := map[string]string{"title": "ignored", "extra": "ignored"}
 	t.Run("keeps the document", func(t *testing.T) {
-		cl, ctx := maskClient(t)
-		if _, err := cl.Commit(ctx, maskMerge("a", data, nil)); err != nil {
+		cl, ctx, n := maskClient(t)
+		if _, err := cl.Commit(ctx, maskMerge(n, "a", data, nil)); err != nil {
 			t.Fatal(err)
 		}
-		if got := maskFields(t, ctx, cl, "a"); !maps.Equal(got, map[string]string{"title": "old", "keep": "me"}) {
-			t.Errorf("document %v changed", got)
+		if got := maskFields(t, ctx, cl, n, "a"); !maps.Equal(got, n.fields(map[string]string{"title": "old", "keep": "me"})) {
+			t.Errorf("document %v changed (names %v)", got, n)
 		}
 	})
 	t.Run("creates a missing one empty", func(t *testing.T) {
-		cl, ctx := maskClient(t)
-		if _, err := cl.GetDocument(ctx, &pb.GetDocumentRequest{Name: root + "/notes/b"}); status.Code(err) != codes.NotFound {
+		cl, ctx, n := maskClient(t)
+		if _, err := cl.GetDocument(ctx, &pb.GetDocumentRequest{Name: root + "/" + n.doc("b")}); status.Code(err) != codes.NotFound {
 			t.Fatalf("notes/b before the write: %v", err)
 		}
-		if _, err := cl.Commit(ctx, maskMerge("b", data, nil)); err != nil {
+		if _, err := cl.Commit(ctx, maskMerge(n, "b", data, nil)); err != nil {
 			t.Fatal(err)
 		}
-		if got := maskFields(t, ctx, cl, "b"); len(got) != 0 {
+		if got := maskFields(t, ctx, cl, n, "b"); len(got) != 0 {
 			t.Errorf("document %v, want no fields", got)
 		}
 	})
 	t.Run("still stamps", func(t *testing.T) {
-		cl, ctx := maskClient(t)
-		if _, err := cl.Commit(ctx, maskMerge("a", data, nil, "when")); err != nil {
+		cl, ctx, n := maskClient(t)
+		if _, err := cl.Commit(ctx, maskMerge(n, "a", data, nil, "when")); err != nil {
 			t.Fatal(err)
 		}
-		if got := maskFields(t, ctx, cl, "a"); !maps.Equal(got, map[string]string{"title": "old", "keep": "me", "when": "time"}) {
-			t.Errorf("document %v", got)
+		if got := maskFields(t, ctx, cl, n, "a"); !maps.Equal(got, n.fields(map[string]string{"title": "old", "keep": "me", "when": "time"})) {
+			t.Errorf("document %v (names %v)", got, n)
+		}
+	})
+	t.Run("stamps a missing one", func(t *testing.T) {
+		cl, ctx, n := maskClient(t)
+		if _, err := cl.Commit(ctx, maskMerge(n, "b", data, nil, "when", "title")); err != nil {
+			t.Fatal(err)
+		}
+		if got := maskFields(t, ctx, cl, n, "b"); !maps.Equal(got, n.fields(map[string]string{"title": "time", "when": "time"})) {
+			t.Errorf("document %v (names %v)", got, n)
 		}
 	})
 	t.Run("no mask replaces", func(t *testing.T) {
-		cl, ctx := maskClient(t)
-		req := maskMerge("a", map[string]*pb.Value{"title": maskStr("new")}, nil)
+		cl, ctx, n := maskClient(t)
+		req := maskMerge(n, "a", map[string]string{"title": "new"}, nil)
 		req.Writes[0].UpdateMask = nil
 		if _, err := cl.Commit(ctx, req); err != nil {
 			t.Fatal(err)
 		}
-		if got := maskFields(t, ctx, cl, "a"); !maps.Equal(got, map[string]string{"title": "new"}) {
-			t.Errorf("document %v", got)
+		if got := maskFields(t, ctx, cl, n, "a"); !maps.Equal(got, n.fields(map[string]string{"title": "new"})) {
+			t.Errorf("document %v (names %v)", got, n)
 		}
 	})
 }

@@ -9,7 +9,7 @@ spec:
   area: firestore
   brief:
     objective: >-
-      The Firestore endpoint takes a merge whose mask names a field it also sets to the server time, and a merge with an empty mask changes no field. The Data API's own rules on masks stay as they are.
+      The Firestore endpoint takes a merge whose mask names a field it also sets to the server time, and a merge with an empty mask changes no field. The Data API's own rules on masks stay as they are. A write the Data API can't express may still be worked out from a read and committed against that version, as today.
     doneWhen:
     - id: merge-fields-timestamp
       text: A field in both the mask and the server timestamps gets the time, and only the mask's other fields are written.
@@ -17,14 +17,14 @@ spec:
     - id: empty-mask
       text: A merge with an empty mask keeps the document's fields, or creates a missing document empty.
       tests: [TestMergeWithAnEmptyMask]
-  base: 868f29a77c9a7e459bcfbef88df139eee8a9beec
+  base: c3fe13ee7f2b17e012d4538640c119ec6bf0ad7d
   allowedPaths:
   - internal/firestoreapi/*.go
   tests:
     files:
     - path: internal/firestoreapi/merge_masks_test.go
       source: testdata/merge_masks_test.go
-      sha256: 27695d49d9ca993dbd0118b02bb437fe0f114cd0abee024f105fe5c14098fcb6
+      sha256: 1e5456bb8e8cf31ef429915c5c546c92ddfec2d06641938a48d2686edc27d100
     mustPass:
     - package: ./internal/firestoreapi
       tests: [TestMergeFieldsWithServerTimestamp, TestMergeWithAnEmptyMask]
