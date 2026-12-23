@@ -11,18 +11,20 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/hosting"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
+
+// grace is how long requests in flight have to finish at shutdown.
+const grace = 10 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -65,8 +67,11 @@ func run() error {
 		return errors.New("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set")
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	told, stop := drain.Signals()
 	defer stop()
+	// What the requests need goes on until the last of them is answered.
+	ctx, cancel := drain.Context(told, drain.Linger+grace)
+	defer cancel()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-hosting")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -116,27 +121,9 @@ func run() error {
 		{Addr: *addr, Handler: srv, ReadHeaderTimeout: 5 * time.Second},
 		{Addr: *adminAddr, Handler: admin, ReadHeaderTimeout: 5 * time.Second},
 	}
-	errc := make(chan error, len(servers))
-	for _, s := range servers {
-		go func() {
-			if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errc <- err
-			}
-		}()
-	}
 	slog.Info("listening", "sites", *addr, "admin", *adminAddr, "hosts", len(targets), "preview", *previewDomain)
-	select {
-	case <-ctx.Done():
-	case err := <-errc:
-		stop()
-		return err
-	}
-	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	for _, s := range servers {
-		_ = s.Shutdown(sctx)
-	}
-	return nil
+	defer cancel() // first of the defers, so that nothing holds up the others
+	return drain.ServeAll(told, grace, servers...)
 }
 
 // parseHosts reads host=site/channel pairs.

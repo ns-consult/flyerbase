@@ -149,6 +149,12 @@ echo "-- sandbox"
 SBX=$(render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true)
 check <<<"$SBX"
 grep -qE -- '-servers=.*http://flyerbase-sandbox:8080/mcp' <<<"$SBX" || { echo "tool proxy does not allow the sandbox broker" >&2; exit 1; }
+# A rollout lets the programs in progress, and the calls to them, finish.
+for t in tools sandbox; do
+  for want in '- -grace=180s' 'terminationGracePeriodSeconds: 210'; do
+    grep -qF -- "$want" <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true -s templates/$t.yaml)" || { echo "$t lacks: $want" >&2; exit 1; }
+  done
+done
 grep -qF 'runtimeClassName: gvisor' <<<"$SBX" || { echo "sandbox pods lack runtimeClassName" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true --set tools.enabled=false >/dev/null 2>&1; then
   echo "sandbox rendered without the tool proxy" >&2; exit 1

@@ -125,6 +125,26 @@ func serve(ctx context.Context, srv *http.Server, l net.Listener, linger, grace 
 	return errors.Join(errs...)
 }
 
+// ServeAll is Serve for several servers. When one of them can't listen, the
+// others stop too.
+func ServeAll(ctx context.Context, grace time.Duration, servers ...*http.Server) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	ended := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() {
+			err := Serve(ctx, srv, grace)
+			stop()
+			ended <- err
+		}()
+	}
+	var errs []error
+	for range servers {
+		errs = append(errs, <-ended)
+	}
+	return errors.Join(errs...)
+}
+
 // sendAway makes each answer the last on its connection once leaving is
 // set. Clients then open their next connection to another pod, instead of
 // sending a request on this one at the moment it closes.
