@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,7 +74,9 @@ func TestExecRefusesBadRequests(t *testing.T) {
 	base := strings.Repeat("a", 40)
 	gatesJob := jobJSON(t, request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml"})
 	holdoutJob := jobJSON(t, request{Phase: PhaseHoldout, Base: base, Spec: "spec/task.yaml", Holdout: "holdout/holdout.yaml"})
+	specJob := jobJSON(t, request{Phase: PhaseSpec, Base: base, Spec: "spec/task.yaml", Runs: 2})
 	ok := []entry{{name: entryJob, body: gatesJob}, {name: entryPack}, {name: entryPatch}, {name: "spec/task.yaml"}}
+	specOK := func() []entry { return []entry{{name: entryJob, body: specJob}, ok[1], ok[3]} }
 	with := func(extra ...entry) []entry { return append(append([]entry(nil), ok...), extra...) }
 	job := func(r request) []entry {
 		return append([]entry{{name: entryJob, body: jobJSON(t, r)}}, ok[1:]...)
@@ -92,7 +95,7 @@ func TestExecRefusesBadRequests(t *testing.T) {
 		"an entry twice":      {with(entry{name: "spec/task.yaml"}), "comes twice"},
 		"no job":              {ok[1:], "a check needs job.json"},
 		"no pack":             {[]entry{ok[0], ok[2], ok[3]}, "a check needs"},
-		"no patch":            {[]entry{ok[0], ok[1], ok[3]}, "a check needs"},
+		"no patch":            {[]entry{ok[0], ok[1], ok[3]}, "the gates phase needs hand-in.patch"},
 		"an unknown field":    {append([]entry{{name: entryJob, body: `{"phase":"gates","token":"x"}`}}, ok[1:]...), "unknown field"},
 		"a short base":        {job(request{Phase: PhaseGates, Base: "abc", Spec: "spec/task.yaml"}), `base "abc"`},
 		"a branch as base":    {job(request{Phase: PhaseGates, Base: "main", Spec: "spec/task.yaml"}), `base "main"`},
@@ -100,9 +103,20 @@ func TestExecRefusesBadRequests(t *testing.T) {
 		"no spec":             {job(request{Phase: PhaseGates, Base: base, Spec: "spec/none.yaml"}), `spec "spec/none.yaml"`},
 		"a spec outside spec": {job(request{Phase: PhaseGates, Base: base, Spec: entryPatch}), `spec "hand-in.patch"`},
 		"gates with a holdout": {with(entry{name: "holdout/holdout.yaml"}),
-			"the gates run without the holdout"},
+			"the gates phase runs without the holdout"},
 		"gates naming a holdout": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Holdout: "holdout/h.yaml"}),
-			"the gates run without the holdout"},
+			"the gates phase runs without the holdout"},
+		"gates with runs": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
+		"a hidden run without a hand-in": {[]entry{{name: entryJob, body: holdoutJob}, ok[1], ok[3], {name: "holdout/holdout.yaml"}},
+			"the holdout phase needs hand-in.patch"},
+		"a spec check with a hand-in": {append([]entry{{name: entryJob, body: specJob}}, ok[1:]...), "the spec phase checks no hand-in"},
+		"a spec check with a holdout": {append(specOK(), entry{name: "holdout/holdout.yaml"}),
+			"the spec phase runs without the holdout"},
+		"a spec check naming a holdout": {[]entry{{name: entryJob, body: jobJSON(t, request{Phase: PhaseSpec, Base: base,
+			Spec: "spec/task.yaml", Holdout: "holdout/h.yaml"})}, ok[1], ok[3]}, "the spec phase runs without the holdout"},
+		"a spec check of no spec": {[]entry{{name: entryJob, body: jobJSON(t, request{Phase: PhaseSpec, Base: base, Spec: "spec/none.yaml"})},
+			ok[1], ok[3]}, `spec "spec/none.yaml"`},
+		"a spec check with no pack": {[]entry{{name: entryJob, body: specJob}, ok[3]}, "a check needs job.json and base.pack"},
 		"a hidden run without its holdout": {append([]entry{{name: entryJob, body: holdoutJob}}, ok[1:]...),
 			`holdout "holdout/holdout.yaml"`},
 		"a holdout outside holdout": {job(request{Phase: PhaseHoldout, Base: base, Spec: "spec/task.yaml", Holdout: "spec/task.yaml"}),
@@ -182,6 +196,29 @@ func TestExecErrors(t *testing.T) {
 	if status, res := run(gates, pack, files); status != http.StatusOK || res.Verdict == nil || !res.Verdict.Passed {
 		t.Fatalf("the gates: %d %+v", status, res)
 	}
+	// The spec phase runs the tests on the base, with no hand-in and no
+	// holdout, as many times as asked, and answers with their card.
+	specReq := request{Phase: PhaseSpec, Base: r.Base, Spec: specFile, Runs: 2}
+	body, err := tarJob(specReq, pack, nil, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names, _ := tarEntries(t, body); slices.Contains(names, entryPatch) {
+		t.Fatalf("the spec phase's entries %v", names)
+	}
+	status, res := post(t, &Exec{Dir: t.TempDir()}, body)
+	if c := res.Card; status != http.StatusOK || c == nil || res.Verdict != nil || c.Base != r.Base || c.Runs != 2 || c.Runner.Kind != "sandbox" ||
+		len(c.Tests) != 1 || !slices.Equal(c.Tests[0].Results, []string{"fail", "fail"}) || len(c.Fakes) != 0 || c.Risk.Level != "" {
+		t.Fatalf("the spec phase: %d %+v", status, res)
+	}
+	// A spec phase that runs too often is the spec check's own error.
+	specReq.Runs = problems.MaxRuns + 1
+	if body, err = tarJob(specReq, pack, nil, files); err != nil {
+		t.Fatal(err)
+	}
+	if status, res := post(t, &Exec{Dir: t.TempDir()}, body); status != http.StatusInternalServerError || !strings.Contains(res.Error, "want 1 to") {
+		t.Errorf("too many runs: %d %+v", status, res)
+	}
 	// With the paths no hand-in may change.
 	protected := gates
 	protected.Protected = []string{"calc/double.go"}
@@ -244,7 +281,7 @@ func TestExecErrors(t *testing.T) {
 	// writable place is Dir can check.
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", filepath.Join(dir, "nowhere"))
-	body, err := tarJob(gates, pack, r.Patch, files)
+	body, err = tarJob(gates, pack, r.Patch, files)
 	if err != nil {
 		t.Fatal(err)
 	}

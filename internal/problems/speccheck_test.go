@@ -2,9 +2,13 @@ package problems
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -399,4 +403,162 @@ func TestCardSummaryFitsAScreen(t *testing.T) {
 	if n := strings.Count(s, "\n"); n > 30 {
 		t.Fatalf("summary has %d lines", n)
 	}
+}
+
+// timings are the durations go test prints, such as "(0.01s)".
+var timings = regexp.MustCompile(`\(\d+\.\d+s\)`)
+
+// cardJSON is a card as JSON, without when it ran or how long its tests
+// took.
+func cardJSON(t *testing.T, c *Card) string {
+	t.Helper()
+	w := *c
+	w.Started, w.Finished = time.Time{}, time.Time{}
+	b, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return timings.ReplaceAllString(string(b), "(…s)")
+}
+
+// A spec check is SpecBase, each fake through Check, then FinishCard, so
+// the sandbox can run the first two in pods of their own. FinishCard
+// trusts no more of their answers than it has to: it refuses a base card
+// for another spec, base, run count or runner, or one with fakes, lock
+// assistants or their findings, and a verdict for another spec, base,
+// runner or fake, and it works out the risk, the fakes and the
+// assistants itself.
+func TestFinishCard(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), MaxTimeout)
+	defer cancel()
+	f := newFixture(t, mappedTask(), nil)
+	stub := f.patch(edits(map[string]string{"calc/calc.go": stubAdd}))
+	hard := f.patch(edits(map[string]string{"calc/calc.go": hardcodedAdd}))
+	a := goodAttack()
+	a.Fakes = []AttackFake{{Name: "hard-coded", Kind: FakeHardCoded, Patch: string(hard)}}
+	r := record(t, a, f.spec.SHA256)
+	in := SpecInput{Spec: f.spec, Repo: f.repo, Runs: 1, Fakes: []Fake{{Name: "stub", Patch: stub}}, Attacks: []AttackRecord{r}}
+	want := f.specCheck(in)
+
+	c := Checker{TempDir: t.TempDir()}
+	base, err := c.SpecBase(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// SpecBase runs no fake, and leaves the fakes, the assistants, the risk
+	// and their findings to FinishCard.
+	if len(base.Fakes) != 0 || len(base.Assistants) != 0 || base.Risk.Level != "" || base.Lockable || base.Runs != 1 ||
+		len(base.Tests) != 1 || base.Base != want.Base || base.Runner.Kind != "local" {
+		t.Fatalf("base card %+v", base)
+	}
+	if slices.ContainsFunc(base.Findings, func(f Finding) bool { return slices.Contains(laterFindings, f.Kind) }) {
+		t.Fatalf("base card findings %v", kinds(base))
+	}
+	fakes, err := in.FakesToRun()
+	if err != nil || len(fakes) != 2 || fakes[0].Name != "stub" || fakes[0].Attack != "" || fakes[1].Name != "hard-coded" ||
+		fakes[1].Attack != r.ID || string(fakes[1].Patch) != string(hard) {
+		t.Fatalf("fakes %+v, %v", fakes, err)
+	}
+	verdicts := make([]*Verdict, len(fakes))
+	for i, fk := range fakes {
+		if verdicts[i], err = c.Check(ctx, Input{Spec: f.spec, Repo: f.repo, Patch: fk.Patch}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := base.Finished.Add(time.Hour)
+	finish := func(base *Card, verdicts []*Verdict) (*Card, error) {
+		return Checker{Now: func() time.Time { return later }}.FinishCard(ctx, in, base, verdicts)
+	}
+	card, err := finish(base, verdicts)
+	if err != nil || cardJSON(t, card) != cardJSON(t, want) {
+		t.Fatalf("%v\n%s\nwant\n%s", err, cardJSON(t, card), cardJSON(t, want))
+	}
+	// It started with the runs on the base, and finished when the card was.
+	if !card.Started.Equal(base.Started) || !card.Finished.Equal(later) {
+		t.Fatalf("started %v, finished %v; the base ran %v to %v", card.Started, card.Finished, base.Started, base.Finished)
+	}
+
+	// What the base card says of the risk, whether it can be locked, and
+	// the spec's own fields doesn't count: FinishCard works them out.
+	edited := *base
+	edited.Risk, edited.Lockable = Risk{Level: RiskLow, Reasons: []string{"trust me"}}, true
+	edited.AllowedPaths, edited.Objective, edited.Area, edited.Runner.Image = []string{"**"}, "anything", "elsewhere", "evil"
+	if card, err := finish(&edited, verdicts); err != nil || cardJSON(t, card) != cardJSON(t, want) {
+		t.Fatalf("an edited base card: %v\n%s", err, cardJSON(t, card))
+	}
+
+	swapped := []*Verdict{verdicts[1], verdicts[0]}
+	for name, c := range map[string]struct {
+		base     func(*Card)
+		verdicts []*Verdict
+		want     string
+	}{
+		"another task":    {base: func(b *Card) { b.Task = "other" }, want: "are for problem calc task other"},
+		"another problem": {base: func(b *Card) { b.Problem = "other" }, want: "are for problem other task"},
+		"another spec":    {base: func(b *Card) { b.Spec.SHA256 = sum("other") }, want: "spec " + short(sum("other"))},
+		"another test":    {base: func(b *Card) { b.Spec.Tests = []FileDigest{{Path: "calc/add_test.go", SHA256: sum("x")}} }, want: "are for problem"},
+		"another base":    {base: func(b *Card) { b.Base = strings.Repeat("0", 40) }, want: "are on 000000000000, not " + short(want.Base)},
+		"fewer runs":      {base: func(b *Card) { b.Runs = 2 }, want: `are 2 runs from runner "local", not 1 from "local"`},
+		"another runner":  {base: func(b *Card) { b.Runner.Kind = "sandbox" }, want: `from runner "sandbox"`},
+		"fakes":           {base: func(b *Card) { b.Fakes = []FakeCheck{{Name: "stub", Caught: true}} }, want: "came back with fakes"},
+		"assistants":      {base: func(b *Card) { b.Assistants = []AssistantCheck{{Agent: "x"}} }, want: "came back with fakes or lock assistants"},
+		"a fake's finding": {base: func(b *Card) { b.Findings = append(slices.Clone(b.Findings), Finding{Kind: FindFakeMustPass}) },
+			want: "came back with fakes or lock assistants"},
+		"no-fakes":          {base: func(b *Card) { b.Findings = append(slices.Clone(b.Findings), Finding{Kind: FindNoFakes}) }, want: "came back with"},
+		"too few verdicts":  {verdicts: verdicts[:1], want: "1 verdicts for 2 fakes"},
+		"no verdict":        {verdicts: []*Verdict{verdicts[0], nil}, want: "fake " + r.ID + "/hard-coded has no verdict"},
+		"verdicts swapped":  {verdicts: swapped, want: "fake stub's verdict is for spec"},
+		"a verdict's base":  {verdicts: edit(verdicts, func(v *Verdict) { v.Base = strings.Repeat("0", 40) }), want: "base 000000000000"},
+		"a verdict's spec":  {verdicts: edit(verdicts, func(v *Verdict) { v.Spec.SHA256 = sum("other") }), want: "is for spec " + short(sum("other"))},
+		"a verdict's task":  {verdicts: edit(verdicts, func(v *Verdict) { v.Task = "other" }), want: "fake stub's verdict"},
+		"a verdict's place": {verdicts: edit(verdicts, func(v *Verdict) { v.Problem = "other" }), want: "fake stub's verdict"},
+		"a verdict's runner": {verdicts: edit(verdicts, func(v *Verdict) { v.Runner.Kind = "sandbox" }),
+			want: `from runner "sandbox"`},
+	} {
+		b, vs := *base, verdicts
+		if c.base != nil {
+			c.base(&b)
+		}
+		if c.verdicts != nil {
+			vs = c.verdicts
+		}
+		if card, err := finish(&b, vs); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, %v; want %q", name, card, err, c.want)
+		}
+	}
+	if _, err := finish(nil, verdicts); err == nil || !strings.Contains(err.Error(), "no card from the runs on the base") {
+		t.Errorf("no base card: %v", err)
+	}
+	// Each kind of finding that only FinishCard makes.
+	for _, kind := range []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass, FindSameFamily, FindFamilyUnknown, FindAssistantFlag} {
+		b := *base
+		b.Findings = append(slices.Clone(b.Findings), Finding{Kind: kind})
+		if _, err := finish(&b, verdicts); err == nil || !strings.Contains(err.Error(), "came back with fakes or lock assistants") {
+			t.Errorf("a base card with %s: %v", kind, err)
+		}
+	}
+	// It checks the attacks as SpecCheck does.
+	bad := in
+	bad.Attacks = []AttackRecord{r, r}
+	if _, err := c.FinishCard(ctx, bad, base, verdicts); !errors.Is(err, ErrAttack) {
+		t.Errorf("an attack twice: %v", err)
+	}
+	if _, err := bad.FakesToRun(); !errors.Is(err, ErrAttack) {
+		t.Errorf("FakesToRun with an attack twice: %v", err)
+	}
+	bad.Attacks, bad.Runs = nil, MaxRuns+1
+	if _, err := c.FinishCard(ctx, bad, base, verdicts); err == nil || !strings.Contains(err.Error(), "want 1 to") {
+		t.Errorf("too many runs: %v", err)
+	}
+	if _, err := c.SpecBase(ctx, bad); err == nil || !strings.Contains(err.Error(), "want 1 to") {
+		t.Errorf("SpecBase with too many runs: %v", err)
+	}
+}
+
+// edit is verdicts with the first one copied and edited.
+func edit(verdicts []*Verdict, change func(*Verdict)) []*Verdict {
+	v := *verdicts[0]
+	change(&v)
+	return append([]*Verdict{&v}, verdicts[1:]...)
 }

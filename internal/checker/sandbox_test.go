@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -278,6 +279,16 @@ func TestSandboxDistrustsTheExecutor(t *testing.T) {
 				res.Verdict = &problems.Verdict{}
 			}
 		}, "isn't a report"},
+		"a card for the hidden run": {func(phase string, _ *int, res *response) {
+			if phase == PhaseHoldout {
+				res.Card = &problems.Card{}
+			}
+		}, "isn't a report"},
+		"a card for the gates": {func(phase string, _ *int, res *response) {
+			if phase == PhaseGates {
+				res.Card = &problems.Card{}
+			}
+		}, "isn't a verdict"},
 		"another hand-in's report": {func(phase string, _ *int, res *response) {
 			if phase == PhaseHoldout {
 				res.Report.Patch = sha("other")
@@ -424,5 +435,174 @@ func TestFilesOf(t *testing.T) {
 	}
 	if files, name, err := filesOf(dirHoldout, hfile, hdir, nil); err != nil || name != "holdout/holdout.yaml" || len(files) != 1 {
 		t.Errorf("%q %s %v", files, name, err)
+	}
+}
+
+// specJob is a spec check of the checker tests' spec. The writer's fake
+// hard-codes the locked test's inputs, so the tests miss it; an attack's
+// fake gets Double wrong, and the attack flags the test.
+func specJob(t *testing.T) SpecJob {
+	t.Helper()
+	ctx := context.Background()
+	j := sandboxJob(t, fakeDouble, false)
+	pullRequest(t, j.Repo, 2, wrongDouble)
+	patch := func(n int) []byte {
+		t.Helper()
+		r, err := problems.Checker{}.Resolve(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Head: fmt.Sprintf("refs/pull/%d/head", n)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Patch
+	}
+	a := problems.Attack{Fakes: []problems.AttackFake{{Name: "wrong", Kind: problems.FakeStub, Patch: string(patch(2))}},
+		Flags: []problems.Flag{{Subject: "./calc TestDouble", Why: "It checks two inputs.", Fix: "Check more."}}}
+	body, hash, err := a.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := problems.AttackRecord{ID: "s1-0123456789abcdef", Problem: "p1", Task: "t1", Spec: "s1", SpecHash: j.Spec.SHA256,
+		Assistant: "agent:reviewer", Model: "gpt-5.1", WriterModel: "claude-sonnet-5", Body: body, Hash: hash}
+	return SpecJob{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Runs: 2,
+		Fakes: []problems.Fake{{Name: "hard-coded", Patch: patch(1)}}, Attacks: []problems.AttackRecord{r}}
+}
+
+// sameCard reports whether two cards say the same, wherever and whenever
+// they ran.
+func sameCard(t *testing.T, a, b *problems.Card) bool {
+	t.Helper()
+	var js [2]string
+	for i, c := range []*problems.Card{a, b} {
+		w := *c
+		w.Started, w.Finished, w.Runner.Kind = time.Time{}, time.Time{}, ""
+		j, err := json.Marshal(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		js[i] = timings.ReplaceAllString(string(j), "(…s)")
+	}
+	if js[0] != js[1] {
+		t.Logf("%s\n%s", js[0], js[1])
+	}
+	return js[0] == js[1]
+}
+
+// A spec check in the sandbox makes the card the local runner does: the
+// tests run on the base in one pod, and each fake goes through the gates
+// in a pod of its own. None of them gets the holdout.
+func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
+	ctx := context.Background()
+	j := specJob(t)
+	local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.SpecCheck(ctx, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local.Runner.Kind != "local" || local.Lockable || len(local.Fakes) != 2 || local.Fakes[0].Caught || !local.Fakes[1].Caught ||
+		local.Risk.Level != problems.RiskHigh || len(local.Assistants) != 1 {
+		t.Fatalf("local card %+v", local)
+	}
+	p := &pods{t: t}
+	card, err := (&Sandbox{Pods: p}).SpecCheck(ctx, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Runner.Kind != "sandbox" || !sameCard(t, card, local) {
+		t.Fatalf("card %+v, want %+v", card, local)
+	}
+	got := p.claimed()
+	if len(got) != 3 {
+		t.Fatalf("%d pods, want 3", len(got))
+	}
+	for i, pd := range got {
+		want, lifetime, entries := PhaseGates, 2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
+		if i == 0 {
+			want, lifetime, entries = PhaseSpec, 2*2*time.Minute+checkAllowance, entries[:2]
+		}
+		if pd.phase != want || pd.lifetime != lifetime || !pd.released {
+			t.Errorf("pod %d: %+v", i, pd)
+		}
+		if !slices.Equal(pd.entries[:len(entries)], entries) || !slices.Contains(pd.entries, "spec/tests/double_test.go") ||
+			slices.ContainsFunc(pd.entries, func(e string) bool { return strings.HasPrefix(e, dirHoldout+"/") || e == entryPatch && i == 0 }) {
+			t.Errorf("pod %d got %v", i, pd.entries)
+		}
+	}
+}
+
+// The card is only as good as what the checker can check outside the
+// pods: a base card or a fake's verdict that isn't for this check is
+// refused, and what a pod says of the risk, the fakes or the assistants
+// doesn't count.
+func TestSandboxSpecCheckDistrustsTheExecutor(t *testing.T) {
+	ctx := context.Background()
+	j := specJob(t)
+	local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.SpecCheck(ctx, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := func(edit func(*problems.Card)) func(string, *int, *response) {
+		return func(phase string, _ *int, res *response) {
+			if phase == PhaseSpec {
+				edit(res.Card)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		answer func(phase string, status *int, res *response)
+		want   string
+	}{
+		"another task":  {spec(func(c *problems.Card) { c.Task = "t9" }), "the runs on the base are for problem p1 task t9"},
+		"another base":  {spec(func(c *problems.Card) { c.Base = strings.Repeat("0", 40) }), "are on 000000000000"},
+		"fewer runs":    {spec(func(c *problems.Card) { c.Runs = 1 }), "are 1 runs"},
+		"local runs":    {spec(func(c *problems.Card) { c.Runner.Kind = "local" }), `from runner "local"`},
+		"a fake":        {spec(func(c *problems.Card) { c.Fakes = []problems.FakeCheck{{Name: "hard-coded", Caught: true}} }), "came back with fakes"},
+		"an assistant":  {spec(func(c *problems.Card) { c.Assistants = []problems.AssistantCheck{{Agent: "agent:reviewer"}} }), "lock assistants"},
+		"no card":       {func(_ string, _ *int, res *response) { res.Card = nil }, "isn't a card"},
+		"a verdict too": {func(_ string, _ *int, res *response) { res.Verdict = &problems.Verdict{} }, "isn't a card"},
+		"a fake's verdict for another patch": {gates(func(v *problems.Verdict) { v.Patch.SHA256 = sha("other") }),
+			"fake hard-coded: the check executor's verdict is for base"},
+		"a card from the gates": {func(phase string, _ *int, res *response) {
+			if phase == PhaseGates {
+				res.Card = &problems.Card{}
+			}
+		}, "fake hard-coded: the check executor's answer to the gates isn't a verdict"},
+		"a broken pod": {func(phase string, status *int, res *response) {
+			if phase == PhaseGates {
+				*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
+			}
+		}, "fake hard-coded: the check executor: 500 Internal Server Error: out of memory"},
+		"a broken pod for the attack's fake": {func(phase string, status *int, res *response) {
+			if phase == PhaseGates && res.Verdict.Patch.SHA256 != sha(string(j.Fakes[0].Patch)) {
+				*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
+			}
+		}, "fake s1-0123456789abcdef/wrong: the check executor: 500"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			card, err := (&Sandbox{Pods: &pods{t: t, answer: c.answer}}).SpecCheck(ctx, j)
+			if err == nil || !strings.Contains(err.Error(), c.want) || card != nil {
+				t.Fatalf("%+v, %v; want %q", card, err, c.want)
+			}
+		})
+	}
+
+	// A base card that says the risk is low and the spec can be locked
+	// changes nothing: the checker works those out.
+	lying := spec(func(c *problems.Card) {
+		c.Risk, c.Lockable, c.AllowedPaths = problems.Risk{Level: problems.RiskLow}, true, []string{"**"}
+	})
+	card, err := (&Sandbox{Pods: &pods{t: t, answer: lying}}).SpecCheck(ctx, j)
+	if err != nil || !sameCard(t, card, local) || card.Lockable || card.Risk.Level != problems.RiskHigh {
+		t.Fatalf("%+v, %v", card, err)
+	}
+
+	// An attack or a run count the check can't take claims no pod.
+	twice := j
+	twice.Attacks = append(slices.Clone(j.Attacks), j.Attacks[0])
+	p := &pods{t: t}
+	if _, err := (&Sandbox{Pods: p}).SpecCheck(ctx, twice); !errors.Is(err, problems.ErrAttack) || len(p.claimed()) != 0 {
+		t.Errorf("an attack twice: %v, %d pods", err, len(p.claimed()))
+	}
+	many := j
+	many.Runs = problems.MaxRuns + 1
+	if _, err := (&Sandbox{Pods: p}).SpecCheck(ctx, many); err == nil || !strings.Contains(err.Error(), "want 1 to") || len(p.claimed()) != 0 {
+		t.Errorf("too many runs: %v, %d pods", err, len(p.claimed()))
 	}
 }
