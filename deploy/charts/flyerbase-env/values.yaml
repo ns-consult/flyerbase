@@ -368,6 +368,53 @@ sandbox:
   # may call the broker, such as a test pod.
   extraBrokerIngress: []
 
+# The platform checker for shared problems (docs/problems.md, "Where the
+# check runs"): flyerbase-checker records a verdict for each hand-in of the
+# listed problems, checking each in fresh pods of the checker image
+# (deploy/checker/Dockerfile) with no network and no credentials. Off by
+# default, and with no warm pool unless warmPool says, so it costs nothing
+# until it is turned on. Needs the Agent Sandbox controller, and the Auth
+# API must list system:serviceaccount:{namespace}:flyerbase-checker under
+# workloads with the checker role.
+checker:
+  enabled: false
+  # The problems whose hand-ins to check, and the repository whose pull
+  # requests they are, with the branch they merge into.
+  problems: []
+  repository: ""
+  # Where git fetches the repository from; empty is repository with .git.
+  remote: ""
+  branch: main
+  # The pods' RuntimeClass: gvisor (GKE Sandbox, or runsc in kind), kata,
+  # or "" for the default runtime, which is only a container boundary.
+  runtimeClassName: gvisor
+  # Ready executor pods kept waiting for a check. 0 starts one for each
+  # check, which costs nothing while idle and adds the pod's start-up time.
+  warmPool: 0
+  readyTimeout: 2m
+  # Time between looks for hand-ins with no verdict.
+  poll: 30s
+  # Disk for one check (the base's checkouts, the Go build cache and test
+  # binaries) and for the checker's mirror of the repository.
+  workdirSize: 4Gi
+  mirrorSize: 2Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  # Each check builds and runs the task's Go tests.
+  executorResources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+  nodeSelector: {}
+  tolerations: []
+
 # Semantic memory (docs/agents.md): vector indexes built from the log and
 # embedded through the model gateway (modelgw.enabled). Each spec is
 # {collection, fields, model, dimensions}; changing one builds a new index
