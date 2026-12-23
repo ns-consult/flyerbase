@@ -41,9 +41,20 @@ func TestWorkerRunsARequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 22, 20, 0, 0, 0, time.UTC)
-	w := &Worker{Ledger: l, Eraser: f.er, Now: func() time.Time { return now }}
+	w := &Worker{Ledger: l, Eraser: f.er, Projection: f.store, Now: func() time.Time { return now }}
 	if err := w.Process(ctx, id); err != nil {
 		t.Fatal(err)
+	}
+	// The worker vacuumed the projection, so the erased rows' old versions
+	// are freed.
+	vacuumed := false
+	for deadline := time.Now().Add(5 * time.Second); !vacuumed && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if err := f.store.Pool.QueryRow(ctx, `SELECT last_vacuum IS NOT NULL FROM pg_stat_user_tables WHERE relid = 'docs_g1'::regclass`).Scan(&vacuumed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !vacuumed {
+		t.Error("projection not vacuumed")
 	}
 
 	evs := ledgerEvents(t, f.js, l, id)
@@ -57,7 +68,7 @@ func TestWorkerRunsARequest(t *testing.T) {
 	}
 	var c Completed
 	_ = json.Unmarshal(evs[2].Data, &c)
-	if c.Documents != 2 || c.Events != 3 || !c.CompleteBy.Equal(now.Add(Window)) {
+	if c.Documents != 2 || c.Events != 3 || !c.CompleteBy.Equal(now.Add(Window)) || slices.Contains(c.Residuals, "projection dead tuples until VACUUM") {
 		t.Errorf("completed %+v", c)
 	}
 	if strings.Contains(string(evs[2].Data), "posts/") {

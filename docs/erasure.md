@@ -22,6 +22,11 @@ document:
    subject, which overwrites the message instead of only marking it
    deleted. On a sharded database it works on the document's shard stream.
 
+When the worker has erased documents it also runs a plain `VACUUM` on
+every projection generation table (`docs_g{n}`), so the old row versions
+that still held the erased data are freed for reuse. It takes no exclusive
+lock.
+
 The erased event stays as the subject's last message, so versions and
 `ifVersion` checks keep working and the path can be created again. `Erase`
 is idempotent: run it again after any failure. A document that is missing
