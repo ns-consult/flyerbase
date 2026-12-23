@@ -33,7 +33,8 @@ const (
 	// CardBlocked found something that blocks the lock, such as a fake
 	// that passes: the spec needs a new version.
 	CardBlocked = "blocked"
-	// CardUnchecked is a spec the checker hasn't written a card for yet.
+	// CardUnchecked is a spec the checker hasn't written a card for yet:
+	// it waits for a lock assistant's attack, then for the checker.
 	CardUnchecked = "unchecked"
 	// CardLocked is a card whose spec has been locked.
 	CardLocked = "locked"
@@ -77,6 +78,10 @@ type QueueCard struct {
 	// Yours says the caller wrote the spec, or their agent did, so someone
 	// else locks it.
 	Yours bool `json:"yours,omitempty"`
+	// Attacks is how many lock assistants have attacked the spec: an
+	// unchecked spec with none waits for one, and one with some waits for
+	// the checker.
+	Attacks int `json:"attacks,omitempty"`
 }
 
 // Queue is a problem's lock queue: each open task whose newest spec has
@@ -241,21 +246,22 @@ func (c card) entry(spec dataapi.Doc, taskTitle, person string) QueueCard {
 
 // board is what the desk knows of a problem's specs, cards and locks.
 type board struct {
-	tasks  map[string]dataapi.Doc
-	newest map[string]dataapi.Doc // task -> its newest spec
-	specs  map[string]dataapi.Doc // spec id -> spec
-	cards  map[string][]card      // spec id -> its cards, newest first
-	locked map[string][]string    // spec id -> who locked it
-	bad    []error                // cards that don't hold together
+	tasks   map[string]dataapi.Doc
+	newest  map[string]dataapi.Doc   // task -> its newest spec
+	specs   map[string]dataapi.Doc   // spec id -> spec
+	cards   map[string][]card        // spec id -> its cards, newest first
+	locked  map[string][]string      // spec id -> who locked it
+	attacks map[string][]dataapi.Doc // spec id -> the lock assistants' attacks on it
+	bad     []error                  // cards that don't hold together
 }
 
-// board lists a problem's tasks, specs, cards and locks with the desk's
-// own credentials, once the caller has read the problem: their rules look
-// at the problem, and a rule that looks at another document can't filter a
-// query.
+// board lists a problem's tasks, specs, cards, locks and attacks with the
+// desk's own credentials, once the caller has read the problem: their
+// rules look at the problem, and a rule that looks at another document
+// can't filter a query.
 func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
 	b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
-		cards: map[string][]card{}, locked: map[string][]string{}}
+		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}}
 	tasks, err := d.byProblem(ctx, "tasks", problemID)
 	if err != nil {
 		return nil, err
@@ -301,6 +307,13 @@ func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
 	for _, l := range locks {
 		b.locked[str(l.Data, "spec")] = append(b.locked[str(l.Data, "spec")], str(l.Data, "by"))
 	}
+	attacks, err := d.byProblem(ctx, "attacks", problemID)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range attacks {
+		b.attacks[str(a.Data, "spec")] = append(b.attacks[str(a.Data, "spec")], a)
+	}
 	return b, nil
 }
 
@@ -339,12 +352,14 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 			continue // on the desk
 		}
 		if cs := b.cards[id]; len(cs) > 0 {
-			q.Cards = append(q.Cards, cs[0].entry(spec, str(t.Data, "title"), person))
+			e := cs[0].entry(spec, str(t.Data, "title"), person)
+			e.Attacks = len(b.attacks[id])
+			q.Cards = append(q.Cards, e)
 			continue
 		}
 		q.Cards = append(q.Cards, QueueCard{State: CardUnchecked, Task: task, TaskTitle: str(t.Data, "title"), Spec: id,
 			SpecHash: str(spec.Data, "hash"), Writer: str(spec.Data, "writer"), Agent: str(spec.Data, "agent"),
-			Yours: person != "" && str(spec.Data, "writer") == person, Since: bornAt(spec)})
+			Yours: person != "" && str(spec.Data, "writer") == person, Since: bornAt(spec), Attacks: len(b.attacks[id])})
 	}
 	order := map[string]int{CardReady: 0, CardReadFirst: 1, CardBlocked: 2, CardUnchecked: 3}
 	slices.SortFunc(q.Cards, func(x, y QueueCard) int {
@@ -376,7 +391,7 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 	}
 	v := CardView{QueueCard: c.entry(spec, str(b.tasks[c.task].Data, "title"), person), Body: c.body}
 	v.State = b.stateOf(c)
-	loaded, err := problems.Parse(specFile, []byte(str(spec.Data, "body")))
+	loaded, err := problems.Parse(SpecFile, []byte(str(spec.Data, "body")))
 	if err != nil {
 		return CardView{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
 	}

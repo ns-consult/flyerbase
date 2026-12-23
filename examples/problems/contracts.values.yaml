@@ -1,5 +1,9 @@
 data:
   governance:
+    attacks:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     cards:
       purpose:
       - shared-problems
@@ -43,6 +47,34 @@ data:
   indexes: |
     {
       "indexes": [
+        {
+          "collectionGroup": "attacks",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "attacks",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "spec",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
         {
           "collectionGroup": "cards",
           "queryScope": "COLLECTION",
@@ -200,6 +232,7 @@ data:
       ]
     }
   types:
+    attacks: Attack
     cards: Card
     handins: Handin
     holders: Holder
@@ -214,6 +247,101 @@ realtime:
   enabled: true
 rules:
   files:
+    attacks.cedar: |
+      // Attacks: a lock assistant's attack on one spec version (issue #344): the
+      // fakes it wrote to game the spec's tests, the tests it flags, each with a
+      // one-line fix, and its rating of the risk. Only the desk writes them,
+      // after checking the assistant's model family, and nobody changes them, so
+      // the card the checker writes from one says what the assistant sent.
+
+      @id("attack-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Attack
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-attack")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Attack
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      // The attack must be on the spec it names, at that spec's hash.
+      @id("attack-desk-create")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Attack
+      )
+      when {
+        principal.roles.contains("desk") &&
+        resource.spec.problem == resource.problem &&
+        resource.spec.task == resource.task &&
+        resource.spec.hash == resource.specHash
+      };
+
+      @id("attack-desk-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Attack
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // Whoever drafted a spec, or acts for its writer, or planned its task as
+      // the lead, doesn't attack it: they would test their own work.
+      @id("attack-not-the-drafter")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Attack
+      )
+      when { resource.spec has agent && resource.spec.agent == resource.assistant };
+
+      @id("attack-not-for-the-writer")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Attack
+      )
+      when { resource has person && resource.spec has writer && resource.spec.writer == resource.person };
+
+      @id("attack-not-the-lead")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Attack
+      )
+      when { resource.task has lead && resource.task.lead == resource.assistant };
+
+      @id("attack-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Attack
+      );
+
+      // Anyone reads a public problem's attacks: how each spec was tried before
+      // it was locked.
+      @id("public-read-attack")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Attack
+      )
+      when {
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     cards.cedar: |
       // Cards: the checker's lock card for one spec version (issue #344): what
       // the spec check found, the fakes it ran and the risk. Only the checker
@@ -804,9 +932,11 @@ rules:
         resource.task.problem == resource.problem && resource.task.status == "open"
       };
 
-      // An agent drafts a spec and names itself on it. For a person, that
-      // person must be the writer (spec-create-member applies to them too). A
-      // house agent's spec has no writer.
+      // An agent drafts a spec, names itself on it, and names the model it ran
+      // as its token's revision says, so a lock assistant of another model
+      // family can be found for it. For a person, that person must be the
+      // writer (spec-create-member applies to them too). A house agent's spec
+      // has no writer.
       @id("agent-create-spec")
       permit (
         principal is Agent,
@@ -816,9 +946,19 @@ rules:
       when {
         principal.scopes.containsAny(["problems:spec", "desk"]) &&
         resource has agent && resource.agent == principal &&
+        resource has model && resource.model == principal.revision &&
         resource.task.problem == resource.problem && resource.task.status == "open" &&
         (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
       };
+
+      // A model is the drafting agent's: a spec no agent drafted names none.
+      @id("spec-model-needs-agent")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Spec
+      )
+      when { resource has model && !(resource has agent) };
 
       @id("house-agent-spec-has-no-writer")
       forbid (
@@ -878,7 +1018,9 @@ rules:
       )
       when { resource.problem.owner == principal && resource.status == "open" };
 
-      // A lead agent plans tasks: for the owner, or as a house agent.
+      // A lead agent plans tasks: for the owner, or as a house agent. It names
+      // itself as the task's lead, so it can't be the lock assistant that
+      // attacks the task's specs.
       @id("agent-plan-task")
       permit (
         principal is Agent,
@@ -887,6 +1029,7 @@ rules:
       )
       when {
         principal.scopes.contains("problems:plan") && resource.status == "open" &&
+        resource has lead && resource.lead == principal &&
         (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
       };
 
@@ -1008,6 +1151,12 @@ rules:
         resource.problem has visibility && resource.problem.visibility == "public"
       };
 x-contracts:
+- collection: attacks
+  name: attacks
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
 - collection: cards
   name: cards
   owner: problems

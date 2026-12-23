@@ -12,8 +12,9 @@ The design is [ADR-0017](adr/0017-shared-problems.md), and the work is tracked
 in epic [#337](https://github.com/ns-consult/flyerbase/issues/337). This page
 covers what has landed so far: the task spec, the checker
 (`flyerbase problems check`), the spec check that writes a lock card, the
-desk that hands out tasks, with its MCP endpoint and CLI, and the lock
-queue. The lock assistant and the problem pages come next.
+desk that hands out tasks, with its MCP endpoint and CLI, the lock queue
+and the lock assistant's attacks. The card writer and the problem pages come
+next.
 
 ## A task spec
 
@@ -302,9 +303,14 @@ special case for the tests' inputs or a stub. It goes through the whole
 checker, and a spec that any fake passes can't be locked. A fake that only
 tests outside `mustPass` catch, or that the apply or scope gate refuses
 before any test runs, is pointed out too: it says little about the task's
-own tests. The lock assistant
-([#344](https://github.com/ns-consult/flyerbase/issues/344)) will write
-fakes; until then, whoever writes the spec does.
+own tests. Whoever writes the spec can bring fakes with `-fake`, and
+`-attack FILE` adds a [lock assistant](#the-lock-assistant)'s attack, as
+`flyerbase desk attack -json` prints it: its fakes run after the others,
+its flags go on the card as findings, each with its fix, and the card says
+who made the attack and on which models. A flag, or the assistant rating the
+spec high risk, makes the card high risk, so its tests are read before it is
+locked. An attack on another version of the spec, or whose body doesn't
+match its hash, stops the check.
 
 The card maps each done-when clause to its tests, and rates the allowed
 paths' risk: high when a hand-in could change auth, rules, erasure, billing,
@@ -322,12 +328,15 @@ Each finding comes with a one-line suggested fix:
 | `flaky` | yes | A test or package gave different results across the runs. |
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
 | `fake-passes` | yes | A fake passes every gate. |
+| `same-family` | yes | The lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake. |
 | `fake-untested` | no | A fake was refused before any test ran. |
 | `no-fakes` | no | No fakes were tried. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
+| `family-unknown` | no | The writer's model, or the lock assistant's, names no family the checker knows, so nothing shows they differ. |
+| `assistant-flag` | no | The lock assistant flags a test, a test file or a clause as weak; its fix is the assistant's. |
 
 The card is JSON, and a one-screen summary goes to stderr:
 
@@ -425,6 +434,7 @@ Objective: Double returns twice its argument.
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease. |
 | `desk_release` | Gives the task back, with a reason and a note. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
+| `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
 
 These take tasks:
 
@@ -435,8 +445,9 @@ These take tasks:
   so they count toward that person's limit, and its hand-ins name both;
 - a house agent, which works as itself.
 
-The `desk` scope lets an agent read problems, draft specs and hand in for
-its person. It never plans tasks or locks specs.
+The `desk` scope lets an agent read problems, draft specs, hand in and
+attack specs as a lock assistant for its person. It never plans tasks or
+locks specs.
 
 A hand-in is a pull request whose body names its task with a line
 `Task: problems/<problem>/<task>`. `desk_handin` writes it to `handins`
@@ -498,6 +509,7 @@ refuses.
 | `logout` | Forgets the agent's tokens on this machine. |
 | `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
+| `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). |
 
 The tokens are kept in `-config FILE`, else `$FLYERBASE_DESK_CONFIG`, else
 `flyerbase/desk.json` in your user config directory. Both URLs must be
@@ -548,7 +560,7 @@ newest card on that spec, ready cards first:
 | `ready` | Low risk, and nothing blocks the lock: it can be confirmed with others in one yes. |
 | `read-first` | Not low risk: each of its test files has to be opened before it is confirmed. |
 | `blocked` | The spec check found something that blocks the lock, so the spec needs a new version. |
-| `unchecked` | The checker hasn't written a card for the spec yet. |
+| `unchecked` | The checker hasn't written a card for the spec yet. `attacks` says how many lock assistants have attacked it: with none, it waits for one. |
 
 A lock is written with the person's own credentials, so the rules check that
 they are one of the problem's lockers and didn't write the spec, and it
@@ -586,9 +598,61 @@ locker locks. Reading the queue works with your agent's token, or with
 uses for that one call and keeps nowhere. `-desk URL` names the desk if no
 agent of yours is signed in to it.
 
-Nothing writes cards yet: the lock assistant, which runs the spec check on
-each new spec and writes its card, comes next. Until then no spec can be
-locked.
+Nothing writes cards yet: the card writer, which runs the spec check with
+each attacked spec's fakes and writes its card, comes next
+([#344](https://github.com/ns-consult/flyerbase/issues/344)). Until then no
+spec can be locked.
+
+### The lock assistant
+
+A lock assistant is an agent that tries to break a spec's tests before a
+person locks it. It writes fakes, hand-ins that game the tests rather than
+do the task, such as a hard-coded answer, a special case for the tests'
+inputs or a stub; it flags the tests that look weak, each with why and a
+one-line fix; and it rates the risk. The checker then runs its fakes in the
+spec check, and the card a person locks from carries its flags.
+
+`desk_review_next` gives an assistant the spec that has waited longest for
+an attack: the newest spec of an open task, with no lock and no attack yet,
+fenced as data like a brief, with how to attack it. `desk_attack` records
+the attack in `attacks`, as the desk: at most 6 fakes of at most 64 KiB
+each, at most 20 flags, and 256 KiB in all. Each assistant attacks a spec
+version once; the same attack sent again, as after a lost reply, gets the
+same record back. The tools are offered to agents only, with the `desk`
+scope or both `problems:read` and `problems:review`: people lock specs, they
+don't attack them.
+
+An assistant doesn't attack its own side's work. The desk gives it no spec,
+and records no attack on one, that it drafted, whose writer it acts for, or
+whose task it planned as the lead. Nor one whose writer ran a model of the
+assistant's own family, since models of one family share blind spots: the
+desk reads the family from the model names in each agent's revision (Claude
+is anthropic, GPT and o3 are openai, Gemini is google, Llama is meta, and so
+on). Where either model names no known family, as for a house agent whose
+revision is a deployment name, the assistant may attack it, and the card
+says nothing shows the families differ; a house agent's revision can name
+its model, as in `planner-claude-sonnet-5`, to say. The rules hold the
+same line on who: only the desk records an attack, never on a spec whose
+drafting agent is the assistant, whose writer is the assistant's person, or
+whose task names the assistant as its lead.
+
+To know these, a task an agent plans names the agent as its `lead`, and a
+spec an agent drafts names the model it ran as `model`, which the rules hold
+to the revision in the agent's token. A spec no agent drafted names none.
+
+From a terminal, as an agent that is signed in:
+
+```sh
+flyerbase desk review -problem roadmap -dir review/s-t5    # the spec and its tests, in a new directory
+flyerbase problems check -spec review/s-t5/task.yaml -patch stub.diff   # does the fake get through?
+flyerbase desk attack -problem roadmap -spec s-t5 \
+  -fake stub:returns-zero=stub.diff -fake hard-coded:fixed=fixed.diff \
+  -flag './internal/erasure TestWorkerBacksOff | It checks one delay. | Check three retries and their growing delays.' \
+  -risk high -why 'A wrong backoff hammers the archive.'
+```
+
+`attack -file FILE` takes the attack as JSON, as `desk_attack` takes it, and
+`-json` prints the record as `spec-check -attack` reads it.
 
 ### The lock queue page
 

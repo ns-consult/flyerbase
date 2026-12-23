@@ -71,7 +71,7 @@ func problemsAPI(t *testing.T) string {
 		t.Fatal(err)
 	}
 	types := map[string]string{"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock", "cards": "Card",
-		"holders": "Holder", "leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict"}
+		"attacks": "Attack", "holders": "Holder", "leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict"}
 	collections := map[string]string{}
 	for c, e := range types {
 		collections[e] = c
@@ -199,7 +199,7 @@ func (w *world) spec(problem, task, id, body string) {
 func (w *world) specAs(problem, task, id, hash, body string) {
 	w.t.Helper()
 	w.write(house, create("specs/"+id, map[string]any{"problem": problem, "task": task, "hash": hash, "agent": "house",
-		"body": body, "files": map[string]any{"tests/double_test.go": lockedTest}}))
+		"model": house.AgentRev, "body": body, "files": map[string]any{"tests/double_test.go": lockedTest}}))
 }
 
 // lock has the checker write a low-risk card for spec, and olivia lock
@@ -541,7 +541,7 @@ func TestBrief(t *testing.T) {
 	}
 	// So does one whose locked test isn't the one its spec pins.
 	w.write(house, create("specs/s-t3-test", map[string]any{"problem": "p1", "task": "t3", "hash": sum(agreed), "agent": "house",
-		"body": agreed, "files": map[string]any{"tests/double_test.go": lockedTest + "// weaker\n"}}))
+		"model": house.AgentRev, "body": agreed, "files": map[string]any{"tests/double_test.go": lockedTest + "// weaker\n"}}))
 	w.lock("p1", "t3", "s-t3-test", agreed, 120)
 	if _, err := w.desk.Brief(ctx, member, "p1", "t3"); err == nil || !strings.Contains(err.Error(), "pinned hash") {
 		t.Fatalf("a locked test that doesn't match its pin: %v", err)

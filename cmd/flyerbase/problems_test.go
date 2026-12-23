@@ -293,6 +293,17 @@ func TestProblemsSpecCheckCmd(t *testing.T) {
 		t.Errorf("summary %q", errb.String())
 	}
 
+	notJSON, otherSpec := filepath.Join(dir, "attack.txt"), filepath.Join(dir, "other.json")
+	body, hash, err := problems.Attack{Fakes: []problems.AttackFake{{Name: "stub", Kind: problems.FakeStub, Patch: diffFor("0")}}}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := json.Marshal(problems.AttackRecord{SpecHash: strings.Repeat("0", 64), Body: body, Hash: hash})
+	for file, b := range map[string][]byte{notJSON: []byte("an attack"), otherSpec: other} {
+		if err := os.WriteFile(file, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, c := range []struct {
 		args []string
 		want string
@@ -301,9 +312,55 @@ func TestProblemsSpecCheckCmd(t *testing.T) {
 		{[]string{"spec-check", "-spec", spec, "-runs", "0"}, "-runs 0"},
 		{[]string{"spec-check", "-spec", spec, "-runner", "cloud"}, "-runner"},
 		{[]string{"spec-check", "-spec", spec, "-fake", filepath.Join(dir, "none.diff")}, "none.diff"},
+		{[]string{"spec-check", "-spec", spec, "-attack", filepath.Join(dir, "none.json")}, "none.json"},
+		{[]string{"spec-check", "-spec", spec, "-attack", notJSON}, "-attack " + notJSON},
+		{[]string{"spec-check", "-spec", spec, "-repo", repo, "-attack", otherSpec}, "is on spec version"},
 	} {
 		if err := problemsCmd(c.args, nil, io.Discard, io.Discard); err == nil || errors.Is(err, errNotLockable) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v, want an error with %q", c.args, err, c.want)
+		}
+	}
+}
+
+// -attack runs a lock assistant's fakes too, and puts its flags on the
+// card, each with its fix.
+func TestProblemsSpecCheckAttack(t *testing.T) {
+	repo, spec := problemsFixture(t)
+	loaded, err := problems.Load(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := problems.Attack{
+		Fakes: []problems.AttackFake{{Name: "doubles-zero", Kind: problems.FakeStub, Patch: diffFor("0")}},
+		Flags: []problems.Flag{{Subject: "./calc TestDouble", Why: "It checks one input.", Fix: "Check Double(-3) and Double(0) too."}},
+	}
+	body, hash, err := a.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := problems.AttackRecord{ID: "s1-00aa", Problem: "calc", Task: "fix-double", Spec: "s1", SpecHash: loaded.SHA256,
+		Assistant: "client:cli:bob", Person: "bob", Model: "gpt-5.1", WriterModel: "claude-sonnet-5", Body: body, Hash: hash}
+	file := filepath.Join(t.TempDir(), "attack.json")
+	b, _ := json.Marshal(rec)
+	if err := os.WriteFile(file, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-attack", file, "-runs", "1"}, nil, &out, &errb); err != nil {
+		t.Fatal(err, errb.String())
+	}
+	var card problems.Card
+	if err := json.Unmarshal(out.Bytes(), &card); err != nil {
+		t.Fatal(err, out.String())
+	}
+	if !card.Lockable || len(card.Fakes) != 1 || card.Fakes[0].Name != "doubles-zero" || !card.Fakes[0].Caught ||
+		card.Assistant == nil || card.Assistant.Attack != "s1-00aa" || card.Risk.Level != problems.RiskHigh {
+		t.Fatalf("card %+v", card)
+	}
+	for _, w := range []string{"fix-double: lockable, high risk", "lock assistant: client:cli:bob for bob, model gpt-5.1 (openai)",
+		"warn   It checks one input.", "fix: Check Double(-3) and Double(0) too."} {
+		if !strings.Contains(errb.String(), w) {
+			t.Errorf("summary lacks %q:\n%s", w, errb.String())
 		}
 	}
 }

@@ -15,8 +15,8 @@ import (
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
-// specFile is what a task's spec file is called in its directory.
-const specFile = "task.yaml"
+// SpecFile is what a task's spec file is called in its directory.
+const SpecFile = "task.yaml"
 
 // ErrBadSpec is a locked spec that can't be handed out: its file or a
 // locked test isn't what was locked, or it doesn't parse.
@@ -89,7 +89,7 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	if hex.EncodeToString(sum[:]) != b.SpecHash {
 		return Brief{}, fmt.Errorf("%w: spec %s doesn't match the hash its lock names", ErrBadSpec, b.Spec)
 	}
-	if b.spec, err = problems.Parse(specFile, []byte(b.Body)); err != nil {
+	if b.spec, err = problems.Parse(SpecFile, []byte(b.Body)); err != nil {
 		return Brief{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
 	}
 	if files, ok := s.Data["files"].(map[string]any); ok {
@@ -170,7 +170,7 @@ func (b Brief) text() string {
 			w.WriteString("\n")
 		}
 	}
-	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", specFile, b.Body)
+	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", SpecFile, b.Body)
 	if !strings.HasSuffix(b.Body, "\n") {
 		w.WriteString("\n")
 	}
@@ -186,7 +186,7 @@ func (b Brief) text() string {
 // Sources lists the files that make up the spec as a directory would hold
 // them: the spec file and its locked tests, sorted.
 func (b Brief) Sources() []string {
-	out := []string{specFile}
+	out := []string{SpecFile}
 	for k := range b.Files {
 		out = append(out, k)
 	}

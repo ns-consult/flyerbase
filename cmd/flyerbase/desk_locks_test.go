@@ -53,7 +53,8 @@ func stubQueue() []desk.QueueCard {
 			Writer: "bob", Risk: problems.RiskLow, Blocking: 1},
 		{State: desk.CardReady, Card: cardT7, Hash: strings.Repeat("7", 64), Task: "t7", TaskTitle: "Triple", Spec: "s-t7",
 			Writer: "olivia", Risk: problems.RiskLow},
-		{State: desk.CardUnchecked, Task: "t2", TaskTitle: "Square", Spec: "s-t2", Agent: "house"},
+		{State: desk.CardUnchecked, Task: "t2", TaskTitle: "Square", Spec: "s-t2", Agent: "house", Attacks: 1},
+		{State: desk.CardUnchecked, Task: "t9", TaskTitle: "Cube", Spec: "s-t9", Agent: "house"},
 	}
 }
 
@@ -174,7 +175,8 @@ func TestDeskLockQueue(t *testing.T) {
 		t.Fatalf("call %+v", c)
 	}
 	for _, re := range []string{
-		`(?m)^Lock queue of problem pilot: 2 ready, 1 to read first, 1 blocked, 1 waiting for the checker\.$`,
+		`(?m)^Lock queue of problem pilot: 2 ready, 1 to read first, 1 blocked, 1 waiting for a lock assistant, 1 waiting for the checker\.$`,
+		`(?m)^A lock assistant attacks each new spec before the checker writes its card: an agent takes one with flyerbase desk review -problem pilot$`,
 		`(?m)^STATE +TASK +RISK +CARD +BY +TITLE$`,
 		`(?m)^ready +t4 +low +` + cardT4 + ` +house +Add \x{FFFD}\[31mdouble$`,
 		`(?m)^read-first +t5 +high +` + cardT5 + ` +alice +Sign-in$`,
@@ -191,7 +193,7 @@ func TestDeskLockQueue(t *testing.T) {
 	}
 
 	var q desk.Queue
-	if err := json.Unmarshal([]byte(w.must("locks", "-problem", "pilot", "-json")), &q); err != nil || len(q.Cards) != 5 || q.Cards[0].Hash != strings.Repeat("4", 64) {
+	if err := json.Unmarshal([]byte(w.must("locks", "-problem", "pilot", "-json")), &q); err != nil || len(q.Cards) != 6 || q.Cards[0].Hash != strings.Repeat("4", 64) {
 		t.Fatalf("queue as JSON %+v, %v", q, err)
 	}
 	if out := w.must("locks", "-problem", "pilot", "-guest", w.desk.URL); !strings.Contains(out, cardT4) || w.lastCall().who != "" {

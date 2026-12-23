@@ -59,6 +59,9 @@ func (c *Card) Summary() string {
 			return fmt.Sprintf("    %s: caught by %s", f.Name, f.Gate)
 		})
 	}
+	if c.Assistant != nil {
+		line("lock assistant: %s", c.Assistant.describe())
+	}
 	for _, r := range c.Risk.Reasons {
 		line("risk: %s", r)
 	}
