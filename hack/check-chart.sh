@@ -45,6 +45,8 @@ if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=false | grep -qF
   echo "console rendered while off" >&2; exit 1
 fi
 echo "-- erasure worker"
+grep -qF -- '- -self-erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "the Auth API lacks -self-erasure" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set auth.deploy=true --set auth.selfErasure=true >/dev/null 2>&1; then echo "self-service erasure rendered without the worker" >&2; exit 1; fi
 grep -qF -- '- -erasure' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true)" || { echo "archiver lacks -erasure" >&2; exit 1; }
 grep -qF -- '- -erasure-storage-bucket=fb-demo-dev' <<<"$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set storage.bucket=fb-demo-dev)" || { echo "the erasure worker lacks the storage bucket" >&2; exit 1; }
 KC="$(render -f "$ROOT/hack/e2e/values.yaml" --set archive.enabled=true --set archive.erasure.enabled=true --set archive.erasure.keycloak.issuer=https://id.example.com/realms/demo-dev --set archive.erasure.keycloak.clientSecret=kc-erasure)"

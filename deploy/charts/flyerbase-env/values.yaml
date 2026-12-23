@@ -41,6 +41,9 @@ auth:
   config: ""
   # Base URL agents exchange tokens at. Empty means the issuer.
   url: ""
+  # Serve DELETE /v1/users/me, so users can erase their own account
+  # (docs/erasure.md). Needs archive.erasure.enabled.
+  selfErasure: false
 
 # OTLP/HTTP endpoint for traces, such as an OpenTelemetry Collector
 # (deploy/observability). Empty creates spans but exports nothing.

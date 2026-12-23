@@ -196,5 +196,20 @@ left in place and the next attempt tries again. `completed.upstreamUsers`
 counts the users deleted. Without an issuer, `completed` lists the
 Keycloak user as a residual.
 
-Not built yet: self-service deletion (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
+### Self-service deletion
+
+With `auth.selfErasure` (Auth API flag `-self-erasure`), a signed-in user
+can ask to erase their own account:
+
+```sh
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://auth.example.com/v1/users/me
+```
+
+The Auth API records a user request in the ledger, made by
+`user:{uid}`, and answers 202 with its id; the worker then carries it out
+like `flyerbase erase user`. Only the user's own token counts: workload
+tokens and agents acting for the user get 403. The request can't be
+withdrawn, so the app should ask the user to confirm first.
+
+Still to build for erasure as a whole: the archive rewrite (#294). Relationship tuples are written only by tests today; they
 get an erasure step when a service writes them.
