@@ -1,0 +1,511 @@
+package desk
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// AI assisted locking (#344). The checker writes a card for each spec
+// version it checks: what the spec check found, the fakes it ran, the
+// risk. A locker reads the problem's waiting cards, opens the test files
+// of the risky ones, and confirms: low-risk cards together, with one yes.
+// Each lock names the card its locker saw, and the rules hold it to that
+// card (examples/problems/rules/locks.cedar).
+
+// The states of a card, and of a spec in the lock queue.
+const (
+	// CardReady is lockable and low risk: it can be confirmed with others.
+	CardReady = "ready"
+	// CardReadFirst is lockable but not low risk: it is confirmed once each
+	// of its test files has been opened.
+	CardReadFirst = "read-first"
+	// CardBlocked found something that blocks the lock, such as a fake
+	// that passes: the spec needs a new version.
+	CardBlocked = "blocked"
+	// CardUnchecked is a spec the checker hasn't written a card for yet.
+	CardUnchecked = "unchecked"
+	// CardLocked is a card whose spec has been locked.
+	CardLocked = "locked"
+	// CardSuperseded is a card on a spec that has a newer version, or a
+	// card the checker has since written again.
+	CardSuperseded = "superseded"
+)
+
+// ErrBadCard is a card whose body doesn't match its hash, or doesn't say
+// what its fields say.
+var ErrBadCard = errors.New("the card doesn't hold together")
+
+// QueueCard is a spec waiting for a lock, with its newest card.
+type QueueCard struct {
+	State string `json:"state"`
+	// Card is the card's document id and Hash its hash, which a lock
+	// names; both are empty for an unchecked spec.
+	Card      string `json:"card,omitempty"`
+	Hash      string `json:"hash,omitempty"`
+	Task      string `json:"task"`
+	TaskTitle string `json:"taskTitle,omitempty"`
+	Spec      string `json:"spec"`
+	SpecHash  string `json:"specHash"`
+	// Writer is the person who wrote the spec or whose agent did, and
+	// Agent the agent that drafted it. A house agent's spec has no writer.
+	Writer string   `json:"writer,omitempty"`
+	Agent  string   `json:"agent,omitempty"`
+	Risk   string   `json:"risk,omitempty"`
+	Areas  []string `json:"areas,omitempty"`
+	// TestFiles are the spec's locked test files as path@sha256: what a
+	// lock on a card that isn't low risk must say its locker opened.
+	TestFiles []string `json:"testFiles,omitempty"`
+	// Blocking and Warnings count the card's findings.
+	Blocking int `json:"blocking,omitempty"`
+	Warnings int `json:"warnings,omitempty"`
+	// Summary is the card on one screen.
+	Summary string `json:"summary,omitempty"`
+	// Since is when the card was written, or for an unchecked spec when
+	// the spec was.
+	Since time.Time `json:"since,omitzero"`
+	// Yours says the caller wrote the spec, or their agent did, so someone
+	// else locks it.
+	Yours bool `json:"yours,omitempty"`
+}
+
+// Queue is a problem's lock queue: each open task whose newest spec has
+// no lock, with that spec's newest card. Cards that can be confirmed
+// together come first, then the ones to read first, then the blocked and
+// the unchecked, oldest first within each.
+type Queue struct {
+	Problem string      `json:"problem"`
+	Cards   []QueueCard `json:"cards"`
+}
+
+// CardView is one card in full, with the test files a locker opens.
+type CardView struct {
+	QueueCard
+	Body  problems.Card `json:"body"`
+	Files []CardFile    `json:"files"`
+}
+
+// CardFile is one of a card's locked test files, as the spec holds it.
+type CardFile struct {
+	// Path is where the checker puts the file, Source where the spec
+	// keeps it, and SHA256 its pinned hash.
+	Path   string `json:"path"`
+	Source string `json:"source"`
+	SHA256 string `json:"sha256"`
+	// Opened is what to send back, among a confirmation's opened files,
+	// once the file has been read: path@sha256.
+	Opened  string `json:"opened"`
+	Content string `json:"content"`
+}
+
+// Confirmation is a locker's yes to one card.
+type Confirmation struct {
+	Card string `json:"card"`
+	// CardHash is the hash of the card as the locker read it.
+	CardHash string `json:"cardHash"`
+	// Opened lists the test files the locker opened, as path@sha256. A
+	// card that isn't low risk needs every one of its test files.
+	Opened []string `json:"opened,omitempty"`
+}
+
+// Confirmed is what a confirmation wrote.
+type Confirmed struct {
+	// Locks are the new locks; Already the cards the caller had locked.
+	Locks   []string `json:"locks"`
+	Already []string `json:"already,omitempty"`
+}
+
+// CardDoc is the document the checker writes for a spec check's card on
+// spec, as cards/{spec}-{the first 16 of its hash}. Its body is the card
+// as JSON, and its other fields repeat what the rules need.
+func CardDoc(c problems.Card, spec string, now time.Time) (string, map[string]any, error) {
+	body, err := json.Marshal(c)
+	if err != nil {
+		return "", nil, err
+	}
+	sum := sha256.Sum256(body)
+	hash := hex.EncodeToString(sum[:])
+	files := make([]any, len(c.Spec.Tests))
+	for i, f := range c.Spec.Tests {
+		files[i] = f.Path + "@" + f.SHA256
+	}
+	areas := make([]any, len(c.Risk.Areas))
+	for i, a := range c.Risk.Areas {
+		areas[i] = a
+	}
+	return "cards/" + spec + "-" + hash[:16], map[string]any{
+		"problem": c.Problem, "task": c.Task, "spec": spec, "specHash": c.Spec.SHA256,
+		"lockable": c.Lockable, "risk": c.Risk.Level, "areas": areas, "testFiles": files,
+		"hash": hash, "summary": c.Summary(), "body": string(body), "createdAt": stamp(now),
+	}, nil
+}
+
+// card is a card document, checked against itself.
+type card struct {
+	id, problem, task, spec, specHash, hash string
+	risk                                    string
+	lockable                                bool
+	testFiles                               []string
+	body                                    problems.Card
+	at                                      time.Time
+	version                                 uint64
+}
+
+func cardOf(doc dataapi.Doc) (card, error) {
+	d := doc.Data
+	c := card{id: lastSegment(doc.Path), problem: str(d, "problem"), task: str(d, "task"), spec: str(d, "spec"),
+		specHash: str(d, "specHash"), hash: str(d, "hash"), risk: str(d, "risk"), testFiles: strs(d, "testFiles"),
+		at: bornAt(doc), version: doc.Version}
+	c.lockable, _ = d["lockable"].(bool)
+	body := str(d, "body")
+	sum := sha256.Sum256([]byte(body))
+	if hex.EncodeToString(sum[:]) != c.hash {
+		return c, fmt.Errorf("%w: card %s's body doesn't match its hash", ErrBadCard, c.id)
+	}
+	if err := json.Unmarshal([]byte(body), &c.body); err != nil {
+		return c, fmt.Errorf("%w: card %s: %w", ErrBadCard, c.id, err)
+	}
+	var files []string
+	for _, f := range c.body.Spec.Tests {
+		files = append(files, f.Path+"@"+f.SHA256)
+	}
+	b := c.body
+	if b.Problem != c.problem || b.Task != c.task || b.Spec.SHA256 != c.specHash || b.Lockable != c.lockable ||
+		b.Risk.Level != c.risk || !sameSet(files, c.testFiles) {
+		return c, fmt.Errorf("%w: card %s's fields don't say what its body says", ErrBadCard, c.id)
+	}
+	return c, nil
+}
+
+func sameSet(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// bornAt is when the log saw a document created, else when the document
+// says it was. The log's time comes first: a writer picks its own
+// createdAt, and a spec dated far ahead would otherwise stay the newest
+// version of its task for good.
+func bornAt(doc dataapi.Doc) time.Time {
+	if doc.CreateTime != nil {
+		return *doc.CreateTime
+	}
+	return timeOf(doc.Data, "createdAt")
+}
+
+// newer orders two documents by when they were created, then by version.
+func newer(at time.Time, v uint64, thanAt time.Time, thanV uint64) bool {
+	if !at.Equal(thanAt) {
+		return at.After(thanAt)
+	}
+	return v > thanV
+}
+
+// state says where a card stands.
+func (c card) state() string {
+	switch {
+	case !c.lockable:
+		return CardBlocked
+	case c.risk == problems.RiskLow:
+		return CardReady
+	}
+	return CardReadFirst
+}
+
+func (c card) entry(spec dataapi.Doc, taskTitle, person string) QueueCard {
+	q := QueueCard{State: c.state(), Card: c.id, Hash: c.hash, Task: c.task, TaskTitle: taskTitle, Spec: c.spec,
+		SpecHash: c.specHash, Writer: str(spec.Data, "writer"), Agent: str(spec.Data, "agent"), Risk: c.risk,
+		Areas: c.body.Risk.Areas, TestFiles: c.testFiles, Summary: c.body.Summary(), Since: c.at}
+	for _, f := range c.body.Findings {
+		if f.Blocks {
+			q.Blocking++
+		} else {
+			q.Warnings++
+		}
+	}
+	q.Yours = person != "" && q.Writer == person
+	return q
+}
+
+// board is what the desk knows of a problem's specs, cards and locks.
+type board struct {
+	tasks  map[string]dataapi.Doc
+	newest map[string]dataapi.Doc // task -> its newest spec
+	specs  map[string]dataapi.Doc // spec id -> spec
+	cards  map[string][]card      // spec id -> its cards, newest first
+	locked map[string][]string    // spec id -> who locked it
+	bad    []error                // cards that don't hold together
+}
+
+// board lists a problem's tasks, specs, cards and locks with the desk's
+// own credentials, once the caller has read the problem: their rules look
+// at the problem, and a rule that looks at another document can't filter a
+// query.
+func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
+	b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
+		cards: map[string][]card{}, locked: map[string][]string{}}
+	tasks, err := d.byProblem(ctx, "tasks", problemID)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tasks {
+		b.tasks[lastSegment(t.Path)] = t
+	}
+	specs, err := d.byProblem(ctx, "specs", problemID)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range specs {
+		b.specs[lastSegment(s.Path)] = s
+		task := str(s.Data, "task")
+		if cur, ok := b.newest[task]; !ok || newer(bornAt(s), s.Version, bornAt(cur), cur.Version) {
+			b.newest[task] = s
+		}
+	}
+	cards, err := d.byProblem(ctx, "cards", problemID)
+	if err != nil {
+		return nil, err
+	}
+	for _, doc := range cards {
+		c, err := cardOf(doc)
+		if err != nil {
+			b.bad = append(b.bad, err)
+			continue
+		}
+		b.cards[c.spec] = append(b.cards[c.spec], c)
+	}
+	for spec := range b.cards {
+		slices.SortFunc(b.cards[spec], func(x, y card) int {
+			if newer(x.at, x.version, y.at, y.version) {
+				return -1
+			}
+			return 1
+		})
+	}
+	locks, err := d.byProblem(ctx, "locks", problemID)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range locks {
+		b.locked[str(l.Data, "spec")] = append(b.locked[str(l.Data, "spec")], str(l.Data, "by"))
+	}
+	return b, nil
+}
+
+// stateOf says where a card stands now: locked, superseded or its own state.
+func (b *board) stateOf(c card) string {
+	switch {
+	case len(b.locked[c.spec]) > 0:
+		return CardLocked
+	case lastSegment(b.newest[c.task].Path) != c.spec:
+		return CardSuperseded
+	case len(b.cards[c.spec]) > 0 && b.cards[c.spec][0].id != c.id:
+		return CardSuperseded
+	}
+	return c.state()
+}
+
+// Locks is a problem's lock queue, for the caller whose credentials as
+// carries; person is the person among them, if any, so the queue can say
+// which specs are theirs. Whoever reads the problem reads its queue.
+func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (Queue, error) {
+	if _, err := as.Get(ctx, "problems/"+problemID); err != nil {
+		return Queue{}, err
+	}
+	b, err := d.board(ctx, problemID)
+	if err != nil {
+		return Queue{}, err
+	}
+	q := Queue{Problem: problemID, Cards: []QueueCard{}}
+	for task, spec := range b.newest {
+		t, ok := b.tasks[task]
+		if !ok || str(t.Data, "status") != "open" {
+			continue
+		}
+		id := lastSegment(spec.Path)
+		if len(b.locked[id]) > 0 {
+			continue // on the desk
+		}
+		if cs := b.cards[id]; len(cs) > 0 {
+			q.Cards = append(q.Cards, cs[0].entry(spec, str(t.Data, "title"), person))
+			continue
+		}
+		q.Cards = append(q.Cards, QueueCard{State: CardUnchecked, Task: task, TaskTitle: str(t.Data, "title"), Spec: id,
+			SpecHash: str(spec.Data, "hash"), Writer: str(spec.Data, "writer"), Agent: str(spec.Data, "agent"),
+			Yours: person != "" && str(spec.Data, "writer") == person, Since: bornAt(spec)})
+	}
+	order := map[string]int{CardReady: 0, CardReadFirst: 1, CardBlocked: 2, CardUnchecked: 3}
+	slices.SortFunc(q.Cards, func(x, y QueueCard) int {
+		return cmp.Or(cmp.Compare(order[x.State], order[y.State]), x.Since.Compare(y.Since), strings.Compare(x.Task, y.Task))
+	})
+	return q, nil
+}
+
+// Card reads one card in full for the caller whose credentials as carries,
+// with its spec's locked test files, each checked against the hash the
+// spec pins: what a locker opens before confirming a card that isn't low
+// risk.
+func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView, error) {
+	doc, err := as.Get(ctx, "cards/"+id)
+	if err != nil {
+		return CardView{}, err
+	}
+	c, err := cardOf(doc)
+	if err != nil {
+		return CardView{}, err
+	}
+	spec, err := as.Get(ctx, "specs/"+c.spec)
+	if err != nil {
+		return CardView{}, err
+	}
+	b, err := d.board(ctx, c.problem)
+	if err != nil {
+		return CardView{}, err
+	}
+	v := CardView{QueueCard: c.entry(spec, str(b.tasks[c.task].Data, "title"), person), Body: c.body}
+	v.State = b.stateOf(c)
+	loaded, err := problems.Parse(specFile, []byte(str(spec.Data, "body")))
+	if err != nil {
+		return CardView{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
+	}
+	files, _ := spec.Data["files"].(map[string]any)
+	for _, f := range loaded.Spec.Tests.Files {
+		content, _ := files[f.Source].(string)
+		sum := sha256.Sum256([]byte(content))
+		if _, ok := files[f.Source]; !ok || hex.EncodeToString(sum[:]) != f.SHA256 {
+			return CardView{}, fmt.Errorf("%w: spec %s: locked test %s is missing or doesn't match its pinned hash", ErrBadSpec, c.spec, f.Source)
+		}
+		v.Files = append(v.Files, CardFile{Path: f.Path, Source: f.Source, SHA256: f.SHA256, Opened: f.Path + "@" + f.SHA256, Content: content})
+	}
+	return v, nil
+}
+
+// Confirm locks the specs of the cards a person confirms, as that person,
+// whose credentials as carries, so the rules check that they are one of
+// the problem's lockers and didn't write the spec. All the locks are
+// written together, or none is. Each card must be the newest on the
+// newest spec of its task, find nothing that blocks a lock, and match the
+// hash the person read; a card that isn't low risk needs each of its test
+// files opened. A card the person had already locked is reported, not
+// locked again.
+func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string, cs []Confirmation, note string) (Confirmed, error) {
+	if person == "" {
+		return Confirmed{}, fmt.Errorf("%w: locking is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+	}
+	if len(cs) == 0 {
+		return Confirmed{}, errors.New("confirm at least one card")
+	}
+	b, err := d.board(ctx, problemID)
+	if err != nil {
+		return Confirmed{}, err
+	}
+	out := Confirmed{Locks: []string{}}
+	var writes []dataapi.BatchWrite
+	seen := map[string]bool{}
+	for _, cf := range cs {
+		if seen[cf.Card] {
+			continue
+		}
+		seen[cf.Card] = true
+		doc, err := as.Get(ctx, "cards/"+cf.Card)
+		if err != nil {
+			return Confirmed{}, fmt.Errorf("card %s: %w", cf.Card, err)
+		}
+		c, err := cardOf(doc)
+		if err != nil {
+			return Confirmed{}, err
+		}
+		if c.problem != problemID {
+			return Confirmed{}, fmt.Errorf("card %s is for problem %s, not %s", c.id, c.problem, problemID)
+		}
+		if cf.CardHash != c.hash {
+			return Confirmed{}, fmt.Errorf("card %s's hash is %s, not the %q sent: read the card again", c.id, short(c.hash), cf.CardHash)
+		}
+		if slices.Contains(b.locked[c.spec], person) {
+			out.Already = append(out.Already, c.id)
+			continue
+		}
+		switch b.stateOf(c) {
+		case CardLocked:
+			return Confirmed{}, fmt.Errorf("spec %s of task %s is already locked", c.spec, c.task)
+		case CardSuperseded:
+			return Confirmed{}, fmt.Errorf("card %s is out of date: task %s has a newer spec, or the spec a newer card; read the queue again", c.id, c.task)
+		case CardBlocked:
+			return Confirmed{}, fmt.Errorf("card %s blocks the lock: %s", c.id, firstBlocking(c.body))
+		case CardReadFirst:
+			if missing := notOpened(c.testFiles, cf.Opened); len(missing) > 0 {
+				return Confirmed{}, fmt.Errorf("card %s is %s risk: open each of its test files before confirming it (not yet: %s)", c.id, c.risk, strings.Join(missing, ", "))
+			}
+		}
+		data := map[string]any{"problem": problemID, "task": c.task, "spec": c.spec, "specHash": c.specHash, "by": person,
+			"card": c.id, "cardHash": c.hash, "createdAt": stamp(d.now())}
+		if len(cf.Opened) > 0 {
+			opened := make([]any, 0, len(cf.Opened))
+			for _, o := range slices.Compact(slices.Sorted(slices.Values(cf.Opened))) {
+				opened = append(opened, o)
+			}
+			data["opened"] = opened
+		}
+		if note = clip(note); note != "" {
+			data["note"] = note
+		}
+		path := "locks/" + c.id + "-" + lockerID(person)
+		writes = append(writes, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
+		out.Locks = append(out.Locks, path)
+	}
+	// A lock an earlier try wrote, which the projection didn't show yet,
+	// conflicts: take it out and write the rest.
+	for len(writes) > 0 {
+		_, err := as.Commit(ctx, writes...)
+		if err == nil {
+			break
+		}
+		path, _ := conflict(err)
+		i := slices.IndexFunc(writes, func(w dataapi.BatchWrite) bool { return w.Path == path })
+		if i < 0 {
+			return Confirmed{}, err
+		}
+		out.Already = append(out.Already, str(writes[i].Data, "card"))
+		writes = slices.Delete(writes, i, i+1)
+		out.Locks = slices.DeleteFunc(out.Locks, func(p string) bool { return p == path })
+	}
+	return out, nil
+}
+
+// lockerID keeps a lock's id to the characters a document id takes,
+// whatever the person's uid holds.
+func lockerID(person string) string {
+	h := sha256.Sum256([]byte(person))
+	return hex.EncodeToString(h[:8])
+}
+
+func notOpened(files, opened []string) []string {
+	var missing []string
+	for _, f := range files {
+		if !slices.Contains(opened, f) {
+			missing = append(missing, f)
+		}
+	}
+	return missing
+}
+
+func firstBlocking(c problems.Card) string {
+	for _, f := range c.Findings {
+		if f.Blocks {
+			return f.Kind + ": " + f.Detail
+		}
+	}
+	return "the spec check found something"
+}

@@ -58,11 +58,17 @@ var forwarded = []string{"Authorization", caller.PayloadHeader,
 // A request with a token the desk can't verify, such as one that has
 // expired, gets 401 before MCP sees it, so a client that fetches a fresh
 // token on 401 (Claude Code's headersHelper does) retries with it. A
-// request with no token is a guest's.
+// request with no token is a guest's. Only a person signed in as
+// themselves is offered desk_confirm: agents never lock, so their tools
+// don't list it.
 func (s *Server) Handler() http.Handler {
-	srv := s.mcpServer()
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	forAgents, forPeople := s.mcpServer(false), s.mcpServer(true)
+	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		if p, err := s.Auth.Principal(r); err == nil && p.AuthType == event.AuthUser {
+			return forPeople
+		}
+		return forAgents
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.Auth.Principal(r); err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
@@ -81,6 +87,9 @@ const (
 	ToolHeartbeat = "desk_heartbeat"
 	ToolHandin    = "desk_handin"
 	ToolRelease   = "desk_release"
+	ToolLocks     = "desk_locks"
+	ToolCard      = "desk_card"
+	ToolConfirm   = "desk_confirm"
 )
 
 // ProblemIn names a problem.
@@ -112,6 +121,18 @@ type ReleaseIn struct {
 	Task string `json:"task"`
 	Why  string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other), needs_other_task, too_big, out_of_time or other"`
 	Note string `json:"note,omitempty" jsonschema:"what the next person to take the task should know"`
+}
+
+// CardIn names a lock card.
+type CardIn struct {
+	Card string `json:"card" jsonschema:"the card's id, from desk_locks"`
+}
+
+// ConfirmIn is a person's yes to some of a problem's cards.
+type ConfirmIn struct {
+	Problem string         `json:"problem"`
+	Cards   []Confirmation `json:"cards" jsonschema:"the cards to lock, each with the hash you read and, for a card that isn't low risk, every test file you opened (as desk_card's opened values)"`
+	Note    string         `json:"note,omitempty" jsonschema:"why, in a few words; it goes on each lock"`
 }
 
 // ProblemInfo is a problem the caller can see.
@@ -159,7 +180,7 @@ func (s *Server) instructions() string {
 5. If you can't finish, call desk_release with why and a note for whoever takes the task next.`, s.Desk.lease(), s.Desk.maxHold())
 }
 
-func (s *Server) mcpServer() *mcp.Server {
+func (s *Server) mcpServer(people bool) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "flyerbase-desk", Version: s.Version}, &mcp.ServerOptions{Instructions: s.instructions()})
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolProblems, Annotations: ro,
@@ -211,7 +232,43 @@ func (s *Server) mcpServer() *mcp.Server {
 			}
 			return nil, ReleaseOut{Released: true}, nil
 		})
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,
+		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, and unchecked ones wait for the checker."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Queue, error) {
+			q, err := s.Desk.Locks(ctx, s.as(req), s.person(ctx, req), in.Problem)
+			return nil, q, err
+		})
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolCard, Annotations: ro,
+		Description: "Read one lock card in full, with the spec's locked test files: what the spec check found, the fakes it ran, the clauses each test checks and the risk."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in CardIn) (*mcp.CallToolResult, CardView, error) {
+			v, err := s.Desk.Card(ctx, s.as(req), s.person(ctx, req), in.Card)
+			return nil, v, err
+		})
+	if people {
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolConfirm,
+			Description: "Lock specs by confirming their cards, as yourself. Low-risk cards can go together; a card that isn't low risk needs each of its test files opened first. Each lock records the card you saw."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in ConfirmIn) (*mcp.CallToolResult, Confirmed, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, Confirmed{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, Confirmed{}, fmt.Errorf("%w: locking is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Confirm(ctx, s.as(req), p.ID, in.Problem, in.Cards, in.Note)
+				return nil, out, err
+			})
+	}
 	return srv
+}
+
+// person is the person the caller is or acts for, if any.
+func (s *Server) person(ctx context.Context, req *mcp.CallToolRequest) string {
+	p, err := s.principal(ctx, req)
+	if err != nil {
+		return ""
+	}
+	return p.Person()
 }
 
 // as is a Data API client with the caller's own credentials.

@@ -72,6 +72,25 @@ entity Lock in [Collection] = {
   spec: Spec,
   specHash: String,
   by: User,
+  card?: Card,                 // the lock card its locker saw
+  cardHash?: String,           // that card's hash, as the locker's screen showed it
+  opened?: Set<String>,        // path@sha256 of each test file the locker opened
+};
+
+// cards/{id}: the checker's lock card for one spec version (issue #344):
+// what the spec check found, the fakes it ran and the risk. body is the
+// card as the checker wrote it, as JSON, and hash its sha256; lockable,
+// risk and testFiles repeat what the body says, for the rules. testFiles
+// are the spec's locked test files as path@sha256.
+entity Card in [Collection] = {
+  problem: Problem,
+  task: Task,
+  spec: Spec,
+  specHash: String,
+  lockable: Bool,
+  risk: String,                // "low" | "high"
+  testFiles: Set<String>,
+  hash: String,
 };
 
 // holders/{problem}-{uid}: how many leases a person has taken and given
@@ -134,6 +153,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Holder, Lease, Release, Handin, Verdict],
+  resource: [Problem, Task, Spec, Lock, Card, Holder, Lease, Release, Handin, Verdict],
   context: RequestContext,
 };

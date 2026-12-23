@@ -1,0 +1,436 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// queueTest is the test file the stand-in desk's high-risk spec locks. It
+// carries an escape sequence, which card must not print as one.
+const queueTest = "package calc\n\nimport \"testing\"\n\nfunc TestDouble(t *testing.T) {\n\tt.Log(\"\x1b[2J\")\n}\n"
+
+var (
+	queueTestSHA = func() string { s := sha256.Sum256([]byte(queueTest)); return hex.EncodeToString(s[:]) }()
+	queueFile    = "calc/double_test.go@" + queueTestSHA
+)
+
+const (
+	cardT4 = "s-t4-00000000000000a4" // ready, low risk
+	cardT5 = "s-t5-00000000000000a5" // read first: high risk
+	cardT6 = "s-t6-00000000000000a6" // blocked
+	cardT7 = "s-t7-00000000000000a7" // ready, olivia's own spec
+	cardT3 = "s-t3-00000000000000a3" // out of date: not in the queue
+	cardT8 = "s-t8-00000000000000a8" // bob's own, for the card view
+	cardPb = "s-pb-00000000000000b1" // another problem's
+)
+
+// stubQueue is the stand-in desk's lock queue of problem pilot.
+func stubQueue() []desk.QueueCard {
+	return []desk.QueueCard{
+		{State: desk.CardReady, Card: cardT4, Hash: strings.Repeat("4", 64), Task: "t4", TaskTitle: "Add \x1b[31mdouble", Spec: "s-t4",
+			Agent: "house", Risk: problems.RiskLow, TestFiles: []string{queueFile}},
+		{State: desk.CardReadFirst, Card: cardT5, Hash: strings.Repeat("5", 64), Task: "t5", TaskTitle: "Sign-in", Spec: "s-t5",
+			Writer: "alice", Risk: problems.RiskHigh, Areas: []string{"auth"}, TestFiles: []string{queueFile}},
+		{State: desk.CardBlocked, Card: cardT6, Hash: strings.Repeat("6", 64), Task: "t6", TaskTitle: "Halve", Spec: "s-t6",
+			Writer: "bob", Risk: problems.RiskLow, Blocking: 1},
+		{State: desk.CardReady, Card: cardT7, Hash: strings.Repeat("7", 64), Task: "t7", TaskTitle: "Triple", Spec: "s-t7",
+			Writer: "olivia", Risk: problems.RiskLow},
+		{State: desk.CardUnchecked, Task: "t2", TaskTitle: "Square", Spec: "s-t2", Agent: "house"},
+	}
+}
+
+func (w *deskWorld) isConfirmed(card string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.confirmed[card]
+}
+
+// person is whom a caller of the stand-in desk is or acts for.
+func person(who string) string {
+	if rest, ok := strings.CutPrefix(who, "client:"); ok {
+		return rest[strings.LastIndex(rest, ":")+1:]
+	}
+	return who
+}
+
+// view is the stand-in desk's view of a card, for the caller who.
+func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
+	for _, c := range append(stubQueue(),
+		desk.QueueCard{State: desk.CardSuperseded, Card: cardT3, Hash: strings.Repeat("3", 64), Task: "t3", Spec: "s-t3a", Risk: problems.RiskLow},
+		desk.QueueCard{State: desk.CardReady, Card: cardPb, Hash: strings.Repeat("b", 64), Task: "t1", Spec: "s-pb", Risk: problems.RiskLow},
+		desk.QueueCard{State: desk.CardReady, Card: cardT8, Hash: strings.Repeat("8", 64), Task: "t8", Spec: "s-t8", Writer: "bob", Risk: problems.RiskLow}) {
+		if c.Card != id {
+			continue
+		}
+		c.Yours = c.Writer != "" && c.Writer == person(who)
+		if w.isConfirmed(c.Card) {
+			c.State = desk.CardLocked
+		}
+		problem := "pilot"
+		if id == cardPb {
+			problem = "pub"
+		}
+		v := desk.CardView{QueueCard: c, Body: problems.Card{Task: c.Task, Problem: problem, Lockable: c.State != desk.CardBlocked,
+			Risk: problems.Risk{Level: c.Risk, Areas: c.Areas}, Runs: 3,
+			Tests: []problems.BaseTest{{Package: "calc", Test: "TestDouble", Results: []string{"fail", "fail", "fail"}}}}}
+		for _, f := range c.TestFiles {
+			v.Files = append(v.Files, desk.CardFile{Path: "calc/double_test.go", Source: "tests/double_test.go", SHA256: queueTestSHA,
+				Opened: f, Content: queueTest})
+		}
+		return v, true
+	}
+	return desk.CardView{}, false
+}
+
+// lockTools gives a stand-in desk server desk_locks and desk_card.
+func (w *deskWorld) lockTools(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolLocks}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ProblemIn) (*mcp.CallToolResult, desk.Queue, error) {
+		who := w.record(req, desk.ToolLocks, in)
+		q := desk.Queue{Problem: in.Problem, Cards: []desk.QueueCard{}}
+		if in.Problem != "pilot" {
+			return nil, q, nil
+		}
+		for _, c := range stubQueue() {
+			if w.isConfirmed(c.Card) {
+				continue // locked: on the desk, not in the queue
+			}
+			c.Yours = c.Writer != "" && c.Writer == person(who)
+			q.Cards = append(q.Cards, c)
+		}
+		return nil, q, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolCard}, func(_ context.Context, req *mcp.CallToolRequest, in desk.CardIn) (*mcp.CallToolResult, desk.CardView, error) {
+		who := w.record(req, desk.ToolCard, in)
+		if v, ok := w.view(in.Card, who); ok {
+			return nil, v, nil
+		}
+		return nil, desk.CardView{}, fmt.Errorf("no card %s", in.Card)
+	})
+}
+
+// confirmTool gives a stand-in desk server desk_confirm. A note "stale"
+// gets the desk's refusal.
+func (w *deskWorld) confirmTool(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolConfirm}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ConfirmIn) (*mcp.CallToolResult, desk.Confirmed, error) {
+		who := w.record(req, desk.ToolConfirm, in)
+		if in.Note == "stale" {
+			return nil, desk.Confirmed{}, fmt.Errorf("card %s is out of date: read the queue again", in.Cards[0].Card)
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.confirmed == nil {
+			w.confirmed = map[string]bool{}
+		}
+		out := desk.Confirmed{Locks: []string{}}
+		for _, c := range in.Cards {
+			if w.confirmed[c.Card] {
+				out.Already = append(out.Already, c.Card)
+				continue
+			}
+			w.confirmed[c.Card] = true
+			out.Locks = append(out.Locks, "locks/"+c.Card+"-"+who)
+		}
+		return nil, out, nil
+	})
+}
+
+func (w *deskWorld) callsTo(tool string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, c := range w.calls {
+		if c.tool == tool {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDeskLockQueue(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	agent := w.saved().Agent
+
+	out := w.must("locks", "-problem", "pilot")
+	if c := w.lastCall(); c.tool != desk.ToolLocks || c.who != agent || c.in.(desk.ProblemIn).Problem != "pilot" {
+		t.Fatalf("call %+v", c)
+	}
+	for _, re := range []string{
+		`(?m)^Lock queue of problem pilot: 2 ready, 1 to read first, 1 blocked, 1 waiting for the checker\.$`,
+		`(?m)^STATE +TASK +RISK +CARD +BY +TITLE$`,
+		`(?m)^ready +t4 +low +` + cardT4 + ` +house +Add \x{FFFD}\[31mdouble$`,
+		`(?m)^read-first +t5 +high +` + cardT5 + ` +alice +Sign-in$`,
+		`(?m)^blocked +t6 +low +` + cardT6 + ` +you +Halve$`,
+		`(?m)^ready +t7 +low +` + cardT7 + ` +olivia +Triple$`,
+		`(?m)^unchecked +t2 +- +- +house +Square$`,
+		`flyerbase desk confirm -problem pilot -ready`,
+		`flyerbase desk card -card CARD`,
+		`needs a new version`,
+	} {
+		if !regexp.MustCompile(re).MatchString(out) {
+			t.Fatalf("queue doesn't match %s:\n%s", re, out)
+		}
+	}
+
+	var q desk.Queue
+	if err := json.Unmarshal([]byte(w.must("locks", "-problem", "pilot", "-json")), &q); err != nil || len(q.Cards) != 5 || q.Cards[0].Hash != strings.Repeat("4", 64) {
+		t.Fatalf("queue as JSON %+v, %v", q, err)
+	}
+	if out := w.must("locks", "-problem", "pilot", "-guest", w.desk.URL); !strings.Contains(out, cardT4) || w.lastCall().who != "" {
+		t.Fatalf("a guest's queue (by %q):\n%s", w.lastCall().who, out)
+	}
+	if out := w.must("locks", "-problem", "quiet"); out != "No spec of problem quiet waits for a lock.\n" {
+		t.Fatalf("an empty queue: %q", out)
+	}
+	if _, _, err := w.run("locks"); err == nil || !strings.Contains(err.Error(), "-problem is required") {
+		t.Fatalf("no problem: %v", err)
+	}
+}
+
+func TestDeskCard(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+
+	out := w.must("card", "-card", cardT5)
+	if c := w.lastCall(); c.tool != desk.ToolCard || c.in.(desk.CardIn).Card != cardT5 {
+		t.Fatalf("call %+v", c)
+	}
+	for _, want := range []string{
+		"Card " + cardT5 + " (read its test files first) on spec s-t5 of task t5: Sign-in.",
+		"t5 (problem pilot): lockable, high risk",
+		"The spec locks 1 test file. Read them before you lock it.",
+		"=== calc/double_test.go (sha256 " + queueTestSHA[:12] + ", the spec's tests/double_test.go) ===\npackage calc\n",
+		"\tt.Log(\"\uFFFD[2J\")\n}\n=== end of calc/double_test.go ===",
+		"Lock it with: flyerbase desk confirm -problem pilot " + cardT5,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("card doesn't say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatal("card printed an escape sequence")
+	}
+	rec := openedPath(w.config)
+	if fi, err := os.Stat(rec); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the record of opened files: %v, %v", fi, err)
+	}
+	o, err := loadOpened(w.config)
+	if err != nil || !slices.Equal(o.Cards[cardT5].Files, []string{queueFile}) || !o.Cards[cardT5].At.Equal(w.clock()) {
+		t.Fatalf("opened %+v, %v", o, err)
+	}
+
+	for card, want := range map[string]string{
+		cardT6: "blocks the lock, so the spec needs a new version",
+		cardT3: "A newer spec or card replaces it: see flyerbase desk locks -problem pilot",
+		cardT4: "Lock it with: flyerbase desk confirm -problem pilot " + cardT4,
+		cardT8: "You wrote this spec, so another of the problem's lockers locks it.",
+	} {
+		if out := w.must("card", "-card", card); !strings.Contains(out, want) {
+			t.Fatalf("card %s doesn't say %q:\n%s", card, want, out)
+		}
+	}
+	var v desk.CardView
+	if err := json.Unmarshal([]byte(w.must("card", "-card", cardT5, "-json")), &v); err != nil || v.Files[0].Content != queueTest || v.Hash != strings.Repeat("5", 64) {
+		t.Fatalf("card as JSON %+v, %v", v, err)
+	}
+	if _, _, err := w.run("card"); err == nil || !strings.Contains(err.Error(), "-card is required") {
+		t.Fatalf("no card: %v", err)
+	}
+	if _, _, err := w.run("card", "-card", "nope"); !errors.Is(err, errDeskRefused) {
+		t.Fatalf("an unknown card: %v", err)
+	}
+}
+
+// The record keeps the newest cards.
+func TestDeskOpenedRecord(t *testing.T) {
+	w := newDeskWorld(t)
+	for i := range maxOpened + 3 {
+		w.advance(1)
+		if err := noteOpened(w.config, fmt.Sprintf("c%03d", i), []string{"f@x"}, w.clock()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, err := loadOpened(w.config)
+	if err != nil || len(o.Cards) != maxOpened {
+		t.Fatalf("kept %d, %v", len(o.Cards), err)
+	}
+	for _, id := range []string{"c000", "c001", "c002"} {
+		if _, ok := o.Cards[id]; ok {
+			t.Fatalf("kept the oldest card %s", id)
+		}
+	}
+	if _, ok := o.Cards[fmt.Sprintf("c%03d", maxOpened+2)]; !ok {
+		t.Fatal("lost the newest card")
+	}
+}
+
+func TestDeskConfirm(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	olivia := w.userToken("olivia")
+	confirmIn := func() desk.ConfirmIn {
+		t.Helper()
+		c := w.lastCall()
+		if c.tool != desk.ToolConfirm || c.who != "olivia" {
+			t.Fatalf("last call %+v", c)
+		}
+		return c.in.(desk.ConfirmIn)
+	}
+	refused := func(want string, args ...string) {
+		t.Helper()
+		before := w.callsTo(desk.ToolConfirm)
+		_, _, err := w.run(append([]string{"confirm"}, args...)...)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("confirm %v: %v, want %q", args, err, want)
+		}
+		if w.callsTo(desk.ToolConfirm) != before {
+			t.Fatalf("confirm %v locked something", args)
+		}
+	}
+
+	refused("-problem is required", "-yes", "-token-file", olivia, cardT4)
+	refused("name the cards to lock, or pass -ready", "-problem", "pilot", "-yes", "-token-file", olivia)
+	agentToken := w.file("agent.token", w.saved().AccessToken)
+	refused("only a person locks a spec", "-problem", "pilot", "-yes", "-token-file", agentToken, cardT4)
+	refused("would come from stdin", "-problem", "pilot", "-token-file", "-", cardT4)
+
+	// -ready locks every ready card but the person's own, as the person.
+	out, errOut, err := w.run("confirm", "-problem", "pilot", "-ready", "-yes", "-note", "batch one", "-token-file", olivia)
+	if err != nil {
+		t.Fatalf("confirm -ready: %v\n%s", err, errOut)
+	}
+	if in := confirmIn(); in.Problem != "pilot" || in.Note != "batch one" ||
+		!slices.EqualFunc(in.Cards, []desk.Confirmation{{Card: cardT4, CardHash: strings.Repeat("4", 64)}}, func(a, b desk.Confirmation) bool {
+			return a.Card == b.Card && a.CardHash == b.CardHash && len(a.Opened) == len(b.Opened)
+		}) {
+		t.Fatalf("confirmed %+v", in)
+	}
+	for _, want := range []string{"Leaving out task t7: you wrote its spec", "Lock 1 spec of problem pilot as olivia:", cardT4} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("confirm didn't say %q:\n%s", want, errOut)
+		}
+	}
+	if out != "Locked 1 spec of problem pilot, so agents can take its task: t4.\n" {
+		t.Fatalf("out %q", out)
+	}
+	// The person's token was used for that call and kept nowhere.
+	tok, err := os.ReadFile(olivia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = filepath.WalkDir(filepath.Dir(w.config), func(p string, e fs.DirEntry, err error) error {
+		if err == nil && !e.IsDir() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), strings.TrimSpace(string(tok))) {
+				t.Errorf("%s keeps the person's token", p)
+			}
+		}
+		return nil
+	})
+
+	refused("you wrote spec s-t7", "-problem", "pilot", "-yes", "-token-file", olivia, cardT7)
+	refused("card "+cardT6+" blocks the lock", "-problem", "pilot", "-yes", "-token-file", olivia, cardT6)
+	refused("card "+cardT3+" is out of date", "-problem", "pilot", "-yes", "-token-file", olivia, cardT3)
+	refused("is for problem pub, not pilot", "-problem", "pilot", "-yes", "-token-file", olivia, cardPb)
+	// A high-risk card is locked once card has shown its test files.
+	refused("read its test files first with flyerbase desk card -card "+cardT5, "-problem", "pilot", "-yes", "-token-file", olivia, cardT5)
+	w.must("card", "-card", cardT5)
+
+	// Asked, a person who doesn't say yes locks nothing.
+	before := w.callsTo(desk.ToolConfirm)
+	for _, answer := range []string{"", "n\n", "nope\n"} {
+		out, errOut, err := w.runIn(answer, "confirm", "-problem", "pilot", "-token-file", olivia, cardT5)
+		if err != nil || out != "Locked nothing.\n" || !strings.Contains(errOut, "Lock them? [y/N]") || !strings.Contains(errOut, "you opened its 1 test file") {
+			t.Fatalf("answering %q: %v %q %q", answer, err, out, errOut)
+		}
+	}
+	if w.callsTo(desk.ToolConfirm) != before {
+		t.Fatal("locked without a yes")
+	}
+	if _, _, err := w.runIn("Yes\n", "confirm", "-problem", "pilot", "-token-file", olivia, cardT5, cardT5); err != nil {
+		t.Fatal(err)
+	}
+	if in := confirmIn(); len(in.Cards) != 1 || in.Cards[0].Card != cardT5 || !slices.Equal(in.Cards[0].Opened, []string{queueFile}) {
+		t.Fatalf("confirmed %+v", in)
+	}
+
+	// A card locked already is said to be; the desk's refusal exits 3.
+	if out := w.must("confirm", "-problem", "pilot", "-yes", "-token-file", olivia, "-json", cardT5); !strings.Contains(out, `"already": [`) {
+		t.Fatalf("again: %s", out)
+	}
+	if out := w.must("confirm", "-problem", "pilot", "-yes", "-token-file", olivia, cardT5, cardT4); out != "You had locked these already: t5, t4.\n" {
+		t.Fatalf("again: %q", out)
+	}
+	if _, _, err := w.run("confirm", "-problem", "pilot", "-yes", "-token-file", olivia, "-note", "stale", cardT7+"x"); !errors.Is(err, errDeskRefused) {
+		t.Fatalf("an unknown card: %v", err)
+	}
+	w.env["FLYERBASE_TOKEN"] = strings.TrimSpace(string(tok))
+	if _, _, err := w.run("confirm", "-problem", "pilot", "-yes", "-note", "stale", cardT4); !errors.Is(err, errDeskRefused) {
+		t.Fatalf("the desk's refusal: %v", err)
+	}
+	if out := w.must("confirm", "-problem", "pilot", "-ready", "-yes"); out != "Nothing to lock: no card of problem pilot is ready for you.\n" {
+		t.Fatalf("nothing ready: %q", out)
+	}
+
+	// A lapsed token is said to be.
+	w.advance(20 * time.Minute)
+	if _, _, err := w.run("confirm", "-problem", "pilot", "-ready", "-yes"); err == nil || !strings.Contains(err.Error(), "may have lapsed") {
+		t.Fatalf("a lapsed token: %v", err)
+	}
+}
+
+// With no agent signed in, -desk names the desk.
+func TestDeskConfirmNamesTheDesk(t *testing.T) {
+	w := newDeskWorld(t)
+	olivia := w.userToken("olivia")
+	if _, _, err := w.run("confirm", "-problem", "pilot", "-yes", "-token-file", olivia, cardT4); err == nil || !strings.Contains(err.Error(), "name the desk with -desk") {
+		t.Fatalf("no desk: %v", err)
+	}
+	if _, _, err := w.run("confirm", "-problem", "pilot", "-yes", "-token-file", olivia, "-desk", "http://desk.example.test", cardT4); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("a plain http desk: %v", err)
+	}
+	if out := w.must("confirm", "-problem", "pilot", "-yes", "-token-file", olivia, "-desk", w.desk.URL, cardT4); !strings.Contains(out, "Locked 1 spec") {
+		t.Fatalf("out %q", out)
+	}
+}
+
+func TestPersonOf(t *testing.T) {
+	enc := func(claims string) string {
+		return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+	}
+	for tok, want := range map[string]string{
+		enc(`{"sub":"olivia","kind":"user"}`):                     "olivia",
+		enc(`{"sub":"olivia"}`):                                   "olivia",
+		enc(`{"sub":"client:claude-code:olivia","kind":"agent"}`): "a token for agent",
+		enc(`{"sub":"client:claude-code:olivia"}`):                "a token for an agent",
+		enc(`{"sub":"firebase-bridge","kind":"workload"}`):        "a token for workload",
+		enc(`{"kind":"user"}`):                                    "names nobody",
+		"e30.!!.sig":                                              "your Flyerbase token:",
+		"opaque":                                                  "isn't a JWT",
+	} {
+		got, err := personOf(tok)
+		if err != nil {
+			got = err.Error()
+		}
+		if !strings.Contains(got, want) {
+			t.Errorf("personOf(%s) = %q, want %q", tok, got, want)
+		}
+	}
+}

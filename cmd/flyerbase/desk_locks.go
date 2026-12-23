@@ -1,0 +1,553 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// The lock queue, for a problem's lockers: read the checker's cards, then
+// lock specs as yourself. Reading works with the agent's token or as a
+// guest. Locking takes the person's own token, for that one call, and
+// keeps it nowhere: agents never lock (docs/problems.md).
+
+// queueStates are the states a queue lists, in its order, as a count says
+// them.
+var queueStates = []struct{ state, say string }{
+	{desk.CardReady, "ready"},
+	{desk.CardReadFirst, "to read first"},
+	{desk.CardBlocked, "blocked"},
+	{desk.CardUnchecked, "waiting for the checker"},
+}
+
+// locks prints a problem's lock queue.
+func (d *deskCLI) locks(args []string) error {
+	set, cfgFlag := d.flags("locks")
+	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
+	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
+	problem := set.String("problem", "", "the problem")
+	if err := parseNoArgs(set, args); err != nil {
+		return err
+	}
+	if *problem == "" {
+		return errors.New("-problem is required")
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var q desk.Queue
+	if err := d.callDesk(ctx, path, *guest, desk.ToolLocks, desk.ProblemIn{Problem: *problem}, &q); err != nil {
+		return err
+	}
+	if *asJSON {
+		return d.printJSON(q)
+	}
+	return d.printQueue(q)
+}
+
+func (d *deskCLI) printQueue(q desk.Queue) error {
+	problem := printable(q.Problem, false)
+	if len(q.Cards) == 0 {
+		_, err := fmt.Fprintf(d.stdout, "No spec of problem %s waits for a lock.\n", problem)
+		return err
+	}
+	n := map[string]int{}
+	for _, c := range q.Cards {
+		n[c.State]++
+	}
+	var counts []string
+	for _, s := range queueStates {
+		if n[s.state] > 0 {
+			counts = append(counts, fmt.Sprintf("%d %s", n[s.state], s.say))
+		}
+	}
+	_, _ = fmt.Fprintf(d.stdout, "Lock queue of problem %s: %s.\n\n", problem, strings.Join(counts, ", "))
+	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tRISK\tCARD\tBY\tTITLE")
+	for _, c := range q.Cards {
+		by := cmpOr(c.Writer, c.Agent)
+		if c.Yours {
+			by = "you"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", printable(c.State, false), printable(c.Task, false),
+			cmpOr(printable(c.Risk, false), "-"), cmpOr(printable(c.Card, false), "-"), cmpOr(printable(by, false), "-"),
+			printable(c.TaskTitle, false))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	var next []string
+	if n[desk.CardReady] > 0 {
+		next = append(next, "Lock the ready ones, after a look at the list: flyerbase desk confirm -problem "+problem+" -ready")
+	}
+	if n[desk.CardReadFirst] > 0 {
+		next = append(next, "Read a read-first card's test files before you lock it: flyerbase desk card -card CARD")
+	}
+	if n[desk.CardBlocked] > 0 {
+		next = append(next, "A blocked card's spec needs a new version: flyerbase desk card -card CARD says what the check found.")
+	}
+	if len(next) == 0 {
+		return nil
+	}
+	_, err := fmt.Fprintf(d.stdout, "\n%s\n", strings.Join(next, "\n"))
+	return err
+}
+
+// card prints one lock card in full, with the spec's test files, and notes
+// on this machine that its reader opened them, which confirm then tells
+// the desk.
+func (d *deskCLI) card(args []string) error {
+	set, cfgFlag := d.flags("card")
+	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
+	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
+	id := set.String("card", "", "the card")
+	if err := parseNoArgs(set, args); err != nil {
+		return err
+	}
+	if *id == "" {
+		return errors.New("-card is required")
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var v desk.CardView
+	if err := d.callDesk(ctx, path, *guest, desk.ToolCard, desk.CardIn{Card: *id}, &v); err != nil {
+		return err
+	}
+	if *asJSON {
+		err = d.printJSON(v)
+	} else {
+		err = d.printCard(v)
+	}
+	if err != nil || len(v.Files) == 0 {
+		return err
+	}
+	opened := make([]string, 0, len(v.Files))
+	for _, f := range v.Files {
+		opened = append(opened, f.Opened)
+	}
+	if err := noteOpened(path, v.Card, opened, d.now()); err != nil {
+		return fmt.Errorf("note that you opened card %s's test files: %w", printable(v.Card, false), err)
+	}
+	return nil
+}
+
+func (d *deskCLI) printCard(v desk.CardView) error {
+	w := d.stdout
+	card, problem := printable(v.Card, false), printable(v.Body.Problem, false)
+	_, _ = fmt.Fprintf(w, "Card %s (%s) on spec %s of task %s: %s.\n\n", card, stateSays(v.State), printable(v.Spec, false),
+		printable(v.Task, false), printable(v.TaskTitle, false))
+	_, _ = fmt.Fprint(w, printable(v.Body.Summary(), true))
+	if len(v.Files) > 0 {
+		_, _ = fmt.Fprintf(w, "\nThe spec locks %d test %s. Read them before you lock it.\n", len(v.Files), plural(len(v.Files), "file", "files"))
+		for _, f := range v.Files {
+			name := printable(f.Path, false)
+			_, _ = fmt.Fprintf(w, "\n=== %s (sha256 %.12s, the spec's %s) ===\n%s", name, f.SHA256, printable(f.Source, false), printable(f.Content, true))
+			if !strings.HasSuffix(f.Content, "\n") {
+				_, _ = fmt.Fprintln(w)
+			}
+			_, _ = fmt.Fprintf(w, "=== end of %s ===\n", name)
+		}
+	}
+	var next string
+	switch v.State {
+	case desk.CardReady, desk.CardReadFirst:
+		next = "Lock it with: flyerbase desk confirm -problem " + problem + " " + card
+		if v.Yours {
+			next = "You wrote this spec, so another of the problem's lockers locks it."
+		}
+	case desk.CardBlocked:
+		next = "The check found something that blocks the lock, so the spec needs a new version."
+	case desk.CardLocked:
+		next = "Its spec is locked."
+	case desk.CardSuperseded:
+		next = "A newer spec or card replaces it: see flyerbase desk locks -problem " + problem
+	}
+	if next == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "\n%s\n", next)
+	return err
+}
+
+func stateSays(state string) string {
+	switch state {
+	case desk.CardReady:
+		return "ready to lock"
+	case desk.CardReadFirst:
+		return "read its test files first"
+	case desk.CardBlocked:
+		return "blocked"
+	case desk.CardLocked:
+		return "locked"
+	case desk.CardSuperseded:
+		return "out of date"
+	}
+	return printable(state, false)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// confirm locks the specs of the cards a person names, or of every ready
+// card, as that person: it shows what it locks and asks first.
+func (d *deskCLI) confirm(args []string) error {
+	set, cfgFlag := d.flags("confirm")
+	problem := set.String("problem", "", "the problem")
+	ready := set.Bool("ready", false, "lock every ready card in the queue")
+	yes := set.Bool("yes", false, "lock without asking")
+	note := set.String("note", "", "why, in a few words; it goes on each lock")
+	tokenFile := set.String("token-file", "", "your own Flyerbase token, - for stdin")
+	deskURL := set.String("desk", "", "the desk (default: the one your agent signed in to)")
+	asJSON := set.Bool("json", false, "print the desk's answer as JSON")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	ids := set.Args()
+	switch {
+	case *problem == "":
+		return errors.New("-problem is required")
+	case len(ids) == 0 && !*ready:
+		return errors.New("name the cards to lock, or pass -ready to lock every ready one")
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	endpoint, err := d.lockingDesk(path, *deskURL)
+	if err != nil {
+		return err
+	}
+	if !*yes && d.tokenFromStdin(*tokenFile) {
+		return errors.New("your token would come from stdin, where confirm asks before it locks: give it with -token-file or $FLYERBASE_TOKEN, or pass -yes")
+	}
+	token, err := d.secret(*tokenFile, "FLYERBASE_TOKEN", "Flyerbase token")
+	if err != nil {
+		return err
+	}
+	person, err := personOf(token)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	call := func(tool string, in, out any) error { return d.callAs(ctx, endpoint, token, tool, in, out) }
+
+	var q desk.Queue
+	if err := call(desk.ToolLocks, desk.ProblemIn{Problem: *problem}, &q); err != nil {
+		return err
+	}
+	picked, err := d.pick(q, *problem, ids, *ready, call)
+	if err != nil {
+		return err
+	}
+	if len(picked) == 0 {
+		_, err := fmt.Fprintf(d.stdout, "Nothing to lock: no card of problem %s is ready for you.\n", printable(*problem, false))
+		return err
+	}
+	opened, err := loadOpened(path)
+	if err != nil {
+		return err
+	}
+	cs := make([]desk.Confirmation, 0, len(picked))
+	for _, c := range picked {
+		cf, err := confirmation(c, opened.Cards[c.Card].Files, *problem)
+		if err != nil {
+			return err
+		}
+		cs = append(cs, cf)
+	}
+
+	_, _ = fmt.Fprintf(d.stderr, "Lock %d %s of problem %s as %s:\n", len(cs), plural(len(cs), "spec", "specs"),
+		printable(*problem, false), printable(person, false))
+	tw := tabwriter.NewWriter(d.stderr, 0, 4, 2, ' ', 0)
+	for i, c := range picked {
+		seen := ""
+		if n := len(cs[i].Opened); n > 0 {
+			seen = fmt.Sprintf("you opened its %d test %s", n, plural(n, "file", "files"))
+		}
+		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", printable(c.Task, false), printable(c.Risk, false), printable(c.Card, false),
+			printable(c.TaskTitle, false), seen)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if !*yes {
+		ok, err := d.ask("Lock them? [y/N] ")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			_, err := fmt.Fprintln(d.stdout, "Locked nothing.")
+			return err
+		}
+	}
+
+	var out desk.Confirmed
+	if err := call(desk.ToolConfirm, desk.ConfirmIn{Problem: *problem, Cards: cs, Note: *note}, &out); err != nil {
+		return err
+	}
+	if *asJSON {
+		return d.printJSON(out)
+	}
+	var locked, already []string
+	for _, c := range picked {
+		switch {
+		case slices.Contains(out.Already, c.Card):
+			already = append(already, printable(c.Task, false))
+		case slices.ContainsFunc(out.Locks, func(p string) bool { return strings.HasPrefix(p, "locks/"+c.Card+"-") }):
+			locked = append(locked, printable(c.Task, false))
+		}
+	}
+	if len(locked) > 0 {
+		_, _ = fmt.Fprintf(d.stdout, "Locked %d %s of problem %s, so agents can take %s: %s.\n", len(locked), plural(len(locked), "spec", "specs"),
+			printable(*problem, false), plural(len(locked), "its task", "their tasks"), strings.Join(locked, ", "))
+	}
+	if len(already) > 0 {
+		_, _ = fmt.Fprintf(d.stdout, "You had locked these already: %s.\n", strings.Join(already, ", "))
+	}
+	return nil
+}
+
+// pick finds the cards to confirm: every ready one that isn't the
+// person's own, with -ready, and the ones named, which aren't in the queue
+// when they are locked or out of date.
+func (d *deskCLI) pick(q desk.Queue, problem string, ids []string, ready bool, call func(string, any, any) error) ([]desk.QueueCard, error) {
+	var picked []desk.QueueCard
+	seen := map[string]bool{}
+	if ready {
+		for _, c := range q.Cards {
+			if c.State != desk.CardReady {
+				continue
+			}
+			if c.Yours {
+				_, _ = fmt.Fprintf(d.stderr, "Leaving out task %s: you wrote its spec, so another of the problem's lockers locks it.\n", printable(c.Task, false))
+				continue
+			}
+			seen[c.Card] = true
+			picked = append(picked, c)
+		}
+	}
+	inQueue := map[string]desk.QueueCard{}
+	for _, c := range q.Cards {
+		if c.Card != "" {
+			inQueue[c.Card] = c
+		}
+	}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		c, ok := inQueue[id]
+		if !ok {
+			var v desk.CardView
+			if err := call(desk.ToolCard, desk.CardIn{Card: id}, &v); err != nil {
+				return nil, err
+			}
+			if v.Body.Problem != problem {
+				return nil, fmt.Errorf("card %s is for problem %s, not %s", printable(id, false), printable(v.Body.Problem, false), printable(problem, false))
+			}
+			c = v.QueueCard
+		}
+		picked = append(picked, c)
+	}
+	return picked, nil
+}
+
+// confirmation is a person's yes to one card, with the test files they
+// opened. It refuses here what the desk would refuse, before anything is
+// asked or sent.
+func confirmation(c desk.QueueCard, opened []string, problem string) (desk.Confirmation, error) {
+	id := printable(c.Card, false)
+	switch {
+	case c.Yours:
+		return desk.Confirmation{}, fmt.Errorf("you wrote spec %s of task %s, so another of the problem's lockers locks it", printable(c.Spec, false), printable(c.Task, false))
+	case c.State == desk.CardBlocked:
+		return desk.Confirmation{}, fmt.Errorf("card %s blocks the lock: flyerbase desk card -card %s says what the check found", id, id)
+	case c.State == desk.CardSuperseded:
+		return desk.Confirmation{}, fmt.Errorf("card %s is out of date: see flyerbase desk locks -problem %s", id, printable(problem, false))
+	}
+	cf := desk.Confirmation{Card: c.Card, CardHash: c.Hash}
+	for _, f := range c.TestFiles {
+		if slices.Contains(opened, f) {
+			cf.Opened = append(cf.Opened, f)
+		}
+	}
+	if c.Risk != problems.RiskLow && len(cf.Opened) < len(c.TestFiles) {
+		return desk.Confirmation{}, fmt.Errorf("card %s is %s risk: read its test files first with flyerbase desk card -card %s", id, printable(c.Risk, false), id)
+	}
+	return cf, nil
+}
+
+// lockingDesk is the desk to lock on: the one named, else the one the
+// person's agent signed in to.
+func (d *deskCLI) lockingDesk(path, named string) (string, error) {
+	if named != "" {
+		return deskEndpoint(named)
+	}
+	c, err := loadDeskConfig(path)
+	if err != nil {
+		return "", fmt.Errorf("name the desk with -desk (%w)", err)
+	}
+	return c.Desk, nil
+}
+
+// tokenFromStdin says whether secret would read the token from stdin
+// other than from a terminal.
+func (d *deskCLI) tokenFromStdin(file string) bool {
+	switch {
+	case file == "-":
+		return true
+	case file != "" || d.getenv("FLYERBASE_TOKEN") != "":
+		return false
+	}
+	f, ok := d.stdin.(*os.File)
+	return !ok || !term.IsTerminal(int(f.Fd()))
+}
+
+// ask asks a yes or no question, no unless the answer is y or yes.
+func (d *deskCLI) ask(prompt string) (bool, error) {
+	_, _ = fmt.Fprint(d.stderr, prompt)
+	line, err := bufio.NewReader(d.stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes", nil
+}
+
+// personOf reads whom a person's own token names, without checking it,
+// which the desk does. Any token but a person's is refused here, before it
+// goes anywhere: locking is a person's act.
+func personOf(token string) (string, error) {
+	var cl struct {
+		Sub  string `json:"sub"`
+		Kind string `json:"kind"`
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", errors.New("your Flyerbase token isn't a JWT")
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err == nil {
+		err = json.Unmarshal(b, &cl)
+	}
+	if err != nil {
+		return "", fmt.Errorf("your Flyerbase token: %w", err)
+	}
+	if cl.Kind != "" && cl.Kind != auth.KindUser || strings.HasPrefix(cl.Sub, auth.ClientPrefix) {
+		return "", fmt.Errorf("that is a token for %s, and only a person locks a spec: confirm takes your own Flyerbase token, not your agent's",
+			cmpOr(printable(cl.Kind, false), "an agent"))
+	}
+	if cl.Sub == "" {
+		return "", errors.New("your Flyerbase token names nobody")
+	}
+	return cl.Sub, nil
+}
+
+// callAs calls a desk tool with a person's own token, for this call alone.
+func (d *deskCLI) callAs(ctx context.Context, endpoint, token, tool string, in, out any) error {
+	bt := &bearerTransport{token: token, base: d.transport}
+	err := d.callOnce(ctx, endpoint, bt, tool, in, out)
+	switch {
+	case bt.unauthorized.Load():
+		return fmt.Errorf("the desk refused your token, which may have lapsed: get a fresh one and try again (%w)", err)
+	case err != nil && !errors.Is(err, errDeskRefused) && strings.Contains(err.Error(), "unknown tool"):
+		return fmt.Errorf("the desk offers %s only to a person signed in as themselves, and took this token for someone else's (%w)", tool, err)
+	}
+	return err
+}
+
+func (d *deskCLI) printJSON(v any) error {
+	enc := json.NewEncoder(d.stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// openedFile records, on the person's machine, the cards whose test files
+// card showed them, for confirm to tell the desk. It is kept beside the
+// tokens, in a file of its own, so that writing it never races a renewal.
+type openedFile struct {
+	Cards map[string]openedCard `json:"cards"`
+}
+
+type openedCard struct {
+	Files []string  `json:"files"`
+	At    time.Time `json:"at"`
+}
+
+// maxOpened is how many cards the record keeps, the newest.
+const maxOpened = 200
+
+func openedPath(config string) string {
+	return strings.TrimSuffix(config, filepath.Ext(config)) + ".opened.json"
+}
+
+func loadOpened(config string) (openedFile, error) {
+	o := openedFile{Cards: map[string]openedCard{}}
+	p := openedPath(config)
+	b, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return o, nil
+	}
+	if err != nil {
+		return o, err
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return o, fmt.Errorf("%s: %w", p, err)
+	}
+	if o.Cards == nil {
+		o.Cards = map[string]openedCard{}
+	}
+	return o, nil
+}
+
+func noteOpened(config, card string, files []string, now time.Time) error {
+	o, err := loadOpened(config)
+	if err != nil {
+		return err
+	}
+	o.Cards[card] = openedCard{Files: files, At: now.UTC()}
+	for len(o.Cards) > maxOpened {
+		oldest := ""
+		for id, c := range o.Cards {
+			if oldest == "" || c.At.Before(o.Cards[oldest].At) {
+				oldest = id
+			}
+		}
+		delete(o.Cards, oldest)
+	}
+	b, err := json.MarshalIndent(o, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writePrivate(openedPath(config), b)
+}
