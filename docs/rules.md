@@ -20,8 +20,28 @@ files. When it loads:
 
 The service polls the directory, or reloads on SIGHUP. A ruleset that fails
 validation is logged and ignored, and the live one keeps serving. Releasing new
-rules is an atomic pointer swap. Signed OCI bundles and staged rollout are
-phase 3 (#24).
+rules is an atomic pointer swap. Staged rollout (shadow, then canary) is in
+[rollouts](rollouts.md).
+
+### Bundles
+
+A ruleset can be published as an OCI artifact, so it lives in a registry
+next to the images, pinned by digest:
+
+```sh
+flyerbase ruleset push examples/quickstart/rules us-east1-docker.pkg.dev/acme/rules/quickstart:main
+# us-east1-docker.pkg.dev/acme/rules/quickstart@sha256:3f…  rs-283b0796a7d6
+flyerbase ruleset pull us-east1-docker.pkg.dev/acme/rules/quickstart@sha256:3f… ./rules
+```
+
+The artifact is one tar layer of the ruleset's `.cedarschema`, `.cedar` and
+`.json` files, and its manifest names the revision in the
+`dev.flyerbase.ruleset.revision` annotation. `pull` only takes a digest,
+writes only those file types into an empty directory, validates the
+ruleset, and refuses it unless the files hash to the revision the manifest
+names. The same files always push to the same digest. Signing bundles, and
+having the rules engine fetch and verify them for a rollout, come next
+(#476).
 
 ## API
 
