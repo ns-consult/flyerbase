@@ -138,6 +138,9 @@ type WriteResult struct {
 	Version  uint64 `json:"version"`
 	EventID  string `json:"eventId"`
 	Revision string `json:"rulesetRevision"`
+	// TransformResults has each transform's result, in order: the field's
+	// new value, or null for arrayUnion and arrayRemove.
+	TransformResults []any `json:"transformResults,omitempty"`
 }
 
 // Get reads a document. If minVersion > 0 the read waits until the
@@ -178,7 +181,8 @@ func (a *API) Set(ctx context.Context, p Principal, docPath string, data map[str
 }
 
 // Update changes the fields in mask, taking values from data. A field in the
-// mask but absent from data is removed.
+// mask but absent from data is removed. Mask entries may be dotted paths
+// into nested maps.
 func (a *API) Update(ctx context.Context, p Principal, docPath string, data map[string]any, mask []string, ifVersion uint64, tp string) (WriteResult, error) {
 	if len(mask) == 0 {
 		mask = slices.Sorted(maps.Keys(data))
@@ -208,9 +212,14 @@ type writeOp struct {
 	kind        string
 	data        map[string]any
 	mask        []string
+	transforms  []Transform
 	expect      uint64
 	traceparent string
 }
+
+// opMerge writes the fields in mask, as an update does, creating the
+// document when it does not exist (Firestore's set with merge).
+const opMerge = "merge"
 
 func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp) (_ WriteResult, err error) {
 	ctx, span := tracer.Start(ctx, "dataapi.write", trace.WithAttributes(
@@ -230,7 +239,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	}
 	seq = a.apiVersion(docPath, seq)
 	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))
-	return WriteResult{Path: docPath, Version: seq, EventID: w.ev.ID, Revision: w.revision}, nil
+	return WriteResult{Path: docPath, Version: seq, EventID: w.ev.ID, Revision: w.revision, TransformResults: w.results}, nil
 }
 
 // prepared is an authorized write, ready to append.
@@ -239,6 +248,7 @@ type prepared struct {
 	ev       *event.Event
 	version  uint64 // the document's current log sequence, the append's precondition
 	revision string
+	results  []any // the transforms' results
 }
 
 // prepare reads the document's current state from the log, checks the
@@ -273,6 +283,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		old = dd.New
 	}
 
+	if err := checkTransforms(op.transforms, op.mask); err != nil {
+		return prepared{}, err
+	}
 	typ, action, next, mask := op.kind, "", map[string]any(nil), op.mask
 	switch op.kind {
 	case event.DocumentCreated:
@@ -293,13 +306,13 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		}
 		action = "update"
 		next = maps.Clone(old)
-		for _, f := range mask {
-			if v, ok := op.data[f]; ok {
-				next[f] = v
-			} else {
-				delete(next, f)
-			}
+		applyMask(next, op.data, mask)
+	case opMerge:
+		typ, action, next = event.DocumentUpdated, "update", maps.Clone(old)
+		if !exists {
+			typ, action, next = event.DocumentCreated, "create", map[string]any{}
 		}
+		applyMask(next, op.data, mask)
 	case event.DocumentDeleted:
 		if !exists {
 			return prepared{}, ErrNotFound
@@ -311,6 +324,25 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		}
 		// No old fields: the point is that the log stops holding them.
 		action, old = "erase", nil
+	}
+
+	// Transforms apply last, at the event's time, to the proposed document.
+	now := time.Now().UTC()
+	var results []any
+	if len(op.transforms) > 0 {
+		if next == nil {
+			return prepared{}, fmt.Errorf("%w: a %s takes no transforms", ErrBadInput, action)
+		}
+		if action == "create" {
+			next = maps.Clone(next)
+		}
+		results = applyTransforms(next, op.transforms, now)
+	}
+	switch {
+	case op.kind == "set" && action == "update":
+		mask = changedFields(old, next)
+	case action == "update":
+		mask = topLevel(mask, op.transforms)
 	}
 
 	// Create authorizes the proposed document; update and delete authorize
@@ -354,6 +386,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
+	ev.Time = now
 	ev.RulesetRevision = dec.Revision
 	ev.PartitionKey = docPath
 	a.govern(ev, docPath)
@@ -363,7 +396,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	if typ == event.DocumentCreated {
 		a.domain(ev, docPath, next)
 	}
-	return prepared{path: docPath, ev: ev, version: seq, revision: dec.Revision}, nil
+	return prepared{path: docPath, ev: ev, version: seq, revision: dec.Revision, results: results}, nil
 }
 
 func (a *API) authorize(ctx context.Context, p Principal, action, docPath string, doc map[string]any, rctx map[string]any) error {
