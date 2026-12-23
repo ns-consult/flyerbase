@@ -81,6 +81,33 @@ verifier's verdict and findings, and why a worker released it.
 
 ![A swarm with a lead and a verifier](assets/console-lead.png)
 
+### Needs you
+
+The overview opens with what is waiting on a person, across every swarm,
+most urgent first: tasks that need you (an `attention` field, a worker who
+released a task as `spec_seems_wrong`, or a rejected task), a swarm that has
+used 80% or more of its budget window, and runs that failed or ran out of
+tokens. Each line says why and links to the task or the swarm; a task link
+opens the swarm page with that task picked. When nothing needs you, it says
+so in one line.
+
+In the public view (signed out), the same list is titled **Waiting on the
+owner**, the map says "waiting on the owner" instead of "needs you", and
+every control that changes something (launch, stop, add a task) is left out.
+The server refuses those requests from anyone but the owner either way.
+
+### Add a task by hand
+
+With runs on (`console.runs.enabled`), the swarm page has **Add a task**.
+Give what should be true when it's done, the role that does it, its area on
+the map, the goal it belongs to, the tasks it waits for and the test that
+proves it. The console posts it open on the board as the operator, like a
+run's goal, so a member with that role picks it up; the test goes in the
+brief as `checks`, for the worker and the verifier. The map shows it at
+once.
+
+![Needs you on the overview](assets/console-needs-you.png)
+
 ### The map
 
 The swarm page opens with a map of the work. A swarm with a lead or a
@@ -169,6 +196,7 @@ The page is built on a small JSON API, which is also handy from scripts:
 | `GET /api/swarms/{name}/live` | `text/event-stream` of activity lines |
 | `POST /api/swarms/{name}/runs` | Launch a run: `{"goal", "doneWhen", "role", "tokens"}` |
 | `POST /api/runs/{run}/stop` | Stop a run |
+| `POST /api/swarms/{name}/tasks` | Add a task by hand: `{"topic", "role", "area", "parent", "dependsOn", "check"}` |
 
 The two writes need the header `X-Flyerbase-Console: 1` and refuse another
 origin, so a web page can't use a port-forwarded console behind your back.

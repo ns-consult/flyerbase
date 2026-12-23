@@ -16,6 +16,18 @@ const mapStates = {
 };
 const mapOrder = ["verified", "done", "checking", "working", "open", "attention"];
 
+// needsWho is who a task that needs a person is waiting on: "you" for the
+// owner, "the owner" in the public view, where nobody looking can fix it.
+let needsWho = "you";
+function viewAsVisitor(visitor) {
+  needsWho = visitor ? "the owner" : "you";
+  mapStates.attention = visitor ? "Waiting on the owner" : "Needs you";
+}
+function needsLine(count) {
+  if (needsWho === "you") return `${count === 1 ? "needs" : "need"} you`;
+  return `${count === 1 ? "is" : "are"} waiting on the owner`;
+}
+
 function attentionOf(t) {
   if (t.attention) return t.attention.reason || "needs a person";
   if (t.release && t.release.reason === "spec_seems_wrong") return `${t.release.agent || "a worker"} says the spec seems wrong`;
@@ -63,7 +75,7 @@ function summaryLine(counts, total, paceText) {
   const busy = [counts.working && `${counts.working} being worked`, counts.checking && `${counts.checking} being checked`,
     counts.open && `${counts.open} open`].filter(Boolean);
   if (busy.length) parts.push(busy.join(", ") + ".");
-  if (counts.attention) parts.push(`${counts.attention} ${counts.attention === 1 ? "needs" : "need"} you.`);
+  if (counts.attention) parts.push(`${counts.attention} ${needsLine(counts.attention)}.`);
   if (paceText) parts.push(paceText);
   return parts.join(" ");
 }
@@ -123,7 +135,7 @@ class TaskMap {
       return el("div", { class: "area" },
         el("h4", {}, name, el("span", { text: `${fin} of ${items.length}` })),
         el("div", { class: "tiles" }, items.map(({ t, st }) => {
-          const who = st === "working" && t.claim ? t.claim.agent : st === "attention" ? "needs you" : mapStates[st].toLowerCase();
+          const who = st === "working" && t.claim ? t.claim.agent : st === "attention" ? needsLine(1) : mapStates[st].toLowerCase();
           const b = el("button", { type: "button", class: `tile s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
             "aria-pressed": this.picked === t.id ? "true" : "false", title: `${t.topic || t.id}: ${mapStates[st]}` },
             el("b", { text: t.topic || t.id }), el("span", { text: who }));
@@ -248,7 +260,20 @@ class TaskMap {
         return card("worker", "WORKER", w, [on ? "on " + (on.topic || on.id) : ""], p.x, p.y, NW); }),
     ].filter(Boolean);
     box.append(svg, ...cards, ...nodes, ...labels);
-    return el("div", { class: "graphscroll" }, box);
+    // Shrink the whole graph to fit the panel, down to 70%, so the verifier
+    // stays in view on a laptop; past that it scrolls sideways.
+    const fit = el("div", { class: "graphfit" }, box);
+    const scroll = el("div", { class: "graphscroll" }, fit);
+    const size = () => {
+      const avail = scroll.clientWidth - 24;
+      const k = avail > 0 ? Math.max(0.7, Math.min(1, avail / W)) : 1;
+      box.style.transform = k < 1 ? `scale(${k})` : "";
+      fit.style.width = W * k + "px"; fit.style.height = H * k + "px";
+    };
+    if (this.fitter) this.fitter.disconnect();
+    this.fitter = new ResizeObserver(size);
+    this.fitter.observe(scroll);
+    return scroll;
   }
 
   detail(t) {
@@ -270,7 +295,7 @@ class TaskMap {
       el("div", { class: "row" }, el("span", { class: "chip s-" + st, text: mapStates[st] }), t.role && el("span", { class: "muted", text: "role " + t.role })),
       el("h3", { text: t.topic || t.id }),
       brief && el("p", { class: "muted", text: String(brief) }),
-      why && el("div", { class: "why" }, el("b", { text: "Why it needs you" }), el("span", { text: why }), fix && el("span", { text: "Suggested fix: " + fix })),
+      why && el("div", { class: "why" }, el("b", { text: needsWho === "you" ? "Why it needs you" : "Why it waits on the owner" }), el("span", { text: why }), fix && el("span", { text: "Suggested fix: " + fix })),
       el("ul", {}, lines.map((l) => el("li", { text: l }))),
       t.result != null && el("div", { class: "mono muted", text: JSON.stringify(t.result).slice(0, 240) }));
   }

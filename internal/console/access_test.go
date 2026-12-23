@@ -8,12 +8,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/agent"
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/siteauth"
 	"github.com/ns-consult/flyerbase/internal/siteauth/siteauthtest"
+	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
 // publicFixture is the console on the internet: sign-in on, runs on.
@@ -180,5 +183,53 @@ func TestPublicActivity(t *testing.T) {
 	a = publicActivity(Activity{Kind: "board", Agent: "uid-9", Text: "removed boards/x"}, agents)
 	if a.Agent != aPerson || a.Text != "a task was removed" {
 		t.Fatalf("board = %+v", a)
+	}
+}
+
+// Only the owner may add a task by hand; visitors aren't offered the form.
+func TestOnlyOwnerAddsTasks(t *testing.T) {
+	f, iss, url := publicFixture(t)
+	log, err := commitlog.NewSharded(f.js, subject.Scope{Project: "demo", Env: "dev", Database: "default"}, 1, 5*time.Second, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.BoardLog = log
+	add := func(c *http.Client) int {
+		req, _ := http.NewRequest(http.MethodPost, url+"/api/swarms/triage/tasks", strings.NewReader(`{"topic":"Weekend flyers parse","role":"check"}`))
+		req.Header.Set(ConsoleHeader, "1")
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	var o Overview
+	getAs(t, http.DefaultClient, url+"/api/overview", &o)
+	if o.AddTasks {
+		t.Fatal("visitor is offered adding tasks")
+	}
+	if code := add(http.DefaultClient); code != http.StatusForbidden {
+		t.Fatalf("visitor add: %d", code)
+	}
+	iss.As("owner@example.com", true)
+	owner, _ := siteauthtest.SignIn(t, url)
+	getAs(t, owner, url+"/api/overview", &o)
+	if !o.AddTasks {
+		t.Fatal("owner is not offered adding tasks")
+	}
+	if code := add(owner); code != http.StatusCreated {
+		t.Fatalf("owner add: %d", code)
+	}
+	var d SwarmDetail
+	getAs(t, owner, url+"/api/swarms/triage", &d)
+	n := 0
+	for _, x := range d.Board {
+		if x.Topic == "Weekend flyers parse" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("added task on the board %d times", n)
 	}
 }
