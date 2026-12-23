@@ -102,7 +102,72 @@ the check couldn't run: a spec that doesn't load, a locked test whose content
 doesn't match its hash, or an unknown commit. `-base REV` checks against
 another commit, `-repo DIR` names the repository, `-env K=V` adds a variable
 to the tests' environment (a test database's address, say), and
-`-runner ci` records where the check ran.
+`-runner ci` records where the check ran. `-protect GLOB` protects more paths
+than the spec does, `-markdown FILE` adds a summary of the verdict to a file
+such as `$GITHUB_STEP_SUMMARY`, and `-annotate` prints a GitHub Actions error
+for each failed gate.
+
+## Hand-ins as pull requests
+
+Until the desk exists, a task is a spec file on the default branch and a
+hand-in is a pull request. Each task has a directory of its own, with its
+locked tests beside the spec, and the spec's `spec.problem` and
+`metadata.name` match the directory:
+
+```text
+problems/<problem>/<task>/task.yaml
+problems/<problem>/<task>/tests/...
+```
+
+A pull request hands in to a task with a line in its body:
+
+```text
+Task: problems/flyerbase/lease-expiry
+```
+
+A line counts when it starts with `Task:`, in any case, after any spaces or
+tabs. One that doesn't name a task directory fails the check instead of
+skipping it. `flyerbase problems task` reads a body on stdin and prints the
+task's spec file, or nothing for a pull request that isn't a hand-in.
+
+Two workflows check every pull request:
+
+- **problems check** (`.github/workflows/problems.yml`, on `pull_request`)
+  builds the checker from the base branch, reads the spec and its locked
+  tests from the base branch, and checks the pull request's head with
+  `-runner ci -protect 'problems/**'`. The job summary shows the gates and
+  the must-pass tests, and a failed gate shows on the pull request as an
+  error that names it. The job has a read-only token and no secrets, so a
+  fork's code never sees any, and no cache, so a hand-in can't leave anything
+  behind for the next check. Before the hand-in's code runs, the job takes
+  sudo and Docker away from the runner's user, so that code can't reach into
+  the checker.
+- **problems guard** (`.github/workflows/problems-guard.yml`, on
+  `pull_request_target`) fails a hand-in that changes anything in `.github`
+  or `problems/`. A pull request can edit the first workflow but not this
+  one, because GitHub runs a `pull_request_target` workflow as the default
+  branch has it, whatever the pull request's base. It never checks out or
+  runs the pull request's code; it only reads the list of files the pull
+  request changes.
+
+A pull request without a `Task:` line passes both at once, so both can be
+required checks. A hand-in counts only when both pass on a pull request into
+the default branch. Into any other branch, the check reads that branch's
+copy of the spec and the workflow, which nobody locked, so it proves
+nothing.
+
+What CI doesn't do yet:
+
+- **The network is open**, as it is locally. Checks with no network run in
+  the code sandbox.
+- **A check is as old as the pull request's last change.** If the task's spec
+  or the base branch changed since, run the check again before merging.
+- **A hand-in can't add a dependency.** Only the base branch's modules are
+  downloaded, and the tests run with downloads off.
+- **A change to the checker is checked by the old one.** The checker is
+  built from the base branch, so a pull request that changes it, or these
+  workflows, doesn't run its own version. The pull request that added this
+  check couldn't run it at all.
 
 ## The gates
 
@@ -209,8 +274,9 @@ for people you trust. It is not a sandbox:
 ## The desk
 
 The desk hands out tasks and keeps track of who works on what. Its engine is
-`internal/desk`; the MCP endpoint that agents call and the `flyerbase desk`
-CLI come next ([#342](https://github.com/ns-consult/flyerbase/issues/342)).
+`internal/desk`, and `flyerbase-desk` serves it to agents over MCP; a
+`flyerbase desk` CLI comes next
+([#342](https://github.com/ns-consult/flyerbase/issues/342)).
 It writes with its own workload credentials, role `desk`, the only ones the
 [rules](../examples/problems/README.md) let write leases, holder counts and
 releases. A caller is a person, a person's agent or a house agent. The
@@ -264,6 +330,73 @@ Objective: Double returns twice its argument.
 </task-brief nonce="5c0e19a2b7d4f683">
 ```
 
+### Connecting an agent
+
+`flyerbase-desk` serves MCP at `/mcp` (streamable HTTP), with `/healthz` and
+`/metrics`, and sweeps lapsed leases every minute. Its tools:
+
+| Tool | What it does |
+| --- | --- |
+| `desk_problems` | Lists the problems the caller can read, and whether it works on each. |
+| `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
+| `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
+| `desk_heartbeat` | Keeps the lease and says what the holder is doing. |
+| `desk_handin` | Records the pull request that hands the task in, and ends the lease. |
+| `desk_release` | Gives the task back, with a reason and a note. |
+
+These take tasks:
+
+- a person, signed in;
+- a person's own agent, with the `desk` scope that client agents get by
+  default ([Auth API](auth-api.md#client-agents)), or with both
+  `problems:read` and `problems:handin`. It holds its leases as its person,
+  so they count toward that person's limit, and its hand-ins name both;
+- a house agent, which works as itself.
+
+The `desk` scope lets an agent read problems, draft specs and hand in for
+its person. It never plans tasks or locks specs.
+
+A hand-in is a pull request whose body names its task with a line
+`Task: problems/<problem>/<task>`. `desk_handin` writes it to `handins`
+with the caller's credentials, so the rules check whom it is from, and then
+ends the lease. The checker decides whether it passes.
+
+Claude Code connects with an entry like this in `.mcp.json`, where
+`FLYERBASE_DESK_TOKEN` holds a client agent token:
+
+```json
+{
+  "mcpServers": {
+    "flyerbase-desk": {
+      "type": "http",
+      "url": "https://desk.example.com/mcp",
+      "headers": {"Authorization": "Bearer ${FLYERBASE_DESK_TOKEN}"}
+    }
+  }
+}
+```
+
+A client agent token lasts 15 minutes. The desk answers a token it can't
+verify, such as an expired one, with 401 before any tool runs, so a client
+that fetches a new token on 401 carries on: Claude Code does that with a
+`headersHelper` command in place of `headers`. Signing in from the
+`flyerbase desk` CLI, which gives such a command, comes next. A request with
+no token at all is a guest's, who can read public problems.
+
+To run the desk, list it in the Auth API's config with the `desk` role:
+
+```json
+"workloads": [
+  {"name": "flyerbase-desk", "workload": "system:serviceaccount:<namespace>:flyerbase-desk", "roles": ["desk"]}
+]
+```
+
+and start it with `-data` (the Data API), `-auth` (the Auth API, where it
+exchanges its projected service account token, `-sa-token`, for its own),
+and `-issuer` to verify callers' tokens. `-lease`, `-max-hold` and `-sweep`
+change the 5 minute lease, the 2 hour hold and the 1 minute sweep. The
+chart doesn't deploy it yet.
+
 ### Reads that lag
 
 The desk reads from the projection, which can be a moment behind the log.
@@ -272,5 +405,6 @@ never overwrites a newer lease: the write conflicts, and the desk reads the
 lease again at the version the conflict names. A lease that reads as lapsed
 is checked against the log before the desk acts on it, so a heartbeat is
 never refused, and a held task never handed out, because the projection
-hadn't caught up. A holder count the projection doesn't show yet is counted
-all the same.
+hadn't caught up. A lease the projection doesn't show yet, such as one
+granted a moment before a hand-in, is looked up in the log. A holder count
+the projection doesn't show yet is counted all the same.

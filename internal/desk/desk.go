@@ -189,12 +189,15 @@ func (d *Desk) problem(ctx context.Context, id string) (problem, error) {
 		}
 		return problem{}, err
 	}
-	m := doc.Data
+	return problemOf(id, doc.Data), nil
+}
+
+func problemOf(id string, m map[string]any) problem {
 	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), houseAgents: strs(m, "houseAgents"), maxLeases: 5}
 	if n, ok := m["maxLeases"].(float64); ok && n >= 1 {
 		p.maxLeases = int(n)
 	}
-	return p, nil
+	return p
 }
 
 // works says whether c may take the problem's tasks.
@@ -372,7 +375,7 @@ func (d *Desk) claim(ctx context.Context, p problem, c Caller, cd candidate, now
 	hp := holderPath(p.id, h)
 	hw := dataapi.BatchWrite{Op: "update", Path: hp, Transforms: []dataapi.Transform{{Field: "claimed", Op: "increment", Value: 1}}}
 	if !counted {
-		if _, err := d.get(ctx, hp, 0); status(err) == 404 {
+		if _, err := d.Data.Get(ctx, hp); status(err) == 404 {
 			hw = dataapi.BatchWrite{Op: "create", Path: hp, Data: map[string]any{"problem": p.id, "holder": h, "claimed": 1, "released": 0}}
 		} else if err != nil {
 			return Lease{}, err
@@ -472,6 +475,19 @@ func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string) er
 	})
 }
 
+// Held returns the caller's live lease on task.
+func (d *Desk) Held(ctx context.Context, c Caller, task string) (Lease, error) {
+	var held Lease
+	err := d.onHeld(ctx, c, task, func(l Lease) error {
+		if lapsed, why := l.lapsed(d.now(), d.lease()); lapsed {
+			return fmt.Errorf("%w (%s): ask for the next task", ErrLapsed, why)
+		}
+		held = l
+		return nil
+	})
+	return held, err
+}
+
 // Finish ends the caller's lease because it handed the task in.
 func (d *Desk) Finish(ctx context.Context, c Caller, task, note string) error {
 	return d.onHeld(ctx, c, task, func(l Lease) error {
@@ -488,6 +504,20 @@ func (d *Desk) Sweep(ctx context.Context, problemID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return d.sweep(ctx, docs)
+}
+
+// SweepAll releases every lapsed lease on every problem, as Sweep does for
+// one. The desk runs it on a timer.
+func (d *Desk) SweepAll(ctx context.Context) (int, error) {
+	docs, err := d.Data.Query(ctx, query.Query{Collection: "leases"})
+	if err != nil {
+		return 0, err
+	}
+	return d.sweep(ctx, docs)
+}
+
+func (d *Desk) sweep(ctx context.Context, docs []dataapi.Doc) (int, error) {
 	now, n := d.now(), 0
 	for _, doc := range docs {
 		l := d.leaseOf(doc)
@@ -554,15 +584,21 @@ func (d *Desk) current(ctx context.Context, l Lease, now time.Time) (Lease, bool
 }
 
 // leaseOn reads the lease on task, once the projection has applied
-// minVersion. A lease granted a moment ago may not have reached the
-// projection yet, so a missing one is read again for a little while.
+// minVersion. The projection lags the log, so a lease granted a moment ago
+// may not be there yet: a missing one is checked against the log, and read
+// again at the version the log names.
 func (d *Desk) leaseOn(ctx context.Context, task string, minVersion uint64) (Lease, error) {
-	var doc dataapi.Doc
-	var err error
-	if minVersion > 0 {
-		doc, err = d.Data.GetAt(ctx, "leases/"+task, minVersion)
-	} else {
-		doc, err = d.get(ctx, "leases/"+task, 4)
+	p := "leases/" + task
+	doc, err := d.Data.GetAt(ctx, p, minVersion)
+	if status(err) == 404 {
+		err = d.Data.Check(ctx, dataapi.ReadVersion{Path: p})
+		path, v := conflict(err)
+		switch {
+		case err == nil:
+			return Lease{}, fmt.Errorf("%w: nobody holds task %s", ErrNotHolder, task)
+		case path == p && v > 0:
+			doc, err = d.Data.GetAt(ctx, p, v)
+		}
 	}
 	if status(err) == 404 {
 		return Lease{}, fmt.Errorf("%w: nobody holds task %s", ErrNotHolder, task)
@@ -571,24 +607,6 @@ func (d *Desk) leaseOn(ctx context.Context, task string, minVersion uint64) (Lea
 		return Lease{}, err
 	}
 	return d.leaseOf(doc), nil
-}
-
-// get reads a document, reading a missing one again up to retries times,
-// 50ms apart and then more.
-func (d *Desk) get(ctx context.Context, path string, retries int) (dataapi.Doc, error) {
-	wait := 50 * time.Millisecond
-	for i := 0; ; i++ {
-		doc, err := d.Data.Get(ctx, path)
-		if status(err) != 404 || i >= retries {
-			return doc, err
-		}
-		select {
-		case <-ctx.Done():
-			return doc, ctx.Err()
-		case <-time.After(wait):
-		}
-		wait *= 2
-	}
 }
 
 // graveyard lists how earlier attempts at a task ended, oldest first, read

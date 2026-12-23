@@ -42,7 +42,7 @@ func (a *API) principal(r *http.Request) (Principal, error) {
 
 // Handler serves the API under /v1/documents/{path...}.
 //
-//	GET    /v1/documents/{path}?minVersion=N   read
+//	GET    /v1/documents/{path}?minVersion=N   read (&consistency=strong)
 //	POST   /v1/documents/{collection}/{id}     create (fails if it exists)
 //	PUT    /v1/documents/{path}                set (If-Match: version optional)
 //	PATCH  /v1/documents/{path}?updateMask=a,b update fields
@@ -104,6 +104,18 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 			if minV, err = strconv.ParseUint(s, 10, 64); err != nil {
 				fail(w, ErrBadInput)
 				return
+			}
+		}
+		if c := r.URL.Query().Get("consistency"); c != "" {
+			if err := checkConsistency(c); err != nil {
+				fail(w, err)
+				return
+			}
+			if c == ConsistencyStrong {
+				if err := a.WaitStrong(ctx, docPath); err != nil {
+					fail(w, err)
+					return
+				}
 			}
 		}
 		d, err := a.Get(ctx, p, docPath, minV)

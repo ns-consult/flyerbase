@@ -70,8 +70,53 @@ cosign download attestation "$IMAGE" --predicate-type https://spdx.dev/Document 
 grype sbom:sbom.spdx.json
 ```
 
+## Checks in the cluster
+
+[Sigstore policy-controller](https://docs.sigstore.dev/policy-controller/overview/)
+(Argo CD app `image-policy`, namespace `cosign-system`) checks the signature
+of every image from the project's Artifact Registry repository when a pod,
+Deployment or Knative Service is admitted, against the same identity as
+`cosign verify` above ([the policy](../deploy/image-policy/flyerbase-images.yaml)).
+
+It is **warn-only** for now:
+
+- The policy has `mode: warn`: an unsigned image, or one signed by another
+  identity, is admitted with a warning.
+- Images no policy covers (upstream operators, NATS, Postgres, Keycloak,
+  Knative's queue-proxy) are admitted with a warning too
+  (`no-match-policy: warn`). They are not CI's images, so they are left out
+  of the policy rather than listed.
+- The webhooks fail open (`failurePolicy: Ignore`): a down webhook never
+  blocks a deploy.
+- Only namespaces labelled `policy.sigstore.dev/include: "true"` are
+  checked: `website` and `rollouts`, whose images are all pinned by digest.
+  policy-controller rewrites image tags to digests in the namespaces it
+  checks, which Argo CD would see as drift on an image pinned by tag, so
+  add a namespace only once its own images are pinned by digest.
+
+Why policy-controller and not Kyverno: it does only this, runs as one small
+pod, and checks only the namespaces that opt in. Kyverno 1.20 needs its new
+`ImageValidatingPolicy` API for this, and several controllers.
+
+To read the findings, look at the webhook's warnings. Argo CD shows them in
+a sync's result, `kubectl apply` prints them, and the webhook logs each one:
+
+```sh
+kubectl -n cosign-system logs deploy/image-policy-policy-controller-webhook | grep -i warn
+```
+
+The webhook's metrics (port 9090) are scraped by Prometheus, with the
+admission request counts.
+
+The webhook reads signatures from Artifact Registry as its Kubernetes
+service account, `cosign-system/image-policy-policy-controller-webhook`,
+which needs `roles/artifactregistry.reader` on the repository
+(flyerbase-infra `bootstrap/images.tf`). Without it every image gets a
+"could not fetch signatures" warning and nothing is refused.
+
+Switching to enforce mode is a follow-up, once warn mode has run clean.
+
 ## Not yet covered
 
-- The cluster does not refuse unsigned images yet. Enforcing signatures at
-  admission (Sigstore policy-controller or Kyverno) is a follow-up.
+- Unsigned images are reported in the cluster, not refused (see above).
 - No SLSA provenance attestation is attached yet.
