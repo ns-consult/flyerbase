@@ -53,7 +53,9 @@ func TestEvaluate(t *testing.T) {
 		{"create someone else's", bob, "create", "users/alice", nil, map[string]any{"name": "A", "role": "member"}, nil, false},
 		{"create as admin role", alice, "create", "users/alice", nil, map[string]any{"name": "A", "role": "admin"}, nil, false},
 		{"create with extra key", alice, "create", "users/alice", nil, map[string]any{"name": "A", "role": "member", "x": 1}, nil, false},
-		{"hidden fields are not keys", alice, "create", "users/alice", nil, map[string]any{"name": "A", "role": "member", "_fstypes": map[string]any{}}, nil, true},
+		// Value types live in the Data API's type map (ADR-0016), not in the
+		// document, so a field named like the old sidecar is a key like any other.
+		{"no field is hidden from keys", alice, "create", "users/alice", nil, map[string]any{"name": "A", "role": "member", "_fstypes": map[string]any{}}, nil, false},
 		{"update name", alice, "update", "users/alice", map[string]any{"name": "A", "role": "member"}, map[string]any{"name": "B", "role": "member"}, []string{"name"}, true},
 		{"update role", alice, "update", "users/alice", map[string]any{"name": "A", "role": "member"}, map[string]any{"name": "A", "role": "admin"}, []string{"role"}, false},
 		{"admin deletes a user", admin, "delete", "users/bob", map[string]any{"name": "b"}, nil, nil, true},

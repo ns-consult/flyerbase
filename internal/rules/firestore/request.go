@@ -12,10 +12,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
-// HiddenFields are stored alongside a document but are not part of it as
-// the app sees it, so keys() leaves them out.
-var HiddenFields = map[string]bool{"_fstypes": true}
-
 // ErrNoMatch means no match statement covers the path, so nothing is allowed.
 var ErrNoMatch = errors.New("no match statement covers the path")
 
@@ -192,9 +188,7 @@ func shapeDoc(doc map[string]any, ti *TypeInfo) map[string]any {
 	keys := make([]any, 0, len(doc))
 	names := make([]string, 0, len(doc))
 	for k := range doc {
-		if !HiddenFields[k] {
-			names = append(names, k)
-		}
+		names = append(names, k)
 	}
 	sort.Strings(names)
 	for _, k := range names {
