@@ -154,7 +154,7 @@ func startWith(t *testing.T, o options) stack {
 	addr2 := ""
 	g2 := grpc.NewServer()
 	if o.replica2 {
-		New(Config{Flyerbase: fb.URL, Emulator: o.emulator}).Register(g2)
+		New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator}).Register(g2)
 		lis2, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
