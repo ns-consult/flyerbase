@@ -109,7 +109,7 @@ final class FirestoreSmokeTests: XCTestCase {
     }
     defer { reg.remove() }
     try await events.wait(for: [], pending: false)
-    c.document("m2").setData(["n": 2])
+    c.document("m2").setData(["n": 2], completion: nil)
     try await events.wait(for: ["m2"], pending: true)
     try await events.wait(for: ["m2"], pending: false)
     try await c.document("m1").setData(["n": 1])
