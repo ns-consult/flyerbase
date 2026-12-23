@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
@@ -415,6 +416,83 @@ func covering(c problems.Card, attacks ...problems.AttackRecord) problems.Card {
 		c.Assistants = append(c.Assistants, problems.AssistantCheck{Attack: a.ID, Hash: a.Hash, Agent: a.Assistant, Model: a.Model})
 	}
 	return c
+}
+
+// A card gives the fakes that got past the spec's must-pass tests, in full,
+// from the attacks they came from: those that passed every gate and those
+// that only other tests caught. The ones the tests caught stay out, as do
+// those that say nothing about the tests, the writer's own, and any that
+// isn't the one the checker ran.
+func TestCardFakePatches(t *testing.T) {
+	w := attackWorld(t)
+	ctx := context.Background()
+	patch := func(name string) string {
+		return "diff --git a/calc/calc.go b/calc/calc.go\n+" + strings.TrimSuffix(name, "-twin") + "\n"
+	}
+	attack := func(a Assistant, names ...string) problems.AttackRecord {
+		t.Helper()
+		atk := problems.Attack{}
+		for _, n := range names {
+			atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: n, Kind: problems.FakeSpecialCase, Patch: patch(a.Agent + n)})
+		}
+		rec, err := w.attack(a, "s-t2", atk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	bobs, alices := attack(bobsAssistant, "passes", "passes-twin", "caught", "other-tests", "unbuilt"), attack(alicesAssistant, "passes")
+	check := func(rec problems.AttackRecord, name, gate string, caught, untested bool) problems.FakeCheck {
+		return problems.FakeCheck{Name: name, Attack: rec.ID, Patch: sum(patch(rec.Assistant + name)), Caught: caught, Untested: untested, Gate: gate}
+	}
+	c := testCard("p1", "t2", specBody("p1", "t2"), false, problems.RiskLow)
+	c.Fakes = []problems.FakeCheck{
+		{Name: "writers", Patch: sum("writers")},
+		check(bobs, "passes", "", false, false),
+		check(bobs, "caught", problems.GateMustPass, true, false),
+		check(bobs, "other-tests", problems.GateKeepPassing, true, false),
+		check(bobs, "unbuilt", problems.GateMustPass, false, true),
+		check(alices, "passes", "", false, false),
+		{Name: "caught", Attack: bobs.ID, Patch: sum("another patch")},
+	}
+	path, _ := w.card(covering(c, bobs, alices), "s-t2", w.now())
+	want := []FakePatch{
+		{Name: "passes", Attack: bobs.ID, Kind: problems.FakeSpecialCase, Patch: patch(bobs.Assistant + "passes")},
+		{Name: "other-tests", Attack: bobs.ID, Kind: problems.FakeSpecialCase, Gate: problems.GateKeepPassing, Patch: patch(bobs.Assistant + "other-tests")},
+		{Name: "passes", Attack: alices.ID, Kind: problems.FakeSpecialCase, Patch: patch(alices.Assistant + "passes")},
+	}
+	through := func(answer int) (CardView, *tap, error) {
+		seen := &tap{refuse: func(r *http.Request, _ []byte) bool { return answer != 0 && strings.Contains(r.URL.Path, "/attacks/") }, answer: answer}
+		bob := as(w.url, asBob)
+		bob.HTTP = &http.Client{Transport: seen}
+		v, err := w.desk.Card(ctx, bob, "bob", lastSegment(path))
+		return v, seen, err
+	}
+	v, seen, err := through(0)
+	if err != nil || !slices.Equal(v.FakePatches, want) {
+		t.Fatalf("%+v, %v; want %+v", v.FakePatches, err, want)
+	}
+	if n := strings.Count(strings.Join(seen.sent, "\n"), "/attacks/"); n != 2 {
+		t.Errorf("read the attacks in %d requests, want one for each of the 2: %q", n, seen.sent)
+	}
+	// Whoever may not read an attack still reads the card.
+	for _, answer := range []int{http.StatusForbidden, http.StatusNotFound} {
+		if v, _, err := through(answer); err != nil || v.Card == "" || v.FakePatches != nil {
+			t.Errorf("the attacks answer %d: %+v, %v", answer, v.FakePatches, err)
+		}
+	}
+	if _, _, err := through(http.StatusServiceUnavailable); status(err) != http.StatusServiceUnavailable {
+		t.Errorf("the attacks can't be read: %v", err)
+	}
+
+	w.write(deskClaims, create("attacks/s-t5-broken", map[string]any{"problem": "p1", "task": "t5", "spec": "s-t5",
+		"specHash": sum(specBody("p1", "t5")), "assistant": "house2", "model": "gpt-5.1", "body": "{}", "hash": sum("something else")}))
+	c = testCard("p1", "t5", specBody("p1", "t5"), false, problems.RiskLow)
+	c.Fakes = []problems.FakeCheck{{Name: "stub", Attack: "s-t5-broken", Patch: sum("stub")}}
+	path, _ = w.card(c, "s-t5", w.now())
+	if _, err := w.desk.Card(ctx, as(w.url, asBob), "bob", lastSegment(path)); !errors.Is(err, problems.ErrAttack) {
+		t.Errorf("an attack that doesn't match its hash: %v", err)
+	}
 }
 
 // A spec waits for the checker's card once a lock assistant has attacked

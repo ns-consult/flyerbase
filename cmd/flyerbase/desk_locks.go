@@ -163,14 +163,15 @@ func recordLines(rs []desk.AssistantRecord) string {
 	return out
 }
 
-// card prints one lock card in full, with the spec's test files, and notes
-// on this machine that its reader opened them, which confirm then tells
-// the desk.
+// card prints one lock card in full, with the spec's test files and the
+// fakes that got past them, and notes on this machine that its reader
+// opened the files, which confirm then tells the desk.
 func (d *deskCLI) card(args []string) error {
 	set, cfgFlag := d.flags("card")
 	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
 	id := set.String("card", "", "the card")
+	fakes := set.String("fakes", "", "save the fakes that got past its must-pass tests in this directory, for problems spec-check -fake")
 	if err := parseNoArgs(set, args); err != nil {
 		return err
 	}
@@ -192,8 +193,16 @@ func (d *deskCLI) card(args []string) error {
 	} else {
 		err = d.printCard(v)
 	}
-	if err != nil || len(v.Files) == 0 {
+	if err != nil {
 		return err
+	}
+	if *fakes != "" {
+		if err := d.saveFakes(*fakes, v.FakePatches); err != nil {
+			return err
+		}
+	}
+	if len(v.Files) == 0 {
+		return nil
 	}
 	opened := make([]string, 0, len(v.Files))
 	for _, f := range v.Files {
@@ -201,6 +210,36 @@ func (d *deskCLI) card(args []string) error {
 	}
 	if err := noteOpened(path, v.Card, opened, d.now()); err != nil {
 		return fmt.Errorf("note that you opened card %s's test files: %w", printable(v.Card, false), err)
+	}
+	return nil
+}
+
+// saveFakes writes each fake to a file of its own in dir, as flyerbase
+// problems spec-check -fake takes them.
+func (d *deskCLI) saveFakes(dir string, fakes []desk.FakePatch) error {
+	if len(fakes) == 0 {
+		_, err := fmt.Fprintln(d.stderr, "No fake got past this card's must-pass tests, so there is none to save.")
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	taken := map[string]bool{}
+	for _, f := range fakes {
+		if filepath.Base(f.Name) != f.Name || !filepath.IsLocal(f.Name) {
+			return fmt.Errorf("the desk sent a fake named %q, which can't be a file's name", f.Name)
+		}
+		// Two lock assistants can give their fakes the same name.
+		name := f.Name
+		for n := 2; taken[name]; n++ {
+			name = fmt.Sprintf("%s-%d", f.Name, n)
+		}
+		taken[name] = true
+		file := filepath.Join(dir, name+".diff")
+		if err := os.WriteFile(file, []byte(f.Patch), 0o644); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(d.stderr, "Saved", file)
 	}
 	return nil
 }
@@ -222,6 +261,20 @@ func (d *deskCLI) printCard(v desk.CardView) error {
 			_, _ = fmt.Fprintf(w, "=== end of %s ===\n", name)
 		}
 	}
+	if n := len(v.FakePatches); n > 0 {
+		_, _ = fmt.Fprintf(w, "\n%d %s got past its must-pass tests:\n", n, plural(n, "fake", "fakes"))
+		for _, f := range v.FakePatches {
+			name, but := printable(f.Name, false), ""
+			if f.Gate != "" {
+				but = "; other tests caught it"
+			}
+			_, _ = fmt.Fprintf(w, "\n=== %s (%s, from %s%s) ===\n%s", name, printable(f.Kind, false), printable(f.Attack, false), but, printable(f.Patch, true))
+			if !strings.HasSuffix(f.Patch, "\n") {
+				_, _ = fmt.Fprintln(w)
+			}
+			_, _ = fmt.Fprintf(w, "=== end of %s ===\n", name)
+		}
+	}
 	var next string
 	switch v.State {
 	case desk.CardReady, desk.CardReadFirst:
@@ -231,6 +284,10 @@ func (d *deskCLI) printCard(v desk.CardView) error {
 		}
 	case desk.CardBlocked:
 		next = "The check found something that blocks the lock, so the spec needs a new version."
+		if len(v.FakePatches) > 0 {
+			next += " Save the fakes it has to catch with -fakes DIR, and try it against each:\n" +
+				"flyerbase problems spec-check -spec FILE -fake DIR/" + printable(v.FakePatches[0].Name, false) + ".diff"
+		}
 	case desk.CardLocked:
 		next = "Its spec is locked."
 	case desk.CardSuperseded:

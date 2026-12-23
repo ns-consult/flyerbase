@@ -2,6 +2,7 @@ package desk
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -190,11 +191,13 @@ func TestSummaryByTheHouseAgentsNow(t *testing.T) {
 }
 
 // tap is a transport to the Data API that keeps each request it sends,
-// and answers 503 in its place when refuse says so of it and its body.
+// and answers in its place, 503 unless answer says otherwise, when refuse
+// says so of it and its body.
 type tap struct {
 	mu     sync.Mutex
 	sent   []string
 	refuse func(r *http.Request, body []byte) bool
+	answer int
 }
 
 func (t *tap) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -210,7 +213,7 @@ func (t *tap) RoundTrip(r *http.Request) (*http.Response, error) {
 	t.sent = append(t.sent, r.Method+" "+r.URL.RequestURI())
 	t.mu.Unlock()
 	if t.refuse != nil && t.refuse(r, body) {
-		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Request: r,
+		return &http.Response{StatusCode: cmp.Or(t.answer, http.StatusServiceUnavailable), Header: http.Header{}, Request: r,
 			Body: io.NopCloser(strings.NewReader("not now"))}, nil
 	}
 	return http.DefaultTransport.RoundTrip(r)

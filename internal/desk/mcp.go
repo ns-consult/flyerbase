@@ -352,7 +352,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, q, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolCard, Annotations: ro,
-		Description: "Read one lock card in full, with the spec's locked test files: what the spec check found, the fakes it ran, the clauses each test checks and the risk. The problem's owner and lockers also get each lock assistant's record here: the locked specs it attacked, and those of them that let a wrong hand-in through."},
+		Description: "Read one lock card in full, with the spec's locked test files: what the spec check found, the fakes it ran, the clauses each test checks and the risk. fakePatches holds the wrong fixes that got past the must-pass tests: a new version of the spec has to catch them. The problem's owner and lockers also get each lock assistant's record here: the locked specs it attacked, and those of them that let a wrong hand-in through."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in CardIn) (*mcp.CallToolResult, CardView, error) {
 			v, err := s.Desk.Card(ctx, s.as(req), s.person(ctx, req), in.Card)
 			return nil, v, err

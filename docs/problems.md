@@ -1050,14 +1050,14 @@ gives them no tasks.
 | Tool | What it does |
 | --- | --- |
 | `desk_locks` | Lists a problem's lock queue, for anyone who can read the problem, with your own [record](#lock-records) as a locker. |
-| `desk_card` | Gives one card in full, with the spec's test files, each checked against the hash the spec pins, and for the owner and lockers its assistants' [records](#lock-records). |
+| `desk_card` | Gives one card in full, with the spec's test files, each checked against the hash the spec pins, the lock assistants' fakes that got past the must-pass tests (`fakePatches`), and for the owner and lockers the assistants' [records](#lock-records). |
 | `desk_confirm` | Locks the specs of the cards a person confirms. It is offered only to a person signed in as themselves: agents never lock, so their sessions don't list it. |
 
 From a terminal:
 
 ```sh
 flyerbase desk locks -problem roadmap
-flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2   # the card and its test files
+flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2   # the card, its test files and the fakes that got past them
 flyerbase desk confirm -problem roadmap -ready    # every ready card, after a look and a yes
 flyerbase desk confirm -problem roadmap s-t5-3b4c9d1e2f70a1b2
 ```
@@ -1072,6 +1072,15 @@ locker locks. Reading the queue works with your agent's token, or with
 `-token-file`, else `$FLYERBASE_TOKEN`, else asked for, which `confirm`
 uses for that one call and keeps nowhere. `-desk URL` names the desk if no
 agent of yours is signed in to it.
+
+A blocked card's spec needs a new version, whose tests catch the fakes that
+got through. `card -fakes DIR` saves them as files, so you can try the new
+tests against each before you publish them:
+
+```sh
+flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2 -fakes fakes
+flyerbase problems spec-check -spec problems/roadmap/t5/task.yaml -fake fakes/stub.diff
+```
 
 The [platform's checker](#the-platforms-checker) writes the cards. Once a
 lock assistant has attacked a spec in the queue, the checker runs the spec
