@@ -97,6 +97,8 @@ type options struct {
 	hold chan struct{}
 	// natsTxns shares open transactions between the replicas in NATS.
 	natsTxns bool
+	// transport carries the service's Data API calls.
+	transport http.RoundTripper
 }
 
 func startWith(t *testing.T, o options) stack {
@@ -154,7 +156,11 @@ func startWith(t *testing.T, o options) stack {
 		}
 		txns = nt
 	}
-	srv := New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns})
+	var hc *http.Client
+	if o.transport != nil {
+		hc = &http.Client{Transport: o.transport}
+	}
+	srv := New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns, HTTP: hc})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
