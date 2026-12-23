@@ -87,7 +87,7 @@ func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) 
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.txn(r.GetTransaction())
+	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +96,9 @@ func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) 
 		res.Documents = append(res.Documents, project(d, r.GetMask()))
 		return nil
 	}); err != nil {
+		return nil, err
+	}
+	if err := s.keep(ctx, t); err != nil {
 		return nil, err
 	}
 	if len(res.Documents) > size {

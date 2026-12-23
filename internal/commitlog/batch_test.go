@@ -84,7 +84,7 @@ func TestAppendBatchRetryIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The same batch again, as after a lost ack: recognized as landed.
-	if landed, ok := l.batchLanded(ctx, writes); !ok || landed[1] != first[1] {
-		t.Fatalf("%v %v", landed, ok)
+	if landed, ok, err := l.batchLanded(ctx, writes); err != nil || !ok || landed[1] != first[1] {
+		t.Fatalf("%v %v %v", landed, ok, err)
 	}
 }

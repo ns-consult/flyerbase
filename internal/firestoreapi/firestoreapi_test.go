@@ -93,6 +93,8 @@ type options struct {
 	replica2 bool
 	// hold delays the projection until it is closed.
 	hold chan struct{}
+	// natsTxns shares open transactions between the replicas in NATS.
+	natsTxns bool
 }
 
 func startWith(t *testing.T, o options) stack {
@@ -142,7 +144,15 @@ func startWith(t *testing.T, o options) stack {
 	}))
 	rt := httptest.NewServer(gw.Handler())
 
-	srv := New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator})
+	var txns TxnStore
+	if o.natsTxns {
+		nt, err := NewNATSTxns(ctx, js, "FIRESTORE_TXNS")
+		if err != nil {
+			t.Fatal(err)
+		}
+		txns = nt
+	}
+	srv := New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -154,7 +164,7 @@ func startWith(t *testing.T, o options) stack {
 	addr2 := ""
 	g2 := grpc.NewServer()
 	if o.replica2 {
-		New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator}).Register(g2)
+		New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns}).Register(g2)
 		lis2, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)

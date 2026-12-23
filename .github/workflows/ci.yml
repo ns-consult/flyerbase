@@ -14,6 +14,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  workflows:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # actionlint checks every workflow's YAML, expressions and run scripts
+      # (with the runner's shellcheck), so a broken workflow, such as one
+      # with merge conflict markers, fails here before it reaches main.
+      - name: actionlint
+        run: |
+          go_bin="$(go env GOPATH)/bin"
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$go_bin/actionlint" -color
+
   go:
     name: Go build, test and lint
     runs-on: ubuntu-latest
@@ -67,7 +82,7 @@ jobs:
       - name: API server binaries for controller tests
         run: echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "$GITHUB_ENV"
       - name: Wait for SeaweedFS
-        run: for i in $(seq 60); do curl -s -o /dev/null localhost:18333 && exit 0; sleep 1; done; docker logs seaweedfs; exit 1
+        run: for _ in $(seq 60); do curl -s -o /dev/null localhost:18333 && exit 0; sleep 1; done; docker logs seaweedfs; exit 1
       - run: go test -race ./...
       - uses: golangci/golangci-lint-action@v9
         with:
@@ -164,7 +179,7 @@ jobs:
           [ -f "$FIRESTORE_EMULATOR_JAR" ] || curl -sSfLO "https://storage.googleapis.com/firebase-preview-drop/emulator/$FIRESTORE_EMULATOR_JAR"
           echo "$FIRESTORE_EMULATOR_SHA256  $FIRESTORE_EMULATOR_JAR" | sha256sum -c -
           nohup java -jar "$FIRESTORE_EMULATOR_JAR" --host=127.0.0.1 --port=8085 > /tmp/firestore.log 2>&1 &
-          for i in $(seq 60); do curl -sf http://127.0.0.1:8085/ && exit 0; sleep 1; done
+          for _ in $(seq 60); do curl -sf http://127.0.0.1:8085/ && exit 0; sleep 1; done
           cat /tmp/firestore.log; exit 1
       - uses: actions/setup-node@v7
         with:
@@ -222,7 +237,7 @@ jobs:
           [ -f "$FIRESTORE_EMULATOR_JAR" ] || curl -sSfLO "https://storage.googleapis.com/firebase-preview-drop/emulator/$FIRESTORE_EMULATOR_JAR"
           echo "$FIRESTORE_EMULATOR_SHA256  $FIRESTORE_EMULATOR_JAR" | sha256sum -c -
           nohup java -jar "$FIRESTORE_EMULATOR_JAR" --host=127.0.0.1 --port=8085 > /tmp/firestore.log 2>&1 &
-          for i in $(seq 60); do curl -sf http://127.0.0.1:8085/ && exit 0; sleep 1; done
+          for _ in $(seq 60); do curl -sf http://127.0.0.1:8085/ && exit 0; sleep 1; done
           cat /tmp/firestore.log; exit 1
       - uses: actions/setup-node@v7
         with:

@@ -57,13 +57,9 @@ jobs:
           # Pinned like the others (on :main the node kept its cached image),
           # in a file of its own so its pin can't conflict with theirs.
           - name: flyerbase-console
-<<<<<<< HEAD
-            values: deploy/demo/values.yaml
-=======
-            values: deploy/charts/flyerbase-env/values.yaml
+            values: deploy/demo/values-console.yaml
           - name: flyerbase-firestore
             values: deploy/charts/flyerbase-env/values.yaml
->>>>>>> origin/main
     steps:
       - uses: actions/checkout@v7
         with:
@@ -128,7 +124,7 @@ jobs:
           # rebasing a pin conflicts when another job moved a nearby line.
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3 4 5 6; do
+          for _ in 1 2 3 4 5 6; do
             git fetch origin main
             git reset --hard FETCH_HEAD
             # The images: entry for this name: newName on the next line, then a
