@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -109,14 +108,8 @@ func TestDataToolsOverMCP(t *testing.T) {
 	if res, msg := mcpCall(t, cc, "data_update", map[string]any{"path": "events/m1", "fields": map[string]any{"title": "x"}}); !res.IsError || !strings.Contains(msg, "403") {
 		t.Errorf("checker title edit: isError %v %q", res.IsError, msg)
 	}
-	// The projection catches up with the log shortly after the write.
-	for range 50 {
-		res, msg = mcpCall(t, cc, "data_query", map[string]any{"collection": "events", "where": []any{map[string]any{"field": "status", "op": "==", "value": "ok"}}})
-		if res.IsError || strings.Contains(msg, "events/m1") {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	// The data tools read strongly, so the query sees the update at once.
+	res, msg = mcpCall(t, cc, "data_query", map[string]any{"collection": "events", "where": []any{map[string]any{"field": "status", "op": "==", "value": "ok"}}})
 	if res.IsError || !strings.Contains(msg, "events/m1") {
 		t.Errorf("checker query: isError %v %q", res.IsError, msg)
 	}

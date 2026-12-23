@@ -104,8 +104,8 @@ inside the cluster the endpoint is `http://flyerbase-tools:8080/mcp`.
 
 | Tool | Read-only | Data API call |
 | --- | --- | --- |
-| `data_get {path}` | yes | `GET /v1/documents/{path}` |
-| `data_query {collection, where, orderBy, limit}` | yes | `POST /v1/query` |
+| `data_get {path}` | yes | `GET /v1/documents/{path}?consistency=strong` |
+| `data_query {collection, where, orderBy, limit}` | yes | `POST /v1/query` with `"consistency": "strong"` |
 | `data_search {collection, text, limit}` | yes | `POST /v1/search` |
 | `data_create {collection, id?, data}` | no | `POST /v1/documents/{collection}/{id}` |
 | `data_update {path, fields}` | no | `PATCH /v1/documents/{path}?updateMask=...` |
@@ -115,7 +115,10 @@ header and cause headers (`Ce-Causationid` and the rest), so the Data API's
 rules decide it exactly as they decide any other request from that caller. A
 refused call comes back as an error result with the status and the reason.
 `data_create` without an `id` picks a random one; send the same `id` when you
-retry, so the document is written once. Unlike `spec.tools` grants, these tools
+retry, so the document is written once. `data_get` and `data_query`, like the
+runtime's `data.get` and `data.query` tools, read strongly ([consistency](consistency.md)): an agent is usually handed a document
+by an event or by another agent's write a moment ago, and an eventual read
+could miss it while the projection catches up. Unlike `spec.tools` grants, these tools
 are not narrowed to collections or fields; the rules are the only limit.
 
 ### Running code

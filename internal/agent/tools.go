@@ -147,7 +147,9 @@ func dataGet(g v1alpha1.ToolGrant) Tool {
 				return nil, err
 			}
 			var out map[string]any
-			err := env.data().do(ctx, http.MethodGet, "/v1/documents/"+a.Path, nil, &out)
+			// Strong, as every data tool read: the agent was likely
+			// handed this document by an event a moment ago.
+			err := env.data().do(ctx, http.MethodGet, "/v1/documents/"+a.Path+"?consistency=strong", nil, &out)
 			return out, err
 		},
 	}
@@ -170,6 +172,7 @@ func dataQuery(g v1alpha1.ToolGrant) Tool {
 			if err := collectionAllowed(g, coll+"/x"); err != nil {
 				return nil, err
 			}
+			q["consistency"] = "strong"
 			var out map[string]any
 			err := env.data().do(ctx, http.MethodPost, "/v1/query", q, &out)
 			return out, err
