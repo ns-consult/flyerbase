@@ -135,6 +135,7 @@ func TestSpecialDoubles(t *testing.T) {
 			{"in", []any{math.NaN(), 0}, `0#`},
 			{"in", []any{math.NaN()}, ""},
 			{"not-in", []any{math.NaN(), "", "z"}, `false "NaN"# "-Infinity"# -1.7976931348623157e+308# -1# 0# 1.5# 1.7976931348623157e+308# "Infinity"# "-Infinity" "Infinity" "NaN"`},
+			{"not-in", []any{nil, 1}, ""},
 			{"in", []any{math.Inf(1), "NaN"}, `"Infinity"# "NaN"`},
 		} {
 			q := query.Query{Collection: "p", Where: []query.Filter{{Field: field, Op: c.op, Value: c.value}}, OrderBy: []query.Order{{Field: field}}}

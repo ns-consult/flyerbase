@@ -443,6 +443,9 @@ func (c cmp) sql(b *builder) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("%w: expected a list", ErrInvalid)
 		}
+		if c.op == OpNotIn && slices.Contains(vs, nil) {
+			return "false", nil // as in Firestore, a null in the list matches nothing
+		}
 		in, err := inSQL(b, x, f, vs)
 		if err != nil {
 			return "", err

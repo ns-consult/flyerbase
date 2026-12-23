@@ -90,6 +90,8 @@ func TestQuery(t *testing.T) {
 			[]string{"cities/ab", "cities/tok"}},
 		{"not-in", query.Query{Collection: "cities", Where: []query.Filter{f("state", "not-in", []any{"CA"})}},
 			[]string{"cities/tok", "cities/ab"}},
+		{"not-in with null matches nothing", query.Query{Collection: "cities", Where: []query.Filter{f("state", "not-in", []any{"CA", nil})}},
+			[]string{}},
 		{"array-contains", query.Query{Collection: "cities", Where: []query.Filter{f("tags", "array-contains", "west")}},
 			[]string{"cities/la", "cities/sf"}},
 		{"array-contains-any", query.Query{Collection: "cities", Where: []query.Filter{f("tags", "array-contains-any", []any{"east", "asia"})}},

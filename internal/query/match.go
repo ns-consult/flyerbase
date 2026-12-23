@@ -102,7 +102,8 @@ func matchFilter(f Filter, d Document) bool {
 	case OpIn:
 		return ok && !isNaN(v) && containsEqual(f.Value, v)
 	case OpNotIn:
-		return present && (isNaN(v) || !containsEqual(f.Value, v))
+		// As in Firestore, a null in the list matches nothing.
+		return present && !slices.Contains(asList(f.Value), nil) && (isNaN(v) || !containsEqual(f.Value, v))
 	case OpArrayContains:
 		arr, isArr := v.([]any)
 		want, _ := spelled(f.Value) // an array's values compare without types
