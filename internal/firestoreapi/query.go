@@ -1,0 +1,442 @@
+package firestoreapi
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"strings"
+
+	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const nameField = "__name__"
+
+var fieldOps = map[pb.StructuredQuery_FieldFilter_Operator]string{
+	pb.StructuredQuery_FieldFilter_LESS_THAN:             "<",
+	pb.StructuredQuery_FieldFilter_LESS_THAN_OR_EQUAL:    "<=",
+	pb.StructuredQuery_FieldFilter_GREATER_THAN:          ">",
+	pb.StructuredQuery_FieldFilter_GREATER_THAN_OR_EQUAL: ">=",
+	pb.StructuredQuery_FieldFilter_EQUAL:                 "==",
+	pb.StructuredQuery_FieldFilter_NOT_EQUAL:             "!=",
+	pb.StructuredQuery_FieldFilter_ARRAY_CONTAINS:        "array-contains",
+	pb.StructuredQuery_FieldFilter_IN:                    "in",
+	pb.StructuredQuery_FieldFilter_ARRAY_CONTAINS_ANY:    "array-contains-any",
+	pb.StructuredQuery_FieldFilter_NOT_IN:                "not-in",
+}
+
+// plan is a Firestore query as Flyerbase runs it, plus what the proxy does
+// on top: offset, end cursor, field selection and a total limit across
+// Flyerbase's 1000-document pages.
+type plan struct {
+	q      fbQuery
+	limit  int // 0: no limit
+	offset int
+	end    *pb.Cursor
+	orders []*pb.StructuredQuery_Order
+	sel    *pb.StructuredQuery_Projection
+}
+
+func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
+	var p plan
+	from := sq.GetFrom()
+	if len(from) != 1 {
+		return p, status.Error(codes.InvalidArgument, "a query reads exactly one collection")
+	}
+	base := relPath(parent)
+	if from[0].GetAllDescendants() {
+		if base != "" {
+			return p, status.Error(codes.Unimplemented, "collection group queries under a document are not supported")
+		}
+		p.q.CollectionGroup = from[0].GetCollectionId()
+	} else {
+		p.q.Collection = strings.TrimPrefix(base+"/"+from[0].GetCollectionId(), "/")
+	}
+	db := dbName(parent)
+	if err := addFilter(&p.q, sq.GetWhere(), db); err != nil {
+		return p, err
+	}
+	for _, o := range sq.GetOrderBy() {
+		f := fieldPath(o.GetField().GetFieldPath())
+		p.orders = append(p.orders, o)
+		if f == nameField {
+			// Flyerbase always breaks ties by path.
+			continue
+		}
+		dir := "asc"
+		if o.GetDirection() == pb.StructuredQuery_DESCENDING {
+			dir = "desc"
+		}
+		p.q.OrderBy = append(p.q.OrderBy, fbOrder{Field: f, Direction: dir})
+	}
+	if c := sq.GetStartAt(); c != nil {
+		tok, err := cursor(c, p.orders, p.q, db)
+		if err != nil {
+			return p, err
+		}
+		if c.GetBefore() {
+			p.q.StartAt = tok
+		} else {
+			p.q.StartAfter = tok
+		}
+	}
+	p.end = sq.GetEndAt()
+	if l := sq.GetLimit(); l != nil {
+		p.limit = int(l.GetValue())
+	}
+	p.offset = int(sq.GetOffset())
+	p.sel = sq.GetSelect()
+	return p, nil
+}
+
+func addFilter(q *fbQuery, f *pb.StructuredQuery_Filter, db string) error {
+	switch x := f.GetFilterType().(type) {
+	case nil:
+		return nil
+	case *pb.StructuredQuery_Filter_CompositeFilter:
+		if x.CompositeFilter.GetOp() != pb.StructuredQuery_CompositeFilter_AND {
+			return status.Error(codes.Unimplemented, "OR filters are not supported (Flyerbase ANDs filters)")
+		}
+		for _, sub := range x.CompositeFilter.GetFilters() {
+			if err := addFilter(q, sub, db); err != nil {
+				return err
+			}
+		}
+	case *pb.StructuredQuery_Filter_FieldFilter:
+		ff := x.FieldFilter
+		field := fieldPath(ff.GetField().GetFieldPath())
+		if field == nameField {
+			return status.Error(codes.Unimplemented, "filters on the document ID are not supported")
+		}
+		op, ok := fieldOps[ff.GetOp()]
+		if !ok {
+			return status.Errorf(codes.InvalidArgument, "operator %v", ff.GetOp())
+		}
+		v, err := plainJSON(ff.GetValue(), db)
+		if err != nil {
+			return status.Error(codes.InvalidArgument, err.Error())
+		}
+		q.Where = append(q.Where, fbFilter{Field: field, Op: op, Value: v})
+	case *pb.StructuredQuery_Filter_UnaryFilter:
+		uf := x.UnaryFilter
+		field := fieldPath(uf.GetField().GetFieldPath())
+		switch uf.GetOp() {
+		case pb.StructuredQuery_UnaryFilter_IS_NULL:
+			q.Where = append(q.Where, fbFilter{Field: field, Op: "==", Value: nil})
+		case pb.StructuredQuery_UnaryFilter_IS_NOT_NULL:
+			q.Where = append(q.Where, fbFilter{Field: field, Op: "!=", Value: nil})
+		default:
+			return status.Error(codes.Unimplemented, "NaN filters are not supported (JSON has no NaN)")
+		}
+	}
+	return nil
+}
+
+// cursor builds a Flyerbase cursor from Firestore cursor values, which
+// follow the query's order. Without a document name, the cursor sits before
+// (or after) every document with those values.
+func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db string) (string, error) {
+	var cur fbCursor
+	for i, v := range c.GetValues() {
+		if i >= len(orders) {
+			return "", status.Error(codes.InvalidArgument, "more cursor values than orderBy fields")
+		}
+		if fieldPath(orders[i].GetField().GetFieldPath()) == nameField {
+			cur.Path = relPath(v.GetReferenceValue())
+			continue
+		}
+		j, err := plainJSON(v, db)
+		if err != nil {
+			return "", status.Error(codes.InvalidArgument, err.Error())
+		}
+		b, _ := json.Marshal(j)
+		cur.Values = append(cur.Values, b)
+	}
+	if cur.Path == "" {
+		coll := q.Collection
+		if coll == "" {
+			coll = q.CollectionGroup
+		}
+		if c.GetBefore() {
+			cur.Path = coll + "/"
+		} else {
+			cur.Path = coll + "/\U0010FFFF"
+		}
+	}
+	return cur.encode(), nil
+}
+
+// run executes a plan, calling fn for each result in order.
+func (s *server) run(ctx context.Context, db string, p plan, t *txn, fn func(*pb.Document) error) (readAt uint64, err error) {
+	sent, skipped := 0, 0
+	q := p.q
+	for {
+		want := 1000
+		if p.limit > 0 && p.limit+p.offset-sent-skipped < want {
+			want = p.limit + p.offset - sent - skipped
+		}
+		q.Limit = want
+		res, err := s.fb.query(ctx, q)
+		if err != nil {
+			return 0, err
+		}
+		if res.ReadAt > readAt {
+			readAt = res.ReadAt
+		}
+		for _, d := range res.Documents {
+			doc := s.toDoc(db, d)
+			if p.end != nil && pastEnd(doc, p.end, p.orders) {
+				return readAt, nil
+			}
+			if t != nil {
+				t.saw(d.Path, d.Version)
+			}
+			if skipped < p.offset {
+				skipped++
+				continue
+			}
+			if p.sel != nil {
+				doc = project(doc, &pb.DocumentMask{FieldPaths: fieldPaths(p.sel)})
+			}
+			if err := fn(doc); err != nil {
+				return readAt, err
+			}
+			sent++
+			if p.limit > 0 && sent >= p.limit {
+				return readAt, nil
+			}
+		}
+		if res.NextCursor == "" || len(res.Documents) < want {
+			return readAt, nil
+		}
+		q.StartAt, q.StartAfter = "", res.NextCursor
+	}
+}
+
+func fieldPaths(sel *pb.StructuredQuery_Projection) []string {
+	var out []string
+	for _, f := range sel.GetFields() {
+		if p := fieldPath(f.GetFieldPath()); p != nameField {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// pastEnd reports whether doc comes after an end cursor.
+func pastEnd(doc *pb.Document, end *pb.Cursor, orders []*pb.StructuredQuery_Order) bool {
+	c := 0
+	for i, v := range end.GetValues() {
+		o := orders[i]
+		f := fieldPath(o.GetField().GetFieldPath())
+		if f == nameField {
+			c = strings.Compare(doc.GetName(), v.GetReferenceValue())
+		} else {
+			dv, _ := lookup(doc.GetFields(), strings.Split(f, "."))
+			c = compareValues(dv, v)
+		}
+		if o.GetDirection() == pb.StructuredQuery_DESCENDING {
+			c = -c
+		}
+		if c != 0 {
+			break
+		}
+	}
+	if end.GetBefore() {
+		return c >= 0
+	}
+	return c > 0
+}
+
+// typeOrder is Firestore's order of value types.
+func typeOrder(v *pb.Value) int {
+	switch v.GetValueType().(type) {
+	case nil, *pb.Value_NullValue:
+		return 0
+	case *pb.Value_BooleanValue:
+		return 1
+	case *pb.Value_IntegerValue, *pb.Value_DoubleValue:
+		return 2
+	case *pb.Value_TimestampValue:
+		return 3
+	case *pb.Value_StringValue:
+		return 4
+	case *pb.Value_BytesValue:
+		return 5
+	case *pb.Value_ReferenceValue:
+		return 6
+	case *pb.Value_GeoPointValue:
+		return 7
+	case *pb.Value_ArrayValue:
+		return 8
+	}
+	return 9
+}
+
+func compareValues(a, b *pb.Value) int {
+	if c := cmp.Compare(typeOrder(a), typeOrder(b)); c != 0 {
+		return c
+	}
+	switch x := a.GetValueType().(type) {
+	case *pb.Value_BooleanValue:
+		return cmp.Compare(btoi(x.BooleanValue), btoi(b.GetBooleanValue()))
+	case *pb.Value_IntegerValue, *pb.Value_DoubleValue:
+		return cmp.Compare(asFloat(a), asFloat(b))
+	case *pb.Value_TimestampValue:
+		return x.TimestampValue.AsTime().Compare(b.GetTimestampValue().AsTime())
+	case *pb.Value_StringValue:
+		return strings.Compare(x.StringValue, b.GetStringValue())
+	case *pb.Value_BytesValue:
+		return bytes.Compare(x.BytesValue, b.GetBytesValue())
+	case *pb.Value_ReferenceValue:
+		return strings.Compare(x.ReferenceValue, b.GetReferenceValue())
+	case *pb.Value_GeoPointValue:
+		if c := cmp.Compare(x.GeoPointValue.GetLatitude(), b.GetGeoPointValue().GetLatitude()); c != 0 {
+			return c
+		}
+		return cmp.Compare(x.GeoPointValue.GetLongitude(), b.GetGeoPointValue().GetLongitude())
+	case *pb.Value_ArrayValue:
+		av, bv := x.ArrayValue.GetValues(), b.GetArrayValue().GetValues()
+		for i := 0; i < len(av) && i < len(bv); i++ {
+			if c := compareValues(av[i], bv[i]); c != 0 {
+				return c
+			}
+		}
+		return cmp.Compare(len(av), len(bv))
+	case *pb.Value_MapValue:
+		ab, _ := json.Marshal(x.MapValue)
+		bb, _ := json.Marshal(b.GetMapValue())
+		return bytes.Compare(ab, bb)
+	}
+	return 0
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer) error {
+	ctx := st.Context()
+	t, err := s.txn(r.GetTransaction())
+	if err != nil {
+		return err
+	}
+	var newTxn []byte
+	if r.GetNewTransaction() != nil {
+		newTxn, t = s.begin()
+	}
+	p, err := buildQuery(r.GetParent(), r.GetStructuredQuery())
+	if err != nil {
+		return err
+	}
+	db := dbName(r.GetParent())
+	sent := false
+	readAt, err := s.run(ctx, db, p, t, func(d *pb.Document) error {
+		res := &pb.RunQueryResponse{Document: d, ReadTime: d.UpdateTime}
+		if !sent {
+			res.Transaction = newTxn
+		}
+		sent = true
+		return st.Send(res)
+	})
+	if err != nil {
+		return err
+	}
+	// The last message marks the end and carries the read time.
+	res := &pb.RunQueryResponse{ReadTime: versionTime(readAt), ContinuationSelector: &pb.RunQueryResponse_Done{Done: true}}
+	if !sent {
+		res.Transaction = newTxn
+	}
+	return st.Send(res)
+}
+
+// RunAggregationQuery serves count, sum and avg by reading every matching
+// document: Flyerbase has no aggregation queries yet.
+func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Firestore_RunAggregationQueryServer) error {
+	ctx := st.Context()
+	aq := r.GetStructuredAggregationQuery()
+	p, err := buildQuery(r.GetParent(), aq.GetStructuredQuery())
+	if err != nil {
+		return err
+	}
+	db := dbName(r.GetParent())
+	type acc struct {
+		n       int64
+		sum     float64
+		allInt  bool
+		isum    int64
+		counted int64
+		upTo    int64
+		agg     *pb.StructuredAggregationQuery_Aggregation
+	}
+	accs := make([]*acc, len(aq.GetAggregations()))
+	for i, a := range aq.GetAggregations() {
+		accs[i] = &acc{allInt: true, agg: a}
+		if c := a.GetCount(); c != nil && c.GetUpTo() != nil {
+			accs[i].upTo = c.GetUpTo().GetValue()
+		}
+	}
+	readAt, err := s.run(ctx, db, p, nil, func(d *pb.Document) error {
+		for _, a := range accs {
+			switch {
+			case a.agg.GetCount() != nil:
+				if a.upTo == 0 || a.n < a.upTo {
+					a.n++
+				}
+			case a.agg.GetSum() != nil || a.agg.GetAvg() != nil:
+				f := a.agg.GetSum().GetField()
+				if f == nil {
+					f = a.agg.GetAvg().GetField()
+				}
+				v, ok := lookup(d.GetFields(), strings.Split(fieldPath(f.GetFieldPath()), "."))
+				if !ok {
+					continue
+				}
+				switch x := v.GetValueType().(type) {
+				case *pb.Value_IntegerValue:
+					a.isum += x.IntegerValue
+					a.sum += float64(x.IntegerValue)
+					a.counted++
+				case *pb.Value_DoubleValue:
+					a.allInt = false
+					a.sum += x.DoubleValue
+					a.counted++
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	fields := map[string]*pb.Value{}
+	for _, a := range accs {
+		var v *pb.Value
+		switch {
+		case a.agg.GetCount() != nil:
+			v = &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: a.n}}
+		case a.agg.GetSum() != nil:
+			if a.allInt {
+				v = &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: a.isum}}
+			} else {
+				v = &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: a.sum}}
+			}
+		default:
+			if a.counted == 0 {
+				v = &pb.Value{ValueType: &pb.Value_NullValue{}}
+			} else {
+				v = &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: a.sum / float64(a.counted)}}
+			}
+		}
+		fields[a.agg.GetAlias()] = v
+	}
+	return st.Send(&pb.RunAggregationQueryResponse{
+		Result:   &pb.AggregationResult{AggregateFields: fields},
+		ReadTime: versionTime(readAt),
+	})
+}
