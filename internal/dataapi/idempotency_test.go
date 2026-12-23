@@ -61,8 +61,19 @@ func TestIdempotencyKey(t *testing.T) {
 	if err != nil || c2.TransactionID != c1.TransactionID || c2.Writes[1].Version != c1.Writes[1].Version {
 		t.Fatalf("repeated commit: %+v %v; want %+v", c2, err, c1)
 	}
-	if err := checkKey("bad key!"); !errors.Is(err, ErrBadInput) {
+	if err := checkKey(alice, "bad key!"); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("bad key: %v", err)
+	}
+	// Callers without a token share one scope: short keys are refused.
+	nobody := Principal{AuthType: event.AuthUnauthenticated}
+	if err := checkKey(nobody, "order-1"); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("short anonymous key: %v", err)
+	}
+	if err := checkKey(nobody, "fs-0123456789abcdef0123456789abcdef"); err != nil {
+		t.Fatalf("random anonymous key: %v", err)
+	}
+	if err := checkKey(alice, "order-1"); err != nil {
+		t.Fatalf("short key of a signed-in caller: %v", err)
 	}
 }
 

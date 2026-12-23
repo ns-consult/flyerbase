@@ -277,7 +277,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		return WriteResult{}, err
 	}
 	key := keyFrom(ctx)
-	if err := checkKey(key); err != nil {
+	if err := checkKey(p, key); err != nil {
 		return WriteResult{}, err
 	}
 	msgID := ""

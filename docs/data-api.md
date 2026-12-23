@@ -374,7 +374,10 @@ A client that does not know whether a write committed (a timeout, a lost
 connection, a 504 with `"outcome": "unknown"`) repeats the same request
 with the same idempotency key: the `Idempotency-Key` header on any write,
 or `idempotencyKey` in a batch or transaction commit's body. Keys are 1 to
-100 of `A-Z a-z 0-9 . _ : -`, and are scoped to the caller.
+100 of `A-Z a-z 0-9 . _ : -`, and are scoped to the caller. Callers
+without a token are all one caller, so their keys must be at least 32
+characters, such as a random UUID, or another visitor's write with the
+same key would be taken for a repeat. The SDKs send random keys.
 
 - If the first attempt committed, the repeat writes nothing and returns the
   first attempt's result (versions, event ids, update times, transform

@@ -29,6 +29,11 @@ type Claims struct {
 	Anonymous bool     `json:"anonymous,omitempty"`
 	Roles     []string `json:"roles,omitempty"`
 
+	// AuthTime is when the user last signed in (OpenID Connect auth_time).
+	// Refreshes keep it, so it says how fresh the sign-in is, not the
+	// token. Set on user tokens only.
+	AuthTime *jwt.NumericDate `json:"auth_time,omitempty"`
+
 	// Delegation. Set only on agent tokens issued by token exchange.
 	OnBehalfOf    string   `json:"obo,omitempty"`
 	OnBehalfRoles []string `json:"obo_roles,omitempty"`
@@ -81,6 +86,9 @@ func (c *Claims) AuthType() event.AuthType {
 type refreshClaims struct {
 	jwt.Claims
 	Typ string `json:"typ"`
+	// AuthTime is the sign-in the refresh token came from, passed on to
+	// each ID token it mints.
+	AuthTime *jwt.NumericDate `json:"auth_time,omitempty"`
 }
 
 // Issuer signs tokens for one project environment.
@@ -122,8 +130,13 @@ func (is *Issuer) Mint(c Claims) (string, time.Time, error) {
 	return tok, exp, err
 }
 
-// MintRefresh signs a refresh token for a user.
+// MintRefresh signs a refresh token for a user who signs in now.
 func (is *Issuer) MintRefresh(uid string) (string, error) {
+	return is.mintRefresh(uid, is.now())
+}
+
+// mintRefresh signs a refresh token for a user who signed in at authTime.
+func (is *Issuer) mintRefresh(uid string, authTime time.Time) (string, error) {
 	now := is.now().Truncate(time.Second)
 	s, err := is.Keys.Signer()
 	if err != nil {
@@ -133,7 +146,7 @@ func (is *Issuer) MintRefresh(uid string) (string, error) {
 		Issuer: is.URL, Audience: jwt.Audience{is.refreshAudience()}, Subject: uid,
 		IssuedAt: jwt.NewNumericDate(now), Expiry: jwt.NewNumericDate(now.Add(is.RefreshTTL)),
 		ID: event.NewID(),
-	}, Typ: "refresh"}).Serialize()
+	}, Typ: "refresh", AuthTime: jwt.NewNumericDate(authTime.Truncate(time.Second))}).Serialize()
 }
 
 // ErrInvalidToken is returned for any token that does not verify.
@@ -150,14 +163,26 @@ func (is *Issuer) Verify(raw string) (*Claims, error) {
 
 // VerifyRefresh checks a refresh token and returns its user id.
 func (is *Issuer) VerifyRefresh(raw string) (string, error) {
+	uid, _, err := is.verifyRefresh(raw)
+	return uid, err
+}
+
+// verifyRefresh checks a refresh token and returns its user id and sign-in
+// time. A refresh token from before auth_time was kept has a zero time,
+// which reads as a sign-in long ago.
+func (is *Issuer) verifyRefresh(raw string) (string, time.Time, error) {
 	var c refreshClaims
 	if err := is.verify(raw, is.refreshAudience(), &c, &c.Claims); err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	if c.Typ != "refresh" || c.Subject == "" {
-		return "", ErrInvalidToken
+		return "", time.Time{}, ErrInvalidToken
 	}
-	return c.Subject, nil
+	var at time.Time
+	if c.AuthTime != nil {
+		at = c.AuthTime.Time()
+	}
+	return c.Subject, at, nil
 }
 
 func (is *Issuer) verify(raw, aud string, out any, std *jwt.Claims) error {

@@ -84,7 +84,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	if req.IdempotencyKey == "" {
 		req.IdempotencyKey = keyFrom(ctx)
 	}
-	if err := checkKey(req.IdempotencyKey); err != nil {
+	if err := checkKey(p, req.IdempotencyKey); err != nil {
 		return CommitResult{}, err
 	}
 	if req.IdempotencyKey != "" {

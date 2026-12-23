@@ -301,7 +301,13 @@ const outcomeUnknown = (e: unknown) => e instanceof FlyerbaseError && e.status =
 
 function newKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  // At least 32 characters: the Data API asks that of callers without a token.
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  let k = Date.now().toString(36) + "-";
+  while (k.length < 40) k += Math.random().toString(36).slice(2);
+  return k;
 }
 
 /** A Flyerbase database. */
