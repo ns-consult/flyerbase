@@ -225,7 +225,10 @@ archive:
   # Permanent deletion (docs/erasure.md): run the worker that carries out
   # `flyerbase erase` requests in this pod. It erases each document,
   # secure-deletes its earlier commit log events once every reader has
-  # passed them, and drops a request's details after its 30 days.
+  # passed them, and drops a request's details after its 30 days. With
+  # storage enabled it also erases objects in storage.bucket, reached with
+  # this archive's S3 endpoint and credentials (the defaults share them with
+  # storage).
   erasure:
     enabled: false
   # Each empty field falls back to storage.s3.

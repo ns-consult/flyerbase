@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/messaging"
+	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -130,7 +133,17 @@ func TestWorkerErasesAUser(t *testing.T) {
 	if _, err := f.js.Publish(ctx, subject.AgentSession(scope.Project, scope.Env, "triage", "s1"), []byte(`{"onbehalfof":"u1"}`)); err != nil {
 		t.Fatal(err)
 	}
-	w := &Worker{Ledger: l, Eraser: f.er, Map: &Map{Store: f.store, Governance: personalMap}, Messaging: msg}
+	blobs := &fakeBlobs{objs: map[string]string{"uploads/flyers/f3": "image/png", "uploads/users/u1/me.jpg": "image/jpeg", "uploads/users/u2/x.jpg": "image/jpeg"}}
+	st := &storage.API{Blobs: blobs, JS: f.js, Project: scope.Project, Env: scope.Env, Source: "//test/storage"}
+	if err := st.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	// The upload event of u1's own file, which finds it and gets scrubbed.
+	upSubj, _ := subject.Object(scope.Project, scope.Env, "uploads", "users/u1/me.jpg")
+	if _, err := f.js.Publish(ctx, upSubj, []byte(`{"type":"dev.flyerbase.object.v1.finalized","authid":"u1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{Ledger: l, Eraser: f.er, Map: &Map{Store: f.store, Governance: personalMap}, Messaging: msg, Storage: st}
 	if err := w.Process(ctx, id); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +164,13 @@ func TestWorkerErasesAUser(t *testing.T) {
 	if ids, _ := msg.UserTokens(ctx, "u2"); len(ids) != 1 {
 		t.Errorf("u2 tokens: %v", ids)
 	}
-	if c.Messaging != 2 || c.AgentSessions != 1 || c.Documents != 5 || !slices.Contains(c.Residuals, "1 storage objects (#292)") || !slices.Contains(c.Residuals, "unmapped collections: audit, posts, venues") {
+	if _, ok := blobs.objs["uploads/users/u2/x.jpg"]; len(blobs.objs) != 1 || !ok {
+		t.Errorf("objects left %v", blobs.objs)
+	}
+	if c.Objects != 2 || slices.ContainsFunc(c.Residuals, func(r string) bool { return strings.Contains(r, "storage objects") }) {
+		t.Errorf("completed objects %d, residuals %v", c.Objects, c.Residuals)
+	}
+	if c.Messaging != 2 || c.AgentSessions != 1 || c.Documents != 5 || !slices.Contains(c.Residuals, "unmapped collections: audit, posts, venues") {
 		t.Errorf("completed %+v", c)
 	}
 	if strings.Contains(string(evs[2].Data), "u1") {
@@ -167,4 +186,36 @@ func TestWorkerErasesAUser(t *testing.T) {
 			t.Errorf("%s gone: %v", path, err)
 		}
 	}
+}
+
+// fakeBlobs is a store of key -> content type.
+type fakeBlobs struct {
+	mu   sync.Mutex
+	objs map[string]string
+}
+
+func (b *fakeBlobs) Put(_ context.Context, key string, _ io.Reader, _ int64, ctype string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.objs[key] = ctype
+	return nil
+}
+
+func (b *fakeBlobs) Head(_ context.Context, key string) (int64, string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ct, ok := b.objs[key]
+	if !ok {
+		return 0, "", storage.ErrNotFound
+	}
+	return 1, ct, nil
+}
+
+func (b *fakeBlobs) SignGet(context.Context, string, time.Duration) (string, error) { return "", nil }
+
+func (b *fakeBlobs) Delete(_ context.Context, key string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.objs, key)
+	return nil
 }
