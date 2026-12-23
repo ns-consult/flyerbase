@@ -125,5 +125,13 @@ another user stays with that user. `completed.messaging` counts the
 messages removed. Sends and receipts age out of the messages stream after
 7 days, well inside the window.
 
-Not built yet: erasing the objects, relationship tuples and agent sessions
-(#292), identity (#293) and the archive rewrite (#294).
+It also secure-deletes every agent session that ran on the user's behalf:
+each session on the agents stream with an event whose `onbehalfof` is the
+uid loses all its events. Sessions of self-mode agents and the model
+gateway's usage events (token counts) stay. `completed.agentSessions`
+counts the sessions. A session still running for the user when the
+worker scans can add events afterwards; `erase reapply` erases those.
+
+Not built yet: erasing the objects (#292), identity (#293) and the archive
+rewrite (#294). Relationship tuples are written only by tests today; they
+get an erasure step when a service writes them.

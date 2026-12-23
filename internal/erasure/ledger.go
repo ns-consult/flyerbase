@@ -55,9 +55,12 @@ type Completed struct {
 	Documents int    `json:"documents"`
 	Events    int    `json:"events"`
 	// Messaging is how many device token registry messages were removed.
-	Messaging  int       `json:"messaging,omitempty"`
-	Residuals  []string  `json:"residuals"`
-	CompleteBy time.Time `json:"completeBy"`
+	Messaging int `json:"messaging,omitempty"`
+	// AgentSessions is how many agent sessions on the user's behalf were
+	// erased.
+	AgentSessions int       `json:"agentSessions,omitempty"`
+	Residuals     []string  `json:"residuals"`
+	CompleteBy    time.Time `json:"completeBy"`
 }
 
 // Ledger is a project environment's erasure ledger: the stream

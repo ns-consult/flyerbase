@@ -10,6 +10,7 @@
     "request": { "type": "string", "minLength": 1 },
     "documents": { "type": "integer", "minimum": 0, "description": "Documents erased." },
     "events": { "type": "integer", "minimum": 0, "description": "Earlier commit log events secure-deleted." },
+    "agentSessions": { "type": "integer", "minimum": 0, "description": "Agent sessions on the user's behalf secure-deleted, for a user request." },
     "messaging": { "type": "integer", "minimum": 0, "description": "Device token registry messages secure-deleted, for a user request." },
     "residuals": { "type": "array", "items": { "type": "string" }, "description": "Stores the job could not reach, by name." },
     "completeBy": { "type": "string", "format": "date-time", "description": "When the last copy the job cannot rewrite (a backup, a soft-deleted object) has aged out." }
