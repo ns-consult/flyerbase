@@ -32,8 +32,7 @@ const inequality = new Set<WhereOp>(["<", "<=", ">", ">=", "!=", "not-in"]);
 
 /**
  * The query as the server runs it: default limit, fields canonical,
- * document ids as paths, and inequality fields ordered before a trailing
- * order by DOCUMENT_ID.
+ * document ids as paths, and inequality fields ordered.
  */
 export function normalize(q: QueryShape): Required<Pick<QueryShape, "limit">> & QueryShape {
   const orderBy = (q.orderBy ?? []).map((o) => ({ field: canonical(o.field), direction: o.direction ?? "asc" }));
@@ -53,11 +52,9 @@ export function normalize(q: QueryShape): Required<Pick<QueryShape, "limit">> & 
     return { field, op: f.op, value };
   };
   const where = q.where?.map(norm);
-  const byId = orderBy.length > 0 && orderBy[orderBy.length - 1].field === DOCUMENT_ID ? orderBy.splice(-1) : [];
   for (const field of ineq) {
     if (!orderBy.some((o) => o.field === field)) orderBy.push({ field, direction: "asc" });
   }
-  orderBy.push(...byId);
   return { ...q, ...(where && { where }), orderBy, limit: q.limit || DEFAULT_LIMIT };
 }
 

@@ -315,21 +315,17 @@ func (q Query) Normalize() (_ Query, err error) {
 	// Inequality fields are ordered after the explicit orders, as in
 	// Firestore. The document path always breaks ties, so an inequality on
 	// it needs no order of its own.
-	// An explicit last order by DocumentID stays last.
-	var byID []Order
-	if k := len(q.OrderBy); k > 0 && q.OrderBy[k-1].Field == DocumentID {
-		q.OrderBy, byID = q.OrderBy[:k-1], slices.Clone(q.OrderBy[k-1:])
-	}
 	for _, f := range n.inequalities {
 		if !ordered[f] {
 			q.OrderBy = append(q.OrderBy, Order{Field: f, Direction: "asc"})
 			ordered[f] = true
 		}
 	}
-	q.OrderBy = append(q.OrderBy, byID...)
+	// As in Firestore, nothing follows an order by DocumentID, so a field
+	// with an inequality filter must be ordered before it explicitly.
 	for i, o := range q.OrderBy {
 		if o.Field == DocumentID && i != len(q.OrderBy)-1 {
-			return q, fmt.Errorf("%w: an order by %s must be the last order", ErrInvalid, DocumentID)
+			return q, fmt.Errorf("%w: an order by %s must be the last order; order inequality fields before it", ErrInvalid, DocumentID)
 		}
 	}
 	return q, nil

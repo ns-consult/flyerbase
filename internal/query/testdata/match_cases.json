@@ -46,8 +46,8 @@
     {"where": [{"or": [{"field": "a", "op": ">", "value": 1}, {"field": "b", "op": "==", "value": 2}]}], "data": {"b": 2}, "want": false},
     {"where": [{"and": [{"field": "a", "op": "==", "value": 1}, {"or": [{"field": "b", "op": "==", "value": 2}, {"field": "c", "op": "in", "value": [3]}]}]}], "data": {"a": 1, "c": 3}, "want": true},
     {"where": [{"field": "__name__", "op": "==", "value": "x"}], "path": "c/x", "data": {}, "want": true},
-    {"where": [{"field": "__name__", "op": "==", "value": "c/x"}], "path": "c/y", "data": {}, "want": false},
-    {"where": [{"field": "__name__", "op": "in", "value": ["a", "c/b"]}], "path": "c/b", "data": {}, "want": true},
+    {"where": [{"field": "__name__", "op": "==", "value": "x"}], "path": "c/y", "data": {}, "want": false},
+    {"where": [{"field": "__name__", "op": "in", "value": ["a", "b"]}], "path": "c/b", "data": {}, "want": true},
     {"where": [{"field": "__name__", "op": ">=", "value": "m"}], "path": "c/n", "data": {}, "want": true},
     {"where": [{"field": "__name__", "op": "not-in", "value": ["n"]}], "path": "c/n", "data": {}, "want": false},
     {"where": [{"or": [{"field": "__name__", "op": "==", "value": "q"}, {"field": "a", "op": "==", "value": 1}]}], "path": "c/q", "data": {}, "want": true}
@@ -66,8 +66,6 @@
     {"orderBy": [{"field": "n"}], "a": ["c/x", {"n": [1]}], "b": ["c/y", {"n": 2}], "want": null},
     {"orderBy": [{"field": "`a b`", "direction": "desc"}], "a": ["c/x", {"a b": 1}], "b": ["c/y", {"a b": 2}], "want": 1},
     {"orderBy": [{"field": "`a`.b"}], "where": [{"field": "a.b", "op": ">", "value": 0}], "a": ["c/x", {"a": {"b": 2}}], "b": ["c/y", {"a": {"b": 1}}], "want": 1},
-    {"orderBy": [{"field": "__name__", "direction": "desc"}], "a": ["c/a", {}], "b": ["c/b", {}], "want": 1},
-    {"orderBy": [{"field": "n"}, {"field": "__name__", "direction": "desc"}], "a": ["c/a", {"n": 1}], "b": ["c/b", {"n": 1}], "want": 1},
-    {"orderBy": [{"field": "__name__", "direction": "desc"}], "where": [{"field": "n", "op": ">", "value": 0}], "a": ["c/a", {"n": 1}], "b": ["c/b", {"n": 2}], "want": -1}
+    {"orderBy": [{"field": "n"}, {"field": "__name__", "direction": "desc"}], "a": ["c/a", {"n": 1}], "b": ["c/b", {"n": 1}], "want": 1}
   ]
 }

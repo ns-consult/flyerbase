@@ -122,12 +122,12 @@ func TestQuotedFieldsCompileToLiterals(t *testing.T) {
 
 func TestNormalizeCompositeAndDocumentID(t *testing.T) {
 	f := func(field, op string, v any) Filter { return Filter{Field: field, Op: op, Value: v} }
-	q, err := Query{Collection: "c", OrderBy: []Order{{Field: DocumentID, Direction: "desc"}},
+	q, err := Query{Collection: "c", OrderBy: []Order{{Field: "a"}, {Field: "b"}, {Field: DocumentID, Direction: "desc"}},
 		Where: []Filter{{Or: []Filter{f("`a`", ">", 1), {And: []Filter{f(DocumentID, "in", []any{"x", "c/y"}), f("b", "<", 2)}}}}}}.Normalize()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Inequality fields come before the trailing order by document id.
+	// The order by document id is last and sets the path's direction.
 	if got := q.OrderBy; len(got) != 3 || got[0].Field != "a" || got[1].Field != "b" || got[2].Field != DocumentID || !q.PathDesc() || len(q.FieldOrders()) != 2 {
 		t.Fatalf("%+v", got)
 	}
@@ -158,6 +158,7 @@ func TestNormalizeCompositeAndDocumentID(t *testing.T) {
 		{Collection: "c", Where: []Filter{f(DocumentID, "==", "c/x/y")}},
 		{CollectionGroup: "c", Where: []Filter{f(DocumentID, "==", "x")}},
 		{Collection: "c", OrderBy: []Order{{Field: DocumentID}, {Field: "a"}}},
+		{Collection: "c", OrderBy: []Order{{Field: DocumentID}}, Where: []Filter{f("a", ">", 1)}},
 	}
 	for _, b := range bad {
 		if _, err := b.Normalize(); !errors.Is(err, ErrInvalid) {

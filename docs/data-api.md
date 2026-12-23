@@ -123,8 +123,9 @@ it. `nextCursor` is present when the page is full.
   with document paths, and in a collection query a bare id stands for the
   document in that collection (`"sf"` is `cities/sf`). A collection group query
   needs full paths. Paths compare as strings in code point order, so within one
-  collection that is id order. `orderBy` `__name__` must be the last order; it
-  sets the direction of the path tie-break, and cursors carry no value for it.
+  collection that is id order. `orderBy` `__name__` must be the last order, so
+  as in Firestore a field with an inequality filter must be ordered before it;
+  it sets the direction of the path tie-break, and cursors carry no value for it.
 - **Ordering** follows Firestore: by type first (null, boolean, number, string,
   array, object), then by value, with strings in code point order. A range filter
   only matches values of its operand's type. `!=` and `not-in` skip documents
