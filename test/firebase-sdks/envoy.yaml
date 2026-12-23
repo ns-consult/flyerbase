@@ -2,7 +2,9 @@
 # deploy/gateway/env routes them (routes.yaml, traffic.yaml): gRPC on
 # :8091 and REST/WebChannel on :8092, each request balanced round robin with
 # no session affinity, no request timeout, a 5 minute idle timeout, and a
-# retry only when the request never reached a replica. A health check stands in for Kubernetes taking a dead pod out of
+# retry, on another replica, only when the request never reached one. The
+# retry host predicate and the retry limit are what Envoy Gateway sets by
+# default. A health check stands in for Kubernetes taking a dead pod out of
 # the Service's endpoints.
 static_resources:
   listeners:
@@ -23,7 +25,17 @@ static_resources:
                       domains: ["*"]
                       routes:
                         - match: {prefix: /google.firestore.v1.Firestore/}
-                          route: {cluster: grpc, timeout: 0s, retry_policy: &retry {retry_on: "connect-failure,refused-stream", num_retries: 2}}
+                          route:
+                            cluster: grpc
+                            timeout: 0s
+                            retry_policy: &retry
+                              retry_on: "connect-failure,refused-stream"
+                              num_retries: 2
+                              host_selection_retry_max_attempts: 5
+                              retry_host_predicate:
+                                - name: envoy.retry_host_predicates.previous_hosts
+                                  typed_config:
+                                    "@type": type.googleapis.com/envoy.extensions.retry.host.previous_hosts.v3.PreviousHostsPredicate
                 http_filters:
                   - name: envoy.filters.http.router
                     typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
@@ -55,9 +67,13 @@ static_resources:
         envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
           "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
           explicit_http_config: {http2_protocol_options: {}}
+      circuit_breakers: &breakers {thresholds: [{max_retries: 1024}]}
       health_checks: &health
         - timeout: 1s
           interval: 1s
+          # Without this, a cluster with no traffic when Envoy starts is
+          # checked again only after 60 s, and the killed replica stays in.
+          no_traffic_interval: 1s
           unhealthy_threshold: 1
           healthy_threshold: 1
           tcp_health_check: {}
@@ -71,6 +87,7 @@ static_resources:
     - name: web
       type: STATIC
       lb_policy: ROUND_ROBIN
+      circuit_breakers: *breakers
       health_checks: *health
       load_assignment:
         cluster_name: web
