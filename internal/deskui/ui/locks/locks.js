@@ -53,7 +53,7 @@ function readyBox() {
       el("div", { class: "body" }, el("b", { text: c.taskTitle || c.task }),
         el("span", { class: "muted", text: proofLine(c) }),
         c.yours ? el("span", { class: "chip yours", text: "You wrote this; someone else locks it" }) : null,
-        c.summary ? el("details", {}, el("summary", { text: "The whole card" }), el("pre", { class: "summary", text: c.summary })) : null),
+        c.summary ? el("details", {}, el("summary", { text: "The whole card" }), el("pre", { class: "summary", text: c.summary }), recordsLater(c)) : null),
       el("span", { class: "meta", text: [c.testFiles ? `${c.testFiles.length} test file${c.testFiles.length > 1 ? "s" : ""}` : "", c.agent ? `drafted by ${c.agent}` : ""].filter(Boolean).join(" · ") }));
   }));
 }
@@ -62,6 +62,41 @@ function proofLine(c) {
   return [c.attacks ? `survived ${c.attacks} attack${c.attacks > 1 ? "s" : ""} by a lock assistant` : "", c.warnings ? `${c.warnings} warning${c.warnings > 1 ? "s" : ""}` : "no findings", c.since ? "checked " + ago(c.since) : ""].filter(Boolean).join(" · ");
 }
 
+
+// recordLine puts a record in words. A wrong hand-in got through when it
+// passed the locked tests and then failed the hidden ones.
+function recordLine(r) {
+  if (!r.specs) return "none of the specs it attacked is locked yet";
+  return `${r.specs} locked spec${r.specs === 1 ? "" : "s"} attacked, ${r.escaped || 0} let a wrong hand-in through`;
+}
+
+// recordsBox shows how the lock assistants on a card have done so far. The
+// desk sends it to the problem's owner and lockers only.
+function recordsBox(v) {
+  const rs = (v && v.records) || [];
+  if (!rs.length) return null;
+  return el("div", { class: "records" }, el("b", { text: "Who attacked it" }), rs.map((r) =>
+    el("div", {}, el("span", { text: r.agent }), el("span", { class: "muted", text: [r.model, recordLine(r)].filter(Boolean).map((x) => " · " + x).join("") }),
+      r.escaped ? el("span", { class: "chip warn", text: "read it closely" }) : null)));
+}
+
+// recordsLater reads a ready card's records when someone opens it.
+function recordsLater(c) {
+  const slot = el("div", {}, recordsBox(views.get(c.card)));
+  if (canLock() && c.attacks && !views.has(c.card)) {
+    queueMicrotask(() => slot.parentElement && slot.parentElement.addEventListener("toggle", () =>
+      view(c.card).then((v) => slot.replaceChildren(...[recordsBox(v)].filter(Boolean))).catch(() => {}), { once: true }));
+  }
+  return slot;
+}
+
+// yourRecord is the reader's own record as a locker, which only they get.
+function yourRecord() {
+  const y = queue && queue.yourLocks;
+  if (!y || !y.specs) return null;
+  return el("p", { class: "muted", text: `You have locked ${y.specs} spec${y.specs === 1 ? "" : "s"} here. ` + (y.escaped
+    ? `${y.escaped} let a wrong hand-in through: it passed the locked tests, then failed the hidden ones.` : "None has let a wrong hand-in through.") });
+}
 
 // facts sums up what the spec check proved, from the card's body.
 function facts(b) {
@@ -99,16 +134,17 @@ function readFirstBox(c) {
     return box;
   }
   const b = v.body || {};
-  box.append(
+  box.append(...[
     (b.risk && b.risk.reasons || []).length ? el("ul", {}, b.risk.reasons.map((r) => el("li", { text: r }))) : null,
     b.objective ? el("p", { text: b.objective }) : null,
     facts(b),
+    recordsBox(v),
     el("div", { class: "files", "aria-label": "Test files" }, files.map((f) => el("button", {
       class: "file" + (seen.has(f.opened) ? " seen" : ""), type: "button", "aria-pressed": showing.get(c.card) === f.opened ? "true" : "false",
       text: (seen.has(f.opened) ? "✓ " : "○ ") + f.path,
       onclick: () => { const s = new Set(seen); s.add(f.opened); opened.set(c.card, s); showing.set(c.card, showing.get(c.card) === f.opened ? "" : f.opened); render(); } }))),
     shown ? el("pre", { class: "code", text: shown.content }) : null,
-    left && canLock() ? el("p", { class: "hint", text: "The desk refuses this lock until you have opened every test file." }) : null);
+    left && canLock() ? el("p", { class: "hint", text: "The desk refuses this lock until you have opened every test file." }) : null].filter((x) => x != null && x !== false));
   return box;
 }
 
@@ -164,6 +200,7 @@ function render() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     done ? el("div", { class: "banner ok", role: "status", text: done }) : null,
     queue ? el("div", { class: "stats" }, counts.map(([s, n]) => el("div", { class: "stat" }, el("span", { class: "dot d-" + s }), el("b", { text: n }), el("span", { class: "muted", text: stateLabel[s] })))) : null,
+    yourRecord(),
     queue && !queue.cards.length ? el("div", { class: "banner info", text: "Nothing is waiting for a lock." }) : null,
     canLock() && queue && queue.cards.some((c) => c.state === "ready" || c.state === "read-first") ?
       el("label", { class: "muted" }, "A note on each lock (optional)", el("textarea", { rows: 1, maxlength: 200, text: note, oninput: (e) => { note = e.target.value; } })) : null,

@@ -21,8 +21,8 @@ func get(t *testing.T, h http.Handler, path string) (*http.Response, string) {
 // policy that lets the page call only the desk and the Auth API.
 func TestPage(t *testing.T) {
 	h := Handler(Config{AuthURL: "https://auth.example.com/", GoogleClientID: "g-123"})
-	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "desk_confirm", "/shared/desk.css": ".card",
-		"/shared/common.js": "tools/call", "/problems/": `src="problem.js"`, "/problems/problem.js": "forecast",
+	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "yourLocks", "/shared/desk.css": ".card",
+		"/shared/common.js": "tools/call", "/problems/": `src="problem.js"`, "/problems/problem.js": "s.summary",
 		"/join/": `src="join.js"`, "/join/join.js": `"desk", "login"`} {
 		res, body := get(t, h, path)
 		if res.StatusCode != http.StatusOK || !strings.Contains(body, want) {

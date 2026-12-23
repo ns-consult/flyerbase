@@ -38,6 +38,16 @@ function summary(s) {
   return parts.join(" ");
 }
 
+// said is where one of the problem's house agents says it stands, in the
+// agent's own words, so it is set as text and always names who wrote it.
+function said(s) {
+  const m = s.summary;
+  if (!m || !m.text) return null;
+  return el("section", { class: "card said" }, el("h2", { text: "Where it stands" }),
+    el("p", { class: "words", text: m.text }),
+    el("span", { class: "muted", text: ["Written by " + (m.agent || "a house agent"), m.model, m.at ? ago(m.at) : ""].filter(Boolean).join(" · ") }));
+}
+
 // tok writes a token count the short way: 940, 12k, 3.4M.
 function tok(n) {
   if (!n) return "0";
@@ -222,6 +232,7 @@ function render() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     s ? el("p", { class: "intro", text: summary(s) }) : null,
     s ? bar(s) : null,
+    s ? said(s) : null,
     s ? outlook(s) : null,
     s ? needsBox(s) : null,
     s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
