@@ -33,13 +33,14 @@ const (
 	// CardBlocked found something that blocks the lock, such as a fake
 	// that passes: the spec needs a new version.
 	CardBlocked = "blocked"
-	// CardUnchecked is a spec the checker hasn't written a card for yet:
-	// it waits for a lock assistant's attack, then for the checker.
+	// CardUnchecked is a spec with no card that covers every attack on it:
+	// it waits for a lock assistant's attack, then for the checker's card.
 	CardUnchecked = "unchecked"
 	// CardLocked is a card whose spec has been locked.
 	CardLocked = "locked"
-	// CardSuperseded is a card on a spec that has a newer version, or a
-	// card the checker has since written again.
+	// CardSuperseded is a card on a spec that has a newer version, a card
+	// the checker has since written again, or one that misses an attack on
+	// its spec, which the checker writes again with every attack.
 	CardSuperseded = "superseded"
 )
 
@@ -324,12 +325,72 @@ func (b *board) stateOf(c card) string {
 	switch {
 	case len(b.locked[c.spec]) > 0:
 		return CardLocked
-	case lastSegment(b.newest[c.task].Path) != c.spec:
-		return CardSuperseded
-	case len(b.cards[c.spec]) > 0 && b.cards[c.spec][0].id != c.id:
+	case !b.current(c), len(b.uncovered(c.spec, &c)) > 0:
 		return CardSuperseded
 	}
 	return c.state()
+}
+
+// current says c is the newest card on its task's newest spec.
+func (b *board) current(c card) bool {
+	cs := b.cards[c.spec]
+	return lastSegment(b.newest[c.task].Path) == c.spec && (len(cs) == 0 || cs[0].id == c.id)
+}
+
+// uncovered lists the attacks on a spec that card c didn't run, each
+// as its attack document: all of them when c is nil. A card covers an
+// attack when one of its assistants is that attack, at its hash.
+func (b *board) uncovered(spec string, c *card) []dataapi.Doc {
+	var out []dataapi.Doc
+	for _, a := range b.attacks[spec] {
+		id, hash := lastSegment(a.Path), str(a.Data, "hash")
+		if c == nil || !slices.ContainsFunc(c.body.Assistants, func(x problems.AssistantCheck) bool { return x.Attack == id && x.Hash == hash }) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// CardWait is a spec waiting for the checker's card: the newest spec of
+// an open task, with no lock, that has an attack its newest card, if it
+// has one, didn't run. Attacks are every attack on it, by id.
+type CardWait struct {
+	Spec    dataapi.Doc
+	Attacks []problems.AttackRecord
+}
+
+// WaitingForCards lists a problem's specs that wait for the checker's
+// card, oldest first. It reads with the desk's Data credentials, so the
+// checker asks it with its own.
+func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWait, error) {
+	b, err := d.board(ctx, problemID)
+	if err != nil {
+		return nil, err
+	}
+	var out []CardWait
+	for task, spec := range b.newest {
+		id := lastSegment(spec.Path)
+		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[id]) > 0 {
+			continue
+		}
+		var newest *card
+		if cs := b.cards[id]; len(cs) > 0 {
+			newest = &cs[0]
+		}
+		if len(b.uncovered(id, newest)) == 0 {
+			continue // no attack yet, or its card ran every one
+		}
+		w := CardWait{Spec: spec}
+		for _, a := range b.attacks[id] {
+			w.Attacks = append(w.Attacks, attackOf(a))
+		}
+		slices.SortFunc(w.Attacks, func(x, y problems.AttackRecord) int { return strings.Compare(x.ID, y.ID) })
+		out = append(out, w)
+	}
+	slices.SortFunc(out, func(x, y CardWait) int {
+		return cmp.Or(bornAt(x.Spec).Compare(bornAt(y.Spec)), strings.Compare(x.Spec.Path, y.Spec.Path))
+	})
+	return out, nil
 }
 
 // Locks is a problem's lock queue, for the caller whose credentials as
@@ -353,7 +414,9 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 		if len(b.locked[id]) > 0 {
 			continue // on the desk
 		}
-		if cs := b.cards[id]; len(cs) > 0 {
+		// A card that missed an attack on its spec is no card: the spec
+		// waits for the one the checker writes with every attack.
+		if cs := b.cards[id]; len(cs) > 0 && len(b.uncovered(id, &cs[0])) == 0 {
 			e := cs[0].entry(spec, str(t.Data, "title"), person)
 			e.Attacks = len(b.attacks[id])
 			q.Cards = append(q.Cards, e)
@@ -458,6 +521,10 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 		case CardLocked:
 			return Confirmed{}, fmt.Errorf("spec %s of task %s is already locked", c.spec, c.task)
 		case CardSuperseded:
+			if b.current(c) { // so it misses an attack
+				return Confirmed{}, fmt.Errorf("card %s misses %s on spec %s: wait for the checker's card with every attack on it, and confirm that one",
+					c.id, attacksWord(len(b.uncovered(c.spec, &c))), c.spec)
+			}
 			return Confirmed{}, fmt.Errorf("card %s is out of date: task %s has a newer spec, or the spec a newer card; read the queue again", c.id, c.task)
 		case CardBlocked:
 			return Confirmed{}, fmt.Errorf("card %s blocks the lock: %s", c.id, firstBlocking(c.body))
@@ -499,6 +566,14 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 		out.Locks = slices.DeleteFunc(out.Locks, func(p string) bool { return p == path })
 	}
 	return out, nil
+}
+
+// attacksWord is n attacks, in words.
+func attacksWord(n int) string {
+	if n == 1 {
+		return "an attack"
+	}
+	return fmt.Sprintf("%d attacks", n)
 }
 
 // lockerID keeps a lock's id to the characters a document id takes,

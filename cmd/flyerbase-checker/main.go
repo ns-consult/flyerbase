@@ -3,7 +3,9 @@
 // hand-in to the problems it serves against the spec the hand-in names,
 // and records the verdict with its own workload token, which needs the
 // checker role. Hand-ins are pull requests on one repository, checked
-// against the head of its branch.
+// against the head of its branch. It also writes the lock card each
+// attacked spec waits for (issue #344), from a spec check on that head
+// with every lock assistant's attack on the spec.
 //
 // -runner sandbox runs each check in sandbox pods it claims from a warm
 // pool of check executors (flyerbase-check-exec), where the hand-in's code
@@ -91,9 +93,9 @@ func parse(args []string) (config, error) {
 		c.protect = append(c.protect, s)
 		return nil
 	})
-	fs.DurationVar(&c.poll, "poll", 30*time.Second, "time between looks for hand-ins with no verdict")
+	fs.DurationVar(&c.poll, "poll", 30*time.Second, "time between looks for hand-ins with no verdict and specs waiting for their lock card")
 	fs.DurationVar(&c.retry, "retry", time.Minute, "first wait before a check that couldn't run is tried again; it doubles up to an hour")
-	fs.BoolVar(&c.once, "once", false, "check the hand-ins waiting now, print how many verdicts were recorded, and exit")
+	fs.BoolVar(&c.once, "once", false, "check the hand-ins and write the lock cards waiting now, print how many verdicts and cards were written, and exit")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -185,9 +187,11 @@ func (s sandboxConfig) claims() (*sandbox.Claims, error) {
 	return &sandbox.Claims{Client: dyn, Namespace: ns, WarmPool: s.warmPool, Port: s.port, ReadyTimeout: s.readyTimeout}, nil
 }
 
+// worker checks hand-ins with r, and writes lock cards with it too when
+// it runs spec checks, as the local and sandbox runners do.
 func worker(c config, r checker.Runner) *checker.Worker {
 	repo := c.repo
-	return &checker.Worker{
+	w := &checker.Worker{
 		Data:      desk.Client{URL: c.dataURL, Auth: checkerAuth(c)},
 		Repo:      &repo,
 		Runner:    r,
@@ -195,6 +199,17 @@ func worker(c config, r checker.Runner) *checker.Worker {
 		Protected: c.protect,
 		Retry:     c.retry,
 	}
+	if s, ok := r.(checker.SpecRunner); ok {
+		w.Specs = s
+	}
+	return w
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
 }
 
 func handler() http.Handler {
@@ -218,8 +233,9 @@ func run(args []string, stdout io.Writer) error {
 	w := worker(c, r)
 	if c.once {
 		n, err := w.Once(ctx)
-		_, _ = fmt.Fprintf(stdout, "recorded %d %s\n", n, map[bool]string{true: "verdict", false: "verdicts"}[n == 1])
-		return err
+		cards, cerr := w.Cards(ctx)
+		_, _ = fmt.Fprintf(stdout, "recorded %d %s, wrote %d %s\n", n, plural(n, "verdict"), cards, plural(cards, "card"))
+		return errors.Join(err, cerr)
 	}
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-checker")
 	if err != nil {
@@ -234,7 +250,7 @@ func run(args []string, stdout io.Writer) error {
 		}
 	}()
 	go w.Run(ctx, c.poll)
-	slog.Info("checking hand-ins", "addr", c.addr, "data", c.dataURL, "problems", c.problems, "repository", c.repo.URL,
+	slog.Info("checking hand-ins and writing lock cards", "addr", c.addr, "data", c.dataURL, "problems", c.problems, "repository", c.repo.URL,
 		"branch", c.repo.Branch, "poll", c.poll)
 	select {
 	case <-ctx.Done():

@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -351,5 +352,152 @@ func checkSchema(t *testing.T, collection string, data map[string]any) {
 	_ = json.Unmarshal(raw, &inst)
 	if err := r.Validate(inst); err != nil {
 		t.Fatalf("%s document %s: %v", collection, raw, err)
+	}
+}
+
+// waiting lists the specs that wait for the checker's card, as
+// spec:attack,attack.
+func (w *world) waiting() string {
+	w.t.Helper()
+	ws, err := (&Desk{Data: as(w.url, checkerClaims)}).WaitingForCards(context.Background(), "p1")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var out []string
+	for _, cw := range ws {
+		var ids []string
+		for _, a := range cw.Attacks {
+			if a.Spec != lastSegment(cw.Spec.Path) || a.Hash == "" || a.Body == "" {
+				w.t.Fatalf("attack %+v on %s", a, cw.Spec.Path)
+			}
+			ids = append(ids, a.ID)
+		}
+		out = append(out, lastSegment(cw.Spec.Path)+":"+strings.Join(ids, ","))
+	}
+	return strings.Join(out, " ")
+}
+
+// covering is testCard run with the attacks.
+func covering(c problems.Card, attacks ...problems.AttackRecord) problems.Card {
+	for _, a := range attacks {
+		c.Assistants = append(c.Assistants, problems.AssistantCheck{Attack: a.ID, Hash: a.Hash, Agent: a.Assistant, Model: a.Model})
+	}
+	return c
+}
+
+// A spec waits for the checker's card once a lock assistant has attacked
+// it, until its newest card runs every attack on it, each at its hash. A
+// card that misses one is no card: the queue shows its spec as waiting,
+// and confirm refuses it.
+func TestWaitingForCards(t *testing.T) {
+	w := attackWorld(t)
+	ctx := context.Background()
+	if got := w.waiting(); got != "" {
+		t.Fatalf("waiting before any attack: %q", got)
+	}
+	a2, err := w.attack(bobsAssistant, "s-t2", sampleAttack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// s-t4 has a ready card from before its attack.
+	old := entry(w.queue(asOlivia, "olivia"), "t4")
+	a4, err := w.attack(alicesAssistant, "s-t4", sampleAttack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := w.waiting(), "s-t2:"+a2.ID+" s-t4:"+a4.ID; got != want {
+		t.Fatalf("waiting %q, want %q", got, want)
+	}
+	q := w.queue(asOlivia, "olivia")
+	if t4 := entry(q, "t4"); t4.State != CardUnchecked || t4.Card != "" || t4.Attacks != 1 || t4.Spec != "s-t4" || t4.SpecHash != sum(specBody("p1", "t4")) {
+		t.Fatalf("t4 with a card that misses its attack %+v", t4)
+	}
+	if v, err := w.desk.Card(ctx, as(w.url, asBob), "bob", old.Card); err != nil || v.State != CardSuperseded {
+		t.Fatalf("the card that misses an attack: %+v, %v", v.QueueCard, err)
+	}
+	confirm := func(c QueueCard) error {
+		_, err := w.desk.Confirm(ctx, as(w.url, asOlivia), "olivia", "p1", []Confirmation{{Card: c.Card, CardHash: c.Hash}}, "")
+		return err
+	}
+	if err := confirm(old); err == nil || !strings.Contains(err.Error(), "card "+old.Card+" misses an attack on spec s-t4: wait for the checker's card") {
+		t.Fatalf("confirming a card that misses an attack: %v", err)
+	}
+
+	// A card that names the attack at another hash didn't run it.
+	other := a4
+	other.Hash = sum("another attack")
+	w.card(covering(testCard("p1", "t4", specBody("p1", "t4"), true, problems.RiskLow), other), "s-t4", w.clock.Add(time.Hour))
+	if got, want := w.waiting(), "s-t2:"+a2.ID+" s-t4:"+a4.ID; got != want {
+		t.Fatalf("waiting with a card on another hash %q, want %q", got, want)
+	}
+	// The checker's card with the attack is the queue's again.
+	p, _ := w.card(covering(testCard("p1", "t4", specBody("p1", "t4"), true, problems.RiskLow), a4), "s-t4", w.clock.Add(2*time.Hour))
+	if got, want := w.waiting(), "s-t2:"+a2.ID; got != want {
+		t.Fatalf("waiting once s-t4's card runs its attack %q, want %q", got, want)
+	}
+	t4 := entry(w.queue(asOlivia, "olivia"), "t4")
+	if t4.State != CardReady || t4.Card != lastSegment(p) || t4.Attacks != 1 {
+		t.Fatalf("t4 with a card that runs its attack %+v", t4)
+	}
+	if err := confirm(old); err == nil || !strings.Contains(err.Error(), "out of date") {
+		t.Fatalf("confirming the older card: %v", err)
+	}
+
+	// A second attack waits for a card with both, which lists them by id.
+	houseTwo := Assistant{Agent: "house2", Model: "extractor-r1"}
+	w.write(olivia, dataapi.BatchWrite{Op: "update", Path: "problems/p1", Data: map[string]any{"houseAgents": []any{"house", "house2"}},
+		UpdateMask: []string{"houseAgents"}})
+	a4b, err := w.attack(houseTwo, "s-t4", sampleAttack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := []string{a4.ID, a4b.ID}
+	slices.Sort(both)
+	if got, want := w.waiting(), "s-t2:"+a2.ID+" s-t4:"+strings.Join(both, ","); got != want {
+		t.Fatalf("waiting after a second attack %q, want %q", got, want)
+	}
+	if err := confirm(t4); err == nil || !strings.Contains(err.Error(), "misses an attack on spec s-t4") {
+		t.Fatalf("confirming the card that ran the first attack only: %v", err)
+	}
+	w.card(covering(testCard("p1", "t4", specBody("p1", "t4"), true, problems.RiskLow), a4b, a4), "s-t4", w.clock.Add(3*time.Hour))
+	if got, want := w.waiting(), "s-t2:"+a2.ID; got != want {
+		t.Fatalf("waiting once s-t4's card runs both attacks %q, want %q", got, want)
+	}
+
+	// A newer spec, a locked one, and a closed task's wait for no card.
+	body := specBody("p1", "t2") + "# v2\n"
+	w.spec("p1", "t2", "s-t2b", body)
+	if got := w.waiting(); got != "" {
+		t.Fatalf("waiting after t2's new spec: %q", got)
+	}
+	a2b, err := w.attack(bobsAssistant, "s-t2b", sampleAttack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := w.waiting(), "s-t2b:"+a2b.ID; got != want {
+		t.Fatalf("waiting after the attack on t2's new spec %q, want %q", got, want)
+	}
+	w.lock("p1", "t2", "s-t2b", body, 0) // a locker locks it on a card that missed the attack
+	if got := w.waiting(); got != "" {
+		t.Fatalf("waiting after s-t2b's lock: %q", got)
+	}
+	a7, err := w.attack(bobsAssistant, "s-t7", sampleAttack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := w.waiting(), "s-t7:"+a7.ID; got != want {
+		t.Fatalf("waiting after the attack on s-t7 %q, want %q", got, want)
+	}
+	w.write(olivia, dataapi.BatchWrite{Op: "update", Path: "tasks/t7", Data: map[string]any{"status": "closed"}, UpdateMask: []string{"status"}})
+	if got := w.waiting(); got != "" {
+		t.Fatalf("waiting after t7 closed: %q", got)
+	}
+}
+
+func TestAttacksWord(t *testing.T) {
+	for n, want := range map[int]string{1: "an attack", 2: "2 attacks", 5: "5 attacks"} {
+		if got := attacksWord(n); got != want {
+			t.Errorf("%d: %q, want %q", n, got, want)
+		}
 	}
 }

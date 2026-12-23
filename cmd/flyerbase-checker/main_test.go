@@ -15,6 +15,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/checker"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/sandbox"
 )
 
@@ -55,8 +56,15 @@ func TestParse(t *testing.T) {
 		t.Fatalf("defaults %+v, %v", c, err)
 	}
 	w := worker(c, checker.Local{})
-	if w.Repo.URL != "https://github.com/acme/calc" || len(w.Problems) != 2 || len(w.Protected) != 2 || w.Retry != time.Minute {
+	if w.Repo.URL != "https://github.com/acme/calc" || len(w.Problems) != 2 || len(w.Protected) != 2 || w.Retry != time.Minute ||
+		w.Specs == nil {
 		t.Fatalf("worker %+v", w)
+	}
+	if w := worker(c, &checker.Sandbox{}); w.Specs == nil {
+		t.Fatal("the sandbox runner writes no cards")
+	}
+	if w := worker(c, handinsOnly{}); w.Specs != nil {
+		t.Fatalf("a runner that runs no spec checks writes cards: %+v", w.Specs)
 	}
 }
 
@@ -110,8 +118,11 @@ func TestHandler(t *testing.T) {
 	_ = res.Body.Close()
 }
 
-// -once checks what is waiting and exits; a Data API it can't read is an
-// error.
+// handinsOnly runs hand-ins' checks and no spec checks.
+type handinsOnly struct{ checker.Runner }
+
+// -once checks the hand-ins and writes the cards that are waiting, and
+// exits; a Data API it can't read is an error.
 func TestRunOnce(t *testing.T) {
 	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/query" && r.Header.Get(caller.PayloadHeader) != "" {
@@ -122,11 +133,29 @@ func TestRunOnce(t *testing.T) {
 	}))
 	t.Cleanup(data.Close)
 	var out strings.Builder
-	if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err != nil || out.String() != "recorded 0 verdicts\n" {
+	if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err != nil || out.String() != "recorded 0 verdicts, wrote 0 cards\n" {
 		t.Fatalf("%q, %v", out.String(), err)
 	}
 	if err := run(append([]string{"-once", "-data", data.URL + "/nope", "-mirror", t.TempDir()}, base...), &out); err == nil {
 		t.Fatal("a Data API that refuses, no error")
+	}
+	// Either half failing is an error: the hand-ins are read and the specs
+	// waiting for cards aren't, or the other way round.
+	for _, refused := range []string{"tasks", "handins"} {
+		data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var q dataapi.QueryRequest
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Collection == refused {
+				http.Error(w, `{"error":"no"}`, http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte(`{"documents":[]}`))
+		}))
+		t.Cleanup(data.Close)
+		out.Reset()
+		if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err == nil ||
+			out.String() != "recorded 0 verdicts, wrote 0 cards\n" {
+			t.Fatalf("a Data API that refuses the %s: %q, %v", refused, out.String(), err)
+		}
 	}
 }
 
