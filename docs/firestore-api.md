@@ -85,7 +85,9 @@ so Firestore's limits on disjunctions are checked there.
 `UpdateDocument` and `DeleteDocument` (one-write commits), `BatchWrite`
 (each write on its own, as BulkWriter and `recursiveDelete` use it) and
 `ListDocuments` (existing documents in name order; Flyerbase has no
-"missing" documents, so `showMissing` changes nothing).
+"missing" documents, so `showMissing` changes nothing) and
+`ListCollectionIds` (through `/v1/collections`, so only privileged callers
+such as the Admin SDKs may list collections, as on Firestore).
 `RunAggregationQuery` computes count, sum and average in the database
 through `/v1/aggregate`; only a query with an end cursor or an offset, which
 the Data API can't express, is aggregated in the service from the documents.
@@ -102,6 +104,6 @@ polling.
 
 ## Not yet
 
-`ListCollectionIds`; routes in the shared gateway and the SDK suites against
-3 replicas with one killed (#324). The
+Routes in the shared gateway and the SDK suites against 3 replicas with one
+killed (#324). The
 conformance suite (#325) tracks what passes.
