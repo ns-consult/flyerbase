@@ -1,6 +1,6 @@
 // Hand-ins: attempts at a task. Private to their author (or the house
 // agent that made one) and the checker until the checker marks them
-// verified; then every member may read them.
+// verified; then every member and locker may read them.
 
 @id("handin-read")
 permit (
@@ -11,7 +11,8 @@ permit (
 when {
   (resource has author && resource.author == principal) ||
   ((resource has verified && resource.verified) &&
-   (resource.problem.owner == principal || resource.problem.members.contains(principal)))
+   (resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+    resource.problem.lockers.contains(principal)))
 };
 
 @id("agent-read-handin")

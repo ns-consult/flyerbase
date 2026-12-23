@@ -89,7 +89,7 @@ if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shares='; then echo "-
 echo "-- firestore"
 FS=$(render -f "$ROOT/hack/e2e/values.yaml" --set firestore.enabled=true)
 check <<<"$FS"
-for want in '- -flyerbase=http://flyerbase-data:8080' '- -realtime=http://flyerbase-realtime:8080' 'appProtocol: kubernetes.io/h2c'; do
+for want in '- -flyerbase=http://flyerbase-data:8080' '- -realtime=http://flyerbase-realtime:8080' '- "-database=(default)"' 'appProtocol: kubernetes.io/h2c'; do
   grep -qF -- "$want" <<<"$FS" || { echo "firestore lacks: $want" >&2; exit 1; }
 done
 if grep -qF -- '-emulator' <<<"$FS"; then echo "firestore rendered -emulator" >&2; exit 1; fi
@@ -186,6 +186,10 @@ PUB=$(render "${DSK[@]}" --set desk.pageAuth=https://auth.example.com --set desk
 for want in '- -page-auth=https://auth.example.com' '- -public-url=https://console.example.com/desk'; do
   grep -qF -- "$want" <<<"$PUB" || { echo "desk lacks: $want" >&2; exit 1; }
 done
+CDK=$(render "${DSK[@]}" --set console.enabled=true --set console.desk=true -s templates/console.yaml)
+grep -qF -- '- -desk=http://flyerbase-desk:8080' <<<"$CDK" || { echo "console.desk did not render -desk" >&2; exit 1; }
+grep -qF 'prometheus.io/port: "9090"' <<<"$CDK" || { echo "the console's metrics must stay off its page port" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=true --set console.desk=true >/dev/null 2>&1; then echo "console.desk rendered without desk.enabled" >&2; exit 1; fi
 if grep -qF 'flyerbase-desk' <<<"$OFF"; then echo "desk rendered while off" >&2; exit 1; fi
 for bad in "desk.publicURL=https://console.example.com/desk" "desk.googleClientID=x"; do
   if render "${DSK[@]}" --set "$bad" >/dev/null 2>&1; then echo "desk rendered $bad without desk.pageAuth" >&2; exit 1; fi

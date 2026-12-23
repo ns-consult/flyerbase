@@ -92,6 +92,10 @@ type QueueCard struct {
 type Queue struct {
 	Problem string      `json:"problem"`
 	Cards   []QueueCard `json:"cards"`
+	// YourLocks is the caller's record as a locker: how many of the
+	// problem's specs they locked, and how many of those let a wrong
+	// hand-in through. Nobody else's is given.
+	YourLocks *Record `json:"yourLocks,omitempty"`
 }
 
 // CardView is one card in full, with the test files a locker opens.
@@ -99,6 +103,9 @@ type CardView struct {
 	QueueCard
 	Body  problems.Card `json:"body"`
 	Files []CardFile    `json:"files"`
+	// Records are the records on this problem of the lock assistants that
+	// attacked the spec, for its owner and lockers, who decide on it.
+	Records []AssistantRecord `json:"records,omitempty"`
 }
 
 // CardFile is one of a card's locked test files, as the spec holds it.
@@ -430,6 +437,9 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 	slices.SortFunc(q.Cards, func(x, y QueueCard) int {
 		return cmp.Or(cmp.Compare(order[x.State], order[y.State]), x.Since.Compare(y.Since), strings.Compare(x.Task, y.Task))
 	})
+	if q.YourLocks, err = d.lockerRecord(ctx, b, person, problemID); err != nil {
+		return Queue{}, err
+	}
 	return q, nil
 }
 
@@ -468,6 +478,15 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 			return CardView{}, fmt.Errorf("%w: spec %s: locked test %s is missing or doesn't match its pinned hash", ErrBadSpec, c.spec, f.Source)
 		}
 		v.Files = append(v.Files, CardFile{Path: f.Path, Source: f.Source, SHA256: f.SHA256, Opened: f.Path + "@" + f.SHA256, Content: content})
+	}
+	p, err := d.problem(ctx, c.problem)
+	if err != nil {
+		return CardView{}, err
+	}
+	if p.decides(person) {
+		if v.Records, err = d.assistantRecords(ctx, b, c.body.Assistants, c.problem); err != nil {
+			return CardView{}, err
+		}
 	}
 	return v, nil
 }

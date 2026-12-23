@@ -1,0 +1,29 @@
+# From issue #414. A draft until a person locks it (docs/problems.md).
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: stall-pauses-its-task
+spec:
+  problem: roadmap
+  area: swarms
+  brief:
+    objective: >-
+      When a rejection stalls a goal, the rejected task is paused with the goal's other open tasks, even while plain reads of the board still show it as done.
+    doneWhen:
+    - id: rejected-task-paused
+      text: The task whose rejection stalls its goal ends up paused, and so do the goal's other open tasks. One that is out of attempts stays rejected.
+      tests: [TestStallPausesTheRejectedTask]
+  base: d1760d04c091d7a9a4f0c47b18f200bcdb2c8a12
+  allowedPaths:
+  - internal/agent/*.go
+  tests:
+    files:
+    - path: internal/agent/swarm_stall_pause_test.go
+      source: testdata/swarm_stall_pause_test.go
+      sha256: da3267fc169c5d21280f2b5b0742b284e48f9ddda67dcdeb942d30ee74f44ecc
+    mustPass:
+    - package: ./internal/agent
+      tests: [TestStallPausesTheRejectedTask]
+    keepPassing:
+    - ./internal/agent/...
+  timeout: 5m

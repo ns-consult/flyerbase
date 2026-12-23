@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 )
@@ -110,12 +111,22 @@ func (ix Index) String() string {
 	return s
 }
 
+// IndexPrefix starts the name of every composite index. It changes when the
+// index keys do, so that EnsureIndexes builds the new ones and drops the
+// ones LegacyIndexPrefixes name.
+const IndexPrefix = "ixk_"
+
+// LegacyIndexPrefixes are the prefixes of indexes no query uses any more:
+// ix_ covered every collection group, and ixp_ held whole values, so a long
+// one failed the write.
+var LegacyIndexPrefixes = []string{"ix_", "ixp_"}
+
 // Name is a stable SQL identifier suffix for the index. Indexes partial on
 // the collection group are "ixp_"; "ix_" names the earlier indexes over every
 // collection, which EnsureIndexes replaces.
 func (ix Index) Name() string {
 	h := sha256.Sum256([]byte(ix.String()))
-	return "ixp_" + hex.EncodeToString(h[:6])
+	return IndexPrefix + hex.EncodeToString(h[:6])
 }
 
 // eqFields are the fields with filters in conj that the index serves by
@@ -249,7 +260,7 @@ func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
 		if f.Desc() {
 			dir = " DESC"
 		}
-		cols = append(cols, "fb_rank("+x+")"+dir, "(fb_str("+x+`) COLLATE "C")`+dir, x+dir)
+		cols = append(cols, "fb_rank("+x+")"+dir, "(fb_key("+x+`) COLLATE "C")`+dir, "fb_val("+x+")"+dir)
 	}
 	last := ""
 	if ix.Fields[len(ix.Fields)-1].Desc() {
@@ -266,4 +277,51 @@ func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
 	}
 	return fmt.Sprintf("CREATE INDEX %sIF NOT EXISTS %s_%s ON %s (%s) WHERE NOT deleted AND %s = %s",
 		conc, table, ix.Name(), table, strings.Join(cols, ", "), GroupColumn, lit), nil
+}
+
+// maxIndexEntry is the most a composite index entry may hold. Postgres
+// refuses a btree entry over 2704 bytes; the rest is for its header.
+const maxIndexEntry = 2600
+
+// CheckEntries returns an error naming the first of ixs whose entry for a
+// document would be too large for Postgres. The order keys are cut to a
+// bounded size, so only several long strings in one index come to that.
+// Such a write must be refused before it is logged: once logged, it would
+// stop the projection.
+func CheckEntries(ixs []Index, docPath string, data map[string]any) error {
+	parent := path.Dir(docPath)
+	group := path.Base(parent)
+	for _, ix := range ixs {
+		if ix.Group != group {
+			continue
+		}
+		size := 4 + len(docPath)
+		if !ix.GroupScope {
+			size += 4 + len(parent)
+		}
+		for _, f := range ix.Fields {
+			v, _ := Lookup(data, f.Field)
+			size += entrySize(v)
+		}
+		if size > maxIndexEntry {
+			return fmt.Errorf("%w: the values of %s are too long together for that index", ErrInvalid, ix)
+		}
+	}
+	return nil
+}
+
+// entrySize is at least what a value's three order keys take in an index
+// entry, alignment included.
+func entrySize(v any) int {
+	const keys = 8 + 8 + 8 // rank, and the headers of an empty string and value
+	switch x := v.(type) {
+	case string:
+		return keys + len(OrderPrefix(x)) + 8
+	case []any, map[string]any:
+		// fb_val keeps at most 128 bytes of JSON text; in jsonb each
+		// element of "1, " takes up to 12 bytes.
+		b, _ := json.Marshal(x)
+		return keys + min(8*len(b), 640)
+	}
+	return keys + 24 // the longest number a float64 makes
 }

@@ -84,6 +84,7 @@ spec:
             - -http=:8092
             - -flyerbase=http://flyerbase-data:8080
             - -realtime=http://flyerbase-realtime:8080
+            - {{ printf "-database=%s" .Values.firestore.database | quote }}
             {{- if $many }}
             # Open transactions in NATS, WebChannel sessions by replica.
             - -nats={{ .Values.nats.url }}

@@ -7,7 +7,8 @@ permit (
   resource is Task
 )
 when {
-  resource.problem.owner == principal || resource.problem.members.contains(principal)
+  resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+  resource.problem.lockers.contains(principal)
 };
 
 // The owner splits the problem into open tasks.

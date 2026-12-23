@@ -209,7 +209,7 @@ func update(r rules.Ref, fields ...string) rules.Request {
 
 func problem(owner string) rules.Ref {
 	return doc("Problem", "p1", map[string]any{"owner": owner, "title": "Roadmap epic",
-		"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice"}, "houseAgents": []any{"house"}})
+		"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice", "lena"}, "houseAgents": []any{"house"}})
 }
 
 // withRepository names the repository the problem's hand-ins are pull
@@ -228,6 +228,9 @@ func TestProblems(t *testing.T) {
 	run(t, []check{
 		{"a member reads the problem", bob, get(problem("olivia")), true},
 		{"the owner reads the problem", olivia, get(problem("olivia")), true},
+		{"a locker who isn't a member reads it", lena, get(problem("olivia")), true},
+		{"and so does the locker's agent", agentFor("cc", "lena", "problems:read"), get(problem("olivia")), true},
+		{"a locker cannot edit it", lena, update(problem("olivia"), "lockers"), false},
 		{"an outsider cannot read it", eve, get(problem("olivia")), false},
 		{"a person with the problem-owner role opens a problem", founder, create(problem("eve")), true},
 		{"a person without the role cannot", eve, create(problem("eve")), false},
@@ -283,6 +286,8 @@ func led(r rules.Ref, lead string) rules.Ref {
 func TestTasks(t *testing.T) {
 	run(t, []check{
 		{"a member reads a task", bob, get(task("p1", "open")), true},
+		{"a locker who isn't a member reads it", lena, get(task("p1", "open")), true},
+		{"but not another problem's", lena, get(task("p2", "open")), false},
 		{"an outsider cannot", eve, get(task("p1", "open")), false},
 		{"the owner adds an open task", olivia, create(task("p1", "open")), true},
 		{"the owner cannot add a task already done", olivia, create(task("p1", "done")), false},
@@ -342,7 +347,9 @@ func TestSpecs(t *testing.T) {
 		{"nobody edits a spec", olivia, update(spec("t1", map[string]any{"writer": "bob"}), "hash"), false},
 		{"not even the desk edits a spec", desk, update(spec("t1", map[string]any{"writer": "bob"}), "hash"), false},
 		{"nobody deletes a spec", bob, del(spec("t1", map[string]any{"writer": "bob"})), false},
-		{"a member reads specs", larry, get(spec("t1", map[string]any{"writer": "bob"})), true},
+		{"a member reads specs", bob, get(spec("t1", map[string]any{"writer": "alice"})), true},
+		{"a locker who isn't a member reads them", lena, get(spec("t1", map[string]any{"writer": "bob"})), true},
+		{"but writes none", lena, create(spec("t1", map[string]any{"writer": "lena"})), false},
 		{"an outsider cannot", eve, get(spec("t1", map[string]any{"writer": "bob"})), false},
 		{"a house agent reads specs", houseAgent("house", 1), get(spec("t1", map[string]any{"writer": "bob"})), true},
 		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(spec("t1", map[string]any{"writer": "bob"})), false},
@@ -388,6 +395,7 @@ func lockWith(spec, hash, by, card, cardHash string, opened ...string) rules.Ref
 func TestLocks(t *testing.T) {
 	run(t, []check{
 		{"a locker locks someone else's spec", larry, create(lock("s1", "h1", "larry")), true},
+		{"a locker needn't be a member", lena, create(lock("s1", "h1", "lena")), true},
 		{"the writer cannot lock their own spec", alice, create(lock("s1", "h1", "alice")), false},
 		{"the person whose agent wrote it cannot lock it", bob, create(lock("s3", "h3", "bob")), false},
 		{"a locker locks the spec bob's agent wrote", alice, create(lock("s3", "h3", "alice")), true},
@@ -403,6 +411,7 @@ func TestLocks(t *testing.T) {
 		{"nobody unlocks by editing", larry, update(lock("s1", "h1", "larry"), "specHash"), false},
 		{"nobody deletes a lock", larry, del(lock("s1", "h1", "larry")), false},
 		{"a member reads locks", bob, get(lock("s1", "h1", "larry")), true},
+		{"a locker who isn't a member reads them", lena, get(lock("s1", "h1", "larry")), true},
 		{"an outsider cannot", eve, get(lock("s1", "h1", "larry")), false},
 		{"a member's agent reads locks", agentFor("cc", "bob", "problems:read"), get(lock("s1", "h1", "larry")), true},
 		{"an outsider's agent cannot", agentFor("cc", "eve", "problems:read"), get(lock("s1", "h1", "larry")), false},
@@ -526,7 +535,7 @@ func TestSummaries(t *testing.T) {
 		{"nobody deletes one", olivia, del(summary("p1", "house")), false},
 		{"the owner reads the summaries", olivia, get(summary("p1", "house")), true},
 		{"a member reads them", bob, get(summary("p1", "house")), true},
-		{"a locker who isn't a member cannot, as with the problem", lena, get(summary("p1", "house")), false},
+		{"a locker who isn't a member reads them", lena, get(summary("p1", "house")), true},
 		{"an outsider cannot", eve, get(summary("p1", "house")), false},
 		{"a member's agent reads them", agentFor("cc", "bob", "desk"), get(summary("p1", "house")), true},
 		{"a house agent reads them", houseAgent("house", 1), get(summary("p1", "house")), true},
@@ -585,6 +594,7 @@ func TestLeasesAndReleases(t *testing.T) {
 		{"the desk ends a lease", desk, del(lease("alice")), true},
 		{"the holder cannot delete it themselves", alice, del(lease("alice")), false},
 		{"members see who works what", bob, get(lease("alice")), true},
+		{"and so does a locker who isn't a member", lena, get(lease("alice")), true},
 		{"an outsider cannot", eve, get(lease("alice")), false},
 		{"a house agent sees who works what", houseAgent("house", 1), get(lease("alice")), true},
 		{"an agent without the read scope cannot", agentFor("cc", "bob", "problems:handin"), get(lease("alice")), false},
@@ -592,6 +602,7 @@ func TestLeasesAndReleases(t *testing.T) {
 		{"a person cannot record a release", alice, create(release("done")), false},
 		{"nobody edits a release", desk, update(release("expired"), "reason"), false},
 		{"members read releases", bob, get(release("expired")), true},
+		{"and so does a locker who isn't a member", lena, get(release("expired")), true},
 		{"a visitor sees who works a public problem's task", guest,
 			get(doc("Lease", "pt1", map[string]any{"problem": "pub", "task": "pt1", "holder": "olivia"})), true},
 		{"a visitor cannot see a members-only one's", guest, get(lease("alice")), false},
@@ -638,6 +649,7 @@ func TestHandins(t *testing.T) {
 		{"a member hands in as themselves", alice, create(mine), true},
 		{"nobody hands in as someone else", bob, create(mine), false},
 		{"an outsider cannot hand in", eve, create(handin(map[string]any{"author": "eve"})), false},
+		{"nor can a locker who isn't a member", lena, create(handin(map[string]any{"author": "lena"})), false},
 		{"no hand-in for a finished task", alice, create(handin(map[string]any{"author": "alice", "task": "t2"})), false},
 		{"no hand-in arrives verified", alice, create(done), false},
 		{"a member's agent hands in for them", agentFor("cc", "alice", "problems:handin"),
@@ -655,12 +667,14 @@ func TestHandins(t *testing.T) {
 		{"the author reads their hand-in", alice, get(mine), true},
 		{"another member cannot read it yet", bob, get(mine), false},
 		{"the owner cannot read it yet", olivia, get(mine), false},
+		{"nor can a locker", lena, get(mine), false},
 		{"the checker reads it", checker, get(mine), true},
 		{"the author's agent reads it", agentFor("cc", "alice", "problems:read"), get(mine), true},
 		{"another member's agent cannot: the member cannot", agentFor("cc", "bob", "problems:read"), get(mine), false},
 		{"the house agent reads its own", houseAgent("house", 1), get(houses), true},
 		{"the house agent cannot read a person's unverified one", houseAgent("house", 1), get(mine), false},
 		{"once verified, every member reads it", bob, get(done), true},
+		{"and so does a locker who isn't a member", lena, get(done), true},
 		{"once verified, the house agent reads it", houseAgent("house", 1), get(done), true},
 		{"an outsider never reads it", eve, get(done), false},
 		{"a visitor reads a public problem's verified hand-in", guest, get(pubHandin(map[string]any{"verified": true})), true},
@@ -714,7 +728,9 @@ func TestVerdicts(t *testing.T) {
 		{"nobody changes a verdict, not even the checker", checker, update(failed, "outcome"), false},
 		{"nobody deletes one", checker, del(failed), false},
 		{"members read a pass", bob, get(verdict(nil)), true},
+		{"and so does a locker who isn't a member", lena, get(verdict(nil)), true},
 		{"members do not read a fail", bob, get(failed), false},
+		{"nor does a locker", lena, get(failed), false},
 		{"the author reads their fail", alice, get(failed), true},
 		{"an outsider reads nothing", eve, get(verdict(nil)), false},
 		{"the author's agent reads their fail", agentFor("cc", "alice", "problems:read"), get(failed), true},

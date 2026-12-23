@@ -80,7 +80,7 @@ func (d *deskCLI) locks(args []string) error {
 func (d *deskCLI) printQueue(q desk.Queue) error {
 	problem := printable(q.Problem, false)
 	if len(q.Cards) == 0 {
-		_, err := fmt.Fprintf(d.stdout, "No spec of problem %s waits for a lock.\n", problem)
+		_, err := fmt.Fprintf(d.stdout, "No spec of problem %s waits for a lock.\n%s", problem, yourLocks(q.YourLocks))
 		return err
 	}
 	n := map[string]int{}
@@ -93,7 +93,7 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 			counts = append(counts, fmt.Sprintf("%d %s", n[s.state], s.say))
 		}
 	}
-	_, _ = fmt.Fprintf(d.stdout, "Lock queue of problem %s: %s.\n\n", problem, strings.Join(counts, ", "))
+	_, _ = fmt.Fprintf(d.stdout, "Lock queue of problem %s: %s.\n%s\n", problem, strings.Join(counts, ", "), yourLocks(q.YourLocks))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tRISK\tCARD\tBY\tTITLE")
 	for _, c := range q.Cards {
@@ -126,6 +126,41 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	}
 	_, err := fmt.Fprintf(d.stdout, "\n%s\n", strings.Join(next, "\n"))
 	return err
+}
+
+// yourLocks is the line on the caller's own record as a locker of the
+// problem, or none if they have locked nothing on it.
+func yourLocks(r *desk.Record) string {
+	if r == nil {
+		return ""
+	}
+	return fmt.Sprintf("You have locked %d of its specs, and %s.\n", r.Specs, letThrough(*r))
+}
+
+// letThrough says how many of a record's specs let a wrong hand-in through.
+func letThrough(r desk.Record) string {
+	if r.Escaped == 0 {
+		return "none let a wrong hand-in through"
+	}
+	return fmt.Sprintf("%d let a wrong hand-in through", r.Escaped)
+}
+
+// recordLines are the lines on the records of a card's lock assistants,
+// which the desk gives only to the problem's owner and lockers, or none.
+func recordLines(rs []desk.AssistantRecord) string {
+	if len(rs) == 0 {
+		return ""
+	}
+	out := "\nIts lock assistants' records on this problem:\n"
+	for _, r := range rs {
+		who := printable(strings.Join(nonEmpty(r.Agent, r.Model), ", "), false)
+		if r.Specs == 0 {
+			out += fmt.Sprintf("  %s: no spec it attacked is locked yet\n", who)
+			continue
+		}
+		out += fmt.Sprintf("  %s: attacked %d locked %s, and %s\n", who, r.Specs, plural(r.Specs, "spec", "specs"), letThrough(r.Record))
+	}
+	return out
 }
 
 // card prints one lock card in full, with the spec's test files, and notes
@@ -175,7 +210,7 @@ func (d *deskCLI) printCard(v desk.CardView) error {
 	card, problem := printable(v.Card, false), printable(v.Body.Problem, false)
 	_, _ = fmt.Fprintf(w, "Card %s (%s) on spec %s of task %s: %s.\n\n", card, stateSays(v.State), printable(v.Spec, false),
 		printable(v.Task, false), printable(v.TaskTitle, false))
-	_, _ = fmt.Fprint(w, printable(v.Body.Summary(), true))
+	_, _ = fmt.Fprint(w, printable(v.Body.Summary(), true), recordLines(v.Records))
 	if len(v.Files) > 0 {
 		_, _ = fmt.Fprintf(w, "\nThe spec locks %d test %s. Read them before you lock it.\n", len(v.Files), plural(len(v.Files), "file", "files"))
 		for _, f := range v.Files {

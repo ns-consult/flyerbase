@@ -28,6 +28,11 @@ In the env chart, set `firestore.enabled`, and `firestore.replicas` for more
 than one replica: the chart then passes the NATS URL, a headless
 `flyerbase-firestore-peers` Service and a PodDisruptionBudget.
 
+An endpoint serves one Firestore database, `(default)` unless
+`firestore.database` (the `-database` flag) names another. A request for any
+other database is `not-found`, so an app that uses two never sees one's
+documents in the other. Give each database its own environment.
+
 At the edge, the `firestore` GRPCRoute and `firestore-web` HTTPRoute in
 [`deploy/gateway/env`](../deploy/gateway/env/routes.yaml) send the gRPC
 methods to port 8091 and the REST and WebChannel paths to port 8092, on the
@@ -90,6 +95,12 @@ the outcome is still unknown after 90 seconds, inside the Data API's two
 minute window, the call fails with `DEADLINE_EXCEEDED`, which the Admin
 SDKs don't resend by themselves. A 504 otherwise maps to
 `DEADLINE_EXCEEDED` and a 503 to `UNAVAILABLE`, as Firestore answers.
+
+Reads see every write committed before them, so a read waits when the
+projection is behind the commit log. The service repeats a read the Data API
+can't serve yet (a 503, or no connection) for up to 20 seconds. After that
+the call fails with `UNAVAILABLE`, or in a transaction with `ABORTED`, on
+which every Firebase SDK runs the transaction again.
 
 Between the SDK and this service, writes are at least once, as with
 Firestore. When a Write stream breaks before a write is acknowledged, the
@@ -175,10 +186,17 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 |---|---|
 | Ordering NaN and infinities among numbers, and aggregations that overflow | #489 |
 | A write that changes nothing still makes a new version of the document | #524 |
-| Edge cases in merges, refused listens, vector ranges, and `null` in `in` lists | #530 |
+| Edge cases in merges, vector ranges, and `null` in `in` lists | #530 |
 
 One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`.
+
+Two more differences stay, and the suite's tests for them fail:
+
+- An endpoint has one database (above), so documents can't be kept apart
+  across two.
+- Numeric document ids from Datastore (`__id7__`) order as the strings they
+  are, not as numbers before every other id.
 
 Everything else the suites cover works: documents, every value type,
 batches, transactions, queries with filters, ordering, limits, cursors, OR and
