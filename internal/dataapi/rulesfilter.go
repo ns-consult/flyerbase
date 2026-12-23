@@ -48,6 +48,14 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 	var out rulesFilter
 	var parts []query.Pred
 	var denied error
+	var named []query.Pred
+	all := false
+	for _, top := range slices.Sorted(maps.Keys(a.Types)) {
+		if top == anyCollection {
+			continue
+		}
+		named = append(named, query.Under(top))
+	}
 	for _, top := range slices.Sorted(maps.Keys(a.Types)) {
 		rf, err := a.planTop(ctx, pl, p, top, top, limit)
 		if errors.Is(err, ErrDenied) {
@@ -59,10 +67,26 @@ func (a *API) planGroupFilter(ctx context.Context, pl Planner, p Principal, grou
 		}
 		out.omitted = append(out.omitted, rf.omitted...)
 		under := query.Under(top)
-		if rf.pred != nil {
-			under = query.And(under, rf.pred)
+		if top == anyCollection {
+			// The default type covers what no named collection does.
+			under = query.Not(query.Or(named...))
+			if len(named) == 0 {
+				under = nil
+			}
 		}
-		parts = append(parts, under)
+		switch {
+		case under == nil && rf.pred == nil:
+			all = true // the default type alone, allowing everything
+		case under == nil:
+			parts = append(parts, rf.pred)
+		case rf.pred != nil:
+			parts = append(parts, query.And(under, rf.pred))
+		default:
+			parts = append(parts, under)
+		}
+	}
+	if all {
+		return out, nil
 	}
 	if len(parts) == 0 {
 		if denied != nil {
@@ -87,7 +111,7 @@ func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll st
 		}
 		req = r
 	} else {
-		typ, ok := a.Types[top]
+		typ, ok := a.typeOf(top)
 		if !ok {
 			return rulesFilter{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, top)
 		}
