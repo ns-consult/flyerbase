@@ -66,7 +66,7 @@ jobs:
           hugo --gc --minify --baseURL "$BASE_URL"
           # Pack only the static output, so no Node or Go buildpack detects.
           mkdir -p "$RUNNER_TEMP/site"
-          cp -r public "$RUNNER_TEMP/site/public"
+          cp -R public "$RUNNER_TEMP/site/public"
 
       - uses: google-github-actions/auth@v3
         with:
@@ -104,7 +104,7 @@ jobs:
           f=deploy/website/kustomization.yaml
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             git fetch origin main
             git reset --hard FETCH_HEAD
             sed -i -E "s|^(    newName: ).*|\1${IMAGE}|; s|^(    digest: ).*|\1${DIGEST}|" "$f"

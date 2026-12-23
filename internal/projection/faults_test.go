@@ -123,7 +123,8 @@ func TestMaterializerUnderFailures(t *testing.T) {
 				crash[pod] = cancel
 				crashMu.Unlock()
 				m := &Materializer{JS: mjs, Scope: scope, Store: &Store{Pool: faulty}, Gen: 1, MaxBatch: 50,
-					Logger: slog.New(slog.DiscardHandler)}
+					// Short, so a batch held back by a fault outlasts the wait.
+					TxWait: 100 * time.Millisecond, Logger: slog.New(slog.DiscardHandler)}
 				if err := m.Run(mctx); err != nil {
 					time.Sleep(50 * time.Millisecond)
 				}

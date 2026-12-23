@@ -2,13 +2,10 @@ package firestoreapi
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"strings"
-	"sync"
 	"time"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
@@ -23,56 +20,14 @@ type server struct {
 	pb.UnimplementedFirestoreServer
 	fb *fbClient
 
-	mu   sync.Mutex
-	txns map[string]*txn
+	txns TxnStore
 }
 
-// txn is an open Firestore transaction: the versions of what it has read,
-// which Flyerbase checks when it commits.
-type txn struct {
-	mu    sync.Mutex
-	reads map[string]uint64
-}
-
-func (t *txn) saw(path string, version uint64) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if _, ok := t.reads[path]; !ok {
-		t.reads[path] = version
+func newServer(fb *fbClient, txns TxnStore) *server {
+	if txns == nil {
+		txns = newMemTxns()
 	}
-}
-
-func newServer(fb *fbClient) *server {
-	return &server{fb: fb, txns: map[string]*txn{}}
-}
-
-func (s *server) begin() ([]byte, *txn) {
-	b := make([]byte, 12)
-	_, _ = rand.Read(b)
-	t := &txn{reads: map[string]uint64{}}
-	s.mu.Lock()
-	s.txns[hex.EncodeToString(b)] = t
-	s.mu.Unlock()
-	return b, t
-}
-
-func (s *server) txn(id []byte) (*txn, error) {
-	if len(id) == 0 {
-		return nil, nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t, ok := s.txns[hex.EncodeToString(id)]
-	if !ok {
-		return nil, status.Error(codes.InvalidArgument, "transaction is not open")
-	}
-	return t, nil
-}
-
-func (s *server) end(id []byte) {
-	s.mu.Lock()
-	delete(s.txns, hex.EncodeToString(id))
-	s.mu.Unlock()
+	return &server{fb: fb, txns: txns}
 }
 
 // dbName is projects/{p}/databases/{d} from any resource name.
@@ -95,7 +50,7 @@ func (s *server) toDoc(db string, d fbDoc) *pb.Document {
 }
 
 func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb.Document, error) {
-	t, err := s.txn(r.GetTransaction())
+	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +61,9 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 	}
 	if t != nil {
 		t.saw(path, d.Version)
+		if err := s.keep(ctx, t); err != nil {
+			return nil, err
+		}
 	}
 	if !found {
 		return nil, status.Errorf(codes.NotFound, "no document %s", r.GetName())
@@ -115,13 +73,15 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 
 func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firestore_BatchGetDocumentsServer) error {
 	ctx := st.Context()
-	t, err := s.txn(r.GetTransaction())
+	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return err
 	}
 	var newTxn []byte
 	if r.GetNewTransaction() != nil {
-		newTxn, t = s.begin()
+		if newTxn, t, err = s.begin(ctx); err != nil {
+			return err
+		}
 	}
 	readTime := versionTime(s.fb.written.Load())
 	for i, name := range r.GetDocuments() {
@@ -132,6 +92,9 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 		}
 		if t != nil {
 			t.saw(path, d.Version)
+			if err := s.keep(ctx, t); err != nil {
+				return err
+			}
 		}
 		res := &pb.BatchGetDocumentsResponse{ReadTime: readTime}
 		if i == 0 {
@@ -149,22 +112,25 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 	return nil
 }
 
-func (s *server) BeginTransaction(_ context.Context, _ *pb.BeginTransactionRequest) (*pb.BeginTransactionResponse, error) {
-	id, _ := s.begin()
+func (s *server) BeginTransaction(ctx context.Context, _ *pb.BeginTransactionRequest) (*pb.BeginTransactionResponse, error) {
+	id, _, err := s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return &pb.BeginTransactionResponse{Transaction: id}, nil
 }
 
-func (s *server) Rollback(_ context.Context, r *pb.RollbackRequest) (*emptypb.Empty, error) {
-	s.end(r.GetTransaction())
+func (s *server) Rollback(ctx context.Context, r *pb.RollbackRequest) (*emptypb.Empty, error) {
+	s.end(ctx, r.GetTransaction())
 	return &emptypb.Empty{}, nil
 }
 
 func (s *server) Commit(ctx context.Context, r *pb.CommitRequest) (*pb.CommitResponse, error) {
-	t, err := s.txn(r.GetTransaction())
+	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return nil, err
 	}
-	defer s.end(r.GetTransaction())
+	defer s.end(context.WithoutCancel(ctx), r.GetTransaction())
 	results, ct, err := s.apply(ctx, r.GetDatabase(), r.GetWrites(), t)
 	if err != nil {
 		return nil, err

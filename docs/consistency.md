@@ -128,6 +128,30 @@ the temp directory.
   precondition are now rebuilt and retried (reading from the leader), a
   mismatch with `If-Match` is checked against the leader before it is
   refused, and read-only transactions check against the leader.
+- **An unknown outcome reported as a conflict.** After a lost ack, an
+  append asks the leader whether its earlier attempt landed. When that
+  check itself failed (the leader was being replaced, or the request ran
+  out of time), the append answered "conflict", which tells the client a
+  write failed that may in fact have committed. A write without `If-Match`
+  that ran out of time between retries was reported the same way. Both now
+  return the underlying error, so the client sees an unknown outcome
+  (a timeout or 503), not a 409. Found by the nightly soak's seed
+  1798003321340682534, which failed about one run in three before the fix.
+- **Half a transaction visible after a slow delivery.** The projection
+  never splits an atomic batch, but it waited only 2 seconds for the rest
+  of one and then applied what it had, on the assumption that compaction
+  had removed the rest. A cut connection or a new consumer leader can hold
+  delivery back for longer, so readers briefly saw two of a batch's three
+  writes (seed 1798004458537291388, in CI). Now, when the wait runs out,
+  the materializer asks the stream leader whether the next member is still
+  there; if it is, the turn starts again from the applied sequence, and
+  only a remainder the stream no longer holds is skipped.
+- **A projection that stopped for good.** A materializer gave up, rather
+  than retried, when it could not look up its consumer. During a leader
+  election that lookup times out, so one badly timed election left the
+  projection behind until the pod restarted, and reads that wait for a
+  version timed out (a CI run acknowledged only 14 increments where a
+  normal run gets hundreds). Every failure is now retried with backoff.
 
 ## Limits
 
