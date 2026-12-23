@@ -81,7 +81,7 @@ func (s *Server) addTask(w http.ResponseWriter, r *http.Request) {
 	if len(req.DependsOn) > 0 {
 		doc["dependsOn"] = req.DependsOn
 	}
-	ev, err := event.New(event.DocumentCreated, path, event.Origin{
+	ev, err := event.New(event.DocumentCreated, docSubject(path), event.Origin{
 		Source:   fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", s.Project, s.Env, s.Database),
 		AuthType: event.AuthOperator, AuthID: author, Sensitivity: event.Internal,
 	}, event.DocumentData{New: doc})

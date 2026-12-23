@@ -95,6 +95,10 @@ func TestSwarmRunLifecycle(t *testing.T) {
 		goal.AuthID != "swarmrun/fb-demo-dev/weekly" || goal.CorrelationID != run.Status.Correlation {
 		t.Fatalf("goal = %+v %+v", goal, d.New)
 	}
+	// Agents' triggers match on the subject the Data API would give it.
+	if goal.Subject != "documents/boards/run-weekly" {
+		t.Fatalf("goal subject = %q: no agent's trigger would match it", goal.Subject)
+	}
 	if in := d.New["data"].(map[string]any)["input"].(map[string]any); in["week"] != "2026-W52" {
 		t.Fatalf("goal data = %+v", d.New["data"])
 	}
@@ -347,6 +351,11 @@ func TestLapsedClaimsReopen(t *testing.T) {
 	tries, _ := dead["attempts"].([]any)
 	if dead["status"] != agent.BoardOpen || dead["claim"] != nil || len(tries) != 1 || tries[0].(map[string]any)["lapsed"] != "no heartbeat within the lease" {
 		t.Fatalf("dead = %v", dead)
+	}
+	if l, _ := r.Log.Log("boards/dead"); l != nil {
+		if cur, _, _, _ := l.Current(ctx, "boards/dead"); cur.Subject != "documents/boards/dead" {
+			t.Fatalf("reopened with subject %q: no agent's trigger would match it", cur.Subject)
+		}
 	}
 	if state("alive")["status"] != agent.BoardClaimed || state("goal")["status"] != agent.BoardClaimed {
 		t.Fatal("a live claim or the lead's goal was reopened")

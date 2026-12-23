@@ -158,7 +158,7 @@ func (r *Runs) sweep(ctx context.Context, c *passCache, sw *v1alpha1.Swarm) erro
 		for k, v := range agent.LapseFields(d.New, why, now) {
 			next[k] = v
 		}
-		ev, err := event.CausedBy(cur, event.DocumentUpdated, path, event.Origin{
+		ev, err := event.CausedBy(cur, event.DocumentUpdated, docSubject(path), event.Origin{
 			Source:   fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", r.Project, r.Env, r.Database),
 			AuthType: event.AuthOperator, AuthID: "console/leases", Sensitivity: event.Internal,
 		}, event.DocumentData{Old: d.New, New: next, UpdateMask: []string{"attempts", "claim", "status"}})
@@ -202,6 +202,11 @@ func (r *Runs) runSessions(ctx context.Context, c *passCache, sw *v1alpha1.Swarm
 }
 
 var notBoardID = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+
+// docSubject is a document event's subject, as the Data API writes it.
+// Agents match their triggers on it (documents/boards/*), so an event with
+// the bare path would wake nobody.
+func docSubject(path string) string { return "documents/" + path }
 
 // GoalID is the board document id of a run's goal task.
 func GoalID(run string) string {
@@ -340,7 +345,7 @@ func (r *Runs) post(ctx context.Context, run *v1alpha1.SwarmRun, sw *v1alpha1.Sw
 		"topic": run.Spec.Goal.Text, "role": role, "status": agent.BoardOpen, "author": author,
 		"run": run.Name, "postedAt": r.now().UTC().Format(time.RFC3339), "data": data,
 	}
-	ev, err := event.New(event.DocumentCreated, path, event.Origin{
+	ev, err := event.New(event.DocumentCreated, docSubject(path), event.Origin{
 		Source:   fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", r.Project, r.Env, r.Database),
 		AuthType: event.AuthOperator, AuthID: author, Sensitivity: event.Internal,
 	}, event.DocumentData{New: doc})

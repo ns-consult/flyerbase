@@ -7,6 +7,9 @@ kind: SwarmRun
 metadata:
   name: march-guide
 spec:
+  # Its goal was posted with a subject no agent's trigger matches (fixed in
+  # internal/console/runs.go), so it never started. It used no tokens.
+  stop: true
   swarm: weekend-guide
   goal:
     text: Write a short guide to three March events
