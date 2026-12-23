@@ -51,7 +51,7 @@ const stop = db
 | `collectionGroup(id)` | A query over every collection named `id` at any depth (`collectionGroup` in `POST /v1/query`). |
 | `collection(c).search(text, {limit, minVersion})` | `POST /v1/search`: the documents closest in meaning, as `{hits: [{doc, distance}], model}`; needs a [vector index](../../docs/agents.md#semantic-memory) of the collection. |
 | `batch().commit()` | `POST /v1/batch`: all writes or none. |
-| `runTransaction(fn)` | Reads record their versions; `POST /v1/transactions/commit`; `fn` runs again on 409 (5 attempts). |
+| `runTransaction(fn)` | Reads record their versions; `POST /v1/transactions/commit`; `fn` runs again on 409, or when a retry's read has not caught up (5 attempts). |
 | `new Transaction(db)` then `tx.check()` | A transaction that only reads: `POST /v1/transactions/commit` with no writes, 409 if a read document has moved since. Reads alone may lag the latest writes; `check` confirms them against the log. |
 | `onSnapshot` | `GET /v1/listen` over server-sent events, read with `fetch` so the token goes in the `Authorization` header. |
 

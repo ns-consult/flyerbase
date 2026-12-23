@@ -269,7 +269,9 @@ type Tx struct {
 	Batch
 	reads  map[string]int64
 	floors map[string]int64
-	// checked is the conflict Check returned, which RunTransaction retries.
+	// checked is an error RunTransaction retries when fn returns it: the
+	// conflict of a Check, or a retry's read that the server's view had not
+	// caught up for.
 	checked error
 }
 
@@ -281,11 +283,16 @@ func (t *Tx) Get(ctx context.Context, d DocumentRef, opts ...ReadOption) (*Snaps
 	if len(t.writes) > 0 {
 		return nil, ErrReadAfterWrite
 	}
-	if f, ok := t.floors[d.Path]; ok {
+	f, floored := t.floors[d.Path]
+	if floored {
 		opts = append(opts, MinVersion(f))
 	}
 	s, err := d.Get(ctx, opts...)
 	if err != nil {
+		var fe *Error
+		if floored && errors.As(err, &fe) && fe.Status == http.StatusServiceUnavailable {
+			t.checked = err
+		}
 		return nil, err
 	}
 	t.reads[d.Path] = s.Version
@@ -343,9 +350,10 @@ func MaxAttempts(n int) TxOption { return func(c *txConfig) { c.attempts = n } }
 // RunTransaction runs fn and commits its writes if every document it
 // read is still at the version it read. On a version conflict fn runs
 // again, reading at least the version the conflict reported, so it does
-// not read a view that has not caught up and lose again. An error from fn
-// ends the transaction with nothing written, except the conflict of a
-// Tx.Check, which also runs fn again.
+// not read a view that has not caught up and lose again. If the view does
+// not catch up in time, that attempt is over and fn runs again. Any other
+// error from fn ends the transaction with nothing written, except the
+// conflict of a Tx.Check, which also runs fn again.
 func (c *Client) RunTransaction(ctx context.Context, fn func(ctx context.Context, tx *Tx) error, opts ...TxOption) (*CommitResult, error) {
 	cfg := txConfig{attempts: 5}
 	for _, o := range opts {
@@ -363,7 +371,8 @@ func (c *Client) RunTransaction(ctx context.Context, fn func(ctx context.Context
 			r, err = tx.commit(ctx)
 		}
 		var fe *Error
-		if err == nil || !errors.Is(err, ErrConflict) || i >= cfg.attempts {
+		behind := err != nil && tx.checked != nil && errors.Is(err, tx.checked)
+		if err == nil || (!errors.Is(err, ErrConflict) && !behind) || i >= cfg.attempts {
 			return r, err
 		}
 		if errors.As(err, &fe) && fe.Path != "" && fe.Version > floors[fe.Path] {

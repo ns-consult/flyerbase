@@ -89,8 +89,9 @@ writes commit only if no document read has changed since; on a conflict
 `fn` runs again (5 attempts by default, `MaxAttempts(n)`), with random
 backoff. The retry reads each conflicting document at least at the version
 the conflict reported, so it does not read a view that has not caught up
-and lose again. Any other error from `fn` ends the transaction with nothing
-written.
+and lose again. If the view does not catch up in time, that attempt is over
+and `fn` runs again. Any other error from `fn` ends the transaction with
+nothing written.
 
 A transaction that only reads commits nothing. To act on a decision made
 from reads alone, call `tx.Check(ctx)`: it asks the log whether every read
