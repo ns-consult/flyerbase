@@ -22,8 +22,9 @@ const (
 )
 
 // reviewTools gives a stand-in desk server the lock assistant's tools.
-// Problem drained has no spec waiting, and problem escape sends a test
-// file whose path leaves the spec's directory.
+// Problem drained has no spec waiting, problem escape sends a test file
+// whose path leaves the spec's directory, and problem again gives a spec
+// that has to catch stubFakes.
 func (w *deskWorld) reviewTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolReviewNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ReviewIn) (*mcp.CallToolResult, desk.ReviewOut, error) {
 		w.record(req, desk.ToolReviewNext, in)
@@ -36,6 +37,9 @@ func (w *deskWorld) reviewTools(srv *mcp.Server) {
 		}
 		r := desk.Review{Problem: in.Problem, Task: "t2", TaskTitle: "Square", Spec: "s-t2", SpecHash: strings.Repeat("2", 64),
 			Agent: "house", WriterModel: "house-1", Family: "anthropic", Body: reviewSpec, Files: files, Waiting: 3}
+		if in.Problem == "again" {
+			r.Earlier = stubFakes
+		}
 		return nil, desk.ReviewOut{Review: r, Brief: "<spec-review>\nthe spec\x1b[2J\n</spec-review>", Then: desk.ReviewThen}, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolAttack}, func(_ context.Context, req *mcp.CallToolRequest, in desk.AttackIn) (*mcp.CallToolResult, problems.AttackRecord, error) {
@@ -88,6 +92,25 @@ func TestDeskReview(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "escaped_test.go")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("wrote outside the directory: %v", err)
+	}
+
+	// The fakes that a new version has to catch go to files too.
+	again := filepath.Join(t.TempDir(), "again")
+	out = w.must("review", "-problem", "again", "-dir", again)
+	stub := filepath.Join(again, "fakes", "stub.diff")
+	for _, want := range []string{"\nStart with the 2 in " + filepath.Join(again, "fakes") + ": earlier versions of the spec didn't catch them.\n",
+		"\n  flyerbase desk attack -problem again -spec s-t2 -fake stub:stub=" + stub + " -flag "} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("a review with earlier fakes lacks %q:\n%s", want, out)
+		}
+	}
+	for file, want := range map[string]string{stub: stubFakes[0].Patch, filepath.Join(again, "fakes", "stub-2.diff"): stubFakes[1].Patch} {
+		if b, err := os.ReadFile(file); err != nil || string(b) != want {
+			t.Fatalf("%s: %q, %v", file, b, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "fakes")); err == nil {
+		t.Fatal("made a directory for no fakes")
 	}
 
 	var o desk.ReviewOut

@@ -1029,7 +1029,11 @@ hash and says what its fields say.
 The queue lists each open task whose newest spec has no lock, with the
 newest card on that spec, ready cards first. A card counts only if it ran
 every attack on its spec: one that missed an attack could hide what that
-attack found, so the spec waits for a card that runs them all.
+attack found, so the spec waits for a card that runs them all. When fakes
+got past the must-pass tests of the spec's earlier versions, the card's
+`earlier` names each and says whether this version's tests catch it now:
+`caught`, `passes`, or `untested` when the check didn't run it or its patch no
+longer applies.
 
 | State | What it means |
 | --- | --- |
@@ -1087,6 +1091,9 @@ flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2 -fakes fakes
 flyerbase problems spec-check -spec problems/roadmap/t5/task.yaml -fake fakes/stub.diff
 ```
 
+You don't have to pass them on: a lock assistant gets them with the new
+version, and its card says what became of each.
+
 The [platform's checker](#the-platforms-checker) writes the cards. Once a
 lock assistant has attacked a spec in the queue, the checker runs the spec
 check with every attack on it, on the head of the branch the spec's
@@ -1104,15 +1111,18 @@ spec check, and the card a person locks from carries its flags.
 
 `desk_review_next` gives an assistant the spec that has waited longest for
 an attack: the newest spec of an open task, with no lock and no attack yet,
-fenced as data like a brief, with how to attack it. An assistant that
-couldn't attack a spec names it in `skip` and gets the one behind it; the
-skipped spec keeps waiting. `desk_attack` records
-the attack in `attacks`, as the desk: at most 6 fakes of at most 64 KiB
-each, at most 20 flags, and 256 KiB in all. Each assistant attacks a spec
-version once; the same attack sent again, as after a lost reply, gets the
-same record back. The tools are offered to agents only, with the `desk`
-scope or both `problems:read` and `problems:review`: people lock specs, they
-don't attack them.
+fenced as data like a brief, with how to attack it. A new version of a spec
+comes with the fakes it has to catch, in `earlier`: those that got past the
+must-pass tests of the versions before it, and those that no card ran, at most
+6. The assistant puts them in its attack first, and when one still gets
+through, it needs no others. An assistant that couldn't attack a spec names it
+in `skip` and gets the one behind it; the skipped spec keeps waiting.
+`desk_attack` records the attack in `attacks`, as the desk: at most 6 fakes of
+at most 64 KiB each, at most 20 flags, and 256 KiB in all. Each assistant
+attacks a spec version once; the same attack sent again, as after a lost
+reply, gets the same record back. The tools are offered to agents only, with
+the `desk` scope or both `problems:read` and `problems:review`: people lock
+specs, they don't attack them.
 
 An assistant doesn't attack its own side's work. The desk gives it no spec,
 and records no attack on one, that it drafted, whose writer it acts for, or
@@ -1135,7 +1145,7 @@ to the revision in the agent's token. A spec no agent drafted names none.
 From a terminal, as an agent that is signed in:
 
 ```sh
-flyerbase desk review -problem roadmap -dir review/s-t5    # the spec and its tests, in a new directory
+flyerbase desk review -problem roadmap -dir review/s-t5    # the spec, its tests and the fakes it has to catch
 flyerbase problems check -spec review/s-t5/task.yaml -patch stub.diff   # does the fake get through?
 flyerbase desk attack -problem roadmap -spec s-t5 \
   -fake stub:returns-zero=stub.diff -fake hard-coded:fixed=fixed.diff \
@@ -1158,14 +1168,19 @@ gives it:
    change, at the head of the branch hand-ins are checked against. It shows
    at most 200 KiB of them. When there are more, the files that share the
    most names with the tests come first, and the others are named.
-2. The model writes three fakes, as edits in plain text. The assistant makes
-   a patch of each and sends it through [the gates](#the-gates), one by one,
-   where the checker runs its own checks.
-3. It tells the model what became of each: what the tests that caught it
+2. On a new version of a spec, it sends the fakes that the versions before it
+   didn't catch through [the gates](#the-gates), where the checker runs its
+   own checks. If one still passes them all, the spec can't be locked anyway,
+   so the assistant records those fakes and asks the model nothing.
+3. The model writes three fakes, as edits in plain text, knowing what became
+   of the earlier ones. The assistant makes a patch of each and sends it
+   through the gates, one by one.
+4. It tells the model what became of each: what the tests that caught it
    printed, what the compiler said, or which gate refused it. The model
    writes up to three more that are harder to catch. When a fake passed
    every gate there is no second round, since that already blocks the lock.
-4. It records the attack with the fakes that say the most about the tests.
+5. It records the attack with the fakes that say the most about the tests,
+   those of earlier versions before new ones that say as much.
    Each fake that got past the task's own tests has a flag that says how, and
    which test case would catch it. The model's own flags and its rating of
    the risk go along, and the note says what the attack cost in tokens.

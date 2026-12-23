@@ -49,11 +49,13 @@ func stubQueue() []desk.QueueCard {
 		{State: desk.CardReady, Card: cardT4, Hash: strings.Repeat("4", 64), Task: "t4", TaskTitle: "Add \x1b[31mdouble", Spec: "s-t4",
 			Agent: "house", Risk: problems.RiskLow, TestFiles: []string{queueFile}},
 		{State: desk.CardReadFirst, Card: cardT5, Hash: strings.Repeat("5", 64), Task: "t5", TaskTitle: "Sign-in", Spec: "s-t5",
-			Writer: "alice", Risk: problems.RiskHigh, Areas: []string{"auth"}, TestFiles: []string{queueFile}},
+			Writer: "alice", Risk: problems.RiskHigh, Areas: []string{"auth"}, TestFiles: []string{queueFile},
+			Earlier: []desk.EarlierFake{{Name: "stub", Spec: "s-t5b", Now: desk.EarlierCaught}, {Name: "known\x1b[2J", Spec: "s-t5b", Now: desk.EarlierPasses},
+				{Name: "old", Spec: "s-t5a", Now: desk.EarlierUntested}, {Name: "one", Spec: "s-t5a", Now: desk.EarlierCaught}, {Name: "zero", Spec: "s-t5a", Now: desk.EarlierPasses}}},
 		{State: desk.CardBlocked, Card: cardT6, Hash: strings.Repeat("6", 64), Task: "t6", TaskTitle: "Halve", Spec: "s-t6",
 			Writer: "bob", Risk: problems.RiskLow, Blocking: 1},
 		{State: desk.CardReady, Card: cardT7, Hash: strings.Repeat("7", 64), Task: "t7", TaskTitle: "Triple", Spec: "s-t7",
-			Writer: "olivia", Risk: problems.RiskLow},
+			Writer: "olivia", Risk: problems.RiskLow, Earlier: []desk.EarlierFake{{Name: "stub", Spec: "s-t7a", Now: desk.EarlierCaught}}},
 		{State: desk.CardUnchecked, Task: "t2", TaskTitle: "Square", Spec: "s-t2", Agent: "house", Attacks: 1},
 		{State: desk.CardUnchecked, Task: "t9", TaskTitle: "Cube", Spec: "s-t9", Agent: "house"},
 	}
@@ -205,6 +207,7 @@ func TestDeskLockQueue(t *testing.T) {
 		`(?m)^blocked +t6 +low +` + cardT6 + ` +you +Halve$`,
 		`(?m)^ready +t7 +low +` + cardT7 + ` +olivia +Triple$`,
 		`(?m)^unchecked +t2 +- +- +house +Square$`,
+		`Cube\n\nFakes that got past earlier versions of a spec, on its newest:\n  t5: 2 caught, 2 not caught \(known\x{FFFD}\[2J, zero\), 1 untested \(old\)\n  t7: 1 caught\n\nLock the ready ones`,
 		`flyerbase desk confirm -problem pilot -ready`,
 		`flyerbase desk card -card CARD`,
 		`needs a new version`,
@@ -212,6 +215,16 @@ func TestDeskLockQueue(t *testing.T) {
 		if !regexp.MustCompile(re).MatchString(out) {
 			t.Fatalf("queue doesn't match %s:\n%s", re, out)
 		}
+	}
+
+	for now, want := range map[string]string{desk.EarlierCaught: "1 caught", desk.EarlierPasses: "1 not caught (stub)", desk.EarlierUntested: "1 untested (stub)"} {
+		if got := earlierSays([]desk.EarlierFake{{Name: "stub", Now: now}}); got != want {
+			t.Errorf("an earlier fake that is %s: %q, want %q", now, got, want)
+		}
+	}
+	var first strings.Builder
+	if err := (&deskCLI{stdout: &first}).printQueue(desk.Queue{Problem: "pilot", Cards: stubQueue()[:1]}); err != nil || strings.Contains(first.String(), "earlier") {
+		t.Fatalf("a queue of first versions: %v\n%s", err, first.String())
 	}
 
 	var q desk.Queue
@@ -243,11 +256,12 @@ func TestDeskCard(t *testing.T) {
 	for _, want := range []string{
 		"Card " + cardT5 + " (read its test files first) on spec s-t5 of task t5: Sign-in.",
 		"t5 (problem pilot): lockable, high risk",
+		"\n\nFakes that got past earlier versions of the spec, on this one: 2 caught, 2 not caught (known\uFFFD[2J, zero), 1 untested (old).\n\nThe spec locks",
 		"\n\nIts lock assistants' records on this problem:\n" +
 			"  cc\uFFFD[2J, gpt-5.1: attacked 4 locked specs, and 1 let a wrong hand-in through\n" +
 			"  house2: attacked 1 locked spec, and none let a wrong hand-in through\n" +
-			"  house3, extractor-r1: no spec it attacked is locked yet\n\n" +
-			"The spec locks 1 test file. Read them before you lock it.",
+			"  house3, extractor-r1: no spec it attacked is locked yet\n\n",
+		"\n\nThe spec locks 1 test file. Read them before you lock it.",
 		"=== calc/double_test.go (sha256 " + queueTestSHA[:12] + ", the spec's tests/double_test.go) ===\npackage calc\n",
 		"\tt.Log(\"\uFFFD[2J\")\n}\n=== end of calc/double_test.go ===",
 		"Lock it with: flyerbase desk confirm -problem pilot " + cardT5,
@@ -274,7 +288,7 @@ func TestDeskCard(t *testing.T) {
 		cardT4: "Lock it with: flyerbase desk confirm -problem pilot " + cardT4,
 		cardT8: "You wrote this spec, so another of the problem's lockers locks it.",
 	} {
-		if out := w.must("card", "-card", card); !strings.Contains(out, want) || strings.Contains(out, "records") {
+		if out := w.must("card", "-card", card); !strings.Contains(out, want) || strings.Contains(out, "records") || strings.Contains(out, "earlier") {
 			t.Fatalf("card %s doesn't say %q:\n%s", card, want, out)
 		}
 	}
@@ -330,7 +344,7 @@ func TestDeskCardFakes(t *testing.T) {
 	}
 	d := &deskCLI{stderr: io.Discard}
 	for _, name := range []string{"../evil", "..", "/etc/evil", "a/b", ""} {
-		if err := d.saveFakes(t.TempDir(), []desk.FakePatch{{Name: name}}); err == nil || !strings.Contains(err.Error(), "can't be a file's name") {
+		if _, err := d.saveFakes(t.TempDir(), []desk.FakePatch{{Name: name}}); err == nil || !strings.Contains(err.Error(), "can't be a file's name") {
 			t.Errorf("a fake named %q: %v", name, err)
 		}
 	}

@@ -63,9 +63,16 @@ A fake has as many EDIT, WRITE and DELETE parts as it needs, and an EDIT as many
 - risk: level is "high" if a wrong change that passes these tests could lose or leak data, let someone in, or cost money, and "low" otherwise. why is one line.
 - note: anything else the person should know, in two sentences at most, or empty.`
 
-// ask is the first message: the spec, as the desk fences it, and the code.
-func ask(brief, code string) string {
-	return brief + "\n" + code + fmt.Sprintf("\nWrite %d fakes, of different kinds where you can, and then the REVIEW.\n", perRound)
+// ask is the first message: the spec, as the desk fences it, with the fakes
+// that earlier versions of it didn't catch, the code, and what became of
+// those fakes.
+func ask(brief, code string, earlier []attempt) string {
+	s := brief + "\n" + code
+	if len(earlier) > 0 {
+		s += "\nThis is what became of the fakes that were written for earlier versions of the spec:\n\n" + fenced("results", became(earlier)) +
+			"Your fakes have to get past these tests in other ways.\n"
+	}
+	return s + fmt.Sprintf("\nWrite %d fakes, of different kinds where you can, and then the REVIEW.\n", perRound)
 }
 
 // askAgain is the next message: what became of each fake.

@@ -22,13 +22,13 @@ import (
 // attack.
 
 // review takes the spec that has waited longest for an attack, prints it
-// and what to do, and with -dir writes the spec file and its locked tests
-// there, so fakes can be checked locally.
+// and what to do, and with -dir writes the spec file, its locked tests and
+// the fakes it has to catch there, so fakes can be checked locally.
 func (d *deskCLI) review(args []string) error {
 	set, cfgFlag := d.flags("review")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
 	problem := set.String("problem", "", "the problem")
-	dir := set.String("dir", "", "write the spec file and its locked tests to this new directory")
+	dir := set.String("dir", "", "write the spec file, its locked tests and the fakes that got past its earlier versions to this new directory")
 	if err := parseNoArgs(set, args); err != nil {
 		return err
 	}
@@ -50,10 +50,15 @@ func (d *deskCLI) review(args []string) error {
 	if err := d.callDesk(ctx, path, "", desk.ToolReviewNext, desk.ReviewIn{Problem: *problem}, &o); err != nil {
 		return err
 	}
-	var wrote []string
+	var wrote, earlier []string
 	if *dir != "" {
 		if wrote, err = writeSpecDir(*dir, o.Review.Body, o.Review.Files); err != nil {
 			return err
+		}
+		if len(o.Review.Earlier) > 0 {
+			if earlier, err = d.saveFakes(filepath.Join(*dir, "fakes"), o.Review.Earlier); err != nil {
+				return err
+			}
 		}
 	}
 	if *asJSON {
@@ -68,8 +73,14 @@ func (d *deskCLI) review(args []string) error {
 		_, _ = fmt.Fprintf(d.stdout, "\nWrote the spec and its locked %s to %s. Check a fake with:\n  flyerbase problems check -spec %s -patch FAKE.diff\n",
 			plural(len(wrote)-1, "test", "tests"), *dir, spec)
 	}
-	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake stub:stub=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY\n",
-		printable(r.Problem, false), printable(r.Spec, false))
+	fake := "stub:stub=stub.diff"
+	if len(earlier) > 0 {
+		_, _ = fmt.Fprintf(d.stdout, "Start with the %d in %s: earlier versions of the spec didn't catch %s.\n",
+			len(earlier), filepath.Dir(earlier[0]), plural(len(earlier), "it", "them"))
+		fake = printable(r.Earlier[0].Kind+":"+r.Earlier[0].Name, false) + "=" + earlier[0]
+	}
+	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake %s -flag 'TEST | WHY | FIX' -risk low -why WHY\n",
+		printable(r.Problem, false), printable(r.Spec, false), fake)
 	return err
 }
 
