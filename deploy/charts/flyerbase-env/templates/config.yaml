@@ -76,6 +76,12 @@ spec:
             - --management-port=8014
             - --ofrep-port=8016
             - --sync-port=8015
+          # flagd stops at once when it is told to, and flyerbase-config needs it
+          # for the requests it still answers: up to 5 s + 10 s.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 15
           ports:
             - name: management
               containerPort: 8014

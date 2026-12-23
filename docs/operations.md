@@ -124,10 +124,10 @@ That fits in the default `terminationGracePeriodSeconds` of 30. A service
 that gives requests longer needs a longer one. `make upgrade` restarts every
 service at once and fails if one request goes unanswered.
 
-This covers the Auth API, the console, the data service, the realtime
-gateway, rollouts, rules, storage, the model gateway and agents. Config,
-hosting, messaging, tools, the sandbox and the Firestore endpoint finish the
-requests they have, but stop taking new ones at once.
+Some answers take longer, and the chart gives their services more time:
+`modelgw.graceSeconds` (600), `tools.graceSeconds` and `sandbox.graceSeconds`
+(180 each). The desk and the Firestore endpoint finish the requests they
+have, but stop taking new ones at once.
 
 ## A failed upgrade
 

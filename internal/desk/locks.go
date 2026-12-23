@@ -83,6 +83,29 @@ type QueueCard struct {
 	// unchecked spec with none waits for one, and one with some waits for
 	// the checker.
 	Attacks int `json:"attacks,omitempty"`
+	// Earlier are the fakes that got past the must-pass tests of the task's
+	// earlier specs, newest spec first, and what the card says of each.
+	Earlier []EarlierFake `json:"earlier,omitempty"`
+}
+
+// What a card says of a fake that got past an earlier version of its spec.
+const (
+	// EarlierCaught: the spec's own tests catch it now.
+	EarlierCaught = "caught"
+	// EarlierPasses: it gets past them again.
+	EarlierPasses = "passes"
+	// EarlierUntested: the check didn't run it, or no test had a say, as
+	// when its patch no longer applies.
+	EarlierUntested = "untested"
+)
+
+// EarlierFake is a fake that got past the must-pass tests of an earlier
+// version of a spec.
+type EarlierFake struct {
+	Name string `json:"name"`
+	// Spec is the newest version it got past.
+	Spec string `json:"spec"`
+	Now  string `json:"now"`
 }
 
 // Queue is a problem's lock queue: each open task whose newest spec has
@@ -362,6 +385,61 @@ func (b *board) current(c card) bool {
 	return lastSegment(b.newest[c.task].Path) == c.spec && (len(cs) == 0 || cs[0].id == c.id)
 }
 
+// before lists the versions of a spec that are older than it, newest first.
+func (b *board) before(spec dataapi.Doc) []dataapi.Doc {
+	var out []dataapi.Doc
+	for _, s := range b.specs {
+		if str(s.Data, "task") == str(spec.Data, "task") && newer(bornAt(spec), spec.Version, bornAt(s), s.Version) {
+			out = append(out, s)
+		}
+	}
+	slices.SortFunc(out, func(x, y dataapi.Doc) int {
+		if newer(bornAt(x), x.Version, bornAt(y), y.Version) {
+			return -1
+		}
+		return 1
+	})
+	return out
+}
+
+// gotPast says a fake got past its spec's must-pass tests: it passed every
+// gate, or only tests outside mustPass caught it.
+func gotPast(f problems.FakeCheck) bool {
+	return !f.Untested && (!f.Caught || f.Gate == problems.GateKeepPassing)
+}
+
+// earlierFakes are the fakes that got past the versions of a spec before
+// c's, as their newest cards say, and what c says of each. The same patch is
+// the same fake, whatever its name.
+func (b *board) earlierFakes(c card) []EarlierFake {
+	now := map[string]string{} // patch -> what c says of it
+	for _, f := range c.body.Fakes {
+		switch {
+		case f.Untested:
+			now[f.Patch] = EarlierUntested
+		case gotPast(f):
+			now[f.Patch] = EarlierPasses
+		default:
+			now[f.Patch] = EarlierCaught
+		}
+	}
+	var out []EarlierFake
+	seen := map[string]bool{}
+	for _, s := range b.before(b.specs[c.spec]) {
+		id := lastSegment(s.Path)
+		if len(b.cards[id]) == 0 {
+			continue
+		}
+		for _, f := range b.cards[id][0].body.Fakes {
+			if gotPast(f) && !seen[f.Patch] {
+				seen[f.Patch] = true
+				out = append(out, EarlierFake{Name: f.Name, Spec: id, Now: firstNonEmpty(now[f.Patch], EarlierUntested)})
+			}
+		}
+	}
+	return out
+}
+
 // uncovered lists the attacks on a spec that card c didn't run, each
 // as its attack document: all of them when c is nil. A card covers an
 // attack when one of its assistants is that attack, at its hash.
@@ -443,7 +521,7 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 		// waits for the one the checker writes with every attack.
 		if cs := b.cards[id]; len(cs) > 0 && len(b.uncovered(id, &cs[0])) == 0 {
 			e := cs[0].entry(spec, str(t.Data, "title"), person)
-			e.Attacks = len(b.attacks[id])
+			e.Attacks, e.Earlier = len(b.attacks[id]), b.earlierFakes(cs[0])
 			q.Cards = append(q.Cards, e)
 			continue
 		}
@@ -483,7 +561,7 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 		return CardView{}, err
 	}
 	v := CardView{QueueCard: c.entry(spec, str(b.tasks[c.task].Data, "title"), person), Body: c.body}
-	v.State = b.stateOf(c)
+	v.State, v.Earlier = b.stateOf(c), b.earlierFakes(c)
 	loaded, err := problems.Parse(SpecFile, []byte(str(spec.Data, "body")))
 	if err != nil {
 		return CardView{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
@@ -519,21 +597,14 @@ func fakePatches(ctx context.Context, as Client, checked []problems.FakeCheck) (
 	var out []FakePatch
 	attacks := map[string][]problems.AttackFake{}
 	for _, f := range checked {
-		if f.Attack == "" || f.Untested || f.Caught && f.Gate != problems.GateKeepPassing {
+		if f.Attack == "" || !gotPast(f) {
 			continue
 		}
 		fakes, read := attacks[f.Attack]
 		if !read {
-			doc, err := as.Get(ctx, "attacks/"+f.Attack)
-			if s := status(err); err != nil && s != 403 && s != 404 {
+			var err error
+			if fakes, err = attackFakes(ctx, as, f.Attack); err != nil {
 				return nil, err
-			}
-			if err == nil {
-				atk, err := attackOf(doc).Open()
-				if err != nil {
-					return nil, err
-				}
-				fakes = atk.Fakes
 			}
 			attacks[f.Attack] = fakes
 		}
@@ -544,6 +615,23 @@ func fakePatches(ctx context.Context, as Client, checked []problems.FakeCheck) (
 		}
 	}
 	return out, nil
+}
+
+// attackFakes reads an attack's fakes with the caller's credentials: none,
+// if they may not read it.
+func attackFakes(ctx context.Context, as Client, id string) ([]problems.AttackFake, error) {
+	doc, err := as.Get(ctx, "attacks/"+id)
+	if s := status(err); s == 403 || s == 404 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	atk, err := attackOf(doc).Open()
+	if err != nil {
+		return nil, err
+	}
+	return atk.Fakes, nil
 }
 
 // Confirm locks the specs of the cards a person confirms, as that person,

@@ -62,6 +62,11 @@ type Review struct {
 	// locally.
 	Body  string            `json:"body"`
 	Files map[string]string `json:"files,omitempty"`
+	// Earlier are the fakes that this version has to catch: those that got
+	// past the must-pass tests of the versions before it, newest version
+	// first, and those of attacks that no card has run. There are at most as
+	// many as an attack holds.
+	Earlier []FakePatch `json:"earlier,omitempty"`
 	// Waiting is how many specs wait for an attack, this one included.
 	Waiting int `json:"waiting"`
 
@@ -156,7 +161,45 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 		}
 		r.Files[f.Source] = content
 	}
+	if r.Earlier, err = b.toCatch(ctx, as, listed); err != nil {
+		return Review{}, err
+	}
 	return r, nil
+}
+
+// toCatch reads the fakes a review gives as Earlier, with the caller's
+// credentials. An attack that doesn't hold together gives none, so that it
+// can't hold up every later version of its spec.
+func (b *board) toCatch(ctx context.Context, as Client, spec dataapi.Doc) ([]FakePatch, error) {
+	var out []FakePatch
+	for _, s := range b.before(spec) {
+		id := lastSegment(s.Path)
+		var newest *card
+		var got []FakePatch
+		if cs := b.cards[id]; len(cs) > 0 {
+			var err error
+			newest = &cs[0]
+			if got, err = fakePatches(ctx, as, newest.body.Fakes); err != nil && !errors.Is(err, problems.ErrAttack) {
+				return nil, err
+			}
+		}
+		for _, a := range b.uncovered(id, newest) {
+			fakes, err := attackFakes(ctx, as, lastSegment(a.Path))
+			if err != nil && !errors.Is(err, problems.ErrAttack) {
+				return nil, err
+			}
+			for _, f := range fakes {
+				got = append(got, FakePatch{Name: f.Name, Attack: lastSegment(a.Path), Kind: f.Kind, Patch: f.Patch})
+			}
+		}
+		for _, f := range got {
+			same := func(o FakePatch) bool { return o.Patch == f.Patch }
+			if len(out) < problems.MaxAttackFakes && !slices.ContainsFunc(out, same) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out, nil
 }
 
 // notIndependent says why an assistant may not attack a spec, or "" if
@@ -271,6 +314,9 @@ func attackOf(doc dataapi.Doc) problems.AttackRecord {
 		Body: str(m, "body"), Hash: str(m, "hash"), CreatedAt: timeOf(m, "createdAt")}
 }
 
+// maxEarlier is how many bytes of earlier fakes a brief shows.
+const maxEarlier = 48 << 10
+
 // Render writes the review for the assistant, fenced as a brief is, with
 // what to do.
 func (r Review) Render() string {
@@ -310,6 +356,19 @@ func (r Review) Render() string {
 			w.WriteString("\n")
 		}
 	}
+	left := maxEarlier
+	for _, f := range r.Earlier {
+		fmt.Fprintf(&w, "\nFake %s (%s), written for an earlier version of this spec, which this one has to catch:\n", f.Name, f.Kind)
+		if len(f.Patch) > left {
+			w.WriteString("(its patch is too long to show here)\n")
+			continue
+		}
+		left -= len(f.Patch)
+		w.WriteString(f.Patch)
+		if !strings.HasSuffix(f.Patch, "\n") {
+			w.WriteString("\n")
+		}
+	}
 	text := w.String()
 	nonce := newNonce()
 	for strings.Contains(text, nonce) {
@@ -320,7 +379,7 @@ func (r Review) Render() string {
 
 // ReviewThen is what a lock assistant does with a review.
 const ReviewThen = `You are the lock assistant for this spec: break its tests before a person locks them.
-1. Write 1 to 6 fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. Try a hard-coded answer, a special case for the tests' inputs and a stub.
+1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. Try a hard-coded answer, a special case for the tests' inputs and a stub. If the review gives fakes written for an earlier version of the spec, put those in your attack first, and if one still passes, you need no new ones. An attack holds 1 to 6 fakes.
 2. If you can, check each one: put the spec file and its tests in a directory and run flyerbase problems check -spec DIR/task.yaml -patch FAKE.diff. A fake that passes means the tests can be gamed: that is a finding, not a failure.
 3. Flag each test that looks weak (it checks one input, can pass by luck, or tests how rather than what) with why and a one-line fix.
 4. Rate the risk: high if a wrong hand-in that passes these tests would do real harm.

@@ -11,8 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -20,11 +18,15 @@ import (
 
 	identity "github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/messaging"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
+
+// grace is how long requests in flight have to finish at shutdown.
+const grace = 10 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -76,8 +78,11 @@ func run() error {
 	if *audience == "" {
 		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	told, stop := drain.Signals()
 	defer stop()
+	// What the requests need goes on until the last of them is answered.
+	ctx, cancel := drain.Context(told, drain.Linger+grace)
+	defer cancel()
 	providers, err := buildProviders(ctx, pf)
 	if err != nil {
 		return err
@@ -135,25 +140,13 @@ func run() error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	errc := make(chan error, 1)
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errc <- err
-		}
-	}()
 	names := make([]string, 0, len(providers))
 	for n := range providers {
 		names = append(names, n)
 	}
 	slog.Info("listening", "addr", *addr, "providers", names, "workers", *workers)
-	select {
-	case <-ctx.Done():
-	case err := <-errc:
-		return err
-	}
-	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return srv.Shutdown(sctx)
+	defer cancel() // first of the defers, so that nothing holds up the others
+	return drain.Serve(told, srv, grace)
 }
 
 // buildProviders configures each provider whose flags are set.

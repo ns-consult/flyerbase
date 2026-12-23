@@ -36,6 +36,7 @@ spec:
       labels:
         {{- include "fb.labels" $ctx | nindent 8 }}
     spec:
+      terminationGracePeriodSeconds: {{ add (int64 .Values.tools.graceSeconds) 30 }}
       {{- include "fb.podSecurity" . | nindent 6 }}
       containers:
         - name: tools
@@ -46,6 +47,7 @@ spec:
             - -env={{ .Values.env }}
             - -rules=http://flyerbase-rules:8181
             - -data=http://flyerbase-data:8080
+            - -grace={{ int64 .Values.tools.graceSeconds }}s
             {{- $servers := .Values.tools.servers | default list }}
             {{- if .Values.sandbox.enabled }}
             {{- $servers = append $servers "http://flyerbase-sandbox:8080/mcp" }}

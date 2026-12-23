@@ -38,6 +38,9 @@ func main() {
 			return p.do(http.MethodPost, fmt.Sprintf("http://flyerbase-data:8080/v1/documents/events/%s-%d", run, n),
 				fmt.Sprintf(`{"owner": %q, "status": "pending", "title": "Roll %d"}`, *uid, n))
 		},
+		"flags": func() error {
+			return p.do(http.MethodPost, "http://flyerbase-config:8080/ofrep/v1/evaluate/flags", `{"context": {"targetingKey": "roll"}}`)
+		},
 		"object":   func() error { return p.get("http://flyerbase-storage:8080/v1/buckets/" + *object + "?alt=url") },
 		"listen":   func() error { return p.listen(*doc, false) },
 		"listener": func() error { return p.listen(*doc, true) },

@@ -359,6 +359,9 @@ modelgw:
 tools:
   enabled: false
   replicas: 1
+  # How long the calls in progress may go on once a pod is told to stop, as
+  # in a rollout. A call to the sandbox takes as long as its program.
+  graceSeconds: 180
   # MCP server endpoint URLs agents may call; the same URLs as in the
   # Agent manifests' spec.tools[].mcp.server. Empty: only /mcp is served.
   servers: []
@@ -384,6 +387,9 @@ sandbox:
   maxTimeout: 120s
   maxConcurrent: 8
   readyTimeout: 60s
+  # How long the programs in progress may go on once the broker is told to
+  # stop, as in a rollout: maxTimeout and readyTimeout together.
+  graceSeconds: 180
   workdirSize: 64Mi
   resources:
     requests:

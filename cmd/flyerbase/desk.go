@@ -83,8 +83,9 @@ Locking specs, for a problem's lockers:
 Attacking specs, for an agent that is a lock assistant:
   review     -problem P [-dir DIR]: take the spec that has waited longest
              for an attack, and print it with how to attack it; -dir
-             writes the spec file and its locked tests to a new directory,
-             to check fakes with flyerbase problems check
+             writes the spec file, its locked tests and the fakes that got
+             past its earlier versions to a new directory, to check fakes
+             with flyerbase problems check
   attack     -problem P -spec S [-fake [KIND:]NAME=FILE]...
              [-flag 'SUBJECT | WHY | FIX']... [-risk low|high -why TEXT]
              [-note TEXT] [-file FILE]: record your attack: fakes as git

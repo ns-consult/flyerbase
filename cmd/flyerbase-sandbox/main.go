@@ -19,10 +19,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/sandbox"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 	"github.com/ns-consult/flyerbase/internal/version"
@@ -38,7 +37,7 @@ func main() {
 type config struct {
 	addr, executor               string
 	warmPool, namespace, kubecfg string
-	readyTimeout                 time.Duration
+	readyTimeout, grace          time.Duration
 	limits                       sandbox.Limits
 }
 
@@ -51,6 +50,7 @@ func parse(args []string) (config, error) {
 	fs.StringVar(&c.kubecfg, "kubeconfig", "", "kubeconfig file (default: in-cluster config)")
 	fs.DurationVar(&c.readyTimeout, "ready-timeout", time.Minute, "how long to wait for a claimed sandbox")
 	fs.StringVar(&c.executor, "executor", "", "run every program on this executor URL instead; it is NOT isolated (local development only)")
+	fs.DurationVar(&c.grace, "grace", 3*time.Minute, "how long the programs in progress may go on once the broker is told to stop (SIGTERM)")
 	fs.DurationVar(&c.limits.MaxTimeout, "max-timeout", sandbox.Defaults.MaxTimeout, "longest run a call may ask for")
 	fs.DurationVar(&c.limits.DefaultTimeout, "default-timeout", sandbox.Defaults.DefaultTimeout, "run time when a call names none")
 	fs.IntVar(&c.limits.MaxOutput, "max-output", sandbox.Defaults.MaxOutput, "cap on stdout and stderr, each, in bytes")
@@ -78,8 +78,11 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	told, stop := drain.Signals()
 	defer stop()
+	// What the requests need goes on until the last of them is answered.
+	ctx, cancel := drain.Context(told, drain.Linger+c.grace)
+	defer cancel()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-sandbox")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -96,21 +99,9 @@ func run(args []string) error {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	srv := &http.Server{Addr: c.addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	errc := make(chan error, 1)
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errc <- err
-		}
-	}()
 	slog.Info("listening", "addr", c.addr)
-	select {
-	case <-ctx.Done():
-	case err := <-errc:
-		return err
-	}
-	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return srv.Shutdown(sctx)
+	defer cancel() // first of the defers, so that nothing holds up the others
+	return drain.Serve(told, srv, c.grace)
 }
 
 func (c config) backend() (sandbox.Backend, error) {
