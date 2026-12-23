@@ -51,6 +51,10 @@ type API struct {
 	TrustPayloadHeader bool
 	// Live gives users' current roles and disabled flag (internal/liveauth).
 	Live caller.LiveDirectory
+	// AppCheck and RequireAppCheck check Firebase App Check tokens (see
+	// caller.Authenticator).
+	AppCheck        caller.AppCheckVerifier
+	RequireAppCheck bool
 }
 
 // Register adds the endpoints to mux.
@@ -67,7 +71,8 @@ var errDenied = errors.New("permission denied")
 
 // caller authenticates the request, answering it on failure.
 func (a *API) caller(w http.ResponseWriter, r *http.Request) (caller.Principal, event.Origin, bool) {
-	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live}.Principal(r)
+	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live,
+		AppCheck: a.AppCheck, RequireAppCheck: a.RequireAppCheck}.Principal(r)
 	if err != nil {
 		if errors.Is(err, caller.ErrUnauthenticated) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
