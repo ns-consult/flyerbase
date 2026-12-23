@@ -32,8 +32,7 @@ func PrincipalFrom(r *http.Request) (Principal, error) {
 }
 
 func (a *API) principal(r *http.Request) (Principal, error) {
-	p, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live,
-		AppCheck: a.AppCheck, RequireAppCheck: a.RequireAppCheck}.Principal(r)
+	p, err := a.authenticator().Principal(r)
 	if errors.Is(err, caller.ErrBadClaims) {
 		return p, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -124,6 +123,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("ETag", strconv.Quote(strconv.FormatUint(d.Version, 10)))
+		a.governanceHeader(w, p, docPath)
 		reply(w, http.StatusOK, d)
 		return
 	case http.MethodDelete:
@@ -174,6 +174,7 @@ func (a *API) serveQuery(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	a.governanceHeader(w, p, req.Collection)
 	reply(w, http.StatusOK, res)
 }
 
@@ -271,7 +272,7 @@ func WriteError(w http.ResponseWriter, err error) { fail(w, err) }
 // AuthenticateToken reads the caller from a bearer token that arrived
 // in-band, and returns the token's expiry (zero if none).
 func (a *API) AuthenticateToken(ctx context.Context, token string) (Principal, time.Time, error) {
-	p, exp, err := caller.Authenticator{Verifier: a.Verifier, TrustPayloadHeader: a.TrustPayloadHeader, Live: a.Live}.PrincipalFromToken(ctx, token)
+	p, exp, err := a.authenticator().PrincipalFromToken(ctx, token)
 	if errors.Is(err, caller.ErrBadClaims) {
 		return p, exp, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}

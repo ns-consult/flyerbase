@@ -136,10 +136,12 @@ for i in $(seq 2 $N); do
   json -X POST "$DATA/v1/documents/events/up-$i" -H "Authorization: Bearer $TOKEN" -d "$(event "$i")" >/dev/null
 done
 # An update and a delete, so the history is more than inserts.
-json -X PATCH "$DATA/v1/documents/events/up-3?updateMask=title" -H "Authorization: Bearer $TOKEN" \
-  -d '{"title": "Upgrade 3, renamed"}' >/dev/null
+# The update's own result carries the version it wrote. A read right after
+# it may still see the document from before the update.
+LAST=$(json -X PATCH "$DATA/v1/documents/events/up-3?updateMask=title" -H "Authorization: Bearer $TOKEN" \
+  -d '{"title": "Upgrade 3, renamed"}' | jq -r .version)
+[ -n "$LAST" ] && [ "$LAST" != null ] || fail "the update of events/up-3 returned no version"
 json -X DELETE "$DATA/v1/documents/events/up-5" -H "Authorization: Bearer $TOKEN" >/dev/null
-LAST=$(curl -fsS "$DATA/v1/documents/events/up-3" -H "Authorization: Bearer $TOKEN" | jq -r .version)
 # Wait until the projection has every write, then take the snapshot.
 for _ in $(seq 1 60); do
   BEFORE=$(query "$TOKEN" "$UID_")

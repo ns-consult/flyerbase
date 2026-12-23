@@ -54,6 +54,9 @@
             "headers": {
               "ETag": {
                 "$ref": "#/components/headers/ETag"
+              },
+              "Flyerbase-Governance": {
+                "$ref": "#/components/headers/Governance"
               }
             }
           },
@@ -410,6 +413,11 @@
                   "$ref": "#/components/schemas/QueryResult"
                 }
               }
+            },
+            "headers": {
+              "Flyerbase-Governance": {
+                "$ref": "#/components/headers/Governance"
+              }
             }
           },
           "400": {
@@ -734,6 +742,12 @@
       },
       "WWWAuthenticate": {
         "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Governance": {
+        "description": "On a read by another project's caller under a share (ADR-0019), the shared collection's governance labels as JSON: {\"sensitivity\", \"purpose\"}. Absent on the project's own reads and on collections without labels.",
         "schema": {
           "type": "string"
         }
