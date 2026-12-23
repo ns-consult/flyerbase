@@ -32,6 +32,9 @@ func (d direct) Complete(ctx context.Context, _ Credentials, r modelgw.Request) 
 		}
 	}
 	res, err := d.g.Complete(ctx, caller.Principal{AuthType: event.AuthAgent, ID: "writer"}, r)
+	if errors.Is(err, modelgw.ErrTaskBudget) {
+		return res, &APIError{Status: http.StatusPaymentRequired, Msg: err.Error(), Scope: "task"}
+	}
 	if errors.Is(err, modelgw.ErrBudget) {
 		return res, &APIError{Status: http.StatusPaymentRequired, Msg: err.Error()}
 	}
