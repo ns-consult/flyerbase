@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Proposed, parked: not built until asked for |
 | Date | 2026-12-23 |
 | Deciders | Backlog routine (spike and draft), Nick to accept |
 | Issue | #423 |
@@ -114,7 +114,10 @@ workload identity stay as they are.
   node-level shim to install and upgrade, and no scale to zero for wasm in
   the first cut. GKE nodes need the runtime-class-manager DaemonSet, which
   runs privileged to install the shim.
-- Follow-up work, one issue each:
+- Parked (2026-12-23): the case for wasm was faster cold starts, and the
+  spike showed it does not give them on Kubernetes. Nothing below is filed or
+  built until someone asks for wasm functions. Follow-up work then, one issue
+  each:
   1. Add `runtime: wasm` to the `Function` CRD and controller, reconciling to
      a SpinApp, with tests.
   2. Install spin-operator, the shim and the RuntimeClass on the dev cluster
