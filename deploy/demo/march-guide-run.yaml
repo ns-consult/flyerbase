@@ -1,0 +1,31 @@
+# One real run of the weekend-guide swarm, so the console's graph shows
+# finished work (docs/console.md). A SwarmRun runs once: Argo CD creates it,
+# and syncing it again doesn't start another. The model gateway stops it at
+# 80k tokens. The events are the sample flyers' (examples/flyer-triage/golden).
+apiVersion: flyerbase.dev/v1alpha1
+kind: SwarmRun
+metadata:
+  name: march-guide
+spec:
+  swarm: weekend-guide
+  goal:
+    text: Write a short guide to three March events
+    doneWhen: Every event has a verified blurb and the guide has an intro
+  data:
+    events:
+      - title: Jazz Night
+        venue: The Blue Lantern
+        start: "2027-03-13T20:00"
+        end: "2027-03-13T23:00"
+        details: Live music with the Riverside Quartet. Free entry.
+      - title: Bake Sale
+        venue: St. Mary's Church Hall
+        start: "2027-03-07T10:00"
+        end: "2027-03-07T14:00"
+        details: Cakes, cookies and pies in aid of the school library.
+      - title: Pub Quiz
+        venue: The Fox & Hound
+        start: "2027-03-18T19:30"
+        details: Teams of up to six.
+  budget:
+    tokens: 80000

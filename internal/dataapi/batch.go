@@ -185,7 +185,7 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		reads[i] = commitlog.Read{Path: r.Path, Version: v}
 	}
 
-	txID := event.NewID()
+	txID, at := event.NewID(), writeTime()
 	writes := make([]commitlog.Write, len(req.Writes))
 	revs := make([]string, len(req.Writes))
 	results := make([][]any, len(req.Writes))
@@ -194,7 +194,7 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		if err != nil {
 			return CommitResult{}, err
 		}
-		op.latest = latest
+		op.latest, op.at = latest, at
 		pw, err := a.prepare(ctx, p, w.Path, op)
 		if err != nil {
 			return CommitResult{}, fmt.Errorf("write %d (%s): %w", i, w.Path, err)

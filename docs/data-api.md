@@ -102,10 +102,11 @@ it. `nextCursor` is present when the page is full.
 - **Collection groups.** Give `collectionGroup` instead of `collection` to query
   every collection whose last segment is that id, at any depth, as in
   Firestore: `{"collectionGroup": "landmarks"}` reads `cities/sf/landmarks`,
-  `cities/la/landmarks` and a top-level `landmarks`. The id must match
-  `[A-Za-z_][A-Za-z0-9_-]*`. Composite indexes for group queries are declared
-  with `"queryScope": "COLLECTION_GROUP"`; a collection scope index does not
-  serve them, nor the other way round. A document's rules are those of its
+  `cities/la/landmarks` and a top-level `landmarks`. Composite
+  indexes for group queries are declared with
+  `"queryScope": "COLLECTION_GROUP"`; a collection scope index does not serve
+  them, nor the other way round. Only an id that matches
+  `[A-Za-z_][A-Za-z0-9_-]*` can have one. A document's rules are those of its
   top-level collection, so the rules are planned for each top-level collection
   in `-types` and the answers ORed, each limited to documents under that
   collection; documents under a collection without a type are left out. A
@@ -322,8 +323,9 @@ order.
   ]}
   ```
 
-  `op` is `serverTimestamp` (the event's time, UTC RFC 3339 with six fraction
-  digits, so timestamps order as strings),
+  `op` is `serverTimestamp` (the event's time, the same for every write of a
+  batch, as UTC RFC 3339 with six fraction digits, so timestamps order as
+  strings),
   `increment`, `maximum`, `minimum` (a field that is not a number counts as
   absent), `arrayUnion` or `arrayRemove`. A field can't be both written and
   transformed. Each write's result carries `transformResults`: the new value,

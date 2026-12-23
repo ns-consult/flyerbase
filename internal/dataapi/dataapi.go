@@ -255,7 +255,12 @@ func (a *API) Erase(ctx context.Context, p Principal, docPath string, ifVersion 
 	return a.write(ctx, p, docPath, writeOp{kind: event.DocumentErased, expect: ifVersion})
 }
 
+// writeTime is the time of a write made now, in microseconds.
+func writeTime() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+
 type writeOp struct {
+	// at is the write's time; zero means now.
+	at time.Time
 	// latest reads the document from the log's leader (Log.Latest) rather
 	// than any replica, for a retry after a conflict.
 	latest     bool
@@ -401,6 +406,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		var dd event.DocumentData
 		_ = json.Unmarshal(cur.Data, &dd)
 		old, oldTypes = dd.New, dd.Types
+		if old == nil {
+			old = map[string]any{} // an empty document's event leaves it out
+		}
 	}
 
 	if err := checkTransforms(op.transforms, op.mask); err != nil {
@@ -449,7 +457,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	// Transforms apply last, at the event's time, to the proposed document.
 	// Microseconds, as Postgres keeps times and Firestore reports them, so
 	// a write's result, its document and its server timestamps agree.
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	// A batch has one time for all its writes.
+	now := op.at
+	if now.IsZero() {
+		now = writeTime()
+	}
 	var results []any
 	if len(op.transforms) > 0 {
 		if next == nil {

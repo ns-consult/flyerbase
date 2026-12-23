@@ -133,11 +133,13 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 	case *pb.Target_Query:
 		var err error
 		p, err = buildQuery(x.Query.GetParent(), x.Query.GetStructuredQuery())
-		if err != nil {
-			return err
+		if err == nil && p.offset > 0 {
+			err = status.Error(codes.Unimplemented, "listening to a query with an offset is not supported")
 		}
-		if p.offset > 0 {
-			return status.Error(codes.Unimplemented, "listening to a query with an offset is not supported")
+		if err != nil {
+			// The query is at fault, not the stream: ending the stream would
+			// make the SDK reconnect and ask again, and fail the other targets.
+			return l.reject(id, err)
 		}
 		qq := p.q
 		if p.limit > 0 {
@@ -293,11 +295,16 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 		l.mu.Lock()
 		delete(l.at, id)
 		l.mu.Unlock()
-		_ = l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
-			TargetChangeType: pb.TargetChange_REMOVE, TargetIds: []int32{id}, Cause: status.Convert(err).Proto(),
-		}}})
+		_ = l.reject(id, err)
 		return
 	}
+}
+
+// reject removes a target and tells the SDK why, which fails its listener.
+func (l *listenStream) reject(id int32, err error) error {
+	return l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
+		TargetChangeType: pb.TargetChange_REMOVE, TargetIds: []int32{id}, Cause: status.Convert(err).Proto(),
+	}}})
 }
 
 type reconnect struct{}
