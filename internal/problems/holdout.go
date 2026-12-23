@@ -253,41 +253,132 @@ func (h LoadedHoldout) runPattern() string {
 	return "^(" + strings.Join(names, "|") + ")$"
 }
 
-// runHoldout runs the hidden tests in a fresh checkout of the base, with
-// the hand-in applied and the locked tests and hidden tests copied in. It
-// doesn't reuse the first checkout: the hand-in's code has run there and
-// could have changed it.
+// Holdout runs only the hidden tests, for a runner that keeps the holdout
+// away from the hand-in's first run: the sandbox runs Check without the
+// holdout in one sandbox and, once that verdict passed, Holdout in a fresh
+// one, so the hand-in's code never runs where the hidden tests are until
+// they are what it is tested with. It checks out the base, applies the
+// hand-in, copies in the locked and hidden tests and runs the hidden ones,
+// as Check does after the other gates. It runs no other gate, so call it
+// only for a hand-in whose verdict passed them, and add its report to that
+// verdict with AddHoldout.
+func (c Checker) Holdout(ctx context.Context, in Input) (*HoldoutReport, error) {
+	if in.Holdout == nil {
+		return nil, errors.New("no holdout to run")
+	}
+	if err := in.Spec.holds(*in.Holdout); err != nil {
+		return nil, err
+	}
+	locked, _, err := in.Spec.lockedFiles()
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := in.Holdout.files()
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-holdout-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	genv, err := c.goEnv(ctx, tmp)
+	if err != nil {
+		return nil, err
+	}
+	r, err := c.Resolve(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return c.hiddenRun(ctx, in, firstOf(in.Repo, "."), r.Base, r.Patch, tmp, genv, locked, hidden)
+}
+
+// AddHoldout adds the report of hidden tests that ran apart from the other
+// gates (Holdout) to the verdict of those gates, as Check would have: the
+// verdict then says whether the hidden tests passed, and HoldoutReport
+// returns the report. The report has to be for the same hand-in, spec,
+// base and holdout as the verdict, and the verdict has to have passed.
+func (v *Verdict) AddHoldout(r *HoldoutReport) error {
+	switch {
+	case r == nil:
+		return errors.New("no holdout report")
+	case v.Holdout == nil:
+		return errors.New("the verdict's spec pins no holdout")
+	case v.Holdout.Ran:
+		return errors.New("the verdict's hidden tests ran already")
+	case !v.Passed:
+		return errors.New("the hand-in failed a gate, so its hidden tests mustn't run")
+	case r.Holdout != v.Holdout.SHA256:
+		return fmt.Errorf("the report is for holdout %.12s, not %.12s", r.Holdout, v.Holdout.SHA256)
+	case r.Task != v.Task || r.Problem != v.Problem || r.Spec != v.Spec.SHA256 || r.Patch != v.Patch.SHA256 || r.Base != v.Base:
+		return errors.New("the report is for another check")
+	case r.Passed && !allPassed(r.Tests):
+		return errors.New("the report says passed, but not every hidden test did")
+	}
+	v.setHoldout(r)
+	return nil
+}
+
+func allPassed(tests []TestResult) bool {
+	for _, t := range tests {
+		if t.Result != "pass" {
+			return false
+		}
+	}
+	return len(tests) > 0
+}
+
+// runHoldout runs the hidden tests after Check's other gates passed, and
+// adds what they found to the verdict.
 func (c Checker) runHoldout(ctx context.Context, in Input, v *Verdict, repo string, patch []byte, tmp string,
 	genv goEnvVars, locked, hidden [][]byte,
 ) error {
-	h := *in.Holdout
-	htmp := filepath.Join(tmp, "holdout")
-	if err := os.Mkdir(htmp, 0o700); err != nil {
-		return err
-	}
-	work := filepath.Join(htmp, "work")
-	done, err := c.checkoutAt(ctx, repo, v.Base, work)
+	r, err := c.hiddenRun(ctx, in, repo, v.Base, patch, tmp, genv, locked, hidden)
 	if err != nil {
 		return err
 	}
+	v.setHoldout(r)
+	return nil
+}
+
+// hiddenRun runs the hidden tests in a fresh checkout of base, with the
+// hand-in applied and the locked tests and hidden tests copied in. It
+// doesn't reuse the first checkout: the hand-in's code has run there and
+// could have changed it.
+func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, patch []byte, tmp string,
+	genv goEnvVars, locked, hidden [][]byte,
+) (*HoldoutReport, error) {
+	h := *in.Holdout
+	htmp := filepath.Join(tmp, "holdout")
+	if err := os.Mkdir(htmp, 0o700); err != nil {
+		return nil, err
+	}
+	work := filepath.Join(htmp, "work")
+	done, err := c.checkoutAt(ctx, repo, base, work)
+	if err != nil {
+		return nil, err
+	}
 	defer done()
+	if err := c.baseLoads(ctx, work, htmp, genv, h.packages()); err != nil {
+		return nil, err
+	}
 	if _, err := c.git(ctx, work, patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
-		return fmt.Errorf("the hand-in applied once but not again: %w", err)
+		return nil, fmt.Errorf("the hand-in applied once but not again: %w", err)
 	}
 	if err := writeLocked(work, in.Spec, locked); err != nil {
-		return err
+		return nil, err
 	}
 	for i, f := range h.Spec.Files {
 		if err := writeInside(work, f.Path, hidden[i]); err != nil {
-			return fmt.Errorf("hidden test %s: %w", f.Path, err)
+			return nil, fmt.Errorf("hidden test %s: %w", f.Path, err)
 		}
 	}
 	o, err := c.runTests(ctx, work, htmp, genv, h.packages(), in.Spec.Timeout, h.runPattern(), false)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	r := &HoldoutReport{Task: v.Task, Problem: v.Problem, Holdout: h.SHA256, Spec: v.Spec.SHA256,
-		Patch: v.Patch.SHA256, Base: v.Base, Passed: true}
+	r := &HoldoutReport{Task: in.Spec.Metadata.Name, Problem: in.Spec.Spec.Problem, Holdout: h.SHA256,
+		Spec: in.Spec.SHA256, Patch: patchSHA(patch), Base: base, Passed: true}
 	var why []string
 	noted := map[string]bool{}
 	for _, m := range h.Spec.Tests {
@@ -331,6 +422,12 @@ func (c Checker) runHoldout(ctx context.Context, in Input, v *Verdict, repo stri
 		why = append(why, fmt.Sprintf("go test didn't finish within %s and was stopped", o.killedAfter))
 	}
 	r.Detail = strings.Join(why, "; ")
+	return r, nil
+}
+
+// setHoldout records a hidden run's report on the verdict: the report for
+// HoldoutReport, and for everyone else only whether it passed.
+func (v *Verdict) setHoldout(r *HoldoutReport) {
 	v.hidden = r
 	v.Holdout.Ran, v.Holdout.Passed = true, r.Passed
 	g := Gate{Name: GateHoldout, Passed: r.Passed}
@@ -338,5 +435,4 @@ func (c Checker) runHoldout(ctx context.Context, in Input, v *Verdict, repo stri
 		g.Detail = holdoutFailed
 	}
 	v.add(g)
-	return nil
 }

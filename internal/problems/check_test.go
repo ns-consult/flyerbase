@@ -562,3 +562,49 @@ func TestWithDB(t *testing.T) {
 		t.Fatalf("with FIXTURE_DB: %+v, %v", v, err)
 	}
 }
+
+func TestResolve(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	ref := f.branch("fix", edits(map[string]string{"calc/calc.go": fixedCalc}))
+	// The base moves on after the hand-in branched off it.
+	git(t, f.repo, "checkout", "-q", "main")
+	writeFiles(t, f.repo, map[string]string{"README.md": "# fixture, moved on\n"})
+	git(t, f.repo, "commit", "-q", "-am", "moved on")
+	ctx := context.Background()
+	c := Checker{}
+
+	r, err := c.Resolve(ctx, Input{Spec: f.spec, Repo: f.repo, Head: ref})
+	if err != nil || r.Base != git(t, f.repo, "rev-parse", "main") || r.Head != git(t, f.repo, "rev-parse", ref) {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	// The patch is the hand-in's change since it branched off, not its
+	// difference from the base, which would undo the base's new commit.
+	if p := string(r.Patch); !strings.Contains(p, "calc/calc.go") || strings.Contains(p, "README.md") {
+		t.Errorf("patch:\n%s", p)
+	}
+	if v := f.check(Input{Head: ref}); !v.Passed {
+		t.Errorf("a hand-in from an older base: %+v", v.Gates)
+	}
+
+	// A patch is the patch.
+	patch := []byte("diff --git a/x b/x\n")
+	if r, err := c.Resolve(ctx, Input{Spec: f.spec, Repo: f.repo, Patch: patch}); err != nil || string(r.Patch) != string(patch) || r.Head != "" {
+		t.Errorf("a patch: %+v, %v", r, err)
+	}
+	unrelated := filepath.Join(t.TempDir(), "other")
+	git(t, f.repo, "worktree", "add", "-q", "--orphan", "-b", "orphan", unrelated)
+	writeFiles(t, unrelated, map[string]string{"x.txt": "x\n"})
+	git(t, unrelated, "add", "-A")
+	git(t, unrelated, "commit", "-q", "-m", "unrelated")
+	for want, in := range map[string]Input{
+		"base nope":     {Base: "nope", Head: ref},
+		"head nope":     {Head: "nope"},
+		"no merge base": {Head: "orphan"},
+	} {
+		in.Spec, in.Repo = f.spec, f.repo
+		if _, err := c.Resolve(ctx, in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}
