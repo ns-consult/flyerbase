@@ -39,9 +39,26 @@ The artifact is one tar layer of the ruleset's `.cedarschema`, `.cedar` and
 `dev.flyerbase.ruleset.revision` annotation. `pull` only takes a digest,
 writes only those file types into an empty directory, validates the
 ruleset, and refuses it unless the files hash to the revision the manifest
-names. The same files always push to the same digest. Signing bundles, and
-having the rules engine fetch and verify them for a rollout, come next
-(#476).
+names. The same files always push to the same digest.
+
+Sign a bundle keylessly, the way our images are signed
+([supply chain](supply-chain.md)), and check the signature before using it:
+
+```sh
+cosign sign --yes us-east1-docker.pkg.dev/acme/rules/quickstart@sha256:3f…
+flyerbase ruleset verify \
+  -identity '^https://github\.com/acme/app/\.github/workflows/rules\.yml@refs/heads/main$' \
+  us-east1-docker.pkg.dev/acme/rules/quickstart@sha256:3f…
+flyerbase ruleset pull -identity '^https://github\.com/acme/app/…$' us-east1-docker.pkg.dev/acme/rules/quickstart@sha256:3f… ./rules
+```
+
+`verify` reads the Sigstore bundles that cosign attaches to the digest as
+OCI referrers, and passes if one is a signature over that digest from a
+certificate whose identity matches `-identity` and whose issuer is
+`-issuer` (GitHub Actions by default), logged in Rekor. It checks against
+the public good Sigstore trust root, fetched over TUF. `pull -identity`
+verifies first and writes nothing unless that passes. Having the rules
+engine fetch and verify bundles for a rollout comes next (#476).
 
 ## API
 
