@@ -152,7 +152,7 @@ function readyBox() {
 }
 
 function proofLine(c) {
-  return [c.warnings ? `${c.warnings} warning${c.warnings > 1 ? "s" : ""}` : "no findings", c.since ? "checked " + ago(c.since) : ""].filter(Boolean).join(" · ");
+  return [c.attacks ? `survived ${c.attacks} attack${c.attacks > 1 ? "s" : ""} by a lock assistant` : "", c.warnings ? `${c.warnings} warning${c.warnings > 1 ? "s" : ""}` : "no findings", c.since ? "checked " + ago(c.since) : ""].filter(Boolean).join(" · ");
 }
 
 function ago(t) {
@@ -233,12 +233,19 @@ function blockedBox() {
     }));
 }
 
+// uncheckedLine says what an unchecked spec waits for: a lock assistant
+// to attack it first, then the checker to write its card.
+function uncheckedLine(c) {
+  if (!c.attacks) return `waiting for a lock assistant since ${ago(c.since)}`;
+  return `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}, waiting for the spec check to write its card`;
+}
+
 function uncheckedBox() {
   const list = cardsIn("unchecked");
   if (!list.length) return null;
   return el("section", { class: "card" }, el("h2", { text: "Being checked" }),
     list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-unchecked" }),
-      el("span", {}, el("b", { text: c.taskTitle || c.task }), ` · waiting for the spec check since ${ago(c.since)}`))));
+      el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + uncheckedLine(c)))));
 }
 
 function render() {
