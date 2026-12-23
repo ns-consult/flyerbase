@@ -12,6 +12,7 @@ resources:
   - flyer-demo.yaml
   - auth-pods.yaml
   - console.yaml
+  - march-guide-run.yaml
 
 configurations:
   - function-images.yaml
