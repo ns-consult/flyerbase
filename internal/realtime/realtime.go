@@ -464,6 +464,12 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 			}
 			return
 		case <-tick.C:
+			// A caller from another project listens only while a share
+			// still admits it (ADR-0019, section 4).
+			if err := l.sharedAccess(); err != nil {
+				out.send("error", pos, map[string]any{"error": err.Error(), "status": dataapi.Status(err)})
+				return
+			}
 			out.send("sync", pos, pos.sync())
 		case u := <-updates:
 			if u.err != nil {

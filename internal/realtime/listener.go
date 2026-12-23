@@ -51,6 +51,17 @@ type item struct {
 }
 
 func newListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*listener, error) {
+	l, err := parseListener(g, p, docPath, rawQuery)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.sharedAccess(); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func parseListener(g *Gateway, p dataapi.Principal, docPath, rawQuery string) (*listener, error) {
 	l := &listener{g: g, p: p}
 	var err error
 	switch {
@@ -363,4 +374,13 @@ func (l *listener) refill(ctx context.Context, seq uint64) (bool, error) {
 		l.more = true
 	}
 	return true, nil
+}
+
+// sharedAccess is nil unless the listener's caller is from another project
+// and no share admits it on the listener's target any more.
+func (l *listener) sharedAccess() error {
+	if l.p.Shared == nil {
+		return nil
+	}
+	return l.g.API.SharedAccess(l.p, l.docPath, l.q.Collection, l.q.CollectionGroup)
 }

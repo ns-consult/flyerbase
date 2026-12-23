@@ -101,6 +101,15 @@ differs from the one the listener saw before, documents that did not change may
 have entered or left the view, so the gateway reads the view again under the new
 rules and sends the difference. The listener stays open.
 
+**Shared collections.** With `-shares` (the same file as the Data API's,
+[ADR-0019](adr/0019-cross-project-sharing.md)), callers from another project
+environment can listen to documents in a shared top-level collection, or
+query that collection. Any other target, including collection groups, is
+refused with 403 when the listener opens. On every heartbeat the gateway
+checks again that a share still admits the caller. Once a share is removed
+or expires, the listener ends with an `error` event of status 403 within one
+heartbeat, after the gateway reloads the file (`-shares-interval`).
+
 ## Scaling
 
 Each gateway replica reads the database's log once: one JetStream ordered

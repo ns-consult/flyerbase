@@ -23,7 +23,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/archive/lakehouse"
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
-	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/erasure"
@@ -34,7 +33,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
-	"github.com/ns-consult/flyerbase/internal/share"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -322,18 +320,9 @@ func run() error {
 	}
 	api.AppCheck, api.RequireAppCheck = firebase.AppCheckVerifier(), *firebase.RequireAppCheck
 	if *sharesFile != "" {
-		if api.Verifier == nil {
-			return errors.New("-shares needs -issuer: a shared caller is a verified token from another project")
+		if err := api.UseShares(ctx, *sharesFile, *sharesEvery, func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...)) }); err != nil {
+			return fmt.Errorf("-shares: %w", err)
 		}
-		set, err := share.Load(*sharesFile)
-		if err != nil {
-			return fmt.Errorf("shares: %w", err)
-		}
-		api.Shares = share.NewLive(set)
-		api.SharedVerifier = dataapi.NewSharedVerifiers(func(g share.Grantee) caller.TokenVerifier {
-			return &authn.Verifier{Issuer: g.Issuer, Audience: g.Aud(), JWKSURL: g.JWKS}
-		})
-		go api.Shares.Watch(ctx, *sharesFile, *sharesEvery, func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...)) })
 	}
 	if *liveRoles {
 		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)

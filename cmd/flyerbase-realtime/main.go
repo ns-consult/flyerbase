@@ -57,6 +57,8 @@ func run() error {
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	firebase := identity.RegisterFirebaseFlags(flag.CommandLine)
+	sharesFile := flag.String("shares", "", "JSON file of the collections this environment shares read-only with other project environments, as for flyerbase-data (ADR-0019); a removed or expired share closes its listeners within -heartbeat")
+	sharesEvery := flag.Duration("shares-interval", 10*time.Second, "how often -shares is reloaded")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
 	heartbeat := flag.Duration("heartbeat", 15*time.Second, "sync event interval on idle listeners")
 	maxDuration := flag.Duration("max-duration", time.Hour, "close SSE listeners after this long so clients reconnect with a fresh token")
@@ -128,6 +130,11 @@ func run() error {
 		api.Verifier = firebase.Verifier(js, *project, *env, &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL})
 	}
 	api.AppCheck, api.RequireAppCheck = firebase.AppCheckVerifier(), *firebase.RequireAppCheck
+	if *sharesFile != "" {
+		if err := api.UseShares(ctx, *sharesFile, *sharesEvery, func(f string, a ...any) { slog.Info(fmt.Sprintf(f, a...)) }); err != nil {
+			return fmt.Errorf("-shares: %w", err)
+		}
+	}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: *heartbeat, MaxDuration: *maxDuration, MaxTargets: *maxTargets, Buffer: *buffer}
 	defer gw.Close()
 	if *liveRoles {
