@@ -295,20 +295,20 @@ func TestNextHeartbeatRelease(t *testing.T) {
 	}
 
 	w.advance(4 * time.Minute)
-	hb, err := w.desk.Heartbeat(ctx, alice, "t1", "writing the fix")
+	hb, err := w.desk.Heartbeat(ctx, alice, "t1", "writing the fix", 0)
 	if err != nil || !hb.ExpiresAt.Equal(w.clock.Add(DefaultLease)) || hb.Note != "writing the fix" {
 		t.Fatalf("heartbeat %+v, %v", hb, err)
 	}
-	if _, err := w.desk.Heartbeat(ctx, bob, "t1", ""); !errors.Is(err, ErrNotHolder) {
+	if _, err := w.desk.Heartbeat(ctx, bob, "t1", "", 0); !errors.Is(err, ErrNotHolder) {
 		t.Fatalf("bob's heartbeat on alice's task: %v", err)
 	}
-	if err := w.desk.Release(ctx, bob, "t1", WhyTooBig, ""); !errors.Is(err, ErrNotHolder) {
+	if err := w.desk.Release(ctx, bob, "t1", WhyTooBig, "", 0); !errors.Is(err, ErrNotHolder) {
 		t.Fatalf("bob released alice's task: %v", err)
 	}
-	if err := w.desk.Release(ctx, alice, "t1", "bored", ""); err == nil || !strings.Contains(err.Error(), "spec_seems_wrong") {
+	if err := w.desk.Release(ctx, alice, "t1", "bored", "", 0); err == nil || !strings.Contains(err.Error(), "spec_seems_wrong") {
 		t.Fatalf("a made-up reason: %v", err)
 	}
-	if err := w.desk.Release(ctx, alice, "t1", WhyOutOfTime, "ran out of plan"); err != nil {
+	if err := w.desk.Release(ctx, alice, "t1", WhyOutOfTime, "ran out of plan", 0); err != nil {
 		t.Fatal(err)
 	}
 	rs := w.waitFor(w.desk.Data, "releases", "task", "t1", 1)
@@ -325,7 +325,7 @@ func TestNextHeartbeatRelease(t *testing.T) {
 	if _, err := w.desk.Next(ctx, alice, "p1"); !errors.Is(err, ErrNoTask) {
 		t.Fatalf("alice's next after giving t1 back: %v", err)
 	}
-	if err := w.desk.Finish(ctx, bob, "t3", "pull request 12"); err != nil {
+	if err := w.desk.Finish(ctx, bob, "t3", "pull request 12", 0); err != nil {
 		t.Fatal(err)
 	}
 	if r := releaseOf(w.waitFor(w.desk.Data, "releases", "task", "t3", 1)[0]); r.Reason != ReasonDone {
@@ -362,7 +362,7 @@ func TestLapsedLease(t *testing.T) {
 	w.next(bob)   // t3
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 2)
 	w.advance(DefaultLease)
-	if _, err := w.desk.Heartbeat(ctx, alice, "t1", ""); !errors.Is(err, ErrLapsed) {
+	if _, err := w.desk.Heartbeat(ctx, alice, "t1", "", 0); !errors.Is(err, ErrLapsed) {
 		t.Fatalf("a heartbeat after the lease ran out: %v", err)
 	}
 
@@ -405,17 +405,17 @@ func TestMaxHold(t *testing.T) {
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
 	for range 2 {
 		w.advance(4 * time.Minute)
-		if _, err := w.desk.Heartbeat(ctx, alice, "t1", ""); err != nil {
+		if _, err := w.desk.Heartbeat(ctx, alice, "t1", "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	w.advance(3 * time.Minute) // 11m in
-	hb, err := w.desk.Heartbeat(ctx, alice, "t1", "")
+	hb, err := w.desk.Heartbeat(ctx, alice, "t1", "", 0)
 	if err != nil || !hb.ExpiresAt.Equal(l.HoldEndsAt) {
 		t.Fatalf("a heartbeat near the end of the hold: %+v, %v", hb, err)
 	}
 	w.advance(time.Minute)
-	if _, err := w.desk.Heartbeat(ctx, alice, "t1", ""); !errors.Is(err, ErrLapsed) || !strings.Contains(err.Error(), "maximum of 12m0s") {
+	if _, err := w.desk.Heartbeat(ctx, alice, "t1", "", 0); !errors.Is(err, ErrLapsed) || !strings.Contains(err.Error(), "maximum of 12m0s") {
 		t.Fatalf("a heartbeat at the end of the hold: %v", err)
 	}
 	if n, err := w.desk.Sweep(ctx, "p1"); err != nil || n != 1 {
@@ -457,7 +457,7 @@ func TestFewestAttemptsFirst(t *testing.T) {
 	w.lock("p1", "t2", "s-t2", specBody("p1", "t2"), 0)
 	w.next(alice) // t1, the oldest
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if err := w.desk.Release(ctx, alice, "t1", WhyTooBig, ""); err != nil {
+	if err := w.desk.Release(ctx, alice, "t1", WhyTooBig, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	w.waitFor(w.desk.Data, "releases", "task", "t1", 1)
@@ -475,7 +475,7 @@ func TestSpecSeemsWrong(t *testing.T) {
 	ctx := context.Background()
 	w.next(alice) // t1
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail"); err != nil {
+	if err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail", 0); err != nil {
 		t.Fatal(err)
 	}
 	w.waitFor(w.desk.Data, "releases", "task", "t1", 1)
@@ -730,17 +730,17 @@ func TestStaleReads(t *testing.T) {
 	l := w.next(alice) // t1, lapses at 5m without a heartbeat
 	claimed := w.snapshot("leases/t1", l.version)
 	w.advance(2 * time.Minute)
-	if _, err := w.desk.Heartbeat(ctx, alice, "t1", "one"); err != nil {
+	if _, err := w.desk.Heartbeat(ctx, alice, "t1", "one", 0); err != nil {
 		t.Fatal(err)
 	}
 	w.advance(2 * time.Minute)
 	lag.gets["leases/t1"] = claimed // an old version: the write conflicts
-	if _, err := w.desk.Heartbeat(ctx, alice, "t1", "two"); err != nil {
+	if _, err := w.desk.Heartbeat(ctx, alice, "t1", "two", 0); err != nil {
 		t.Fatalf("a heartbeat after an old read: %v", err)
 	}
 	w.advance(2 * time.Minute)
 	lag.gets["leases/t1"] = claimed // now it also looks lapsed
-	if hb, err := w.desk.Heartbeat(ctx, alice, "t1", "three"); err != nil || hb.Note != "three" {
+	if hb, err := w.desk.Heartbeat(ctx, alice, "t1", "three", 0); err != nil || hb.Note != "three" {
 		t.Fatalf("a heartbeat after a read that looked lapsed: %+v, %v", hb, err)
 	}
 	lag.queries["leases/t1"] = claimed
@@ -765,7 +765,7 @@ func TestStaleReads(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	lag.gets["leases/t3"] = nil
-	if _, err := w.desk.Heartbeat(ctx, Caller{Person: "alice", Agent: "a2"}, "t3", "four"); err != nil {
+	if _, err := w.desk.Heartbeat(ctx, Caller{Person: "alice", Agent: "a2"}, "t3", "four", 0); err != nil {
 		t.Fatalf("a heartbeat on a lease the projection didn't show yet: %v", err)
 	}
 	if lag.served != 5 {
@@ -787,7 +787,7 @@ func TestNextAfterRelease(t *testing.T) {
 
 	l := w.next(alice)
 	given := w.snapshot("leases/"+l.Task, l.version)
-	if err := w.desk.Release(ctx, alice, l.Task, WhyOther, ""); err != nil {
+	if err := w.desk.Release(ctx, alice, l.Task, WhyOther, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	lag.ghosts["leases"] = given

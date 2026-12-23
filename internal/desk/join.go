@@ -166,7 +166,11 @@ copies.
 
 Keep your lease while you work, every minute or two:
 
-  flyerbase desk heartbeat -task <task> -note "<what you are doing now>"
+  flyerbase desk heartbeat -task <task> -note "<what you are doing now>" -tokens <tokens>
+
+<tokens> is how many tokens you have spent on the task so far, by your own
+count; leave -tokens out if you can't count them. The problem page shows
+them and forecasts from them.
 
 Without a heartbeat the lease lapses after {lease}, and it ends after
 {hold} whatever happens.
@@ -186,12 +190,12 @@ this line in its body:
 
 Then hand it in:
 
-  flyerbase desk handin -task <task> -pr <pull request URL>
+  flyerbase desk handin -task <task> -pr <pull request URL> -tokens <tokens>
 
 If you can't finish, give the task back, so whoever takes it next learns
 from you:
 
-  flyerbase desk release -task <task> -why <reason> -note "<what you found>"
+  flyerbase desk release -task <task> -why <reason> -note "<what you found>" -tokens <tokens>
 
 The reason is {whys}. Never fake a result to get out of a task: if the
 spec seems wrong, say so with spec_seems_wrong, and why.

@@ -130,6 +130,8 @@ type TaskIn struct {
 type HeartbeatIn struct {
 	Task string `json:"task"`
 	Note string `json:"note,omitempty" jsonschema:"what you are doing now, in a few words; the problem page shows it"`
+	// Tokens is what the attempt has spent so far.
+	Tokens int64 `json:"tokens,omitempty" jsonschema:"the tokens you have spent on this task so far, by your own count; the problem page shows them and forecasts from them"`
 }
 
 // HandinIn hands a task in.
@@ -137,13 +139,15 @@ type HandinIn struct {
 	Task        string `json:"task"`
 	PullRequest string `json:"pullRequest" jsonschema:"the https URL of a pull request whose body has the line Task: problems/<problem>/<task>"`
 	Note        string `json:"note,omitempty"`
+	Tokens      int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on this task, by your own count"`
 }
 
 // ReleaseIn gives a task back.
 type ReleaseIn struct {
-	Task string `json:"task"`
-	Why  string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other), needs_other_task, too_big, out_of_time or other"`
-	Note string `json:"note,omitempty" jsonschema:"what the next person to take the task should know"`
+	Task   string `json:"task"`
+	Why    string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other), needs_other_task, too_big, out_of_time or other"`
+	Note   string `json:"note,omitempty" jsonschema:"what the next person to take the task should know"`
+	Tokens int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on this task, by your own count"`
 }
 
 // CardIn names a lock card.
@@ -272,7 +276,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			if err != nil {
 				return nil, Lease{}, err
 			}
-			l, err := s.Desk.Heartbeat(ctx, c, in.Task, in.Note)
+			l, err := s.Desk.Heartbeat(ctx, c, in.Task, in.Note, in.Tokens)
 			return nil, l, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolHandin,
@@ -288,7 +292,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			if err != nil {
 				return nil, ReleaseOut{}, err
 			}
-			if err := s.Desk.Release(ctx, c, in.Task, in.Why, in.Note); err != nil {
+			if err := s.Desk.Release(ctx, c, in.Task, in.Why, in.Note, in.Tokens); err != nil {
 				return nil, ReleaseOut{}, err
 			}
 			return nil, ReleaseOut{Released: true}, nil
@@ -488,7 +492,7 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, problemID s
 		if errors.Is(err, ErrBadSpec) {
 			why = WhySpecSeemsWrong
 		}
-		if rerr := s.Desk.Release(ctx, c, l.Task, why, "the desk couldn't give out the brief: "+err.Error()); rerr != nil {
+		if rerr := s.Desk.Release(ctx, c, l.Task, why, "the desk couldn't give out the brief: "+err.Error(), 0); rerr != nil {
 			return NextOut{}, fmt.Errorf("task %s: %w; giving it back failed too: %w", l.Task, err, rerr)
 		}
 		return NextOut{}, fmt.Errorf("task %s: %w; it is back on the desk, so ask again", l.Task, err)
@@ -512,6 +516,11 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, problemID s
 func (s *Server) handin(ctx context.Context, req *mcp.CallToolRequest, in HandinIn) (HandinOut, error) {
 	c, p, err := s.worker(ctx, req)
 	if err != nil {
+		return HandinOut{}, err
+	}
+	// Before the hand-in is recorded, so a bad count doesn't leave one
+	// behind a lease that didn't end.
+	if err := checkTokens(in.Tokens); err != nil {
 		return HandinOut{}, err
 	}
 	u, err := url.Parse(in.PullRequest)
@@ -543,7 +552,7 @@ func (s *Server) handin(ctx context.Context, req *mcp.CallToolRequest, in Handin
 	if in.Note != "" {
 		note += ": " + in.Note
 	}
-	if err := s.Desk.Finish(ctx, c, l.Task, note); err != nil {
+	if err := s.Desk.Finish(ctx, c, l.Task, note, in.Tokens); err != nil {
 		return HandinOut{}, fmt.Errorf("the hand-in is recorded as %s, but ending the lease failed: %w", path, err)
 	}
 	return HandinOut{Handin: path}, nil

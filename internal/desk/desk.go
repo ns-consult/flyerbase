@@ -137,15 +137,38 @@ type Lease struct {
 	Note string `json:"note,omitempty"`
 	// Model is the agent's revision, when an agent holds the lease.
 	Model string `json:"model,omitempty"`
+	// Tokens is the most tokens the holder has said the attempt spent so
+	// far, at a heartbeat.
+	Tokens int64 `json:"tokens,omitempty"`
 
 	version uint64
+}
+
+// MaxAttemptTokens bounds the tokens an attempt says it spent, so a count
+// that went wrong can't swamp a problem's total.
+const MaxAttemptTokens = 1_000_000_000
+
+// checkTokens checks a count of tokens an attempt says it spent.
+func checkTokens(n int64) error {
+	if n < 0 || n > MaxAttemptTokens {
+		return fmt.Errorf("tokens %d: want 0 to %d, what this attempt has spent so far by your own count", n, MaxAttemptTokens)
+	}
+	return nil
+}
+
+// tokensOf is a count of tokens a document holds, or 0.
+func tokensOf(m map[string]any, k string) int64 {
+	if n, ok := m[k].(float64); ok && n >= 1 && n <= MaxAttemptTokens {
+		return int64(n)
+	}
+	return 0
 }
 
 func (d *Desk) leaseOf(doc dataapi.Doc) Lease {
 	m := doc.Data
 	l := Lease{Problem: str(m, "problem"), Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"),
 		SpecHash: str(m, "specHash"), ClaimedAt: timeOf(m, "createdAt"), ExpiresAt: timeOf(m, "expiresAt"),
-		Note: str(m, "note"), Model: str(m, "model"), version: doc.Version}
+		Note: str(m, "note"), Model: str(m, "model"), Tokens: tokensOf(m, "tokens"), version: doc.Version}
 	l.HoldEndsAt = l.ClaimedAt.Add(d.maxHold())
 	return l
 }
@@ -173,6 +196,9 @@ type Release struct {
 	Reason   string `json:"reason"`
 	Why      string `json:"why,omitempty"`
 	Note     string `json:"note,omitempty"`
+	// Tokens is what the attempt spent, by its holder's own count: what it
+	// said when it ended, or at its last heartbeat if that was more.
+	Tokens int64 `json:"tokens,omitempty"`
 	// StartedAt is when the lease began, and At when it ended.
 	StartedAt time.Time `json:"startedAt,omitzero"`
 	At        time.Time `json:"at"`
@@ -184,7 +210,7 @@ func releaseOf(doc dataapi.Doc) Release {
 	m := doc.Data
 	r := Release{Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"), Model: str(m, "model"),
 		SpecHash: str(m, "specHash"), Reason: str(m, "reason"), Why: str(m, "why"), Note: str(m, "note"),
-		StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path)}
+		Tokens: tokensOf(m, "tokens"), StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path)}
 	if r.StartedAt.IsZero() {
 		r.StartedAt = claimedAt(r.id) // released before releases said when they began
 	}
@@ -468,8 +494,13 @@ func (d *Desk) claim(ctx context.Context, p problem, c Caller, cd candidate, now
 }
 
 // Heartbeat keeps the caller's lease on a task for another lease period,
-// never past its maximum hold, and records what the caller is doing.
-func (d *Desk) Heartbeat(ctx context.Context, c Caller, task, note string) (Lease, error) {
+// never past its maximum hold, and records what the caller is doing and,
+// when it is more than the lease has, the tokens the attempt has spent so
+// far by the caller's own count.
+func (d *Desk) Heartbeat(ctx context.Context, c Caller, task, note string, tokens int64) (Lease, error) {
+	if err := checkTokens(tokens); err != nil {
+		return Lease{}, err
+	}
 	var hb Lease
 	err := d.onHeld(ctx, c, task, func(l Lease) error {
 		now := d.now()
@@ -481,11 +512,17 @@ func (d *Desk) Heartbeat(ctx context.Context, c Caller, task, note string) (Leas
 			l.ExpiresAt = l.HoldEndsAt
 		}
 		data := map[string]any{"expiresAt": stamp(l.ExpiresAt), "heartbeatAt": stamp(now)}
+		mask := []string{"expiresAt", "heartbeatAt", "note"}
 		if l.Note != "" {
 			data["note"] = l.Note
 		}
+		// A count only grows: one sent out of order doesn't take back
+		// tokens a later heartbeat said were spent.
+		if tokens > l.Tokens {
+			l.Tokens, data["tokens"], mask = tokens, tokens, append(mask, "tokens")
+		}
 		res, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: "leases/" + task, Data: data,
-			UpdateMask: []string{"expiresAt", "heartbeatAt", "note"}, IfVersion: ptr(l.version)})
+			UpdateMask: mask, IfVersion: ptr(l.version)})
 		if err != nil {
 			return err
 		}
@@ -532,12 +569,19 @@ func (d *Desk) onHeld(ctx context.Context, c Caller, task string, fn func(Lease)
 // agent to take it knows. spec_seems_wrong keeps the task off the desk
 // until someone locks a new spec, and tells its owner and lead through the
 // release they watch for.
-func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string) error {
+//
+// tokens is what the attempt spent, by the caller's own count; the release
+// records it, or the count from the lease's last heartbeat if that was
+// more.
+func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string, tokens int64) error {
 	if !slices.Contains(Whys, why) {
 		return fmt.Errorf("why %q: want one of %s", why, strings.Join(Whys, ", "))
 	}
+	if err := checkTokens(tokens); err != nil {
+		return err
+	}
 	return d.onHeld(ctx, c, task, func(l Lease) error {
-		return d.end(ctx, l, ReasonGaveUp, why, clip(note), d.now())
+		return d.end(ctx, l, ReasonGaveUp, why, clip(note), tokens, d.now())
 	})
 }
 
@@ -554,10 +598,14 @@ func (d *Desk) Held(ctx context.Context, c Caller, task string) (Lease, error) {
 	return held, err
 }
 
-// Finish ends the caller's lease because it handed the task in.
-func (d *Desk) Finish(ctx context.Context, c Caller, task, note string) error {
+// Finish ends the caller's lease because it handed the task in, with the
+// tokens the attempt spent as Release takes them.
+func (d *Desk) Finish(ctx context.Context, c Caller, task, note string, tokens int64) error {
+	if err := checkTokens(tokens); err != nil {
+		return err
+	}
 	return d.onHeld(ctx, c, task, func(l Lease) error {
-		return d.end(ctx, l, ReasonDone, "", clip(note), d.now())
+		return d.end(ctx, l, ReasonDone, "", clip(note), tokens, d.now())
 	})
 }
 
@@ -604,18 +652,21 @@ func (d *Desk) sweep(ctx context.Context, docs []dataapi.Doc) (int, error) {
 
 func (d *Desk) lapse(ctx context.Context, l Lease, now time.Time) error {
 	_, why := l.lapsed(now, d.lease())
-	return d.end(ctx, l, ReasonExpired, "", why, now)
+	return d.end(ctx, l, ReasonExpired, "", why, 0, now)
 }
 
 // end deletes a lease and records its release in one batch, so the
 // holder's count of released leases moves with it.
-func (d *Desk) end(ctx context.Context, l Lease, reason, why, note string, now time.Time) error {
+func (d *Desk) end(ctx context.Context, l Lease, reason, why, note string, tokens int64, now time.Time) error {
 	r := map[string]any{"problem": l.Problem, "task": l.Task, "holder": l.Holder, "reason": reason,
 		"startedAt": stamp(l.ClaimedAt), "createdAt": stamp(now)}
 	for k, v := range map[string]string{"agent": l.Agent, "model": l.Model, "specHash": l.SpecHash, "why": why, "note": note} {
 		if v != "" {
 			r[k] = v
 		}
+	}
+	if n := max(tokens, l.Tokens); n > 0 {
+		r["tokens"] = n
 	}
 	_, err := d.Data.Commit(ctx,
 		dataapi.BatchWrite{Op: "delete", Path: "leases/" + l.Task, IfVersion: ptr(l.version)},

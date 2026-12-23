@@ -546,6 +546,8 @@ func TestLeasesAndReleases(t *testing.T) {
 		{"the checker cannot grant leases", checker, create(lease("alice")), false},
 		{"a heartbeat moves the expiry", desk, update(lease("alice"), "expiresAt", "heartbeatAt"), true},
 		{"and says what the holder is doing", desk, update(lease("alice"), "expiresAt", "heartbeatAt", "note"), true},
+		{"and the tokens it has spent", desk, update(lease("alice"), "expiresAt", "heartbeatAt", "note", "tokens"), true},
+		{"a holder cannot set its own token count", alice, update(lease("alice"), "tokens"), false},
 		{"a heartbeat cannot change the spec it holds", desk, update(lease("alice"), "expiresAt", "specHash"), false},
 		{"a heartbeat cannot move the lease to someone else", desk, update(lease("alice"), "holder"), false},
 		{"the desk ends a lease", desk, del(lease("alice")), true},
