@@ -3,7 +3,11 @@ package commitlog
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/event"
 )
@@ -86,5 +90,103 @@ func TestAppendBatchRetryIsIdempotent(t *testing.T) {
 	// The same batch again, as after a lost ack: recognized as landed.
 	if landed, ok, err := l.batchLanded(ctx, writes); err != nil || !ok || landed[1] != first[1] {
 		t.Fatalf("%v %v %v", landed, ok, err)
+	}
+}
+
+// An attempt whose answer comes too late leaves its batch open on the
+// stream, whether that was the answer to its first message or to its
+// commit's. The next attempt goes through all the same, and writes each
+// document once.
+func TestBatchAfterALateAnswer(t *testing.T) {
+	ctx := context.Background()
+	for name, arrived := range map[string]int{"the first message": 1, "all but the commit": 3} {
+		t.Run(name, func(t *testing.T) {
+			l := newLog(t)
+			writes := []Write{{Path: "posts/a", Event: ev(t, event.DocumentCreated)}, {Path: "posts/b", Event: ev(t, event.DocumentCreated)},
+				{Path: "posts/c", Event: ev(t, event.DocumentCreated)}}
+			reads := []Read{{Path: "posts/z"}}
+			msgs, err := l.batchMsgs("b1", writes, reads)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range msgs[:arrived] {
+				if resp, err := l.JS.Conn().RequestMsg(m, 5*time.Second); err != nil || len(resp.Data) != 0 {
+					t.Fatalf("the earlier attempt: %s, %v", resp.Data, err)
+				}
+			}
+			seqs, err := l.AppendBatch(ctx, "b1", writes, reads)
+			if err != nil || !slices.Equal(seqs, []uint64{2, 3, 4}) {
+				t.Fatalf("%v, %v; want 2, 3 and 4, after the read check", seqs, err)
+			}
+			if head, err := l.Head(ctx); err != nil || head != 4 {
+				t.Fatalf("the log ends at %d, %v; want 4", head, err)
+			}
+		})
+	}
+}
+
+// A batch the stream drops again and again gives up as busy: nothing of it
+// was written, so it isn't an unknown outcome, and it can be sent again.
+func TestBatchNeverComplete(t *testing.T) {
+	l := newLog(t)
+	l.Retries = 1
+	ctx := context.Background()
+	writes := []Write{{Path: "posts/a", Event: ev(t, event.DocumentCreated)}, {Path: "posts/b", Event: ev(t, event.DocumentCreated)}}
+	msgs, err := l.batchMsgs("b1", writes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.JS.Conn().RequestMsg(msgs[0], 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.AppendBatch(ctx, "b1", writes, nil); !errors.Is(err, ErrBusy) || errors.Is(err, ErrUnknownOutcome) {
+		t.Fatalf("its one attempt: %v; want ErrBusy", err)
+	}
+	if _, err := l.AppendBatch(ctx, "b1", writes, nil); err != nil {
+		t.Fatalf("sent again: %v", err)
+	}
+}
+
+// A stream takes 50 batches at a time. More wait for their turn, and one
+// whose turn never comes gives up as busy.
+func TestMoreBatchesThanAStreamTakes(t *testing.T) {
+	l := newLog(t)
+	ctx := context.Background()
+	batch := func(id string) error {
+		var writes []Write
+		for i := range 5 {
+			writes = append(writes, Write{Path: fmt.Sprintf("posts/%s-%d", id, i), Event: ev(t, event.DocumentCreated)})
+		}
+		_, err := l.AppendBatch(ctx, id, writes, nil)
+		return err
+	}
+	const n = 200
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { errs[i] = batch(fmt.Sprintf("b%d", i)) })
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatalf("%d at once: %v", n, err)
+	}
+	if head, err := l.Head(ctx); err != nil || head != 5*n {
+		t.Fatalf("the log holds %d writes, %v; want %d", head, err, 5*n)
+	}
+
+	// 50 that never commit hold every place until they time out.
+	for i := range 50 {
+		writes := []Write{{Path: "posts/x", Event: ev(t, event.DocumentCreated)}, {Path: "posts/y", Event: ev(t, event.DocumentCreated)}}
+		msgs, err := l.batchMsgs(fmt.Sprintf("open%d", i), writes, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp, err := l.JS.Conn().RequestMsg(msgs[0], 5*time.Second); err != nil || len(resp.Data) != 0 {
+			t.Fatalf("open%d: %s, %v", i, resp.Data, err)
+		}
+	}
+	l.Retries = 1
+	if err := batch("last"); !errors.Is(err, ErrBusy) || errors.Is(err, ErrUnknownOutcome) {
+		t.Fatalf("with every place taken: %v; want ErrBusy", err)
 	}
 }

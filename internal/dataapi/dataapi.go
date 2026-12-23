@@ -137,8 +137,9 @@ var (
 	// acknowledgement was lost and the check that followed failed too).
 	// Read the document back before retrying it.
 	ErrUnknownOutcome = commitlog.ErrUnknownOutcome
-	// ErrBusy is a write refused because another one to the same document
-	// was still being replicated. Nothing was written; retrying it is safe.
+	// ErrBusy is a write refused because the commit log was still busy with
+	// others, such as one to the same document that was still being
+	// replicated. Nothing was written; retrying it is safe.
 	ErrBusy = commitlog.ErrBusy
 	// ErrFull is a write refused because the commit log's storage is full.
 	// Nothing was written; writes work again once storage is freed.

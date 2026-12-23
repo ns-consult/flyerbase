@@ -115,6 +115,15 @@ Data API tests print what each worker was doing and its last errors.
   reported as a conflict. They now count as failed attempts, and a write
   that never gets through fails with "not committed, safe to retry" (503).
   `TestBusyIsNotAConflict` holds a document busy by stopping the followers.
+- **Batches refused for reasons that pass.** When the answer to a batch's
+  first message, or to its commit, took more than 2 seconds, the log sent the
+  batch again while the stream still had it open. The stream then drops it as
+  incomplete (error 10176) and writes nothing, and the client got a 500. A
+  stream also takes at most 50 batches at a time, so of 200 sent at once 148
+  failed the same way (error 10210). Batches now try again after both, and
+  one that never gets through fails with "not committed, safe to retry"
+  (503). `TestBatchAfterALateAnswer` and `TestMoreBatchesThanAStreamTakes`
+  hold them to it.
 - **Stale reads from followers.** The commit log streams allow direct gets,
   which any replica answers. About one read in 500 under load trailed the
   latest acknowledged write. Checking whether an ack-lost append had landed
