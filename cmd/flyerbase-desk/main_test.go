@@ -101,8 +101,21 @@ func TestHandler(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	tools, err := cs.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 6 {
-		t.Fatalf("tools %v, %v", tools, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A guest is offered the agents' tools: those that read a public
+	// problem, those that take tasks once signed in, and not desk_confirm,
+	// which only a person signed in as themselves is offered.
+	got := map[string]bool{}
+	for _, tl := range tools.Tools {
+		got[tl.Name] = true
+	}
+	for name, want := range map[string]bool{desk.ToolProblems: true, desk.ToolBrief: true, desk.ToolNext: true, desk.ToolLocks: true,
+		desk.ToolCard: true, desk.ToolConfirm: false} {
+		if got[name] != want {
+			t.Errorf("%s offered: %v, want %v (tools %v)", name, got[name], want, got)
+		}
 	}
 }
 

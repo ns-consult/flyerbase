@@ -1,8 +1,6 @@
 {{- if .Values.firestore.enabled }}
 {{- $ctx := dict "root" . "name" "flyerbase-firestore" -}}
-{{- if gt (int .Values.firestore.replicas) 1 }}
-{{- fail "firestore.replicas: one replica until issue #324 (transactions and WebChannel sessions live in memory)" }}
-{{- end }}
+{{- $many := gt (int .Values.firestore.replicas) 1 }}
 # The Firestore-compatible endpoint (docs/firestore-api.md): unchanged
 # Firebase SDKs reach this env by pointing their host setting at it. gRPC
 # for the Admin, Android, Apple and Node SDKs; REST and WebChannel for the
@@ -25,6 +23,38 @@ spec:
     - name: http
       port: 8092
       targetPort: http
+{{- if $many }}
+---
+# Every replica's address, so a WebChannel request that reaches the wrong
+# replica is forwarded to the one holding its session.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-firestore-peers
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8092
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: flyerbase-firestore
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -54,7 +84,19 @@ spec:
             - -http=:8092
             - -flyerbase=http://flyerbase-data:8080
             - -realtime=http://flyerbase-realtime:8080
+            {{- if $many }}
+            # Open transactions in NATS, WebChannel sessions by replica.
+            - -nats={{ .Values.nats.url }}
+            - -self=$(POD_IP):8092
+            - -peers=flyerbase-firestore-peers
+            {{- end }}
           env:
+            {{- if $many }}
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            {{- end }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-firestore") .) | trim | nindent 12 }}
           ports:
             - name: grpc

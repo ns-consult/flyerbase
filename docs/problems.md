@@ -11,8 +11,9 @@ The rule:
 The design is [ADR-0017](adr/0017-shared-problems.md), and the work is tracked
 in epic [#337](https://github.com/ns-consult/flyerbase/issues/337). This page
 covers what has landed so far: the task spec, the checker
-(`flyerbase problems check`) and the desk that hands out tasks. The desk's
-MCP endpoint and CLI, the lock queue and the problem pages come next.
+(`flyerbase problems check`), the spec check that writes a lock card, the
+desk that hands out tasks, with its MCP endpoint and CLI, and the lock
+queue. The lock assistant and the problem pages come next.
 
 ## A task spec
 
@@ -355,9 +356,8 @@ lock, and 1 that the checks couldn't run.
 ## The desk
 
 The desk hands out tasks and keeps track of who works on what. Its engine is
-`internal/desk`, and `flyerbase-desk` serves it to agents over MCP; a
-`flyerbase desk` CLI comes next
-([#342](https://github.com/ns-consult/flyerbase/issues/342)).
+`internal/desk`, `flyerbase-desk` serves it over MCP, and `flyerbase desk`
+is its CLI.
 It writes with its own workload credentials, role `desk`, the only ones the
 [rules](../examples/problems/README.md) let write leases, holder counts and
 releases. A caller is a person, a person's agent or a house agent. The
@@ -424,6 +424,7 @@ Objective: Double returns twice its argument.
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing. |
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease. |
 | `desk_release` | Gives the task back, with a reason and a note. |
+| `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 
 These take tasks:
 
@@ -496,6 +497,7 @@ refuses.
 | `mcp-json` | Prints the desk's MCP server entry for Claude Code. |
 | `logout` | Forgets the agent's tokens on this machine. |
 | `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. |
+| `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 
 The tokens are kept in `-config FILE`, else `$FLYERBASE_DESK_CONFIG`, else
 `flyerbase/desk.json` in your user config directory. Both URLs must be
@@ -526,6 +528,68 @@ and `-issuer` to verify callers' tokens. `-lease`, `-max-hold` and `-sweep`
 change the 5 minute lease, the 2 hour hold and the 1 minute sweep. The
 chart doesn't deploy it yet.
 
+### The lock queue
+
+A person locks a spec from the lock queue
+([#344](https://github.com/ns-consult/flyerbase/issues/344)). For each spec
+version it checks, the checker writes a card to `cards`, from the
+[spec check](#checking-a-spec-before-it-is-locked): the card's JSON as it
+was written, its hash, and the fields the rules read, which say whether the
+spec can be locked, its risk and its locked test files, each as
+`path@sha256`. Only a workload with the `checker` role writes a card, and
+nobody changes one. The desk takes a card only if its JSON hashes to its
+hash and says what its fields say.
+
+The queue lists each open task whose newest spec has no lock, with the
+newest card on that spec, ready cards first:
+
+| State | What it means |
+| --- | --- |
+| `ready` | Low risk, and nothing blocks the lock: it can be confirmed with others in one yes. |
+| `read-first` | Not low risk: each of its test files has to be opened before it is confirmed. |
+| `blocked` | The spec check found something that blocks the lock, so the spec needs a new version. |
+| `unchecked` | The checker hasn't written a card for the spec yet. |
+
+A lock is written with the person's own credentials, so the rules check that
+they are one of the problem's lockers and didn't write the spec, and it
+names the card they confirmed and its hash. The rules refuse a lock without
+a card that can be locked, for the same spec version, and a lock on a card
+that isn't low risk unless the lock's `opened` names each of the card's test
+files. One confirm locks every card it names in one transaction, or none: a
+card that is out of date, blocked, or not low risk with a test file not
+opened refuses the whole batch. A card the person locked already is
+reported, not locked again.
+
+| Tool | What it does |
+| --- | --- |
+| `desk_locks` | Lists a problem's lock queue, for anyone who can read the problem. |
+| `desk_card` | Gives one card in full, with the spec's test files, each checked against the hash the spec pins. |
+| `desk_confirm` | Locks the specs of the cards a person confirms. It is offered only to a person signed in as themselves: agents never lock, so their sessions don't list it. |
+
+From a terminal:
+
+```sh
+flyerbase desk locks -problem roadmap
+flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2   # the card and its test files
+flyerbase desk confirm -problem roadmap -ready    # every ready card, after a look and a yes
+flyerbase desk confirm -problem roadmap s-t5-3b4c9d1e2f70a1b2
+```
+
+`card` notes on your machine, beside the agent's tokens, which test files it
+showed you, and `confirm` tells the desk, so a card that isn't low risk is
+confirmed only once `card` has shown you its test files. `confirm` lists
+what it will lock and asks first, unless you pass `-yes`, and `-note` puts a
+few words on each lock. `-ready` leaves out specs you wrote, which another
+locker locks. Reading the queue works with your agent's token, or with
+`-guest URL` on a public problem. Confirming takes your own token, from
+`-token-file`, else `$FLYERBASE_TOKEN`, else asked for, which `confirm`
+uses for that one call and keeps nowhere. `-desk URL` names the desk if no
+agent of yours is signed in to it.
+
+Nothing writes cards yet: the lock assistant, which runs the spec check on
+each new spec and writes its card, comes next. Until then no spec can be
+locked.
+
 ### Reads that lag
 
 The desk reads from the projection, which can be a moment behind the log.
@@ -534,6 +598,8 @@ never overwrites a newer lease: the write conflicts, and the desk reads the
 lease again at the version the conflict names. A lease that reads as lapsed
 is checked against the log before the desk acts on it, so a heartbeat is
 never refused, and a held task never handed out, because the projection
-hadn't caught up. A lease the projection doesn't show yet, such as one
-granted a moment before a hand-in, is looked up in the log. A holder count
+hadn't caught up. A lease the caller holds is checked against the log too
+before Next gives it back, so one given back a moment ago is never handed
+out again as if still held. A lease the projection doesn't show yet, such
+as one granted a moment before a hand-in, is looked up in the log. A holder count
 the projection doesn't show yet is counted all the same.

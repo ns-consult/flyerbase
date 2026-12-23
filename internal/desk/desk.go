@@ -250,7 +250,18 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 			continue // released meanwhile
 		}
 		if lapsed, _ := l.lapsed(now, d.lease()); !lapsed && l.heldBy(c) {
-			return l, nil
+			// The caller's own lease goes back to them, so it must still be
+			// in the log as read: one they gave back a moment ago can still
+			// show here.
+			if l, ok, err = d.live(ctx, l); err != nil {
+				return Lease{}, err
+			}
+			if !ok {
+				continue
+			}
+			if lapsed, _ := l.lapsed(now, d.lease()); !lapsed && l.heldBy(c) {
+				return l, nil
+			}
 		}
 		held[l.Task] = l
 	}
@@ -572,6 +583,31 @@ func (d *Desk) current(ctx context.Context, l Lease, now time.Time) (Lease, bool
 	path, v := conflict(err)
 	if err == nil || path != p || v == 0 {
 		return l, err == nil, err
+	}
+	doc, err := d.Data.GetAt(ctx, p, v)
+	if status(err) == 404 {
+		return Lease{}, false, nil
+	}
+	if err != nil {
+		return Lease{}, false, err
+	}
+	return d.leaseOf(doc), true, nil
+}
+
+// live asks the log whether a lease is still at the version read, and
+// reads it again if it moved. ok is false when the lease is gone.
+func (d *Desk) live(ctx context.Context, l Lease) (Lease, bool, error) {
+	p := "leases/" + l.Task
+	err := d.Data.Check(ctx, dataapi.ReadVersion{Path: p, Version: l.version})
+	if err == nil {
+		return l, true, nil
+	}
+	path, v := conflict(err)
+	if path != p {
+		return Lease{}, false, err
+	}
+	if v == 0 {
+		return Lease{}, false, nil
 	}
 	doc, err := d.Data.GetAt(ctx, p, v)
 	if status(err) == 404 {

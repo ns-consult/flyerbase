@@ -1,13 +1,16 @@
 package dataapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/share"
 )
@@ -87,6 +90,37 @@ func (a *API) governanceHeader(w http.ResponseWriter, p Principal, docPath strin
 	if err == nil {
 		w.Header().Set(GovernanceHeader, string(b))
 	}
+}
+
+// SharedAccess reports whether a shared principal may still read docPath
+// (a document) or, with docPath empty, query collection or group. It is nil
+// for every other principal. The realtime gateway asks it of open
+// listeners, so a revoked or expired share closes them.
+func (a *API) SharedAccess(p Principal, docPath, collection, group string) error {
+	if docPath != "" {
+		return a.sharedGate(p, "get", docPath)
+	}
+	return a.sharedQueryGate(p, collection, group)
+}
+
+// UseShares loads the shares file at path, verifies grantee tokens with
+// authn.Verifier, and reloads the file every interval until ctx ends. The
+// API must have a Verifier: a shared caller is a verified token from
+// another project.
+func (a *API) UseShares(ctx context.Context, path string, every time.Duration, logf func(string, ...any)) error {
+	if a.Verifier == nil {
+		return errors.New("shares need a token issuer: a shared caller is a verified token from another project")
+	}
+	set, err := share.Load(path)
+	if err != nil {
+		return fmt.Errorf("shares: %w", err)
+	}
+	a.Shares = share.NewLive(set)
+	a.SharedVerifier = NewSharedVerifiers(func(g share.Grantee) caller.TokenVerifier {
+		return &authn.Verifier{Issuer: g.Issuer, Audience: g.Aud(), JWKSURL: g.JWKS}
+	})
+	go a.Shares.Watch(ctx, path, every, logf)
+	return nil
 }
 
 // NewSharedVerifiers returns a SharedVerifier func that builds one verifier

@@ -91,8 +91,30 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Spec", "s2"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h2", "agent": "house"}, Parents: coll("specs")},
 		uid("Spec", "s3"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h3", "writer": "bob", "agent": "helper"}, Parents: coll("specs")},
 		uid("Handin", "hi1"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/1", "author": "alice"}, Parents: coll("handins")},
+		// Cards: the checker's lock cards. c1 and c3 are low risk, c2 high
+		// risk with two test files, and cx found a fake that passes.
+		uid("Card", "c1"):  {Attrs: cardAttrs("p1", "t1", "s1", "h1", true, "low", "hc1", fileA), Parents: coll("cards")},
+		uid("Card", "c2"):  {Attrs: cardAttrs("p1", "t1", "s2", "h2", true, "high", "hc2", fileA, fileB), Parents: coll("cards")},
+		uid("Card", "c3"):  {Attrs: cardAttrs("p1", "t1", "s3", "h3", true, "low", "hc3", fileA), Parents: coll("cards")},
+		uid("Card", "cx"):  {Attrs: cardAttrs("p1", "t1", "s1", "h1", false, "low", "hcx", fileA), Parents: coll("cards")},
+		uid("Card", "pc1"): {Attrs: cardAttrs("pub", "pt1", "ps1", "hp1", true, "low", "hpc1", fileA), Parents: coll("cards")},
 	}
 	return e
+}
+
+// Locked test files as cards list them: path@sha256.
+var (
+	fileA = "calc/a_test.go@" + strings.Repeat("a", 64)
+	fileB = "calc/b_test.go@" + strings.Repeat("b", 64)
+)
+
+func cardAttrs(problem, task, spec, specHash string, lockable bool, risk, hash string, files ...string) map[string]any {
+	fs := make([]any, len(files))
+	for i, f := range files {
+		fs[i] = f
+	}
+	return map[string]any{"problem": problem, "task": task, "spec": spec, "specHash": specHash,
+		"lockable": lockable, "risk": risk, "testFiles": fs, "hash": hash}
 }
 
 func user(id string) caller.Principal {
@@ -130,7 +152,7 @@ func houseAgent(id string, hops int) caller.Principal {
 
 func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
-		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Holder": "holders",
+		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
@@ -301,8 +323,28 @@ func pubSpec(props map[string]any) rules.Ref {
 	return doc("Spec", "psn", p)
 }
 
+// lock is a lock on spec by a locker who saw the spec's card and opened
+// its test files.
 func lock(spec, hash, by string) rules.Ref {
-	return doc("Lock", "ln", map[string]any{"problem": "p1", "task": "t1", "spec": spec, "specHash": hash, "by": by})
+	card := map[string]string{"s1": "c1", "s2": "c2", "s3": "c3"}[spec]
+	return lockWith(spec, hash, by, card, "h"+card, fileA, fileB)
+}
+
+// lockWith names the card the locker saw, by the hash they saw, and the
+// test files they opened. An empty card names none.
+func lockWith(spec, hash, by, card, cardHash string, opened ...string) rules.Ref {
+	props := map[string]any{"problem": "p1", "task": "t1", "spec": spec, "specHash": hash, "by": by}
+	if card != "" {
+		props["card"], props["cardHash"] = card, cardHash
+	}
+	if opened != nil {
+		o := make([]any, len(opened))
+		for i, f := range opened {
+			o[i] = f
+		}
+		props["opened"] = o
+	}
+	return doc("Lock", "ln", props)
 }
 
 func TestLocks(t *testing.T) {
@@ -335,7 +377,55 @@ func TestLocks(t *testing.T) {
 }
 
 func pubLock(by string) rules.Ref {
-	return doc("Lock", "lpn", map[string]any{"problem": "pub", "task": "pt1", "spec": "ps1", "specHash": "hp1", "by": by})
+	return doc("Lock", "lpn", map[string]any{"problem": "pub", "task": "pt1", "spec": "ps1", "specHash": "hp1", "by": by,
+		"card": "pc1", "cardHash": "hpc1"})
+}
+
+// AI assisted locking (#344): a lock names the checker's card its locker
+// saw, the card must find nothing blocking, and a high-risk card is locked
+// only after each of its test files was opened.
+func TestLockCards(t *testing.T) {
+	run(t, []check{
+		{"a lock needs a card", larry, create(lockWith("s1", "h1", "larry", "", "")), false},
+		{"a low-risk card needs no file opened", larry, create(lockWith("s1", "h1", "larry", "c1", "hc1")), true},
+		{"the card must be this spec's", larry, create(lockWith("s1", "h1", "larry", "c3", "hc3")), false},
+		{"a card that found a passing fake blocks the lock", larry, create(lockWith("s1", "h1", "larry", "cx", "hcx")), false},
+		{"the lock names the card's hash as the locker saw it", larry, create(lockWith("s1", "h1", "larry", "c1", "hc2")), false},
+		{"a made-up card does not count", larry, create(lockWith("s1", "h1", "larry", "nope", "hnope")), false},
+		{"a high-risk card with no file opened", alice, create(lockWith("s2", "h2", "alice", "c2", "hc2")), false},
+		{"a high-risk card with one of two files opened", alice, create(lockWith("s2", "h2", "alice", "c2", "hc2", fileA)), false},
+		{"a high-risk card with both files opened", alice, create(lockWith("s2", "h2", "alice", "c2", "hc2", fileB, fileA)), true},
+		{"a file opened at another hash doesn't count", alice, create(lockWith("s2", "h2", "alice", "c2", "hc2", fileA,
+			"calc/b_test.go@"+strings.Repeat("c", 64))), false},
+		{"the card's writer rule still holds", alice, create(lockWith("s1", "h1", "alice", "c1", "hc1")), false},
+	})
+}
+
+func card(id string, attrs map[string]any) rules.Ref { return doc("Card", id, attrs) }
+
+func TestCards(t *testing.T) {
+	c1 := card("c1", cardAttrs("p1", "t1", "s1", "h1", true, "low", "hc1", fileA))
+	pub := card("pc1", cardAttrs("pub", "pt1", "ps1", "hp1", true, "low", "hpc1", fileA))
+	run(t, []check{
+		{"the checker writes a spec's card", checker, create(card("cn", cardAttrs("p1", "t1", "s1", "h1", true, "low", "hn", fileA))), true},
+		{"a card for another version of the spec", checker, create(card("cn", cardAttrs("p1", "t1", "s1", "h2", true, "low", "hn", fileA))), false},
+		{"a card for another task", checker, create(card("cn", cardAttrs("p1", "t2", "s1", "h1", true, "low", "hn", fileA))), false},
+		{"a card for another problem", checker, create(card("cn", cardAttrs("p2", "t1", "s1", "h1", true, "low", "hn", fileA))), false},
+		{"a locker cannot write a card", larry, create(card("cn", cardAttrs("p1", "t1", "s1", "h1", true, "low", "hn", fileA))), false},
+		{"a house agent cannot", houseAgent("house", 1), create(card("cn", cardAttrs("p1", "t1", "s2", "h2", true, "low", "hn", fileA))), false},
+		{"a person's agent cannot", agentFor("cc", "bob", allScopes...), create(card("cn", cardAttrs("p1", "t1", "s3", "h3", true, "low", "hn", fileA))), false},
+		{"the desk cannot", desk, create(card("cn", cardAttrs("p1", "t1", "s1", "h1", true, "low", "hn", fileA))), false},
+		{"nobody changes a card", checker, update(c1, "lockable"), false},
+		{"nobody deletes one", checker, del(c1), false},
+		{"a member reads cards", bob, get(c1), true},
+		{"an outsider cannot", eve, get(c1), false},
+		{"a signed-out visitor cannot read a members' problem's cards", guest, get(c1), false},
+		{"a member's agent reads cards", agentFor("cc", "bob", "desk"), get(c1), true},
+		{"an outsider's agent cannot", agentFor("cc", "eve", "desk"), get(c1), false},
+		{"a house agent reads its problem's cards", houseAgent("house", 1), get(c1), true},
+		{"the desk reads cards", desk, get(c1), true},
+		{"a visitor reads a public problem's cards", guest, get(pub), true},
+	})
 }
 
 func holder(problem string, claimed, released int) rules.Ref {

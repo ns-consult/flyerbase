@@ -36,11 +36,12 @@ type deskWorld struct {
 	config string
 	env    map[string]string
 
-	mu       sync.Mutex
-	now      time.Time
-	refused  map[string]bool // tokens the desk answers 401
-	allStale bool            // the desk answers every token 401
-	calls    []deskCall
+	mu        sync.Mutex
+	now       time.Time
+	refused   map[string]bool // tokens the desk answers 401
+	allStale  bool            // the desk answers every token 401
+	calls     []deskCall
+	confirmed map[string]bool // cards the stand-in desk has locked
 }
 
 type deskCall struct {
@@ -110,7 +111,20 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		w.record(req, desk.ToolRelease, in)
 		return nil, desk.ReleaseOut{Released: true}, nil
 	})
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	// As the desk does, only a person signed in as themselves is offered
+	// desk_confirm.
+	people := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
+	w.lockTools(srv)
+	w.lockTools(people)
+	w.confirmTool(people)
+	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			if c, err := w.issuer.Verify(tok); err == nil && c.Kind == auth.KindUser {
+				return people
+			}
+		}
+		return srv
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	w.desk = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 			w.mu.Lock()
@@ -187,8 +201,13 @@ func (w *deskWorld) file(name, content string) string {
 
 // run runs flyerbase desk with the world's config file and environment.
 func (w *deskWorld) run(args ...string) (string, string, error) {
+	return w.runIn("", args...)
+}
+
+// runIn runs flyerbase desk with stdin.
+func (w *deskWorld) runIn(stdin string, args ...string) (string, string, error) {
 	var out, errOut bytes.Buffer
-	d := &deskCLI{stdin: strings.NewReader(""), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
+	d := &deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
 		getenv: func(k string) string { return w.env[k] }}
 	err := d.run(append([]string{args[0], "-config", w.config}, args[1:]...))
 	return out.String(), errOut.String(), err

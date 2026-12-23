@@ -24,8 +24,8 @@ var (
 // restHandler serves the REST mapping of the Firestore API: the unary calls
 // of firebase/firestore/lite and of the browser SDK, and the browser SDK's
 // streams over WebChannel (see webchannel.go).
-func restHandler(s *server) http.Handler {
-	wc := newWebChannel(s)
+func restHandler(s *server, self string, peers Peers) http.Handler {
+	wc := newWebChannel(s, self, peers)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		// WebChannel sends credentials, so the origin is echoed, not "*".

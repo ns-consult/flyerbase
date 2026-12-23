@@ -3,6 +3,7 @@ package firestoreapi
 import (
 	"context"
 	"encoding/base64"
+	"slices"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/genproto/googleapis/rpc/status"
@@ -105,5 +106,34 @@ func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) 
 		res.Documents = res.Documents[:size]
 		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(res.Documents[size-1].GetName()))
 	}
+	return res, nil
+}
+
+// ListCollectionIds lists the collections under a document, or at the top
+// level, through the Data API's GET /v1/collections, which only
+// privileged callers (the Admin SDKs) may use, as on Firestore. Pages are
+// cut here: the token is the last id of the page before.
+func (s *server) ListCollectionIds(ctx context.Context, r *pb.ListCollectionIdsRequest) (*pb.ListCollectionIdsResponse, error) { //nolint:revive // the gRPC method name
+	ids, err := s.fb.collections(ctx, relPath(r.GetParent()))
+	if err != nil {
+		return nil, err
+	}
+	if tok := r.GetPageToken(); tok != "" {
+		last, err := base64.RawURLEncoding.DecodeString(tok)
+		if err != nil {
+			return nil, grpcstatus.Error(codes.InvalidArgument, "bad page_token")
+		}
+		i, _ := slices.BinarySearch(ids, string(last))
+		for i < len(ids) && ids[i] <= string(last) {
+			i++
+		}
+		ids = ids[i:]
+	}
+	res := &pb.ListCollectionIdsResponse{}
+	if size := int(r.GetPageSize()); size > 0 && len(ids) > size {
+		ids = ids[:size]
+		res.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(ids[size-1]))
+	}
+	res.CollectionIds = ids
 	return res, nil
 }

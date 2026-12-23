@@ -24,12 +24,20 @@ flyerbase-emulator -pg "$PG" -rules ./rules -types cities=City \
   -firestore 127.0.0.1:8080 -firestore-http 127.0.0.1:8081
 ```
 
-In the env chart, set `firestore.enabled` (one replica until #324).
+In the env chart, set `firestore.enabled`, and `firestore.replicas` for more
+than one replica: the chart then passes the NATS URL, a headless
+`flyerbase-firestore-peers` Service and a PodDisruptionBudget.
 
 Open transactions live in memory unless `-nats` is set: then they are kept
 in a NATS key-value bucket (`-txn-bucket`, default `FIRESTORE_TXNS`) for 270
 seconds, as Firestore expires them, so a transaction may read on one replica
-and commit on another. WebChannel sessions are still per replica (#324).
+and commit on another.
+
+A browser SDK stream is a WebChannel session, which runs on the replica
+that opened it. With `-self` (this replica's address, such as
+`$(POD_IP):8092`) and `-peers` (a DNS name that resolves to every replica)
+the session id names that replica, and a request that reaches another one is
+forwarded there. Only addresses that `-peers` resolves to are forwarded to.
 
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,
@@ -96,14 +104,25 @@ so Firestore's limits on disjunctions are checked there.
 `UpdateDocument` and `DeleteDocument` (one-write commits), `BatchWrite`
 (each write on its own, as BulkWriter and `recursiveDelete` use it) and
 `ListDocuments` (existing documents in name order; Flyerbase has no
-"missing" documents, so `showMissing` changes nothing).
+"missing" documents, so `showMissing` changes nothing) and
+`ListCollectionIds` (through `/v1/collections`, so only privileged callers
+such as the Admin SDKs may list collections, as on Firestore).
 `RunAggregationQuery` computes count, sum and average in the database
 through `/v1/aggregate`; only a query with an end cursor or an offset, which
 the Data API can't express, is aggregated in the service from the documents.
 A sum is an integer whenever it is a whole number, since JSON doesn't say
 whether the summed values were doubles.
 
+## SDK suites
+
+CI runs four suites of the Firebase SDKs, unchanged, against
+`flyerbase-emulator -firestore` ([test/firebase-sdks](../test/firebase-sdks/README.md)):
+`firebase-admin` and the Node client over gRPC, `firestore/lite` over REST,
+and the browser SDK in Chromium over WebChannel, both streaming and long
+polling.
+
 ## Not yet
 
-`ListCollectionIds`, more than one replica (#324). The
+Routes in the shared gateway and the SDK suites against 3 replicas with one
+killed (#324). The
 conformance suite (#325) tracks what passes.

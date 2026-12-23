@@ -480,6 +480,49 @@
         }
       }
     },
+    "/v1/collections": {
+      "get": {
+        "summary": "List the collections under a document, or at the top level (admins, workloads and operators only)",
+        "parameters": [
+          {
+            "name": "parent",
+            "in": "query",
+            "required": false,
+            "description": "A document path; empty or absent lists top-level collections.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ids of the collections that hold a document, in byte order. The read is strong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionIds"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/v1/search": {
       "post": {
         "summary": "Semantic search: the documents of one collection closest in meaning to a text",
@@ -1545,6 +1588,21 @@
             "geopoint",
             "double"
           ]
+        }
+      },
+      "CollectionIds": {
+        "type": "object",
+        "required": [
+          "collectionIds"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "collectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         }
       }
     }

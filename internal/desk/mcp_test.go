@@ -112,7 +112,8 @@ func TestMCPToolList(t *testing.T) {
 	for _, tl := range list.Tools {
 		got[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 	}
-	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false}
+	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false,
+		"desk_locks": true, "desk_card": true}
 	if len(got) != len(want) {
 		t.Fatalf("tools %v", got)
 	}
@@ -128,6 +129,56 @@ func TestMCPToolList(t *testing.T) {
 
 // Anyone reads a public problem, signed in or not; taking a task needs a
 // sign-in.
+// The lock queue over MCP: anyone who reads the problem reads its cards,
+// and only a person signed in as themselves is offered desk_confirm.
+func TestMCPLocks(t *testing.T) {
+	w := queueWorld(t)
+	url := w.mcpURL()
+	tools := func(cs *mcp.ClientSession) map[string]bool {
+		list, err := cs.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, tl := range list.Tools {
+			got[tl.Name] = true
+		}
+		return got
+	}
+	person := connect(t, url, &caller.Claims{Sub: "olivia"})
+	agent := connect(t, url, &bobsClaude)
+	if !tools(person)[ToolConfirm] || tools(agent)[ToolConfirm] || tools(connect(t, url, nil))[ToolConfirm] {
+		t.Fatalf("desk_confirm offered: person %v, agent %v", tools(person)[ToolConfirm], tools(agent)[ToolConfirm])
+	}
+
+	var q Queue
+	must(t, agent, ToolLocks, ProblemIn{Problem: "p1"}, &q)
+	t5 := entry(q, "t5")
+	if len(q.Cards) != 4 || t5.State != CardReadFirst {
+		t.Fatalf("bob's agent reads the queue %+v", q.Cards)
+	}
+	var v CardView
+	must(t, agent, ToolCard, CardIn{Card: t5.Card}, &v)
+	if len(v.Files) != 1 || v.Files[0].Content != lockedTest {
+		t.Fatalf("card %+v", v)
+	}
+	if res, err := agent.CallTool(context.Background(), &mcp.CallToolParams{Name: ToolConfirm,
+		Arguments: ConfirmIn{Problem: "p1", Cards: []Confirmation{{Card: t5.Card, CardHash: t5.Hash}}}}); err == nil && !res.IsError {
+		t.Fatal("an agent called desk_confirm")
+	}
+
+	refused(t, person, ToolConfirm, ConfirmIn{Problem: "p1", Cards: []Confirmation{{Card: t5.Card, CardHash: t5.Hash}}}, "open each of its test files")
+	var got Confirmed
+	must(t, person, ToolConfirm, ConfirmIn{Problem: "p1", Cards: []Confirmation{
+		{Card: entry(q, "t4").Card, CardHash: entry(q, "t4").Hash},
+		{Card: t5.Card, CardHash: t5.Hash, Opened: []string{v.Files[0].Opened}},
+	}, Note: "read both"}, &got)
+	if len(got.Locks) != 2 {
+		t.Fatalf("confirmed %+v", got)
+	}
+	refused(t, connect(t, url, nil), ToolLocks, ProblemIn{Problem: "p1"}, "403")
+}
+
 func TestMCPGuest(t *testing.T) {
 	w := newWorld(t)
 	cs := connect(t, w.mcpURL(), nil)

@@ -1,5 +1,9 @@
 data:
   governance:
+    cards:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     handins:
       purpose:
       - shared-problems
@@ -39,6 +43,34 @@ data:
   indexes: |
     {
       "indexes": [
+        {
+          "collectionGroup": "cards",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "cards",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "spec",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
         {
           "collectionGroup": "handins",
           "queryScope": "COLLECTION",
@@ -168,6 +200,7 @@ data:
       ]
     }
   types:
+    cards: Card
     handins: Handin
     holders: Holder
     leases: Lease
@@ -181,6 +214,73 @@ realtime:
   enabled: true
 rules:
   files:
+    cards.cedar: |
+      // Cards: the checker's lock card for one spec version (issue #344): what
+      // the spec check found, the fakes it ran and the risk. Only the checker
+      // writes them and nobody changes them, so a person locking a spec can
+      // trust what the card says, and the lock can name the card they saw.
+
+      @id("card-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Card
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-card")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Card
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      // The card must be for the spec it names, at that spec's hash.
+      @id("card-checker-create")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Card
+      )
+      when {
+        principal.roles.contains("checker") &&
+        resource.spec.problem == resource.problem &&
+        resource.spec.task == resource.task &&
+        resource.spec.hash == resource.specHash
+      };
+
+      @id("card-checker-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Card
+      )
+      unless { principal is Workload && principal.roles.contains("checker") };
+
+      @id("card-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Card
+      );
+
+      // Anyone reads a public problem's cards: what was checked before each lock.
+      @id("public-read-card")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Card
+      )
+      when {
+        resource.problem has visibility && resource.problem.visibility == "public"
+      };
     handins.cedar: |
       // Hand-ins: attempts at a task. Private to their author (or the house
       // agent that made one) and the checker until the checker marks them
@@ -429,7 +529,10 @@ rules:
     locks.cedar: |
       // Locks: a person's yes to one exact spec version. The person must be one
       // of the problem's lockers and must not be the spec's writer, who is also
-      // the person whose agent wrote it (see specs.cedar).
+      // the person whose agent wrote it (see specs.cedar). The lock names the
+      // checker's card for that spec that its locker saw (cards.cedar): a spec
+      // is locked only after the spec check found nothing that blocks it, and a
+      // high-risk spec only after its locker opened each of its test files.
 
       @id("lock-read")
       permit (
@@ -481,6 +584,35 @@ rules:
       when {
         principal.scopes.containsAny(["problems:read", "desk"]) &&
         (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      // A lock names the card its locker saw: the checker's card for this very
+      // spec version, which found nothing that blocks a lock, by the hash the
+      // locker's screen showed. A card the checker wrote again later is a new
+      // card, so the lock says which one the yes was to.
+      @id("lock-needs-lockable-card")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Lock
+      )
+      unless {
+        resource has card && resource has cardHash &&
+        resource.card.spec == resource.spec && resource.card.specHash == resource.specHash &&
+        resource.card.lockable && resource.cardHash == resource.card.hash
+      };
+
+      // A card that isn't low risk is locked only once its locker has opened
+      // each of its test files; low-risk cards can be confirmed together.
+      @id("lock-high-risk-opened")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Lock
+      )
+      when {
+        resource has card && resource.card.risk != "low" &&
+        !(resource has opened && resource.opened.containsAll(resource.card.testFiles))
       };
 
       // A lock stays as the record of what was agreed.
@@ -876,6 +1008,12 @@ rules:
         resource.problem has visibility && resource.problem.visibility == "public"
       };
 x-contracts:
+- collection: cards
+  name: cards
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
 - collection: handins
   name: handins
   owner: problems

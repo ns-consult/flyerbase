@@ -248,6 +248,52 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  firebase-sdks:
+    # The Firebase SDKs, unchanged, against flyerbase-firestore served by
+    # flyerbase-emulator -firestore (docs/firestore-api.md): Admin (gRPC),
+    # the Node client (gRPC), lite (REST) and the browser SDK (WebChannel,
+    # streaming and long polling) in Chromium.
+    name: Firebase SDKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg16
+        env:
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: fb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: test/firebase-sdks
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: test/firebase-sdks/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Start flyerbase-emulator with the Firestore endpoint
+        working-directory: .
+        run: |
+          go build -o bin/flyerbase-emulator ./cmd/flyerbase-emulator
+          nohup bin/flyerbase-emulator -pg 'postgres://postgres:pg@localhost:5432/fb?sslmode=disable' \
+            -rules internal/firestoreapi/testdata/ruleset -types notes=Doc,cities=Doc,counters=Doc,rooms=Doc \
+            -firestore 127.0.0.1:8091 -firestore-http 127.0.0.1:8092 > /tmp/emulator.log 2>&1 &
+          for _ in $(seq 60); do nc -z 127.0.0.1 8091 && nc -z 127.0.0.1 8092 && exit 0; sleep 1; done
+          cat /tmp/emulator.log; exit 1
+      - run: npm test
+      - name: Emulator log
+        if: failure()
+        run: cat /tmp/emulator.log
+
   docs:
     name: Markdown lint and links
     runs-on: ubuntu-latest
