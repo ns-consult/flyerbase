@@ -8,7 +8,6 @@ package faults
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -63,17 +62,33 @@ func NewCluster(t testing.TB, n int) *Cluster {
 	return c
 }
 
+// portsUsed holds the ports freePort handed out in this process.
+var (
+	portsMu   sync.Mutex
+	portsUsed = map[int]bool{}
+)
+
 // freePort finds a free port below the usual ephemeral range (Linux starts
 // it at 32768). A node keeps its ports while it is down, and a port the
 // kernel can hand out as the local end of some other connection could be
 // taken in the meantime, so the node could not listen on it again.
+//
+// Ports are never handed out twice in one process: a free port stays free
+// until its node listens on it, so two picks could otherwise return the
+// same one, and the node that comes second never becomes ready.
 func freePort(t testing.TB) int {
 	t.Helper()
+	portsMu.Lock()
+	defer portsMu.Unlock()
 	for range 200 {
 		port := 20000 + rand.IntN(12000)
+		if portsUsed[port] {
+			continue
+		}
 		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
 			_ = l.Close()
+			portsUsed[port] = true
 			return port
 		}
 	}
@@ -185,11 +200,22 @@ func (c *Cluster) Restart(i int) {
 			c.mu.Unlock()
 			return
 		}
-		lastErr = errors.New("not ready")
 		s.Shutdown()
 		s.WaitForShutdown()
+		lastErr = fmt.Errorf("not ready (client port %d: %s, cluster port %d: %s)",
+			n.clientPort, portState(n.clientPort), n.clusterPort, portState(n.clusterPort))
 	}
 	c.t.Errorf("restart %s: %v", n.name, lastErr)
+}
+
+// portState says whether something else holds port, for a failure message.
+func portState(port int) string {
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return "in use"
+	}
+	_ = l.Close()
+	return "free"
 }
 
 // RestartAll starts every node that is down.
