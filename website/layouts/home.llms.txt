@@ -1,0 +1,37 @@
+{{- $d := hugo.Data.llms -}}
+{{- $docs := site.GetPage "/docs" -}}
+# {{ site.Title }}
+
+> {{ $d.summary }}
+
+{{ $d.intro }}
+
+## Contracts
+{{ range $d.contracts }}
+- [{{ .title }}]({{ .url }}): {{ .about }}
+{{- end }}
+
+## Guides
+{{ with site.GetPage "/docs/getting-started" }}
+- [{{ .Title }}]({{ .Permalink }}): {{ partial "llms-about.txt" . }}
+{{- end }}
+{{- with site.GetPage "/docs/guides" }}{{ range .Pages.ByWeight }}
+- [{{ .Title }}]({{ .Permalink }}): {{ partial "llms-about.txt" . }}
+{{- end }}{{ end }}
+
+## Architecture
+{{ with site.GetPage "/docs/architecture" }}{{ range .Pages.ByWeight }}
+- [{{ .Title }}]({{ .Permalink }}): {{ partial "llms-about.txt" . }}
+{{- end }}{{ end }}
+
+## Decisions
+{{ with site.GetPage "/docs/adr" }}{{ range .Pages.ByWeight }}
+- [{{ .LinkTitle }}]({{ .Permalink }})
+{{- end }}{{ end }}
+
+## Optional
+
+- [llms-full.txt]({{ "llms-full.txt" | absURL }}): every guide above in one Markdown file
+{{- range $d.source }}
+- [{{ .title }}]({{ .url }}): {{ .about }}
+{{- end }}

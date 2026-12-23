@@ -1,0 +1,39 @@
+# The hand-written parts of llms.txt and llms-full.txt. The guide, decision
+# and architecture lists are generated from docs/ (layouts/home.llms.txt).
+summary: >-
+  Flyerbase is an open source, AI native application backend for Kubernetes:
+  documents, functions, rules, storage, hosting, messaging and agents on one
+  event log. Agents are first-class users under the same rules as the people
+  they act for. It is pre-alpha and APIs will change.
+intro: >-
+  Every write is a CloudEvent committed to NATS JetStream after a Cedar rules
+  decision. Stores, triggers, realtime listeners and agents all read that log.
+  The machine-readable contracts below are checked in CI against real traffic.
+  To try it locally, start with the Quickstart: `go run ./cmd/flyerbase-emulator`
+  runs the whole database in one process.
+contracts:
+  - title: Data API, OpenAPI 3.1
+    url: https://raw.githubusercontent.com/ns-consult/flyerbase/main/docs/schemas/openapi/data-api.openapi.json
+    about: documents, queries, search, batches and transactions
+  - title: Events, AsyncAPI 3.1
+    url: https://raw.githubusercontent.com/ns-consult/flyerbase/main/docs/schemas/asyncapi/events.asyncapi.json
+    about: every event type and its subject
+  - title: Event envelope, JSON Schema
+    url: https://raw.githubusercontent.com/ns-consult/flyerbase/main/docs/schemas/event-v1.schema.json
+    about: the CloudEvents envelope
+  - title: Event payload schemas
+    url: https://github.com/ns-consult/flyerbase/tree/main/docs/schemas/events
+    about: one JSON Schema per event type
+# Lines for pages whose first sentence doesn't say what they are, by page path.
+about:
+  /docs/architecture/spec: the design of the whole platform and the reasons for it
+  /docs/architecture/agents: how agents, swarms and the mesh of meshes fit the platform
+  /docs/guides/projections: the Postgres read model of the commit log, and replacing it without downtime
+  /docs/guides/scaling: sharding the commit log and what it changes
+source:
+  - title: flyerbase
+    url: https://github.com/ns-consult/flyerbase
+    about: the platform
+  - title: flyerbase-infra
+    url: https://github.com/ns-consult/flyerbase-infra
+    about: OpenTofu for running it on Google Cloud

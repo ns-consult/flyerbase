@@ -99,4 +99,8 @@ port 8092. The endpoint is still being finished: see
 - Agents as users of the same data: [agents](agents.md).
 - Functions that run on each write: [functions](functions.md) (needs the
   cluster).
+- For a coding agent: point it at
+  [llms.txt](https://flyer-base.com/llms.txt), or give it
+  [llms-full.txt](https://flyer-base.com/llms-full.txt), every guide in one
+  file. Both are built from these docs.
 - Everything the emulator can do: `go run ./cmd/flyerbase-emulator -h`.

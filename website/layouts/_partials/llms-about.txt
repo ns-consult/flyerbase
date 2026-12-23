@@ -1,0 +1,8 @@
+{{- /* One line about a docs page for llms.txt: its entry under about in
+  data/llms.yaml, its description, or the first sentence of its text. */ -}}
+{{- $s := index hugo.Data.llms.about .Path | default .Description -}}
+{{- if not $s -}}
+  {{- $plain := .Plain | htmlUnescape | replaceRE `\s+` " " | strings.TrimSpace -}}
+  {{- with findRE `^.*?[.!?](\s|$)` $plain 1 }}{{ $s = index . 0 | strings.TrimSpace }}{{ else }}{{ $s = $plain | truncate 160 }}{{ end -}}
+{{- end -}}
+{{- return (strings.TrimSuffix "." $s) -}}
