@@ -132,6 +132,12 @@ $fb-grad: linear-gradient(90deg, #00c2ff 0%, #3b82f6 45%, #5b3df5 100%);
   .c { color: #6f84b5; }
 }
 .fb-link { font-weight: 600; text-decoration: none; }
+.fb-console {
+  margin: 0;
+  img { width: 100%; height: auto; border-radius: 1rem; border: 1px solid #e3e8f4; box-shadow: 0 18px 40px rgba(11, 19, 40, 0.14); }
+  figcaption { margin-top: 0.75rem; color: #5a6785; font-size: 0.9rem; text-align: center; }
+  &__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1.25rem; margin-top: 1.5rem; }
+}
 .fb-note {
   max-width: 46rem; margin: 2rem auto 0; text-align: center; color: #5a6785; font-size: 0.95rem;
   i { color: #8a97b5; margin-right: 0.3rem; }

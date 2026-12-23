@@ -359,6 +359,30 @@
   </div>
 </section>
 
+{{/* The public console. The still is a capture of the console's own recorded
+     sample run; retake it from console.flyer-base.com if the console changes. */}}
+<section class="fb-section fb-section--alt" id="console">
+  <div class="container">
+    <div class="row g-5 align-items-center">
+      <div class="col-lg-5">
+        <h2 class="fb-section__title text-start">Watch the swarms work</h2>
+        <p>The Flyerbase console is open to everyone as a read-only view of our demo environment. See which swarms are running, what each has spent of its token budget, and whether every service is healthy. Only the owner can change anything.</p>
+        <p>The swarm map draws a run as a graph: a lead plans the tasks, workers pick them up, and a verifier passes each one or sends it back. If no run is on the board, press "Watch a sample run" to replay a recorded one in your browser.</p>
+        <div class="fb-console__actions">
+          <a class="btn fb-btn-primary" href="https://console.flyer-base.com/#/swarms/flyer-triage">See a swarm map <i class="fa-solid fa-arrow-right ms-1"></i></a>
+          <a class="fb-link" href="https://console.flyer-base.com/">Open the console</a>
+        </div>
+      </div>
+      <div class="col-lg-7">
+        <figure class="fb-console">
+          <a href="https://console.flyer-base.com/#/swarms/flyer-triage"><img src="{{ "images/console-swarm-map.webp" | relURL }}" width="2032" height="1118" loading="lazy" alt="The console's swarm map part way through a run: three of eight tasks verified, two being checked, one sent back for a second try"></a>
+          <figcaption>The swarm map, part way through the console's recorded sample run.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
 {{/* 10. CNCF constellation */}}
 <section class="fb-section fb-section--dark">
   <div class="container">
