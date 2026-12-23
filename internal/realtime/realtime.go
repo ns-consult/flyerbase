@@ -198,6 +198,20 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.progressSync = qs.Get("sync") == "progress"
+	switch qs.Get("consistency") {
+	case "", "eventual":
+	case dataapi.ConsistencyStrong:
+		// The snapshot includes every write committed before the listen,
+		// as a Firestore listen does: a client that commits and then
+		// reads through a listener sees its own write.
+		if err := g.API.WaitStrong(ctx, l.docPath); err != nil {
+			dataapi.WriteError(w, err)
+			return
+		}
+	default:
+		dataapi.WriteError(w, fmt.Errorf("%w: consistency must be \"eventual\" or \"strong\"", dataapi.ErrBadInput))
+		return
+	}
 	s, start, fresh, err := g.open(ctx, l, resume)
 	if err != nil {
 		dataapi.WriteError(w, err)

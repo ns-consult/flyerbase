@@ -24,6 +24,13 @@ rather than only on the heartbeat. A client that combines several listeners
 into one point in the log, as `flyerbase-firestore` does for a Listen
 stream's targets, needs that; most clients don't.
 
+Add `&consistency=strong` to start from a snapshot that holds every write
+committed before the listen, as a Firestore listen does, at the cost of
+waiting for the projection to apply them. Without it (`eventual`, the
+default) the snapshot is the projection as it is, and writes it had not
+applied yet arrive as changes right after it. `flyerbase-firestore` asks for
+it, so a `getDoc` through the Listen stream right after a commit sees it.
+
 Every event's `id` is a log sequence. The events are:
 
 | Event | Data |
