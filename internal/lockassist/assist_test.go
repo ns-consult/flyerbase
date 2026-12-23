@@ -229,6 +229,7 @@ type world struct {
 	model  *script
 	runner *counting
 	clock  time.Time
+	mu     sync.Mutex
 	paused []time.Duration
 }
 
@@ -238,7 +239,11 @@ func newWorld(t *testing.T, b *board, answers ...any) *world {
 		clock: time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC)}
 	w.Assistant = &Assistant{Desk: b, Model: w.model, Runner: w.runner, Repo: newRepo(t), Problems: []string{"p1"}, ModelName: "lock-assistant",
 		Parallel: 2, TempDir: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return w.clock },
-		Pause: func(_ context.Context, d time.Duration) { w.paused = append(w.paused, d) }}
+		Pause: func(_ context.Context, d time.Duration) {
+			w.mu.Lock() // two fakes that couldn't be tried wait at once
+			defer w.mu.Unlock()
+			w.paused = append(w.paused, d)
+		}}
 	return w
 }
 
