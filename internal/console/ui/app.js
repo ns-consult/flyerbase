@@ -104,6 +104,7 @@ async function loadOverview() {
   const foot = document.querySelector(".nav-foot");
   if (foot && overview.launch) foot.textContent = "Swarm runs launch and stop here. Everything else goes through manifests and Argo CD.";
   renderViewer(overview.viewer || {});
+  viewAsVisitor(!!overview.viewer && overview.viewer.canWrite === false);
   renderNav();
   return overview;
 }
@@ -120,7 +121,7 @@ function serviceTable(services) {
 async function pageOverview() {
   setNav("overview");
   const o = await loadOverview();
-  const inbox = el("div", { class: "empty", text: "Checking what needs you…" });
+  const inbox = el("div", { class: "empty", text: "Checking what needs a person…" });
   inboxView(o).then((v) => inbox.replaceWith(v)).catch(() => inbox.remove());
   const counts = {};
   for (const s of o.services) counts[s.state] = (counts[s.state] || 0) + 1;
@@ -212,7 +213,7 @@ function phaseState(p) {
 }
 
 function runsTable(runs, onStop) {
-  if (!runs.length) return el("p", { class: "empty", text: "No runs yet. Launch one with a goal above, or apply a SwarmRun." });
+  if (!runs.length) return el("p", { class: "empty", text: overview.launch ? "No runs yet. Launch one with a goal above, or apply a SwarmRun." : "No runs yet." });
   return el("table", { class: "runs" }, el("thead", {}, el("tr", {}, ["Run", "Goal", "Phase", "Tasks", "Sessions", "Tokens", "Started", ""].map((h) => el("th", { text: h })))),
     el("tbody", {}, runs.map((r) => {
       const st = r.status || {};
@@ -317,7 +318,8 @@ async function pageSwarm(name, taskId) {
     errors(d.errors),
     budget(d.budget),
     el("h2", { text: "Runs" }),
-    overview.launch ? launchForm(d, refreshRuns) : el("p", { class: "muted", text: "Launching is off in this console (console.runs.enabled)." }),
+    overview.launch ? launchForm(d, refreshRuns) : el("p", { class: "muted", text: overview.viewer && overview.viewer.canWrite === false
+      ? "Only the owner can start and stop runs. You are seeing the public view." : "Launching is off in this console (console.runs.enabled)." }),
     runsView(d.runs),
     el("div", { class: "row maptitle" }, el("h2", { text: "Map" }), adder), tmap.root,
     el("h2", { text: "Members" }), members,

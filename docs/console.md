@@ -91,6 +91,11 @@ tokens. Each line says why and links to the task or the swarm; a task link
 opens the swarm page with that task picked. When nothing needs you, it says
 so in one line.
 
+In the public view (signed out), the same list is titled **Waiting on the
+owner**, the map says "waiting on the owner" instead of "needs you", and
+every control that changes something (launch, stop, add a task) is left out.
+The server refuses those requests from anyone but the owner either way.
+
 ### Add a task by hand
 
 With runs on (`console.runs.enabled`), the swarm page has **Add a task**.

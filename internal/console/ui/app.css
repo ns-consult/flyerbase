@@ -132,7 +132,8 @@ tr:last-child td { border-bottom: 0; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
 .mapwrap.wide { grid-template-columns: 1fr; }
 .graphscroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
-.graph { position: relative; }
+.graph { position: relative; transform-origin: 0 0; }
+.graphfit { position: relative; }
 .gedges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .edge { fill: none; stroke-width: 1.5; }
 .edge.plan { stroke: #a4bcfd; } .edge.dep { stroke: var(--line); stroke-width: 1.5; }

@@ -10,7 +10,7 @@ function needsOf(d) {
     const why = attentionOf(t);
     if (!why) continue;
     const fix = t.attention && t.attention.suggestedFix;
-    out.push({ kind: "task", rank: 0, title: `${t.topic || t.id} needs you`, body: why + (fix ? `. Suggested fix: ${fix}` : ""),
+    out.push({ kind: "task", rank: 0, title: `${t.topic || t.id} ${needsLine(1)}`, body: why + (fix ? `. Suggested fix: ${fix}` : ""),
       meta: `${d.name} · ${t.attempts ? t.attempts + " tries so far · " : ""}changed ${ago(t.updated)}`, href: link(t.id), action: "Open the task" });
   }
   const b = d.budget;
@@ -37,15 +37,20 @@ async function inboxView(o) {
   const box = el("section", { class: "inbox", "aria-live": "polite" });
   const details = await Promise.all(o.swarms.map((s) => get("api/swarms/" + encodeURIComponent(s.name)).catch(() => null)));
   const needs = details.filter(Boolean).flatMap(needsOf).sort((a, b) => a.rank - b.rank);
+  // A visitor can't fix anything, so the same list reads as what the
+  // owner has waiting, and each card opens the task to look at it.
+  const owner = !o.viewer || o.viewer.canWrite !== false;
   if (!needs.length) {
-    box.append(el("p", { class: "calm", text: o.swarms.length ? "Nothing needs you. Every swarm is running inside its budget." : "" }));
+    box.append(el("p", { class: "calm", text: !o.swarms.length ? "" :
+      owner ? "Nothing needs you. Every swarm is running inside its budget." : "Nothing is waiting on the owner. Every swarm is running inside its budget." }));
     return box;
   }
-  box.append(el("h2", {}, "Needs you ", el("span", { class: "muted", text: `${needs.length} · the agents carry on with everything else` })),
+  box.append(el("h2", {}, owner ? "Needs you " : "Waiting on the owner ",
+    el("span", { class: "muted", text: `${needs.length} · the agents carry on with everything else` })),
     ...needs.slice(0, 12).map((x) => el("div", { class: "need k-" + x.kind },
       el("span", { class: "glyph", "aria-hidden": "true", text: needGlyph[x.kind] }),
       el("div", { class: "body" }, el("b", { text: x.title }), el("div", { text: x.body }), el("div", { class: "muted", text: x.meta })),
-      el("a", { class: "btn", href: x.href, text: x.action }))));
+      el("a", { class: "btn", href: x.href, text: owner ? x.action : "Look" }))));
   return box;
 }
 
