@@ -458,7 +458,7 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 		err = s.keep(ctx, t)
 	}
 	if err != nil {
-		return err
+		return inTxn(t, err)
 	}
 	// The last message marks the end and carries the read time.
 	res := &pb.RunQueryResponse{ReadTime: versionTime(readAt), ContinuationSelector: &pb.RunQueryResponse_Done{Done: true}}

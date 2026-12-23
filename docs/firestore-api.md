@@ -91,6 +91,12 @@ minute window, the call fails with `DEADLINE_EXCEEDED`, which the Admin
 SDKs don't resend by themselves. A 504 otherwise maps to
 `DEADLINE_EXCEEDED` and a 503 to `UNAVAILABLE`, as Firestore answers.
 
+Reads see every write committed before them, so a read waits when the
+projection is behind the commit log. The service repeats a read the Data API
+can't serve yet (a 503, or no connection) for up to 20 seconds. After that
+the call fails with `UNAVAILABLE`, or in a transaction with `ABORTED`, on
+which every Firebase SDK runs the transaction again.
+
 Between the SDK and this service, writes are at least once, as with
 Firestore. When a Write stream breaks before a write is acknowledged, the
 browser and mobile SDKs open a new stream and send the write again. The new
