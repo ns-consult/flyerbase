@@ -1,0 +1,92 @@
+name: Sign, attest and scan an image
+description: >-
+  Signs a pushed image with cosign keyless signing (GitHub OIDC), attaches a
+  Syft SPDX SBOM as a signed attestation, scans the SBOM with Grype and uploads
+  the findings to code scanning. See docs/supply-chain.md. Needs the job to
+  have id-token: write and security-events: write, and registry credentials
+  in the Docker config (gcloud auth configure-docker).
+
+inputs:
+  image:
+    description: Image repository without tag or digest
+    required: true
+  digest:
+    description: The pushed digest (sha256:...)
+    required: true
+  name:
+    description: Short name, for the SBOM artifact and the code scanning category
+    required: true
+
+outputs:
+  scan-result:
+    description: "'pass', or 'fail' when a critical vulnerability with a fix was found"
+    value: ${{ steps.gate.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - uses: sigstore/cosign-installer@v4.1.4
+      with:
+        cosign-release: v3.1.7
+    - uses: anchore/sbom-action/download-syft@v0.24.4
+      id: syft
+    - uses: anchore/scan-action/download-grype@v7.4.3
+      id: grype
+
+    - name: Sign the image
+      shell: bash
+      env:
+        REF: ${{ inputs.image }}@${{ inputs.digest }}
+      run: cosign sign --yes "$REF"
+
+    - name: Generate the SBOM and attach it as an attestation
+      shell: bash
+      env:
+        REF: ${{ inputs.image }}@${{ inputs.digest }}
+        SYFT: ${{ steps.syft.outputs.cmd }}
+        OUT: ${{ runner.temp }}/sbom-${{ inputs.name }}.spdx.json
+      run: |
+        "$SYFT" scan "registry:$REF" -o "spdx-json=$OUT"
+        cosign attest --yes --type spdxjson --predicate "$OUT" "$REF"
+        echo "Signed \`$REF\` and attached its SBOM ($(jq '.packages | length' "$OUT") packages)" >> "$GITHUB_STEP_SUMMARY"
+
+    - uses: actions/upload-artifact@v7.0.2
+      with:
+        name: sbom-${{ inputs.name }}
+        path: ${{ runner.temp }}/sbom-${{ inputs.name }}.spdx.json
+        retention-days: 90
+
+    - name: Scan the SBOM for vulnerabilities
+      shell: bash
+      env:
+        GRYPE: ${{ steps.grype.outputs.cmd }}
+        SBOM: ${{ runner.temp }}/sbom-${{ inputs.name }}.spdx.json
+        SARIF: ${{ runner.temp }}/grype-${{ inputs.name }}.sarif
+      run: |
+        "$GRYPE" "sbom:$SBOM" -o table -o "sarif=$SARIF" | tee "$RUNNER_TEMP/grype-${{ inputs.name }}.txt"
+
+    - uses: github/codeql-action/upload-sarif@v4.39.7
+      # A code scanning outage must not fail the build.
+      continue-on-error: true
+      with:
+        sarif_file: ${{ runner.temp }}/grype-${{ inputs.name }}.sarif
+        category: image-${{ inputs.name }}
+
+    - name: Gate on critical vulnerabilities with a fix
+      id: gate
+      shell: bash
+      env:
+        GRYPE: ${{ steps.grype.outputs.cmd }}
+        SBOM: ${{ runner.temp }}/sbom-${{ inputs.name }}.spdx.json
+      run: |
+        if "$GRYPE" "sbom:$SBOM" --only-fixed --fail-on critical -o table > "$RUNNER_TEMP/gate.txt" 2>&1; then
+          echo "result=pass" >> "$GITHUB_OUTPUT"
+        else
+          echo "result=fail" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Critical vulnerabilities with a fix in ${{ inputs.name }}"
+            echo '```'
+            cat "$RUNNER_TEMP/gate.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
