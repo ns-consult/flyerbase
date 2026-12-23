@@ -118,11 +118,12 @@ func (ix Index) Name() string {
 	return "ixp_" + hex.EncodeToString(h[:6])
 }
 
-// eqFields are the fields with filters that the index serves by equality.
-func eqFields(q Query) []string {
+// eqFields are the fields with filters in conj that the index serves by
+// equality.
+func eqFields(conj []Filter) []string {
 	var out []string
-	for _, f := range q.Where {
-		if f.Op == OpEq && !slices.Contains(out, f.Field) {
+	for _, f := range conj {
+		if f.Op == OpEq && f.Field != DocumentID && !slices.Contains(out, f.Field) {
 			out = append(out, f.Field)
 		}
 	}
@@ -130,26 +131,51 @@ func eqFields(q Query) []string {
 	return out
 }
 
-// RequiredIndex returns the composite index a normalized query needs, or
-// false if the automatic indexes serve it. The returned index lists the
-// equality fields first (ascending), then the query's orders.
+// RequiredIndex returns the composite index a normalized query without OR
+// filters needs, or false if the automatic indexes serve it. The returned
+// index lists the equality fields first (ascending), then the query's
+// orders. For a query with OR filters, see RequiredIndexes.
 func RequiredIndex(q Query) (Index, bool) {
-	eq := eqFields(q)
-	var orders []Order
-	for _, o := range q.OrderBy {
-		if !slices.Contains(eq, o.Field) {
-			orders = append(orders, o)
-		}
-	}
-	if len(orders) == 0 || (len(orders) == 1 && len(eq) == 0) {
+	ixs := RequiredIndexes(q)
+	if len(ixs) == 0 {
 		return Index{}, false
 	}
-	ix := Index{Group: q.Group(), GroupScope: q.IsGroup()}
-	for _, f := range eq {
-		ix.Fields = append(ix.Fields, Order{Field: f, Direction: "asc"})
+	return ixs[0].Index, true
+}
+
+// Need is an index a query needs, with the number of equality fields that
+// lead it.
+type Need struct {
+	Index
+	EqCount int
+}
+
+// RequiredIndexes returns the composite indexes a normalized query needs:
+// as in Firestore, one for each disjunction of its filters in disjunctive
+// normal form that needs one.
+func RequiredIndexes(q Query) []Need {
+	var out []Need
+	for _, conj := range q.Disjuncts() {
+		eq := eqFields(conj)
+		var orders []Order
+		for _, o := range q.FieldOrders() {
+			if !slices.Contains(eq, o.Field) {
+				orders = append(orders, o)
+			}
+		}
+		if len(orders) == 0 || (len(orders) == 1 && len(eq) == 0) {
+			continue
+		}
+		ix := Index{Group: q.Group(), GroupScope: q.IsGroup()}
+		for _, f := range eq {
+			ix.Fields = append(ix.Fields, Order{Field: f, Direction: "asc"})
+		}
+		ix.Fields = append(ix.Fields, orders...)
+		if !slices.ContainsFunc(out, func(n Need) bool { return n.String() == ix.String() }) {
+			out = append(out, Need{ix, len(eq)})
+		}
 	}
-	ix.Fields = append(ix.Fields, orders...)
-	return ix, true
+	return out
 }
 
 // Covers reports whether ix serves need: same group, the equality prefix in
@@ -188,17 +214,12 @@ func CheckIndexes(q Query, have []Index) error {
 	if err != nil {
 		return err
 	}
-	need, ok := RequiredIndex(q)
-	if !ok {
-		return nil
-	}
-	n := len(eqFields(q))
-	for _, ix := range have {
-		if ix.Covers(need, n) {
-			return nil
+	for _, need := range RequiredIndexes(q) {
+		if !slices.ContainsFunc(have, func(ix Index) bool { return ix.Covers(need.Index, need.EqCount) }) {
+			return fmt.Errorf("%w: this query needs a composite index: %s", ErrNeedsIndex, need.Index)
 		}
 	}
-	return fmt.Errorf("%w: this query needs a composite index: %s", ErrNeedsIndex, need)
+	return nil
 }
 
 // ErrNeedsIndex means the query needs a composite index that is not declared.

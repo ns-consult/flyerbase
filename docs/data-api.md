@@ -109,7 +109,23 @@ it. `nextCursor` is present when the page is full.
   `fieldPath("address", "zip code")` writes the quoting.
 - **Operators**: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not-in`,
   `array-contains`, `array-contains-any`. Lists for `in`, `not-in` and
-  `array-contains-any` hold 1 to 30 values. At most one array operator per query.
+  `array-contains-any` hold 1 to 30 values.
+- **OR and AND.** The filters in `where` are ANDed. A composite filter
+  `{"or": [...]}` or `{"and": [...]}` holds filters, nested to any depth:
+  `{"or": [{"field": "state", "op": "==", "value": "CA"}, {"field": "pop", "op": ">", "value": 1000000}]}`.
+  As in Firestore, the filters may make at most 30 disjunctions in disjunctive
+  normal form (each `in` and `array-contains-any` value counts as one), each
+  disjunction has at most one array operator, `not-in` cannot be combined with
+  `or`, `in` or `array-contains-any`, and every disjunction that needs a
+  composite index needs its own.
+- **Document ids.** The field `__name__` (Firestore's `documentId()`) is the
+  document path: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in` and `not-in` compare it
+  with document paths, and in a collection query a bare id stands for the
+  document in that collection (`"sf"` is `cities/sf`). A collection group query
+  needs full paths. Paths compare as strings in code point order, so within one
+  collection that is id order. `orderBy` `__name__` must be the last order, so
+  as in Firestore a field with an inequality filter must be ordered before it;
+  it sets the direction of the path tie-break, and cursors carry no value for it.
 - **Ordering** follows Firestore: by type first (null, boolean, number, string,
   array, object), then by value, with strings in code point order. A range filter
   only matches values of its operand's type. `!=` and `not-in` skip documents
@@ -234,8 +250,9 @@ columns existed, until their next write).
 `op` is `create`, `set`, `update` (with optional `updateMask`), `merge` or
 `delete`. `merge` writes the fields in `updateMask` (by default every leaf of
 `data`) and creates the document if it does not exist, as Firestore's set with
-merge. Mask entries are dotted paths, so `profile.name` changes one nested field
-and keeps the rest of `profile`.
+merge. Mask entries are field paths (backticks quote a segment that is not an
+identifier, as in queries), so `profile.name` changes one nested field and keeps
+the rest of `profile`.
 `ifVersion` is the per-write precondition, as `If-Match` is for single writes.
 Version 0 means the document does not exist, which a deleted document satisfies
 too, in `ifVersion` and in transaction `reads`. A document may appear once per
@@ -255,7 +272,8 @@ order.
   ]}
   ```
 
-  `op` is `serverTimestamp` (the event's time, RFC 3339 with nanoseconds),
+  `op` is `serverTimestamp` (the event's time, UTC RFC 3339 with six fraction
+  digits, so timestamps order as strings),
   `increment`, `maximum`, `minimum` (a field that is not a number counts as
   absent), `arrayUnion` or `arrayRemove`. A field can't be both written and
   transformed. Each write's result carries `transformResults`: the new value,

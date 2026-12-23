@@ -140,3 +140,33 @@ func TestCollectionGroupQueryShape(t *testing.T) {
 		t.Errorf("%s %v", cq.SQL, err)
 	}
 }
+
+// TestOrIndexes: as in Firestore, each disjunction of an OR query needs its
+// own index.
+func TestOrIndexes(t *testing.T) {
+	ixs, err := ParseIndexes(strings.NewReader(indexFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq := func(f string, v any) Filter { return Filter{Field: f, Op: "==", Value: v} }
+	desc := []Order{{Field: "pop", Direction: "desc"}}
+	// Both disjunctions are state == x ordered by pop: one index serves both.
+	q := Query{Collection: "cities", OrderBy: desc, Where: []Filter{{Or: []Filter{eq("state", "CA"), eq("state", "TX")}}}}
+	if err := CheckIndexes(q, ixs); err != nil {
+		t.Fatal(err)
+	}
+	// The second disjunction needs (name, pop), which is not declared.
+	q.Where = []Filter{{Or: []Filter{eq("state", "CA"), eq("name", "x")}}}
+	if err := CheckIndexes(q, ixs); !errors.Is(err, ErrNeedsIndex) || !strings.Contains(err.Error(), "cities (name ASCENDING, pop DESCENDING)") {
+		t.Fatal(err)
+	}
+	n, _ := q.Normalize()
+	if got := RequiredIndexes(n); len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	// Ordering by the document id needs no index of its own.
+	q = Query{Collection: "cities", OrderBy: []Order{{Field: "pop", Direction: "desc"}, {Field: DocumentID, Direction: "desc"}}}
+	if err := CheckIndexes(q, nil); err != nil {
+		t.Fatal(err)
+	}
+}

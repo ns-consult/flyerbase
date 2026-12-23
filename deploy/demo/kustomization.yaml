@@ -11,6 +11,7 @@ resources:
   - publisher.yaml
   - flyer-demo.yaml
   - auth-pods.yaml
+  - console.yaml
 
 configurations:
   - function-images.yaml
@@ -18,7 +19,7 @@ configurations:
 images:
   - name: flyer-triage
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage
-    digest: sha256:17a50121ffcbc8340043ffb7549310d4295fabfffaa87ba9bbf22813a9134b8c
+    digest: sha256:927e48ab1a14a3290c40f0ce3f14c0a1caade1520590908478fb69294c1ff0cb
   - name: flyer-publisher
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-publisher
-    digest: sha256:0d5f5cc32c62f4798028e8e7b1996abc23614504a1e735cdc7eeeff696e0608e
+    digest: sha256:4b20a6dbc6ace111ffff6f95779d1ee8e91b4389e5ee4acc57e6b7766dda86f1

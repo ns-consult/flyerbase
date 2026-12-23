@@ -20,6 +20,10 @@ a { color: var(--accent); text-decoration: none; }
 .nav nav a.on { background: #2f6fed33; color: #fff; }
 .nav-head { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #8b949e; margin: 14px 10px 4px; }
 .nav-foot { margin-top: auto; font-size: 11px; color: #8b949e; line-height: 1.4; }
+.viewer { margin-top: auto; font-size: 12px; line-height: 1.4; }
+.viewer + .nav-foot { margin-top: 8px; }
+button.link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.signin-msg { max-width: 32rem; margin: 15vh auto; padding: 0 1rem; }
 main { padding: 28px 34px; max-width: 1280px; outline: none; min-width: 0; }
 h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
 h2 { font-size: 15px; margin: 28px 0 10px; font-weight: 620; }
@@ -77,3 +81,89 @@ tr:last-child td { border-bottom: 0; }
 .runs { margin-bottom: 6px; }
 @media (max-width: 900px) { .launch-row { grid-template-columns: 1fr; } }
 .task .mono { overflow-wrap: anywhere; }
+
+/* Task map (map.js): one tile per task, coloured by state, animated as it changes. */
+.taskmap { display: flex; flex-direction: column; gap: 12px; }
+.mapsum { font-size: 16px; line-height: 1.5; margin: 0; max-width: 900px; }
+.mapbar { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: var(--line); }
+.mapbar span { transition: width .9s ease; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.legend .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.mapwrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.mapwrap > :only-child { grid-column: 1 / -1; }
+.areas { display: flex; flex-direction: column; gap: 14px; }
+.area h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); display: flex; gap: 8px; }
+.area h4 span { font-weight: 500; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.tile { font: inherit; font-size: 12px; text-align: left; border-radius: 8px; padding: 8px 10px; min-height: 52px; cursor: pointer;
+  border: 1px solid transparent; display: flex; flex-direction: column; gap: 2px; position: relative;
+  transition: background-color .6s, color .6s, border-color .6s, transform .15s; }
+.tile:hover { transform: translateY(-1px); }
+.tile b { font-weight: 600; overflow-wrap: anywhere; }
+.tile span { opacity: .85; }
+.tile.on { box-shadow: 0 0 0 3px var(--ink); }
+.tile:focus-visible { outline: 3px solid #84adff; outline-offset: 2px; }
+.s-verified, .s-done { background: var(--ok); color: #fff; }
+.s-done { background: #3e9c79; }
+.s-checking { background: var(--accent); color: #fff; }
+.s-working { background: #f79009; color: #1d2330; }
+.s-open { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.s-attention { background: var(--bad); color: #fff; }
+.legend .sw.s-open { border: 1px solid #98a2b3; }
+.tile.s-working { animation: glow 1.4s ease-out infinite; }
+.tile.s-attention { animation: nudge 2.4s ease-in-out infinite; }
+.tile.pop { animation: pop .7s ease-out; }
+.tile.pop.s-verified::after { content: ""; position: absolute; inset: -2px; border-radius: 10px; border: 2px solid var(--ok); animation: ring .9s ease-out forwards; pointer-events: none; }
+@keyframes glow { from { box-shadow: 0 0 0 0 #f7900966; } to { box-shadow: 0 0 0 7px #f7900900; } }
+@keyframes nudge { 0%, 80%, 100% { transform: none; } 85% { transform: translateX(-2px); } 90% { transform: translateX(2px); } 95% { transform: translateX(-1px); } }
+@keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.09); } 100% { transform: scale(1); } }
+@keyframes ring { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(1.35); } }
+.tdetail { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.tdetail h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.tdetail p { margin: 0; line-height: 1.5; }
+.tdetail ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.45; }
+.chip { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; }
+.why { background: #c0104810; border: 1px solid #c0104840; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+.columns { margin-top: 18px; } .columns summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+.maphead { justify-content: space-between; gap: 14px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 14px; border: 0; background: var(--panel); color: var(--muted); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.mapwrap.wide { grid-template-columns: 1fr; }
+.graphscroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.graph { position: relative; }
+.gedges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.edge { fill: none; stroke-width: 1.5; }
+.edge.plan { stroke: #a4bcfd; } .edge.dep { stroke: var(--line); stroke-width: 1.5; }
+.edge.work, .edge.check, .edge.back { stroke-width: 2; stroke-dasharray: 6 8; animation: dash .9s linear infinite; }
+.edge.work { stroke: #f79009; } .edge.check { stroke: var(--accent); } .edge.back { stroke: var(--bad); stroke-width: 2.5; }
+.edge.attn { stroke: var(--bad); stroke-width: 2; stroke-dasharray: 3 5; }
+.packet.work { fill: #f79009; } .packet.check { fill: var(--accent); } .packet.back { fill: var(--bad); }
+@keyframes dash { to { stroke-dashoffset: -14; } }
+.gnode { position: absolute; box-sizing: border-box; font: inherit; font-size: 11px; font-weight: 600; line-height: 1.2; text-align: left;
+  border-radius: 7px; padding: 4px 8px; border: 1px solid transparent; cursor: pointer; overflow: hidden;
+  transition: background-color .6s, color .6s; }
+.gnode.on { box-shadow: 0 0 0 3px var(--ink); }
+.gnode.s-open { border-color: #98a2b3; }
+.gnode.s-working { animation: glow 1.4s ease-out infinite; } .gnode.pop { animation: pop .7s ease-out; }
+.gnode:focus-visible { outline: 3px solid #84adff; outline-offset: 2px; }
+.gcard { position: absolute; box-sizing: border-box; border-radius: 12px; padding: 10px 12px; font-size: 12px; line-height: 1.4;
+  display: flex; flex-direction: column; gap: 3px; background: var(--panel); border: 1px solid var(--line); }
+.gcard b { font-size: 13px; overflow-wrap: anywhere; }
+.gcard .kicker { font-size: 10px; font-weight: 700; letter-spacing: .06em; color: var(--muted); }
+.gcard.goal { border-style: dashed; }
+.gcard.lead { background: #1d2330; color: #fff; border-color: #1d2330; animation: think 2.4s ease-in-out infinite alternate; }
+.gcard.lead .kicker { color: #a4bcfd; }
+.gcard.ver { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border: 2px solid var(--accent); animation: think 2.4s ease-in-out infinite alternate; }
+.gcard.ver .kicker { color: var(--accent); }
+.gcard.worker { padding: 6px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gcard.worker div { overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+@keyframes think { from { box-shadow: 0 0 0 0 #6172f340; } to { box-shadow: 0 0 0 8px #6172f300; } }
+.glabel { position: absolute; font-size: 11px; font-weight: 600; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--panel)); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+@media (max-width: 900px) { .mapwrap { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) {
+  .tile, .mapbar span { transition: none; }
+  .tile.s-working, .tile.s-attention, .tile.pop, .tile.pop.s-verified::after, .feed .new,
+  .edge, .gnode, .gcard { animation: none !important; }
+}

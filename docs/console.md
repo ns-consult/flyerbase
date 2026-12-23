@@ -81,6 +81,47 @@ verifier's verdict and findings, and why a worker released it.
 
 ![A swarm with a lead and a verifier](assets/console-lead.png)
 
+### The map
+
+The swarm page opens with a map of the work. A swarm with a lead or a
+verifier shows it as a **graph**; the **tiles** view, one button away, is
+the default for the rest.
+
+The graph draws the run the way it runs. The lead, the **orchestrator**, is
+on the left, with lines to the tasks it planned; tasks sit in columns by
+`dependsOn`, so work flows left to right. The **verifier** is on the right.
+Workers holding a task sit below it. Moving lines are work happening now:
+orange from a worker to its task, blue from a handed-in task to the
+verifier, and red from the verifier back to a task it rejected, marked
+"sent back, try 2" (the count comes from the task's `attempts`). A red
+dashed line from the orchestrator marks a task that needs you.
+
+![The graph: orchestrator, tasks in dependency order, verifier, and a task sent back](assets/console-graph.png)
+
+In the tiles view there is one tile per task, grouped by
+the area in its brief (`brief.area`), else by the goal it belongs to. A
+sentence on top says where things stand, such as "11 of 18 verified. 2 being
+worked, 2 being checked. 1 needs you. At this pace, about 17 min left." The
+pace counts tasks finished in the last 30 minutes and says nothing until
+two have.
+
+| Tile | When |
+|---|---|
+| Verified | The verifier passed it (or Done, for a swarm without a verifier) |
+| Being checked | Handed in, waiting for the verifier |
+| Being worked | Claimed; the tile names the agent and glows |
+| Open | Nobody has it |
+| Needs you | It has an `attention` field, a worker released it as `spec_seems_wrong`, or it was rejected |
+
+Tiles change colour and pop as tasks move, and a verified tile rings once.
+A board change in the live feed redraws the map right away, without
+waiting for the 5 second refresh. Click a tile to see who has it, why it
+needs you and any suggested fix, the verdict and the release reason. With
+reduced motion turned on in the browser, nothing animates. The old board
+columns, with shared notes, are still under the map.
+
+![The task map: tiles by area, a task that needs you, and its detail](assets/console-map.png)
+
 Once a run is in a final phase, or its SwarmRun is deleted, the model
 gateway refuses every further model call in it, so agents still reacting to
 the goal stop spending. A run with `budget.tokens` is also capped by the
@@ -136,6 +177,64 @@ When a source can't be read (the Kubernetes API refuses a list, or a stream
 doesn't exist yet) the response carries an `errors` list and the rest of the
 page still shows.
 
+## On the internet
+
+With `console.public.url` set, the console can face the internet: anyone may
+look, and only its owners may change anything. The hosted demo runs it this
+way at [console.flyer-base.com](https://console.flyer-base.com).
+
+```yaml
+# flyerbase-env values
+console:
+  enabled: true
+  public:
+    url: https://console.example.com
+    issuer: https://id.example.com/realms/my-realm   # OpenID Connect issuer
+    clientId: flyerbase-console                       # a public client, PKCE
+    secretName: flyerbase-console-access
+```
+
+```sh
+# Owners never go in values or the repo: a Secret holds them.
+kubectl -n <env namespace> create secret generic flyerbase-console-access \
+  --from-file=owners=./owners.txt \
+  --from-literal=session-key="$(openssl rand -base64 48)"
+```
+
+The issuer needs a public client with redirect URI `{url}/auth/callback`. The
+chart makes no route: point the host at the `flyerbase-console` Service (the
+demo uses a Knative DomainMapping, `deploy/demo/console.yaml`).
+
+How it decides ([`internal/siteauth`](../internal/siteauth)):
+
+- Sign-in is the authorization code flow with PKCE, state and nonce. The ID
+  token's signature, issuer, audience and expiry are checked, and its email
+  must be verified and on the owners list (compared without case).
+- Only then does the console set a session cookie: HttpOnly, Secure,
+  SameSite=Lax, HMAC-signed with `session-key`, 12 hours. Anyone else who
+  signs in is told the page is view-only for them, and nothing about them is
+  kept or logged. Every request checks the list again.
+- Every write (`POST`) needs the owner's session, as well as the
+  `X-Flyerbase-Console` header and the same origin. Visitors can't start
+  runs, so they can't cause model spend.
+- Without `public.url` nothing changes: the console stays inside the
+  cluster, everyone who reaches it may change things.
+
+What visitors see is cut down on the server, field by field, so a field added
+later stays hidden until it is listed in `internal/console/access.go`:
+
+| Shown | Hidden |
+|---|---|
+| Swarms, members, budgets and spend | Task data, results, briefs, findings, check output, release notes |
+| Task topic, role, status, times, plan links, verdict, release reason | People's ids: anyone who isn't one of the swarm's agents is "a person" |
+| Sessions: agent, turns, tokens, tool counts, outcome | Session end reasons |
+| Runs: phase, task counts, tokens, budget | Run goal text and status messages |
+| Services: name, kind, ready count, state | Namespace, service messages and URLs, read errors |
+
+At most 64 visitors' live feeds are open at once. `GET /api/overview` says
+who is looking: `"viewer": {"canWrite", "email" (owner only), "signInUrl",
+"signOutUrl"}`.
+
 ## Why not Headlamp or Grafana
 
 [Headlamp](https://headlamp.dev), the Kubernetes SIG UI project that replaced
@@ -151,8 +250,8 @@ not pods.
 
 1. An optional lead and an independent verifier on the Swarm, with
    `swarm.plan` and `swarm.verify` tools ([ADR-0015](adr/0015-swarm-runs.md)).
-2. Sign-in through the Auth API, so the console can be exposed and the
-   person launching a run is its author.
+2. The person launching a run as its author (sign-in is on, see
+   [On the internet](#on-the-internet)).
 3. Presence heartbeats, so a member that stopped answering shows before its
    lease runs out.
 4. A Headlamp plugin for SwarmRuns.

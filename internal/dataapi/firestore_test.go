@@ -157,3 +157,10 @@ func TestFirestoreRulesetQuery(t *testing.T) {
 		t.Errorf("bob sees %s, want posts/a,posts/c", got)
 	}
 }
+
+func TestVisibleMask(t *testing.T) {
+	got := visibleMask([]any{"published", "_fstypes", "_fstypes.published", "title"})
+	if fmt.Sprint(got) != "[published title]" {
+		t.Errorf("mask = %v", got)
+	}
+}

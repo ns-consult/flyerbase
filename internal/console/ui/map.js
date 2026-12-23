@@ -1,0 +1,277 @@
+// Task map for a swarm page: every task on the board as a tile, grouped by
+// area, coloured by where it is in its life, animated as it moves. Plain
+// DOM like app.js; every value from the API is set with textContent.
+"use strict";
+
+// One state per tile. "attention" wins over the others: a task can be open
+// and still need a person (a worker said its spec seems wrong, or the
+// desk set attention on it).
+const mapStates = {
+  attention: "Needs you",
+  working: "Being worked",
+  checking: "Being checked",
+  open: "Open",
+  done: "Done",
+  verified: "Verified",
+};
+const mapOrder = ["verified", "done", "checking", "working", "open", "attention"];
+
+function attentionOf(t) {
+  if (t.attention) return t.attention.reason || "needs a person";
+  if (t.release && t.release.reason === "spec_seems_wrong") return `${t.release.agent || "a worker"} says the spec seems wrong`;
+  if (t.status === "rejected") return "the verifier rejected it";
+  return "";
+}
+
+function mapState(t, spec) {
+  if (attentionOf(t)) return "attention";
+  switch (t.status) {
+    case "verified": return "verified";
+    case "claimed": return "working";
+    case "done": return spec.verify ? "checking" : "done";
+    default: return "open";
+  }
+}
+
+// isGoal: a run's goal document, or anything the lead has planned.
+const isGoal = (t) => t.id.startsWith("run-") || t.rounds > 0;
+
+function areaOf(t, goals) {
+  const a = (t.brief && t.brief.area) || (t.data && typeof t.data === "object" && t.data.area);
+  if (a) return String(a);
+  const g = t.parent && goals.get(t.parent);
+  return g ? g.topic || g.id : t.parent || (t.role ? `Role ${t.role}` : "Tasks");
+}
+
+// pace estimates time left from how fast tasks finished in the last 30
+// minutes. It says nothing until at least two have.
+function pace(tasks, spec, now) {
+  const finished = (t) => (t.status === "verified" || (!spec.verify && t.status === "done"));
+  const recent = tasks.filter((t) => finished(t) && now - new Date(t.updated).getTime() < 30 * 60e3);
+  const left = tasks.filter((t) => !finished(t)).length;
+  if (!left || recent.length < 2) return "";
+  const first = Math.min(...recent.map((t) => new Date(t.updated).getTime()));
+  const perMin = recent.length / Math.max(1, (now - first) / 60e3);
+  const mins = Math.ceil(left / perMin);
+  return mins < 90 ? `At this pace, about ${mins} min left.` : `At this pace, about ${Math.round(mins / 60)} h left.`;
+}
+
+function summaryLine(counts, total, paceText) {
+  if (!total) return "No tasks on the board yet. A run's goal shows up here as soon as the lead plans it.";
+  const done = counts.verified + counts.done;
+  const parts = [`${done} of ${total} ${counts.verified ? "verified" : "done"}.`];
+  const busy = [counts.working && `${counts.working} being worked`, counts.checking && `${counts.checking} being checked`,
+    counts.open && `${counts.open} open`].filter(Boolean);
+  if (busy.length) parts.push(busy.join(", ") + ".");
+  if (counts.attention) parts.push(`${counts.attention} ${counts.attention === 1 ? "needs" : "need"} you.`);
+  if (paceText) parts.push(paceText);
+  return parts.join(" ");
+}
+
+// TaskMap keeps what it showed last, so a tile whose state changed pops
+// once, and the picked tile stays picked across refreshes.
+class TaskMap {
+  constructor(spec) {
+    this.spec = spec;
+    this.seen = new Map(); // task id -> state shown last
+    this.picked = null;
+    // The graph is for swarms with a lead or a verifier; tiles otherwise.
+    this.view = spec.lead || spec.verify ? "graph" : "tiles";
+    this.root = el("section", { class: "taskmap" });
+  }
+
+  update(board) {
+    const now = Date.now();
+    const all = board.filter((t) => t.status !== "note");
+    const goals = new Map(all.filter(isGoal).map((t) => [t.id, t]));
+    const tasks = all.filter((t) => !isGoal(t));
+    const counts = Object.fromEntries(Object.keys(mapStates).map((k) => [k, 0]));
+    const groups = new Map();
+    for (const t of tasks) {
+      const st = mapState(t, this.spec);
+      counts[st]++;
+      const a = areaOf(t, goals);
+      if (!groups.has(a)) groups.set(a, []);
+      groups.get(a).push({ t, st });
+    }
+    if (this.picked && !tasks.some((t) => t.id === this.picked)) this.picked = null;
+    if (!this.picked) {
+      const first = tasks.find((t) => mapState(t, this.spec) === "attention") || tasks.find((t) => t.status === "claimed");
+      this.picked = first ? first.id : null;
+    }
+
+    const fresh = new Set();
+    for (const { t, st } of [...groups.values()].flat()) {
+      const before = this.seen.get(t.id);
+      if (before && before !== st) fresh.add(t.id);
+      this.seen.set(t.id, st);
+    }
+
+    const legend = el("div", { class: "legend" }, mapOrder.filter((k) => counts[k] || k !== "done").map((k) =>
+      el("span", {}, el("i", { class: "sw s-" + k, "aria-hidden": "true" }), `${mapStates[k]} ${counts[k]}`)));
+    const total = tasks.length;
+    const finished = counts.verified + counts.done;
+    const bar = el("div", { class: "mapbar", role: "img", "aria-label": `${finished} of ${total} finished` },
+      mapOrder.filter((k) => counts[k]).map((k) => { const s = el("span", { class: "s-" + k }); s.style.width = (100 * counts[k] / total) + "%"; return s; }));
+
+    // Tiles keep their place as they change: oldest posted first.
+    const key = (x) => x.t.postedAt || x.t.id;
+    for (const items of groups.values()) items.sort((a, b) => key(a).localeCompare(key(b)));
+    const areas = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const grid = el("div", { class: "areas" }, areas.map(([name, items]) => {
+      const fin = items.filter((x) => x.st === "verified" || x.st === "done").length;
+      return el("div", { class: "area" },
+        el("h4", {}, name, el("span", { text: `${fin} of ${items.length}` })),
+        el("div", { class: "tiles" }, items.map(({ t, st }) => {
+          const who = st === "working" && t.claim ? t.claim.agent : st === "attention" ? "needs you" : mapStates[st].toLowerCase();
+          const b = el("button", { type: "button", class: `tile s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
+            "aria-pressed": this.picked === t.id ? "true" : "false", title: `${t.topic || t.id}: ${mapStates[st]}` },
+            el("b", { text: t.topic || t.id }), el("span", { text: who }));
+          b.addEventListener("click", () => { this.picked = t.id; this.update(board); });
+          return b;
+        })));
+    }));
+
+    this.names = new Map(all.map((t) => [t.id, t.topic || t.id]));
+    const sel = tasks.find((t) => t.id === this.picked);
+    const toggle = el("div", { class: "seg", role: "group", "aria-label": "View" }, [["graph", "Graph"], ["tiles", "Tiles"]].map(([k, label]) => {
+      const b = el("button", { type: "button", "aria-pressed": this.view === k ? "true" : "false", text: label });
+      b.addEventListener("click", () => { this.view = k; this.update(board); });
+      return b;
+    }));
+    const body = !total ? el("div", { class: "empty", text: "Nothing to show yet." }) :
+      this.view === "graph" ? this.graph(tasks, goals, fresh, board) : grid;
+    this.root.replaceChildren(
+      el("p", { class: "mapsum", text: summaryLine(counts, total, pace(tasks, this.spec, now)) }),
+      total ? bar : null,
+      total ? el("div", { class: "row maphead" }, toggle, legend) : null,
+      el("div", { class: "mapwrap" + (this.view === "graph" ? " wide" : "") }, body, sel ? this.detail(sel) : null));
+  }
+
+  // graph draws the run as the backend runs it: the lead (orchestrator)
+  // plans tasks in dependency order, workers pull them, and every hand-in
+  // goes to the verifier, which passes it or sends it back for another try.
+  graph(tasks, goals, fresh, board) {
+    const NS = "http://www.w3.org/2000/svg";
+    const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+    const ids = new Set(tasks.map((t) => t.id));
+    const deps = (t) => (t.dependsOn || []).filter((d) => ids.has(d) && d !== t.id);
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const memo = new Map();
+    const depth = (t, seen = new Set()) => {
+      if (memo.has(t.id)) return memo.get(t.id);
+      if (seen.has(t.id)) return 0; // a cycle: draw it flat rather than loop
+      seen.add(t.id);
+      const d = deps(t).length ? 1 + Math.max(...deps(t).map((x) => depth(byId.get(x), seen))) : 0;
+      memo.set(t.id, d);
+      return d;
+    };
+    const PER = 8, NW = 140, NH = 40, GAP = 10, COLW = 162;
+    const levels = [];
+    for (const t of [...tasks].sort((a, b) => (a.postedAt || a.id).localeCompare(b.postedAt || b.id))) {
+      const d = depth(t);
+      (levels[d] = levels[d] || []).push(t);
+    }
+    const cols = [];
+    for (const lv of levels.filter(Boolean)) for (let i = 0; i < lv.length; i += PER) cols.push(lv.slice(i, i + PER));
+    const left = 210, colsW = cols.length * COLW;
+    const lead = this.spec.lead && this.spec.lead.agent, verifier = this.spec.verify && this.spec.verify.agent;
+    const W = left + colsW + (verifier ? 200 : 20);
+    const rows = Math.max(...cols.map((c) => c.length));
+    const workers = [...new Set(tasks.filter((t) => t.status === "claimed" && t.claim && t.claim.agent).map((t) => t.claim.agent))].slice(0, 8);
+    const top = 20, H = top + rows * (NH + GAP) + (workers.length ? 110 : 20);
+    const pos = new Map();
+    cols.forEach((c, ci) => {
+      const y0 = top + ((rows - c.length) * (NH + GAP)) / 2;
+      c.forEach((t, i) => pos.set(t.id, { x: left + ci * COLW, y: y0 + i * (NH + GAP) }));
+    });
+    const midY = top + (rows * (NH + GAP)) / 2;
+    const leadOut = { x: 190, y: midY };
+    const ver = { x: left + colsW + 18, y: midY };
+    const wpos = new Map(workers.map((w, i) => [w, { x: left + i * (COLW - 5), y: H - 70 }]));
+    const curve = (x1, y1, x2, y2) => { const k = Math.max(30, Math.abs(x2 - x1) / 2) * (x2 >= x1 ? 1 : -1); return `M${x1} ${y1} C${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2} ${y2}`; };
+    const up = (x1, y1, x2, y2) => `M${x1} ${y1} C${x1} ${y1 - 70}, ${x2} ${y2 + 70}, ${x2} ${y2}`;
+    const svg = svgEl("svg", { width: W, height: H, class: "gedges", "aria-hidden": "true" });
+    const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const edge = (d, cls, packet) => {
+      svg.append(svgEl("path", { d, class: "edge " + cls }));
+      if (packet && motion) {
+        const c = svgEl("circle", { r: 4.5, class: "packet " + cls });
+        c.append(svgEl("animateMotion", { dur: "1.8s", repeatCount: "indefinite", path: d }));
+        svg.append(c);
+      }
+    };
+    const box = el("div", { class: "graph" });
+    box.style.width = W + "px"; box.style.height = H + "px";
+    const labels = [];
+    for (const t of tasks) {
+      const p = pos.get(t.id), st = mapState(t, this.spec);
+      if (!deps(t).length && lead) edge(curve(leadOut.x, leadOut.y, p.x, p.y + NH / 2), "plan");
+      for (const d of deps(t)) { const q = pos.get(d); edge(curve(q.x + NW, q.y + NH / 2, p.x, p.y + NH / 2), "dep"); }
+      const holder = st === "working" && t.claim && wpos.get(t.claim.agent);
+      if (holder) edge(up(holder.x + NW / 2, holder.y, p.x + NW / 2, p.y + NH), "work", true);
+      if (st === "checking" && verifier) edge(curve(p.x + NW, p.y + NH / 2, ver.x, ver.y), "check", true);
+      // Public views drop the verdict but keep the attempts count.
+      const sentBack = verifier && (t.attempts > 0 || (t.verification && t.verification.verdict === "rejected")) && (t.status === "open" || t.status === "claimed");
+      if (sentBack) {
+        edge(`M${ver.x} ${ver.y + 40} C${ver.x - 60} ${ver.y + 120}, ${p.x + NW + 80} ${p.y + NH + 40}, ${p.x + NW} ${p.y + NH - 8}`, "back", true);
+        const l = el("div", { class: "glabel", text: `sent back, try ${(t.attempts || 1) + 1}` });
+        l.style.left = (p.x + NW - 30) + "px"; l.style.top = (p.y + NH + 2) + "px";
+        labels.push(l);
+      }
+      if (st === "attention" && lead) edge(curve(leadOut.x, leadOut.y + 50, p.x, p.y + NH / 2), "attn");
+    }
+    const nodes = tasks.map((t) => {
+      const p = pos.get(t.id), st = mapState(t, this.spec);
+      const b = el("button", { type: "button", class: `gnode s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
+        title: `${t.topic || t.id}: ${mapStates[st]}`, "aria-pressed": this.picked === t.id ? "true" : "false", text: t.topic || t.id });
+      b.style.left = p.x + "px"; b.style.top = p.y + "px"; b.style.width = NW + "px"; b.style.height = NH + "px";
+      b.addEventListener("click", () => { this.picked = t.id; this.update(board); });
+      return b;
+    });
+    const card = (cls, kicker, name, lines, x, y, w) => {
+      const c = el("div", { class: "gcard " + cls }, el("div", { class: "kicker", text: kicker }), el("b", { text: name }), lines.map((l) => el("div", { text: l })));
+      c.style.left = x + "px"; c.style.top = y + "px"; c.style.width = w + "px";
+      return c;
+    };
+    const goal = [...goals.values()][0];
+    const verified = tasks.filter((t) => t.status === "verified").length;
+    const back = tasks.filter((t) => t.attempts > 0 || (t.verification && t.verification.verdict === "rejected")).length;
+    const checking = tasks.filter((t) => mapState(t, this.spec) === "checking").length;
+    const cards = [
+      goal && card("goal", "GOAL", goal.topic || goal.id, [], 0, Math.max(0, midY - 150), 190),
+      lead && card("lead", "ORCHESTRATOR", lead, [goal && goal.rounds ? `Planned ${tasks.length} tasks in ${goal.rounds} round${goal.rounds > 1 ? "s" : ""}` : `${tasks.length} tasks on the board`,
+        "Replans when work is rejected or released"], 0, midY - 50, 190),
+      verifier && card("ver", "VERIFIER", verifier, [checking ? `Checking ${checking} hand-in${checking > 1 ? "s" : ""}` : "Waiting for hand-ins",
+        `${verified} passed, ${back} sent back`], ver.x, midY - 60, 170),
+      ...workers.map((w) => { const p = wpos.get(w); const on = tasks.find((t) => t.status === "claimed" && t.claim && t.claim.agent === w);
+        return card("worker", "WORKER", w, [on ? "on " + (on.topic || on.id) : ""], p.x, p.y, NW); }),
+    ].filter(Boolean);
+    box.append(svg, ...cards, ...nodes, ...labels);
+    return el("div", { class: "graphscroll" }, box);
+  }
+
+  detail(t) {
+    const st = mapState(t, this.spec);
+    const why = attentionOf(t);
+    const fix = t.attention && t.attention.suggestedFix;
+    const v = t.verification;
+    const lines = [
+      t.claim && t.status === "claimed" && `${t.claim.agent} has it; lease ends ${ago(t.claim.expiresAt)}`,
+      t.attempts && `${t.attempts} earlier ${t.attempts > 1 ? "tries" : "try"} sent back by the verifier`,
+      t.dependsOn && t.dependsOn.length && `Waits for ${t.dependsOn.map((d) => this.names.get(d) || d).join(", ")}`,
+      t.brief && t.brief.boundaries && `Boundaries: ${t.brief.boundaries}`,
+      v && `${v.verdict} by ${v.agent}${v.findings ? ": " + String(v.findings).slice(0, 300) : ""}`,
+      t.release && `Released by ${t.release.agent}: ${t.release.reason}${t.release.details ? ", " + String(t.release.details).slice(0, 300) : ""}`,
+      `Last change ${ago(t.updated)}${t.author ? ", posted by " + t.author : ""}`,
+    ].filter(Boolean);
+    const brief = t.brief && (t.brief.objective || t.brief.goal);
+    return el("aside", { class: "tdetail", "aria-live": "polite" },
+      el("div", { class: "row" }, el("span", { class: "chip s-" + st, text: mapStates[st] }), t.role && el("span", { class: "muted", text: "role " + t.role })),
+      el("h3", { text: t.topic || t.id }),
+      brief && el("p", { class: "muted", text: String(brief) }),
+      why && el("div", { class: "why" }, el("b", { text: "Why it needs you" }), el("span", { text: why }), fix && el("span", { text: "Suggested fix: " + fix })),
+      el("ul", {}, lines.map((l) => el("li", { text: l }))),
+      t.result != null && el("div", { class: "mono muted", text: JSON.stringify(t.result).slice(0, 240) }));
+  }
+}

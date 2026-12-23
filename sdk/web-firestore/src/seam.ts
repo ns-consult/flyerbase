@@ -1,6 +1,7 @@
 // seam: the one place an app decides, per slice, whether reads and writes
 // go to Firestore or Flyerbase (docs/migrating-from-firebase.md, stage 1).
 import { newId } from "@flyerbase/web";
+import type { FilterShape } from "@flyerbase/web";
 import type { Batch, CollRef, Data, DataStore, DocRef, DocSnap, ListenOptions, QueryRef, QuerySnap, Tx, Unsubscribe, WhereOp, WriteAck, WriteOptions } from "./store.js";
 
 export interface SeamOptions {
@@ -98,8 +99,10 @@ class SplitDoc implements DocRef {
 
 class SplitQuery implements QueryRef {
   constructor(readonly q: QueryRef) {}
-  where(field: string, op: WhereOp, value: unknown): QueryRef {
-    return new SplitQuery(this.q.where(field, op, value));
+  where(field: string, op: WhereOp, value: unknown): QueryRef;
+  where(f: FilterShape): QueryRef;
+  where(f: string | FilterShape, op?: WhereOp, value?: unknown): QueryRef {
+    return new SplitQuery(typeof f === "string" ? this.q.where(f, op!, value) : this.q.where(f));
   }
   orderBy(field: string, direction?: "asc" | "desc"): QueryRef {
     return new SplitQuery(this.q.orderBy(field, direction));

@@ -17,7 +17,7 @@ action get, list appliesTo {
   context: RequestContext,
 };
 action create, update, delete appliesTo {
-  principal: [User],
+  principal: [User, Guest],
   resource: [Doc],
   context: RequestContext,
 };

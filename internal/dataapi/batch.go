@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -258,7 +256,7 @@ func batchOp(w BatchWrite, expect uint64) (writeOp, error) {
 	case "update":
 		mask := w.UpdateMask
 		if len(mask) == 0 && len(w.Transforms) == 0 {
-			mask = slices.Sorted(maps.Keys(w.Data))
+			mask = topFields(w.Data)
 		}
 		return writeOp{kind: event.DocumentUpdated, data: w.Data, mask: mask, transforms: w.Transforms, expect: expect}, nil
 	case opMerge:

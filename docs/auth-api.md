@@ -232,8 +232,9 @@ Firebase uid keep working:
 ### Calling services with Firebase ID tokens
 
 An app that keeps Firebase Authentication can send its Firebase ID token
-straight to the Data API and realtime gateway, with no exchange at the Auth API
-first. That is what an unchanged Firebase SDK does against the
+straight to the Data API, realtime gateway, Storage API, messaging and config
+(`flyerbase-data`, `-realtime`, `-storage`, `-messaging`, `-config`; they share
+the flags below), with no exchange at the Auth API first. That is what an unchanged Firebase SDK does against the
 Firestore-compatible endpoint. Start the service with
 `-firebase-project=<Firebase project id>` (it needs `-issuer` too, since
 Flyerbase tokens keep working). The service then verifies the token the way
@@ -269,7 +270,7 @@ component ([edge](edge.md#tokens)).
 #### App Check
 
 With `-firebase-app-check=<Firebase project number>` (the number, not the id),
-the Data API and realtime verify the Firebase App Check token that Firebase SDKs
+the same services verify the Firebase App Check token that Firebase SDKs
 send in the `X-Firebase-AppCheck` header: RS256 with one of Google's App Check
 keys, `iss` `https://firebaseappcheck.googleapis.com/<project number>`, `aud`
 containing `projects/<project number>`, and `exp`. The app id it proves goes to
