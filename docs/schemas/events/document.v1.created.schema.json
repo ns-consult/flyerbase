@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://flyerbase.dev/schemas/events/document.v1.created.schema.json",
   "title": "dev.flyerbase.document.v1.created data",
-  "description": "A document was created. new holds its fields.",
+  "description": "A document was created. new holds its fields. types, when present, names the Firestore types of values in new (ADR-0016).",
   "type": "object",
   "required": [
     "new"
@@ -24,6 +24,19 @@
         "minLength": 1
       },
       "description": "The dotted field paths an update named."
+    },
+    "types": {
+      "type": "object",
+      "description": "The Firestore types of values in new that are not plain JSON (ADR-0016): field path to timestamp, bytes, reference, geopoint or double.",
+      "additionalProperties": {
+        "enum": [
+          "timestamp",
+          "bytes",
+          "reference",
+          "geopoint",
+          "double"
+        ]
+      }
     }
   }
 }

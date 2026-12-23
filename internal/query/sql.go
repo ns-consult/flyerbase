@@ -365,7 +365,7 @@ func (c constant) sql(*builder) (string, error) {
 }
 
 // Compiled is a query ready to run. Rows have columns path, data, seq,
-// create_time, update_time, then one JSON value per order field (OrderBy: the
+// create_time, update_time, types, then one JSON value per order field (OrderBy: the
 // query's FieldOrders), which make up the next cursor with the path.
 type Compiled struct {
 	SQL     string
@@ -433,7 +433,7 @@ func compileParts(q Query, extra Pred) (parts, error) {
 		desc bool
 	}
 	var keys []key
-	cols := []string{"path", "data", "seq", "create_time", "update_time"}
+	cols := []string{"path", "data", "seq", "create_time", "update_time", "types"}
 	fields := q.FieldOrders()
 	for _, o := range fields {
 		x, _ := fieldExpr(o.Field)

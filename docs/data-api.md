@@ -312,6 +312,19 @@ order.
   or `null` for the array transforms. The rules see the transformed document,
   and the update mask they and the event get is the set of top-level fields
   touched, as Firestore's `affectedKeys()`.
+- **Value types** ([ADR-0016](adr/0016-firestore-value-types.md)). A write may
+  carry `types`, naming by field path the values that are not plain JSON:
+  `{"createdAt": "timestamp", "photo": "bytes", "owner": "reference", "at":
+  "geopoint", "price": "double", "log.1": "timestamp"}` (array positions are
+  bare numbers). Values keep canonical encodings: a timestamp is UTC RFC 3339
+  with six fraction digits, bytes are standard base64, a reference is a
+  document path, a geopoint is `{"latitude", "longitude"}`. A `create` or `set`
+  replaces the document's map; an `update` or `merge` keeps the entries its
+  mask doesn't touch and takes the write's for what it does (an entry outside
+  the mask is a 400). A `serverTimestamp` types its field. An entry that names
+  no value, or one of the wrong shape, is a 400. Documents carry `types` on
+  reads and queries, and events in their data; rules, filters and indexes never
+  see it.
 - **All or nothing.** Every write is authorized as it would be alone. If any is
   denied, invalid or out of date, nothing is written. The events are appended
   with JetStream atomic batch publish (NATS 2.12+), so the log holds all of them,

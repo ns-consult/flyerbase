@@ -124,7 +124,7 @@ func (a *API) Search(ctx context.Context, p Principal, r SearchRequest) (_ Searc
 			}
 			return SearchResult{}, err
 		}
-		out.Documents = append(out.Documents, SearchHit{Doc: Doc{Path: h.Path, Data: d.Data, Version: a.apiVersion(h.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime}, Distance: h.Distance})
+		out.Documents = append(out.Documents, SearchHit{Doc: Doc{Path: h.Path, Data: d.Data, Version: a.apiVersion(h.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types}, Distance: h.Distance})
 	}
 	span.SetAttributes(attribute.Int("flyerbase.candidates", len(hits)), attribute.Int("flyerbase.results", len(out.Documents)))
 	return out, nil
