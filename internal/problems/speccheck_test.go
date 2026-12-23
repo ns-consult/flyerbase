@@ -206,6 +206,20 @@ func TestSpecCheckFakeThatPasses(t *testing.T) {
 	}
 }
 
+// A fake the dependencies gate refuses tests nothing, like one out of
+// scope.
+func TestSpecCheckFakeWithADependency(t *testing.T) {
+	t.Parallel()
+	task := mappedTask()
+	task.Spec.AllowedPaths = append(task.Spec.AllowedPaths, "go.mod")
+	f := newFixture(t, task, nil)
+	dep := f.patch(edits(map[string]string{"calc/calc.go": stubAdd, "go.mod": "module example.com/fixture\n\ngo 1.22\n\nrequire example.com/dep v1.0.0\n"}))
+	card := f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "dep", Patch: dep}}})
+	if !slices.Equal(kinds(card), []string{"fake-untested dep"}) || card.Fakes[0].Gate != GateDependencies {
+		t.Fatalf("findings %v, fakes %+v", kinds(card), card.Fakes)
+	}
+}
+
 // A must-pass test that already passes, or doesn't exist, blocks the lock.
 func TestSpecCheckMustPass(t *testing.T) {
 	t.Parallel()

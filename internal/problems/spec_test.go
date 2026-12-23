@@ -137,6 +137,8 @@ func TestLoadRefuses(t *testing.T) {
 		"bad clause id":           func(x *Task) { x.Spec.Brief.DoneWhen[0].ID = "Sum It" },
 		"clause id twice":         func(x *Task) { x.Spec.Brief.DoneWhen = append(x.Spec.Brief.DoneWhen, x.Spec.Brief.DoneWhen[0]) },
 		"clause names a non-test": func(x *Task) { x.Spec.Brief.DoneWhen[0].Tests = []string{"Add"} },
+		"bad dependency":          func(x *Task) { x.Spec.AllowDependencies = []string{"golang.org/x/... and more"} },
+		"short holdout pin":       func(x *Task) { x.Spec.Tests.Holdout = "abc" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -56,6 +56,10 @@ type Input struct {
 	// Protected are more globs no hand-in may change, on top of the spec's
 	// own: in CI, the directory that holds every task spec.
 	Protected []string
+	// Holdout is the spec's pinned holdout, when the check has it. Its
+	// hidden tests run in a fresh checkout once every other gate passed,
+	// and only HoldoutReport says which ran and how.
+	Holdout *LoadedHoldout
 }
 
 // Check runs the gates in order and returns the verdict. An error means
@@ -64,8 +68,10 @@ type Input struct {
 //
 // The gates: the patch applies to a clean checkout of the base; it changes
 // only allowed paths and no protected one, adds no symlink and no
-// submodule; then, with the locked tests copied in, every must-pass test
-// reports passed and every other test in the tested packages keeps passing.
+// submodule; it adds or changes no dependency the spec doesn't allow;
+// then, with the locked tests copied in, every must-pass test reports
+// passed and every other test in the tested packages keeps passing; and,
+// when the check has the spec's holdout, its hidden tests pass too.
 func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	now := c.Now
 	if now == nil {
@@ -88,6 +94,18 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		return nil, err
 	}
 	v.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
+	var hidden [][]byte
+	if in.Holdout != nil {
+		if err := in.Spec.holds(*in.Holdout); err != nil {
+			return nil, err
+		}
+		if hidden, err = in.Holdout.files(); err != nil {
+			return nil, err
+		}
+	}
+	if pin := in.Spec.Spec.Tests.Holdout; pin != "" {
+		v.Holdout = &HoldoutDigest{SHA256: pin}
+	}
 
 	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-check-")
 	if err != nil {
@@ -162,27 +180,55 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	}
 	v.add(Gate{Name: GateScope, Passed: true})
 
+	// Gate 3: no dependency changes the task doesn't allow. Still nothing
+	// the hand-in brought has run.
+	refused, err := c.dependencies(ctx, work, in.Spec, changes)
+	if err != nil {
+		return nil, err
+	}
+	if len(refused) > 0 {
+		v.add(Gate{Name: GateDependencies, Detail: dependencyDetail(refused)})
+		return v, nil
+	}
+	v.add(Gate{Name: GateDependencies, Passed: true})
+
 	// The locked tests go in over whatever is there.
 	if err := writeLocked(work, in.Spec, locked); err != nil {
 		return nil, err
 	}
 
-	// Gates 3 and 4 come from one go test run.
+	// Gates 4 and 5 come from one go test run.
 	o, err := c.goTest(ctx, in.Spec, work, tmp, genv)
 	if err != nil {
 		return nil, err
 	}
 	o.judge(in.Spec, v)
+
+	// Gate 6: the hidden tests pass too. They run only for a hand-in that
+	// passed everything else, so a task's holdout judges as few hand-ins
+	// as it can.
+	if in.Holdout != nil && v.Passed {
+		if err := c.runHoldout(ctx, in, v, repo, patch, tmp, genv, locked, hidden); err != nil {
+			return nil, err
+		}
+	}
 	return v, nil
 }
 
-// checkout adds a detached worktree of commit under tmp. done removes it.
+// checkout adds a detached worktree of commit at tmp/work. done removes
+// it.
 func (c Checker) checkout(ctx context.Context, repo, commit, tmp string) (work string, done func(), err error) {
 	work = filepath.Join(tmp, "work")
+	done, err = c.checkoutAt(ctx, repo, commit, work)
+	return work, done, err
+}
+
+// checkoutAt adds a detached worktree of commit at work. done removes it.
+func (c Checker) checkoutAt(ctx context.Context, repo, commit, work string) (done func(), err error) {
 	if _, err := c.git(ctx, repo, nil, "worktree", "add", "--quiet", "--detach", work, commit); err != nil {
-		return "", nil, fmt.Errorf("checkout of %s: %w", commit, err)
+		return nil, fmt.Errorf("checkout of %s: %w", commit, err)
 	}
-	return work, func() {
+	return func() {
 		bg := context.WithoutCancel(ctx)
 		_, _ = c.git(bg, repo, nil, "worktree", "remove", "--force", work)
 		_, _ = c.git(bg, repo, nil, "worktree", "prune")
@@ -201,6 +247,16 @@ func writeLocked(work string, spec Loaded, locked [][]byte) error {
 
 // goTest runs the spec's packages once in work.
 func (c Checker) goTest(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars) (outcome, error) {
+	return c.runTests(ctx, work, tmp, genv, testPackages(spec), spec.Timeout, "", true)
+}
+
+// runTests runs go test once in work on pkgs, with each test binary
+// allowed timeout. A run pattern limits the tests to those it matches;
+// with inventory, the outcome also lists the tests each package's test
+// files declare, so a test that never reports is caught.
+func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars, pkgs []string, timeout time.Duration,
+	run string, inventory bool,
+) (outcome, error) {
 	env, err := c.testEnv(genv, tmp)
 	if err != nil {
 		return outcome{}, err
@@ -209,13 +265,19 @@ func (c Checker) goTest(ctx context.Context, spec Loaded, work, tmp string, genv
 	if err != nil {
 		return outcome{}, fmt.Errorf("the base has no go.mod at its root: %w", err)
 	}
-	pkgs := testPackages(spec)
-	declared := c.listTests(ctx, work, env, pkgs)
+	var declared map[string][]string
+	if inventory {
+		declared = c.listTests(ctx, work, env, pkgs)
+	}
 
-	limit := spec.Timeout + buildAllowance
+	limit := timeout + buildAllowance
 	rctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	args := append([]string{"test", "-json", "-count=1", "-timeout", spec.Timeout.String()}, pkgs...)
+	args := []string{"test", "-json", "-count=1", "-timeout", timeout.String()}
+	if run != "" {
+		args = append(args, "-run", run)
+	}
+	args = append(args, pkgs...)
 	cmd := exec.CommandContext(rctx, firstOf(c.Go, "go"), args...)
 	// WaitDelay also bounds the wait for output from a process a test
 	// started and left behind, which may hold go test's stdout open.
@@ -247,10 +309,9 @@ func (c Checker) goTest(ctx context.Context, spec Loaded, work, tmp string, genv
 	if res.err != nil {
 		return outcome{}, fmt.Errorf("reading go test output: %w", res.err)
 	}
-	run := res.run
 	o := outcome{
-		mod: modulePath(gomod), run: run, declared: declared, stderr: stderr.String(),
-		timeout: spec.Timeout,
+		mod: modulePath(gomod), run: res.run, declared: declared, stderr: stderr.String(),
+		timeout: timeout,
 	}
 	if errors.Is(rctx.Err(), context.DeadlineExceeded) {
 		o.killedAfter = limit

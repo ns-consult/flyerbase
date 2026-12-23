@@ -230,7 +230,7 @@ func TestCheckPassesAFix(t *testing.T) {
 	}
 	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
 	v := f.check(Input{Patch: patch})
-	if !v.Passed || gateNames(v) != "apply,scope,must-pass,keep-passing" {
+	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing" {
 		t.Fatalf("verdict %+v", v)
 	}
 	if len(v.Tests) != 1 || v.Tests[0] != (TestResult{Package: "./calc", Test: "TestAdd", Result: "pass", Elapsed: v.Tests[0].Elapsed}) {

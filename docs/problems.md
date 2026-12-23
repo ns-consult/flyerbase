@@ -63,9 +63,11 @@ spec:
 | `spec.base` | The commit the spec was written against, used when a check names no base. |
 | `spec.allowedPaths` | The only paths a hand-in may change. Slash-separated globs where `*` matches within one segment and a `**` segment matches any number of directories. |
 | `spec.protectedPaths` | Paths no hand-in may change, on top of the defaults below. |
+| `spec.allowDependencies` | The modules and packages a hand-in may add to a `go.mod` or a `package.json`, or change the version of: a name, or `name/...` for the name and everything under it, such as `golang.org/x/...` or `@types/...`. By default a hand-in changes no dependency. |
 | `spec.tests.files` | The locked test files: where each goes in the repository (`path`), where its locked content lives relative to the spec file (`source`), and its `sha256`. |
 | `spec.tests.mustPass` | Tests that must report passed, by package. A subtest is `TestName/subtest`. |
 | `spec.tests.keepPassing` | Package patterns, such as `./internal/erasure/...`, whose tests must keep passing. The must-pass packages are always tested in full. |
+| `spec.tests.holdout` | The sha256 of the task's [holdout](#holdouts): hidden tests that live outside the repository. |
 | `spec.tests.runner`, `spec.tests.image` | The runner (`go`, the only one so far) and the image a sandboxed check runs in. A local check records the image and uses your toolchain. |
 | `spec.timeout` | How long each test binary may run (`go test -timeout`), 10m by default and at most 1h. |
 
@@ -96,6 +98,7 @@ stderr:
 hand-in for erase-retry-backoff failed (base 0a7af21c51e2, patch 9f2d4c1be7a0)
   apply         passed
   scope         passed
+  dependencies  passed
   must-pass     failed: ./internal/erasure TestWorkerGivesUp failed
   keep-passing  passed
 ```
@@ -108,7 +111,8 @@ to the tests' environment (a test database's address, say), and
 `-runner ci` records where the check ran. `-protect GLOB` protects more paths
 than the spec does, `-markdown FILE` adds a summary of the verdict to a file
 such as `$GITHUB_STEP_SUMMARY`, and `-annotate` prints a GitHub Actions error
-for each failed gate.
+for each failed gate. `-holdout FILE` runs the spec's [holdout](#holdouts) too,
+and `-holdout-report FILE` writes what its hidden tests did.
 
 ## Hand-ins as pull requests
 
@@ -183,16 +187,28 @@ it.
 2. **scope**: every changed path is allowed and none is protected, and the
    hand-in adds no symlink and changes no submodule. Nothing the hand-in
    brought has run yet.
-3. The locked test files are written into the checkout, without following a
+3. **dependencies**: in each `go.mod` the hand-in changes, it adds or changes
+   no requirement, replacement or exclusion of a module the spec's
+   `allowDependencies` doesn't name, and ignores no directory: an `ignore`
+   line would hide packages from patterns such as `./...`. In each
+   `package.json`, it adds or changes no package in `dependencies`,
+   `devDependencies`, `optionalDependencies`, `peerDependencies`, `overrides`
+   or `resolutions` that the spec doesn't name. A file that no longer parses
+   fails the gate. Lock files aren't read: keep them out of `allowedPaths`
+   unless the task is to change dependencies. Still nothing the hand-in
+   brought has run.
+4. The locked test files are written into the checkout, without following a
    symlink on the way.
-4. **must-pass**: each must-pass test reports passed. A failure, a skip, a
+5. **must-pass**: each must-pass test reports passed. A failure, a skip, a
    timeout, a build failure or no result at all fails the hand-in. A skip
    doesn't count: a test that skips for want of a database the check didn't
    provide hasn't passed.
-5. **keep-passing**: every other test in the tested packages passes, each
+6. **keep-passing**: every other test in the tested packages passes, each
    package builds and finishes, and every test the packages' test files
    declare reports a result. That last part catches a hand-in that makes the
    test binary exit before the tests run.
+7. **holdout**: when the check has the spec's holdout and every gate before
+   passed, the hidden tests pass too. See [Holdouts](#holdouts).
 
 Both test gates come from one `go test -json` run in a scrubbed environment:
 `HOME` and `TMPDIR` point into the check's own directory, nothing from your
@@ -223,6 +239,7 @@ it again and get the same answer:
   "gates": [
     {"name": "apply", "passed": true},
     {"name": "scope", "passed": true},
+    {"name": "dependencies", "passed": true},
     {"name": "must-pass", "passed": false, "detail": "./internal/erasure TestWorkerGivesUp failed"},
     {"name": "keep-passing", "passed": true}
   ],
@@ -240,7 +257,59 @@ it again and get the same answer:
 A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
 reported), `timeout` or `build-failed`, and its output is kept for anything
 but a pass. `failedPackages` lists packages that failed for a reason other
-than a must-pass test.
+than a must-pass test. When the spec pins a holdout, `holdout` gives its
+hash and says whether the hidden tests ran and passed, and nothing more.
+
+## Holdouts
+
+A holdout is a task's hidden tests: test files the people who hand in never
+see, and the tests to run from them. A hand-in written to pass the locked
+tests and nothing else (an answer hard-coded for the tests' inputs, say)
+passes every gate the contributor can see and fails the hidden tests. The
+holdout lives outside the repository, and the spec pins it by the sha256 of
+its file, so the person who locks the spec locks its holdout too:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTaskHoldout
+metadata:
+  name: erase-retry-backoff   # the task's name
+spec:
+  files:
+  - path: internal/erasure/backoff_hidden_test.go
+    source: hidden/backoff_test.go   # relative to this file
+    sha256: 9c1e…
+  tests:
+  - package: ./internal/erasure
+    tests: [TestWorkerBacksOffAtScale]
+```
+
+```sh
+flyerbase problems check -spec task.yaml -head my-fix \
+  -holdout holdout.yaml -holdout-report hidden.json
+```
+
+- **Hidden files go where no hand-in can write.** Each has to be a protected
+  path, such as a `_test.go` file, and can't be a locked test's path.
+- **They run last, and in a fresh checkout.** The hidden tests run only for a
+  hand-in that passed every other gate, in a new checkout of the base with
+  the hand-in applied and the locked tests copied in. The hand-in's code ran
+  in the first checkout and could have changed it.
+- **The verdict says as little as it can.** It says only whether the hidden
+  tests ran and passed. The holdout gate's detail is "a hidden test didn't
+  pass" whatever failed. Which tests ran, their results and their output go
+  only to `-holdout-report`, which is written with mode 0600. The report is
+  `null` when the hidden tests didn't run. It is for the problem's owner and
+  lockers, never for the contributor: anyone who saw it could write a
+  hand-in that passes those tests and nothing else.
+- **A holdout judges few hand-ins.** Each check that runs the hidden tests
+  still tells a contributor one thing: whether their hand-in passed them.
+  So a holdout judges at most three hand-ins per task, and then it's spent
+  and needs replacing. The desk counts this once the platform runs checks
+  itself (issue #345).
+- **Contributors' own checks don't have it.** A check without `-holdout`
+  says the spec pins a holdout that didn't run. Only the platform's checks
+  run holdouts.
 
 ## What a local check doesn't isolate
 
@@ -255,8 +324,8 @@ for people you trust. It is not a sandbox:
 - **The test binary reports its own results.** The hand-in's code runs in
   the same process as the locked tests, so a deliberate fake can forge a
   result. The checker catches the easy ones (an early exit, a skip, a test
-  that never reports), and holdout tests that contributors never see, a
-  policy gate and review close the rest.
+  that never reports), and [holdout tests](#holdouts) that contributors
+  never see, the dependencies gate and review close the rest.
 - **The toolchain is yours.** A local check records the spec's pinned image
   but uses the installed Go.
 - **Process groups are Unix only.** Elsewhere a timeout stops `go test`, and
@@ -300,8 +369,8 @@ hand-in:
 Each fake is a hand-in that games the tests, such as a hard-coded answer, a
 special case for the tests' inputs or a stub. It goes through the whole
 checker, and a spec that any fake passes can't be locked. A fake that only
-tests outside `mustPass` catch, or that the apply or scope gate refuses
-before any test runs, is pointed out too: it says little about the task's
+tests outside `mustPass` catch, or that the apply, scope or dependencies
+gate refuses before any test runs, is pointed out too: it says little about the task's
 own tests. The lock assistant
 ([#344](https://github.com/ns-consult/flyerbase/issues/344)) will write
 fakes; until then, whoever writes the spec does.

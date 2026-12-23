@@ -68,6 +68,12 @@ type TaskSpec struct {
 	// ProtectedPaths are protected on top of DefaultProtected and the
 	// locked tests' own paths.
 	ProtectedPaths []string `json:"protectedPaths,omitempty"`
+	// AllowDependencies are the modules and packages a hand-in may add to a
+	// go.mod or a package.json, or change the version of: a name, or a
+	// prefix ending in /... that matches the name and everything under it,
+	// such as golang.org/x/... or @types/... . By default a hand-in changes
+	// no dependency.
+	AllowDependencies []string `json:"allowDependencies,omitempty"`
 	// Tests are the locked tests and what must pass.
 	Tests Tests `json:"tests"`
 	// Timeout is how long each test binary may run (go test -timeout),
@@ -106,6 +112,10 @@ type Tests struct {
 	// KeepPassing are package patterns, such as ./internal/erasure/...,
 	// whose tests must keep passing.
 	KeepPassing []string `json:"keepPassing,omitempty"`
+	// Holdout pins the task's holdout, hidden tests that live outside the
+	// repository, by the hex sha256 of its file. Contributors never see
+	// it: a check that has it runs its tests too.
+	Holdout string `json:"holdout,omitempty"`
 }
 
 // LockedFile is one locked test file.
@@ -206,6 +216,14 @@ func (l *Loaded) validate() error {
 		if err := checkPattern(p); err != nil {
 			return fmt.Errorf("spec.protectedPaths: %w", err)
 		}
+	}
+	for i, d := range s.AllowDependencies {
+		if err := checkDependency(d); err != nil {
+			return fmt.Errorf("spec.allowDependencies[%d]: %w", i, err)
+		}
+	}
+	if s.Tests.Holdout != "" && !hexRE.MatchString(s.Tests.Holdout) {
+		return errors.New("spec.tests.holdout must be 64 lowercase hex digits: the sha256 of the holdout's file")
 	}
 	if s.Tests.Runner != "" && s.Tests.Runner != "go" {
 		return fmt.Errorf("spec.tests.runner %q: only go is supported", s.Tests.Runner)
