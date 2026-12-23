@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
+	"github.com/ns-consult/flyerbase/internal/archive/lakehouse"
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
@@ -162,7 +163,8 @@ func run() error {
 		return fmt.Errorf("stream: %w", err)
 	}
 	store := &projection.Store{Pool: pool}
-	var archStore archive.Store // the log archive, with -archive
+	var archStore archive.Store    // the log archive, with -archive
+	var archTable *lakehouse.Table // its Iceberg table, with -iceberg
 	var indexes []query.Index
 	if *indexFile != "" {
 		f, err := os.Open(*indexFile)
@@ -211,6 +213,7 @@ func run() error {
 					if err != nil {
 						return err
 					}
+					archTable = tbl
 					// Every shard's archiver registers into the one table.
 					for _, arc := range arcs {
 						arc.Table = tbl
@@ -341,7 +344,7 @@ func run() error {
 		}
 		w := &erasure.Worker{
 			Ledger:     erasure.Ledger{JS: js, Project: *project, Env: *env, Replicas: *replicas},
-			Eraser:     &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
+			Eraser:     &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix, Table: archTable},
 			Map:        &erasure.Map{Store: api.Store, Governance: governance},
 			Projection: api.Store,
 			Messaging:  &messaging.Env{JS: js, Project: *project, Env: *env},

@@ -54,6 +54,9 @@ type Completed struct {
 	Request   string `json:"request"`
 	Documents int    `json:"documents"`
 	Events    int    `json:"events"`
+	// Archived is how many archived events were rewritten out of the log
+	// archive's segments (and its Iceberg table).
+	Archived int `json:"archived,omitempty"`
 	// Messaging is how many device token registry messages were removed.
 	Messaging int `json:"messaging,omitempty"`
 	// Identity is how many identity events (the user's earlier events and
