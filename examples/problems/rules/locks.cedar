@@ -61,3 +61,14 @@ forbid (
   action in [Action::"update", Action::"delete"],
   resource is Lock
 );
+
+// Anyone reads a public problem's locks: who agreed to which spec.
+@id("public-read-lock")
+permit (
+  principal,
+  action in [Action::"get", Action::"list"],
+  resource is Lock
+)
+when {
+  resource.problem has visibility && resource.problem.visibility == "public"
+};
