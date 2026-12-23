@@ -13,6 +13,7 @@ Every write is a CloudEvent committed to NATS JetStream after a Cedar rules deci
 
 ## Guides
 
+- [Quickstart](https://flyer-base.com/docs/guides/quickstart/): the emulator with only Go installed, then curl, the Go SDK, the web SDK and an unchanged Firebase app
 - [Getting started](https://flyer-base.com/docs/getting-started/): run the platform on a local kind cluster
 - [Data API](https://flyer-base.com/docs/guides/data-api/): documents, queries, semantic search, transactions
 - [Rules](https://flyer-base.com/docs/guides/rules/): Cedar policies, how agents and people are evaluated
@@ -27,6 +28,13 @@ Every write is a CloudEvent committed to NATS JetStream after a Cedar rules deci
 - [Messaging](https://flyer-base.com/docs/guides/messaging/): push through Web Push, FCM and APNs
 - [Auth API](https://flyer-base.com/docs/guides/auth-api/): tokens and identity
 - [Migrating from Firebase](https://flyer-base.com/docs/guides/migrating-from-firebase/): move an app over one piece at a time
+- [Firestore-compatible endpoint](https://flyer-base.com/docs/guides/firestore-api/): unchanged Firebase SDKs against Flyerbase (in progress, off by default)
+- [Importing Firestore rules](https://flyer-base.com/docs/guides/rules-firestore/): translate firestore.rules into Cedar
+- [Go SDK](https://flyer-base.com/docs/guides/sdk-go/): the Go client for servers, functions and agent tools
+- [Sharing](https://flyer-base.com/docs/guides/sharing/): read-only access to a collection from another project
+- [Erasure](https://flyer-base.com/docs/guides/erasure/): remove a person's data from every store
+- [Consistency under failures](https://flyer-base.com/docs/guides/consistency/): what is promised and how it is tested
+- [Supply chain](https://flyer-base.com/docs/guides/supply-chain/): signed images, SBOMs and vulnerability scans
 
 ## Architecture
 

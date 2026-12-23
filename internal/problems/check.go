@@ -119,34 +119,29 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	v.Runner.Go = genv.GOVERSION
 
 	repo := firstOf(in.Repo, ".")
-	base := firstOf(in.Base, in.Spec.Spec.Base, "HEAD")
-	if v.Base, err = c.commit(ctx, repo, base); err != nil {
-		return nil, fmt.Errorf("base %s: %w", base, err)
+	r, err := c.Resolve(ctx, in)
+	if err != nil {
+		return nil, err
 	}
-	patch := in.Patch
-	if in.Head != "" {
-		if v.Head, err = c.commit(ctx, repo, in.Head); err != nil {
-			return nil, fmt.Errorf("head %s: %w", in.Head, err)
-		}
-		mb, err := c.git(ctx, repo, nil, "merge-base", v.Base, v.Head)
-		if err != nil {
-			return nil, fmt.Errorf("no merge base for %s and %s: %w", base, in.Head, err)
-		}
-		patch, err = c.git(ctx, repo, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-			"--binary", "--full-index", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
-			strings.TrimSpace(string(mb)), v.Head)
-		if err != nil {
-			return nil, err
-		}
-	}
-	sum := sha256.Sum256(patch)
-	v.Patch.SHA256 = hex.EncodeToString(sum[:])
+	v.Base, v.Head, v.Patch.SHA256 = r.Base, r.Head, patchSHA(r.Patch)
+	patch := r.Patch
 
 	work, done, err := c.checkout(ctx, repo, v.Base, tmp)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
+
+	// Before any gate: the tested packages must load at the base with this
+	// check's Go and modules, or a failure would be the check's, not the
+	// hand-in's.
+	pkgs := testPackages(in.Spec)
+	if in.Holdout != nil {
+		pkgs = append(pkgs, in.Holdout.packages()...)
+	}
+	if err := c.baseLoads(ctx, work, tmp, genv, pkgs); err != nil {
+		return nil, err
+	}
 
 	// Gate 1: the hand-in applies cleanly to the base and changes something.
 	if len(bytes.TrimSpace(patch)) == 0 {
@@ -213,6 +208,49 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		}
 	}
 	return v, nil
+}
+
+// Resolved is a hand-in pinned down: the commit it is checked against,
+// the commit it came as when it came as one, and its patch.
+type Resolved struct {
+	Base, Head string
+	Patch      []byte
+}
+
+// Resolve finds the base commit and the hand-in's patch as Check does, so
+// that a runner that checks somewhere else, such as the sandbox, can send
+// the base and the patch and nothing else of the repository.
+func (c Checker) Resolve(ctx context.Context, in Input) (Resolved, error) {
+	repo := firstOf(in.Repo, ".")
+	base := firstOf(in.Base, in.Spec.Spec.Base, "HEAD")
+	var r Resolved
+	var err error
+	if r.Base, err = c.commit(ctx, repo, base); err != nil {
+		return Resolved{}, fmt.Errorf("base %s: %w", base, err)
+	}
+	if in.Head == "" {
+		r.Patch = in.Patch
+		return r, nil
+	}
+	if r.Head, err = c.commit(ctx, repo, in.Head); err != nil {
+		return Resolved{}, fmt.Errorf("head %s: %w", in.Head, err)
+	}
+	mb, err := c.git(ctx, repo, nil, "merge-base", r.Base, r.Head)
+	if err != nil {
+		return Resolved{}, fmt.Errorf("no merge base for %s and %s: %w", base, in.Head, err)
+	}
+	r.Patch, err = c.git(ctx, repo, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+		"--binary", "--full-index", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+		strings.TrimSpace(string(mb)), r.Head)
+	if err != nil {
+		return Resolved{}, err
+	}
+	return r, nil
+}
+
+func patchSHA(patch []byte) string {
+	sum := sha256.Sum256(patch)
+	return hex.EncodeToString(sum[:])
 }
 
 // checkout adds a detached worktree of commit at tmp/work. done removes

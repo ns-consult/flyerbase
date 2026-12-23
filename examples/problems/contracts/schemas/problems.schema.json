@@ -44,6 +44,11 @@
       "minimum": 1,
       "maximum": 50
     },
+    "maxAttempts": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
     "visibility": {
       "type": "string",
       "enum": [
