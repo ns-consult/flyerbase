@@ -13,6 +13,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/messaging"
+	"github.com/ns-consult/flyerbase/internal/storage"
 )
 
 // Worker runs the requests in a ledger: it plans each one, erases what the
@@ -26,6 +27,11 @@ type Worker struct {
 	Map *Map
 	// Messaging, if set, erases a user's device tokens.
 	Messaging *messaging.Env
+	// Storage, if set, erases the plan's objects and, for a user, the
+	// objects in their owner folders.
+	Storage *storage.API
+	// StorageWait bounds the wait for storage stream readers (default 1m).
+	StorageWait time.Duration
 	// Window is the time until completeBy (default Window).
 	Window time.Duration
 	// Now, if set, replaces time.Now (tests).
@@ -146,6 +152,13 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 		}
 		done.Messaging = n
 	}
+	if w.Storage != nil {
+		n, err := w.eraseObjects(ctx, p)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("objects: %w", err))
+		}
+		done.Objects = n
+	}
 	if p.User != "" {
 		n, err := w.Eraser.EraseAgentSessions(ctx, p.User)
 		if err != nil {
@@ -166,7 +179,7 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 	}
 	// Not covered yet; each names a store, never a person.
 	done.Residuals = append(done.Residuals, "archive segments and Iceberg (#294)", "projection dead tuples until VACUUM")
-	if len(p.Objects) > 0 {
+	if len(p.Objects) > 0 && w.Storage == nil {
 		done.Residuals = append(done.Residuals, fmt.Sprintf("%d storage objects (#292)", len(p.Objects)))
 	}
 	if len(p.Unmapped) > 0 {
@@ -176,4 +189,40 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 	done.CompleteBy = now().Add(window).UTC()
 	_, err = w.Ledger.append(ctx, id, planSeq, event.ErasureCompleted, origin, done)
 	return err
+}
+
+// eraseObjects erases the plan's object keys ({bucket}/{name}) and a
+// user's owner-folder objects, returning how many objects were deleted.
+func (w *Worker) eraseObjects(ctx context.Context, p Planned) (int, error) {
+	var objs [][2]string
+	for _, k := range p.Objects {
+		b, name, ok := strings.Cut(k, "/")
+		if !ok || name == "" {
+			return 0, fmt.Errorf("object key %q is not {bucket}/{name}", k)
+		}
+		objs = append(objs, [2]string{b, name})
+	}
+	if p.User != "" {
+		owned, err := w.Storage.Owned(ctx, p.User)
+		if err != nil {
+			return 0, err
+		}
+		objs = append(objs, owned...)
+	}
+	wait := w.StorageWait
+	if wait == 0 {
+		wait = time.Minute
+	}
+	n := 0
+	var errs []error
+	for _, o := range objs {
+		r, err := w.Storage.Erase(ctx, o[0], o[1], wait)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if r.Deleted {
+			n++
+		}
+	}
+	return n, errors.Join(errs...)
 }

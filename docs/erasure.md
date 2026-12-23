@@ -97,8 +97,9 @@ data:
 - `subject: id`: the document id is the uid (`users/{uid}`).
 - `subject: field:<name>`: a field, dotted for nested maps, holds the uid.
 - `subject: none`: checked, holds no personal data.
-- `objects`: a storage key for each matching document, with `{id}` and
-  `{uid}`.
+- `objects`: the object of each matching document, as `{bucket}/{name}`
+  with `{id}` and `{uid}` (`uploads/flyers/{id}` is object `flyers/{id}` in
+  bucket `uploads`).
 
 ```sh
 flyerbase erase user -project acme -env prod -by ops@example.com u1
@@ -132,6 +133,18 @@ gateway's usage events (token counts) stay. `completed.agentSessions`
 counts the sessions. A session still running for the user when the
 worker scans can add events afterwards; `erase reapply` erases those.
 
-Not built yet: erasing the objects (#292), identity (#293) and the archive
-rewrite (#294). Relationship tuples are written only by tests today; they
+### Objects
+
+With `-erasure-storage-bucket` (the chart sets it to `storage.bucket` when
+storage is on), the worker also erases objects: those the `objects`
+patterns name, and for a user everything in their owner folders
+(`users/{uid}/...`, or the storage service's `-owner-folders`) in every
+bucket that has storage events. For each it deletes the bytes, appends
+`object.v1.deleted`, and once every durable reader of the storage stream
+has passed that event, secure-deletes the object's earlier events (who
+uploaded what). It reaches the bucket with the archive's S3 endpoint and
+credentials, which the chart's defaults share with storage.
+`completed.objects` counts the objects deleted.
+
+Not built yet: identity (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
 get an erasure step when a service writes them.

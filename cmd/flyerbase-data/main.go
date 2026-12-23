@@ -68,6 +68,8 @@ func run() error {
 	archivePrefix := flag.String("archive-prefix", "log", "key prefix of the archive in the bucket")
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
 	erasureOn := flag.Bool("erasure", false, "run the erasure worker (ADR-0014, docs/erasure.md): erase the documents that `flyerbase erase` requests and secure-delete their earlier commit log events; run in exactly one replica, with -materialize")
+	erasureBucket := flag.String("erasure-storage-bucket", "", "with -erasure, the storage service's physical bucket (its -s3-bucket), reached at -s3-endpoint with the same S3 credentials as the archive: erase objects named by the personal map and in users' owner folders; empty leaves objects as a residual")
+	ownerFolders := flag.String("owner-folders", "users", "with -erasure-storage-bucket, the storage service's -owner-folders")
 	compactOn := flag.Bool("compact", false, "with -archive, compact the commit log: below the archived sequence keep only each document's latest event (deletes stay as tombstones), so the stream grows with live documents, not with time (docs/archive.md)")
 	compactKeep := flag.Duration("compact-keep", 7*24*time.Hour, "with -compact, keep full history in the stream for this long")
 	compactEvery := flag.Duration("compact-interval", 10*time.Minute, "with -compact, time between compaction passes")
@@ -315,6 +317,12 @@ func run() error {
 			Eraser:    &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
 			Map:       &erasure.Map{Store: api.Store, Governance: governance},
 			Messaging: &messaging.Env{JS: js, Project: *project, Env: *env},
+		}
+		if *erasureBucket != "" {
+			w.Storage = &storage.API{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure",
+				OwnerFolders: strings.Split(*ownerFolders, ","),
+				Blobs: storage.NewS3(storage.S3Config{Endpoint: *s3Endpoint, Region: *s3Region, Bucket: *erasureBucket,
+					AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})}
 		}
 		go func() {
 			for ctx.Err() == nil {

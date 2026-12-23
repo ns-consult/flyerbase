@@ -56,6 +56,8 @@ type Completed struct {
 	Events    int    `json:"events"`
 	// Messaging is how many device token registry messages were removed.
 	Messaging int `json:"messaging,omitempty"`
+	// Objects is how many storage objects were deleted.
+	Objects int `json:"objects,omitempty"`
 	// AgentSessions is how many agent sessions on the user's behalf were
 	// erased.
 	AgentSessions int       `json:"agentSessions,omitempty"`
