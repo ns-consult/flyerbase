@@ -1,10 +1,13 @@
-// Package deskui is the lock queue page: a person reads a shared problem's
-// waiting specs and their cards, opens the test files a risky card asks
-// for, and locks specs, as themselves (ADR-0017, AI assisted locking). The
-// desk serves it at /locks/, beside its MCP endpoint, and the page calls the
-// same desk_locks, desk_card and desk_confirm tools an agent's client does,
-// with the person's own token. Nothing here decides anything: the desk and
-// the problem's rules refuse what isn't allowed. See docs/problems.md,
+// Package deskui is the desk's pages for people. /problems/ is a shared
+// problem's live map: every task by area, who holds it and what they are
+// doing, each attempt, and what needs a person. /locks/ is the lock queue:
+// a person reads waiting specs and their cards, opens the test files a
+// risky card asks for, and locks specs, as themselves (ADR-0017, AI
+// assisted locking). The desk serves both beside its MCP endpoint, and the
+// pages call the same tools an agent's client does (desk_status,
+// desk_locks, desk_card, desk_confirm), with the person's own token or as
+// a guest. Nothing here decides anything: the desk and the problem's rules
+// refuse what isn't allowed. See docs/problems.md, "The problem page" and
 // "The lock queue page".
 package deskui
 
@@ -30,16 +33,19 @@ type Config struct {
 	GoogleClientID string
 }
 
-// clientConfig is /locks/config.json.
+// Paths are where the desk mounts Handler.
+var Paths = []string{"/problems/", "/locks/", "/shared/"}
+
+// clientConfig is /shared/config.json.
 type clientConfig struct {
 	AuthURL        string `json:"authUrl,omitempty"`
 	GoogleClientID string `json:"googleClientId,omitempty"`
 }
 
-// Handler serves the page under /locks/.
+// Handler serves the pages under Paths.
 func Handler(c Config) http.Handler {
 	ui, _ := fs.Sub(files, "ui")
-	static := http.StripPrefix("/locks/", http.FileServer(http.FS(ui)))
+	static := http.FileServer(http.FS(ui))
 	google := c.GoogleClientID != "" && c.AuthURL != ""
 	csp := contentPolicy(c.AuthURL, google)
 	cfg := clientConfig{AuthURL: strings.TrimRight(c.AuthURL, "/")}
@@ -52,7 +58,7 @@ func Handler(c Config) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
-		if r.URL.Path == "/locks/config.json" {
+		if r.URL.Path == "/shared/config.json" {
 			h.Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(cfg)
 			return

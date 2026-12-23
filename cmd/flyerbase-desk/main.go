@@ -108,8 +108,12 @@ func handler(c config, d *desk.Desk) http.Handler {
 	srv := &desk.Server{Desk: d, DataURL: c.dataURL, Auth: auth, Version: version.Version}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", srv.Handler())
-	mux.Handle("GET /locks/", deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle}))
+	pages := deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle})
+	for _, p := range deskui.Paths {
+		mux.Handle("GET "+p, pages)
+	}
 	mux.Handle("GET /locks", http.RedirectHandler("/locks/", http.StatusFound))
+	mux.Handle("GET /problems", http.RedirectHandler("/problems/", http.StatusFound))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return mux

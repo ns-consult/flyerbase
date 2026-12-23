@@ -1,0 +1,178 @@
+// The problem page: a shared problem's live map. It reads desk_status every
+// few seconds (common.js calls it) and draws every task by area, coloured
+// by where it is, with who holds it, each attempt and what needs a person.
+"use strict";
+
+let problems = [], problem = "", status = null, picked = "";
+// The last state each task was drawn in, so a change can pop.
+const seen = new Map();
+
+// The states, in the feed's order of precedence, with what people call them.
+const states = [
+  ["merged", "Merged"], ["verified", "Verified"], ["checking", "Being checked"], ["leased", "Being worked"],
+  ["open", "Open"], ["waiting-for-lock", "Waiting for a lock"], ["closed", "Closed"],
+];
+const stateName = Object.fromEntries(states);
+const seatName = { house: "house agent", own: "own agent", person: "person" };
+const reasonText = {
+  "no-spec": "No spec yet", "lock-waiting": "Tests wait for a lock",
+  "spec-seems-wrong": "The spec seems wrong", "over-attempts": "Out of tries",
+};
+
+page.signedIn = () => "Signed in.";
+
+function stateOf(t) { return (t.attention || []).length ? "attention" : t.state; }
+function who(h) { return h.agent ? `${h.agent} for ${h.holder}` : h.holder; }
+
+function summary(s) {
+  const c = s.counts || {}, total = s.tasks.length;
+  const done = (c.verified || 0) + (c.merged || 0);
+  const parts = [`${done} of ${total} done or verified.`];
+  if (c.leased) parts.push(`${c.leased} being worked.`);
+  if (c.checking) parts.push(`${c.checking} being checked.`);
+  if (c.open) parts.push(`${c.open} open.`);
+  if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for their tests to be locked.`);
+  if (s.needYou) parts.push(`${s.needYou} need${s.needYou === 1 ? "s" : ""} a person.`);
+  return parts.join(" ");
+}
+
+function bar(s) {
+  const c = s.counts || {}, total = Math.max(1, s.tasks.length), need = s.tasks.filter((t) => (t.attention || []).length).length;
+  const segs = states.map(([k]) => [k, (c[k] || 0) - s.tasks.filter((t) => t.state === k && (t.attention || []).length).length]).concat([["attention", need]]);
+  return el("div", {},
+    el("div", { class: "bar", role: "img", "aria-label": summary(s) }, segs.filter(([, n]) => n > 0).map(([k, n]) => {
+      const x = el("span", { class: "s-" + k }); x.style.width = (100 * n) / total + "%"; return x;
+    })),
+    el("div", { class: "legend" }, segs.filter(([, n]) => n > 0).map(([k, n]) =>
+      el("span", {}, el("span", { class: "dot s-" + k }), `${k === "attention" ? "Needs a person" : stateName[k]} ${n}`))));
+}
+
+function needsBox(s) {
+  const list = s.tasks.flatMap((t) => (t.attention || []).map((a) => ({ t, a })));
+  if (!list.length) return null;
+  return el("section", { class: "card" },
+    el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Needs a person" }), el("span", { class: "muted", text: "the agents carry on with everything else" }))),
+    list.map(({ t, a }) => el("div", { class: "need" },
+      el("span", { class: "glyph", "aria-hidden": "true", text: "!" }),
+      el("div", {}, el("b", { text: `${t.title || t.task}: ${reasonText[a.reason] || a.reason}` }), el("div", { text: a.detail }),
+        a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
+      a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
+        : el("button", { class: "btn", type: "button", text: "Open", onclick: () => { picked = t.task; render(); } }))));
+}
+
+function mapBox(s) {
+  const by = new Map();
+  for (const t of s.tasks) {
+    const a = t.area || "Other";
+    if (!by.has(a)) by.set(a, []);
+    by.get(a).push(t);
+  }
+  const fresh = new Set();
+  for (const t of s.tasks) {
+    const st = stateOf(t);
+    if (seen.has(t.task) && seen.get(t.task) !== st) fresh.add(t.task);
+    seen.set(t.task, st);
+  }
+  return el("section", { class: "areas", "aria-label": "Tasks by area" }, [...by.entries()].map(([area, ts]) => el("div", { class: "area" },
+    el("h3", { text: `${area} · ${ts.filter((t) => t.state === "verified" || t.state === "merged").length} of ${ts.length}` }),
+    el("div", { class: "tiles" }, ts.map((t) => {
+      const st = stateOf(t);
+      return el("button", { type: "button", class: `tile s-${st}${fresh.has(t.task) ? " pop" : ""}${picked === t.task ? " on" : ""}`,
+        "aria-pressed": picked === t.task ? "true" : "false", onclick: () => { picked = picked === t.task ? "" : t.task; render(); } },
+        el("span", { text: t.title || t.task }),
+        el("span", { class: "who2", text: t.holder ? who(t.holder) : st === "attention" ? "needs a person" : stateName[t.state] || t.state }));
+    })))));
+}
+
+function attemptRow(a, n) {
+  const when = a.ended ? "ended " + ago(a.ended) : a.started ? "started " + ago(a.started) : "";
+  return el("div", { class: "attempt o-" + (a.verified ? "verified" : a.outcome) },
+    el("div", {}, el("b", { text: `Try ${n}: ${a.verified ? "verified" : a.outcome}` }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
+    el("span", { class: "muted", text: [who(a), a.model, when].filter(Boolean).join(" · ") }),
+    a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
+    a.verdict ? el("span", { text: "Verdict: " + a.verdict }) : null,
+    a.handin ? el("span", {}, "Hand-in: ", safeLink(a.handin, a.handin)) : null);
+}
+
+function panel(s) {
+  const t = s.tasks.find((x) => x.task === picked);
+  if (!t) {
+    // Who is helping: every holder now, and everyone with an attempt.
+    const people = new Map();
+    for (const x of s.tasks) {
+      for (const a of x.attempts || []) {
+        const k = who(a); const p = people.get(k) || { seat: a.seat, tries: 0, verified: 0, now: "" };
+        p.tries++; if (a.verified) p.verified++; people.set(k, p);
+      }
+      if (x.holder) { const k = who(x.holder); const p = people.get(k) || { seat: x.holder.seat, tries: 0, verified: 0, now: "" }; p.now = x.title || x.task; people.set(k, p); }
+    }
+    return el("aside", { class: "card panel" }, el("h2", { text: "Who's helping" }),
+      people.size ? el("div", { class: "helpers" }, [...people.entries()].map(([k, p]) => el("div", {},
+        el("span", {}, el("b", { text: k }), " ", el("span", { class: "seat " + p.seat, text: seatName[p.seat] || p.seat })),
+        el("span", { class: "muted", text: p.now ? "on " + p.now : `${p.verified} of ${p.tries} verified` }))))
+        : el("p", { class: "muted", text: "Nobody has taken a task yet." }),
+      el("p", { class: "muted", text: "Pick a task on the map to see who holds it and every try so far." }));
+  }
+  const h = t.holder;
+  return el("aside", { class: "card panel" },
+    el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
+    el("div", { class: "chips" }, el("span", { class: "chip", text: stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
+      (t.attempts || []).length ? el("span", { class: "chip", text: `${t.attempts.length} of ${s.maxAttempts || "?"} tries` }) : null),
+    (t.attention || []).map((a) => el("div", { class: "banner err" }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), a.detail, a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),
+    h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),
+      el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : ""),
+      h.doing ? el("div", { text: `"${h.doing}"` }) : null,
+      el("div", { class: "muted", text: `since ${ago(h.since)} · lease ends ${until(h.expiresAt)} unless it checks in · must finish ${until(h.holdEndsAt)}` })) : null,
+    el("h3", { text: "Tries" }),
+    (t.attempts || []).length ? (t.attempts || []).map((a, i) => attemptRow(a, i + 1)) : el("p", { class: "muted", text: "No tries yet." }),
+    t.spec ? el("p", { class: "muted mono", text: "Spec " + t.spec }) : null);
+}
+
+function until(t) {
+  const s = Math.round((new Date(t) - Date.now()) / 1000);
+  if (s <= 0) return "now";
+  if (s < 3600) return `in ${Math.max(1, Math.round(s / 60))}m`;
+  return `in ${Math.round(s / 3600)}h`;
+}
+
+function render() {
+  renderWho();
+  const lk = document.getElementById("tolocks");
+  if (lk && problem) lk.href = "../locks/?problem=" + encodeURIComponent(problem);
+  const main = document.getElementById("main");
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; seen.clear(); load().then(render); } },
+    problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
+  const s = status;
+  main.replaceChildren(...[
+    el("div", { class: "row0" }, s ? el("span", { class: "chip", text: s.visibility === "public" ? "Public" : "Members only" }) : null, " ", pick),
+    el("h1", { text: s ? s.title || s.problem : "Shared problem" }),
+    error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
+    s ? el("p", { class: "intro", text: summary(s) }) : null,
+    s ? bar(s) : null,
+    s ? needsBox(s) : null,
+    s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
+    s ? el("p", { class: "muted", text: `Updated ${ago(s.at)}. A hand-in shows here once it is verified, or to whoever made it.` }) : null,
+  ].flat().filter((x) => x != null && x !== false));
+}
+
+async function load() {
+  if (!problem) return;
+  try { status = await call("desk_status", { problem }); error = ""; }
+  catch (e) { error = e.message; }
+}
+
+async function start() {
+  error = "";
+  try { ({ problems, problem } = await problemList()); } catch (e) { error = e.message; problems = []; }
+  status = null; seen.clear();
+  await load();
+  render();
+}
+
+addEventListener("DOMContentLoaded", async () => {
+  page.start = start;
+  await loadConfig();
+  await start();
+  // The feed has no live updates yet: read it again every few seconds.
+  setInterval(async () => { if (document.visibilityState === "visible") { await load(); render(); } }, 8000);
+});

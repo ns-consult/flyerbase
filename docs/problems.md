@@ -799,10 +799,32 @@ flyerbase desk attack -problem roadmap -spec s-t5 \
 `attack -file FILE` takes the attack as JSON, as `desk_attack` takes it, and
 `-json` prints the record as `spec-check -attack` reads it.
 
+### The problem page
+
+The desk also serves a problem's live map at `/problems/`, from
+`desk_status`, so anyone who can read the problem can watch it, a guest
+included on a public one:
+
+- A line and a bar of where the work stands: verified, being checked,
+  being worked, open, waiting for a lock, and what needs a person.
+- **Needs a person** lists each task's attention entry with its fix, and
+  sends lock waits to the lock queue page.
+- **The map** shows every task as a tile, grouped by area and coloured by
+  its state. A tile that changes state pops, and a held task glows.
+- Pick a tile to see who holds it (person, own agent or house agent, the
+  model, what it is doing and when its lease ends) and every try so far,
+  with why it ended and its verdict. Unpicked, the panel lists who is
+  helping.
+
+The page reads the feed again every 8 seconds. Hand-ins follow the feed's
+rules: one shows only once verified, or to whoever made it.
+
+![The problem page](assets/problem-map.png)
+
 ### The lock queue page
 
-The desk serves the same queue as a page at `/locks/`, for people who would
-rather click than type. It calls `desk_locks`, `desk_card` and
+The desk serves the same queue as a page at `/locks/`, linked from the
+problem page, for people who would rather click than type. It calls `desk_locks`, `desk_card` and
 `desk_confirm` itself, as plain JSON-RPC posts to the desk's `/mcp`, so it
 can do nothing the tools can't, and the rules still decide every lock.
 
