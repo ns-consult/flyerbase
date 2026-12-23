@@ -1,11 +1,13 @@
 package siteauth_test
 
 import (
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,8 +127,30 @@ func TestForgedAndOldSessions(t *testing.T) {
 	if !try(value) {
 		t.Fatal("real session refused")
 	}
-	if try(value[:len(value)-2]+"AA") || try("e30.AAAA") {
+	body, sig, _ := strings.Cut(value, ".")
+	raw, err := base64.RawURLEncoding.DecodeString(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Flip one byte in the middle of the signature: always a different MAC.
+	raw[len(raw)/2] ^= 0x01
+	if try(body + "." + base64.RawURLEncoding.EncodeToString(raw)) {
+		t.Fatal("session with a changed signature accepted")
+	}
+	raw[len(raw)/2] ^= 0x01
+	// A different body under the real signature.
+	if try("e30."+sig) || try("e30.AAAA") {
 		t.Fatal("forged session accepted")
+	}
+	// The same signature bytes spelled another way (the last character's
+	// unused low bits set) is refused: only the canonical spelling opens.
+	last := strings.IndexByte(alphabet, sig[len(sig)-1])
+	alt := sig[:len(sig)-1] + string(alphabet[last^1])
+	if same, _ := base64.RawURLEncoding.DecodeString(alt); string(same) != string(raw) {
+		t.Fatal("test setup: alt spelling should decode to the same bytes leniently")
+	}
+	if try(body + "." + alt) {
+		t.Fatal("non-canonical spelling accepted")
 	}
 	// A key from another page does not open it either.
 	other, _ := siteauth.New(siteauth.Config{Issuer: iss.URL, ClientID: "console", PublicURL: p.url, Owners: []string{owner}, Key: []byte("ffffffffffffffffffffffffffffffff")})
@@ -169,5 +193,7 @@ func TestReadOwners(t *testing.T) {
 		t.Fatalf("got %v %v", got, err)
 	}
 }
+
+const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 func writeFile(path, s string) error { return os.WriteFile(path, []byte(s), 0o600) }

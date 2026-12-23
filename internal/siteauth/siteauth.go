@@ -205,6 +205,8 @@ func (s *Site) isOwner(email string) bool {
 	return false
 }
 
+var b64 = base64.RawURLEncoding.Strict()
+
 // seal signs v as base64(json).base64(hmac).
 func (s *Site) seal(purpose string, v any) string {
 	raw, _ := json.Marshal(v)
@@ -217,11 +219,13 @@ func (s *Site) openAs(purpose, value string, v any) bool {
 	if !ok {
 		return false
 	}
-	got, err := base64.RawURLEncoding.DecodeString(sig)
+	// Strict: one spelling per value, so a cookie can't be re-encoded with
+	// different trailing bits and still open.
+	got, err := b64.DecodeString(sig)
 	if err != nil || !hmac.Equal(got, s.mac(purpose, body)) {
 		return false
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(body)
+	raw, err := b64.DecodeString(body)
 	return err == nil && json.Unmarshal(raw, v) == nil
 }
 
