@@ -24,7 +24,7 @@ import (
 // stream, and get back a verdict, or a hidden run's report, as JSON.
 const CheckPath = "/v1/check"
 
-// The two phases of a check in the sandbox, each in a pod of its own.
+// The phases of a check in the sandbox, each in a pod of its own.
 const (
 	// PhaseGates runs every gate but the holdout, in a pod that never gets
 	// the hidden tests.
@@ -32,10 +32,14 @@ const (
 	// PhaseHoldout runs only the hidden tests, in a fresh pod, for a
 	// hand-in that passed the other gates.
 	PhaseHoldout = "holdout"
+	// PhaseSpec runs a spec's tests on its base before the spec is
+	// locked, with no hand-in: the first step of a spec check.
+	PhaseSpec = "spec"
 )
 
 // The entries of a check's tar stream. The spec's files go under spec/,
-// and in the holdout phase the holdout's under holdout/.
+// and in the holdout phase the holdout's under holdout/. The spec phase
+// has no hand-in.patch.
 const (
 	entryJob   = "job.json"
 	entryPack  = "base.pack"
@@ -55,13 +59,17 @@ type request struct {
 	Spec      string   `json:"spec"`
 	Holdout   string   `json:"holdout,omitempty"`
 	Protected []string `json:"protected,omitempty"`
+	// Runs is how many times the spec phase runs the tests on the base.
+	Runs int `json:"runs,omitempty"`
 }
 
 // response is what a check executor answers.
 type response struct {
 	Verdict *problems.Verdict       `json:"verdict,omitempty"`
 	Report  *problems.HoldoutReport `json:"report,omitempty"`
-	Error   string                  `json:"error,omitempty"`
+	// Card is the spec phase's: the runs on the base, not yet finished.
+	Card  *problems.Card `json:"card,omitempty"`
+	Error string         `json:"error,omitempty"`
 	// Kind is the kind of error, so the checker can treat it as Local's:
 	// kindSpec, kindHoldout or kindEnvironment, or none for any other.
 	Kind string `json:"kind,omitempty"`
@@ -167,6 +175,64 @@ func matches(v *problems.Verdict, spec problems.Loaded, r problems.Resolved) err
 	return nil
 }
 
+// SpecCheck implements SpecRunner. The spec's tests run on the base in a
+// pod of their own, and each fake goes through the gates in another, so a
+// fake's code can change only its own verdict: one attack can't hide what
+// another found. The card is finished here, outside the pods, with what
+// needs no code to run (problems.Checker.FinishCard): the risk, the fakes'
+// checks and the lock assistants. The holdout never goes to a spec
+// check's pods.
+func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error) {
+	in := problems.SpecInput{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Fakes: j.Fakes, Attacks: j.Attacks, Runs: j.Runs, Runner: "sandbox"}
+	fakes, err := in.FakesToRun()
+	if err != nil {
+		return nil, err
+	}
+	runs := firstPositive(j.Runs, problems.DefaultRuns)
+	if runs > problems.MaxRuns {
+		return nil, fmt.Errorf("runs %d: want 1 to %d", runs, problems.MaxRuns)
+	}
+	c := problems.Checker{Git: s.Git}
+	r, err := c.Resolve(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base})
+	if err != nil {
+		return nil, err
+	}
+	pack, err := packCommit(ctx, firstOf(s.Git, "git"), j.Repo, r.Base)
+	if err != nil {
+		return nil, err
+	}
+	files, specFile, err := filesOf(dirSpec, j.Spec.File, j.Spec.Dir, lockedSources(j.Spec.Spec.Tests.Files))
+	if err != nil {
+		return nil, fmt.Errorf("spec: %w", err)
+	}
+	res, err := s.call(ctx, time.Duration(runs)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: r.Base, Spec: specFile, Runs: runs}, pack, nil, files)
+	if err != nil {
+		return nil, err
+	}
+	base := res.Card
+	verdicts := make([]*problems.Verdict, len(fakes))
+	for i, fk := range fakes {
+		res, err := s.call(ctx, j.Spec.Timeout, request{Phase: PhaseGates, Base: r.Base, Spec: specFile}, pack, fk.Patch, files)
+		if err != nil {
+			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
+		}
+		if err := matches(res.Verdict, j.Spec, problems.Resolved{Base: r.Base, Patch: fk.Patch}); err != nil {
+			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
+		}
+		verdicts[i] = res.Verdict
+	}
+	return c.FinishCard(ctx, in, base, verdicts)
+}
+
+func firstPositive(xs ...int) int {
+	for _, x := range xs {
+		if x > 0 {
+			return x
+		}
+	}
+	return 0
+}
+
 // call claims a pod, sends it one phase of the check and returns its
 // answer. A pod that couldn't check is an error, of the same kind as the
 // check's own error was.
@@ -205,10 +271,12 @@ func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, 
 		return response{}, out.err(hres.Status)
 	}
 	switch {
-	case req.Phase == PhaseGates && (out.Verdict == nil || out.Report != nil):
+	case req.Phase == PhaseGates && (out.Verdict == nil || out.Report != nil || out.Card != nil):
 		return response{}, errors.New("the check executor's answer to the gates isn't a verdict")
-	case req.Phase == PhaseHoldout && (out.Report == nil || out.Verdict != nil):
+	case req.Phase == PhaseHoldout && (out.Report == nil || out.Verdict != nil || out.Card != nil):
 		return response{}, errors.New("the check executor's answer to the hidden run isn't a report")
+	case req.Phase == PhaseSpec && (out.Card == nil || out.Verdict != nil || out.Report != nil):
+		return response{}, errors.New("the check executor's answer to the runs on the base isn't a card")
 	}
 	return out, nil
 }
@@ -307,8 +375,8 @@ func filesOf(prefix, file, dir string, sources []string) (map[string][]byte, str
 	return out, name, nil
 }
 
-// tarJob writes a check's tar stream: job.json, the pack, the patch, then
-// the files by name.
+// tarJob writes a check's tar stream: job.json, the pack, the patch
+// unless it is the spec phase, then the files by name.
 func tarJob(req request, pack, patch []byte, files map[string][]byte) ([]byte, error) {
 	job, err := json.Marshal(req)
 	if err != nil {
@@ -328,7 +396,11 @@ func tarJob(req request, pack, patch []byte, files map[string][]byte) ([]byte, e
 		names = append(names, k)
 	}
 	slices.Sort(names)
-	for _, e := range append([]string{entryJob, entryPack, entryPatch}, names...) {
+	entries := []string{entryJob, entryPack, entryPatch}
+	if req.Phase == PhaseSpec {
+		entries = entries[:2]
+	}
+	for _, e := range append(entries, names...) {
 		b := files[e]
 		switch e {
 		case entryJob:

@@ -244,34 +244,35 @@ type AssistantCheck struct {
 	Note         string      `json:"note,omitempty"`
 }
 
-// assist puts the lock assistants' attacks on the card, once each record
-// holds together, names its attack and is on this spec version, and
-// returns the fakes to run: the given ones, then each attack's, which
-// carry the attack's id.
-func (c *Card) assist(records []AttackRecord, spec Loaded, fakes []Fake) ([]Fake, error) {
+// assist checks the lock assistants' attacks: each record has to hold
+// together, name its attack and be on this spec version. It returns the
+// fakes to run, the given ones and then each attack's, which carry the
+// attack's id, and the lock assistants for the card.
+func assist(records []AttackRecord, spec Loaded, fakes []Fake) ([]Fake, []AssistantCheck, error) {
 	out := slices.Clone(fakes)
+	var as []AssistantCheck
 	for _, r := range records {
 		switch {
 		case r.ID == "":
-			return nil, fmt.Errorf("%w: an attack has no id; give its record as flyerbase desk attack -json prints it", ErrAttack)
-		case slices.ContainsFunc(c.Assistants, func(a AssistantCheck) bool { return a.Attack == r.ID }):
-			return nil, fmt.Errorf("%w: attack %s is given twice", ErrAttack, r.ID)
+			return nil, nil, fmt.Errorf("%w: an attack has no id; give its record as flyerbase desk attack -json prints it", ErrAttack)
+		case slices.ContainsFunc(as, func(a AssistantCheck) bool { return a.Attack == r.ID }):
+			return nil, nil, fmt.Errorf("%w: attack %s is given twice", ErrAttack, r.ID)
 		}
 		a, err := r.Open()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if r.SpecHash != spec.SHA256 {
-			return nil, fmt.Errorf("%w: attack %s is on spec version %s, not %s", ErrAttack, r.ID, short(r.SpecHash), short(spec.SHA256))
+			return nil, nil, fmt.Errorf("%w: attack %s is on spec version %s, not %s", ErrAttack, r.ID, short(r.SpecHash), short(spec.SHA256))
 		}
 		for _, f := range a.Fakes {
 			out = append(out, Fake{Name: f.Name, Patch: []byte(f.Patch), Attack: r.ID})
 		}
-		c.Assistants = append(c.Assistants, AssistantCheck{Attack: r.ID, Hash: r.Hash, Agent: r.Assistant, Person: r.Person,
+		as = append(as, AssistantCheck{Attack: r.ID, Hash: r.Hash, Agent: r.Assistant, Person: r.Person,
 			Model: r.Model, Family: ModelFamily(r.Model), WriterModel: r.WriterModel, WriterFamily: ModelFamily(r.WriterModel),
 			Flags: a.Flags, Risk: a.Risk, Note: a.Note})
 	}
-	return out, nil
+	return out, as, nil
 }
 
 // assistantFindings are what the lock assistants' attacks add to the card,

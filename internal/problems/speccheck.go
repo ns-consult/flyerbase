@@ -3,6 +3,7 @@ package problems
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -72,9 +73,12 @@ type Fake struct {
 	Attack string
 }
 
-// fakeLabel names a fake on a card: by its name, after the attack it came
-// from if a lock assistant wrote it, since two assistants can both name a
-// fake stub.
+// Label names the fake on a card: by its name, after the attack it came
+// from if a lock assistant wrote it, as in s1-0123456789abcdef/stub, since
+// two assistants can both name a fake stub.
+func (f Fake) Label() string { return fakeLabel(f.Attack, f.Name) }
+
+// fakeLabel is a fake's label from the attack it came from and its name.
 func fakeLabel(attack, name string) string {
 	if attack == "" {
 		return name
@@ -170,16 +174,57 @@ type Finding struct {
 // An error means the checks couldn't run: a bad spec, an unknown commit,
 // no git or go. A spec that fails them gets a card with Lockable false.
 func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
-	now := c.Now
-	if now == nil {
-		now = time.Now
+	fakes, err := in.FakesToRun()
+	if err != nil {
+		return nil, err
 	}
+	base, err := c.SpecBase(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	verdicts := make([]*Verdict, len(fakes))
+	for i, fk := range fakes {
+		if verdicts[i], err = c.Check(ctx, Input{Spec: in.Spec, Repo: in.Repo, Base: base.Base, Patch: fk.Patch, Runner: in.Runner}); err != nil {
+			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
+		}
+	}
+	return c.FinishCard(ctx, in, base, verdicts)
+}
+
+// runs is how many times the spec check runs the tests on the base.
+func (in SpecInput) runs() (int, error) {
 	runs := in.Runs
 	if runs == 0 {
 		runs = DefaultRuns
 	}
 	if runs < 1 || runs > MaxRuns {
-		return nil, fmt.Errorf("runs %d: want 1 to %d", runs, MaxRuns)
+		return 0, fmt.Errorf("runs %d: want 1 to %d", runs, MaxRuns)
+	}
+	return runs, nil
+}
+
+// FakesToRun are the fakes a spec check sends through the checker, in
+// order: in.Fakes, then each attack's, which carry the attack's id. It
+// refuses an attack that doesn't hold together or isn't on in.Spec, as
+// SpecCheck does before anything runs.
+func (in SpecInput) FakesToRun() ([]Fake, error) {
+	fakes, _, err := assist(in.Attacks, in.Spec, in.Fakes)
+	return fakes, err
+}
+
+// SpecBase is the first step of a spec check: it runs the spec's tests on
+// the base, with the locked tests in and no hand-in, and returns a card
+// with the runs, the clauses and what they found. No fake's code runs, so
+// the card has no fakes, lock assistants, risk or findings of theirs:
+// FinishCard adds those. It ignores in.Fakes and in.Attacks.
+func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
+	now := c.Now
+	if now == nil {
+		now = time.Now
+	}
+	runs, err := in.runs()
+	if err != nil {
+		return nil, err
 	}
 	s := in.Spec.Spec
 	card := &Card{
@@ -193,10 +238,6 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 		return nil, err
 	}
 	card.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
-	fakes, err := card.assist(in.Attacks, in.Spec, in.Fakes)
-	if err != nil {
-		return nil, err
-	}
 
 	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-spec-check-")
 	if err != nil {
@@ -213,11 +254,6 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	if card.Base, err = c.commit(ctx, repo, base); err != nil {
 		return nil, fmt.Errorf("base %s: %w", base, err)
 	}
-	files, err := c.git(ctx, repo, nil, "ls-tree", "-r", "-z", "--name-only", card.Base)
-	if err != nil {
-		return nil, err
-	}
-	card.Risk = rateRisk(s.AllowedPaths, splitZ(files))
 
 	work, done, err := c.checkout(ctx, repo, card.Base, tmp)
 	if err != nil {
@@ -246,16 +282,89 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	var more []Finding
 	card.Clauses, more = mapClauses(s.Brief.DoneWhen, card.Tests)
 	findings = append(findings, more...)
+	card.Findings = findings
+	return card, nil
+}
 
+// laterFindings are the kinds of finding only FinishCard makes.
+var laterFindings = []string{FindNoFakes, FindFakePasses, FindFakeUntested, FindFakeMustPass,
+	FindSameFamily, FindFamilyUnknown, FindAssistantFlag}
+
+// FinishCard is the last step of a spec check: it makes the lock card
+// from SpecBase's card and each fake's verdict, in the order FakesToRun
+// gives the fakes. It refuses a base card for another spec, base, run
+// count or runner, or one that already has fakes, lock assistants or
+// their findings, and a verdict for another spec, base, runner or fake.
+// What needs no code to run it works out itself: the risk from the spec's
+// allowed paths and the files at the base, each fake's check from its
+// verdict, and the lock assistants and what they add from their attacks.
+// So when SpecBase and each fake run in sandbox pods of their own, a
+// fake's code can change only its own verdict, and nothing the code in a
+// pod does can lower the risk or drop an attack from the card.
+func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdicts []*Verdict) (*Card, error) {
+	now := c.Now
+	if now == nil {
+		now = time.Now
+	}
+	runs, err := in.runs()
+	if err != nil {
+		return nil, err
+	}
+	fakes, assistants, err := assist(in.Attacks, in.Spec, in.Fakes)
+	if err != nil {
+		return nil, err
+	}
+	_, digests, err := in.Spec.lockedFiles()
+	if err != nil {
+		return nil, err
+	}
+	s := in.Spec.Spec
+	repo := firstOf(in.Repo, ".")
+	rev := firstOf(in.Base, s.Base, "HEAD")
+	commit, err := c.commit(ctx, repo, rev)
+	if err != nil {
+		return nil, fmt.Errorf("base %s: %w", rev, err)
+	}
+	runner := firstOf(in.Runner, "local")
+	switch {
+	case base == nil:
+		return nil, errors.New("no card from the runs on the base")
+	case base.Task != in.Spec.Metadata.Name || base.Problem != s.Problem || base.Spec.SHA256 != in.Spec.SHA256 ||
+		!slices.Equal(base.Spec.Tests, digests):
+		return nil, fmt.Errorf("the runs on the base are for problem %s task %s spec %s", base.Problem, base.Task, short(base.Spec.SHA256))
+	case base.Base != commit:
+		return nil, fmt.Errorf("the runs on the base are on %s, not %s", short(base.Base), short(commit))
+	case base.Runs != runs || base.Runner.Kind != runner:
+		return nil, fmt.Errorf("the runs on the base are %d runs from runner %q, not %d from %q", base.Runs, base.Runner.Kind, runs, runner)
+	case len(base.Fakes) > 0 || len(base.Assistants) > 0 ||
+		slices.ContainsFunc(base.Findings, func(f Finding) bool { return slices.Contains(laterFindings, f.Kind) }):
+		return nil, errors.New("the runs on the base came back with fakes or lock assistants on their card")
+	case len(verdicts) != len(fakes):
+		return nil, fmt.Errorf("%d verdicts for %d fakes", len(verdicts), len(fakes))
+	}
+	card := *base
+	card.Area, card.Objective, card.AllowedPaths, card.Runner.Image = s.Area, s.Brief.Objective, s.AllowedPaths, s.Tests.Image
+	files, err := c.git(ctx, repo, nil, "ls-tree", "-r", "-z", "--name-only", commit)
+	if err != nil {
+		return nil, err
+	}
+	card.Risk = rateRisk(s.AllowedPaths, splitZ(files))
+	card.Assistants = assistants
+	findings := slices.Clone(base.Findings)
 	if len(fakes) == 0 {
 		findings = append(findings, Finding{Kind: FindNoFakes,
 			Detail: "No fakes were tried, so nothing shows the tests can't be gamed.",
 			Fix:    "Run the spec check with fakes: a hard-coded answer, a special case for the tests' inputs, a stub."})
 	}
-	for _, fk := range fakes {
-		v, err := c.Check(ctx, Input{Spec: in.Spec, Repo: repo, Base: card.Base, Patch: fk.Patch, Runner: in.Runner})
-		if err != nil {
-			return nil, fmt.Errorf("fake %s: %w", fakeLabel(fk.Attack, fk.Name), err)
+	for i, fk := range fakes {
+		v := verdicts[i]
+		switch {
+		case v == nil:
+			return nil, fmt.Errorf("fake %s has no verdict", fk.Label())
+		case v.Task != card.Task || v.Problem != card.Problem || v.Spec.SHA256 != in.Spec.SHA256 || v.Base != commit ||
+			v.Patch.SHA256 != patchSHA(fk.Patch) || v.Runner.Kind != runner:
+			return nil, fmt.Errorf("fake %s's verdict is for spec %s, base %s and patch %s from runner %q",
+				fk.Label(), short(v.Spec.SHA256), short(v.Base), short(v.Patch.SHA256), v.Runner.Kind)
 		}
 		fc, f := fakeCheck(fk, v)
 		card.Fakes = append(card.Fakes, fc)
@@ -267,7 +376,8 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	sort.SliceStable(findings, func(i, j int) bool { return findings[i].Blocks && !findings[j].Blocks })
 	card.Findings = findings
 	card.Lockable = !slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocks })
-	return card, nil
+	card.Finished = now().UTC()
+	return &card, nil
 }
 
 // baseRuns are the runs on the base, with the locked tests in.
