@@ -9,6 +9,11 @@ can be rebuilt from the log and the archive ([projections](projections.md),
 [archive](archive.md)). So losing Postgres loses no acknowledged write, and
 losing the log is the one failure to guard against with replicas.
 
+`make drills` (after `make dev-up` and `make upgrade`) runs the lost node,
+lost pod, lost database and failed upgrade runbooks on a kind cluster, and
+checks that every acknowledged write survives. CI runs it in the upgrade
+job.
+
 ## A full commit log
 
 **How you notice.** `FlyerbaseJetStreamStorageHigh` (75% for 15 minutes),
@@ -48,3 +53,78 @@ of retrying.
 Shortening `archive.compaction.keep` (default `168h`) frees space faster, but
 realtime clients that were offline longer than that get a fresh snapshot
 instead of the changes they missed.
+
+## A lost node
+
+**NATS.** The commit log streams have `nats.replicas` copies (3 by
+default). Losing one NATS server, or its node, loses no acknowledged write.
+If it led a stream, a new leader is elected within a few seconds. Appends
+during the election are retried by the commit log; a client may see a `504`
+(the outcome is unknown, so read the document back before retrying) or a
+`503`. When the pod comes back with its volume, it catches up by itself. If
+its volume is gone too, the new server resyncs from the other two. Nothing
+needs doing unless two of three are down: then the streams lose their
+quorum and refuse writes until one returns. Reads keep working from
+Postgres.
+
+**Postgres.** CloudNativePG fails over to a replica when there is one
+(`postgres.instances` of 2 or more). With one instance, the Data API answers
+`503` until the pod is back (writes check rules against stored documents
+too). Nothing acknowledged is lost, and the projection catches up from the
+log when Postgres returns.
+
+**A Flyerbase service pod.** Every service is stateless; the Deployment
+replaces the pod. The projection's position is in Postgres, so a new
+materializer resumes from where the last one stopped.
+
+## Postgres lost
+
+Postgres holds only projections (documents, indexes, vector indexes), all
+rebuilt from the commit log and the archive. To recover from a lost or
+corrupt database:
+
+1. Delete the broken cluster and its volumes:
+   `kubectl -n fb-{project}-{env} delete cluster.postgresql.cnpg.io/{release}-pg`
+   and `kubectl delete pvc -l cnpg.io/cluster={release}-pg`.
+2. Re-create it from the chart: sync the environment in Argo CD, or
+   `helm upgrade {release} ... --reuse-values`.
+3. Restart the services so they pick up the new database's credentials:
+   `kubectl -n fb-{project}-{env} rollout restart deploy`.
+4. The data service creates projection generation 1 and replays the archive,
+   then the stream. Until it has caught up, reads and queries see only part
+   of the data; a read with `minVersion` waits for its version.
+   `flyerbase projection status` shows the lag.
+
+Replay time grows with the log; for a big one, restoring a backup is faster.
+
+## Restore Postgres from a backup
+
+With `postgres.backup.enabled`, CloudNativePG keeps base backups and WAL in
+object storage (Barman Cloud plugin). Restore into a new cluster with a
+`bootstrap.recovery` section naming the backup's ObjectStore (see the
+[CloudNativePG recovery guide](https://cloudnative-pg.io/documentation/current/recovery/)),
+then point the environment at it. The restored projection records the log
+sequence it had applied, and the data service resumes from there, so every
+write after the backup is applied again from the log. Compaction may have
+removed older versions of a document since then; replaying its latest
+version gives the same result.
+
+## A failed upgrade
+
+`helm upgrade --wait` (or an Argo CD sync) fails when the new pods don't
+become ready, such as on an image that can't be pulled or a crash at start.
+The old pods keep serving: with the default rolling update, a Deployment of
+up to three replicas removes no old pod before its replacement is ready (a
+quarter of a bigger one may go). The upgrade test
+([`hack/upgrade.sh`](../hack/upgrade.sh)) checks that data written by the
+previous version stays readable.
+
+1. `helm -n fb-{project}-{env} history {release}` shows the failed revision
+   and the last good one.
+2. `helm rollback {release} {good revision} --wait`, or revert the commit in
+   the environment's Git repository and let Argo CD sync it.
+3. Read the failing pods' logs (`kubectl logs deploy/... --previous`) before
+   trying again.
+
+Nothing is lost: the failed revision's pods either never started or never
+served.
