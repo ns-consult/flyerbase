@@ -114,16 +114,14 @@ func (ix Index) String() string {
 // IndexPrefix starts the name of every composite index. It changes when the
 // index keys do, so that EnsureIndexes builds the new ones and drops the
 // ones LegacyIndexPrefixes name.
-const IndexPrefix = "ixk_"
+const IndexPrefix = "ixt_"
 
 // LegacyIndexPrefixes are the prefixes of indexes no query uses any more:
-// ix_ covered every collection group, and ixp_ held whole values, so a long
-// one failed the write.
-var LegacyIndexPrefixes = []string{"ix_", "ixp_"}
+// ix_ covered every collection group, ixp_ held whole values, so a long one
+// failed the write, and ixk_ held NaN and the infinities as strings.
+var LegacyIndexPrefixes = []string{"ix_", "ixp_", "ixk_"}
 
-// Name is a stable SQL identifier suffix for the index. Indexes partial on
-// the collection group are "ixp_"; "ix_" names the earlier indexes over every
-// collection, which EnsureIndexes replaces.
+// Name is a stable SQL identifier suffix for the index.
 func (ix Index) Name() string {
 	h := sha256.Sum256([]byte(ix.String()))
 	return IndexPrefix + hex.EncodeToString(h[:6])
@@ -252,7 +250,7 @@ func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
 		cols = append(cols, "collection")
 	}
 	for _, f := range ix.Fields {
-		x, err := fieldExpr(f.Field)
+		k, err := fieldKeys(f.Field)
 		if err != nil {
 			return "", err
 		}
@@ -260,7 +258,7 @@ func IndexDDL(table string, ix Index, concurrently bool) (string, error) {
 		if f.Desc() {
 			dir = " DESC"
 		}
-		cols = append(cols, "fb_rank("+x+")"+dir, "(fb_key("+x+`) COLLATE "C")`+dir, "fb_val("+x+")"+dir)
+		cols = append(cols, k.rank+dir, "("+k.key+")"+dir, k.val+dir)
 	}
 	last := ""
 	if ix.Fields[len(ix.Fields)-1].Desc() {

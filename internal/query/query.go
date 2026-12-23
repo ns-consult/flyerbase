@@ -67,11 +67,16 @@ type Query struct {
 // filter sets exactly one of Or and And, and no field. Field may be
 // DocumentID to filter on the document path.
 type Filter struct {
-	Field string   `json:"field,omitempty"`
-	Op    string   `json:"op,omitempty"`
-	Value any      `json:"value,omitempty"`
-	Or    []Filter `json:"or,omitempty"`
-	And   []Filter `json:"and,omitempty"`
+	Field string `json:"field,omitempty"`
+	Op    string `json:"op,omitempty"`
+	Value any    `json:"value,omitempty"`
+	// Types names the values that are doubles spelled as strings ("NaN",
+	// "Infinity", "-Infinity"): "value", or "value.0" and so on in a list.
+	// Without it such a value is a string. Normalize turns them into
+	// float64s, which a filter made in Go may hold to begin with.
+	Types map[string]string `json:"types,omitempty"`
+	Or    []Filter          `json:"or,omitempty"`
+	And   []Filter          `json:"and,omitempty"`
 }
 
 // MarshalJSON writes a field filter's value even when it is null, and a
@@ -88,8 +93,11 @@ func (f Filter) MarshalJSON() ([]byte, error) {
 		Field string `json:"field"`
 		Op    string `json:"op"`
 		Value any    `json:"value"`
+
+		Types map[string]string `json:"types,omitempty"`
 	}
-	return json.Marshal(field{f.Field, f.Op, f.Value})
+	v, types := spelledValue(f.typedValue())
+	return json.Marshal(field{f.Field, f.Op, v, types})
 }
 
 // IsComposite reports whether f combines other filters.
@@ -372,7 +380,7 @@ func (n *normalizer) filters(fs []Filter) ([]Filter, error) {
 
 func (n *normalizer) filter(f Filter) (Filter, error) {
 	if f.IsComposite() {
-		if f.Field != "" || f.Op != "" || f.Value != nil || (f.Or != nil && f.And != nil) {
+		if f.Field != "" || f.Op != "" || f.Value != nil || f.Types != nil || (f.Or != nil && f.And != nil) {
 			return f, fmt.Errorf("%w: a composite filter has either or or and, and no field, op or value", ErrInvalid)
 		}
 		subs := f.Or
@@ -398,6 +406,7 @@ func (n *normalizer) filter(f Filter) (Filter, error) {
 	if f.Field, err = canonicalField(f.Field); err != nil {
 		return f, err
 	}
+	f.Value, f.Types = f.typedValue(), nil
 	switch f.Op {
 	case OpEq, OpNe, OpLt, OpLe, OpGt, OpGe, OpArrayContains:
 	case OpIn, OpNotIn, OpArrayContainsAny:
@@ -545,6 +554,18 @@ func (q Query) PathDesc() bool {
 type Cursor struct {
 	Values []json.RawMessage `json:"v"`
 	Path   string            `json:"p"`
+	// Doubles are the positions of the values that are doubles spelled as
+	// strings: NaN and the infinities.
+	Doubles []int `json:"d,omitempty"`
+}
+
+// Add appends the next order field's value, given as JSON holds it, from a
+// document with the given type map.
+func (c *Cursor) Add(field string, raw json.RawMessage, types map[string]string) {
+	if types[typeKey(field)] == typeDouble && len(raw) > 0 && raw[0] == '"' {
+		c.Doubles = append(c.Doubles, len(c.Values))
+	}
+	c.Values = append(c.Values, raw)
 }
 
 // Encode renders a cursor as an opaque token.

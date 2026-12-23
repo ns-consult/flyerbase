@@ -60,7 +60,7 @@ var (
 	// or one of its house agents.
 	ErrNotAllowed = errors.New("not allowed")
 	// ErrNoTask means no task is ready for the caller: every open task is
-	// unlocked, held, disputed or one the caller gave up on.
+	// unlocked, held, handed in, disputed or one the caller gave up on.
 	ErrNoTask = errors.New("no task is ready")
 	// ErrNotHolder means the caller doesn't hold the task's lease.
 	ErrNotHolder = errors.New("not the holder")
@@ -271,11 +271,15 @@ type problem struct {
 	budget int64
 }
 
+// NoProblem is the desk's answer for a problem that nobody has opened on
+// it.
+func NoProblem(id string) error { return fmt.Errorf("%w: no problem %s", ErrNotAllowed, id) }
+
 func (d *Desk) problem(ctx context.Context, id string) (problem, error) {
 	doc, err := d.Data.Get(ctx, "problems/"+id)
 	if err != nil {
 		if status(err) == 404 {
-			return problem{}, fmt.Errorf("%w: no problem %s", ErrNotAllowed, id)
+			return problem{}, NoProblem(id)
 		}
 		return problem{}, err
 	}
@@ -339,7 +343,8 @@ func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]d
 // holds a live lease gets that one back: finish it, or give it back,
 // before taking another. Otherwise the desk picks, from the open tasks
 // that have a locked spec and that nobody holds, the one with the fewest
-// attempts on that spec, then the oldest. It skips a task someone said has
+// attempts on that spec, then the oldest. It skips a task with a hand-in
+// on that spec that passed or waits for its verdict, one someone said has
 // a wrong spec until a new spec is locked, one the caller already gave up
 // on, and one whose locked spec has had the problem's maxAttempts, which
 // needs a person. A lapsed lease is released first, and the attempt is
@@ -439,6 +444,10 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 	if err != nil {
 		return nil, err
 	}
+	handins, verdicts, _, err := d.handins(ctx, p.id)
+	if err != nil {
+		return nil, err
+	}
 	locked := latestLocks(locks)
 	var cands []candidate
 	for _, t := range tasks {
@@ -446,6 +455,9 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 		hash, ok := locked[id]
 		if !ok {
 			continue // nobody has locked a spec for it yet
+		}
+		if judged(hash, handins[id], verdicts) != "" {
+			continue // done, or the checker is about to say
 		}
 		if l, ok := held[id]; ok {
 			if lapsed, _ := l.lapsed(now, d.lease()); !lapsed {

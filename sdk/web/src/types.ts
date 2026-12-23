@@ -132,6 +132,10 @@ function encodeValue(v: unknown, isRef: (v: unknown) => v is RefLike, at: string
     types[at] = "reference";
     return v.path;
   }
+  if (typeof v === "number" && !Number.isFinite(v)) {
+    types[at] = "double"; // JSON has no NaN or infinities
+    return String(v);
+  }
   if (Array.isArray(v)) return v.map((e, i) => encodeValue(e, isRef, join(String(i)), types));
   if (v !== null && typeof v === "object") {
     const out: Data = {};
@@ -158,9 +162,12 @@ export function encodeData(
   return { data: out, types };
 }
 
-/** A filter or cursor value in its plain JSON form. */
-export function encodeFilterValue(v: unknown, isRef: (v: unknown) => v is RefLike): unknown {
-  return encodeValue(v, isRef, "", {});
+/** A filter's value in its plain JSON form, and the types of the values that are NaN or an infinity. */
+export function encodeFilterValue(v: unknown, isRef: (v: unknown) => v is RefLike): { value: unknown; types?: TypeMap } {
+  const all: TypeMap = {};
+  const value = encodeValue(v, isRef, "value", all);
+  const doubles = Object.entries(all).filter(([, t]) => t === "double");
+  return { value, ...(doubles.length > 0 && { types: Object.fromEntries(doubles) }) };
 }
 
 /** The segments of a type map key: backtick-quoted or plain, digits are array positions. */
@@ -212,6 +219,9 @@ export function decodeData(data: Data, types: TypeMap | undefined, ref: (path: s
         out = g && typeof g.latitude === "number" && typeof g.longitude === "number" ? new GeoPoint(g.latitude, g.longitude) : undefined;
         break;
       }
+      case "double":
+        out = typeof v === "string" ? Number(v) : undefined;
+        break;
       case "reference":
         out = typeof v === "string" ? ref(v) : undefined;
         break;

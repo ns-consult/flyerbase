@@ -611,18 +611,20 @@ does.
 
 - **Next** gives the caller a task and a lease on it. A caller that already
   holds a live lease gets that one back. Otherwise the desk picks, from the
-  open tasks that have a locked spec and that nobody holds, the one with the
-  fewest attempts on that spec, then the oldest. Once anyone says a task's
-  spec seems wrong, the task stays off the desk until someone locks a new
-  spec. A task the caller gave up on isn't offered to them again, and no
-  task is offered once its locked spec has had the problem's `maxAttempts`
-  attempts, 5 unless the problem says: it needs a person ([the status
-  feed](#the-status-feed)). Once the problem's attempts have spent its
-  `budget`, if its owner set one, no task is offered to anyone, and the
-  desk says how much was spent of how much; a lease already held runs on,
-  so its holder can finish. The lease
-  and the caller's holder count are written in one transaction, so the
-  rules' cap on leases per person holds, and at the cap the desk says so.
+  open tasks that have a locked spec and that nobody holds, the one with
+  the fewest attempts on that spec, then the oldest. A task with a hand-in
+  on that spec stays off the desk while the hand-in waits for its verdict,
+  and for good once it passed; if it failed, the task is offered again.
+  Once anyone says a task's spec seems wrong, the task stays off the desk
+  until someone locks a new spec. A task the caller gave up on isn't
+  offered to them again, and no task is offered once its locked spec has
+  had the problem's `maxAttempts` attempts, 5 unless the problem says: it
+  needs a person ([the status feed](#the-status-feed)). Once the problem's
+  attempts have spent its `budget`, if its owner set one, no task is
+  offered to anyone, and the desk says how much was spent of how much; a
+  lease already held runs on, so its holder can finish. The lease and the
+  caller's holder count are written in one transaction, so the rules' cap
+  on leases per person holds, and at the cap the desk says so.
 - **Heartbeat** keeps the lease for another 5 minutes and records what the
   holder is doing, in at most 200 characters, for the problem page, and the
   tokens the attempt has spent so far, by the holder's own count. The count
@@ -922,9 +924,9 @@ is wrong comes out at once: a spec that doesn't load or names another task
 than its directory, a test that doesn't match its pin. A spec file can be 64
 KiB, each of its tests 256 KiB, and the tests 512 KiB together. A task that
 the desk refuses doesn't hold up the others, and the command then exits with
-status 3. A public desk takes only so many requests at a time: when it says
-so, the desk commands wait as long as it asks and go on, for up to two
-minutes a call.
+status 3, as it does when the problem isn't open on the desk. A public desk
+takes only so many requests at a time: when it says so, the desk commands
+wait as long as it asks and go on, for up to two minutes a call.
 
 Whoever publishes a spec is on the record as its writer, and nobody locks a
 spec that they or their agent wrote:
@@ -963,7 +965,10 @@ The revision names the family of the model that drafts the specs, so that a
 lock assistant on the same family leaves them to another.
 
 [problems-publish.yml](../.github/workflows/problems-publish.yml) publishes
-this repository's own problems whenever `main` changes them.
+this repository's own problems whenever `main` changes them, and once an hour
+in case the desk was down then. It publishes with `-if-open`, so a problem
+that its owner hasn't opened yet waits for a later run instead of failing this
+one.
 
 ### The lock queue
 

@@ -3,6 +3,7 @@ package query
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -10,9 +11,19 @@ import (
 // that expression indexes can use them, so a change to one that changes its
 // results needs a new name: indexes hold the old results.
 //
-// A value orders by three keys: fb_rank, fb_key and fb_val. The last two are
-// cut to a bounded size, because a btree entry over about 2700 bytes fails
-// the write, which would stop the projection. See OrderPrefix.
+// A value orders by three keys: fb_rank, fb_key and fb_val, each of the value
+// and its type in the document's type map (ADR-0016). The last two are cut to
+// a bounded size, because a btree entry over about 2700 bytes fails the write,
+// which would stop the projection. See OrderPrefix.
+//
+// NaN and the infinities are strings typed double. They rank as numbers, and
+// fb_val holds JSON values for them that jsonb orders around the numbers:
+// null (NaN) < "" (-Infinity) < every number < true (Infinity).
+//
+// The one-argument functions are for indexes made before the types counted,
+// and for a server of that version during an upgrade. No function calls
+// another: Postgres maintains an index with a search_path that would not
+// find it.
 const SQLFunctions = `
 CREATE OR REPLACE FUNCTION fb_rank(v jsonb) RETURNS int
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
@@ -32,6 +43,27 @@ CREATE OR REPLACE FUNCTION fb_val(v jsonb) RETURNS jsonb
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT CASE jsonb_typeof(v)
     WHEN 'string' THEN 'null'::jsonb
+    WHEN 'array' THEN CASE WHEN octet_length(v::text) <= 128 THEN v ELSE '[]'::jsonb END
+    WHEN 'object' THEN CASE WHEN octet_length(v::text) <= 128 THEN v ELSE '{}'::jsonb END
+    ELSE v END
+$$;
+CREATE OR REPLACE FUNCTION fb_rank(v jsonb, t text) RETURNS int
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE jsonb_typeof(v)
+    WHEN 'null' THEN 0 WHEN 'boolean' THEN 1 WHEN 'number' THEN 2
+    WHEN 'string' THEN CASE WHEN t = 'double' THEN 2 ELSE 3 END
+    WHEN 'array' THEN 4 WHEN 'object' THEN 5 END
+$$;
+CREATE OR REPLACE FUNCTION fb_key(v jsonb, t text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN jsonb_typeof(v) = 'string' AND t IS DISTINCT FROM 'double' THEN left(v #>> '{}', 256) ELSE '' END
+$$;
+CREATE OR REPLACE FUNCTION fb_val(v jsonb, t text) RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE jsonb_typeof(v)
+    WHEN 'string' THEN CASE WHEN t = 'double' THEN
+        CASE v #>> '{}' WHEN 'NaN' THEN 'null'::jsonb WHEN '-Infinity' THEN '""'::jsonb ELSE 'true'::jsonb END
+      ELSE 'null'::jsonb END
     WHEN 'array' THEN CASE WHEN octet_length(v::text) <= 128 THEN v ELSE '[]'::jsonb END
     WHEN 'object' THEN CASE WHEN octet_length(v::text) <= 128 THEN v ELSE '{}'::jsonb END
     ELSE v END
@@ -179,6 +211,33 @@ func fieldExpr(field string) (string, error) {
 	return "(data #> " + pathLiteral(segs) + ")", nil
 }
 
+// keys are a value's three order keys in SQL.
+type keys struct{ rank, key, val string }
+
+func orderKeys(v, typ string) keys {
+	args := "(" + v + ", " + typ + ")"
+	return keys{"fb_rank" + args, "fb_key" + args + ` COLLATE "C"`, "fb_val" + args}
+}
+
+// fieldKeys are a field's order keys. Like fieldExpr they hold only literals,
+// so that expression indexes match them.
+func fieldKeys(field string) (keys, error) {
+	x, err := fieldExpr(field)
+	if err != nil {
+		return keys{}, err
+	}
+	return orderKeys(x, "(types ->> "+textLiteral(typeKey(field))+")"), nil
+}
+
+// textLiteral is s as a SQL literal that reads the same whatever
+// standard_conforming_strings is.
+func textLiteral(s string) string {
+	if strings.ContainsAny(s, `\'`) {
+		return "E'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(s) + "'"
+	}
+	return "'" + s + "'"
+}
+
 // pathLiteral renders segments as a text[] literal. Identifier segments are
 // written bare, as '{a,b}', which is what the expression indexes created
 // before quoted paths hold. Any other segment is double-quoted in the array
@@ -203,8 +262,11 @@ func pathLiteral(segs []string) string {
 	return "E'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(arr) + "'"
 }
 
-// rank is fb_rank for a Go value decoded from JSON.
+// rank is fb_rank for a Go value decoded from JSON, or a NaN or infinity.
 func rank(v any) (int, error) {
+	if _, ok := special(v); ok {
+		return 2, nil
+	}
 	j, err := json.Marshal(v)
 	if err != nil || len(j) == 0 {
 		return 0, fmt.Errorf("%w: value %v", ErrInvalid, v)
@@ -250,6 +312,64 @@ func jsonList(v any) ([]string, error) {
 	return out, nil
 }
 
+// valueSQL is a filter's value in SQL: as JSON, and its order keys.
+func (b *builder) valueSQL(v any) (j string, k keys, err error) {
+	v, t := spelled(v)
+	if j, err = b.jsonArg(v); err != nil {
+		return "", keys{}, err
+	}
+	typ := "NULL"
+	if t != "" {
+		typ = textLiteral(t)
+	}
+	return j, orderKeys(j, typ), nil
+}
+
+// typeMatters reports whether a value equal to v as JSON can be another one:
+// the string "NaN" and the double NaN.
+func typeMatters(v any) bool {
+	v, _ = spelled(v)
+	_, ok := ParseDouble(v)
+	return ok
+}
+
+// equalSQL compares a field, whose JSON value is x and keys are f, with v.
+func equalSQL(b *builder, x string, f keys, v any) (string, error) {
+	j, k, err := b.valueSQL(v)
+	if err != nil {
+		return "", err
+	}
+	if !typeMatters(v) {
+		return x + " = " + j, nil
+	}
+	return fmt.Sprintf("(%s = %s AND %s = %s)", x, j, f.rank, k.rank), nil
+}
+
+// inSQL reports whether a field equals one of vs.
+func inSQL(b *builder, x string, f keys, vs []any) (string, error) {
+	var plain []any
+	var ors []string
+	for _, v := range withoutNaN(vs) {
+		if !typeMatters(v) {
+			plain = append(plain, v)
+			continue
+		}
+		s, err := equalSQL(b, x, f, v)
+		if err != nil {
+			return "", err
+		}
+		ors = append(ors, s)
+	}
+	if len(plain) > 0 || len(ors) == 0 {
+		l, err := jsonList(plain)
+		if err != nil {
+			return "", err
+		}
+		ors = append(ors, fmt.Sprintf("%s = ANY(%s::text[]::jsonb[])", x, b.arg(l)))
+	}
+	return "(" + strings.Join(ors, " OR ") + ")", nil
+}
+
 func (c cmp) sql(b *builder) (string, error) {
 	if c.field == DocumentID {
 		return c.pathSQL(b)
@@ -258,16 +378,21 @@ func (c cmp) sql(b *builder) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	f, err := fieldKeys(c.field)
+	if err != nil {
+		return "", err
+	}
 	present := fmt.Sprintf("(%[1]s IS NOT NULL AND jsonb_typeof(%[1]s) <> 'null')", x)
 	switch c.op {
 	case OpEq:
 		// Containment lets a GIN index on data narrow the scan; the
 		// equality makes it exact (containment would accept supersets).
-		k, err := b.jsonArg(nested(c.field, c.value))
+		spelt, _ := spelled(c.value)
+		n, err := b.jsonArg(nested(c.field, spelt))
 		if err != nil {
 			return "", err
 		}
-		v, err := b.jsonArg(c.value)
+		v, k, err := b.valueSQL(c.value)
 		if err != nil {
 			return "", err
 		}
@@ -276,16 +401,17 @@ func (c cmp) sql(b *builder) (string, error) {
 			return "", err
 		}
 		str, _ := c.value.(string)
-		// The three order keys are implied by the equality; stating them
-		// lets a composite index (IndexDDL) use this field as a prefix.
-		return fmt.Sprintf(`(data @> %[1]s AND %[2]s = %[3]s AND fb_rank(%[2]s) = %[4]d AND fb_key(%[2]s) COLLATE "C" = %[5]s::text COLLATE "C" AND fb_val(%[2]s) = fb_val(%[3]s))`,
-			k, x, v, r, b.arg(OrderPrefix(str))), nil
+		// The three order keys are implied by the equality, but for the rank
+		// of a NaN or infinity. Stating them lets a composite index
+		// (IndexDDL) use this field as a prefix.
+		return fmt.Sprintf(`(data @> %s AND %s = %s AND %s = %d AND %s = %s::text COLLATE "C" AND %s = %s)`,
+			n, x, v, f.rank, r, f.key, b.arg(OrderPrefix(str)), f.val, k.val), nil
 	case OpNe:
-		v, err := b.jsonArg(c.value)
+		eq, err := equalSQL(b, x, f, c.value)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("(%s AND %s <> %s)", present, x, v), nil
+		return fmt.Sprintf("(%s AND NOT %s)", present, eq), nil
 	case OpLt, OpLe, OpGt, OpGe:
 		r, err := rank(c.value)
 		if err != nil {
@@ -297,37 +423,61 @@ func (c cmp) sql(b *builder) (string, error) {
 		op := map[string]string{OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">="}[c.op]
 		if s, ok := c.value.(string); ok {
 			// The cut key narrows an index scan; the whole string decides.
-			return fmt.Sprintf(`(fb_rank(%[1]s) = 3 AND fb_key(%[1]s) COLLATE "C" %[2]s= %[3]s::text COLLATE "C" AND fb_str(%[1]s) COLLATE "C" %[4]s %[5]s::text COLLATE "C")`,
-				x, op[:1], b.arg(OrderPrefix(s)), op, b.arg(s)), nil
+			return fmt.Sprintf(`(%s = 3 AND %s %s= %s::text COLLATE "C" AND fb_str(%s) COLLATE "C" %s %s::text COLLATE "C")`,
+				f.rank, f.key, op[:1], b.arg(OrderPrefix(s)), x, op, b.arg(s)), nil
 		}
-		v, err := b.jsonArg(c.value)
+		if isNaN(c.value) {
+			return "false", nil
+		}
+		_, k, err := b.valueSQL(c.value)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("(fb_rank(%[1]s) = %[2]d AND fb_val(%[1]s) %[3]s %[4]s)", x, r, op, v), nil
+		cond := fmt.Sprintf("%s = %d AND %s %s %s", f.rank, r, f.val, op, k.val)
+		if r == 2 && (c.op == OpLt || c.op == OpLe) {
+			cond += " AND " + f.val + " > 'null'::jsonb" // NaN, which no range holds
+		}
+		return "(" + cond + ")", nil
 	case OpIn, OpNotIn:
-		vs, err := jsonList(c.value)
+		vs, ok := c.value.([]any)
+		if !ok {
+			return "", fmt.Errorf("%w: expected a list", ErrInvalid)
+		}
+		if c.op == OpNotIn && slices.Contains(vs, nil) {
+			return "false", nil // as in Firestore, a null in the list matches nothing
+		}
+		in, err := inSQL(b, x, f, vs)
 		if err != nil {
 			return "", err
 		}
-		in := fmt.Sprintf("%s = ANY(%s::text[]::jsonb[])", x, b.arg(vs))
 		if c.op == OpIn {
-			return "(" + in + ")", nil
+			return in, nil
 		}
-		return fmt.Sprintf("(%s AND NOT (%s))", present, in), nil
+		return fmt.Sprintf("(%s AND NOT %s)", present, in), nil
 	case OpArrayContains:
-		k, err := b.jsonArg(nested(c.field, []any{c.value}))
+		// Inside an array a NaN or infinity compares as the string that spells
+		// it, as every value in an array compares without its type.
+		if isNaN(c.value) {
+			return "false", nil
+		}
+		el, _ := spelled(c.value)
+		k, err := b.jsonArg(nested(c.field, []any{el}))
 		if err != nil {
 			return "", err
 		}
-		v, err := b.jsonArg(c.value)
+		v, err := b.jsonArg(el)
 		if err != nil {
 			return "", err
 		}
 		return fmt.Sprintf(`(data @> %[1]s AND CASE WHEN jsonb_typeof(%[2]s) = 'array'
 			THEN EXISTS (SELECT 1 FROM jsonb_array_elements(%[2]s) e WHERE e = %[3]s) ELSE false END)`, k, x, v), nil
 	case OpArrayContainsAny:
-		vs, err := jsonList(c.value)
+		l, ok := c.value.([]any)
+		if !ok {
+			return "", fmt.Errorf("%w: expected a list", ErrInvalid)
+		}
+		els, _ := spelledValue(withoutNaN(l))
+		vs, err := jsonList(els)
 		if err != nil {
 			return "", err
 		}
@@ -473,19 +623,20 @@ func compileParts(q Query, extra Pred) (parts, error) {
 		expr string
 		desc bool
 	}
-	var keys []key
+	var ks []key
 	cols := []string{"path", "data", "seq", "create_time", "update_time", "types"}
 	fields := q.FieldOrders()
 	for _, o := range fields {
 		x, _ := fieldExpr(o.Field)
+		f, _ := fieldKeys(o.Field)
 		where = append(where, x+" IS NOT NULL") // ordering leaves out missing fields
 		cols = append(cols, x)
-		keys = append(keys,
-			key{"fb_rank(" + x + ")", o.Desc()},
-			key{"fb_key(" + x + `) COLLATE "C"`, o.Desc()},
-			key{"fb_val(" + x + ")", o.Desc()})
+		ks = append(ks,
+			key{f.rank, o.Desc()},
+			key{f.key, o.Desc()},
+			key{f.val, o.Desc()})
 	}
-	keys = append(keys, key{`path COLLATE "C"`, q.PathDesc()})
+	ks = append(ks, key{`path COLLATE "C"`, q.PathDesc()})
 
 	if tok := q.StartAt + q.StartAfter; tok != "" {
 		c, err := DecodeCursor(tok)
@@ -496,32 +647,36 @@ func compileParts(q Query, extra Pred) (parts, error) {
 			return parts{}, fmt.Errorf("%w: cursor does not match the query's order", ErrInvalid)
 		}
 		var vals []string
-		for _, raw := range c.Values {
-			v := b.arg(string(raw)) + "::jsonb"
-			vals = append(vals, "fb_rank("+v+")", "fb_key("+v+`) COLLATE "C"`, "fb_val("+v+")")
+		for i, raw := range c.Values {
+			typ := "NULL"
+			if slices.Contains(c.Doubles, i) {
+				typ = textLiteral(typeDouble)
+			}
+			k := orderKeys(b.arg(string(raw))+"::jsonb", typ)
+			vals = append(vals, k.rank, k.key, k.val)
 		}
 		vals = append(vals, b.arg(c.Path)+`::text COLLATE "C"`)
 		var ors []string
-		for i := range keys {
+		for i := range ks {
 			var ands []string
 			for j := range i {
-				ands = append(ands, keys[j].expr+" = "+vals[j])
+				ands = append(ands, ks[j].expr+" = "+vals[j])
 			}
 			op := ">"
-			if keys[i].desc {
+			if ks[i].desc {
 				op = "<"
 			}
-			if i == len(keys)-1 && q.StartAt != "" {
+			if i == len(ks)-1 && q.StartAt != "" {
 				op += "="
 			}
-			ands = append(ands, keys[i].expr+" "+op+" "+vals[i])
+			ands = append(ands, ks[i].expr+" "+op+" "+vals[i])
 			ors = append(ors, "("+strings.Join(ands, " AND ")+")")
 		}
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
 	}
 
-	order := make([]string, len(keys))
-	for i, k := range keys {
+	order := make([]string, len(ks))
+	for i, k := range ks {
 		order[i] = k.expr
 		if k.desc {
 			order[i] += " DESC"

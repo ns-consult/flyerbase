@@ -4,10 +4,17 @@
 // against it by the shared case table in internal/query/testdata.
 
 import type { Data, WhereOp } from "./index.js";
+import type { TypeMap } from "./types.js";
 
 /** A field filter, or an OR or AND of filters. */
 export type FilterShape =
-  | { field: string; op: WhereOp; value: unknown }
+  | {
+      field: string;
+      op: WhereOp;
+      value: unknown;
+      /** Set by where() for NaN and the infinities, which value then spells as strings. */
+      types?: TypeMap;
+    }
   | { or: FilterShape[] }
   | { and: FilterShape[] };
 
@@ -49,7 +56,7 @@ export function normalize(q: QueryShape): Required<Pick<QueryShape, "limit">> & 
     let value = f.value;
     if (field === DOCUMENT_ID) value = Array.isArray(value) ? value.map(toPath) : toPath(value);
     else if (inequality.has(f.op) && !ineq.includes(field)) ineq.push(field);
-    return { field, op: f.op, value };
+    return { field, op: f.op, value, ...(f.types && { types: f.types }) };
   };
   const where = q.where?.map(norm);
   for (const field of ineq) {
@@ -72,22 +79,30 @@ export function inScope(q: QueryShape, path: string): boolean {
 }
 
 /** Whether the document at path satisfies q's filters and has every field q orders by. */
-export function matches(q: QueryShape, path: string, data: Data | undefined): boolean {
+export function matches(q: QueryShape, path: string, data: Data | undefined, types?: TypeMap): boolean {
   if (data === undefined) return false;
   const n = normalize(q);
   for (const o of fieldOrders(n)) if (!lookup(data, o.field).ok) return false;
-  return (n.where ?? []).every((f) => matchFilter(f, path, data));
+  return (n.where ?? []).every((f) => matchFilter(f, path, data, types));
 }
 
 /**
  * Orders two matching documents as the server does, or undefined when an
  * order value is an array or object, whose order only the database knows.
  */
-export function compare(q: QueryShape, pathA: string, a: Data, pathB: string, b: Data): number | undefined {
+export function compare(
+  q: QueryShape,
+  pathA: string,
+  a: Data,
+  pathB: string,
+  b: Data,
+  typesA?: TypeMap,
+  typesB?: TypeMap,
+): number | undefined {
   const n = normalize(q);
   for (const o of fieldOrders(n)) {
-    const va = lookup(a, o.field).value;
-    const vb = lookup(b, o.field).value;
+    const va = lookup(a, o.field, typesA).value;
+    const vb = lookup(b, o.field, typesB).value;
     const ra = rank(va);
     const rb = rank(vb);
     if (ra > 3 || rb > 3) return undefined;
@@ -143,42 +158,61 @@ export function formatFieldPath(segs: readonly string[]): string {
 
 const canonical = (f: string): string => formatFieldPath(parseFieldPath(f));
 
-function lookup(data: Data, field: string): { ok: boolean; value?: unknown } {
+/** A type map key: a field path with bare numbers (query.FormatTypePath). */
+const typeKey = (segs: readonly string[]): string => segs.map((s) => (/^\d+$/.test(s) ? s : formatFieldPath([s]))).join(".");
+
+const spelled = new Set<unknown>(["NaN", "Infinity", "-Infinity"]);
+
+/**
+ * A value as it compares: NaN and the infinities, spelled as strings, are
+ * numbers. As in Firestore, NaN orders before every other number, == and !=
+ * compare it with itself, and in ranges and in lists it matches nothing.
+ */
+const typed = (v: unknown, type: string | undefined): unknown => (type === "double" && spelled.has(v) ? Number(v) : v);
+
+function lookup(data: Data, field: string, types?: TypeMap): { ok: boolean; value?: unknown } {
+  const segs = parseFieldPath(field);
   let cur: unknown = data;
-  for (const seg of parseFieldPath(field)) {
+  for (const seg of segs) {
     if (cur === null || typeof cur !== "object" || Array.isArray(cur) || !(seg in (cur as Data))) return { ok: false };
     cur = (cur as Data)[seg];
   }
-  return { ok: true, value: cur };
+  return { ok: true, value: typed(cur, types?.[typeKey(segs)]) };
 }
 
-function matchFilter(f: FilterShape, path: string, data: Data): boolean {
-  if ("or" in f) return f.or.some((g) => matchFilter(g, path, data));
-  if ("and" in f) return f.and.every((g) => matchFilter(g, path, data));
+function matchFilter(f: FilterShape, path: string, data: Data, types?: TypeMap): boolean {
+  if ("or" in f) return f.or.some((g) => matchFilter(g, path, data, types));
+  if ("and" in f) return f.and.every((g) => matchFilter(g, path, data, types));
   const { ok, value: v } =
-    f.field === DOCUMENT_ID ? { ok: true, value: path.replace(/^\/+|\/+$/g, "") } : lookup(data, f.field);
+    f.field === DOCUMENT_ID ? { ok: true, value: path.replace(/^\/+|\/+$/g, "") } : lookup(data, f.field, types);
+  const value = typed(f.value, f.types?.value);
+  const list = () => asList(f.value).map((x, i) => typed(x, f.types?.[`value.${i}`]));
   const present = ok && v !== null;
+  // As in Firestore, a null in a list matches nothing, and in a not-in list
+  // it leaves nothing to match.
+  const hasNull = () => asList(f.value).includes(null);
   switch (f.op) {
     case "==":
-      return ok && jsonEqual(v, f.value);
+      return ok && jsonEqual(v, value);
     case "!=":
-      return present && !jsonEqual(v, f.value);
+      return present && !jsonEqual(v, value);
     case "<":
     case "<=":
     case ">":
     case ">=": {
-      if (!ok || rank(v) !== rank(f.value)) return false;
-      const c = compareScalar(v, f.value);
+      if (!ok || rank(v) !== rank(value) || Number.isNaN(v) || Number.isNaN(value)) return false;
+      const c = compareScalar(v, value);
       return f.op === "<" ? c < 0 : f.op === "<=" ? c <= 0 : f.op === ">" ? c > 0 : c >= 0;
     }
     case "in":
-      return ok && asList(f.value).some((x) => jsonEqual(x, v));
+      return present && !Number.isNaN(v) && list().some((x) => jsonEqual(x, v));
     case "not-in":
-      return present && !asList(f.value).some((x) => jsonEqual(x, v));
+      return present && !hasNull() && (Number.isNaN(v) || !list().some((x) => jsonEqual(x, v)));
+    // An array's values compare as JSON holds them, without their types.
     case "array-contains":
-      return Array.isArray(v) && v.some((x) => jsonEqual(x, f.value));
+      return Array.isArray(v) && !Number.isNaN(value) && v.some((x) => jsonEqual(x, f.value));
     case "array-contains-any":
-      return Array.isArray(v) && asList(f.value).some((want) => v.some((x) => jsonEqual(x, want)));
+      return Array.isArray(v) && asList(f.value).some((want, i) => want !== null && !Number.isNaN(list()[i]) && v.some((x) => jsonEqual(x, want)));
   }
   return false;
 }
@@ -198,7 +232,12 @@ function rank(v: unknown): number {
 function compareScalar(a: unknown, b: unknown): number {
   if (typeof a === "boolean") return a === b ? 0 : a ? 1 : -1;
   if (typeof a === "string") return compareStrings(a, b as string);
-  if (typeof a === "number") return a < (b as number) ? -1 : a > (b as number) ? 1 : 0;
+  if (typeof a === "number") {
+    // NaN equals itself and comes before every other number.
+    const y = b as number;
+    if (Number.isNaN(a) || Number.isNaN(y)) return Number(Number.isNaN(y)) - Number(Number.isNaN(a));
+    return a < y ? -1 : a > y ? 1 : 0;
+  }
   return 0;
 }
 

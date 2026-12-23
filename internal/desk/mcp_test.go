@@ -210,6 +210,11 @@ func TestMCPPublish(t *testing.T) {
 	}
 	refused(t, connect(t, url, nil), ToolPublish, in, "sign in")
 	refused(t, connect(t, url, &deskClaims), ToolPublish, in, "a workload caller doesn't publish specs")
+	// flyerbase desk publish -if-open goes by these very words.
+	early := PublishIn{Problem: "not-open", Spec: specBody("not-open", "t1"), Files: testFiles()}
+	if text, no := call(t, connect(t, url, &planning), ToolPublish, early, nil); !no || text != NoProblem("not-open").Error() {
+		t.Errorf("a problem nobody opened: refused %v, %q", no, text)
+	}
 }
 
 // Opening a problem over MCP is offered to people only, as themselves.

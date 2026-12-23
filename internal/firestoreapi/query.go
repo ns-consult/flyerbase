@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
@@ -194,7 +196,7 @@ func filter(f *pb.StructuredQuery_Filter, db string) (any, error) {
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
-		return fbFilter{Field: field, Op: op, Value: v}, nil
+		return fbFilter{Field: field, Op: op, Value: v, Types: filterTypes(ff.GetValue())}, nil
 	case *pb.StructuredQuery_Filter_UnaryFilter:
 		uf := x.UnaryFilter
 		field := fieldPath(uf.GetField().GetFieldPath())
@@ -204,14 +206,37 @@ func filter(f *pb.StructuredQuery_Filter, db string) (any, error) {
 		case pb.StructuredQuery_UnaryFilter_IS_NOT_NULL:
 			return fbFilter{Field: field, Op: "!=", Value: nil}, nil
 		case pb.StructuredQuery_UnaryFilter_IS_NAN:
-			// NaN is stored as the string "NaN" (see valueToJSON).
-			return fbFilter{Field: field, Op: "==", Value: "NaN"}, nil
+			return fbFilter{Field: field, Op: "==", Value: "NaN", Types: filterTypes(nan)}, nil
 		case pb.StructuredQuery_UnaryFilter_IS_NOT_NAN:
-			return fbFilter{Field: field, Op: "!=", Value: "NaN"}, nil
+			return fbFilter{Field: field, Op: "!=", Value: "NaN", Types: filterTypes(nan)}, nil
 		}
 		return nil, status.Errorf(codes.InvalidArgument, "unary operator %v", uf.GetOp())
 	}
 	return nil, status.Errorf(codes.InvalidArgument, "filter %T", f.GetFilterType())
+}
+
+var nan = &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: math.NaN()}}
+
+// unspellable reports whether v is a NaN or an infinity, which JSON holds as
+// a string (see valueToJSON).
+func unspellable(v *pb.Value) bool {
+	f := v.GetDoubleValue()
+	return math.IsNaN(f) || math.IsInf(f, 0)
+}
+
+// filterTypes tells the Data API which of a filter's values are NaN or an
+// infinity rather than the string that spells it.
+func filterTypes(v *pb.Value) map[string]string {
+	types := map[string]string{}
+	if unspellable(v) {
+		types["value"] = "double"
+	}
+	for i, e := range v.GetArrayValue().GetValues() {
+		if unspellable(e) {
+			types["value."+strconv.Itoa(i)] = "double"
+		}
+	}
+	return types
 }
 
 // namePaths turns a document ID filter's references into document paths.
@@ -247,6 +272,9 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 			return "", status.Error(codes.InvalidArgument, err.Error())
 		}
 		b, _ := json.Marshal(j)
+		if unspellable(v) {
+			cur.Doubles = append(cur.Doubles, len(cur.Values))
+		}
 		cur.Values = append(cur.Values, b)
 	}
 	if cur.Path == "" {

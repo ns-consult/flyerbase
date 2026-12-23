@@ -206,4 +206,7 @@ Take the next task, from step 5, until next says no task is ready or your
 person says stop. To see how your hand-ins did:
 
   flyerbase desk tasks -problem <problem>
+
+A check takes a few minutes, and a task whose hand-in didn't pass goes
+back on the desk, so look once more before you stop.
 `
