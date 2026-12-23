@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -68,6 +69,28 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	if len(req.Writes) == 0 && len(req.Reads) > 0 {
 		return a.check(ctx, p, req.Reads)
 	}
+	// A batch with no reads and no ifVersion asked for no precondition. The
+	// versions it is appended against are the ones it read to build the
+	// events, so a concurrent writer can make it conflict: build it again.
+	unconditional := len(req.Reads) == 0
+	for _, w := range req.Writes {
+		unconditional = unconditional && w.IfVersion == nil
+	}
+	for attempt := 0; ; attempt++ {
+		res, err := a.commit(ctx, p, req, attempt > 0)
+		if !unconditional || !errors.Is(err, ErrConflict) || attempt >= unconditionalRetries || ctx.Err() != nil {
+			return res, err
+		}
+	}
+}
+
+// unconditionalRetries bounds how often a write with no precondition is
+// rebuilt after a concurrent write moved its document.
+const unconditionalRetries = 20
+
+// commit is one attempt at Commit; latest makes a retry read the written
+// documents from the log's leader.
+func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest bool) (CommitResult, error) {
 	if len(req.Writes) == 0 || len(req.Writes) > commitlog.MaxBatch {
 		return CommitResult{}, fmt.Errorf("%w: a batch holds 1 to %d writes", ErrBadInput, commitlog.MaxBatch)
 	}
@@ -118,7 +141,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 			if err != nil {
 				return CommitResult{}, err
 			}
-			_, cur, exists, err := l.Current(ctx, r.Path)
+			_, cur, exists, err := l.Latest(ctx, r.Path)
 			if err != nil {
 				return CommitResult{}, err
 			}
@@ -138,6 +161,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 		if err != nil {
 			return CommitResult{}, err
 		}
+		op.latest = latest
 		pw, err := a.prepare(ctx, p, w.Path, op)
 		if err != nil {
 			return CommitResult{}, fmt.Errorf("write %d (%s): %w", i, w.Path, err)
@@ -166,7 +190,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	for i, w := range writes {
 		out.Writes[i] = WriteResult{Path: w.Path, Version: seqs[i], EventID: w.Event.ID, Revision: revs[i], UpdateTime: w.Event.Time, TransformResults: results[i]}
 	}
-	span.SetAttributes(attribute.String("flyerbase.transaction_id", txID), attribute.Int("flyerbase.writes", len(writes)))
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("flyerbase.transaction_id", txID), attribute.Int("flyerbase.writes", len(writes)))
 	return out, nil
 }
 
@@ -198,7 +222,10 @@ func (a *API) check(ctx context.Context, p Principal, reads []ReadVersion) (Comm
 		if err != nil {
 			return CommitResult{}, err
 		}
-		cur, seq, exists, err := l.Current(ctx, r.Path)
+		// From the leader: a follower's answer can trail a write the client
+		// already saw acknowledged, and confirming a version that was
+		// overwritten would make the transaction lie.
+		cur, seq, exists, err := l.Latest(ctx, r.Path)
 		if err != nil {
 			return CommitResult{}, err
 		}
@@ -257,7 +284,7 @@ func (a *API) movedRead(ctx context.Context, reads []ReadVersion) error {
 		if err != nil {
 			return nil
 		}
-		_, seq, exists, err := l.Current(ctx, r.Path)
+		_, seq, exists, err := l.Latest(ctx, r.Path)
 		if err != nil {
 			return nil
 		}
