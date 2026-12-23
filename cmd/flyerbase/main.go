@@ -25,7 +25,8 @@ const usage = `usage: flyerbase <command>
   storage     register objects copied into the store (flyerbase storage -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
   functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)
-  contract    compile data product contracts into chart values (flyerbase contract -h)`
+  contract    compile data product contracts into chart values (flyerbase contract -h)
+  problems    check a hand-in to a shared problem's task against its locked tests (flyerbase problems check -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -104,6 +105,14 @@ func main() {
 	case "bench":
 		if err := benchCmd(os.Args[2:], os.Stdout, nil); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase bench:", err)
+			os.Exit(1)
+		}
+	case "problems":
+		if err := problemsCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase problems:", err)
+			if errors.Is(err, errHandInFailed) {
+				os.Exit(3)
+			}
 			os.Exit(1)
 		}
 	case "users":
