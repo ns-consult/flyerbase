@@ -133,6 +133,8 @@ type Change struct {
 	Path          string         `json:"path"`
 	Data          map[string]any `json:"data,omitempty"`
 	Version       uint64         `json:"version"`
+	CreateTime    *time.Time     `json:"createTime,omitempty"`
+	UpdateTime    *time.Time     `json:"updateTime,omitempty"`
 	EventID       string         `json:"eventId"`
 	TransactionID string         `json:"transactionId,omitempty"`
 	// NewIndex is the document's position in the view after the change,

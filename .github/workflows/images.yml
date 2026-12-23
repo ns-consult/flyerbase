@@ -7,12 +7,13 @@ name: images
 on:
   push:
     branches: [main]
-    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", ".github/workflows/images.yml"]
+    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
   workflow_dispatch:
 
 permissions:
   contents: write # commit new digests
-  id-token: write # GitHub OIDC to Google Cloud
+  id-token: write # GitHub OIDC to Google Cloud and keyless cosign signing
+  security-events: write # vulnerability scan results to code scanning
 
 concurrency:
   group: images
@@ -140,3 +141,15 @@ jobs:
             sleep $((RANDOM % 10 + 3))
           done
           exit 1
+      # After the pin, so a signing or scan problem never holds back a rollout.
+      - name: Sign, attach the SBOM and scan
+        id: supply
+        uses: ./.github/actions/sign-and-scan
+        if: steps.exists.outputs.ok == 'true'
+        with:
+          image: ${{ steps.image.outputs.image }}
+          digest: ${{ steps.image.outputs.digest }}
+          name: ${{ matrix.name }}
+      - name: Fail on critical vulnerabilities with a fix
+        if: steps.supply.outputs.scan-result == 'fail'
+        run: echo "::error::Critical vulnerabilities with a fix; see the job summary and code scanning" && exit 1

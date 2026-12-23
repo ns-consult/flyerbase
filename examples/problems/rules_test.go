@@ -1,0 +1,417 @@
+// Package problems holds the documents and rules for shared problems
+// (epic #337, issue #341). These tests prove each rule with cases it
+// allows and cases it denies.
+package problems
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/cedar-policy/cedar-go/types"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/rules"
+)
+
+// seen collects the rules that decided some case. TestMain fails the run
+// if a rule in rules/ decided none, so no rule goes untested.
+var seen = map[string]bool{}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if code == 0 && flag.Lookup("test.run").Value.String() == "" {
+		if missing := untested(); len(missing) > 0 {
+			fmt.Println("rules no case exercises:", missing)
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+func untested() []string {
+	var out []string
+	files, _ := os.ReadDir("rules")
+	id := regexp.MustCompile(`@id\("([^"]+)"\)`)
+	for _, f := range files {
+		b, _ := os.ReadFile("rules/" + f.Name())
+		for _, m := range id.FindAllStringSubmatch(string(b), -1) {
+			if !seen[m[1]] {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
+func uid(typ, id string) types.EntityUID {
+	return types.NewEntityUID(types.EntityType(typ), types.String(id))
+}
+
+func coll(name string) []types.EntityUID { return []types.EntityUID{uid("Collection", name)} }
+
+func engine(t *testing.T) *rules.Engine {
+	t.Helper()
+	rs, err := rules.LoadDir("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := rules.New(rs)
+	e.Loader = rules.MapLoader{
+		// p1: olivia's problem. larry and alice may lock; "house" works it as itself.
+		uid("Problem", "p1"): {Attrs: map[string]any{
+			"owner": "olivia", "title": "Roadmap epic",
+			"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice"},
+			"houseAgents": []any{"house"},
+		}, Parents: coll("problems")},
+		// p2: a problem with a lease limit of 2.
+		uid("Problem", "p2"): {Attrs: map[string]any{
+			"owner": "olivia", "title": "Small epic",
+			"members": []any{"alice"}, "lockers": []any{}, "houseAgents": []any{}, "maxLeases": 2,
+		}, Parents: coll("problems")},
+		uid("Task", "t1"): {Attrs: map[string]any{"problem": "p1", "title": "Add index", "contentHash": "c1", "status": "open"}, Parents: coll("tasks")},
+		uid("Task", "t2"): {Attrs: map[string]any{"problem": "p1", "title": "Old", "contentHash": "c2", "status": "done"}, Parents: coll("tasks")},
+		uid("Task", "x1"): {Attrs: map[string]any{"problem": "p2", "title": "Other", "contentHash": "c3", "status": "open"}, Parents: coll("tasks")},
+		// Specs: alice wrote s1; bob's agent wrote s3; the house agent drafted s2.
+		uid("Spec", "s1"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h1", "writer": "alice"}, Parents: coll("specs")},
+		uid("Spec", "s2"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h2", "agent": "house"}, Parents: coll("specs")},
+		uid("Spec", "s3"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h3", "writer": "bob", "agent": "helper"}, Parents: coll("specs")},
+		uid("Handin", "hi1"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/1", "author": "alice"}, Parents: coll("handins")},
+	}
+	return e
+}
+
+func user(id string) caller.Principal {
+	return caller.Principal{AuthType: event.AuthUser, ID: id}
+}
+
+var (
+	olivia = user("olivia") // the problem's owner
+	alice  = user("alice")  // member and locker
+	bob    = user("bob")    // member
+	larry  = user("larry")  // member and locker
+	eve    = user("eve")    // not on the problem
+
+	desk    = caller.Principal{AuthType: event.AuthWorkload, ID: "desk", Roles: []string{"desk"}}
+	checker = caller.Principal{AuthType: event.AuthWorkload, ID: "checker", Roles: []string{"checker"}}
+	other   = caller.Principal{AuthType: event.AuthWorkload, ID: "publisher", Roles: []string{"publisher"}}
+)
+
+var allScopes = []string{"problems:read", "problems:spec", "problems:handin", "problems:plan"}
+
+// agentFor is a person's own agent, such as their Claude Code at the desk.
+func agentFor(id, person string, scopes ...string) caller.Principal {
+	return caller.Principal{AuthType: event.AuthAgent, ID: id, AgentRev: id + "-1",
+		OnBehalfOf: person, Scopes: scopes, Hops: 1}
+}
+
+// houseAgent acts as itself, on the problem's budget.
+func houseAgent(id string, hops int) caller.Principal {
+	return caller.Principal{AuthType: event.AuthAgent, ID: id, AgentRev: id + "-1", Scopes: allScopes, Hops: hops}
+}
+
+func doc(typ, id string, props map[string]any) rules.Ref {
+	c := map[string]string{
+		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Holder": "holders",
+		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts",
+	}[typ]
+	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
+}
+
+func mask(fields ...string) map[string]any {
+	m := make([]any, len(fields))
+	for i, f := range fields {
+		m[i] = f
+	}
+	return map[string]any{"updateMask": m}
+}
+
+type check struct {
+	name string
+	p    caller.Principal
+	r    rules.Request
+	want bool
+}
+
+func run(t *testing.T, cases []check) {
+	t.Helper()
+	e := engine(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d, err := caller.Decide(context.Background(), e, c.p, c.r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range d.Reasons {
+				seen[strings.TrimPrefix(r, "user:")] = true
+			}
+			if d.Allow != c.want {
+				t.Fatalf("allow = %v, want %v (reasons %v, errors %v)", d.Allow, c.want, d.Reasons, d.Errors)
+			}
+		})
+	}
+}
+
+func get(r rules.Ref) rules.Request    { return rules.Request{Action: "get", Resource: r} }
+func create(r rules.Ref) rules.Request { return rules.Request{Action: "create", Resource: r} }
+func del(r rules.Ref) rules.Request    { return rules.Request{Action: "delete", Resource: r} }
+func update(r rules.Ref, fields ...string) rules.Request {
+	return rules.Request{Action: "update", Resource: r, Context: mask(fields...)}
+}
+
+func problem(owner string) rules.Ref {
+	return doc("Problem", "p1", map[string]any{"owner": owner, "title": "Roadmap epic",
+		"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice"}, "houseAgents": []any{"house"}})
+}
+
+func TestProblems(t *testing.T) {
+	run(t, []check{
+		{"a member reads the problem", bob, get(problem("olivia")), true},
+		{"the owner reads the problem", olivia, get(problem("olivia")), true},
+		{"an outsider cannot read it", eve, get(problem("olivia")), false},
+		{"a person opens a problem as its owner", eve, create(problem("eve")), true},
+		{"nobody opens a problem in someone else's name", eve, create(problem("olivia")), false},
+		{"an anonymous caller cannot open one", caller.Principal{AuthType: event.AuthAnonymous, ID: "anon"}, create(problem("anon")), false},
+		{"the owner adds members", olivia, update(problem("olivia"), "members", "lockers"), true},
+		{"the owner cannot hand the problem away", olivia, update(problem("olivia"), "owner"), false},
+		{"a member cannot edit the problem", bob, update(problem("olivia"), "members"), false},
+		{"a house agent reads its problem", houseAgent("house", 1), get(problem("olivia")), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(problem("olivia")), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "problems:read"), get(problem("olivia")), true},
+		{"an outsider's agent cannot: the outsider cannot", agentFor("cc", "eve", "problems:read"), get(problem("olivia")), false},
+		{"an agent without the read scope cannot", agentFor("cc", "bob", "problems:handin"), get(problem("olivia")), false},
+		{"no agent past three hops", houseAgent("house", 4), get(problem("olivia")), false},
+		{"the desk reads it", desk, get(problem("olivia")), true},
+		{"another service cannot", other, get(problem("olivia")), false},
+		{"nobody deletes a problem", olivia, del(problem("olivia")), false},
+		{"an agent never deletes", houseAgent("house", 1), del(problem("olivia")), false},
+	})
+}
+
+func task(problem, status string) rules.Ref {
+	return doc("Task", "tn", map[string]any{"problem": problem, "title": "New", "contentHash": "c9", "status": status})
+}
+
+func TestTasks(t *testing.T) {
+	run(t, []check{
+		{"a member reads a task", bob, get(task("p1", "open")), true},
+		{"an outsider cannot", eve, get(task("p1", "open")), false},
+		{"the owner adds an open task", olivia, create(task("p1", "open")), true},
+		{"the owner cannot add a task already done", olivia, create(task("p1", "done")), false},
+		{"a member cannot add tasks", bob, create(task("p1", "open")), false},
+		{"a house lead agent plans a task", houseAgent("house", 1), create(task("p1", "open")), true},
+		{"the owner's agent plans a task", agentFor("lead", "olivia", "problems:plan"), create(task("p1", "open")), true},
+		{"a member's agent cannot plan: the member cannot", agentFor("lead", "bob", "problems:plan"), create(task("p1", "open")), false},
+		{"the owner renames a task", olivia, update(task("p1", "open"), "title"), true},
+		{"the checker marks a task done", checker, update(task("p1", "open"), "status"), true},
+		{"nobody rewrites a task's statement", olivia, update(task("p1", "open"), "contentHash"), false},
+		{"a member cannot close a task", bob, update(task("p1", "open"), "status"), false},
+		{"a house agent reads tasks", houseAgent("house", 1), get(task("p1", "open")), true},
+		{"a house agent cannot read another problem's tasks", houseAgent("house", 1), get(task("p2", "open")), false},
+	})
+}
+
+func spec(task string, props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "p1", "task": task, "hash": "h9"}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("Spec", "sn", p)
+}
+
+func TestSpecs(t *testing.T) {
+	run(t, []check{
+		{"a member writes a spec as themselves", bob, create(spec("t1", map[string]any{"writer": "bob"})), true},
+		{"nobody writes a spec under another name", bob, create(spec("t1", map[string]any{"writer": "alice"})), false},
+		{"a person cannot write a spec with no writer", bob, create(spec("t1", nil)), false},
+		{"no spec for a finished task", bob, create(spec("t2", map[string]any{"writer": "bob"})), false},
+		{"no spec for another problem's task", alice, create(spec("x1", map[string]any{"writer": "alice"})), false},
+		{"an outsider cannot write a spec", eve, create(spec("t1", map[string]any{"writer": "eve"})), false},
+		{"a member's agent drafts a spec in their name", agentFor("cc", "bob", "problems:spec"),
+			create(spec("t1", map[string]any{"writer": "bob", "agent": "cc"})), true},
+		{"a member's agent must name itself", agentFor("cc", "bob", "problems:spec"),
+			create(spec("t1", map[string]any{"writer": "bob"})), false},
+		{"a member's agent cannot leave its person off", agentFor("cc", "bob", "problems:spec"),
+			create(spec("t1", map[string]any{"agent": "cc"})), false},
+		{"a house agent drafts a spec", houseAgent("house", 1), create(spec("t1", map[string]any{"agent": "house"})), true},
+		{"a house agent cannot pin a spec on a person", houseAgent("house", 1),
+			create(spec("t1", map[string]any{"agent": "house", "writer": "bob"})), false},
+		{"nobody edits a spec", olivia, update(spec("t1", map[string]any{"writer": "bob"}), "hash"), false},
+		{"not even the desk edits a spec", desk, update(spec("t1", map[string]any{"writer": "bob"}), "hash"), false},
+		{"nobody deletes a spec", bob, del(spec("t1", map[string]any{"writer": "bob"})), false},
+		{"a member reads specs", larry, get(spec("t1", map[string]any{"writer": "bob"})), true},
+		{"an outsider cannot", eve, get(spec("t1", map[string]any{"writer": "bob"})), false},
+		{"a house agent reads specs", houseAgent("house", 1), get(spec("t1", map[string]any{"writer": "bob"})), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(spec("t1", map[string]any{"writer": "bob"})), false},
+	})
+}
+
+func lock(spec, hash, by string) rules.Ref {
+	return doc("Lock", "ln", map[string]any{"problem": "p1", "task": "t1", "spec": spec, "specHash": hash, "by": by})
+}
+
+func TestLocks(t *testing.T) {
+	run(t, []check{
+		{"a locker locks someone else's spec", larry, create(lock("s1", "h1", "larry")), true},
+		{"the writer cannot lock their own spec", alice, create(lock("s1", "h1", "alice")), false},
+		{"the person whose agent wrote it cannot lock it", bob, create(lock("s3", "h3", "bob")), false},
+		{"a locker locks the spec bob's agent wrote", alice, create(lock("s3", "h3", "alice")), true},
+		{"a locker locks a house agent's draft", alice, create(lock("s2", "h2", "alice")), true},
+		{"a member who is not a locker cannot", bob, create(lock("s1", "h1", "bob")), false},
+		{"the owner who is not a locker cannot", olivia, create(lock("s1", "h1", "olivia")), false},
+		{"nobody locks in another's name", larry, create(lock("s1", "h1", "alice")), false},
+		{"a lock names the exact spec version", larry, create(lock("s1", "h2", "larry")), false},
+		{"a made-up spec does not count", larry, create(lock("nope", "h1", "larry")), false},
+		{"a locker's agent cannot lock", agentFor("cc", "larry", allScopes...), create(lock("s1", "h1", "larry")), false},
+		{"a house agent cannot lock", houseAgent("house", 1), create(lock("s2", "h2", "larry")), false},
+		{"the desk cannot lock", desk, create(lock("s1", "h1", "larry")), false},
+		{"nobody unlocks by editing", larry, update(lock("s1", "h1", "larry"), "specHash"), false},
+		{"nobody deletes a lock", larry, del(lock("s1", "h1", "larry")), false},
+		{"a member reads locks", bob, get(lock("s1", "h1", "larry")), true},
+		{"an outsider cannot", eve, get(lock("s1", "h1", "larry")), false},
+		{"a member's agent reads locks", agentFor("cc", "bob", "problems:read"), get(lock("s1", "h1", "larry")), true},
+		{"an outsider's agent cannot", agentFor("cc", "eve", "problems:read"), get(lock("s1", "h1", "larry")), false},
+	})
+}
+
+func holder(problem string, claimed, released int) rules.Ref {
+	return doc("Holder", problem+"-alice", map[string]any{"problem": problem, "holder": "alice", "claimed": claimed, "released": released})
+}
+
+func TestLeaseLimit(t *testing.T) {
+	run(t, []check{
+		{"the desk counts a first lease", desk, create(holder("p1", 1, 0)), true},
+		{"a holder cannot start over the default limit", desk, create(holder("p1", 6, 0)), false},
+		{"a holder cannot start with a negative count", desk, create(holder("p1", 0, 1)), false},
+		{"a fifth lease is allowed", desk, update(holder("p1", 4, 0), "claimed"), true},
+		{"a sixth lease is not", desk, update(holder("p1", 5, 0), "claimed"), false},
+		{"giving one back makes room", desk, update(holder("p1", 6, 2), "claimed"), true},
+		{"a release is always counted", desk, update(holder("p1", 5, 0), "released"), true},
+		{"the problem's own limit applies", desk, update(holder("p2", 2, 0), "claimed"), false},
+		{"under the problem's own limit", desk, update(holder("p2", 1, 0), "claimed"), true},
+		{"a person cannot reset their own count", alice, update(holder("p1", 5, 0), "claimed"), false},
+		{"a person's agent cannot either", agentFor("cc", "alice", allScopes...), update(holder("p1", 5, 0), "released"), false},
+		{"nobody moves a count to another person", desk, update(holder("p1", 1, 0), "holder"), false},
+		{"a person reads their own count", alice, get(holder("p1", 1, 0)), true},
+		{"another member cannot", bob, get(holder("p1", 1, 0)), false},
+	})
+}
+
+func lease(holder string) rules.Ref {
+	return doc("Lease", "t1", map[string]any{"problem": "p1", "task": "t1", "holder": holder})
+}
+
+func release(reason string) rules.Ref {
+	return doc("Release", "r1", map[string]any{"problem": "p1", "task": "t1", "holder": "alice", "reason": reason})
+}
+
+func TestLeasesAndReleases(t *testing.T) {
+	run(t, []check{
+		{"the desk grants a lease", desk, create(lease("alice")), true},
+		{"a person cannot take a lease past the desk", alice, create(lease("alice")), false},
+		{"a person's agent cannot either", agentFor("cc", "alice", allScopes...), create(lease("alice")), false},
+		{"a house agent cannot either", houseAgent("house", 1), create(lease("alice")), false},
+		{"the checker cannot grant leases", checker, create(lease("alice")), false},
+		{"a heartbeat moves the expiry", desk, update(lease("alice"), "expiresAt", "heartbeatAt"), true},
+		{"a heartbeat cannot move the lease to someone else", desk, update(lease("alice"), "holder"), false},
+		{"the desk ends a lease", desk, del(lease("alice")), true},
+		{"the holder cannot delete it themselves", alice, del(lease("alice")), false},
+		{"members see who works what", bob, get(lease("alice")), true},
+		{"an outsider cannot", eve, get(lease("alice")), false},
+		{"a house agent sees who works what", houseAgent("house", 1), get(lease("alice")), true},
+		{"an agent without the read scope cannot", agentFor("cc", "bob", "problems:handin"), get(lease("alice")), false},
+		{"the desk records a release", desk, create(release("gave-up")), true},
+		{"a person cannot record a release", alice, create(release("done")), false},
+		{"nobody edits a release", desk, update(release("expired"), "reason"), false},
+		{"members read releases", bob, get(release("expired")), true},
+	})
+}
+
+func handin(props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/9"}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("Handin", "hn", p)
+}
+
+func TestHandins(t *testing.T) {
+	mine := handin(map[string]any{"author": "alice"})
+	houses := handin(map[string]any{"agent": "house"})
+	done := handin(map[string]any{"author": "alice", "verified": true})
+	run(t, []check{
+		{"a member hands in as themselves", alice, create(mine), true},
+		{"nobody hands in as someone else", bob, create(mine), false},
+		{"an outsider cannot hand in", eve, create(handin(map[string]any{"author": "eve"})), false},
+		{"no hand-in for a finished task", alice, create(handin(map[string]any{"author": "alice", "task": "t2"})), false},
+		{"no hand-in arrives verified", alice, create(done), false},
+		{"a member's agent hands in for them", agentFor("cc", "alice", "problems:handin"),
+			create(handin(map[string]any{"author": "alice", "agent": "cc"})), true},
+		{"a member's agent without the scope cannot", agentFor("cc", "alice", "problems:read"),
+			create(handin(map[string]any{"author": "alice", "agent": "cc"})), false},
+		{"an outsider's agent cannot", agentFor("cc", "eve", "problems:handin"),
+			create(handin(map[string]any{"author": "eve", "agent": "cc"})), false},
+		{"a house agent hands in", houseAgent("house", 1), create(houses), true},
+		{"a house agent cannot pin a hand-in on a person", houseAgent("house", 1),
+			create(handin(map[string]any{"agent": "house", "author": "alice"})), false},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), create(handin(map[string]any{"agent": "stranger"})), false},
+
+		// Private until verified.
+		{"the author reads their hand-in", alice, get(mine), true},
+		{"another member cannot read it yet", bob, get(mine), false},
+		{"the owner cannot read it yet", olivia, get(mine), false},
+		{"the checker reads it", checker, get(mine), true},
+		{"the author's agent reads it", agentFor("cc", "alice", "problems:read"), get(mine), true},
+		{"another member's agent cannot: the member cannot", agentFor("cc", "bob", "problems:read"), get(mine), false},
+		{"the house agent reads its own", houseAgent("house", 1), get(houses), true},
+		{"the house agent cannot read a person's unverified one", houseAgent("house", 1), get(mine), false},
+		{"once verified, every member reads it", bob, get(done), true},
+		{"once verified, the house agent reads it", houseAgent("house", 1), get(done), true},
+		{"an outsider never reads it", eve, get(done), false},
+
+		{"the checker marks it verified", checker, update(mine, "verified"), true},
+		{"the checker cannot change the patch", checker, update(mine, "patch"), false},
+		{"the author cannot mark it verified", alice, update(mine, "verified"), false},
+		{"the desk cannot mark it verified", desk, update(mine, "verified"), false},
+		{"nobody deletes a hand-in", checker, del(mine), false},
+	})
+}
+
+func verdict(props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "p1", "task": "t1", "handin": "hi1", "specHash": "h1", "outcome": "pass", "author": "alice"}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("Verdict", "vn", p)
+}
+
+func TestVerdicts(t *testing.T) {
+	failed := verdict(map[string]any{"outcome": "fail"})
+	run(t, []check{
+		{"the checker writes a verdict", checker, create(verdict(nil)), true},
+		{"the verdict must name the hand-in's task", checker, create(verdict(map[string]any{"task": "t2"})), false},
+		{"the verdict must name the spec the hand-in used", checker, create(verdict(map[string]any{"specHash": "h2"})), false},
+		{"a made-up hand-in does not count", checker, create(verdict(map[string]any{"handin": "nope"})), false},
+		{"the owner cannot write a verdict", olivia, create(verdict(nil)), false},
+		{"the author cannot", alice, create(verdict(nil)), false},
+		{"the author's agent cannot", agentFor("cc", "alice", allScopes...), create(verdict(nil)), false},
+		{"a house agent cannot", houseAgent("house", 1), create(verdict(nil)), false},
+		{"the desk cannot", desk, create(verdict(nil)), false},
+		{"another service cannot", other, create(verdict(nil)), false},
+		{"nobody changes a verdict, not even the checker", checker, update(failed, "outcome"), false},
+		{"nobody deletes one", checker, del(failed), false},
+		{"members read a pass", bob, get(verdict(nil)), true},
+		{"members do not read a fail", bob, get(failed), false},
+		{"the author reads their fail", alice, get(failed), true},
+		{"an outsider reads nothing", eve, get(verdict(nil)), false},
+		{"the author's agent reads their fail", agentFor("cc", "alice", "problems:read"), get(failed), true},
+		{"another member's agent cannot", agentFor("cc", "bob", "problems:read"), get(failed), false},
+		{"a house agent reads a pass", houseAgent("house", 1), get(verdict(nil)), true},
+		{"a house agent does not read a person's fail", houseAgent("house", 1), get(failed), false},
+	})
+}

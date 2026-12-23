@@ -499,6 +499,41 @@ Validation refuses a member listed twice, a member role that is not declared,
 a declared role no member takes (its tasks would never be claimed), and
 leases, windows and hop limits out of range.
 
+**Lead and verifier.** A swarm may name a `lead` that plans and a
+`verify` member that checks, both optional
+([ADR-0015](adr/0015-swarm-runs.md#lead-and-verifier)):
+
+```yaml
+spec:
+  members:
+    - { agent: planner }                       # no roles: it plans, it does not work tasks
+    - { agent: fixer, roles: [work] }
+    - { agent: reviewer }                      # no roles, not the lead: it never checks its own work
+  lead: { agent: planner, maxTasks: 20, maxRounds: 3 }
+  verify: { agent: reviewer, per: task, required: true, maxAttempts: 3 }
+```
+
+With a lead, every run's goal goes to the lead (role `lead`, which
+`spec.roles` may not declare). The lead claims it, splits it into task
+briefs with `swarm.plan`, and completes it with `swarm.complete` once each
+planned task is finished, rejected or released. With `verify`, the verifier
+records a verdict on done work with `swarm.verify`. `per: goal` (the
+default) checks the goal's result; `per: task` checks each planned task.
+`required` makes unverified work not count. Per goal, a run succeeds only
+on a verified goal. Per task, a task that waits on another starts only once
+that one is verified, and the lead can't complete the goal while a task is
+only done.
+
+| Tool | Who | Does |
+|---|---|---|
+| `swarm.plan` | lead | Posts tasks for the goal it holds. Each brief has a `role`, one `objective`, an `output` JSON Schema the result must match, `boundaries`, and `dependsOn` ids. An optional `ledger` (facts, bet, ruledOut, decisions) is kept on the goal. Refused past `maxTasks` tasks or `maxRounds` plans per goal (defaults 20 and 3). |
+| `swarm.verify` | verifier | Sets done work `verified` or `rejected` with `findings`, a list of `checks` it ran, and the version it judged. A failed check can't be overruled: `verified` is refused while any check failed. A rejected planned task goes back to `open` with the failed attempt kept on it until its `maxAttempts` (default 3) run out. After that it stays `rejected`. |
+| `swarm.release` | any member | Hands back a claimed task without a result, with a reason: `spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time` or `other`. Use it instead of faking a result. The lead decides what happens next. |
+
+`swarm.complete` also checks a result against its brief's `output` schema.
+Grant the tools in `spec.tools` like the others. The runtime offers
+`swarm.plan` only to the lead and `swarm.verify` only to the verifier.
+
 **Watching and launching.** The [console](console.md) shows each swarm's
 budget, members, board and sessions, with a live feed of their activity. A
 `SwarmRun` gives a swarm one goal, with its own budget, status and stop

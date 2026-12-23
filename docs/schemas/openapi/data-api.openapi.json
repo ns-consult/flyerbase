@@ -824,6 +824,16 @@
           },
           "version": {
             "$ref": "#/components/schemas/Version"
+          },
+          "createTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document was created (its create event's time). Absent when not known."
+          },
+          "updateTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document last changed (its last event's time)."
           }
         }
       },
@@ -849,6 +859,16 @@
           "rulesetRevision": {
             "type": "string",
             "description": "The ruleset revision that allowed the write."
+          },
+          "transformResults": {
+            "type": "array",
+            "items": {},
+            "description": "Each transform's result, in order: the field's new value, or null for arrayUnion and arrayRemove."
+          },
+          "updateTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The write's commit time, its event's time."
           }
         }
       },
@@ -1040,8 +1060,10 @@
               "create",
               "set",
               "update",
+              "merge",
               "delete"
-            ]
+            ],
+            "description": "merge writes the fields in updateMask (default: every leaf of data) and creates the document if it does not exist."
           },
           "path": {
             "type": "string"
@@ -1053,10 +1075,18 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Fields to write; dotted paths reach into nested maps. A field in the mask but absent from data is removed."
           },
           "ifVersion": {
             "$ref": "#/components/schemas/Version"
+          },
+          "transforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Transform"
+            },
+            "description": "Changes applied to fields from their value at commit, after data and updateMask."
           }
         }
       },
@@ -1229,9 +1259,46 @@
             "minimum": 0,
             "maximum": 2,
             "description": "Cosine distance to the text: 0 is the same direction."
+          },
+          "createTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document was created (its create event's time). Absent when not known."
+          },
+          "updateTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document last changed (its last event's time)."
           }
         },
         "description": "A document with its distance to the search text."
+      },
+      "Transform": {
+        "type": "object",
+        "required": [
+          "field",
+          "op"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "A dotted path into the document."
+          },
+          "op": {
+            "enum": [
+              "serverTimestamp",
+              "increment",
+              "maximum",
+              "minimum",
+              "arrayUnion",
+              "arrayRemove"
+            ]
+          },
+          "value": {
+            "description": "A number for increment, maximum and minimum; an array for arrayUnion and arrayRemove; absent for serverTimestamp."
+          }
+        }
       }
     }
   }

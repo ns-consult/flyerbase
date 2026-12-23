@@ -13,6 +13,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/messaging"
@@ -143,7 +144,14 @@ func TestWorkerErasesAUser(t *testing.T) {
 	if _, err := f.js.Publish(ctx, upSubj, []byte(`{"type":"dev.flyerbase.object.v1.finalized","authid":"u1"}`)); err != nil {
 		t.Fatal(err)
 	}
-	w := &Worker{Ledger: l, Eraser: f.er, Map: &Map{Store: f.store, Governance: personalMap}, Messaging: msg, Storage: st}
+	dir := &auth.Directory{JS: f.js, Project: scope.Project, Env: scope.Env, Source: "//test/auth"}
+	if err := dir.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.Create(ctx, &auth.User{UID: "u1", Providers: []auth.ProviderLink{{Issuer: "https://accounts.google.com", Subject: "g1"}}, CreatedAt: time.Now()}, o); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{Ledger: l, Eraser: f.er, Map: &Map{Store: f.store, Governance: personalMap}, Messaging: msg, Storage: st, Identity: dir}
 	if err := w.Process(ctx, id); err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +174,9 @@ func TestWorkerErasesAUser(t *testing.T) {
 	}
 	if _, ok := blobs.objs["uploads/users/u2/x.jpg"]; len(blobs.objs) != 1 || !ok {
 		t.Errorf("objects left %v", blobs.objs)
+	}
+	if _, err := dir.Get(ctx, "u1"); !errors.Is(err, auth.ErrNotFound) || c.Identity != 2 {
+		t.Errorf("identity: %v, %d events removed", err, c.Identity)
 	}
 	if c.Objects != 2 || slices.ContainsFunc(c.Residuals, func(r string) bool { return strings.Contains(r, "storage objects") }) {
 		t.Errorf("completed objects %d, residuals %v", c.Objects, c.Residuals)
