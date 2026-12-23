@@ -286,9 +286,9 @@ func fail(w http.ResponseWriter, err error) {
 			w.Header().Set("Retry-After", strconv.Itoa(RetryAfter))
 			msg = "the database is starting; retry"
 		}
-		if errors.Is(err, ErrNotCommitted) {
+		if errors.Is(err, ErrNotCommitted) || errors.Is(err, ErrBusy) {
 			w.Header().Set("Retry-After", "1")
-			msg = "not committed: " + err.Error() + "; safe to retry"
+			msg = "not committed: " + strings.TrimPrefix(err.Error(), "not committed: ") + "; safe to retry"
 		}
 	}
 	body["error"] = msg

@@ -93,7 +93,19 @@ jobs:
           if git diff --name-only FETCH_HEAD HEAD | grep -qE '^internal/(commitlog|projection|dataapi|realtime|faults)/'; then
             echo "FLYERBASE_FAULTS_RANDOM=2" >> "$GITHUB_ENV"
           fi
+      - name: Keep the history of a failed fault test
+        run: |
+          echo "FLYERBASE_FAULTS_OUT=$RUNNER_TEMP/faults-out" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/faults-out"
       - run: go test -race ./...
+      # Porcupine's visualization and the raw history, which a replay of the
+      # seed seldom reproduces (docs/consistency.md).
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: faults-out
+          path: ${{ runner.temp }}/faults-out
+          if-no-files-found: ignore
       # The access rules must keep blocking the known boundary attacks
       # (cross-user read and delete, self-publish, forged owner). The suite
       # plants a marker on a throwaway install, replays each attack and a

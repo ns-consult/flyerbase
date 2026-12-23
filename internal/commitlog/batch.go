@@ -90,7 +90,7 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return nil, outcome(uncertain, ctx.Err())
+				return nil, outcome(uncertain, stopped(lastErr, ctx.Err()))
 			case <-time.After(time.Duration(min(100*attempt, 1000)) * time.Millisecond):
 			}
 		}
@@ -126,10 +126,13 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 				}
 				return seqs, nil
 			}
-			if isSubjectBusy(err) && busy < maxBusyRetries {
-				busy++
+			if isSubjectBusy(err) {
+				lastErr = ErrBusy
+				if busy++; busy%maxBusyRetries == 0 {
+					continue
+				}
 				if err := busyWait(ctx, busy); err != nil {
-					return nil, outcome(uncertain, err)
+					return nil, outcome(uncertain, stopped(lastErr, err))
 				}
 				attempt--
 				continue
