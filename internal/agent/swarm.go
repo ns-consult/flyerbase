@@ -259,7 +259,17 @@ func (b board) tryClaim(ctx context.Context, env Env, id string) (map[string]any
 	if err != nil || !ok {
 		return nil, err
 	}
-	return map[string]any{"claimed": true, "path": p, "expiresAt": exp.Format(time.RFC3339)}, nil
+	out := map[string]any{"claimed": true, "id": id, "role": role, "path": p, "expiresAt": exp.Format(time.RFC3339),
+		"attempt": len(anyList(doc["attempts"])) + 1}
+	brief, _ := doc["brief"].(map[string]any)
+	if n := num(brief["maxTokens"]); n > 0 {
+		out["maxTokens"] = n
+	}
+	if n := b.taskCap(brief); n > 0 && role != v1alpha1.RoleLead {
+		// Tell the worker its cap up front, so it can release early.
+		out["tokenCap"] = n
+	}
+	return out, nil
 }
 
 func (b board) complete() Tool {
@@ -321,9 +331,9 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 			return nil, apiErr(err)
 		}
 	}
-	ok, err := b.patchIf(ctx, env, p, version, map[string]any{
-		"status": BoardDone, "result": result, "completedAt": b.now().UTC().Format(time.RFC3339),
-	})
+	fields := map[string]any{"status": BoardDone, "result": result, "completedAt": b.now().UTC().Format(time.RFC3339)}
+	spent(env, id, fields)
+	ok, err := b.patchIf(ctx, env, p, version, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -331,4 +341,21 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 		return nil, fmt.Errorf("task %s changed while completing it; read it again", p)
 	}
 	return map[string]any{"completed": true, "path": p}, nil
+}
+
+// spent records what the session's held task spent on the task's patch.
+func spent(env Env, id string, fields map[string]any) {
+	if t := env.Task; t != nil && t.ID == id {
+		fields["tokens"] = t.Tokens
+	}
+}
+
+// taskCap is the cap the gateway applies to a task with this brief: the
+// lower of the swarm's spec.budget.taskTokens and the brief's maxTokens.
+func (b board) taskCap(brief map[string]any) int {
+	c, n := b.sw.Spec.Budget.TaskTokens, num(brief["maxTokens"])
+	if n > 0 && (c == 0 || n < c) {
+		c = n
+	}
+	return c
 }

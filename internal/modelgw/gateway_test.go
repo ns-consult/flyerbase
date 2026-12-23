@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -227,5 +229,69 @@ func TestSwarmRunBudgetAndStop(t *testing.T) {
 	all, err := runs.All(ctx)
 	if err != nil || len(all) != 2 {
 		t.Fatalf("all = %+v %v", all, err)
+	}
+}
+
+// A call made for a swarm task counts on that attempt's own line, capped
+// by the lower of the swarm's taskTokens and the brief's maxTokens; past
+// the cap the call is refused with scope task (issue #351).
+func TestTaskCap(t *testing.T) {
+	ctx := context.Background()
+	sc := &Script{Reply: func(Request) (Response, error) {
+		return Response{StopReason: EndTurn, Usage: Usage{InputTokens: 30, OutputTokens: 10}, Content: []Part{{Type: Text, Text: "ok"}}}, nil
+	}}
+	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "fix"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "w", Roles: []string{"work"}}},
+		Budget:  v1alpha1.SwarmBudget{TaskTokens: 70},
+	}}
+	budget := &MemoryBudget{}
+	g := &Gateway{
+		Models:    map[string]v1alpha1.ModelSpec{"m": {Provider: "fake", Model: "fake-1"}},
+		Providers: map[string]Provider{"fake": sc}, DefaultBudget: 1000, Budget: budget, Swarms: []*v1alpha1.Swarm{sw},
+	}
+	call := func(agent string, task *TaskRef) (Response, error) {
+		p := caller.Principal{AuthType: event.AuthAgent, ID: agent}
+		return g.Complete(ctx, p, Request{Model: "m", Session: "s-" + agent, Correlation: "goal-1", Task: task,
+			Messages: []Message{{Role: "user", Content: []Part{{Type: Text, Text: "hi"}}}}})
+	}
+	a1 := &TaskRef{Swarm: "fix", ID: "a", Attempt: 1, MaxTokens: 500} // the brief can't raise the swarm's cap
+	if res, err := call("w", a1); err != nil || res.TaskTokens != 40 || res.BudgetRemaining != 30 {
+		t.Fatalf("first: %+v %v", res, err)
+	}
+	if _, err := call("w", a1); err != nil || sc.Calls[1].MaxTokens != 30 {
+		t.Fatalf("second: %v (max tokens %d)", err, sc.Calls[1].MaxTokens)
+	}
+	_, err := call("w", a1)
+	if !errors.Is(err, ErrTaskBudget) || !errors.Is(err, ErrBudget) || !strings.Contains(err.Error(), "too_big or out_of_time") {
+		t.Fatalf("over the cap: %v", err)
+	}
+	if used, _ := budget.Used(ctx, TaskKey("goal-1", a1)); used != 80 || TaskKey("goal-1", a1) != "run/goal-1/task/fix/a/1" {
+		t.Fatalf("task line %s = %d", TaskKey("goal-1", a1), used)
+	}
+	// Another attempt and another task have their own lines; the session goes on.
+	if _, err := call("w", &TaskRef{Swarm: "fix", ID: "a", Attempt: 2}); err != nil {
+		t.Fatalf("second attempt: %v", err)
+	}
+	if _, err := call("w", nil); err != nil {
+		t.Fatalf("untagged call: %v", err)
+	}
+	// A brief may lower the cap.
+	if _, err := call("w", &TaskRef{Swarm: "fix", ID: "b", MaxTokens: 30}); err != nil || sc.Calls[len(sc.Calls)-1].MaxTokens != 30 {
+		t.Fatalf("brief cap: %v", err)
+	}
+	if _, err := call("w", &TaskRef{Swarm: "fix", ID: "b", MaxTokens: 30}); !errors.Is(err, ErrTaskBudget) {
+		t.Fatalf("brief cap not enforced: %v", err)
+	}
+	if _, err := call("stranger", &TaskRef{Swarm: "fix", ID: "c"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("non-member tagged a task: %v", err)
+	}
+	if _, err := call("w", &TaskRef{Swarm: "fix"}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("task without an id: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	g.failCall(rec, err)
+	if rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), `"scope":"task"`) {
+		t.Fatalf("HTTP answer %d %s", rec.Code, rec.Body)
 	}
 }

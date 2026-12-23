@@ -64,6 +64,23 @@ type Request struct {
 	Correlation string `json:"correlation,omitempty"`
 	// MaxTokens bounds this response, within the Model's own limit.
 	MaxTokens int `json:"maxTokens,omitempty"`
+	// Task, when set, is the swarm board task the session holds: the call
+	// is also counted on that task's own line and refused past its cap.
+	// The agent runtime sets it from the session's claim. Optional.
+	Task *TaskRef `json:"task,omitempty"`
+}
+
+// TaskRef names one attempt at a swarm board task (issue #351).
+type TaskRef struct {
+	// Swarm is the Swarm's name; ID the task's board id.
+	Swarm string `json:"swarm"`
+	ID    string `json:"id"`
+	// Attempt counts from 1; a rejected task reopened for another try
+	// starts a new count.
+	Attempt int `json:"attempt,omitempty"`
+	// MaxTokens is the brief's own cap. The gateway applies the lower of
+	// it and the swarm's spec.budget.taskTokens, so it can only tighten.
+	MaxTokens int `json:"maxTokens,omitempty"`
 }
 
 // Usage counts tokens.
@@ -85,6 +102,9 @@ type Response struct {
 	Model string `json:"model"`
 	// BudgetRemaining is what is left of the session's token budget.
 	BudgetRemaining int `json:"budgetRemaining"`
+	// TaskTokens is what the request's task has spent so far, this call
+	// included. Zero without a task.
+	TaskTokens int `json:"taskTokens,omitempty"`
 }
 
 // Stop reasons.

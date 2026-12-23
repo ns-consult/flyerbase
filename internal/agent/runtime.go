@@ -89,6 +89,16 @@ type Step struct {
 	Content    []modelgw.Part `json:"content"`
 	Results    []modelgw.Part `json:"results,omitempty"`
 	Usage      modelgw.Usage  `json:"usage"`
+	// Task is the swarm task the turn's model call was made for, and
+	// what that attempt at it had spent with this call (issue #351).
+	Task *StepTask `json:"task,omitempty"`
+}
+
+// StepTask is the board task a step's model call was counted on.
+type StepTask struct {
+	ID      string `json:"id"`
+	Attempt int    `json:"attempt"`
+	Tokens  int    `json:"tokens"`
 }
 
 // Ended is the payload of agent.v1.sessionEnded.
@@ -214,11 +224,19 @@ func (rt *Runtime) Handle(ctx context.Context, trigger *event.Event) (_ *Ended, 
 	}
 
 	for turn := len(s.Steps); turn < maxTurns; turn++ {
-		res, err := rt.Model.Complete(ctx, creds, modelgw.Request{
+		held := rt.heldTask(s.Steps)
+		req := modelgw.Request{
 			Model: rt.Agent.Spec.Model.Ref, System: rt.Agent.Spec.Prompt.Text,
 			Messages: msgs, Tools: defs, Session: s.ID, Correlation: s.Trigger.CorrelationID,
-		})
+		}
+		if held != nil {
+			req.Task = &modelgw.TaskRef{Swarm: rt.Swarm.Metadata.Name, ID: held.ID, Attempt: held.Attempt, MaxTokens: held.MaxTokens}
+		}
+		res, err := rt.Model.Complete(ctx, creds, req)
 		if StatusOf(err) == http.StatusPaymentRequired {
+			if held != nil && ScopeOf(err) == "task" {
+				rt.releaseSpent(ctx, env, held, err)
+			}
 			return rt.end(ctx, s, Budget, err.Error())
 		}
 		if err != nil {
@@ -226,6 +244,11 @@ func (rt *Runtime) Handle(ctx context.Context, trigger *event.Event) (_ *Ended, 
 		}
 
 		st := Step{Session: s.ID, Turn: turn, Model: res.Model, StopReason: res.StopReason, Content: res.Content, Usage: res.Usage}
+		if held != nil {
+			held.Tokens = res.TaskTokens
+			st.Task = &StepTask{ID: held.ID, Attempt: held.Attempt, Tokens: res.TaskTokens}
+		}
+		env.Task = held
 		for _, part := range res.Content {
 			if part.Type != modelgw.ToolUse {
 				continue

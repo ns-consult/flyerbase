@@ -469,7 +469,7 @@ spec:
   roles:
     - { name: extract }                   # lease defaults to 5m
     - { name: check, lease: 90s }
-  budget: { tokens: 200000, window: 24h } # shared by every member session
+  budget: { tokens: 200000, window: 24h, taskTokens: 40000 } # taskTokens: per attempt at one task
   maxHops: 6                              # lowers members' own delegation.maxHops
 ```
 
@@ -477,6 +477,27 @@ The model gateway enforces `budget`: every model call and embedding of a
 member's session draws on the swarm's count for the current window, cut from
 the Unix epoch so every replica agrees. Give the gateway the manifests with
 `-swarms DIR` (chart `modelgw.swarms`, file name to YAML).
+
+**Per-task caps.** While a member holds a task (its latest successful
+`swarm.claim`, until it completes or releases it), the runtime tags each
+model call with the task, its attempt and the brief's `maxTokens`. The
+gateway counts the call on that attempt's own line,
+`run/{correlation}/task/{swarm}/{id}/{attempt}` (or
+`swarm/{swarm}/task/{id}/{attempt}` outside a run), caps it at the lower
+of `budget.taskTokens` and the brief's `maxTokens`, and holds each answer
+to what the task has left. The brief can only lower the swarm's cap, and
+the gateway takes `taskTokens` from its own manifests, so a member cannot
+raise it. Past the cap the call is refused with `402` and `"scope":
+"task"`, the gateway records `swarm.v1.taskBudgetExhausted`, and the
+runtime releases the task as `too_big` with what it spent and ends the
+session, so the lead can split or drop it. A client other than the
+runtime should release it itself (`too_big` or `out_of_time`). A rejected
+task reopened for another attempt starts a new count. `swarm.claim` tells
+the worker its `attempt` and `tokenCap`; `swarm.complete` and
+`swarm.release` record the attempt's `tokens` on the task, a rejection
+keeps them in `attempts`, and the console shows them on the task's card.
+`model.v1.usage` and `agent.v1.step` carry the task and its running count.
+A lead's goal is not a held task: the run's budget bounds it.
 
 **Board tools.** Run a member with `-swarm swarm.yaml` and grant it any of
 the board tools in `spec.tools` (`platform: swarm.post` and so on). The board
@@ -526,7 +547,7 @@ only done.
 
 | Tool | Who | Does |
 |---|---|---|
-| `swarm.plan` | lead | Posts tasks for the goal it holds. Each brief has a `role`, one `objective`, an `output` JSON Schema the result must match, `boundaries`, and `dependsOn` ids. An optional `ledger` (facts, bet, ruledOut, decisions) is kept on the goal. Refused past `maxTasks` tasks or `maxRounds` plans per goal (defaults 20 and 3). |
+| `swarm.plan` | lead | Posts tasks for the goal it holds. Each brief has a `role`, one `objective`, an `output` JSON Schema the result must match, `boundaries`, `dependsOn` ids, and an optional `maxTokens` cap per attempt. An optional `ledger` (facts, bet, ruledOut, decisions) is kept on the goal. Refused past `maxTasks` tasks or `maxRounds` plans per goal (defaults 20 and 3). |
 | `swarm.verify` | verifier | Sets done work `verified` or `rejected` with `findings`, a list of `checks` it ran, and the version it judged. A failed check can't be overruled: `verified` is refused while any check failed. A rejected planned task goes back to `open` with the failed attempt kept on it until its `maxAttempts` (default 3) run out. After that it stays `rejected`. |
 | `swarm.release` | any member | Hands back a claimed task without a result, with a reason: `spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time` or `other`. Use it instead of faking a result. The lead decides what happens next. |
 
