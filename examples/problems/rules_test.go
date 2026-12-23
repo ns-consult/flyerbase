@@ -377,6 +377,8 @@ func TestLeasesAndReleases(t *testing.T) {
 		{"a house agent cannot either", houseAgent("house", 1), create(lease("alice")), false},
 		{"the checker cannot grant leases", checker, create(lease("alice")), false},
 		{"a heartbeat moves the expiry", desk, update(lease("alice"), "expiresAt", "heartbeatAt"), true},
+		{"and says what the holder is doing", desk, update(lease("alice"), "expiresAt", "heartbeatAt", "note"), true},
+		{"a heartbeat cannot change the spec it holds", desk, update(lease("alice"), "expiresAt", "specHash"), false},
 		{"a heartbeat cannot move the lease to someone else", desk, update(lease("alice"), "holder"), false},
 		{"the desk ends a lease", desk, del(lease("alice")), true},
 		{"the holder cannot delete it themselves", alice, del(lease("alice")), false},
@@ -405,6 +407,24 @@ func handin(props map[string]any) rules.Ref {
 		p[k] = v
 	}
 	return doc("Handin", "hn", p)
+}
+
+// A person's own agent gets the desk scope by default (the Auth API's
+// client agents): it reads, drafts specs and hands in for its person, and
+// never plans.
+func TestDeskScope(t *testing.T) {
+	cc := agentFor("client:claude-code:bob", "bob", "desk")
+	run(t, []check{
+		{"it reads its person's problem", cc, get(problem("olivia")), true},
+		{"and its tasks", cc, get(task("p1", "open")), true},
+		{"it drafts a spec in its person's name", cc,
+			create(spec("t1", map[string]any{"writer": "bob", "agent": "client:claude-code:bob"})), true},
+		{"it hands in for its person", cc,
+			create(handin(map[string]any{"author": "bob", "agent": "client:claude-code:bob"})), true},
+		{"it doesn't plan", agentFor("client:claude-code:olivia", "olivia", "desk"), create(task("p1", "open")), false},
+		{"an outsider's agent reads no members-only problem", agentFor("client:claude-code:eve", "eve", "desk"),
+			get(problem("olivia")), false},
+	})
 }
 
 func TestHandins(t *testing.T) {

@@ -54,12 +54,16 @@ jobs:
             values: deploy/demo/values.yaml
           - name: flyerbase-modelgw
             values: deploy/demo/values.yaml
-          # Built and tagged :main only: the chart's values file has no
-          # digest line for it, so nothing is pinned.
+          # Pinned like the others (on :main the node kept its cached image),
+          # in a file of its own so its pin can't conflict with theirs.
           - name: flyerbase-console
+<<<<<<< HEAD
+            values: deploy/demo/values.yaml
+=======
             values: deploy/charts/flyerbase-env/values.yaml
           - name: flyerbase-firestore
             values: deploy/charts/flyerbase-env/values.yaml
+>>>>>>> origin/main
     steps:
       - uses: actions/checkout@v7
         with:

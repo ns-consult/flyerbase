@@ -14,11 +14,11 @@ the checker decides.
 |---|---|---|---|
 | `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit, visibility | Its owner, opened by someone with the `problem-owner` role |
 | `tasks` | `Task` | One small, checkable piece, with the hash of its statement | The owner or a lead agent; desk and checker set `status` |
-| `specs` | `Spec` | One version of a task's tests, with their hash | A member or an agent. Create-only |
+| `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests and the file's hash | A member or an agent. Create-only |
 | `locks` | `Lock` | A person's yes to one exact spec version | A locker who did not write the spec. Create-only |
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
-| `leases` | `Lease` | Who works a task now (id = the task's id) | The desk only |
-| `releases` | `Release` | A lease given back or expired, and why | The desk only. Create-only |
+| `leases` | `Lease` | Who works a task now, on which spec, and what they're doing (id = the task's id) | The desk only |
+| `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in | The checker only. Create-only |
 
@@ -58,7 +58,8 @@ cannot be edited, because a changed spec is a new spec with no lock.
   desk writes leases, and it bumps the person's `holders` count by one in the
   same transaction. `holder-cap` refuses a new claim while `claimed -
   released` is at the limit. Cedar cannot count documents, so the count is the
-  desk's job and the cap on it is the rules'.
+  desk's job and the cap on it is the rules'. A heartbeat moves only a
+  lease's expiry and note: the holder, task and spec it holds stay.
 - **Hand-ins are private until verified.** A hand-in is readable by its
   author (or the house agent that made it), their agents and the checker.
   Once the checker sets `verified`, every member reads it. A passing verdict
@@ -68,7 +69,9 @@ Principals: a signed-out visitor is a `Guest`, people are `User`, a person's own
 is an `Agent` with `onBehalfOf`, a house agent is an `Agent` listed in the
 problem's `houseAgents`, and the desk and checker are `Workload`s with roles
 `desk` and `checker`. Agent scopes are `problems:read`, `problems:spec`,
-`problems:handin` and `problems:plan`.
+`problems:handin` and `problems:plan`. The `desk` scope, which a person's own
+agent gets by default from the Auth API, counts as the first three: it reads,
+drafts specs and hands in, and never plans.
 
 ## Files
 

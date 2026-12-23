@@ -58,6 +58,12 @@
         },
         "swarm.v1.budgetExhausted": {
           "$ref": "#/components/messages/swarm.v1.budgetExhausted"
+        },
+        "swarm.v1.runRefused": {
+          "$ref": "#/components/messages/swarm.v1.runRefused"
+        },
+        "swarm.v1.taskBudgetExhausted": {
+          "$ref": "#/components/messages/swarm.v1.taskBudgetExhausted"
         }
       },
       "parameters": {
@@ -862,6 +868,22 @@
           "$ref": "#/components/schemas/swarm.v1.loopDetected"
         },
         "title": "swarm.v1.loopDetected"
+      },
+      "swarm.v1.runRefused": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.swarm.v1.runRefused",
+        "payload": {
+          "$ref": "#/components/schemas/swarm.v1.runRefused"
+        },
+        "title": "swarm.v1.runRefused"
+      },
+      "swarm.v1.taskBudgetExhausted": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.swarm.v1.taskBudgetExhausted",
+        "payload": {
+          "$ref": "#/components/schemas/swarm.v1.taskBudgetExhausted"
+        },
+        "title": "swarm.v1.taskBudgetExhausted"
       },
       "task.v1.dispatched": {
         "contentType": "application/cloudevents+json",
@@ -1939,6 +1961,56 @@
           }
         ]
       },
+      "swarm.v1.runRefused": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/swarm.v1.runRefused.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/swarm.v1.runRefused.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.swarm.v1.runRefused"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "swarm.v1.taskBudgetExhausted": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/swarm.v1.taskBudgetExhausted.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/swarm.v1.taskBudgetExhausted.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.swarm.v1.taskBudgetExhausted"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "task.v1.dispatched": {
         "allOf": [
           {
@@ -2069,6 +2141,12 @@
         },
         {
           "$ref": "#/channels/agentUsage/messages/swarm.v1.budgetExhausted"
+        },
+        {
+          "$ref": "#/channels/agentUsage/messages/swarm.v1.taskBudgetExhausted"
+        },
+        {
+          "$ref": "#/channels/agentUsage/messages/swarm.v1.runRefused"
         }
       ]
     },

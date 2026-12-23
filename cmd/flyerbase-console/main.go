@@ -137,7 +137,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		s.Launch = true
+		s.Launch, s.BoardLog = true, log
 		ctrl := &console.Runs{Server: s, Log: log, Store: modelgw.KVRuns{KV: kv}}
 		go func() { _ = ctrl.Loop(ctx) }()
 	}

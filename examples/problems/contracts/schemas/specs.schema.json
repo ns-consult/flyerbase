@@ -32,6 +32,17 @@
     "holdout": {
       "type": "string"
     },
+    "body": {
+      "type": "string",
+      "maxLength": 65536
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 262144
+      }
+    },
     "createdAt": {
       "type": "string",
       "format": "date-time"

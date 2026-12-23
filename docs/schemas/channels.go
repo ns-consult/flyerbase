@@ -79,7 +79,7 @@ var Channels = []Channel{
 	{Name: "agentUsage", Address: "fb.{project}.{env}.agent.{agent}.usage",
 		Stream: "FB_{PROJECT}_{ENV}_AGENTS", Description: "Model usage and budgets of one agent, and embeddings made for an agent or a workload.",
 		Params: params("agent", "Agent or workload name."+escaped),
-		Types:  []string{"model.v1.usage", "model.v1.embedded", "budget.v1.exhausted", "swarm.v1.budgetExhausted"}},
+		Types:  []string{"model.v1.usage", "model.v1.embedded", "budget.v1.exhausted", "swarm.v1.budgetExhausted", "swarm.v1.taskBudgetExhausted", "swarm.v1.runRefused"}},
 	{Name: "config", Address: "fb.{project}.{env}.config.{set}",
 		Stream: "FB_{PROJECT}_{ENV}_CONFIG", Description: "Config API releases; the last message per subject is the live config.",
 		Params: params("set", "Config set, such as web or mobile."),

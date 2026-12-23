@@ -1,0 +1,106 @@
+name: problems
+
+# Checks a hand-in to a shared problem's task: a pull request whose body has
+# a line "Task: problems/<problem>/<task>" (docs/problems.md#hand-ins-as-pull-requests).
+# The checker, the spec and the locked tests all come from the base branch,
+# and the pull request's code only ever runs inside the check. A pull request
+# could edit this file, so problems-guard.yml, which GitHub always runs from
+# the default branch, fails any hand-in that changes .github or the task specs.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: problems-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: problems check
+    # A quick look first; the checker reads the body properly below.
+    if: contains(github.event.pull_request.body, 'task:')
+    runs-on: ubuntu-latest
+    # A spec's timeout is at most an hour, and the checker allows 10 minutes
+    # to build on top.
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # No cache: hand-in code runs in this job, and a cache it wrote to
+      # would reach the next check.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the checker from the base branch
+        run: |
+          go build -o "$RUNNER_TEMP/flyerbase" ./cmd/flyerbase
+          go mod download
+      - name: Find the task
+        id: task
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          spec=$("$RUNNER_TEMP/flyerbase" problems task <<< "$BODY")
+          echo "spec=$spec" >> "$GITHUB_OUTPUT"
+          if [ -z "$spec" ]; then
+            echo "No line starts with \`Task:\`, so this pull request isn't a hand-in." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Fetch the hand-in
+        if: steps.task.outputs.spec != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The token goes to this one fetch and never into .git/config.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --no-tags origin "+refs/pull/$PR/head:refs/remotes/pull/head"
+          if ! git cat-file -e "$HEAD^{commit}"; then
+            echo "::error title=problems check::The pull request moved on from $HEAD; its new head gets a check of its own."
+            exit 1
+          fi
+      # GitHub's runners give the runner user sudo and Docker, and either one
+      # is root. The hand-in's code runs as that user next, so take both
+      # away: then it can't reach into the checker or this job's other steps.
+      - name: Take away sudo and Docker
+        if: steps.task.outputs.spec != ''
+        run: |
+          if [ "$(cat /proc/sys/kernel/yama/ptrace_scope)" -lt 1 ]; then
+            sudo sysctl -qw kernel.yama.ptrace_scope=1
+          fi
+          for sock in /var/run/docker.sock /run/containerd/containerd.sock; do
+            if [ -e "$sock" ]; then sudo chmod 0600 "$sock"; fi
+          done
+          sudo rm -f /etc/sudoers.d/runner
+          if sudo -n true 2>/dev/null; then
+            echo "::error title=problems check::sudo still works, so the hand-in could reach the checker."
+            exit 1
+          fi
+          if docker info >/dev/null 2>&1; then
+            echo "::error title=problems check::Docker still answers, so the hand-in could reach the checker."
+            exit 1
+          fi
+      - name: Check the hand-in
+        if: steps.task.outputs.spec != ''
+        env:
+          SPEC: ${{ steps.task.outputs.spec }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          "$RUNNER_TEMP/flyerbase" problems check -spec "$SPEC" -base "$BASE" -head "$HEAD"
+          -runner ci -protect 'problems/**' -out "$RUNNER_TEMP/verdict.json"
+          -markdown "$GITHUB_STEP_SUMMARY" -annotate

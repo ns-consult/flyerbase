@@ -77,6 +77,12 @@ const (
 	// SwarmBudgetExhausted: a member of a swarm asked the model gateway for
 	// more after the swarm used its shared token budget for the window.
 	SwarmBudgetExhausted = TypePrefix + "swarm.v1.budgetExhausted"
+	// SwarmTaskBudgetExhausted: a member asked the model gateway for more
+	// for a board task after that task's attempt used its token cap.
+	SwarmTaskBudgetExhausted = TypePrefix + "swarm.v1.taskBudgetExhausted"
+	// SwarmRunRefused: the model gateway refused a call in a swarm run
+	// because the run used its tokens or is over (ADR-0015).
+	SwarmRunRefused = TypePrefix + "swarm.v1.runRefused"
 
 	ApprovalRequested = TypePrefix + "approval.v1.requested"
 	ApprovalGranted   = TypePrefix + "approval.v1.granted"

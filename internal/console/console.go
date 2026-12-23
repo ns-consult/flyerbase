@@ -31,6 +31,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/agent"
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 	"github.com/ns-consult/flyerbase/internal/siteauth"
@@ -59,6 +60,9 @@ type Server struct {
 	// Launch lets people start and stop swarm runs from the page
 	// (ADR-0015). The run controller (Runs) must be running too.
 	Launch bool
+	// BoardLog is the commit log the console posts hand-added tasks to;
+	// nil turns adding tasks off. The run controller's log.
+	BoardLog *commitlog.Sharded
 	// Site is sign-in for a console on the internet (docs/console.md, "On
 	// the internet"). With it, only a signed-in owner may change things and
 	// everyone else gets a stripped, read-only view (access.go). Nil means
@@ -83,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/swarms/{name}/live", s.live)
 	mux.HandleFunc("POST /api/swarms/{name}/runs", s.launch)
 	mux.HandleFunc("POST /api/runs/{run}/stop", s.stopRun)
+	mux.HandleFunc("POST /api/swarms/{name}/tasks", s.addTask)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	if s.Site != nil {
 		s.Site.Handle(mux)
@@ -121,6 +126,8 @@ type Overview struct {
 	Env     string `json:"env"`
 	// Launch says whether this viewer may start and stop runs here.
 	Launch bool `json:"launch"`
+	// AddTasks says whether this viewer may add tasks to a board by hand.
+	AddTasks bool `json:"addTasks,omitempty"`
 	// Viewer is who is looking and whether they may change things.
 	Viewer    Viewer         `json:"viewer"`
 	Namespace string         `json:"namespace"`
@@ -168,7 +175,8 @@ type SwarmSummary struct {
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	v := s.viewer(r)
-	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch && v.CanWrite, Viewer: v, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
+	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch && v.CanWrite, AddTasks: s.Launch && s.BoardLog != nil && v.CanWrite,
+		Viewer: v, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
 	svcs, err := s.services(ctx)
 	if err != nil {
 		o.Errors = append(o.Errors, err.Error())
@@ -359,6 +367,11 @@ type Task struct {
 	Attempts int `json:"attempts,omitempty"`
 	// Release is why a worker handed the task back.
 	Release map[string]any `json:"release,omitempty"`
+	// Tokens is what the latest attempt spent on model calls, recorded
+	// when it was completed or released; AttemptTokens what each earlier
+	// attempt spent (issue #351).
+	Tokens        int   `json:"tokens,omitempty"`
+	AttemptTokens []int `json:"attemptTokens,omitempty"`
 }
 
 // board reads the latest version of every document in the swarm's board
@@ -434,8 +447,16 @@ func boardTask(raw []byte) (Task, bool) {
 	t.Verification, _ = d.New["verification"].(map[string]any)
 	t.Findings, _ = t.Verification["findings"].(string)
 	t.Release, _ = d.New["release"].(map[string]any)
-	if a, ok := d.New["attempts"].([]any); ok {
-		t.Attempts = len(a)
+	if n, ok := d.New["tokens"].(float64); ok {
+		t.Tokens = int(n)
+	}
+	if l, ok := d.New["attempts"].([]any); ok {
+		t.Attempts = len(l)
+		for _, a := range l {
+			m, _ := a.(map[string]any)
+			n, _ := m["tokens"].(float64)
+			t.AttemptTokens = append(t.AttemptTokens, int(n))
+		}
 	}
 	if t.Status == "" {
 		t.Status = "note" // a post without a role is shared state, not a task

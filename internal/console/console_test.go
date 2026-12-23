@@ -150,7 +150,8 @@ func TestSwarmPage(t *testing.T) {
 	seq := f.post(t, "flyer-1", 0, map[string]any{"topic": "Extract jazz night", "role": "extract", "status": "open", "author": "extractor"})
 	f.post(t, "flyer-1", seq, map[string]any{"topic": "Extract jazz night", "role": "extract", "status": "claimed", "author": "extractor",
 		"claim": map[string]any{"agent": "extractor", "session": "s1", "expiresAt": "2026-12-22T10:35:00Z"}})
-	f.post(t, "flyer-2", 0, map[string]any{"topic": "Check overlap", "role": "check", "status": "done", "author": "extractor", "result": map[string]any{"conflict": true}})
+	f.post(t, "flyer-2", 0, map[string]any{"topic": "Check overlap", "role": "check", "status": "done", "author": "extractor", "result": map[string]any{"conflict": true},
+		"tokens": 1234, "attempts": []any{map[string]any{"tokens": 900}}})
 	f.post(t, "venue-notes", 0, map[string]any{"topic": "Venue list", "author": "checker", "data": map[string]any{}})
 
 	f.agentEvent(t, "extractor", "s1", event.AgentStep, agent.Step{Session: "s1", Turn: 1, Model: "vision", Usage: modelgw.Usage{InputTokens: 300, OutputTokens: 50}})
@@ -174,6 +175,9 @@ func TestSwarmPage(t *testing.T) {
 	status := map[string]string{}
 	for _, task := range d.Board {
 		status[task.ID] = task.Status
+		if task.ID == "flyer-2" && (task.Tokens != 1234 || len(task.AttemptTokens) != 1 || task.AttemptTokens[0] != 900) {
+			t.Fatalf("task spend %d, earlier %v", task.Tokens, task.AttemptTokens)
+		}
 	}
 	want := map[string]string{"flyer-1": "claimed", "flyer-2": "done", "venue-notes": "note"}
 	if len(status) != len(want) {
@@ -301,7 +305,7 @@ func TestLiveFeed(t *testing.T) {
 // The page is served with a policy that allows only its own script.
 func TestPage(t *testing.T) {
 	f := setup(t)
-	for _, p := range []string{"/", "/app.js", "/map.js", "/app.css"} {
+	for _, p := range []string{"/", "/app.js", "/map.js", "/inbox.js", "/app.css"} {
 		r, err := http.Get(f.srv.URL + p)
 		if err != nil {
 			t.Fatal(err)

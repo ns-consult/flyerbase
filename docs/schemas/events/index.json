@@ -43,6 +43,8 @@
     "dev.flyerbase.schedule.v1.fired": "events/schedule.v1.fired.schema.json",
     "dev.flyerbase.swarm.v1.budgetExhausted": "events/swarm.v1.budgetExhausted.schema.json",
     "dev.flyerbase.swarm.v1.loopDetected": "events/swarm.v1.loopDetected.schema.json",
+    "dev.flyerbase.swarm.v1.runRefused": "events/swarm.v1.runRefused.schema.json",
+    "dev.flyerbase.swarm.v1.taskBudgetExhausted": "events/swarm.v1.taskBudgetExhausted.schema.json",
     "dev.flyerbase.task.v1.dispatched": "events/task.v1.dispatched.schema.json",
     "dev.flyerbase.tool.v1.called": "events/tool.v1.called.schema.json",
     "dev.flyerbase.tool.v1.returned": "events/tool.v1.returned.schema.json"

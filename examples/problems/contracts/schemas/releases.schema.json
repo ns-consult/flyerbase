@@ -25,6 +25,22 @@
         "revoked"
       ]
     },
+    "agent": {
+      "type": "string"
+    },
+    "specHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "why": {
+      "enum": [
+        "spec_seems_wrong",
+        "needs_other_task",
+        "too_big",
+        "out_of_time",
+        "other"
+      ]
+    },
     "note": {
       "type": "string"
     },

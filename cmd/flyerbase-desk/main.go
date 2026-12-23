@@ -1,0 +1,165 @@
+// Command flyerbase-desk serves the shared problems' desk over MCP at
+// /mcp: people's own agents, sponsored seats and house agents take tasks,
+// keep their leases with heartbeats, hand in and give tasks back, each as
+// itself (docs/problems.md, "The desk"). It writes leases with its own
+// workload token, which needs the desk role, and releases lapsed leases on
+// a timer.
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/agent"
+	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
+	"github.com/ns-consult/flyerbase/internal/version"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("flyerbase-desk", "err", err)
+		os.Exit(1)
+	}
+}
+
+type config struct {
+	addr, dataURL, authURL, saToken string
+	issuer, audience, jwksURL       string
+	trustHeader                     bool
+	lease, maxHold, sweep           time.Duration
+}
+
+func parse(args []string) (config, error) {
+	fs := flag.NewFlagSet("flyerbase-desk", flag.ContinueOnError)
+	var c config
+	fs.StringVar(&c.addr, "addr", ":8080", "listen address")
+	fs.StringVar(&c.dataURL, "data", "http://flyerbase-data:8080", "Data API base URL")
+	fs.StringVar(&c.authURL, "auth", "", "Auth API base URL, where the desk exchanges its service account token for its workload token, which needs the desk role")
+	fs.StringVar(&c.saToken, "sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth)")
+	fs.StringVar(&c.issuer, "issuer", "", "token issuer (the Auth API's -issuer); callers' bearer tokens are verified against its JWKS")
+	fs.StringVar(&c.audience, "audience", "", "token audience (default fb-{project}-{env})")
+	fs.StringVar(&c.jwksURL, "jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
+	fs.BoolVar(&c.trustHeader, "trust-payload-header", false, "read callers' claims from X-Jwt-Payload without verifying them and, without -auth, send the desk's own the same way (tests and local development only)")
+	fs.DurationVar(&c.lease, "lease", desk.DefaultLease, "how long a lease lasts without a heartbeat")
+	fs.DurationVar(&c.maxHold, "max-hold", desk.DefaultMaxHold, "how long a lease lasts at most, whatever the heartbeats")
+	fs.DurationVar(&c.sweep, "sweep", time.Minute, "time between sweeps that release lapsed leases; 0 turns them off")
+	if err := fs.Parse(args); err != nil {
+		return c, err
+	}
+	switch {
+	case fs.NArg() > 0:
+		return c, fmt.Errorf("unexpected arguments %q", fs.Args())
+	case c.issuer == "" && !c.trustHeader:
+		return c, errors.New("set -issuer, or -trust-payload-header for local development")
+	case c.authURL == "" && !c.trustHeader:
+		return c, errors.New("set -auth, the Auth API that gives the desk its workload token")
+	case c.lease <= 0 || c.maxHold < c.lease:
+		return c, fmt.Errorf("-lease %s and -max-hold %s: want a positive lease no longer than the hold", c.lease, c.maxHold)
+	case c.sweep < 0:
+		return c, fmt.Errorf("-sweep %s is negative", c.sweep)
+	}
+	return c, nil
+}
+
+// deskAuth sets the desk's own credentials on its Data API calls: its
+// workload token from the Auth API, exchanged for its service account
+// token, or, in local development, unsigned workload claims with the desk
+// role.
+func deskAuth(c config) func(*http.Request) error {
+	if c.trustHeader && c.authURL == "" {
+		claims, _ := json.Marshal(caller.Claims{Sub: "flyerbase-desk", Kind: "workload", Roles: []string{"desk"}})
+		payload := base64.RawURLEncoding.EncodeToString(claims)
+		return func(r *http.Request) error { r.Header.Set(caller.PayloadHeader, payload); return nil }
+	}
+	tokens := &agent.AuthTokens{URL: c.authURL, ServiceAccountTokenFile: c.saToken}
+	return func(r *http.Request) error {
+		cr, err := tokens.For(r.Context(), nil, false)
+		if err != nil {
+			return fmt.Errorf("the desk's workload token: %w", err)
+		}
+		cr.Apply(r)
+		return nil
+	}
+}
+
+// handler serves the desk's MCP endpoint and its health check.
+func handler(c config, d *desk.Desk) http.Handler {
+	auth := caller.Authenticator{TrustPayloadHeader: c.trustHeader}
+	if c.issuer != "" {
+		auth.Verifier = &authn.Verifier{Issuer: c.issuer, Audience: c.audience, JWKSURL: c.jwksURL}
+	}
+	srv := &desk.Server{Desk: d, DataURL: c.dataURL, Auth: auth, Version: version.Version}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", srv.Handler())
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	return mux
+}
+
+// sweep releases lapsed leases every interval until ctx ends. Replicas may
+// sweep at once: every release is conditional on the lease's version.
+func sweep(ctx context.Context, d *desk.Desk, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			switch n, err := d.SweepAll(ctx); {
+			case err != nil:
+				slog.Warn("sweep lapsed leases", "err", err, "released", n)
+			case n > 0:
+				slog.Info("released lapsed leases", "released", n)
+			}
+		}
+	}
+}
+
+func run(args []string) error {
+	c, err := parse(args)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	shutdown, err := telemetry.Setup(ctx, "flyerbase-desk")
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() { _ = shutdown(context.Background()) }()
+
+	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c)}, Lease: c.lease, MaxHold: c.maxHold}
+	if c.sweep > 0 {
+		go sweep(ctx, d, c.sweep)
+	}
+	srv := &http.Server{Addr: c.addr, Handler: handler(c, d), ReadHeaderTimeout: 5 * time.Second}
+	errc := make(chan error, 1)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+	slog.Info("listening", "addr", c.addr, "data", c.dataURL, "lease", c.lease, "maxHold", c.maxHold)
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		return err
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return srv.Shutdown(sctx)
+}

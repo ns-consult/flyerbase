@@ -1,0 +1,58 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: image-policy
+  namespace: argocd
+  annotations:
+    # Before the apps whose images it checks (wave 2). It only warns, and
+    # its webhooks fail open, so a down webhook never blocks a deploy.
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: https://sigstore.github.io/helm-charts
+      chart: policy-controller
+      targetRevision: 0.10.8 # POLICY_CONTROLLER_CHART_VERSION in deploy/dev/versions.env
+      helm:
+        valuesObject:
+          webhook:
+            replicaCount: 1
+            # Warn-only (#393): never refuse a pod because the webhook is
+            # down or slow.
+            failurePolicy: Ignore
+            # Images no policy covers (upstream images, Knative's
+            # queue-proxy) are reported, not refused.
+            configData:
+              no-match-policy: warn
+            podDisruptionBudget:
+              enabled: false
+            podAnnotations:
+              prometheus.io/scrape: "true"
+              prometheus.io/port: "9090"
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+    - repoURL: git@github.com:ns-consult/flyerbase.git
+      targetRevision: main
+      path: deploy/image-policy
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cosign-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

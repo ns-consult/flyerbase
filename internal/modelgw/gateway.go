@@ -32,6 +32,9 @@ var (
 	ErrBudget       = errors.New("budget exhausted")
 	ErrForbidden    = errors.New("forbidden")
 	ErrBadInput     = errors.New("bad request")
+	// ErrTaskBudget is a refusal for one swarm task's cap; it is also an
+	// ErrBudget. The HTTP answer carries scope "task".
+	ErrTaskBudget = errors.New("task token cap reached")
 )
 
 // Gateway serves POST /v1/complete to agents.
@@ -93,13 +96,22 @@ func (g *Gateway) Complete(ctx context.Context, p caller.Principal, r Request) (
 			return Response{}, fmt.Errorf("swarm run: %w", err)
 		}
 		if ok && run.Stopped {
-			g.emit(ctx, p, event.BudgetExhausted, r.Session, map[string]any{
-				"session": r.Session, "scope": "run", "run": run.Name, "correlation": r.Correlation})
+			g.emit(ctx, p, event.SwarmRunRefused, r.Session, map[string]any{
+				"run": run.Name, "correlation": r.Correlation, "agent": p.ID, "session": r.Session, "reason": "stopped"})
 			return Response{}, fmt.Errorf("%w: swarm run %s is over", ErrBudget, run.Name)
 		}
 		if ok {
 			lines = append(lines, budgetLine{key: RunKey(r.Correlation), limit: run.Tokens, scope: "run", run: run.Name})
 		}
+	}
+	taskLine := -1
+	if r.Task != nil {
+		l, err := g.taskLine(p, r.Correlation, r.Task)
+		if err != nil {
+			return Response{}, err
+		}
+		taskLine = len(lines)
+		lines = append(lines, l)
 	}
 	left, err := g.check(ctx, p, r.Session, r.Correlation, lines)
 	if err != nil {
@@ -114,18 +126,27 @@ func (g *Gateway) Complete(ctx context.Context, p caller.Principal, r Request) (
 	if err != nil {
 		return Response{}, fmt.Errorf("provider: %w", err)
 	}
-	total, remaining, err := g.spend(ctx, lines, res.Usage.Total())
+	totals, remaining, err := g.spend(ctx, lines, res.Usage.Total())
 	if err != nil {
 		return Response{}, err
 	}
+	total := totals[0]
 	res.BudgetRemaining = remaining
+	if taskLine >= 0 {
+		res.TaskTokens = totals[taskLine]
+	}
 	span.SetAttributes(attribute.Int("gen_ai.usage.input_tokens", res.Usage.InputTokens),
 		attribute.Int("gen_ai.usage.output_tokens", res.Usage.OutputTokens))
-	g.emit(ctx, p, event.ModelUsage, r.Session, map[string]any{
+	usage := map[string]any{
 		"session": r.Session, "model": r.Model, "providerModel": res.Model, "provider": spec.Provider,
 		"inputTokens": res.Usage.InputTokens, "outputTokens": res.Usage.OutputTokens,
 		"sessionTokens": total, "stopReason": res.StopReason,
-	})
+	}
+	if r.Task != nil {
+		usage["task"] = map[string]any{"swarm": r.Task.Swarm, "id": r.Task.ID, "attempt": max(r.Task.Attempt, 1)}
+		usage["taskTokens"] = res.TaskTokens
+	}
+	g.emit(ctx, p, event.ModelUsage, r.Session, usage)
 	return res, nil
 }
 
@@ -136,6 +157,40 @@ type budgetLine struct {
 	scope string
 	swarm *v1alpha1.Swarm // scope swarm
 	run   string          // scope run
+	task  *TaskRef        // scope task
+}
+
+// TaskKey is the line counting one attempt at a swarm task: under the run
+// when the call has a correlation, else under the swarm.
+func TaskKey(correlation string, t *TaskRef) string {
+	attempt := max(t.Attempt, 1)
+	if correlation != "" {
+		return fmt.Sprintf("run/%s/task/%s/%s/%d", correlation, t.Swarm, t.ID, attempt)
+	}
+	return fmt.Sprintf("swarm/%s/task/%s/%d", t.Swarm, t.ID, attempt)
+}
+
+// taskLine is the line for the task a call is made for. Its cap is the
+// lower of the swarm's spec.budget.taskTokens, which the gateway reads
+// from its own manifests, and the brief's, which the caller sends: the
+// caller can tighten the cap, never loosen it.
+func (g *Gateway) taskLine(p caller.Principal, correlation string, t *TaskRef) (budgetLine, error) {
+	if t.Swarm == "" || t.ID == "" || t.Attempt < 0 || t.MaxTokens < 0 {
+		return budgetLine{}, fmt.Errorf("%w: task needs a swarm and an id", ErrBadInput)
+	}
+	limit := t.MaxTokens
+	for _, sw := range g.Swarms {
+		if sw.Metadata.Name != t.Swarm {
+			continue
+		}
+		if _, ok := sw.Member(p.ID); !ok {
+			return budgetLine{}, fmt.Errorf("%w: %s is not a member of swarm %s", ErrForbidden, p.ID, t.Swarm)
+		}
+		if c := sw.Spec.Budget.TaskTokens; c > 0 && (limit == 0 || c < limit) {
+			limit = c
+		}
+	}
+	return budgetLine{key: TaskKey(correlation, t), limit: limit, scope: "task", task: t}, nil
 }
 
 // budgetLines are the session's counter, always first, and, with
@@ -171,6 +226,13 @@ func (g *Gateway) check(ctx context.Context, p caller.Principal, session, correl
 			return 0, err
 		}
 		if used >= l.limit {
+			if l.scope == "task" {
+				g.emit(ctx, p, event.SwarmTaskBudgetExhausted, session, map[string]any{
+					"swarm": l.task.Swarm, "task": l.task.ID, "attempt": max(l.task.Attempt, 1), "agent": p.ID,
+					"session": session, "used": used, "limit": l.limit})
+				return 0, fmt.Errorf("%w: %w: task %s used %d of its %d tokens; release it with swarm.release, reason too_big or out_of_time",
+					ErrBudget, ErrTaskBudget, l.task.ID, used, l.limit)
+			}
 			if l.scope == "swarm" {
 				g.emit(ctx, p, event.SwarmBudgetExhausted, session, map[string]any{
 					"swarm": l.swarm.Metadata.Name, "agent": p.ID, "session": session, "used": used, "limit": l.limit,
@@ -178,15 +240,19 @@ func (g *Gateway) check(ctx context.Context, p caller.Principal, session, correl
 				})
 				return 0, fmt.Errorf("%w: swarm %s used %d of %d tokens this window", ErrBudget, l.swarm.Metadata.Name, used, l.limit)
 			}
+			if l.scope == "run" {
+				// budget.v1.exhausted's scope can't gain "run" inside v1
+				// (widening is breaking), so a run has its own event.
+				g.emit(ctx, p, event.SwarmRunRefused, session, map[string]any{
+					"run": l.run, "correlation": correlation, "agent": p.ID, "session": session,
+					"reason": "budget", "used": used, "limit": l.limit})
+				return 0, fmt.Errorf("%w: swarm run %s used %d of %d tokens", ErrBudget, l.run, used, l.limit)
+			}
 			data := map[string]any{"session": session, "used": used, "limit": l.limit, "scope": l.scope}
 			what := "session " + session
-			switch l.scope {
-			case "correlation":
+			if l.scope == "correlation" {
 				data["correlation"] = correlation
 				what = "correlation " + correlation
-			case "run":
-				data["correlation"], data["run"] = correlation, l.run
-				what = "swarm run " + l.run
 			}
 			g.emit(ctx, p, event.BudgetExhausted, session, data)
 			return 0, fmt.Errorf("%w: %s used %d of %d tokens", ErrBudget, what, used, l.limit)
@@ -198,23 +264,22 @@ func (g *Gateway) check(ctx context.Context, p caller.Principal, session, correl
 	return left, nil
 }
 
-// spend counts n tokens on every line. It returns the session's total and
-// what is left on the tightest limited line (-1: unlimited).
-func (g *Gateway) spend(ctx context.Context, lines []budgetLine, n int) (session, left int, err error) {
+// spend counts n tokens on every line. It returns each line's total, the
+// session's first, and what is left on the tightest limited line (-1:
+// unlimited).
+func (g *Gateway) spend(ctx context.Context, lines []budgetLine, n int) (totals []int, left int, err error) {
 	left = -1
-	for i, l := range lines {
+	for _, l := range lines {
 		total, err := g.Budget.Add(ctx, l.key, n)
 		if err != nil {
-			return 0, 0, err
+			return nil, 0, err
 		}
-		if i == 0 {
-			session = total
-		}
+		totals = append(totals, total)
 		if l.limit > 0 && (left < 0 || max(l.limit-total, 0) < left) {
 			left = max(l.limit-total, 0)
 		}
 	}
-	return session, left, nil
+	return totals, left, nil
 }
 
 func (g *Gateway) now() time.Time {
@@ -300,6 +365,11 @@ func (g *Gateway) failCall(w http.ResponseWriter, err error) {
 		fail(w, http.StatusBadRequest, err)
 	case errors.Is(err, ErrForbidden):
 		fail(w, http.StatusForbidden, err)
+	case errors.Is(err, ErrTaskBudget):
+		// The session may go on with other work, but not with this task.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusPaymentRequired)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error(), "code": strconv.Itoa(http.StatusPaymentRequired), "scope": "task"})
 	case errors.Is(err, ErrBudget):
 		// Not retryable: a new session is needed, so not 429.
 		fail(w, http.StatusPaymentRequired, err)

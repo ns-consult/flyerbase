@@ -1,0 +1,334 @@
+package desk
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+)
+
+// headerTransport sets headers on every MCP request, as an agent's MCP
+// client sends its credentials.
+type headerTransport struct{ h http.Header }
+
+func (t headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	for k, v := range t.h {
+		r.Header[k] = v
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// mcpURL serves w's desk over MCP, trusting the claims in X-Jwt-Payload.
+func (w *world) mcpURL() string {
+	srv := httptest.NewServer((&Server{Desk: w.desk, DataURL: w.url, Auth: caller.Authenticator{TrustPayloadHeader: true}, Version: "test"}).Handler())
+	w.t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// connect opens an MCP session as c, or with no credentials for nil.
+func connect(t *testing.T, url string, c *caller.Claims) *mcp.ClientSession {
+	t.Helper()
+	h := http.Header{}
+	if c != nil {
+		b, _ := json.Marshal(c)
+		h.Set(dataapi.PayloadHeader, base64.RawURLEncoding.EncodeToString(b))
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: url, HTTPClient: &http.Client{Transport: headerTransport{h}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// call calls a tool and decodes its structured result into out. It
+// returns the result's text and whether the tool refused.
+func call(t *testing.T, cs *mcp.ClientSession, name string, args, out any) (string, bool) {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	var text []string
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text = append(text, tc.Text)
+		}
+	}
+	if !res.IsError && out != nil {
+		b, _ := json.Marshal(res.StructuredContent)
+		if err := json.Unmarshal(b, out); err != nil {
+			t.Fatalf("%s answer %s: %v", name, b, err)
+		}
+	}
+	return strings.Join(text, " "), res.IsError
+}
+
+// must calls a tool that should answer.
+func must(t *testing.T, cs *mcp.ClientSession, name string, args, out any) {
+	t.Helper()
+	if text, refused := call(t, cs, name, args, out); refused {
+		t.Fatalf("%s refused: %s", name, text)
+	}
+}
+
+// refused calls a tool that should refuse, with a reason that says want.
+func refused(t *testing.T, cs *mcp.ClientSession, name string, args any, want string) {
+	t.Helper()
+	text, refused := call(t, cs, name, args, nil)
+	if !refused || !strings.Contains(text, want) {
+		t.Fatalf("%s: refused %v with %q, want a refusal saying %q", name, refused, text, want)
+	}
+}
+
+var (
+	ccForAlice = caller.Claims{Sub: "cc", Kind: "agent", AgentRev: "cc-1", ActOnBehalf: "alice", Scope: "problems:read problems:handin"}
+	readOnlyCC = caller.Claims{Sub: "cc2", Kind: "agent", AgentRev: "cc-1", ActOnBehalf: "alice", Scope: "problems:read"}
+	// bobsClaude is a client agent as the Auth API issues one: sub
+	// client:{client}:{uid}, scope desk by default, one hop.
+	bobsClaude = caller.Claims{Sub: "client:claude-code:bob", Kind: "agent", AgentRev: "claude-opus-5-5", ActOnBehalf: "bob", Scope: "desk", Hops: 1}
+)
+
+func TestMCPToolList(t *testing.T) {
+	w := newWorld(t)
+	cs := connect(t, w.mcpURL(), nil)
+	list, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, tl := range list.Tools {
+		got[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
+	}
+	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false}
+	if len(got) != len(want) {
+		t.Fatalf("tools %v", got)
+	}
+	for name, ro := range want {
+		if r, ok := got[name]; !ok || r != ro {
+			t.Errorf("%s: listed %v, read-only %v; want read-only %v", name, ok, r, ro)
+		}
+	}
+	if !strings.Contains(cs.InitializeResult().Instructions, "lapses after 5m0s") {
+		t.Errorf("instructions: %s", cs.InitializeResult().Instructions)
+	}
+}
+
+// Anyone reads a public problem, signed in or not; taking a task needs a
+// sign-in.
+func TestMCPGuest(t *testing.T) {
+	w := newWorld(t)
+	cs := connect(t, w.mcpURL(), nil)
+	var ps ProblemsOut
+	must(t, cs, "desk_problems", map[string]any{}, &ps)
+	if len(ps.Problems) != 1 || ps.Problems[0] != (ProblemInfo{ID: "pub", Title: "Public", Visibility: "public"}) {
+		t.Fatalf("a visitor sees %+v", ps.Problems)
+	}
+	var b BriefOut
+	must(t, cs, "desk_brief", TaskIn{Problem: "pub", Task: "pt1"}, &b)
+	if !strings.HasPrefix(b.Brief, `<task-brief nonce="`) || !strings.Contains(b.Brief, "Task: Public task (pt1)") {
+		t.Fatalf("brief %s", b.Brief)
+	}
+	refused(t, cs, "desk_brief", TaskIn{Problem: "p1", Task: "t1"}, "403")
+	refused(t, cs, "desk_next", ProblemIn{Problem: "pub"}, "sign in")
+}
+
+// A member takes a task, keeps it, hands it in as a pull request, and the
+// lease ends.
+func TestMCPMember(t *testing.T) {
+	w := newWorld(t)
+	cs := connect(t, w.mcpURL(), &caller.Claims{Sub: "alice"})
+
+	var ps ProblemsOut
+	must(t, cs, "desk_problems", map[string]any{}, &ps)
+	works := map[string]bool{}
+	for _, p := range ps.Problems {
+		works[p.ID] = p.Works
+	}
+	if len(works) != 2 || !works["p1"] || works["pub"] {
+		t.Fatalf("alice sees %+v", ps.Problems)
+	}
+
+	var n NextOut
+	must(t, cs, "desk_next", ProblemIn{Problem: "p1"}, &n)
+	if n.Lease.Task != "t1" || n.Lease.Holder != "alice" || !strings.Contains(n.Brief, "Task: Task t1 (t1)") ||
+		!strings.Contains(n.Then, "Task: problems/p1/t1") {
+		t.Fatalf("next %+v", n)
+	}
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	var hb Lease
+	must(t, cs, "desk_heartbeat", HeartbeatIn{Task: "t1", Note: "writing the fix"}, &hb)
+	if hb.Note != "writing the fix" {
+		t.Fatalf("heartbeat %+v", hb)
+	}
+
+	refused(t, cs, "desk_handin", HandinIn{Task: "t1", PullRequest: "http://example.com/pull/1"}, "https URL")
+	pr := "https://github.com/ns-consult/flyerbase/pull/12"
+	var h HandinOut
+	must(t, cs, "desk_handin", HandinIn{Task: "t1", PullRequest: pr, Note: "first try"}, &h)
+	if d := w.handin(h.Handin); d["author"] != "alice" || d["agent"] != nil || d["patch"] != pr ||
+		d["specHash"] != n.Lease.SpecHash || d["task"] != "t1" {
+		t.Fatalf("hand-in %s: %v", h.Handin, d)
+	}
+	r := releaseOf(w.waitFor(w.desk.Data, "releases", "task", "t1", 1)[0])
+	if r.Reason != ReasonDone || r.Note != "handed in as "+h.Handin+": first try" {
+		t.Fatalf("release %+v", r)
+	}
+	refused(t, cs, "desk_handin", HandinIn{Task: "t1", PullRequest: pr}, "nobody holds task t1")
+}
+
+// A person's agent works as that person, and needs the scopes to; a house
+// agent works as itself; services don't take tasks.
+func TestMCPAgents(t *testing.T) {
+	w := newWorld(t)
+	url := w.mcpURL()
+	pr := "https://github.com/ns-consult/flyerbase/pull/7"
+
+	cc := connect(t, url, &ccForAlice)
+	var n NextOut
+	must(t, cc, "desk_next", ProblemIn{Problem: "p1"}, &n)
+	if n.Lease.Holder != "alice" || n.Lease.Agent != "cc" {
+		t.Fatalf("cc's lease %+v", n.Lease)
+	}
+	// The hand-in follows the lease at once: the desk finds the
+	// lease in the log when the projection hasn't applied it yet.
+	var h HandinOut
+	must(t, cc, "desk_handin", HandinIn{Task: n.Lease.Task, PullRequest: pr}, &h)
+	if d := w.handin(h.Handin); d["author"] != "alice" || d["agent"] != "cc" {
+		t.Fatalf("cc's hand-in %v", d)
+	}
+
+	refused(t, connect(t, url, &readOnlyCC), "desk_next", ProblemIn{Problem: "p1"}, "needs the desk scope")
+
+	bc := connect(t, url, &bobsClaude)
+	must(t, bc, "desk_next", ProblemIn{Problem: "p1"}, &n)
+	if n.Lease.Holder != "bob" || n.Lease.Agent != "client:claude-code:bob" || !strings.Contains(n.Brief, "Locked test") {
+		t.Fatalf("bob's Claude Code got %+v", n)
+	}
+	must(t, bc, "desk_handin", HandinIn{Task: n.Lease.Task, PullRequest: pr}, &h)
+	if d := w.handin(h.Handin); d["author"] != "bob" || d["agent"] != "client:claude-code:bob" {
+		t.Fatalf("bob's Claude Code's hand-in %v", d)
+	}
+	refused(t, connect(t, url, &deskClaims), "desk_next", ProblemIn{Problem: "p1"}, "doesn't take tasks")
+
+	hs := connect(t, url, &house)
+	var ps ProblemsOut
+	must(t, hs, "desk_problems", map[string]any{}, &ps)
+	if len(ps.Problems) != 2 || !ps.Problems[0].Works || !ps.Problems[1].Works {
+		t.Fatalf("the house agent sees %+v", ps.Problems)
+	}
+	must(t, hs, "desk_next", ProblemIn{Problem: "pub"}, &n)
+	if n.Lease.Holder != "agent:house" || n.Lease.Agent != "house" || n.Lease.Task != "pt1" {
+		t.Fatalf("the house agent's lease %+v", n.Lease)
+	}
+	must(t, hs, "desk_handin", HandinIn{Task: "pt1", PullRequest: pr}, &h)
+	if d := w.handin(h.Handin); d["agent"] != "house" || d["author"] != nil {
+		t.Fatalf("the house agent's hand-in %v", d)
+	}
+}
+
+func (w *world) handin(path string) map[string]any {
+	w.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		doc, err := w.desk.Data.Get(context.Background(), path)
+		if err == nil {
+			return doc.Data
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("%s: %v", path, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestMCPRelease(t *testing.T) {
+	w := newWorld(t)
+	cs := connect(t, w.mcpURL(), &caller.Claims{Sub: "alice"})
+	var n NextOut
+	must(t, cs, "desk_next", ProblemIn{Problem: "p1"}, &n)
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	refused(t, cs, "desk_release", ReleaseIn{Task: "t1", Why: "bored"}, "spec_seems_wrong")
+	var out ReleaseOut
+	must(t, cs, "desk_release", ReleaseIn{Task: "t1", Why: WhyTooBig, Note: "split the parser out first"}, &out)
+	r := releaseOf(w.waitFor(w.desk.Data, "releases", "task", "t1", 1)[0])
+	if !out.Released || r.Reason != ReasonGaveUp || r.Why != WhyTooBig || r.Note != "split the parser out first" {
+		t.Fatalf("release %+v, %+v", out, r)
+	}
+}
+
+// A task whose locked spec is broken goes back on the desk as a wrong spec
+// at once, instead of sitting with the caller until it lapses.
+func TestMCPBrokenSpec(t *testing.T) {
+	w := newWorld(t)
+	agreed := specBody("p1", "t1")
+	w.specAs("p1", "t1", "s-t1-swapped", sum(agreed), agreed+"# and something else\n")
+	w.lock("p1", "t1", "s-t1-swapped", agreed, 60)
+	cs := connect(t, w.mcpURL(), &caller.Claims{Sub: "alice"})
+	refused(t, cs, "desk_next", ProblemIn{Problem: "p1"}, "it is back on the desk")
+	r := releaseOf(w.waitFor(w.desk.Data, "releases", "task", "t1", 1)[0])
+	if r.Why != WhySpecSeemsWrong || !strings.HasPrefix(r.Note, "the desk couldn't give out the brief: ") {
+		t.Fatalf("release %+v", r)
+	}
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 0)
+	var n NextOut
+	must(t, cs, "desk_next", ProblemIn{Problem: "p1"}, &n)
+	if n.Lease.Task != "t3" {
+		t.Fatalf("after the broken spec alice got %s, want t3", n.Lease.Task)
+	}
+}
+
+// freshOnly accepts the token "fresh" and refuses any other, as a verifier
+// refuses an expired token.
+type freshOnly struct{}
+
+func (freshOnly) Verify(_ context.Context, tok string) (json.RawMessage, error) {
+	if tok != "fresh" {
+		return nil, errors.New("token is expired")
+	}
+	return json.RawMessage(`{"sub":"alice"}`), nil
+}
+
+// A token the desk can't verify is refused with 401 before MCP sees it, so
+// a client that fetches a fresh token on 401 retries with it. No token is
+// a guest, who can still read public problems.
+func TestMCPExpiredToken(t *testing.T) {
+	w := newWorld(t)
+	srv := httptest.NewServer((&Server{Desk: w.desk, DataURL: w.url, Auth: caller.Authenticator{Verifier: freshOnly{}}, Version: "test"}).Handler())
+	t.Cleanup(srv.Close)
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+	for _, c := range []struct {
+		token string
+		want  int
+	}{{"", http.StatusOK}, {"fresh", http.StatusOK}, {"stale", http.StatusUnauthorized}} {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(initialize))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if c.token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != c.want {
+			t.Fatalf("token %q: status %d, want %d", c.token, res.StatusCode, c.want)
+		}
+		if c.want == http.StatusUnauthorized && !strings.Contains(res.Header.Get("WWW-Authenticate"), "invalid_token") {
+			t.Fatalf("a 401 without a WWW-Authenticate that says why: %q", res.Header.Get("WWW-Authenticate"))
+		}
+	}
+}

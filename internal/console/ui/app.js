@@ -104,6 +104,7 @@ async function loadOverview() {
   const foot = document.querySelector(".nav-foot");
   if (foot && overview.launch) foot.textContent = "Swarm runs launch and stop here. Everything else goes through manifests and Argo CD.";
   renderViewer(overview.viewer || {});
+  viewAsVisitor(!!overview.viewer && overview.viewer.canWrite === false);
   renderNav();
   return overview;
 }
@@ -120,12 +121,15 @@ function serviceTable(services) {
 async function pageOverview() {
   setNav("overview");
   const o = await loadOverview();
+  const inbox = el("div", { class: "empty", text: "Checking what needs a person…" });
+  inboxView(o).then((v) => inbox.replaceWith(v)).catch(() => inbox.remove());
   const counts = {};
   for (const s of o.services) counts[s.state] = (counts[s.state] || 0) + 1;
   show(
     el("h1", { text: "Overview" }),
     el("p", { class: "sub", text: `Project ${o.project}, env ${o.env}, namespace ${o.namespace}` }),
     errors(o.errors),
+    inbox,
     el("h2", { text: "Swarms" }),
     o.swarms.length ? el("div", { class: "grid" }, o.swarms.map((s) => el("a", { class: "card", href: "#/swarms/" + encodeURIComponent(s.name) },
       el("h3", {}, state(s.ready === s.members.length ? "ready" : s.ready ? "progressing" : "down"), s.name),
@@ -160,12 +164,18 @@ function taskCard(t) {
     t.rounds && `${t.rounds} plan${t.rounds > 1 ? "s" : ""}`, t.stalls && `${t.stalls} setback${t.stalls > 1 ? "s" : ""} in a row`,
     t.stalled && "stalled: waiting for a replan", t.attempts && `${t.attempts} earlier attempt${t.attempts > 1 ? "s" : ""}`].filter(Boolean).join(" · ");
   const v = t.verification;
+  const cap = t.brief && t.brief.maxTokens;
+  const earlier = (t.attemptTokens || []).filter((n) => n > 0);
+  const spend = [t.tokens && `${t.tokens.toLocaleString()} tokens` + (cap ? ` of ${cap.toLocaleString()}` : ""),
+    !t.tokens && cap && `cap ${cap.toLocaleString()} tokens`,
+    earlier.length && `earlier attempts ${earlier.map((n) => n.toLocaleString()).join(", ")}`].filter(Boolean).join(" · ");
   return el("div", { class: "task" },
     el("b", { text: t.topic || t.id }),
     el("div", { class: "meta" }, [t.role && `role ${t.role}`, t.author && `by ${t.author}`, ago(t.updated)].filter(Boolean).join(" · ")),
     plan && el("div", { class: "meta", text: plan }),
     t.brief && t.brief.boundaries && el("div", { class: "meta", text: `boundaries: ${t.brief.boundaries}` }),
     claim && el("div", { class: "meta", text: claim }),
+    spend && el("div", { class: "meta", text: spend }),
     t.result != null && el("div", { class: "meta mono", text: JSON.stringify(t.result).slice(0, 160) }),
     v && el("div", { class: "meta", text: `${v.verdict} by ${v.agent}: ${String(v.findings || "").slice(0, 200)}` }),
     t.release && el("div", { class: "meta", text: `released by ${t.release.agent}: ${t.release.reason}, ${String(t.release.details || "").slice(0, 200)}` }));
@@ -209,7 +219,7 @@ function phaseState(p) {
 }
 
 function runsTable(runs, onStop) {
-  if (!runs.length) return el("p", { class: "empty", text: "No runs yet. Launch one with a goal above, or apply a SwarmRun." });
+  if (!runs.length) return el("p", { class: "empty", text: overview.launch ? "No runs yet. Launch one with a goal above, or apply a SwarmRun." : "No runs yet." });
   return el("table", { class: "runs" }, el("thead", {}, el("tr", {}, ["Run", "Goal", "Phase", "Tasks", "Sessions", "Tokens", "Started", ""].map((h) => el("th", { text: h })))),
     el("tbody", {}, runs.map((r) => {
       const st = r.status || {};
@@ -266,7 +276,7 @@ function feedLine(a, fresh) {
     el("span", {}, a.agent ? el("b", { class: "mono", text: a.agent + " " }) : null, a.text));
 }
 
-async function pageSwarm(name) {
+async function pageSwarm(name, taskId) {
   setNav("swarm:" + name);
   if (!overview) await loadOverview();
   const d = await get("api/swarms/" + encodeURIComponent(name));
@@ -286,7 +296,16 @@ async function pageSwarm(name) {
   }));
   const spec = d.spec;
   const tmap = new TaskMap(spec);
+  if (taskId) tmap.picked = taskId;
   tmap.update(d.board);
+  let adder = null;
+  if (overview.addTasks) {
+    const box = el("details", { class: "adder" }, el("summary", { class: "btn", text: "Add a task" }));
+    const fill = (b) => box.replaceChildren(box.firstChild, addTaskForm({ ...d, board: b }, (id) => { tmap.picked = id; box.open = false; tick(); }));
+    fill(d.board);
+    box.addEventListener("toggle", () => { if (box.open) get("api/swarms/" + encodeURIComponent(name)).then((x) => fill(x.board)).catch(() => {}); });
+    adder = box;
+  }
   const refreshRuns = async () => {
     const x = await get("api/swarms/" + encodeURIComponent(name));
     main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs));
@@ -305,9 +324,10 @@ async function pageSwarm(name) {
     errors(d.errors),
     budget(d.budget),
     el("h2", { text: "Runs" }),
-    overview.launch ? launchForm(d, refreshRuns) : el("p", { class: "muted", text: "Launching is off in this console (console.runs.enabled)." }),
+    overview.launch ? launchForm(d, refreshRuns) : el("p", { class: "muted", text: overview.viewer && overview.viewer.canWrite === false
+      ? "Only the owner can start and stop runs. You are seeing the public view." : "Launching is off in this console (console.runs.enabled)." }),
     runsView(d.runs),
-    el("h2", { text: "Map" }), tmap.root,
+    el("div", { class: "row maptitle" }, el("h2", { text: "Map" }), adder), tmap.root,
     el("h2", { text: "Members" }), members,
     el("details", { class: "columns" }, el("summary", { text: "Board as columns, with shared notes" }), boardView(d.board)),
     el("div", { class: "split" },
@@ -348,7 +368,10 @@ async function route() {
   if (refresh) { clearInterval(refresh); refresh = null; }
   const h = location.hash.replace(/^#\/?/, "");
   try {
-    if (h.startsWith("swarms/")) await pageSwarm(decodeURIComponent(h.slice(7)));
+    if (h.startsWith("swarms/")) {
+      const [name, kind, id] = h.slice(7).split("/").map(decodeURIComponent);
+      await pageSwarm(name, kind === "task" ? id : null);
+    }
     else if (h === "services") await pageServices();
     else await pageOverview();
   } catch (err) {

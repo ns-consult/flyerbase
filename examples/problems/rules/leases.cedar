@@ -18,7 +18,7 @@ permit (
   resource is Lease
 )
 when {
-  principal.scopes.contains("problems:read") &&
+  principal.scopes.containsAny(["problems:read", "desk"]) &&
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
 };
 
@@ -38,14 +38,15 @@ forbid (
 )
 unless { principal is Workload && principal.roles.contains("desk") };
 
-// Heartbeats move the expiry; the holder and task stay.
+// Heartbeats move the expiry and say what the holder is doing; the holder,
+// task and spec stay.
 @id("lease-fields")
 forbid (
   principal,
   action == Action::"update",
   resource is Lease
 )
-unless { context has updateMask && ["expiresAt", "heartbeatAt"].containsAll(context.updateMask) };
+unless { context has updateMask && ["expiresAt", "heartbeatAt", "note"].containsAll(context.updateMask) };
 
 // Anyone sees who works which task of a public problem.
 @id("public-read-lease")
