@@ -65,11 +65,13 @@ export const mirrorPosts = mirrorDocuments("posts/{id}", { mirror });
   the commit time, or the event time for a delete. The origin is
   `{authType}:{authId}`, so the reverse bridge's writes arrive as
   `service_account:{its email}` and go in `ignoreOrigins`.
-- `toFlyerbase` turns Firestore values into JSON. A Timestamp becomes an
-  RFC 3339 string with nanoseconds, a GeoPoint becomes
-  `{latitude, longitude}`, a reference becomes its path, bytes become base64,
-  and NaN or Infinity become null. Rules and the reverse bridge read those
-  fields by name.
+- `toFlyerbase` turns Firestore values into the web SDK's value types, which
+  it writes with the Data API's type map ([ADR-0016](../../docs/adr/0016-firestore-value-types.md)),
+  so they keep their types in Flyerbase: a Timestamp stays a timestamp (to
+  the microsecond, as Firestore keeps it), a GeoPoint a geopoint, bytes
+  bytes, and a reference a reference (a `RefPath`, which the mirror writes
+  as a `DocumentReference`). NaN or Infinity become null. Content hashes tag
+  each type, so a Timestamp and its string never hash alike.
 - `googleWorkloadToken({authUrl, audience})` gets the function's Google ID
   token from the metadata server and exchanges it at the Auth API for a
   workload token. The Auth API needs `https://accounts.google.com` as a
@@ -287,9 +289,12 @@ await bridge.handle(event); // a document.v1.* CloudEvent
   later write.
 - A native Firestore delete leaves no commit time. The ledger's time stands
   in for it, so a Flyerbase change made after the last mirrored value wins.
-- `toFirestore(path, data)` turns JSON back into Firestore types, such as
-  RFC 3339 strings into Timestamps for the fields that held them. It must
-  undo `toFlyerbase`, or the hashes on the two sides never match.
+- A document event's type map turns its data back into value types, and
+  `values` (firebase-admin's `Timestamp` and `GeoPoint` constructors, which
+  `reverse-main.ts` passes) writes them to Firestore as Firestore types;
+  bytes become a Buffer and references a document reference.
+  `toFirestore(path, data)` replaces that conversion. It must undo
+  `toFlyerbase`, or the hashes on the two sides never match.
 
 As a Flyerbase Function: [deploy/reverse-function.yaml](deploy/reverse-function.yaml)
 runs [src/reverse-main.ts](src/reverse-main.ts) from the backfill's image,

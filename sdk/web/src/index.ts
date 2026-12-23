@@ -16,6 +16,8 @@ import { RemoteConfig, type RemoteConfigOptions } from "./config.js";
 import { decodeData, encodeData, encodeFilterValue, nextTypes, type RefLike, type TypeMap } from "./types.js";
 
 export { Bytes, GeoPoint, Timestamp, type TypeMap } from "./types.js";
+/** Turns data and its type map (from a document event, say) into the value classes; ref makes a reference from its path. */
+export { decodeData } from "./types.js";
 
 export {
   indexedDBCache,

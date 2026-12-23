@@ -1,9 +1,11 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { Flyerbase } from "@flyerbase/web";
+import { Bytes, DocumentReference, Flyerbase, GeoPoint, Timestamp } from "@flyerbase/web";
 import {
   Mirror,
+  RefPath,
   canonicalJSON,
+  toFlyerbase,
   conflictCollection,
   decide,
   hashData,
@@ -77,6 +79,30 @@ describe("against the emulator", { skip: pg ? false : "set FLYERBASE_TEST_PG" },
     assert.equal(l.time, normTime(at(2)));
     assert.equal(l.origin, "user:u1");
     assert.equal(l.hash, hashData({ name: "two", n: 2 }));
+  });
+
+  test("value types keep their types, and the same change is a duplicate", async () => {
+    const fsTs = { seconds: 1766217600, nanoseconds: 123456789, toDate: () => new Date(1766217600123) };
+    const data = toFlyerbase({
+      at: fsTs,
+      where: { latitude: 51.5, longitude: -0.12, isEqual: () => false },
+      author: { path: "users/u1", firestore: {}, collection: () => undefined },
+      blob: Buffer.from("hi"),
+      log: [fsTs],
+    }) as Change["data"];
+    assert.equal(await apply(change("items/typed", data, 1)), "applied");
+    const snap = await get("items/typed");
+    assert.deepEqual(snap.types, { at: "timestamp", where: "geopoint", author: "reference", blob: "bytes", "log.0": "timestamp" });
+    const d = snap.data()!;
+    assert.ok((d.at as Timestamp).isEqual(new Timestamp(1766217600, 123456000)));
+    assert.ok(d.where instanceof GeoPoint);
+    assert.equal((d.author as DocumentReference).path, "users/u1");
+    assert.equal((d.blob as Bytes).toBase64(), "aGk=");
+    assert.equal(hashData(d), hashData(data), "Flyerbase's copy hashes as the Firestore change does");
+    assert.equal(await apply(change("items/typed", data, 1)), "duplicate");
+    // A string is not a timestamp: the hashes differ.
+    assert.notEqual(hashData({ at: (d.at as Timestamp).valueOf() }), hashData({ at: d.at }));
+    assert.equal(canonicalJSON(new RefPath("a/b")), canonicalJSON(db.doc("a/b")));
   });
 
   test("duplicates and out-of-order deliveries change nothing", async () => {
