@@ -39,3 +39,4 @@ our minds. Spikes and production data are checked against it.
 | [0017](0017-shared-problems.md) | Shared problems: locked task specs, and a checker that decides | Proposed |
 | [0018](0018-wasm-functions-spinkube.md) | WebAssembly functions run as SpinKube SpinApps, outside Knative | Proposed (parked) |
 | [0019](0019-cross-project-sharing.md) | Cross-project sharing as read-only grants held by the owning project | Proposed |
+| [0020](0020-multi-cluster-placement.md) | Place each env on one named cluster with Argo CD, not Karmada | Proposed |
