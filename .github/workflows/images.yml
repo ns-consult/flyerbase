@@ -3,11 +3,12 @@ name: images
 # Builds the platform's Go services into images with Cloud Native Buildpacks
 # (Paketo Go, no Dockerfile, ADR-0008), pushes them to Artifact Registry over
 # GitHub OIDC, and pins each new digest in its deploy/ kustomization so Argo CD
-# rolls out a new Knative revision.
+# rolls out a new Knative revision. The checker image is the exception: it
+# needs the Go toolchain and git at run time, so it has a Dockerfile.
 on:
   push:
     branches: [main]
-    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
+    paths: ["cmd/**", "internal/**", "examples/flyer-triage/**", "go.mod", "go.sum", "deploy/checker/**", ".github/workflows/images.yml", ".github/actions/sign-and-scan/**"]
   workflow_dispatch:
 
 permissions:
@@ -152,6 +153,50 @@ jobs:
           image: ${{ steps.image.outputs.image }}
           digest: ${{ steps.image.outputs.digest }}
           name: ${{ matrix.name }}
+      - name: Fail on critical vulnerabilities with a fix
+        if: steps.supply.outputs.scan-result == 'fail'
+        run: echo "::error::Critical vulnerabilities with a fix; see the job summary and code scanning" && exit 1
+
+  # The checker image (deploy/checker/Dockerfile, issue #345): flyerbase-checker
+  # and the check executor its sandbox pods run, with the Go toolchain, git and
+  # this repository's modules, which checks need and buildpacks leave out. It is
+  # rebuilt with the others, so its module cache keeps up with main's go.mod. No
+  # digest is pinned yet: nothing runs the checker until the chart turns it on.
+  checker:
+    if: vars.GCP_IMAGE_REPOSITORY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NAME: flyerbase-checker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Build and push
+        id: image
+        env:
+          REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
+          REGION: ${{ vars.GCP_REGION }}
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          image="$REPO/$NAME"
+          docker build -t "$image:$GITHUB_SHA" -t "$image:main" -f deploy/checker/Dockerfile .
+          docker push "$image:$GITHUB_SHA"
+          docker push "$image:main"
+          digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" --format='value(image_summary.digest)')
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign, attach the SBOM and scan
+        id: supply
+        uses: ./.github/actions/sign-and-scan
+        with:
+          image: ${{ steps.image.outputs.image }}
+          digest: ${{ steps.image.outputs.digest }}
+          name: ${{ env.NAME }}
       - name: Fail on critical vulnerabilities with a fix
         if: steps.supply.outputs.scan-result == 'fail'
         run: echo "::error::Critical vulnerabilities with a fix; see the job summary and code scanning" && exit 1
