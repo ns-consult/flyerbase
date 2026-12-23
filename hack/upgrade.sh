@@ -70,6 +70,7 @@ forwards() {
   forward $NS flyerbase-data 18081 8080
   forward $NS flyerbase-realtime 18082 8080
   forward $NS flyerbase-storage 18083 8080
+  forward storage seaweedfs-s3 18333 8333
   for p in 18080 18081 18082 18083; do
     for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$p/healthz" && break; sleep 1; done
   done
@@ -178,7 +179,11 @@ GONE=$(curl -s -o /dev/null -w '%{http_code}' "$DATA/v1/documents/events/up-5" -
 V=$(curl -fsS "$DATA/v1/documents/events/up-3?minVersion=$LAST" -H "Authorization: Bearer $TOKEN" | jq -r .version)
 [ "$V" = "$LAST" ] || fail "version of events/up-3 went from $LAST to $V"
 
-curl -fsS "$STORAGE/v1/buckets/e2e/objects/flyers/$UID_/upgrade.png" -H "Authorization: Bearer $TOKEN" -o "$OUT/object-after.png"
+# Downloads are a redirect to a signed S3 URL for the in-cluster host; keep
+# that Host (it is signed) and connect through the port-forward instead.
+URL=$(curl -fsS "$STORAGE/v1/buckets/e2e/objects/flyers/$UID_/upgrade.png?alt=url" -H "Authorization: Bearer $TOKEN" | jq -r .url)
+HOSTPORT=$(sed -E 's#^https?://([^/]+)/.*#\1#' <<<"$URL")
+curl -fsS --connect-to "$HOSTPORT:127.0.0.1:18333" "$URL" -o "$OUT/object-after.png" || fail "download of the stored object failed"
 [ "$(sha256sum "$OUT/object-after.png" | cut -d' ' -f1)" = "$SUM" ] || fail "stored object changed across the upgrade"
 echo "object matches"
 
