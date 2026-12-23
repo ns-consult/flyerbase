@@ -201,6 +201,7 @@ function render() {
     done ? el("div", { class: "banner ok", role: "status", text: done }) : null,
     queue ? el("div", { class: "stats" }, counts.map(([s, n]) => el("div", { class: "stat" }, el("span", { class: "dot d-" + s }), el("b", { text: n }), el("span", { class: "muted", text: stateLabel[s] })))) : null,
     yourRecord(),
+    !problem && !error ? noProblem("Specs waiting for a lock show here") : null,
     queue && !queue.cards.length ? el("div", { class: "banner info", text: "Nothing is waiting for a lock." }) : null,
     canLock() && queue && queue.cards.some((c) => c.state === "ready" || c.state === "read-first") ?
       el("label", { class: "muted" }, "A note on each lock (optional)", el("textarea", { rows: 1, maxlength: 200, text: note, oninput: (e) => { note = e.target.value; } })) : null,
@@ -210,14 +211,18 @@ function render() {
 function reset() { queue = null; done = ""; error = ""; views.clear(); }
 
 async function load() {
-  if (!problem) return;
-  try { queue = await call("desk_locks", { problem }); error = ""; }
+  try {
+    // None yet: one may have opened since.
+    if (!problem) ({ problems, problem } = await problemList());
+    if (!problem) { error = ""; return; }
+    queue = await call("desk_locks", { problem }); error = "";
+  }
   catch (e) { error = e.message; }
 }
 
 async function start() {
-  error = "";
-  try { ({ problems, problem } = await problemList()); } catch (e) { error = e.message; problems = []; }
+  // Who is signed in decides which problems there are.
+  problems = []; problem = "";
   reset();
   await load();
   render();
