@@ -16,7 +16,7 @@ import (
 )
 
 const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE | -head REF) [flags]
-       flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE] [flags]
+       flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [flags]
        flyerbase problems task [-body FILE] [-repo DIR]
 
 check checks a hand-in to a shared problem's task against the task's locked
@@ -68,7 +68,8 @@ Flags:
   -fake FILE     a fake hand-in as a git diff (repeatable)
   -attack FILE   a lock assistant's attack on the spec, as JSON, as
                  flyerbase desk attack -json prints it: its fakes are run
-                 too, and its flags go on the card
+                 too, named by the attack, and its flags go on the card
+                 (repeatable: give every attack on the spec)
   -runs N        how many times the tests run on the base (default 3, at most 10)
   -base, -repo, -env, -runner and -out as for check
 
@@ -270,8 +271,11 @@ func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 	runs := fs.Int("runs", problems.DefaultRuns, "how many times the tests run on the base")
 	out := fs.String("out", "", "card file")
 	env := envFlag(fs)
-	attack := fs.String("attack", "", "a lock assistant's attack, as JSON")
-	var fakes []string
+	var fakes, attacks []string
+	fs.Func("attack", "a lock assistant's attack, as JSON (repeatable)", func(s string) error {
+		attacks = append(attacks, s)
+		return nil
+	})
 	fs.Func("fake", "a fake hand-in as a git diff (repeatable)", func(s string) error {
 		fakes = append(fakes, s)
 		return nil
@@ -304,15 +308,16 @@ func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 		}
 		in.Fakes = append(in.Fakes, problems.Fake{Name: f, Patch: b})
 	}
-	if *attack != "" {
-		b, err := os.ReadFile(*attack)
+	for _, f := range attacks {
+		b, err := os.ReadFile(f)
 		if err != nil {
 			return err
 		}
-		in.Attack = new(problems.AttackRecord)
-		if err := json.Unmarshal(b, in.Attack); err != nil {
-			return fmt.Errorf("-attack %s: %w", *attack, err)
+		var r problems.AttackRecord
+		if err := json.Unmarshal(b, &r); err != nil {
+			return fmt.Errorf("-attack %s: %w", f, err)
 		}
+		in.Attacks = append(in.Attacks, r)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

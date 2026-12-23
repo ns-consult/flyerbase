@@ -149,35 +149,85 @@ func TestSpecCheckAttack(t *testing.T) {
 	a := goodAttack()
 	a.Fakes = []AttackFake{{Name: "stub", Kind: FakeStub, Patch: string(stub)}, {Name: "hard-coded", Kind: FakeHardCoded, Patch: string(hard)}}
 	r := record(t, a, f.spec.SHA256)
-	card := f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "own-stub", Patch: stub}}, Attack: &r})
-	if names := fakeNames(card); !slices.Equal(names, []string{"own-stub", "stub", "hard-coded"}) {
+	card := f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "own-stub", Patch: stub}}, Attacks: []AttackRecord{r}})
+	if names := fakeNames(card); !slices.Equal(names, []string{"own-stub", r.ID + "/stub", r.ID + "/hard-coded"}) {
 		t.Fatalf("fakes %v", names)
 	}
-	want := []string{"fake-passes! hard-coded", "assistant-flag ./calc TestAdd"}
+	want := []string{"fake-passes! " + r.ID + "/hard-coded", "assistant-flag ./calc TestAdd"}
 	if card.Lockable || !slices.Equal(kinds(card), want) {
 		t.Fatalf("lockable %v, findings %v, want %v", card.Lockable, kinds(card), want)
 	}
-	as := card.Assistant
-	if as == nil || as.Attack != r.ID || as.Hash != r.Hash || as.Agent != "client:cli:bob" || as.Person != "bob" ||
+	if len(card.Assistants) != 1 {
+		t.Fatalf("assistants %+v", card.Assistants)
+	}
+	as := card.Assistants[0]
+	if as.Attack != r.ID || as.Hash != r.Hash || as.Agent != "client:cli:bob" || as.Person != "bob" ||
 		as.Family != "openai" || as.WriterFamily != "anthropic" || len(as.Flags) != 1 || as.Note != a.Note {
 		t.Fatalf("assistant %+v", as)
 	}
 	if fl := card.Findings[1]; fl.Detail != a.Flags[0].Why || fl.Fix != a.Flags[0].Fix || fl.Blocks {
 		t.Fatalf("flag finding %+v", fl)
 	}
-	if card.Risk.Level != RiskHigh || !slices.Contains(card.Risk.Reasons, "the lock assistant flagged ./calc TestAdd") {
+	if card.Risk.Level != RiskHigh || !slices.Contains(card.Risk.Reasons, "lock assistant client:cli:bob flagged ./calc TestAdd") {
 		t.Fatalf("risk %+v", card.Risk)
 	}
 	s := card.Summary()
-	for _, w := range []string{"lock assistant: client:cli:bob for bob, model gpt-5.1 (openai); the spec's writer: model claude-sonnet-5 (anthropic)",
-		"risk: the lock assistant flagged ./calc TestAdd", "fix: Add cases with negative and large numbers."} {
+	for _, w := range []string{"lock assistants:\n    s1-0123456789abcdef: client:cli:bob for bob, model gpt-5.1 (openai); the spec's writer: model claude-sonnet-5 (anthropic)\n",
+		"    own-stub: caught by must-pass\n", "    s1-0123456789abcdef/hard-coded: PASSED every gate\n",
+		"risk: lock assistant client:cli:bob flagged ./calc TestAdd", "fix: Add cases with negative and large numbers."} {
 		if !strings.Contains(s, w) {
 			t.Fatalf("summary lacks %q:\n%s", w, s)
 		}
 	}
 	b, err := json.Marshal(card)
-	if err != nil || !strings.Contains(string(b), `"assistant":{"attack":"s1-0123456789abcdef"`) {
+	if err != nil || !strings.Contains(string(b), `"assistants":[{"attack":"s1-0123456789abcdef"`) ||
+		!strings.Contains(string(b), `{"name":"stub","attack":"s1-0123456789abcdef",`) || !strings.Contains(string(b), `{"name":"own-stub","patch":`) {
 		t.Fatalf("card JSON: %s, %v", b, err)
+	}
+}
+
+// A card is checked with every attack on its spec: each one's fakes run,
+// named by the attack, so two assistants can both name a fake stub, and
+// each assistant's family, flags and rating go on the card.
+func TestSpecCheckAttacks(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, mappedTask(), nil)
+	stub := f.patch(edits(map[string]string{"calc/calc.go": stubAdd}))
+	hard := f.patch(edits(map[string]string{"calc/calc.go": hardcodedAdd}))
+	a := goodAttack()
+	a.Fakes = []AttackFake{{Name: "stub", Kind: FakeStub, Patch: string(stub)}}
+	first := record(t, a, f.spec.SHA256)
+	b := Attack{Fakes: []AttackFake{{Name: "stub", Kind: FakeStub, Patch: string(hard)}},
+		Risk: &AttackRisk{Level: RiskHigh, Why: "It touches money."}}
+	second := record(t, b, f.spec.SHA256)
+	second.ID, second.Assistant, second.Person, second.Model = "s1-fedcba9876543210", "agent:reviewer", "", "claude-opus-5"
+	card := f.specCheck(SpecInput{Runs: 1, Attacks: []AttackRecord{first, second}})
+	if names := fakeNames(card); !slices.Equal(names, []string{first.ID + "/stub", second.ID + "/stub"}) ||
+		!card.Fakes[0].Caught || card.Fakes[1].Caught {
+		t.Fatalf("fakes %+v", card.Fakes)
+	}
+	want := []string{"fake-passes! " + second.ID + "/stub", "same-family! agent:reviewer", "assistant-flag ./calc TestAdd"}
+	if card.Lockable || !slices.Equal(kinds(card), want) {
+		t.Fatalf("lockable %v, findings %v, want %v", card.Lockable, kinds(card), want)
+	}
+	if len(card.Assistants) != 2 || card.Assistants[0].Attack != first.ID || card.Assistants[1].Attack != second.ID ||
+		card.Assistants[1].Agent != "agent:reviewer" || card.Assistants[1].Family != "anthropic" || card.Assistants[1].Hash != second.Hash {
+		t.Fatalf("assistants %+v", card.Assistants)
+	}
+	if !strings.Contains(card.Findings[1].Detail, "Lock assistant agent:reviewer runs claude-opus-5") {
+		t.Fatalf("same family: %q", card.Findings[1].Detail)
+	}
+	for _, r := range []string{"lock assistant client:cli:bob flagged ./calc TestAdd", "lock assistant agent:reviewer rates it high risk: It touches money."} {
+		if !slices.Contains(card.Risk.Reasons, r) {
+			t.Fatalf("risk reasons %q lack %q", card.Risk.Reasons, r)
+		}
+	}
+	s := card.Summary()
+	for _, w := range []string{"    s1-0123456789abcdef/stub: caught by must-pass\n", "    s1-fedcba9876543210/stub: PASSED every gate\n",
+		"    s1-fedcba9876543210: agent:reviewer, model claude-opus-5 (anthropic); the spec's writer: model claude-sonnet-5 (anthropic)\n"} {
+		if !strings.Contains(s, w) {
+			t.Fatalf("summary lacks %q:\n%s", w, s)
+		}
 	}
 }
 
@@ -210,7 +260,7 @@ func TestSpecCheckAttackFamilies(t *testing.T) {
 		r := record(t, a, f.spec.SHA256)
 		r.Model, r.WriterModel = c.model, c.writer
 		r.Family, r.WriterFamily = "", "" // worked out again, not taken from the record
-		card := f.specCheck(SpecInput{Runs: 1, Attack: &r})
+		card := f.specCheck(SpecInput{Runs: 1, Attacks: []AttackRecord{r}})
 		if !slices.Equal(kinds(card), c.want) || card.Risk.Level != c.level || card.Lockable != !slices.ContainsFunc(c.want, func(k string) bool { return strings.Contains(k, "!") }) {
 			t.Errorf("%s vs %s: findings %v, risk %s, lockable %v", c.model, c.writer, kinds(card), card.Risk.Level, card.Lockable)
 			continue
@@ -218,28 +268,34 @@ func TestSpecCheckAttackFamilies(t *testing.T) {
 		if c.detail != "" && !strings.Contains(card.Findings[0].Detail, c.detail) {
 			t.Errorf("%s vs %s: %q lacks %q", c.model, c.writer, card.Findings[0].Detail, c.detail)
 		}
-		if c.risk != nil && !slices.Contains(card.Risk.Reasons, "the lock assistant rates it high risk: It touches money.") {
+		if c.risk != nil && !slices.Contains(card.Risk.Reasons, "lock assistant client:cli:bob rates it high risk: It touches money.") {
 			t.Errorf("reasons %v", card.Risk.Reasons)
 		}
 	}
 }
 
-// An attack that doesn't hold together, is on another spec version, or
-// names a fake twice stops the check before anything runs.
+// An attack that doesn't hold together, is on another spec version, has
+// no id or is given twice stops the check before anything runs, wherever
+// it comes among the attacks.
 func TestSpecCheckBadAttack(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, mappedTask(), nil)
+	good := record(t, goodAttack(), f.spec.SHA256)
 	other := record(t, goodAttack(), strings.Repeat("0", 64))
+	other.ID = "s0-0123456789abcdef"
 	tampered := record(t, goodAttack(), f.spec.SHA256)
-	tampered.Hash = strings.Repeat("1", 64)
-	twice := record(t, goodAttack(), f.spec.SHA256)
+	tampered.ID, tampered.Hash = "s1-1111111111111111", strings.Repeat("1", 64)
+	unnamed := record(t, goodAttack(), f.spec.SHA256)
+	unnamed.ID = ""
 	for _, c := range []struct {
 		in   SpecInput
 		want string
 	}{
-		{SpecInput{Attack: &other}, "is on spec version 000000000000"},
-		{SpecInput{Attack: &tampered}, "doesn't match its hash"},
-		{SpecInput{Attack: &twice, Fakes: []Fake{{Name: "stub", Patch: []byte("p")}}}, "two fakes are named stub"},
+		{SpecInput{Attacks: []AttackRecord{other}}, "is on spec version 000000000000"},
+		{SpecInput{Attacks: []AttackRecord{good, other}}, "is on spec version 000000000000"},
+		{SpecInput{Attacks: []AttackRecord{good, tampered}}, "doesn't match its hash"},
+		{SpecInput{Attacks: []AttackRecord{good, unnamed}}, "an attack has no id"},
+		{SpecInput{Attacks: []AttackRecord{good, good}}, "attack s1-0123456789abcdef is given twice"},
 	} {
 		c.in.Spec, c.in.Repo = f.spec, f.repo
 		_, err := Checker{TempDir: t.TempDir()}.SpecCheck(t.Context(), c.in)
@@ -249,10 +305,11 @@ func TestSpecCheckBadAttack(t *testing.T) {
 	}
 }
 
+// fakeNames names the card's fakes as findings do: after their attack.
 func fakeNames(c *Card) []string {
 	var out []string
 	for _, f := range c.Fakes {
-		out = append(out, f.Name)
+		out = append(out, fakeLabel(f.Attack, f.Name))
 	}
 	return out
 }

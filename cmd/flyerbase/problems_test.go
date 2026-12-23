@@ -298,7 +298,7 @@ func TestProblemsSpecCheckCmd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _ := json.Marshal(problems.AttackRecord{SpecHash: strings.Repeat("0", 64), Body: body, Hash: hash})
+	other, _ := json.Marshal(problems.AttackRecord{ID: "s0-00aa", SpecHash: strings.Repeat("0", 64), Body: body, Hash: hash})
 	for file, b := range map[string][]byte{notJSON: []byte("an attack"), otherSpec: other} {
 		if err := os.WriteFile(file, b, 0o644); err != nil {
 			t.Fatal(err)
@@ -445,41 +445,53 @@ func TestProblemsCheckHoldout(t *testing.T) {
 }
 
 // -attack runs a lock assistant's fakes too, and puts its flags on the
-// card, each with its fix.
+// card, each with its fix. Given more than once, it runs every attack's,
+// each named by its attack.
 func TestProblemsSpecCheckAttack(t *testing.T) {
 	repo, spec := problemsFixture(t)
 	loaded, err := problems.Load(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := problems.Attack{
+	attack := func(id, assistant, model string, a problems.Attack) string {
+		body, hash, err := a.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := problems.AttackRecord{ID: id, Problem: "calc", Task: "fix-double", Spec: "s1", SpecHash: loaded.SHA256,
+			Assistant: assistant, Model: model, WriterModel: "claude-sonnet-5", Body: body, Hash: hash}
+		if assistant == "client:cli:bob" {
+			rec.Person = "bob"
+		}
+		file := filepath.Join(t.TempDir(), id+".json")
+		b, _ := json.Marshal(rec)
+		if err := os.WriteFile(file, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	first := attack("s1-00aa", "client:cli:bob", "gpt-5.1", problems.Attack{
 		Fakes: []problems.AttackFake{{Name: "doubles-zero", Kind: problems.FakeStub, Patch: diffFor("0")}},
 		Flags: []problems.Flag{{Subject: "./calc TestDouble", Why: "It checks one input.", Fix: "Check Double(-3) and Double(0) too."}},
-	}
-	body, hash, err := a.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec := problems.AttackRecord{ID: "s1-00aa", Problem: "calc", Task: "fix-double", Spec: "s1", SpecHash: loaded.SHA256,
-		Assistant: "client:cli:bob", Person: "bob", Model: "gpt-5.1", WriterModel: "claude-sonnet-5", Body: body, Hash: hash}
-	file := filepath.Join(t.TempDir(), "attack.json")
-	b, _ := json.Marshal(rec)
-	if err := os.WriteFile(file, b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	})
+	second := attack("s1-00bb", "agent:reviewer", "gemini-2.5-pro", problems.Attack{
+		Fakes: []problems.AttackFake{{Name: "doubles-zero", Kind: problems.FakeStub, Patch: diffFor("0")}},
+	})
 	var out, errb bytes.Buffer
-	if err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-attack", file, "-runs", "1"}, nil, &out, &errb); err != nil {
+	if err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-attack", first, "-attack", second, "-runs", "1"}, nil, &out, &errb); err != nil {
 		t.Fatal(err, errb.String())
 	}
 	var card problems.Card
 	if err := json.Unmarshal(out.Bytes(), &card); err != nil {
 		t.Fatal(err, out.String())
 	}
-	if !card.Lockable || len(card.Fakes) != 1 || card.Fakes[0].Name != "doubles-zero" || !card.Fakes[0].Caught ||
-		card.Assistant == nil || card.Assistant.Attack != "s1-00aa" || card.Risk.Level != problems.RiskHigh {
+	if !card.Lockable || len(card.Fakes) != 2 || card.Fakes[0].Name != "doubles-zero" || card.Fakes[0].Attack != "s1-00aa" ||
+		card.Fakes[1].Attack != "s1-00bb" || !card.Fakes[0].Caught || !card.Fakes[1].Caught || len(card.Assistants) != 2 ||
+		card.Assistants[0].Attack != "s1-00aa" || card.Assistants[1].Attack != "s1-00bb" || card.Risk.Level != problems.RiskHigh {
 		t.Fatalf("card %+v", card)
 	}
-	for _, w := range []string{"fix-double: lockable, high risk", "lock assistant: client:cli:bob for bob, model gpt-5.1 (openai)",
+	for _, w := range []string{"fix-double: lockable, high risk", "s1-00aa: client:cli:bob for bob, model gpt-5.1 (openai)",
+		"s1-00bb: agent:reviewer, model gemini-2.5-pro (google)", "s1-00bb/doubles-zero: caught by must-pass",
 		"warn   It checks one input.", "fix: Check Double(-3) and Double(0) too."} {
 		if !strings.Contains(errb.String(), w) {
 			t.Errorf("summary lacks %q:\n%s", w, errb.String())
