@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: leases }
+spec:
+  owner: problems
+  schema: { ref: schemas/leases.schema.json, compatibility: backward }
+  storage:
+    collection: leases
+    entityType: Lease
+    indexes:
+      - [problem, holder]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/leases.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

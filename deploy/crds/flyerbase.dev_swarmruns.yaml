@@ -92,7 +92,8 @@ spec:
               role:
                 description: |-
                   Role is the swarm role whose member takes the goal. Empty means the
-                  swarm's first role.
+                  swarm's first role. Ignored when the swarm has a lead: the lead
+                  always takes the goal.
                 type: string
               stop:
                 description: 'Stop ends the run: its agents'' model calls are refused
@@ -132,8 +133,17 @@ spec:
               reason:
                 description: Reason says why the phase is what it is, for people.
                 type: string
+              rounds:
+                description: Rounds is how many times the swarm's lead planned the
+                  goal.
+                type: integer
               sessions:
                 description: Sessions is how many agent sessions the run started.
+                type: integer
+              stalls:
+                description: |-
+                  Stalls is the lead's current run of setbacks; at spec.lead.maxStalls
+                  the goal's open tasks pause until the lead replans.
                 type: integer
               startedAt:
                 format: date-time

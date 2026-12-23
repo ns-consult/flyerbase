@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,57 @@ func TestSwarmValidate(t *testing.T) {
 	}
 	if err := (&Swarm{Metadata: ObjectMeta{Name: "x"}, Spec: SwarmSpec{Board: SwarmBoard{Collection: "b"}}}).Validate(); err == nil ||
 		!strings.Contains(err.Error(), "at least one agent") {
+		t.Fatal(err)
+	}
+}
+
+func TestSwarmLeadAndVerify(t *testing.T) {
+	base := func() Swarm {
+		return Swarm{Metadata: ObjectMeta{Name: "x"}, Spec: SwarmSpec{
+			Members: []SwarmMember{{Agent: "planner"}, {Agent: "worker", Roles: []string{"work"}}, {Agent: "checker"}},
+			Board:   SwarmBoard{Collection: "b"},
+			Roles:   []SwarmRole{{Name: "work"}},
+			Lead:    &SwarmLead{Agent: "planner"},
+			Verify:  &SwarmVerify{Agent: "checker", Per: VerifyTask, Required: true},
+		}}
+	}
+	s := base()
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if s.GoalRole("work") != RoleLead || !s.HasRole(RoleLead) || !slices.Contains(s.RolesOf("planner"), RoleLead) {
+		t.Fatal("the goal should go to the lead")
+	}
+	if s.Spec.Lead.Tasks() != DefaultMaxTasks || s.Spec.Lead.Rounds() != DefaultMaxRounds || s.Spec.Lead.Stalls() != DefaultMaxStalls {
+		t.Fatal("lead defaults")
+	}
+	for name, c := range map[string]struct {
+		edit func(*Swarm)
+		want string
+	}{
+		"verifier is a worker":  {func(s *Swarm) { s.Spec.Verify.Agent = "worker" }, "must not check its own work"},
+		"verifier is the lead":  {func(s *Swarm) { s.Spec.Verify.Agent = "planner" }, "must not check its own plan"},
+		"verifier not a member": {func(s *Swarm) { s.Spec.Verify.Agent = "ghost" }, "spec.verify.agent \"ghost\" is not in spec.members"},
+		"lead not a member":     {func(s *Swarm) { s.Spec.Lead.Agent = "ghost" }, "spec.lead.agent \"ghost\""},
+		"lead role declared": {func(s *Swarm) {
+			s.Spec.Roles = append(s.Spec.Roles, SwarmRole{Name: RoleLead})
+			s.Spec.Members[0].Roles = []string{RoleLead}
+		}, "reserved for spec.lead"},
+		"per task without lead": {func(s *Swarm) { s.Spec.Lead = nil }, "per task needs spec.lead"},
+		"bad per":               {func(s *Swarm) { s.Spec.Verify.Per = "step" }, "must be goal or task"},
+		"too many tasks":        {func(s *Swarm) { s.Spec.Lead.MaxTasks = 500 }, "maxTasks"},
+		"too many stalls":       {func(s *Swarm) { s.Spec.Lead.MaxStalls = 50 }, "maxStalls"},
+	} {
+		s := base()
+		c.edit(&s)
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	s = base()
+	s.Spec.Lead = nil
+	s.Spec.Verify.Per = ""
+	if err := s.Validate(); err != nil || s.GoalRole("") != "work" || s.HasRole(RoleLead) {
 		t.Fatal(err)
 	}
 }

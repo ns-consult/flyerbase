@@ -1,0 +1,45 @@
+// Package firestoreapi serves google.firestore.v1.Firestore over Flyerbase,
+// so that unchanged Firebase SDKs can read, write, query and listen (epic
+// #327). It speaks gRPC (Admin, Android, Apple and Node client SDKs), the
+// REST mapping of the same API (firebase/firestore/lite and the browser
+// SDK's one-shot calls) and WebChannel (the browser SDK's streams), and calls
+// the Data API and realtime gateway over HTTP. It began as the spike in
+// spikes/firestore-compat.
+package firestoreapi
+
+import (
+	"net/http"
+
+	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"google.golang.org/grpc"
+)
+
+// Config configures a Server.
+type Config struct {
+	// Flyerbase is the base URL of the Data API and realtime gateway
+	// (/v1/documents, /v1/query, /v1/batch, /v1/listen).
+	Flyerbase string
+	// HTTP is the client for those calls; nil means http.DefaultClient.
+	HTTP *http.Client
+	// Emulator accepts the Firebase emulators' credentials. Never set it
+	// on a server reachable from a network.
+	Emulator bool
+}
+
+// Server is a Firestore-compatible endpoint.
+type Server struct{ s *server }
+
+// New returns a Server for cfg.
+func New(cfg Config) *Server {
+	hc := cfg.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, http: hc, emulator: cfg.Emulator})}
+}
+
+// Register adds the Firestore service to a gRPC server.
+func (s *Server) Register(g *grpc.Server) { pb.RegisterFirestoreServer(g, s.s) }
+
+// HTTPHandler serves the REST mapping and WebChannel streams.
+func (s *Server) HTTPHandler() http.Handler { return restHandler(s.s) }

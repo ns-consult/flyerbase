@@ -1,6 +1,7 @@
 // Package authn verifies the access tokens the Auth API issues: ES256 JWTs
 // with a kid, checked against the issuer's JWKS, the issuer, the audience
-// and the expiry.
+// and the expiry. It also verifies Firebase Auth ID tokens (RS256, see
+// Firebase) so apps that keep Firebase Auth can call Flyerbase directly.
 //
 // The gateway verifies the same token first. Services verify again so that
 // nothing behind the gateway trusts a header a caller could set.
@@ -8,8 +9,10 @@ package authn
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -30,6 +33,9 @@ var ErrInvalid = errors.New("invalid token")
 type Verifier struct {
 	Issuer   string
 	Audience string
+	// Alg is the one signing algorithm accepted: "ES256" (the default,
+	// P-256 keys) or "RS256" (RSA keys of at least 2048 bits).
+	Alg string
 	// JWKSURL defaults to {Issuer}/.well-known/jwks.json.
 	JWKSURL string
 	// Client defaults to a client with a 5 s timeout.
@@ -43,8 +49,15 @@ type Verifier struct {
 	Now    func() time.Time
 
 	mu      sync.Mutex
-	keys    map[string]*ecdsa.PublicKey
+	keys    map[string]crypto.PublicKey
 	fetched time.Time
+}
+
+func (v *Verifier) alg() string {
+	if v.Alg == "" {
+		return "ES256"
+	}
+	return v.Alg
 }
 
 // Verify checks the compact JWS and returns its raw JSON payload.
@@ -61,7 +74,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (json.RawMessage, e
 	if err := decodeJSON(parts[0], &hdr); err != nil {
 		return nil, err
 	}
-	if hdr.Alg != "ES256" {
+	if hdr.Alg != v.alg() {
 		return nil, fmt.Errorf("%w: alg %q", ErrInvalid, hdr.Alg)
 	}
 	if len(hdr.Crit) > 0 {
@@ -72,12 +85,11 @@ func (v *Verifier) Verify(ctx context.Context, token string) (json.RawMessage, e
 		return nil, err
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || len(sig) != 64 {
+	if err != nil {
 		return nil, fmt.Errorf("%w: bad signature encoding", ErrInvalid)
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])
-	if !ecdsa.Verify(key, digest[:], r, s) {
+	if !verifySig(key, digest[:], sig) {
 		return nil, fmt.Errorf("%w: signature", ErrInvalid)
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -88,6 +100,20 @@ func (v *Verifier) Verify(ctx context.Context, token string) (json.RawMessage, e
 		return nil, err
 	}
 	return payload, nil
+}
+
+func verifySig(key crypto.PublicKey, digest, sig []byte) bool {
+	switch k := key.(type) {
+	case *ecdsa.PublicKey:
+		if len(sig) != 64 {
+			return false
+		}
+		r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])
+		return ecdsa.Verify(k, digest, r, s)
+	case *rsa.PublicKey:
+		return rsa.VerifyPKCS1v15(k, crypto.SHA256, digest, sig) == nil
+	}
+	return false
 }
 
 type registered struct {
@@ -133,7 +159,7 @@ func (v *Verifier) checkClaims(payload []byte) error {
 	return nil
 }
 
-func (v *Verifier) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) {
+func (v *Verifier) key(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	cacheFor, minRefetch := v.CacheFor, v.MinRefetch
@@ -171,9 +197,12 @@ type jwk struct {
 	Use string `json:"use"`
 	X   string `json:"x"`
 	Y   string `json:"y"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+	Alg string `json:"alg"`
 }
 
-func (v *Verifier) fetch(ctx context.Context) (map[string]*ecdsa.PublicKey, error) {
+func (v *Verifier) fetch(ctx context.Context) (map[string]crypto.PublicKey, error) {
 	url := v.JWKSURL
 	if url == "" {
 		url = strings.TrimRight(v.Issuer, "/") + "/.well-known/jwks.json"
@@ -200,18 +229,44 @@ func (v *Verifier) fetch(ctx context.Context) (map[string]*ecdsa.PublicKey, erro
 	if err := json.NewDecoder(resp.Body).Decode(&set); err != nil {
 		return nil, fmt.Errorf("jwks: %w", err)
 	}
-	keys := map[string]*ecdsa.PublicKey{}
+	keys := map[string]crypto.PublicKey{}
+	alg := v.alg()
 	for _, k := range set.Keys {
-		if k.Kty != "EC" || k.Crv != "P-256" || (k.Use != "" && k.Use != "sig") {
+		if (k.Use != "" && k.Use != "sig") || (k.Alg != "" && k.Alg != alg) {
 			continue
 		}
-		pub, err := ecKey(k)
+		var pub crypto.PublicKey
+		var err error
+		switch {
+		case alg == "ES256" && k.Kty == "EC" && k.Crv == "P-256":
+			pub, err = ecKey(k)
+		case alg == "RS256" && k.Kty == "RSA":
+			pub, err = rsaKey(k)
+		default:
+			continue
+		}
 		if err != nil {
 			continue
 		}
 		keys[k.Kid] = pub
 	}
 	return keys, nil
+}
+
+func rsaKey(k jwk) (*rsa.PublicKey, error) {
+	n, err := base64.RawURLEncoding.DecodeString(k.N)
+	if err != nil || len(n) < 256 { // at least 2048 bits
+		return nil, ErrInvalid
+	}
+	e, err := base64.RawURLEncoding.DecodeString(k.E)
+	if err != nil || len(e) == 0 || len(e) > 4 {
+		return nil, ErrInvalid
+	}
+	exp := int(new(big.Int).SetBytes(e).Int64())
+	if exp < 3 || exp%2 == 0 {
+		return nil, ErrInvalid
+	}
+	return &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: exp}, nil
 }
 
 func ecKey(k jwk) (*ecdsa.PublicKey, error) {

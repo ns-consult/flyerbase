@@ -51,7 +51,7 @@ var Channels = []Channel{
 	{Name: "authUsers", Address: "fb.{project}.{env}.auth.user.{uid}",
 		Stream: "FB_{PROJECT}_{ENV}_AUTH", Description: "Identity events about one user.",
 		Params: params("uid", "User id."+escaped),
-		Types:  []string{"auth.v1.userCreated", "auth.v1.userLinked", "auth.v1.userUpdated"}},
+		Types:  []string{"auth.v1.userCreated", "auth.v1.userLinked", "auth.v1.userUpdated", "auth.v1.userDeleted"}},
 	{Name: "erasure", Address: "fb.{project}.{env}.erasure.{request}",
 		Stream: "FB_{PROJECT}_{ENV}_ERASURE", Description: "The erasure ledger (ADR-0014): one subject per request, never compacted or aged out.",
 		Params: params("request", "Erasure request id."),

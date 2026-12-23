@@ -31,7 +31,75 @@ type SwarmSpec struct {
 	// it lowers, never raises, a member's own delegation.maxHops. Zero
 	// means the members' own limits.
 	MaxHops int `json:"maxHops,omitempty"`
+	// Lead, when set, is the member that takes each run's goal, splits it
+	// into tasks for the roles with swarm.plan and completes the goal once
+	// the tasks are in. Without a lead the goal goes straight to a role.
+	Lead *SwarmLead `json:"lead,omitempty"`
+	// Verify, when set, is an independent member that checks finished work
+	// with swarm.verify, marking it verified or rejected.
+	Verify *SwarmVerify `json:"verify,omitempty"`
 }
+
+// SwarmLead is the member that plans a run's goal into tasks.
+type SwarmLead struct {
+	Agent string `json:"agent"`
+	// MaxTasks caps how many tasks the lead may post for one goal. Zero
+	// means DefaultMaxTasks.
+	MaxTasks int `json:"maxTasks,omitempty"`
+	// MaxRounds caps how many times the lead may plan for one goal: the
+	// first plan and each re-plan after a rejection. Zero means
+	// DefaultMaxRounds.
+	MaxRounds int `json:"maxRounds,omitempty"`
+	// MaxStalls is how many setbacks in a row (a planned task rejected or
+	// released with nothing verified since) pause the goal's open tasks
+	// and wake the lead to replan. Zero means DefaultMaxStalls.
+	MaxStalls int `json:"maxStalls,omitempty"`
+}
+
+// Stalls is how many setbacks in a row make the lead replan.
+func (l *SwarmLead) Stalls() int {
+	if l.MaxStalls > 0 {
+		return l.MaxStalls
+	}
+	return DefaultMaxStalls
+}
+
+// SwarmVerify is the member that checks finished work.
+type SwarmVerify struct {
+	// Agent is the verifier. It must not be the lead or take any role, so
+	// that no member checks its own work.
+	Agent string `json:"agent"`
+	// Per is what the verifier checks: VerifyGoal (default), the goal's
+	// result once the lead or the role completes it, or VerifyTask, each
+	// task the lead planned.
+	Per string `json:"per,omitempty"`
+	// Required means unverified work does not count: a run succeeds only
+	// on a verified goal (per goal), and the lead can complete the goal
+	// only once every task is verified (per task).
+	Required bool `json:"required,omitempty"`
+	// MaxAttempts is how many times a planned task may be tried: a
+	// rejection before the last attempt puts the task back to open with
+	// the failed attempt kept on it. Zero means DefaultMaxAttempts.
+	MaxAttempts int `json:"maxAttempts,omitempty"`
+}
+
+// Attempts is how many times a planned task may be tried.
+func (v *SwarmVerify) Attempts() int {
+	if v.MaxAttempts > 0 {
+		return v.MaxAttempts
+	}
+	return DefaultMaxAttempts
+}
+
+// What a verifier checks.
+const (
+	VerifyGoal = "goal"
+	VerifyTask = "task"
+)
+
+// RoleLead is the role of a goal when the swarm has a lead. It is
+// reserved: spec.roles may not declare it.
+const RoleLead = "lead"
 
 // SwarmMember is one agent and the roles it takes work for.
 type SwarmMember struct {
@@ -68,7 +136,76 @@ const (
 	DefaultLease = 5 * time.Minute
 	// DefaultBudgetWindow is a swarm budget's window when it names none.
 	DefaultBudgetWindow = 24 * time.Hour
+	// DefaultMaxTasks caps a lead's tasks per goal when it names none.
+	DefaultMaxTasks = 20
+	// DefaultMaxRounds caps a lead's plans per goal when it names none.
+	DefaultMaxRounds = 3
+	// DefaultMaxStalls is the setbacks in a row that make a lead replan.
+	DefaultMaxStalls = 3
+	// DefaultMaxAttempts caps tries of a planned task when verify names none.
+	DefaultMaxAttempts = 3
 )
+
+// Tasks is how many tasks the lead may post for one goal.
+func (l *SwarmLead) Tasks() int {
+	if l.MaxTasks > 0 {
+		return l.MaxTasks
+	}
+	return DefaultMaxTasks
+}
+
+// Rounds is how many times the lead may plan for one goal.
+func (l *SwarmLead) Rounds() int {
+	if l.MaxRounds > 0 {
+		return l.MaxRounds
+	}
+	return DefaultMaxRounds
+}
+
+// VerifyPer is what the verifier checks, VerifyGoal when unset.
+func (v *SwarmVerify) VerifyPer() string {
+	if v.Per == "" {
+		return VerifyGoal
+	}
+	return v.Per
+}
+
+// GoalRole is the role a run's goal is posted for: the lead's when the
+// swarm has one, else the requested role, else the first role.
+func (s *Swarm) GoalRole(requested string) string {
+	switch {
+	case s.Spec.Lead != nil:
+		return RoleLead
+	case requested != "":
+		return requested
+	case len(s.Spec.Roles) > 0:
+		return s.Spec.Roles[0].Name
+	}
+	return ""
+}
+
+// HasRole reports whether tasks for role can be claimed in the swarm.
+func (s *Swarm) HasRole(role string) bool {
+	if role == RoleLead {
+		return s.Spec.Lead != nil
+	}
+	for _, r := range s.Spec.Roles {
+		if r.Name == role {
+			return true
+		}
+	}
+	return false
+}
+
+// RolesOf is the roles an agent claims tasks for, the lead role included.
+func (s *Swarm) RolesOf(agent string) []string {
+	m, _ := s.Member(agent)
+	rs := append([]string(nil), m.Roles...)
+	if s.Spec.Lead != nil && s.Spec.Lead.Agent == agent {
+		rs = append(rs, RoleLead)
+	}
+	return rs
+}
 
 // BudgetWindow is the period the swarm's tokens cover.
 func (s *Swarm) BudgetWindow() time.Duration {
@@ -98,6 +235,9 @@ func (s *Swarm) Validate() error {
 	for i, r := range s.Spec.Roles {
 		if !purposeID.MatchString(r.Name) {
 			add("spec.roles[%d].name %q must be lower case letters, digits and -", i, r.Name)
+		}
+		if r.Name == RoleLead {
+			add("spec.roles[%d]: role %s is reserved for spec.lead", i, r.Name)
 		}
 		if roles[r.Name] {
 			add("spec.roles[%d]: role %s is declared twice", i, r.Name)
@@ -144,6 +284,43 @@ func (s *Swarm) Validate() error {
 	}
 	if s.Spec.Budget.Tokens < 0 {
 		add("spec.budget.tokens must not be negative")
+	}
+	if l := s.Spec.Lead; l != nil {
+		if !members[l.Agent] {
+			add("spec.lead.agent %q is not in spec.members", l.Agent)
+		}
+		if l.MaxTasks < 0 || l.MaxTasks > 200 {
+			add("spec.lead.maxTasks must be between 0 and 200")
+		}
+		if l.MaxRounds < 0 || l.MaxRounds > 20 {
+			add("spec.lead.maxRounds must be between 0 and 20")
+		}
+		if l.MaxStalls < 0 || l.MaxStalls > 20 {
+			add("spec.lead.maxStalls must be between 0 and 20")
+		}
+		if len(s.Spec.Roles) == 0 {
+			add("spec.lead needs spec.roles to plan tasks for")
+		}
+	}
+	if v := s.Spec.Verify; v != nil {
+		m, ok := s.Member(v.Agent)
+		switch {
+		case !ok:
+			add("spec.verify.agent %q is not in spec.members", v.Agent)
+		case len(m.Roles) > 0:
+			add("spec.verify.agent %s takes roles %v: a verifier must not check its own work", v.Agent, m.Roles)
+		case s.Spec.Lead != nil && s.Spec.Lead.Agent == v.Agent:
+			add("spec.verify.agent %s is the lead: a verifier must not check its own plan", v.Agent)
+		}
+		if p := v.Per; p != "" && p != VerifyGoal && p != VerifyTask {
+			add("spec.verify.per %q must be goal or task", p)
+		}
+		if v.MaxAttempts < 0 || v.MaxAttempts > 10 {
+			add("spec.verify.maxAttempts must be between 0 and 10")
+		}
+		if v.Per == VerifyTask && s.Spec.Lead == nil {
+			add("spec.verify.per task needs spec.lead: only planned tasks are checked one by one")
+		}
 	}
 	if s.Spec.MaxHops < 0 || s.Spec.MaxHops > 64 {
 		add("spec.maxHops must be between 0 and 64")

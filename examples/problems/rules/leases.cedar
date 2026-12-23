@@ -1,0 +1,48 @@
+// Leases: who works a task now. Only the desk writes them, one per task
+// (the document id is the task's), together with the holder count.
+
+@id("lease-read")
+permit (
+  principal is User,
+  action in [Action::"get", Action::"list"],
+  resource is Lease
+)
+when {
+  resource.problem.owner == principal || resource.problem.members.contains(principal)
+};
+
+@id("agent-read-lease")
+permit (
+  principal is Agent,
+  action in [Action::"get", Action::"list"],
+  resource is Lease
+)
+when {
+  principal.scopes.contains("problems:read") &&
+  (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+};
+
+@id("lease-desk-write")
+permit (
+  principal is Workload,
+  action in [Action::"create", Action::"update", Action::"delete"],
+  resource is Lease
+)
+when { principal.roles.contains("desk") };
+
+@id("lease-desk-only")
+forbid (
+  principal,
+  action in [Action::"create", Action::"update", Action::"delete"],
+  resource is Lease
+)
+unless { principal is Workload && principal.roles.contains("desk") };
+
+// Heartbeats move the expiry; the holder and task stay.
+@id("lease-fields")
+forbid (
+  principal,
+  action == Action::"update",
+  resource is Lease
+)
+unless { context has updateMask && ["expiresAt", "heartbeatAt"].containsAll(context.updateMask) };

@@ -47,7 +47,7 @@ spec:
   goal:
     text: Check this week's flyers for double-booked venues
     doneWhen: Every flyer has a check result
-  role: check            # default: the swarm's first role
+  role: check            # default: the swarm's first role; ignored with a lead
   budget: { tokens: 50000 }
 ```
 
@@ -66,10 +66,20 @@ tasks, sessions and tokens without any change to the agents.
 |---|---|
 | Pending | The goal could not be posted yet; `reason` says why |
 | Running | The goal is open or claimed |
-| Succeeded | The goal task is `done` (or `verified`) |
+| Succeeded | The goal task is `done`, or `verified` when the swarm's verifier must check the goal |
 | Failed | The goal task is `rejected`, or the swarm or role doesn't exist |
 | BudgetExhausted | The run used its `budget.tokens` |
 | Stopped | `spec.stop` was set |
+
+When the swarm has a [lead](agents.md#swarms), the goal goes to the lead
+instead, and the run's status counts the lead's plans in `rounds` and its setbacks in a
+row in `stalls`; a stalled goal shows in the run's reason and its paused
+tasks in their own board column. The
+swarm page marks the lead and the verifier among the members. Board cards
+show each task's goal, the tasks it waits for, its boundaries, the
+verifier's verdict and findings, and why a worker released it.
+
+![A swarm with a lead and a verifier](assets/console-lead.png)
 
 Once a run is in a final phase, or its SwarmRun is deleted, the model
 gateway refuses every further model call in it, so agents still reacting to

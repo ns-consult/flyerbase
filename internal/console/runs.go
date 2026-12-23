@@ -162,11 +162,8 @@ func (r *Runs) reconcile(ctx context.Context, run *v1alpha1.SwarmRun, c *passCac
 	if sw == nil {
 		return r.finish(ctx, name, st, run, v1alpha1.RunFailed, fmt.Sprintf("no swarm %q: the model gateway loads only the swarms in modelgw.swarms", run.Spec.Swarm))
 	}
-	role := run.Spec.Role
-	if role == "" && len(sw.Spec.Roles) > 0 {
-		role = sw.Spec.Roles[0].Name
-	}
-	if !hasRole(sw, role) {
+	role := sw.GoalRole(run.Spec.Role)
+	if !sw.HasRole(role) {
 		return r.finish(ctx, name, st, run, v1alpha1.RunFailed, fmt.Sprintf("swarm %s has no role %q to take the goal", sw.Metadata.Name, role))
 	}
 	if st.Correlation == "" {
@@ -192,13 +189,15 @@ func (r *Runs) reconcile(ctx context.Context, run *v1alpha1.SwarmRun, c *passCac
 	goalID := GoalID(run.Name)
 	st.Tasks = map[string]int{}
 	goalStatus := ""
+	var goal Task
 	for _, t := range tasks {
 		if t.Correlation != st.Correlation {
 			continue
 		}
 		st.Tasks[t.Status]++
 		if t.ID == goalID {
-			goalStatus = t.Status
+			goalStatus, goal = t.Status, t
+			st.Rounds, st.Stalls = t.Rounds, t.Stalls
 		}
 	}
 	sessions, err := r.runSessions(ctx, c, sw)
@@ -227,31 +226,36 @@ func (r *Runs) reconcile(ctx context.Context, run *v1alpha1.SwarmRun, c *passCac
 			return st, err
 		}
 	}
+	// With a required check of the goal, done is not the end: the
+	// verifier's verdict is.
+	v := sw.Spec.Verify
+	verdictNeeded := v != nil && v.Required && v.VerifyPer() == v1alpha1.VerifyGoal
 	switch {
-	case goalStatus == agent.BoardDone || goalStatus == "verified":
+	case goalStatus == agent.BoardVerified || (goalStatus == agent.BoardDone && !verdictNeeded):
 		return r.finish(ctx, name, st, run, v1alpha1.RunSucceeded, "the goal task is "+goalStatus)
-	case goalStatus == "rejected":
-		return r.finish(ctx, name, st, run, v1alpha1.RunFailed, "the goal task was rejected")
+	case goalStatus == agent.BoardRejected:
+		reason := "the goal task was rejected"
+		if goal.Findings != "" {
+			reason += ": " + goal.Findings
+		}
+		return r.finish(ctx, name, st, run, v1alpha1.RunFailed, reason)
 	case run.Spec.Budget.Tokens > 0 && st.Tokens >= run.Spec.Budget.Tokens:
 		return r.finish(ctx, name, st, run, v1alpha1.RunBudgetExhausted, fmt.Sprintf("used %d of %d tokens", st.Tokens, run.Spec.Budget.Tokens))
 	}
 	st.Phase = v1alpha1.RunRunning
-	switch goalStatus {
-	case agent.BoardClaimed:
+	switch {
+	case goalStatus == agent.BoardDone:
+		st.Reason = "the goal is done; waiting for " + v.Agent + " to verify it"
+	case goalStatus == agent.BoardClaimed && goal.Stalled:
+		st.Reason = fmt.Sprintf("stalled after %d setbacks in a row: open tasks are paused until the lead %s replans", st.Stalls, sw.Spec.Lead.Agent)
+	case goalStatus == agent.BoardClaimed && sw.Spec.Lead != nil:
+		st.Reason = fmt.Sprintf("the lead %s has the goal: round %d of %d", sw.Spec.Lead.Agent, st.Rounds, sw.Spec.Lead.Rounds())
+	case goalStatus == agent.BoardClaimed:
 		st.Reason = "the goal is claimed"
 	default:
 		st.Reason = "waiting for a member with role " + role + " to claim the goal"
 	}
 	return st, nil
-}
-
-func hasRole(sw *v1alpha1.Swarm, role string) bool {
-	for _, r := range sw.Spec.Roles {
-		if r.Name == role {
-			return true
-		}
-	}
-	return false
 }
 
 // post appends the goal task to the board. If an earlier pass posted it but

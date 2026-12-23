@@ -1,0 +1,138 @@
+// Rules for shared problems (epic #337, issue #341): the documents a
+// problem's desk and checker keep, and who may write each one.
+//
+// Principals: people (User), agents acting for a person or as themselves
+// (Agent), and the platform's own services (Workload): the desk, which
+// hands out leases (#342), and the checker, which writes verdicts (#338).
+// The Data API fills in principal attributes from the verified token; see
+// docs/rules.md, "Agents".
+//
+// Every document names its problem, so no rule follows more than two
+// references. The Data API authorizes an update against the current
+// document, so a rule can only check old values and the update mask.
+// Records that must not change after the fact (specs, locks, hand-ins,
+// verdicts, releases) are therefore create-only.
+
+entity User = {
+  roles: Set<String>,
+  emailVerified: Bool,
+};
+entity Guest;
+entity Agent = {
+  roles: Set<String>,
+  scopes: Set<String>,
+  hops: Long,
+  revision: String,
+  onBehalfOf?: String,
+};
+entity Workload = {
+  roles: Set<String>,
+};
+
+entity Collection;
+
+// problems/{id}: one shared problem, such as a roadmap epic.
+entity Problem in [Collection] = {
+  owner: User,
+  title: String,
+  members: Set<User>,          // people who may contribute
+  lockers: Set<User>,          // people who may lock specs
+  houseAgents: Set<Agent>,     // agents that work it as themselves
+  maxLeases?: Long,            // leases one person may hold at once; 5 if unset
+};
+
+// tasks/{id}: one small, checkable piece of the problem. contentHash is
+// the hash of the task statement and its allowed paths; a changed task is
+// a new task.
+entity Task in [Collection] = {
+  problem: Problem,
+  title: String,
+  contentHash: String,
+  status: String,              // "open" | "done" | "closed"
+};
+
+// specs/{id}: one version of a task's tests. hash covers the test files
+// and the holdout's reference. writer is the person who wrote it or whose
+// agent did; a house agent's spec has no writer, only agent. A new version
+// is a new spec.
+entity Spec in [Collection] = {
+  problem: Problem,
+  task: Task,
+  hash: String,
+  writer?: User,
+  agent?: Agent,
+};
+
+// locks/{id}: a person's yes to one spec version. The checker only checks
+// hand-ins against a locked spec.
+entity Lock in [Collection] = {
+  problem: Problem,
+  task: Task,
+  spec: Spec,
+  specHash: String,
+  by: User,
+};
+
+// holders/{problem}-{uid}: how many leases a person has taken and given
+// back on a problem. Only the desk writes it, in the same transaction as
+// the lease or release.
+entity Holder in [Collection] = {
+  problem: Problem,
+  holder: User,
+  claimed: Long,
+  released: Long,
+};
+
+// leases/{task}: who is working a task now. Only the desk writes it.
+entity Lease in [Collection] = {
+  problem: Problem,
+  task: Task,
+  holder: User,
+  agent?: Agent,
+};
+
+// releases/{id}: a lease given back or expired, and why.
+entity Release in [Collection] = {
+  problem: Problem,
+  task: Task,
+  holder: User,
+  reason: String,              // "done" | "gave-up" | "expired" | "revoked"
+};
+
+// handins/{id}: an attempt at a task: a patch checked against a locked
+// spec. author is the person who made it or whose agent did; a house
+// agent's hand-in has no author, only agent.
+entity Handin in [Collection] = {
+  problem: Problem,
+  task: Task,
+  specHash: String,
+  patch: String,               // pull request URL or commit
+  author?: User,
+  agent?: Agent,
+  verified?: Bool,             // set by the checker only
+};
+
+// verdicts/{id}: the checker's decision on one hand-in.
+entity Verdict in [Collection] = {
+  problem: Problem,
+  task: Task,
+  handin: Handin,
+  specHash: String,
+  outcome: String,             // "pass" | "fail"
+  author?: User,               // the hand-in's author, for list filters
+  agent?: Agent,
+};
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+  hops?: Long,
+  onBehalfOf?: String,
+};
+
+action get, list, create, update, delete appliesTo {
+  principal: [User, Agent, Workload, Guest],
+  resource: [Problem, Task, Spec, Lock, Holder, Lease, Release, Handin, Verdict],
+  context: RequestContext,
+};

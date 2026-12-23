@@ -11,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/messaging"
 	"github.com/ns-consult/flyerbase/internal/storage"
@@ -30,6 +31,12 @@ type Worker struct {
 	// Storage, if set, erases the plan's objects and, for a user, the
 	// objects in their owner folders.
 	Storage *storage.API
+	// Identity, if set, erases a user's identity: userDeleted, then the
+	// earlier identity events and provider links.
+	Identity *auth.Directory
+	// Upstreams delete the user from upstream providers (Keycloak realms)
+	// before their links are scrubbed.
+	Upstreams []*auth.KeycloakAdmin
 	// StorageWait bounds the wait for storage stream readers (default 1m).
 	StorageWait time.Duration
 	// Window is the time until completeBy (default Window).
@@ -159,6 +166,13 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 		}
 		done.Objects = n
 	}
+	if p.User != "" && w.Identity != nil {
+		r, err := w.Identity.EraseUser(ctx, p.User, origin, w.storageWait(), w.Upstreams...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("identity: %w", err))
+		}
+		done.Identity, done.UpstreamUsers = r.Removed, r.Upstream
+	}
 	if p.User != "" {
 		n, err := w.Eraser.EraseAgentSessions(ctx, p.User)
 		if err != nil {
@@ -181,6 +195,9 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 	done.Residuals = append(done.Residuals, "archive segments and Iceberg (#294)", "projection dead tuples until VACUUM")
 	if len(p.Objects) > 0 && w.Storage == nil {
 		done.Residuals = append(done.Residuals, fmt.Sprintf("%d storage objects (#292)", len(p.Objects)))
+	}
+	if p.User != "" && len(w.Upstreams) == 0 {
+		done.Residuals = append(done.Residuals, "the upstream identity provider's user (no Keycloak admin client set)")
 	}
 	if len(p.Unmapped) > 0 {
 		// Collection names, which name no person.
@@ -209,10 +226,7 @@ func (w *Worker) eraseObjects(ctx context.Context, p Planned) (int, error) {
 		}
 		objs = append(objs, owned...)
 	}
-	wait := w.StorageWait
-	if wait == 0 {
-		wait = time.Minute
-	}
+	wait := w.storageWait()
 	n := 0
 	var errs []error
 	for _, o := range objs {
@@ -225,4 +239,11 @@ func (w *Worker) eraseObjects(ctx context.Context, p Planned) (int, error) {
 		}
 	}
 	return n, errors.Join(errs...)
+}
+
+func (w *Worker) storageWait() time.Duration {
+	if w.StorageWait == 0 {
+		return time.Minute
+	}
+	return w.StorageWait
 }

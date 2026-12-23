@@ -30,6 +30,15 @@ const (
 	ToolSwarmClaim = "swarm.claim"
 	// ToolSwarmComplete records the result of a task the member claimed.
 	ToolSwarmComplete = "swarm.complete"
+	// ToolSwarmPlan is the lead's: it splits a goal it claimed into typed
+	// task briefs for the swarm's roles (spec.lead).
+	ToolSwarmPlan = "swarm.plan"
+	// ToolSwarmVerify is the verifier's: it marks finished work verified
+	// or rejected, with findings (spec.verify).
+	ToolSwarmVerify = "swarm.verify"
+	// ToolSwarmRelease hands a claimed task back without a result, with a
+	// reason such as test_seems_wrong, so a worker is never pushed to fake one.
+	ToolSwarmRelease = "swarm.release"
 )
 
 // Board document statuses.
@@ -37,6 +46,11 @@ const (
 	BoardOpen    = "open"
 	BoardClaimed = "claimed"
 	BoardDone    = "done"
+	// BoardVerified and BoardRejected are the verifier's verdicts on done work.
+	BoardVerified = "verified"
+	BoardRejected = "rejected"
+	// BoardReleased is a task a worker handed back with a reason.
+	BoardReleased = "released"
 )
 
 var boardID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
@@ -51,13 +65,21 @@ func SwarmTools(sw *v1alpha1.Swarm, agent string, now func() time.Time) (Custom,
 	if now == nil {
 		now = time.Now
 	}
-	b := board{sw: sw, member: m, now: now}
-	return Custom{ToolSwarmPost: b.post(), ToolSwarmClaim: b.claim(), ToolSwarmComplete: b.complete()}, nil
+	b := board{sw: sw, member: m, mine: sw.RolesOf(agent), now: now}
+	tools := Custom{ToolSwarmPost: b.post(), ToolSwarmClaim: b.claim(), ToolSwarmComplete: b.complete(), ToolSwarmRelease: b.release()}
+	if l := sw.Spec.Lead; l != nil && l.Agent == agent {
+		tools[ToolSwarmPlan] = b.plan()
+	}
+	if v := sw.Spec.Verify; v != nil && v.Agent == agent {
+		tools[ToolSwarmVerify] = b.verify()
+	}
+	return tools, nil
 }
 
 type board struct {
 	sw     *v1alpha1.Swarm
 	member v1alpha1.SwarmMember
+	mine   []string // roles the member claims for, the lead role included
 	now    func() time.Time
 }
 
@@ -156,7 +178,7 @@ func (b board) claim() Tool {
 	return Tool{
 		Writes: true,
 		Def: modelgw.Tool{Name: toolName(ToolSwarmClaim),
-			Description: fmt.Sprintf("Claim an open task on the swarm's board for one of your roles (%v). Exactly one member wins; if claimed is false, another member has it, so move on.", b.member.Roles),
+			Description: fmt.Sprintf("Claim an open task on the swarm's board for one of your roles (%v). Exactly one member wins; if claimed is false, another member has it or the tasks it depends on are not finished, so move on.", b.mine),
 			InputSchema: schema(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`)},
 		Run: func(ctx context.Context, env Env, _ string, in json.RawMessage) (any, error) {
 			var a struct{ ID string }
@@ -207,8 +229,14 @@ func (b board) tryClaim(ctx context.Context, env Env, id string) (map[string]any
 	if role == "" {
 		return nil, fmt.Errorf("%s is a note, not a task", p)
 	}
-	if !slices.Contains(b.member.Roles, role) {
-		return nil, fmt.Errorf("task %s is for role %s; your roles are %v", p, role, b.member.Roles)
+	if !slices.Contains(b.mine, role) {
+		return nil, fmt.Errorf("task %s is for role %s; your roles are %v", p, role, b.mine)
+	}
+	if wait, err := b.waiting(ctx, env, doc); err != nil || wait != "" {
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"claimed": false, "reason": wait}, nil
 	}
 	now := b.now().UTC()
 	switch doc["status"] {
@@ -282,6 +310,17 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 	if doc["status"] != BoardClaimed || c == nil || c["agent"] != b.member.Agent {
 		return nil, fmt.Errorf("task %s is not claimed by you", p)
 	}
+	if err := checkOutput(doc, result); err != nil {
+		return nil, apiErr(fmt.Errorf("task %s: %w", p, err))
+	}
+	if doc["role"] == v1alpha1.RoleLead {
+		if left, err := b.unfinished(ctx, env, doc); err != nil || left != "" {
+			if err == nil {
+				err = fmt.Errorf("goal %s cannot be completed yet: %s", p, left)
+			}
+			return nil, apiErr(err)
+		}
+	}
 	ok, err := b.patchIf(ctx, env, p, version, map[string]any{
 		"status": BoardDone, "result": result, "completedAt": b.now().UTC().Format(time.RFC3339),
 	})
@@ -290,6 +329,10 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 	}
 	if !ok {
 		return nil, fmt.Errorf("task %s changed while completing it; read it again", p)
+	}
+	if !b.strict() {
+		// Done counts as progress unless each task must be verified.
+		b.progress(ctx, env, doc, true)
 	}
 	return map[string]any{"completed": true, "path": p}, nil
 }

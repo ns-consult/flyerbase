@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -180,9 +181,9 @@ func (l *listener) diff(old map[string]item, seq uint64) []Change {
 		was, ok := old[it.Path]
 		switch {
 		case !ok:
-			out = append(out, Change{Type: Added, Path: it.Path, Data: it.Data, Version: it.Version, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
+			out = append(out, Change{Type: Added, Path: it.Path, Data: it.Data, Version: it.Version, CreateTime: it.CreateTime, UpdateTime: it.UpdateTime, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
 		case was.Version != it.Version:
-			out = append(out, Change{Type: Modified, Path: it.Path, Data: it.Data, Version: it.Version, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
+			out = append(out, Change{Type: Modified, Path: it.Path, Data: it.Data, Version: it.Version, CreateTime: it.CreateTime, UpdateTime: it.UpdateTime, EventID: it.eventID, TransactionID: it.txID, NewIndex: i})
 		}
 	}
 	return out
@@ -235,7 +236,15 @@ func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
 		l.window = slices.Delete(l.window, idx, idx+1)
 	}
 	if in {
-		l.window = append(l.window, item{Doc: dataapi.Doc{Path: path, Data: data, Version: seq}, eventID: ev.ID, txID: ev.TransactionID})
+		ut := ev.Time
+		var ct *time.Time
+		switch {
+		case ev.Type == event.DocumentCreated:
+			ct = &ut
+		case idx >= 0:
+			ct = old[path].CreateTime
+		}
+		l.window = append(l.window, item{Doc: dataapi.Doc{Path: path, Data: data, Version: seq, CreateTime: ct, UpdateTime: &ut}, eventID: ev.ID, txID: ev.TransactionID})
 	}
 	if l.docPath == "" {
 		ok, err := l.fit(ctx, path, seq)
