@@ -17,6 +17,18 @@ entity Board in [Collection] = {
   author: String,
   status?: String,
 };
+// A shared problem's hand-ins and the checker's verdicts on them, as
+// examples/problems keeps them, for swarm.verify's platform verdict.
+entity Handin in [Collection] = {
+  problem: String,
+  task: String,
+};
+entity Verdict in [Collection] = {
+  problem: String,
+  task: String,
+  handin: String,
+  outcome: String,
+};
 
 type RequestContext = {
   now: datetime,
@@ -28,6 +40,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent],
-  resource: [Board],
+  resource: [Board, Handin, Verdict],
   context: RequestContext,
 };
