@@ -9,4 +9,4 @@ resources:
 images:
   - name: flyerbase-dispatcher
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-dispatcher
-    digest: sha256:16ead81ef5e98c0a5dc6215f14bc91e550cb3288f725152cca8452759ebb0422
+    digest: sha256:61cda4028f4b3eb98565b52953738831537b096667d0395463f21a5500abd8e5
