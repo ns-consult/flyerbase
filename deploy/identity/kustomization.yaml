@@ -33,4 +33,4 @@ configMapGenerator:
 images:
   - name: flyerbase-auth
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-auth
-    digest: sha256:25698b502bac3ac25bbf45058bca865aa53b6cb4e06de48d099f58a448d36bf7
+    digest: sha256:9e9bab9771ed4be9054a04df8d21a60b6d31a3ea38a033176d17c3d05622073f
