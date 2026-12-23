@@ -1,0 +1,66 @@
+# The Firebase Android and Apple SDKs, unchanged, against flyerbase-firestore
+# (#325): on changes to the endpoint or the tests, and weekly.
+name: Firebase mobile SDKs
+
+on:
+  pull_request:
+    paths: &paths
+      - cmd/flyerbase-emulator/**
+      - internal/firestoreapi/**
+      - internal/realtime/**
+      - test/firebase-android/**
+      - test/firebase-apple/**
+      - .github/workflows/firebase-mobile.yml
+  push:
+    branches: [main]
+    paths: *paths
+  schedule:
+    - cron: "47 5 * * 1" # Mondays, 05:47 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-mobile-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android:
+    name: Firebase Android SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: 8.14.3
+      - run: test/firebase-android/run.sh
+      - name: Emulator log
+        if: failure()
+        run: tail -n 200 /tmp/firebase-mobile-emulator.log
+
+  apple:
+    name: Firebase Apple SDK
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@v6
+        with:
+          path: test/firebase-apple/.build
+          key: firebase-apple-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('test/firebase-apple/Package.swift') }}
+      - run: test/firebase-apple/run.sh
+      - name: Emulator log
+        if: failure()
+        run: tail -n 200 /tmp/firebase-mobile-emulator.log

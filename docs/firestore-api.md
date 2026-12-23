@@ -62,8 +62,10 @@ session and resumes its listens.
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,
 `connectFirestoreEmulator(db, host, 8092)` on the web, and `useEmulator` on
-Android and Apple platforms. Production hosts use the SDKs' host and TLS
-settings instead.
+Android. On Apple platforms, set `settings.host` to `host:8091` and
+`settings.isSSLEnabled` to `false`: with `useEmulator` followed by other
+settings, our test's SDK still tried TLS and never connected. Production hosts
+use the SDKs' host and TLS settings instead.
 
 ## Credentials
 
@@ -164,6 +166,11 @@ and the browser SDK in Chromium over WebChannel, both streaming and long
 polling. CI also runs them through three replicas behind Envoy, set up as
 the gateway routes them, and kills one replica mid-run
 ([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
+
+The [Android](../test/firebase-android/README.md) and
+[Apple](../test/firebase-apple/README.md) SDKs, also unchanged, run a smoke
+test over gRPC when the endpoint changes, and weekly: writes and reads,
+queries, contending transactions and a listener with local writes.
 
 ## Compatibility
 
