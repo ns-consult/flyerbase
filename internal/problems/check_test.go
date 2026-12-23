@@ -335,6 +335,26 @@ func TestCheckScope(t *testing.T) {
 	}
 }
 
+// In CI the task specs' own directory is protected on top of the spec's
+// paths, even for a task that allows everything.
+func TestCheckProtectedFromCI(t *testing.T) {
+	t.Parallel()
+	task := fixtureTask()
+	task.Spec.AllowedPaths = []string{"**"}
+	f := newFixture(t, task, nil)
+	p := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc, "problems/calc/fix-add/task.yaml": "kind: Nothing\n"}))
+	if v := f.check(Input{Patch: p}); !v.Passed {
+		t.Fatalf("without -protect the task allows it: %+v", v.Gates)
+	}
+	v := f.check(Input{Patch: p, Protected: []string{"problems/**"}})
+	if sc := gate(t, v, GateScope); v.Passed || !strings.Contains(sc.Detail, "problems/calc/fix-add/task.yaml is protected") {
+		t.Fatalf("scope %+v, want the spec directory protected", sc)
+	}
+	if _, err := f.tryCheck(Input{Patch: p, Protected: []string{"../x"}}); err == nil {
+		t.Fatal("a protected path that climbs out of the repository is accepted")
+	}
+}
+
 func TestCheckCatchesEarlyExit(t *testing.T) {
 	t.Parallel()
 	t.Run("in the must-pass package", func(t *testing.T) {

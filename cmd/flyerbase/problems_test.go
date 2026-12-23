@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,11 +136,117 @@ func TestProblemsCmdUsage(t *testing.T) {
 		{[]string{"check", "-spec", spec, "-head", "main", "-env", "NOEQUALS"}, "not K=V"},
 		{[]string{"check", "-spec", spec, "-head", "main", "extra"}, "unexpected arguments"},
 		{[]string{"check", "-spec", spec, "-repo", repo, "-head", "no-such-branch"}, "no-such-branch"},
+		{[]string{"check", "-spec", spec, "-head", "main", "-annotate"}, "give -out"},
+		{[]string{"task", "extra"}, "unexpected arguments"},
 	} {
 		var out, errb bytes.Buffer
 		err := problemsCmd(c.args, nil, &out, &errb)
 		if err == nil || errors.Is(err, errHandInFailed) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v, want an error with %q", c.args, err, c.want)
+		}
+	}
+}
+
+// In CI the check adds a summary to the job's and prints an error per
+// failed gate, which GitHub shows on the pull request.
+func TestProblemsCheckCmdForCI(t *testing.T) {
+	repo, spec := problemsFixture(t)
+	dir := t.TempDir()
+	run := func(diff string, extra ...string) (string, string, error) {
+		t.Helper()
+		summary := filepath.Join(dir, "summary.md")
+		if err := os.WriteFile(summary, []byte("earlier steps\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		args := append([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-", "-runner", "ci",
+			"-out", filepath.Join(dir, "verdict.json"), "-markdown", summary, "-annotate"}, extra...)
+		var out, errb bytes.Buffer
+		err := problemsCmd(args, strings.NewReader(diff), &out, &errb)
+		b, rerr := os.ReadFile(summary)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if !strings.HasPrefix(string(b), "earlier steps\n") {
+			t.Fatalf("the summary replaced what earlier steps wrote: %q", b)
+		}
+		return string(b), out.String(), err
+	}
+
+	md, out, err := run(diffFor("2 * n"))
+	if err != nil || !strings.Contains(md, "### Hand-in for `fix-double` passed") || out != "" {
+		t.Fatalf("pass: %v, summary %q, stdout %q", err, md, out)
+	}
+
+	md, out, err = run(diffFor("n + 2"))
+	if !errors.Is(err, errHandInFailed) || !strings.Contains(md, "| must-pass | ❌ `./calc TestDouble failed` |") ||
+		out != "::error title=problems check%3A must-pass gate failed::./calc TestDouble failed\n" {
+		t.Fatalf("fail: %v, summary %q, stdout %q", err, md, out)
+	}
+
+	_, out, err = run(diffFor("2 * n"), "-protect", "calc/**")
+	if !errors.Is(err, errHandInFailed) || !strings.Contains(out, "scope gate failed::calc/calc.go is protected") {
+		t.Fatalf("protected: %v, stdout %q", err, out)
+	}
+
+	md, out, err = run(diffFor("2 * n"), "-protect", "../calc")
+	if err == nil || errors.Is(err, errHandInFailed) || !strings.Contains(md, "### Couldn't check the hand-in") ||
+		!strings.HasPrefix(out, "::error title=problems check%3A couldn't check::") {
+		t.Fatalf("couldn't check: %v, summary %q, stdout %q", err, md, out)
+	}
+}
+
+func TestProblemsTaskCmd(t *testing.T) {
+	repo, spec := problemsFixture(t)
+	b, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskDir := filepath.Join(repo, "problems", "calc", "fix-double")
+	for rel, body := range map[string]string{
+		"task.yaml":            strings.Replace(string(b), "spec:\n", "spec:\n  problem: calc\n", 1),
+		"tests/double_test.go": cliLockedTest,
+	} {
+		p := filepath.Join(taskDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bodyFile := filepath.Join(t.TempDir(), "body.md")
+	if err := os.WriteFile(bodyFile, []byte("Doubles it.\n\nTask: problems/calc/fix-double\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		args []string
+		body string
+		want string
+	}{
+		{"from stdin", nil, "Doubles it.\r\n\r\ntask: problems/calc/fix-double\r\n", "problems/calc/fix-double/task.yaml\n"},
+		{"from a file", []string{"-body", bodyFile}, "", "problems/calc/fix-double/task.yaml\n"},
+		{"not a hand-in", nil, "Doubles it.", ""},
+	} {
+		var out, errb bytes.Buffer
+		if err := problemsCmd(append([]string{"task", "-repo", repo}, c.args...), strings.NewReader(c.body), &out, &errb); err != nil {
+			t.Fatalf("%s: %v %s", c.name, err, errb.String())
+		}
+		if out.String() != c.want {
+			t.Errorf("%s: printed %q, want %q", c.name, out.String(), c.want)
+		}
+	}
+	for _, c := range []struct {
+		name, body, want string
+	}{
+		{"malformed", "Task: calc/fix-double", "doesn't name a task"},
+		{"no such task", "Task: problems/calc/fix-triple", "no such file"},
+		{"another problem's directory", "Task: problems/maths/fix-double", "no such file"},
+	} {
+		var out bytes.Buffer
+		err := problemsCmd([]string{"task", "-repo", repo}, strings.NewReader(c.body), &out, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), c.want) || out.Len() != 0 {
+			t.Errorf("%s: %v, printed %q; want an error with %q", c.name, err, out.String(), c.want)
 		}
 	}
 }
