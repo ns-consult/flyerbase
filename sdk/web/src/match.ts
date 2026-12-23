@@ -188,6 +188,9 @@ function matchFilter(f: FilterShape, path: string, data: Data, types?: TypeMap):
   const value = typed(f.value, f.types?.value);
   const list = () => asList(f.value).map((x, i) => typed(x, f.types?.[`value.${i}`]));
   const present = ok && v !== null;
+  // As in Firestore, a null in a list matches nothing, and in a not-in list
+  // it leaves nothing to match.
+  const hasNull = () => asList(f.value).includes(null);
   switch (f.op) {
     case "==":
       return ok && jsonEqual(v, value);
@@ -202,14 +205,14 @@ function matchFilter(f: FilterShape, path: string, data: Data, types?: TypeMap):
       return f.op === "<" ? c < 0 : f.op === "<=" ? c <= 0 : f.op === ">" ? c > 0 : c >= 0;
     }
     case "in":
-      return ok && !Number.isNaN(v) && list().some((x) => jsonEqual(x, v));
+      return present && !Number.isNaN(v) && list().some((x) => jsonEqual(x, v));
     case "not-in":
-      return present && (Number.isNaN(v) || !list().some((x) => jsonEqual(x, v)));
+      return present && !hasNull() && (Number.isNaN(v) || !list().some((x) => jsonEqual(x, v)));
     // An array's values compare as JSON holds them, without their types.
     case "array-contains":
       return Array.isArray(v) && !Number.isNaN(value) && v.some((x) => jsonEqual(x, f.value));
     case "array-contains-any":
-      return Array.isArray(v) && asList(f.value).some((want, i) => !Number.isNaN(list()[i]) && v.some((x) => jsonEqual(x, want)));
+      return Array.isArray(v) && asList(f.value).some((want, i) => want !== null && !Number.isNaN(list()[i]) && v.some((x) => jsonEqual(x, want)));
   }
   return false;
 }
