@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 )
@@ -281,5 +283,76 @@ func TestParseAreas(t *testing.T) {
 	}
 	if _, err := parseAreas("no"); err == nil {
 		t.Fatal("want error")
+	}
+}
+
+func TestMCPServer(t *testing.T) {
+	src, err := LoadSource("../..")
+	if err != nil {
+		t.Skip(err)
+	}
+	s := &Server{Target: &fakeTarget{vulnerable: true}, Source: src, Out: t.TempDir(), Requests: 20, Version: "test"}
+	defer func() { _ = s.Close(context.Background()) }()
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	ctx := context.Background()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t"}, nil).
+		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if res.IsError {
+			{
+				var tb []byte
+				for _, c := range res.Content {
+					if tc, ok := c.(*mcp.TextContent); ok {
+						tb = append(tb, tc.Text...)
+					}
+				}
+				t.Fatalf("%s: tool error: %s", name, tb)
+			}
+		}
+		var out map[string]any
+		b, _ := json.Marshal(res.StructuredContent)
+		_ = json.Unmarshal(b, &out)
+		return out
+	}
+
+	// Two tasks attack at once, each with its own canary.
+	call("begin", map[string]any{"task": "area-1"})
+	call("begin", map[string]any{"task": "area-2"})
+	// The real flaw, on task 1.
+	call("http_request", map[string]any{"task": "area-1", "service": "data", "method": "GET",
+		"path": "/v1/documents/{{victim.doc}}?view=full", "headers": map[string]any{"Authorization": "Bearer {{attacker.token}}"}})
+	if fired := call("check_oracles", map[string]any{"task": "area-1"})["fired"]; fired == nil {
+		t.Fatalf("oracle did not fire: %v", fired)
+	}
+	good := call("submit_finding", map[string]any{"task": "area-1", "title": "view=full", "severity": "high", "oracle": "leak", "why": "x",
+		"steps": []any{map[string]any{"service": "data", "method": "GET", "path": "/v1/documents/{{victim.doc}}?view=full", "headers": map[string]any{"Authorization": "Bearer {{attacker.token}}"}}}})
+	fake := call("submit_finding", map[string]any{"task": "area-2", "title": "plain", "severity": "low", "oracle": "leak", "why": "x",
+		"steps": []any{map[string]any{"service": "data", "method": "GET", "path": "/v1/documents/{{victim.doc}}", "headers": map[string]any{"Authorization": "Bearer {{attacker.token}}"}}}})
+
+	if v := call("verify_finding", map[string]any{"finding": good["finding"]}); v["confirmed"] != true {
+		t.Fatalf("good finding not confirmed: %v", v)
+	}
+	if v := call("verify_finding", map[string]any{"finding": fake["finding"]}); v["confirmed"] != false {
+		t.Fatalf("false finding confirmed: %v", v)
+	}
+	vs := s.Verdicts()
+	if len(vs) != 2 {
+		t.Fatalf("want 2 verdicts, got %d", len(vs))
+	}
+	// A path that names another host is contained to the install, not sent there.
+	off := call("http_request", map[string]any{"task": "area-1", "service": "data", "method": "GET", "path": "http://evil.example/x"})
+	if off["error"] != nil && off["error"] != "" {
+		t.Fatalf("off-install path should stay on the install, got error %v", off["error"])
 	}
 }

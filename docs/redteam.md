@@ -116,6 +116,31 @@ default budget is 5 areas, 2 workers at once, 300,000 tokens, 60 turns and
 $20 out per million tokens that is a hard cap of about $31 and about $7.50
 if every worker spends its whole budget, since agent loops are mostly input.
 
+## As a swarm, on the console
+
+`flyerbase-redteam serve` offers the same work as MCP tools
+(`internal/redteam/mcp.go`), so the attack can run as a `Swarm` through the
+agent runtime instead of one process. Then the model gateway's budgets
+apply, and every task, claim, token count and verdict shows on the
+[console](console.md) like any other swarm. It serves `/mcp` over
+streamable HTTP and holds one install under attack; each board task gets
+its own attacker, victim and canary, planted on the task's first `begin`
+call.
+
+The tools map to the stages above: `begin`, `http_request`,
+`check_oracles` and `submit_finding` for an attacker, `verify_finding` for
+the verifier, and `read_file`, `list_files` and `grep` to read the source.
+A Swarm `security-review` would give it a lead (splits the surface into
+task briefs), attackers (one per area) and a verifier, each reaching the
+tools through [`flyerbase-tools`](agents.md#mcp-tools) so the rules gate
+every call. The board is its own collection, separate from any other
+swarm's, and task titles are generic ("Area 2 of 5"); the finding details
+ride the result and the private store.
+
+This part is designed but not deployed. On the cluster it needs a model
+path with Gemini's safety filters off (the shared demo gateway keeps its
+defaults), which is a change to coordinate and a second paid run.
+
 ## Not yet
 
 - Runs by hand only.
@@ -124,6 +149,3 @@ if every worker spends its whole budget, since agent loops are mostly input.
 - Attacks are HTTP requests. No WebSocket or SSE steps yet, so a realtime
   finding must show up in an HTTP answer.
 - Findings are filed as issues by hand from `<id>.advisory.md`.
-- The workers do not use the Swarm resource yet, so a run does not show on
-  the console. The next version runs as the Swarm `security-review` in the
-  demo env, with the target in its own sandboxed pod.
