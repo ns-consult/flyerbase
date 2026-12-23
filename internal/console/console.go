@@ -31,6 +31,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/agent"
+	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -58,6 +59,9 @@ type Server struct {
 	// Launch lets people start and stop swarm runs from the page
 	// (ADR-0015). The run controller (Runs) must be running too.
 	Launch bool
+	// BoardLog is the commit log the console posts hand-added tasks to;
+	// nil turns adding tasks off. The run controller's log.
+	BoardLog *commitlog.Sharded
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
 }
@@ -77,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/swarms/{name}/live", s.live)
 	mux.HandleFunc("POST /api/swarms/{name}/runs", s.launch)
 	mux.HandleFunc("POST /api/runs/{run}/stop", s.stopRun)
+	mux.HandleFunc("POST /api/swarms/{name}/tasks", s.addTask)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	return securityHeaders(mux)
 }
@@ -111,7 +116,9 @@ type Overview struct {
 	Project string `json:"project"`
 	Env     string `json:"env"`
 	// Launch says whether people may start and stop runs here.
-	Launch    bool           `json:"launch"`
+	Launch bool `json:"launch"`
+	// AddTasks says whether people may add tasks to a board by hand.
+	AddTasks  bool           `json:"addTasks,omitempty"`
 	Namespace string         `json:"namespace"`
 	Services  []Service      `json:"services"`
 	Swarms    []SwarmSummary `json:"swarms"`
@@ -156,7 +163,7 @@ type SwarmSummary struct {
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
+	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch, AddTasks: s.Launch && s.BoardLog != nil, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
 	svcs, err := s.services(ctx)
 	if err != nil {
 		o.Errors = append(o.Errors, err.Error())

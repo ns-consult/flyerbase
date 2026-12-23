@@ -98,12 +98,15 @@ function serviceTable(services) {
 async function pageOverview() {
   setNav("overview");
   const o = await loadOverview();
+  const inbox = el("div", { class: "empty", text: "Checking what needs you…" });
+  inboxView(o).then((v) => inbox.replaceWith(v)).catch(() => inbox.remove());
   const counts = {};
   for (const s of o.services) counts[s.state] = (counts[s.state] || 0) + 1;
   show(
     el("h1", { text: "Overview" }),
     el("p", { class: "sub", text: `Project ${o.project}, env ${o.env}, namespace ${o.namespace}` }),
     errors(o.errors),
+    inbox,
     el("h2", { text: "Swarms" }),
     o.swarms.length ? el("div", { class: "grid" }, o.swarms.map((s) => el("a", { class: "card", href: "#/swarms/" + encodeURIComponent(s.name) },
       el("h3", {}, state(s.ready === s.members.length ? "ready" : s.ready ? "progressing" : "down"), s.name),
@@ -244,7 +247,7 @@ function feedLine(a, fresh) {
     el("span", {}, a.agent ? el("b", { class: "mono", text: a.agent + " " }) : null, a.text));
 }
 
-async function pageSwarm(name) {
+async function pageSwarm(name, taskId) {
   setNav("swarm:" + name);
   if (!overview) await loadOverview();
   const d = await get("api/swarms/" + encodeURIComponent(name));
@@ -264,7 +267,16 @@ async function pageSwarm(name) {
   }));
   const spec = d.spec;
   const tmap = new TaskMap(spec);
+  if (taskId) tmap.picked = taskId;
   tmap.update(d.board);
+  let adder = null;
+  if (overview.addTasks) {
+    const box = el("details", { class: "adder" }, el("summary", { class: "btn", text: "Add a task" }));
+    const fill = (b) => box.replaceChildren(box.firstChild, addTaskForm({ ...d, board: b }, (id) => { tmap.picked = id; box.open = false; tick(); }));
+    fill(d.board);
+    box.addEventListener("toggle", () => { if (box.open) get("api/swarms/" + encodeURIComponent(name)).then((x) => fill(x.board)).catch(() => {}); });
+    adder = box;
+  }
   const refreshRuns = async () => {
     const x = await get("api/swarms/" + encodeURIComponent(name));
     main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs));
@@ -285,7 +297,7 @@ async function pageSwarm(name) {
     el("h2", { text: "Runs" }),
     overview.launch ? launchForm(d, refreshRuns) : el("p", { class: "muted", text: "Launching is off in this console (console.runs.enabled)." }),
     runsView(d.runs),
-    el("h2", { text: "Map" }), tmap.root,
+    el("div", { class: "row maptitle" }, el("h2", { text: "Map" }), adder), tmap.root,
     el("h2", { text: "Members" }), members,
     el("details", { class: "columns" }, el("summary", { text: "Board as columns, with shared notes" }), boardView(d.board)),
     el("div", { class: "split" },
@@ -326,7 +338,10 @@ async function route() {
   if (refresh) { clearInterval(refresh); refresh = null; }
   const h = location.hash.replace(/^#\/?/, "");
   try {
-    if (h.startsWith("swarms/")) await pageSwarm(decodeURIComponent(h.slice(7)));
+    if (h.startsWith("swarms/")) {
+      const [name, kind, id] = h.slice(7).split("/").map(decodeURIComponent);
+      await pageSwarm(name, kind === "task" ? id : null);
+    }
     else if (h === "services") await pageServices();
     else await pageOverview();
   } catch (err) {
