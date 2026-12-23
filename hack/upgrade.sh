@@ -26,7 +26,9 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules flyerbase-storage flyerbase-dispatcher flyerbase-config flyerbase-hibernate)
 OFF=(--set hosting.enabled=false --set messaging.enabled=false --set tools.enabled=false
   --set sandbox.enabled=false --set console.enabled=false --set vectors.enabled=false
-  --set modelgw.enabled=false)
+  --set modelgw.enabled=false
+  # flyers/{uid}/... objects carry resource.owner, as in the flyer demo.
+  --set 'storage.ownerFolders={flyers}')
 
 mkdir -p "$OUT"
 FROM_SHA=$(git -C "$ROOT" rev-parse --verify "$FROM^{commit}")
@@ -135,7 +137,7 @@ done
 # An update and a delete, so the history is more than inserts.
 json -X PATCH "$DATA/v1/documents/events/up-3?updateMask=title" -H "Authorization: Bearer $TOKEN" \
   -d '{"title": "Upgrade 3, renamed"}' >/dev/null
-curl -fsS -X DELETE "$DATA/v1/documents/events/up-5" -H "Authorization: Bearer $TOKEN" >/dev/null
+json -X DELETE "$DATA/v1/documents/events/up-5" -H "Authorization: Bearer $TOKEN" >/dev/null
 LAST=$(curl -fsS "$DATA/v1/documents/events/up-3" -H "Authorization: Bearer $TOKEN" | jq -r .version)
 # Wait until the projection has every write, then take the snapshot.
 for _ in $(seq 1 60); do
@@ -149,7 +151,7 @@ echo "$BEFORE" >"$OUT/before.json"
 head -c 65536 /dev/urandom >"$OUT/object.png"
 SUM=$(sha256sum "$OUT/object.png" | cut -d' ' -f1)
 curl -fsS -X PUT "$STORAGE/v1/buckets/e2e/objects/flyers/$UID_/upgrade.png" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: image/png' --data-binary "@$OUT/object.png" >/dev/null
+  -H 'Content-Type: image/png' --data-binary "@$OUT/object.png" >/dev/null || fail "storage upload refused"
 echo "wrote $((N - 1)) documents (one updated, one deleted) and a 64 KiB object"
 unforward
 
