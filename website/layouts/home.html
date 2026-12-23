@@ -326,36 +326,36 @@
   </div>
 </section>
 
-{{/* Security review with each new model. A commitment until the attack swarm
+{{/* Security testing with each new model. A commitment until the test swarm
      has run; add the review log here once it has real entries. */}}
 <section class="fb-section" id="security">
   <div class="container">
-    <h2 class="fb-section__title">Attacked by every major new model <span class="fb-badge fb-badge--sandbox">Coming soon</span></h2>
-    <p class="fb-section__lead">Each new AI model is better at finding security holes than the last, and attackers get it the same day you do. Our commitment: when a major model is released, we turn it on Flyerbase ourselves, so what it can find is found and fixed by us first.</p>
+    <h2 class="fb-section__title">Security-tested by every major new model <span class="fb-badge fb-badge--sandbox">Coming soon</span></h2>
+    <p class="fb-section__lead">Flyerbase is open source, and its maintainers test its security with each major new AI model as it is released. The model works only on our own code, against an install we create for the test. What it finds, we fix, so everyone who runs Flyerbase gets a safer framework.</p>
     <div class="row g-4">
       <div class="col-md-4">
         <div class="fb-card h-100">
           <div class="fb-card__icon"><i class="fa-solid fa-magnifying-glass"></i></div>
-          <h3>1. A fresh target with planted secrets</h3>
-          <p>We stand up a throwaway Flyerbase install, never a live one, and plant canary data in it that nobody should be able to reach.</p>
+          <h3>1. A fresh install of our own</h3>
+          <p>We stand up a throwaway Flyerbase install for the test, never a live one and never anyone else's system, and plant canary records that nobody should be able to reach.</p>
         </div>
       </div>
       <div class="col-md-4">
         <div class="fb-card h-100">
           <div class="fb-card__icon"><i class="fa-solid fa-users-rays"></i></div>
-          <h3>2. A swarm on the new model attacks it</h3>
-          <p>A lead agent splits up the attack surface. Workers read our public source and try to break in over the API and reach the canaries.</p>
+          <h3>2. Agents on the new model test its defences</h3>
+          <p>A lead agent divides up the surface. Workers read our public source and try to get past the rules over the API and reach the canaries.</p>
         </div>
       </div>
       <div class="col-md-4">
         <div class="fb-card h-100">
           <div class="fb-card__icon"><i class="fa-solid fa-clipboard-check"></i></div>
-          <h3>3. Verified, fixed, never again</h3>
-          <p>A finding counts only if a separate verifier repeats it on a second fresh install. It is reported privately, fixed, and kept as a test that every later build replays.</p>
+          <h3>3. Verified, published, fixed</h3>
+          <p>A finding counts only if a separate verifier repeats it on a second fresh install. It is published as a <a href="{{ site.Params.github_repo }}/issues?q=label%3Aredteam">public issue</a> when confirmed, then fixed and kept as a test that every later build replays.</p>
         </div>
       </div>
     </div>
-    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> This is a commitment, not yet a track record. The attack swarm is being built now and no run has happened yet. When the first one finishes, its model and date go here. Found a problem yourself? <a href="{{ site.Params.github_repo }}/security/policy">Report it privately</a>.</p>
+    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> This is a commitment, not yet a track record. The test swarm is being built now and no run has finished yet. When the first one does, its model and date go here. Found a problem yourself? <a href="{{ site.Params.github_repo }}/security/policy">Report it privately</a>.</p>
   </div>
 </section>
 
