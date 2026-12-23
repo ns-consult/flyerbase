@@ -236,7 +236,7 @@ func TestConfirm(t *testing.T) {
 		if l.Task == "t4" || l.Task == "t5" {
 			return
 		}
-		if err := w.desk.Release(ctx, alice, l.Task, WhyOther, ""); err != nil {
+		if err := w.desk.Release(ctx, alice, l.Task, WhyOther, "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}

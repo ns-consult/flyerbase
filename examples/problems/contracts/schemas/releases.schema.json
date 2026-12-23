@@ -48,6 +48,11 @@
     "note": {
       "type": "string"
     },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000
+    },
     "startedAt": {
       "type": "string",
       "format": "date-time"

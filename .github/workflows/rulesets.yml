@@ -1,0 +1,70 @@
+name: Ruleset bundles
+
+# Signs a ruleset bundle with real keyless cosign and verifies it with
+# flyerbase ruleset verify and the rules engine's own fetch, so the
+# signature format cosign attaches stays the one our verifier reads
+# (docs/rules.md#bundles). The registry is a throwaway one in the job.
+
+on:
+  pull_request:
+    paths:
+      - internal/rules/bundle/**
+      - cmd/flyerbase/ruleset.go
+      - cmd/flyerbase-rules/**
+      - .github/workflows/rulesets.yml
+      - go.mod
+  push:
+    branches: [main]
+    paths:
+      - internal/rules/bundle/**
+      - cmd/flyerbase/ruleset.go
+      - .github/workflows/rulesets.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # keyless cosign signing
+
+jobs:
+  sign-verify:
+    # Fork pull requests get no OIDC token to sign with.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      registry:
+        image: registry:3
+        ports:
+          - 5000:5000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: Push a bundle
+        run: |
+          go build -o /tmp/flyerbase ./cmd/flyerbase
+          OUT=$(/tmp/flyerbase ruleset push examples/flyer-triage/rules "localhost:5000/rules/flyer-triage:${GITHUB_SHA}")
+          echo "$OUT"
+          echo "REF=$(cut -f1 <<<"$OUT")" >> "$GITHUB_ENV"
+      - name: Verify refuses it unsigned
+        run: |
+          if /tmp/flyerbase ruleset verify -identity '.*' "$REF"; then
+            echo "an unsigned bundle verified" >&2; exit 1
+          fi
+      - name: Sign it keylessly
+        run: cosign sign --yes --allow-http-registry "$REF"
+      - name: Verify the signature
+        env:
+          # This workflow, on main or on a pull request's merge ref.
+          IDENTITY: '^https://github\.com/${{ github.repository }}/\.github/workflows/rulesets\.yml@refs/(heads/main|pull/[0-9]+/merge)$'
+        run: |
+          /tmp/flyerbase ruleset verify -identity "$IDENTITY" "$REF"
+          if /tmp/flyerbase ruleset verify -identity '^https://github\.com/someone/else/.*$' "$REF"; then
+            echo "verified for another identity" >&2; exit 1
+          fi
+          /tmp/flyerbase ruleset pull -identity "$IDENTITY" "$REF" /tmp/rules
+          /tmp/flyerbase rules check /tmp/rules

@@ -1,7 +1,11 @@
 {{- $root := . -}}
 {{- $ctx := dict "root" . "name" "flyerbase-rules" -}}
 {{- $cm := .Values.rules.existingConfigMap | default (printf "%s-rules" .Release.Name) -}}
-{{- if not .Values.rules.existingConfigMap }}
+{{- $bundle := .Values.rules.bundle -}}
+{{- if and (or $bundle.ref $bundle.candidate) (not $bundle.identity) }}
+{{- fail "rules.bundle needs rules.bundle.identity: the signing identity a bundle must carry" }}
+{{- end }}
+{{- if not (or .Values.rules.existingConfigMap $bundle.ref) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -63,6 +67,18 @@ spec:
             - -rollouts-bucket={{ . }}
             {{- end }}
             - -ruleset-name={{ .Values.rules.rulesetName }}
+            {{- if or $bundle.ref $bundle.candidate }}
+            # Signed OCI bundles, verified before they are served (docs/rules.md#bundles).
+            {{- with $bundle.ref }}
+            - -rules-bundle={{ . }}
+            {{- end }}
+            {{- with $bundle.candidate }}
+            - -candidate-bundle={{ . }}
+            {{- end }}
+            - -bundle-identity={{ $bundle.identity }}
+            - -bundle-issuer={{ $bundle.issuer }}
+            - -bundle-dir=/var/lib/flyerbase/bundles
+            {{- end }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- with .Values.data.types }}
             # Rules read related documents (an approval's event) from the projection.
@@ -89,12 +105,25 @@ spec:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
           volumeMounts:
+            {{- if not $bundle.ref }}
             - name: rules
               mountPath: /etc/flyerbase/rules
               readOnly: true
+            {{- end }}
+            {{- if or $bundle.ref $bundle.candidate }}
+            - name: bundles
+              mountPath: /var/lib/flyerbase/bundles
+            {{- end }}
             {{- include "fb.sharesMount" . | trim | nindent 12 }}
       volumes:
+        {{- if not $bundle.ref }}
         - name: rules
           configMap:
             name: {{ $cm }}
+        {{- end }}
+        {{- if or $bundle.ref $bundle.candidate }}
+        - name: bundles
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- end }}
         {{- include "fb.sharesVolume" . | trim | nindent 8 }}

@@ -65,6 +65,12 @@ type Status struct {
 	// NeedYou how many tasks need a person.
 	Counts  map[string]int `json:"counts"`
 	NeedYou int            `json:"needYou"`
+	// Tokens is what every attempt at the problem's tasks spent, by their
+	// holders' own counts.
+	Tokens int64 `json:"tokens"`
+	// Forecast is when the tasks left might be done, and what they might
+	// take.
+	Forecast Forecast `json:"forecast"`
 	// Tasks are the problem's tasks, oldest first.
 	Tasks []TaskStatus `json:"tasks"`
 	// At is when the desk read it.
@@ -87,6 +93,11 @@ type TaskStatus struct {
 	SpecHash string    `json:"specHash,omitempty"`
 	Holder   *Holder   `json:"holder,omitempty"`
 	Attempts []Attempt `json:"attempts,omitempty"`
+	// Tokens is what its attempts spent, the holder's so far included.
+	Tokens int64 `json:"tokens,omitempty"`
+	// DoneAt is when a verified or merged task was done: when a hand-in on
+	// its locked spec first passed the checker.
+	DoneAt time.Time `json:"doneAt,omitzero"`
 	// Attention says why the task needs a person, when it does. Its state
 	// stays what it is: a task can be open and need a person at once.
 	Attention []Attention `json:"attention,omitempty"`
@@ -105,8 +116,10 @@ type Holder struct {
 	Since      time.Time `json:"since"`
 	ExpiresAt  time.Time `json:"expiresAt"`
 	HoldEndsAt time.Time `json:"holdEndsAt"`
-	// Doing is what they said at their last heartbeat.
-	Doing string `json:"doing,omitempty"`
+	// Doing is what they said at their last heartbeat, and Tokens what
+	// they said they had spent so far.
+	Doing  string `json:"doing,omitempty"`
+	Tokens int64  `json:"tokens,omitempty"`
 }
 
 // Attempt is one ended lease on a task, with its hand-in when the reader
@@ -124,6 +137,8 @@ type Attempt struct {
 	Outcome string `json:"outcome"`
 	Why     string `json:"why,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// Tokens is what the attempt spent, by its holder's own count.
+	Tokens int64 `json:"tokens,omitempty"`
 	// Handin is the hand-in's document id and Patch its pull request.
 	// Verdict is the checker's outcome, pass or fail, and empty while it
 	// checks.
@@ -181,9 +196,14 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	for _, doc := range docs[2] {
 		handins[str(doc.Data, "task")] = append(handins[str(doc.Data, "task")], doc)
 	}
-	verdicts := map[string]string{} // hand-in id -> outcome
+	verdicts := map[string]string{}  // hand-in id -> outcome
+	passed := map[string]time.Time{} // hand-in id -> when it passed
 	for _, doc := range docs[3] {
-		verdicts[str(doc.Data, "handin")] = str(doc.Data, "outcome")
+		h, outcome := str(doc.Data, "handin"), str(doc.Data, "outcome")
+		verdicts[h] = outcome
+		if outcome == "pass" {
+			passed[h] = bornAt(doc)
+		}
 	}
 
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
@@ -204,10 +224,16 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		}
 		if l, ok := held[id]; ok {
 			ts.Holder = &Holder{Holder: l.Holder, Agent: l.Agent, Model: l.Model, Seat: seatOf(l.Holder, l.Agent),
-				Since: l.ClaimedAt, ExpiresAt: l.ExpiresAt, HoldEndsAt: l.HoldEndsAt, Doing: l.Note}
+				Since: l.ClaimedAt, ExpiresAt: l.ExpiresAt, HoldEndsAt: l.HoldEndsAt, Doing: l.Note, Tokens: l.Tokens}
+			ts.Tokens += l.Tokens
 		}
 		ts.Attempts = attempts(releases[id], handins[id], verdicts, c)
+		for _, r := range releases[id] {
+			ts.Tokens += r.Tokens
+		}
 		ts.State = ts.state(handins[id], verdicts)
+		ts.DoneAt = doneAt(ts, handins[id], passed)
+		st.Tokens += ts.Tokens
 		if ts.State == StateOpen || ts.State == StateNoLock {
 			ts.Attention = b.attention(ts, releases[id], p.maxAttempts)
 		}
@@ -220,7 +246,104 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	slices.SortFunc(st.Tasks, func(x, y TaskStatus) int {
 		return cmp.Or(x.created.Compare(y.created), strings.Compare(x.Task, y.Task))
 	})
+	st.Forecast = forecast(st.Tasks, now)
 	return st, nil
+}
+
+// MinForecast is how many tasks have to be done before a problem has a
+// forecast: fewer say too little about the rest.
+const MinForecast = 3
+
+// Forecast is a range for when a problem's tasks left are done, and for
+// the tokens they take, from the tasks done so far.
+type Forecast struct {
+	// Left is how many tasks aren't done yet: waiting for a lock, open,
+	// leased or being checked. Done is how many are verified or merged.
+	Left int `json:"left"`
+	Done int `json:"done"`
+	// Need is how many more tasks have to be done before there is a
+	// forecast.
+	Need int `json:"need,omitempty"`
+	// TokensLow and TokensHigh are Left times the lower and upper quartile
+	// of the tokens a done task took, over the done tasks whose attempts
+	// counted their tokens.
+	TokensLow  int64 `json:"tokensLow,omitempty"`
+	TokensHigh int64 `json:"tokensHigh,omitempty"`
+	// FinishLow and FinishHigh are now plus Left times the lower and upper
+	// quartile of the time from one task being done to the next.
+	FinishLow  time.Time `json:"finishLow,omitzero"`
+	FinishHigh time.Time `json:"finishHigh,omitzero"`
+}
+
+// doneAt is when a verified or merged task was done: when a hand-in on its
+// locked spec first passed the checker, or the zero time if none did, as
+// for a task someone marked done by hand.
+func doneAt(ts TaskStatus, hs []dataapi.Doc, passed map[string]time.Time) time.Time {
+	if ts.State != StateVerified && ts.State != StateMerged {
+		return time.Time{}
+	}
+	var at time.Time
+	for _, h := range hs {
+		t, ok := passed[lastSegment(h.Path)]
+		if ok && str(h.Data, "specHash") == ts.SpecHash && (at.IsZero() || t.Before(at)) {
+			at = t
+		}
+	}
+	return at
+}
+
+// forecast works out a problem's forecast from its tasks at now. Each
+// range needs MinForecast done tasks that say what it needs: their tokens,
+// or when they were done.
+func forecast(tasks []TaskStatus, now time.Time) Forecast {
+	var f Forecast
+	var tokens []int64
+	var done []time.Time
+	for _, t := range tasks {
+		switch t.State {
+		case StateVerified, StateMerged:
+			f.Done++
+			if t.Tokens > 0 {
+				tokens = append(tokens, t.Tokens)
+			}
+			if !t.DoneAt.IsZero() {
+				done = append(done, t.DoneAt)
+			}
+		case StateClosed:
+		default:
+			f.Left++
+		}
+	}
+	if f.Done < MinForecast {
+		f.Need = MinForecast - f.Done
+	}
+	if f.Left == 0 {
+		return f
+	}
+	if len(tokens) >= MinForecast {
+		low, high := quartiles(tokens)
+		f.TokensLow, f.TokensHigh = int64(f.Left)*low, int64(f.Left)*high
+	}
+	if len(done) >= MinForecast {
+		slices.SortFunc(done, time.Time.Compare)
+		gaps := make([]time.Duration, 0, len(done)-1)
+		for i := 1; i < len(done); i++ {
+			gaps = append(gaps, done[i].Sub(done[i-1]))
+		}
+		low, high := quartiles(gaps)
+		f.FinishLow, f.FinishHigh = now.Add(time.Duration(f.Left)*low), now.Add(time.Duration(f.Left)*high)
+	}
+	return f
+}
+
+// quartiles are the lower and upper quartile of xs, rounded outward to
+// values it has, so a few values give a wide range rather than a made-up
+// narrow one.
+func quartiles[T cmp.Ordered](xs []T) (low, high T) {
+	s := slices.Clone(xs)
+	slices.Sort(s)
+	n := len(s) - 1
+	return s[n/4], s[(3*n+3)/4]
 }
 
 func lapsedAt(l Lease, now time.Time, lease time.Duration) bool {
@@ -271,7 +394,7 @@ func attempts(rs []Release, hs []dataapi.Doc, verdicts map[string]string, c Call
 	var out []Attempt
 	for _, r := range rs {
 		a := Attempt{Holder: r.Holder, Agent: r.Agent, Model: r.Model, Seat: seatOf(r.Holder, r.Agent), SpecHash: r.SpecHash,
-			Started: r.StartedAt, Ended: r.At, Outcome: r.Reason, Why: r.Why, Note: r.Note}
+			Started: r.StartedAt, Ended: r.At, Outcome: r.Reason, Why: r.Why, Note: r.Note, Tokens: r.Tokens}
 		if h, ok := byID[r.id]; ok {
 			delete(byID, r.id)
 			a.handIn(r.id, h, verdicts[r.id], c)

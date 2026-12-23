@@ -101,6 +101,19 @@ rules:
   # Release pointers for rule canaries (ADR-0011). Empty disables them.
   rolloutsBucket: ""
   rulesetName: default
+  # Signed OCI ruleset bundles (docs/rules.md#bundles), pinned by digest:
+  # registry/repo@sha256:... The engine verifies the keyless signature and
+  # pulls the bundle at start, and won't start if either fails. ref replaces
+  # files/existingConfigMap; candidate replaces the candidate directory.
+  # Credentials: the Docker config or, on GKE, the pod's workload identity.
+  # Needs egress to the registry and to tuf-repo-cdn.sigstore.dev.
+  bundle:
+    ref: ""
+    candidate: ""
+    # Regular expression the signing certificate's identity must match,
+    # e.g. ^https://github\.com/acme/app/\.github/workflows/rules\.yml@refs/heads/main$
+    identity: ""
+    issuer: https://token.actions.githubusercontent.com
 
 data:
   replicas: 2
