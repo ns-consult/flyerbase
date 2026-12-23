@@ -437,6 +437,7 @@ from an unverified `X-Jwt-Payload` header, for tests and local runs only. One
 of the two is required.
 
 `-types posts=Post,events=Event` maps each top-level collection to its Cedar
-entity type. A collection with no type is closed. In production the rules engine
+entity type. A collection with no type is closed, unless `*` names a type
+for all of them (`-types '*=Doc'`, for a test ruleset open to everything). In production the rules engine
 runs as a separate service (`-rules http://flyerbase-rules:8181`). Tests use it
 in process.

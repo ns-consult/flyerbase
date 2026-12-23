@@ -57,8 +57,33 @@ OCI referrers, and passes if one is a signature over that digest from a
 certificate whose identity matches `-identity` and whose issuer is
 `-issuer` (GitHub Actions by default), logged in Rekor. It checks against
 the public good Sigstore trust root, fetched over TUF. `pull -identity`
-verifies first and writes nothing unless that passes. Having the rules
-engine fetch and verify bundles for a rollout comes next (#476).
+verifies first and writes nothing unless that passes.
+
+The rules engine can serve a signed bundle instead of a mounted directory.
+In the chart:
+
+```yaml
+rules:
+  bundle:
+    ref: us-east1-docker.pkg.dev/acme/rules/app@sha256:3f…        # live
+    candidate: us-east1-docker.pkg.dev/acme/rules/app@sha256:9a…  # optional, to shadow or canary
+    identity: ^https://github\.com/acme/app/\.github/workflows/rules\.yml@refs/heads/main$
+```
+
+At start, `flyerbase-rules -rules-bundle REF -candidate-bundle REF
+-bundle-identity RE` verifies each bundle's signature, pulls it into
+`-bundle-dir`, and serves it as `-rules` and `-candidate-rules`. If a bundle
+is unsigned, signed by another identity, or doesn't hash to its revision,
+the engine doesn't start, and the running pods keep serving. A new digest in
+the values is a new rollout of the pods. Release pointers name revisions as
+before, so a candidate bundle canaries like a candidate directory. On GKE
+the pod's workload identity reads Artifact Registry; the engine needs egress
+to the registry and to `tuf-repo-cdn.sigstore.dev` for the Sigstore trust
+root.
+
+The `Ruleset bundles` workflow signs a bundle with real keyless cosign and
+verifies it with these commands, so the format cosign writes stays the
+format this verifier reads.
 
 ## API
 

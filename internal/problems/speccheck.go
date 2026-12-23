@@ -55,16 +55,31 @@ type SpecInput struct {
 	Runs int
 	// Runner is recorded on the card: local (the default), ci or sandbox.
 	Runner string
-	// Attack is a lock assistant's attack on the spec, as the desk
-	// recorded it: its fakes go through the checker after Fakes, and its
-	// flags and risk rating go on the card.
-	Attack *AttackRecord
+	// Attacks are lock assistants' attacks on the spec, as the desk
+	// recorded them: each one's fakes go through the checker after Fakes,
+	// named by the attack they came from, and its flags and risk rating go
+	// on the card. A card from only some of a spec's attacks would hide
+	// what the others found, so a card is checked with all of them.
+	Attacks []AttackRecord
 }
 
 // Fake is a hand-in, as a git diff, that a strong spec's tests catch.
 type Fake struct {
 	Name  string
 	Patch []byte
+	// Attack is the attack the fake came from: empty for one the spec's
+	// writer brought.
+	Attack string
+}
+
+// fakeLabel names a fake on a card: by its name, after the attack it came
+// from if a lock assistant wrote it, since two assistants can both name a
+// fake stub.
+func fakeLabel(attack, name string) string {
+	if attack == "" {
+		return name
+	}
+	return attack + "/" + name
 }
 
 // Card is the lock card: what the person confirming a spec's lock reads.
@@ -89,8 +104,9 @@ type Card struct {
 	Runs  int        `json:"runs"`
 	// Fakes are the fakes that went through the checker.
 	Fakes []FakeCheck `json:"fakes,omitempty"`
-	// Assistant is the lock assistant's attack, if one was checked.
-	Assistant *AssistantCheck `json:"assistant,omitempty"`
+	// Assistants are the lock assistants' attacks that were checked, in
+	// the order they were given.
+	Assistants []AssistantCheck `json:"assistants,omitempty"`
 	// Findings come blocking ones first, each with a suggested fix.
 	Findings []Finding `json:"findings,omitempty"`
 	Runner   Runner    `json:"runner"`
@@ -118,6 +134,9 @@ type BaseTest struct {
 // FakeCheck is how the checker treated a fake.
 type FakeCheck struct {
 	Name string `json:"name"`
+	// Attack is the attack the fake came from, if a lock assistant wrote
+	// it.
+	Attack string `json:"attack,omitempty"`
 	// Patch is the fake's sha256.
 	Patch string `json:"patch"`
 	// Caught is true when the fake failed a gate: Gate is the first it
@@ -174,11 +193,9 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 		return nil, err
 	}
 	card.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
-	fakes := in.Fakes
-	if in.Attack != nil {
-		if fakes, err = card.assist(*in.Attack, in.Spec, fakes); err != nil {
-			return nil, err
-		}
+	fakes, err := card.assist(in.Attacks, in.Spec, in.Fakes)
+	if err != nil {
+		return nil, err
 	}
 
 	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-spec-check-")
@@ -238,9 +255,9 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	for _, fk := range fakes {
 		v, err := c.Check(ctx, Input{Spec: in.Spec, Repo: repo, Base: card.Base, Patch: fk.Patch, Runner: in.Runner})
 		if err != nil {
-			return nil, fmt.Errorf("fake %s: %w", fk.Name, err)
+			return nil, fmt.Errorf("fake %s: %w", fakeLabel(fk.Attack, fk.Name), err)
 		}
-		fc, f := fakeCheck(fk.Name, v)
+		fc, f := fakeCheck(fk, v)
 		card.Fakes = append(card.Fakes, fc)
 		if f != nil {
 			findings = append(findings, *f)
@@ -516,8 +533,9 @@ func mapClauses(clauses []Clause, tests []BaseTest) ([]ClauseCheck, []Finding) {
 // fakeCheck reads a fake's verdict. A fake that passes blocks the lock; one
 // refused before any test ran says nothing about the tests; one that only
 // tests outside mustPass caught got past the task's own tests.
-func fakeCheck(name string, v *Verdict) (FakeCheck, *Finding) {
-	fc := FakeCheck{Name: name, Patch: v.Patch.SHA256, Caught: !v.Passed}
+func fakeCheck(fk Fake, v *Verdict) (FakeCheck, *Finding) {
+	fc := FakeCheck{Name: fk.Name, Attack: fk.Attack, Patch: v.Patch.SHA256, Caught: !v.Passed}
+	name := fakeLabel(fk.Attack, fk.Name)
 	for _, g := range v.Gates {
 		if !g.Passed {
 			fc.Gate, fc.Detail = g.Name, g.Detail

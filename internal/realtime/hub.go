@@ -26,11 +26,15 @@ type hub struct {
 	from    uint64        // the hub has every document event after this
 }
 
-// logMsg is one document event from the log.
+// logMsg is one document event from the log or, with progress set, word
+// that the log has been looked at up to seq with no event for the
+// listener: its position moves there, so its syncs (and the resume token
+// they carry) say how far it is consistent, not only its last event.
 type logMsg struct {
-	seq     uint64
-	subject string
-	data    []byte
+	seq      uint64
+	subject  string
+	data     []byte
+	progress bool
 }
 
 var errTooOld = errors.New("events no longer in the gateway's buffer")
@@ -104,13 +108,14 @@ func (h *hub) append(m logMsg) {
 }
 
 // wait returns the events after pos on subjects matching filter, waiting
-// until there is at least one.
-func (h *hub) wait(ctx context.Context, pos uint64, filter string) ([]logMsg, error) {
+// until there is at least one, or, when newer events matched none, the
+// position it has looked up to (progress) with no events.
+func (h *hub) wait(ctx context.Context, pos uint64, filter string) ([]logMsg, uint64, error) {
 	for {
 		h.mu.Lock()
 		if pos < h.from {
 			h.mu.Unlock()
-			return nil, errTooOld
+			return nil, 0, errTooOld
 		}
 		i, _ := slices.BinarySearchFunc(h.buf, pos+1, func(m logMsg, seq uint64) int {
 			switch {
@@ -135,12 +140,14 @@ func (h *hub) wait(ctx context.Context, pos uint64, filter string) ([]logMsg, er
 		changed := h.changed
 		h.mu.Unlock()
 		if len(out) > 0 {
-			return out, nil
+			return out, 0, nil
 		}
-		pos = last
+		if last > pos {
+			return nil, last, nil
+		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		case <-changed:
 		}
 	}

@@ -63,9 +63,10 @@ type API struct {
 	Store  *projection.Store
 	Rules  Authorizer
 	// Types maps a top-level collection to its Cedar entity type, such as
-	// "posts" -> "Post". Collections without a type can only be reached by
-	// rules that do not mention the resource's attributes, which in practice
-	// means they are closed.
+	// "posts" -> "Post". The key "*" gives the type of every collection not
+	// named (for a test ruleset that is open to anything). Other collections
+	// without a type can only be reached by rules that do not mention the
+	// resource's attributes, which in practice means they are closed.
 	Types map[string]string
 	// Firestore, if set, is the manifest of a ruleset imported from
 	// Firestore Security Rules (docs/rules-firestore.md). It replaces Types:
@@ -553,6 +554,19 @@ func (a *API) decide(ctx context.Context, p Principal, action, docPath string, d
 
 // decideDoc decides with doc as the resource, or, for a Firestore ruleset,
 // with the stored document old and the proposed document next.
+// typeOf is the Cedar entity type of top-level collection coll: its own,
+// or the default under "*".
+func (a *API) typeOf(coll string) (string, bool) {
+	if typ, ok := a.Types[coll]; ok {
+		return typ, true
+	}
+	typ, ok := a.Types[anyCollection]
+	return typ, ok
+}
+
+// anyCollection is the Types key for every collection without its own.
+const anyCollection = "*"
+
 func (a *API) decideDoc(ctx context.Context, p Principal, action, docPath string, doc, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
 	if err := a.sharedGate(p, action, docPath); err != nil {
 		return rules.Decision{}, err
@@ -561,7 +575,7 @@ func (a *API) decideDoc(ctx context.Context, p Principal, action, docPath string
 		return a.decideFirestore(ctx, p, action, docPath, old, next, rctx)
 	}
 	coll := strings.SplitN(docPath, "/", 2)[0]
-	typ, ok := a.Types[coll]
+	typ, ok := a.typeOf(coll)
 	if !ok {
 		return rules.Decision{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, coll)
 	}

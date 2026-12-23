@@ -8,11 +8,11 @@ import (
 	"io"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	sgbundle "github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
+	"github.com/sigstore/sigstore-go/pkg/tuf"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
@@ -41,9 +41,20 @@ type Verifier struct {
 	Policy  Policy
 }
 
-// NewVerifier fetches the public good Sigstore trusted root over TUF.
+// NewVerifier fetches the public good Sigstore trusted root over TUF,
+// caching it under $HOME/.sigstore.
 func NewVerifier(p Policy) (*Verifier, error) {
-	tr, err := root.FetchTrustedRoot()
+	return NewVerifierCache(p, "")
+}
+
+// NewVerifierCache is NewVerifier with the TUF cache in dir, for a
+// service whose home directory is read-only. Empty dir means the default.
+func NewVerifierCache(p Policy, dir string) (*Verifier, error) {
+	opts := tuf.DefaultOptions()
+	if dir != "" {
+		opts = opts.WithCachePath(dir)
+	}
+	tr, err := root.FetchTrustedRootWithOptions(opts)
 	if err != nil {
 		return nil, fmt.Errorf("bundle: sigstore trusted root: %w", err)
 	}
@@ -58,7 +69,7 @@ func (v *Verifier) Verify(ctx context.Context, ref string) error {
 	if err != nil {
 		return fmt.Errorf("%w: verify needs a digest reference: %w", ErrInvalid, err)
 	}
-	idx, err := remote.Referrers(d, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	idx, err := remote.Referrers(d, remote.WithContext(ctx), remote.WithAuthFromKeychain(Keychain))
 	if err != nil {
 		return fmt.Errorf("bundle: referrers of %s: %w", ref, err)
 	}
@@ -67,34 +78,52 @@ func (v *Verifier) Verify(ctx context.Context, ref string) error {
 		return err
 	}
 	var entities []verify.SignedEntity
+	var unread []error
 	for _, desc := range im.Manifests {
 		if desc.ArtifactType != SigstoreBundleType {
 			continue
 		}
-		img, err := remote.Image(d.Context().Digest(desc.Digest.String()), remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+		e, err := readSigstoreBundle(ctx, d.Context().Digest(desc.Digest.String()))
 		if err != nil {
-			return fmt.Errorf("bundle: signature %s: %w", desc.Digest, err)
-		}
-		layers, err := img.Layers()
-		if err != nil || len(layers) != 1 {
+			unread = append(unread, fmt.Errorf("signature %s: %w", desc.Digest, err))
 			continue
 		}
-		rc, err := layers[0].Compressed()
-		if err != nil {
-			continue
-		}
-		raw, err := io.ReadAll(io.LimitReader(rc, 1<<20))
-		_ = rc.Close()
-		if err != nil {
-			continue
-		}
-		var b sgbundle.Bundle
-		if err := b.UnmarshalJSON(raw); err != nil {
-			continue
-		}
-		entities = append(entities, &b)
+		entities = append(entities, e)
 	}
-	return v.verifyEntities(entities, d.DigestStr())
+	if err := v.verifyEntities(entities, d.DigestStr()); err != nil {
+		return errors.Join(append([]error{err}, unread...)...)
+	}
+	return nil
+}
+
+// readSigstoreBundle reads the Sigstore bundle JSON in the one layer of a
+// signature manifest.
+func readSigstoreBundle(ctx context.Context, ref name.Digest) (*sgbundle.Bundle, error) {
+	img, err := remote.Image(ref, remote.WithContext(ctx), remote.WithAuthFromKeychain(Keychain))
+	if err != nil {
+		return nil, err
+	}
+	layers, err := img.Layers()
+	if err != nil {
+		return nil, err
+	}
+	if len(layers) != 1 {
+		return nil, fmt.Errorf("%d layers, want 1", len(layers))
+	}
+	rc, err := layers[0].Compressed()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(rc, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	var b sgbundle.Bundle
+	if err := b.UnmarshalJSON(raw); err != nil {
+		return nil, err
+	}
+	return &b, nil
 }
 
 // verifyEntities passes if any entity is a signature over digest
@@ -129,4 +158,17 @@ func (v *Verifier) verifyEntities(entities []verify.SignedEntity, digest string)
 		return ErrUnsigned
 	}
 	return fmt.Errorf("%w: %w", ErrUnsigned, errors.Join(errs...))
+}
+
+// Fetch verifies the bundle at ref (a digest reference) with v, then pulls
+// it into dir, which must not exist or be empty. Nothing is written unless
+// the signature passes. It returns the ruleset revision.
+func Fetch(ctx context.Context, ref, dir string, v *Verifier) (string, error) {
+	if v == nil {
+		return "", errors.New("bundle: fetch needs a verifier")
+	}
+	if err := v.Verify(ctx, ref); err != nil {
+		return "", err
+	}
+	return Pull(ctx, ref, dir)
 }

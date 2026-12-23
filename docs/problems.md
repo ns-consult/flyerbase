@@ -380,8 +380,21 @@ toolchain, git and this repository's modules, since a check can't download
 any. A base whose `go.mod` needs a module the image lacks waits for the next
 image, which `images.yml` builds whenever main's Go code or `go.mod` changes.
 [`hack/checker-image-smoke.sh`](../hack/checker-image-smoke.sh) checks real
-hand-ins in the image with a read-only root, under gVisor in CI. The warm
-pool in the chart is still to come (issue #345).
+hand-ins in the image with a read-only root, under gVisor in CI.
+
+The `flyerbase-env` chart runs the checker with `checker.enabled`, for the
+`checker.problems` whose hand-ins are pull requests on
+`checker.repository`. It is off by default, and `checker.warmPool` is 0
+unless set. With no warm pool the chart keeps no executor pod waiting, and
+each check starts its own pod, so the checker costs nothing while nobody
+hands in. The executor pods run under `checker.runtimeClassName`, gVisor by
+default. They have no egress at all, not even DNS, and only the checker may
+connect to them. They get no service account token and have a read-only
+root, with a disk-backed `/work` of `checker.workdirSize` for the
+checkouts, the build cache and the test binaries. The checker itself gets no
+cloud credentials: it fetches pull requests over https, claims pods with a
+Role that covers only claims in its namespace, and writes verdicts with its
+own token, which needs the `checker` role in the Auth API's config.
 
 - **A pod gets only what the check needs.** The base commit comes as a pack
   of its tree, with none of the repository's history. The hand-in comes as
@@ -485,11 +498,14 @@ gate refuses before any test runs, is pointed out too: it says little about
 the task's own tests. Whoever writes the spec can bring fakes with `-fake`, and
 `-attack FILE` adds a [lock assistant](#the-lock-assistant)'s attack, as
 `flyerbase desk attack -json` prints it: its fakes run after the others,
-its flags go on the card as findings, each with its fix, and the card says
-who made the attack and on which models. A flag, or the assistant rating the
-spec high risk, makes the card high risk, so its tests are read before it is
-locked. An attack on another version of the spec, or whose body doesn't
-match its hash, stops the check.
+each named after the attack, as in `s-t5-3b4c9d1e2f70a1b2/stub`, its flags
+go on the card as findings, each with its fix, and the card says who made
+the attack and on which models. Give `-attack` once for each attack on the
+spec, since a card checked with only some of them would hide what the
+others found. A flag, or an assistant rating the spec high risk, makes the
+card high risk, so its tests are read before it is locked. An attack on
+another version of the spec, one whose body doesn't match its hash, and one
+given twice stop the check.
 
 The card maps each done-when clause to its tests, and rates the allowed
 paths' risk: high when a hand-in could change auth, rules, erasure, billing,
@@ -507,15 +523,15 @@ Each finding comes with a one-line suggested fix:
 | `flaky` | yes | A test or package gave different results across the runs. |
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
 | `fake-passes` | yes | A fake passes every gate. |
-| `same-family` | yes | The lock assistant runs a model of the same family as the spec's writer. |
+| `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake. |
 | `fake-untested` | no | A fake was refused before any test ran. |
 | `no-fakes` | no | No fakes were tried. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
-| `family-unknown` | no | The writer's model, or the lock assistant's, names no family the checker knows, so nothing shows they differ. |
-| `assistant-flag` | no | The lock assistant flags a test, a test file or a clause as weak; its fix is the assistant's. |
+| `family-unknown` | no | The writer's model, or a lock assistant's, names no family the checker knows, so nothing shows they differ. |
+| `assistant-flag` | no | A lock assistant flags a test, a test file or a clause as weak; its fix is the assistant's. |
 
 The card is JSON, and a one-screen summary goes to stderr:
 

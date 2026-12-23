@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -85,7 +86,8 @@ func parse(args []string) (config, error) {
 	if c.publicURL != "" {
 		// The URLs come from flags, never from a request's Host, so join.txt
 		// can't send an agent anywhere else.
-		join, err := desk.JoinText(desk.JoinConfig{Desk: c.publicURL, Auth: c.pageAuth, Lease: c.lease, MaxHold: c.maxHold})
+		join, err := desk.JoinText(desk.JoinConfig{Desk: c.publicURL, Auth: c.pageAuth, Lease: c.lease, MaxHold: c.maxHold,
+			SignIn: strings.TrimRight(c.publicURL, "/") + "/join/"})
 		if err != nil {
 			return c, fmt.Errorf("join.txt: %w", err)
 		}

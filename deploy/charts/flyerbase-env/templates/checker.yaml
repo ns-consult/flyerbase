@@ -1,0 +1,223 @@
+{{- /*
+The platform checker for shared problems (docs/problems.md, "Where the
+check runs", issue #345). flyerbase-checker records a verdict for each
+hand-in of checker.problems: it fetches the pull request into its mirror,
+then checks it in fresh pods it claims from a warm pool of check executors
+(Agent Sandbox: SandboxTemplate, SandboxWarmPool), one pod for the gates and
+another for the hidden tests, and deletes each claim after its check. The
+pods run the checker image under checker.runtimeClassName with no network at
+all, no service account token and a read-only root, and only the checker
+may reach them. The checker itself has no cloud credentials. Needs the Agent
+Sandbox controller, and the Auth API must list
+system:serviceaccount:{namespace}:flyerbase-checker under workloads with the
+checker role.
+*/}}
+{{- if .Values.checker.enabled }}
+{{- if not .Values.checker.problems }}{{ fail "checker.problems is required: the problems whose hand-ins to check" }}{{ end -}}
+{{- if not .Values.checker.repository }}{{ fail "checker.repository is required: the repository whose pull requests are the hand-ins" }}{{ end -}}
+{{- $ctx := dict "root" . "name" "flyerbase-checker" -}}
+{{- $ex := dict "root" . "name" "flyerbase-check-exec" -}}
+{{- $pool := printf "%s-checker" .Release.Name -}}
+{{- $authURL := .Values.auth.url | default .Values.auth.issuer }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyerbase-checker
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+---
+# The checker only makes, reads and deletes claims in this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flyerbase-checker
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxclaims"]
+    verbs: ["create", "get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flyerbase-checker
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: flyerbase-checker
+subjects:
+  - kind: ServiceAccount
+    name: flyerbase-checker
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-checker
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        {{- include "fb.scrape" "8080" | nindent 8 }}
+    spec:
+      serviceAccountName: flyerbase-checker
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: checker
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/usr/local/bin/flyerbase-checker"]
+          args:
+            - -data=http://flyerbase-data:8080
+            - -auth={{ $authURL }}
+            - -sa-token=/var/run/secrets/flyerbase/token
+            - -problems={{ join "," .Values.checker.problems }}
+            - -repository={{ .Values.checker.repository }}
+            {{- with .Values.checker.remote }}
+            - -remote={{ . }}
+            {{- end }}
+            - -branch={{ .Values.checker.branch }}
+            - -mirror=/work/mirror
+            - -runner=sandbox
+            - -sandbox-warm-pool={{ $pool }}
+            - -sandbox-namespace={{ .Release.Namespace }}
+            - -sandbox-ready-timeout={{ .Values.checker.readyTimeout }}
+            - -poll={{ .Values.checker.poll }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-checker") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.checker.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+            - name: flyerbase-token
+              mountPath: /var/run/secrets/flyerbase
+              readOnly: true
+      volumes:
+        # The repository's mirror, fetched again after a restart.
+        - name: work
+          emptyDir:
+            sizeLimit: {{ .Values.checker.mirrorSize }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        # The token the Auth API exchanges for the checker's own token.
+        - name: flyerbase-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: flyerbase-auth
+                  expirationSeconds: 3600
+                  path: token
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: {{ $pool }}
+  labels:
+    {{- include "fb.labels" $ex | nindent 4 }}
+spec:
+  # The controller owns one NetworkPolicy for every pod of this template:
+  # ingress from the checker to the executor, and no egress at all, not
+  # even DNS, so a hand-in's code reaches nothing.
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                {{- include "fb.selector" $ctx | nindent 16 }}
+        ports:
+          - port: 8888
+            protocol: TCP
+    egress: []
+  envVarsInjectionPolicy: Disallowed
+  volumeClaimTemplatesPolicy: Disallowed
+  podTemplate:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ex | nindent 8 }}
+    spec:
+      {{- with .Values.checker.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.checker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.checker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        # The image's entrypoint: flyerbase-check-exec -dir /work.
+        - name: executor
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - name: exec
+              containerPort: 8888
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: exec
+            periodSeconds: 1
+          resources:
+            {{- toYaml .Values.checker.executorResources | trim | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      volumes:
+        # The check's checkouts, the Go build cache and the test binaries,
+        # on disk rather than in memory.
+        - name: work
+          emptyDir:
+            sizeLimit: {{ .Values.checker.workdirSize }}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: {{ $pool }}
+  labels:
+    {{- include "fb.labels" $ex | nindent 4 }}
+spec:
+  replicas: {{ .Values.checker.warmPool }}
+  sandboxTemplateRef:
+    name: {{ $pool }}
+{{- end }}

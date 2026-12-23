@@ -54,13 +54,17 @@ func (c *Card) Summary() string {
 		rows(&b, len(c.Fakes), func(i int) string {
 			f := c.Fakes[i]
 			if !f.Caught {
-				return fmt.Sprintf("    %s: PASSED every gate", f.Name)
+				return fmt.Sprintf("    %s: PASSED every gate", fakeLabel(f.Attack, f.Name))
 			}
-			return fmt.Sprintf("    %s: caught by %s", f.Name, f.Gate)
+			return fmt.Sprintf("    %s: caught by %s", fakeLabel(f.Attack, f.Name), f.Gate)
 		})
 	}
-	if c.Assistant != nil {
-		line("lock assistant: %s", c.Assistant.describe())
+	if len(c.Assistants) > 0 {
+		line("lock assistants:")
+		rows(&b, len(c.Assistants), func(i int) string {
+			a := &c.Assistants[i]
+			return fmt.Sprintf("    %s: %s", a.Attack, a.describe())
+		})
 	}
 	for _, r := range c.Risk.Reasons {
 		line("risk: %s", r)

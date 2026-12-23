@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -321,5 +323,40 @@ func TestAggregateThroughAPI(t *testing.T) {
 	}
 	if st, out := f.aggregate(t, "alice", map[string]any{"collection": "tasks", "limit": 10, "aggregations": []any{map[string]any{"op": "count"}}}); st != 403 {
 		t.Errorf("%d %v", st, out)
+	}
+}
+
+// Types["*"] gives every collection without a type of its own that type,
+// rules and all, for gets, writes and collection group queries; without
+// it such a collection is closed.
+func TestDefaultCollectionType(t *testing.T) {
+	f := setup(t)
+	if st, out := f.do(t, call{who: "alice", method: "PUT", path: "stuff/s1", body: post("alice", "private", false)}); st != 403 {
+		t.Fatalf("untyped collection: %d %v, want 403", st, out)
+	}
+	f.api.Types = maps.Clone(types)
+	f.api.Types["*"] = "Post"
+	var last float64
+	for _, c := range []struct{ who, path string }{
+		{"alice", "stuff/s1"},
+		{"alice", "stuff/s1/comments/x"},
+		{"bob", "stuff/s2/comments/y"},
+		{"bob", "posts/b1/comments/z"},
+	} {
+		st, out := f.do(t, call{who: c.who, method: "PUT", path: c.path, body: post(c.who, "private", false)})
+		if st != 200 && st != 201 {
+			t.Fatalf("%s: %d %v", c.path, st, out)
+		}
+		last = out["version"].(float64)
+	}
+	if st, out := f.do(t, call{who: "bob", method: "GET", path: fmt.Sprintf("stuff/s1?minVersion=%d", int(last))}); st != 403 {
+		t.Fatalf("bob reads alice's draft under the default type: %d %v", st, out)
+	}
+	if st, out := f.do(t, call{who: "bob", method: "PUT", path: "stuff/s3", body: post("alice", "private", false)}); st != 403 {
+		t.Fatalf("bob writes a post for alice under the default type: %d %v", st, out)
+	}
+	st, out := f.query(t, "bob", map[string]any{"collectionGroup": "comments", "limit": 10, "minVersion": last})
+	if want := "posts/b1/comments/z,stuff/s2/comments/y"; st != 200 || docPaths(out) != want {
+		t.Fatalf("group under named and default types: %d %v, want %s", st, out, want)
 	}
 }
