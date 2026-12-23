@@ -78,8 +78,8 @@ modelgw:
 # (deploy/demo/console.yaml): anyone may view a stripped, read-only page;
 # only owners signed in through Keycloak may change things. The owners'
 # emails live in the Secret flyerbase-console-access, never in this repo.
-# Its image runs from the :main tag (images.yml builds it but pins no digest
-# here, so this block's digest lines don't conflict with every pin).
+# images.yml pins its digest in values-console.yaml, a file of its own so
+# its pin never touches the other services' lines here.
 console:
   enabled: true
   public:
