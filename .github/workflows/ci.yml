@@ -73,6 +73,19 @@ jobs:
         with:
           version: v2.16.0
 
+  govulncheck:
+    name: Go vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Reports only vulnerabilities in code the module actually calls.
+      # Images are also scanned after they are built (docs/supply-chain.md).
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   web-sdk:
     name: Web SDK
     runs-on: ubuntu-latest
