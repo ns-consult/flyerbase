@@ -219,16 +219,11 @@ func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
 	if err := json.Unmarshal(m.data, &ev); err != nil {
 		return nil, err
 	}
-	var dd event.DocumentData
-	if len(ev.Data) > 0 {
-		if err := json.Unmarshal(ev.Data, &dd); err != nil {
-			return nil, err
-		}
+	dd, err := ev.Document()
+	if err != nil {
+		return nil, err
 	}
 	data, types := dd.New, dd.Types
-	if event.Removes(ev.Type) {
-		data, types = nil, nil
-	}
 	idx := slices.IndexFunc(l.window, func(it item) bool { return it.Path == path })
 	if idx >= 0 && l.window[idx].Version >= seq {
 		return nil, nil // a refill already read a newer version

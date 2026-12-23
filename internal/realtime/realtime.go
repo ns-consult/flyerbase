@@ -122,9 +122,10 @@ const (
 
 // Change is one document entering, changing in or leaving a view.
 type Change struct {
-	Type string         `json:"type"`
-	Path string         `json:"path"`
-	Data map[string]any `json:"data,omitempty"`
+	Type string `json:"type"`
+	Path string `json:"path"`
+	// Data is the document's fields, {} for one without any; a removal has none.
+	Data map[string]any `json:"data,omitzero"`
 	// Types names the values that are not plain JSON (ADR-0016).
 	Types         map[string]string `json:"types,omitempty"`
 	Version       uint64            `json:"version"`

@@ -408,12 +408,26 @@ func (s *Store) Get(ctx context.Context, docPath string) (Doc, bool, error) {
 	if d.Deleted {
 		return d, false, nil
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &d.Data); err != nil {
-			return Doc{}, false, err
-		}
+	if d.Data, err = fields(raw); err != nil {
+		return Doc{}, false, err
 	}
 	return d, true, nil
+}
+
+// fields reads a live row's data. Rows written before empty documents were
+// stored as {} hold null for them.
+func fields(raw []byte) (map[string]any, error) {
+	data := map[string]any{}
+	if len(raw) == 0 {
+		return data, nil
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	return data, nil
 }
 
 // CollectionIDs lists, in order, the ids of the collections directly
