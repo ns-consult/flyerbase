@@ -58,6 +58,21 @@ last event.
 Turn the worker on in the Helm chart with `archive.erasure.enabled: true`;
 it runs in the `flyerbase-archiver` pod.
 
+### Streams that age out
+
+Streams the job does not scrub keep events for less than the window, so
+copies it missed still go:
+
+| Stream | Kept for | Notes |
+|---|---|---|
+| `AGENTS` (sessions, model usage) | 30 days | Sessions on a user's behalf are also erased. Swarm budgets count in a key-value store, so they don't depend on it. |
+| `DLQ` | 14 days | |
+| `MESSAGES` (sends, receipts) | 7 days | |
+
+The commit log, `AUTH`, `STORAGE` and the messaging registry are scrubbed
+by the job instead. The erasure ledger keeps only `completed` records
+after the window.
+
 ### After completeBy
 
 Every hour the worker sweeps the ledger. For each completed request whose
