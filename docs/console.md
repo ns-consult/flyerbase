@@ -72,7 +72,9 @@ tasks, sessions and tokens without any change to the agents.
 | Stopped | `spec.stop` was set |
 
 When the swarm has a [lead](agents.md#swarms), the goal goes to the lead
-instead, and the run's status counts the lead's plans in `rounds`. The
+instead, and the run's status counts the lead's plans in `rounds` and its setbacks in a
+row in `stalls`; a stalled goal shows in the run's reason and its paused
+tasks in their own board column. The
 swarm page marks the lead and the verifier among the members. Board cards
 show each task's goal, the tasks it waits for, its boundaries, the
 verifier's verdict and findings, and why a worker released it.

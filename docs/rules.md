@@ -46,6 +46,10 @@ The API follows the OpenID AuthZEN Authorization API 1.0.
              "reasons": ["shared-with"], "tookMicros": 40}}
 ```
 
+Moving from Firestore? `flyerbase rules import firestore.rules` writes a
+ruleset from Firestore Security Rules: see [Importing Firestore Security
+Rules](rules-firestore.md).
+
 ## Entities
 
 Callers send references, not Cedar. The engine loads each entity through a

@@ -314,3 +314,125 @@ func TestSwarmLeadAndVerifier(t *testing.T) {
 	want(w, wEnv, ToolSwarmRelease, `{"id":"c","reason":"spec_seems_wrong","details":"the test asserts on wall-clock time"}`, is("released", true))
 	want(w, wEnv, ToolSwarmClaim, `{"id":"c"}`, is("reason", "task is released"))
 }
+
+// Setbacks in a row stall a goal: a rejection or a release adds one, a
+// verified task resets the count, and at maxStalls the goal's open tasks
+// pause until the lead's replan resumes the ones it keeps.
+func TestSwarmStall(t *testing.T) {
+	url := boardAPI(t)
+	ctx := context.Background()
+	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "fix"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "planner"}, {Agent: "w", Roles: []string{"work"}}, {Agent: "v"}},
+		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
+		Roles:   []v1alpha1.SwarmRole{{Name: "work"}},
+		Lead:    &v1alpha1.SwarmLead{Agent: "planner", MaxTasks: 7, MaxStalls: 2},
+		Verify:  &v1alpha1.SwarmVerify{Agent: "v", Per: v1alpha1.VerifyTask, Required: true, MaxAttempts: 1},
+	}}
+	if err := sw.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	trigger, _ := event.New(event.DocumentCreated, "documents/inbox/x", event.Origin{Source: "//test", AuthType: event.AuthSystem}, nil)
+	member := func(agent string) (Custom, Env) {
+		tools, err := SwarmTools(sw, agent, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tools, Env{DataURL: url, Creds: agentClaims(agent), Session: &Session{ID: "s-" + agent, Trigger: trigger}}
+	}
+	lead, leadEnv := member("planner")
+	w, wEnv := member("w")
+	v, vEnv := member("v")
+	want := func(tools Custom, env Env, name, in string, ok func(map[string]any) bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			out, err := tools[name].Run(ctx, env, "call-"+name+in, json.RawMessage(in))
+			b, _ := json.Marshal(out)
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			if err == nil && ok(m) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s %s: %v %v", name, in, m, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	is := func(k string, v any) func(map[string]any) bool {
+		return func(r map[string]any) bool { return r[k] == v }
+	}
+	doc := func(id string, ok func(map[string]any) bool) map[string]any {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			var d struct{ Data map[string]any }
+			err := leadEnv.data().do(ctx, http.MethodGet, "/v1/documents/boards/"+id, nil, &d)
+			if err == nil && ok(d.Data) {
+				return d.Data
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %v %v", id, d.Data, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	stalls := func(n int) func(map[string]any) bool {
+		return func(g map[string]any) bool { return num(g["stalls"]) == n }
+	}
+
+	if err := leadEnv.data().do(ctx, http.MethodPost, "/v1/documents/boards/run-s1",
+		map[string]any{"topic": "fix it", "role": v1alpha1.RoleLead, "status": BoardOpen, "author": "ops", "run": "s1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(lead, leadEnv, ToolSwarmClaim, `{"id":"run-s1"}`, is("claimed", true))
+	want(lead, leadEnv, ToolSwarmPlan, `{"goal":"run-s1","tasks":[{"id":"a","role":"work","objective":"a"},{"id":"b","role":"work","objective":"b"},{"id":"c","role":"work","objective":"c"},{"id":"d","role":"work","objective":"d"},{"id":"e","role":"work","objective":"e"}]}`,
+		func(r map[string]any) bool { return len(anyList(r["planned"])) == 5 })
+	try := func(id string) {
+		t.Helper()
+		want(w, wEnv, ToolSwarmClaim, `{"id":"`+id+`"}`, is("claimed", true))
+		want(w, wEnv, ToolSwarmComplete, `{"id":"`+id+`","result":{}}`, is("completed", true))
+	}
+	try("a")
+	want(v, vEnv, ToolSwarmVerify, `{"id":"a","verdict":"rejected","findings":"wrong file"}`, is("recorded", true))
+	doc("run-s1", stalls(1))
+	try("b")
+	want(v, vEnv, ToolSwarmVerify, `{"id":"b","verdict":"verified","findings":"ok"}`, is("recorded", true))
+	doc("run-s1", stalls(0))
+	want(w, wEnv, ToolSwarmClaim, `{"id":"c"}`, is("claimed", true))
+	want(w, wEnv, ToolSwarmRelease, `{"id":"c","reason":"spec_seems_wrong","details":"c contradicts b"}`, is("released", true))
+	doc("run-s1", stalls(1))
+	try("d")
+	want(v, vEnv, ToolSwarmVerify, `{"id":"d","verdict":"rejected","findings":"breaks b"}`, is("stalled", true))
+
+	g := doc("run-s1", func(g map[string]any) bool { return g["stalled"] == true })
+	if num(g["stalls"]) != 2 || len(anyList(g["setbacks"])) < 3 {
+		t.Fatalf("stalled goal = %v", g)
+	}
+	doc("e", is("status", BoardPaused))
+	want(w, wEnv, ToolSwarmClaim, `{"id":"e"}`, is("reason", "task is paused"))
+	want(lead, leadEnv, ToolSwarmComplete, `{"id":"run-s1","result":{}}`, func(r map[string]any) bool { return r["completed"] == true })
+
+	// A second goal: the replan resumes what it keeps and cancels the rest.
+	if err := leadEnv.data().do(ctx, http.MethodPost, "/v1/documents/boards/run-s2",
+		map[string]any{"topic": "again", "role": v1alpha1.RoleLead, "status": BoardOpen, "author": "ops", "run": "s2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(lead, leadEnv, ToolSwarmClaim, `{"id":"run-s2"}`, is("claimed", true))
+	want(lead, leadEnv, ToolSwarmPlan, `{"goal":"run-s2","tasks":[{"id":"p","role":"work","objective":"p"},{"id":"q","role":"work","objective":"q"},{"id":"r","role":"work","objective":"r"},{"id":"s","role":"work","objective":"s"}]}`,
+		func(r map[string]any) bool { return len(anyList(r["planned"])) == 4 })
+	if _, err := lead[ToolSwarmPlan].Run(ctx, leadEnv, "x", json.RawMessage(`{"goal":"run-s2","resume":["r"]}`)); err == nil || !strings.Contains(err.Error(), "not stalled") {
+		t.Fatalf("resume without a stall: %v", err)
+	}
+	for _, id := range []string{"p", "q"} {
+		want(w, wEnv, ToolSwarmClaim, `{"id":"`+id+`"}`, is("claimed", true))
+		want(w, wEnv, ToolSwarmRelease, `{"id":"`+id+`","reason":"too_big","details":"split it"}`, is("released", true))
+	}
+	doc("run-s2", func(g map[string]any) bool { return g["stalled"] == true })
+	doc("s", is("status", BoardPaused))
+	want(lead, leadEnv, ToolSwarmPlan, `{"goal":"run-s2","resume":["r"],"tasks":[{"id":"p2","role":"work","objective":"first half of p"}]}`,
+		func(r map[string]any) bool { return len(anyList(r["planned"])) == 1 })
+	doc("run-s2", func(g map[string]any) bool { return g["stalled"] == false && num(g["stalls"]) == 0 })
+	doc("r", is("status", BoardOpen))
+	doc("s", is("status", BoardCanceled))
+}

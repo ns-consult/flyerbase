@@ -15,7 +15,7 @@ func Match(q Query, data map[string]any) bool {
 		return false
 	}
 	for _, o := range q.OrderBy {
-		if _, ok := lookup(data, o.Field); !ok {
+		if _, ok := Lookup(data, o.Field); !ok {
 			return false
 		}
 	}
@@ -27,9 +27,15 @@ func Match(q Query, data map[string]any) bool {
 	return true
 }
 
-func lookup(data map[string]any, field string) (any, bool) {
+// Lookup returns the value at a field path (FieldPath syntax) in data, and
+// whether it is present.
+func Lookup(data map[string]any, field string) (any, bool) {
+	segs, err := FieldPath(field)
+	if err != nil {
+		return nil, false
+	}
 	var cur any = data
-	for _, seg := range strings.Split(field, ".") {
+	for _, seg := range segs {
 		m, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false
@@ -42,7 +48,7 @@ func lookup(data map[string]any, field string) (any, bool) {
 }
 
 func matchFilter(f Filter, data map[string]any) bool {
-	v, ok := lookup(data, f.Field)
+	v, ok := Lookup(data, f.Field)
 	present := ok && v != nil
 	switch f.Op {
 	case OpEq:
@@ -193,8 +199,8 @@ func jsonEqual(a, b any) bool {
 // caller must then ask the database.
 func Compare(q Query, pathA string, a map[string]any, pathB string, b map[string]any) (c int, ok bool) {
 	for _, o := range q.OrderBy {
-		va, _ := lookup(a, o.Field)
-		vb, _ := lookup(b, o.Field)
+		va, _ := Lookup(a, o.Field)
+		vb, _ := Lookup(b, o.Field)
 		ra, rb := valueRank(va), valueRank(vb)
 		if ra < 0 || rb < 0 || ra > 3 || rb > 3 {
 			return 0, false

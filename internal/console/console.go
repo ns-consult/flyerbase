@@ -332,6 +332,10 @@ type Task struct {
 	DependsOn []string       `json:"dependsOn,omitempty"`
 	Brief     map[string]any `json:"brief,omitempty"`
 	Rounds    int            `json:"rounds,omitempty"`
+	// Stalls is the goal's run of setbacks; Stalled means its open tasks
+	// are paused until the lead replans.
+	Stalls  int  `json:"stalls,omitempty"`
+	Stalled bool `json:"stalled,omitempty"`
 	// Verification is the verifier's verdict; Findings its reason.
 	Verification map[string]any `json:"verification,omitempty"`
 	Findings     string         `json:"findings,omitempty"`
@@ -398,6 +402,10 @@ func boardTask(raw []byte) (Task, bool) {
 	if r, ok := d.New["rounds"].(float64); ok {
 		t.Rounds = int(r)
 	}
+	if r, ok := d.New["stalls"].(float64); ok {
+		t.Stalls = int(r)
+	}
+	t.Stalled, _ = d.New["stalled"].(bool)
 	if l, ok := d.New["dependsOn"].([]any); ok {
 		for _, x := range l {
 			if s, ok := x.(string); ok {

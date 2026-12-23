@@ -291,6 +291,11 @@ func TestSwarmRunLeadAndVerifier(t *testing.T) {
 	if st := f.getRun(t, "ok").Status; st.Rounds != 1 || st.Reason != "the lead planner has the goal: round 1 of 3" {
 		t.Fatalf("while planning: %+v", st)
 	}
+	write("ok", map[string]any{"status": agent.BoardClaimed, "claim": map[string]any{"agent": "planner"}, "rounds": 1, "stalls": 3, "stalled": true})
+	pass(t, r)
+	if st := f.getRun(t, "ok").Status; st.Stalls != 3 || st.Reason != "stalled after 3 setbacks in a row: open tasks are paused until the lead planner replans" {
+		t.Fatalf("while stalled: %+v", st)
+	}
 	write("ok", map[string]any{"status": agent.BoardDone, "rounds": 1})
 	write("bad", map[string]any{"status": agent.BoardDone})
 	pass(t, r)
