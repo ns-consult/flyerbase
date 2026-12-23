@@ -1,0 +1,21 @@
+# The console (docs/console.md) on the internet at console.flyer-base.com.
+# Anyone may view it; only the owners listed in the Secret
+# flyerbase-console-access, signed in through id.flyer-base.com, may change
+# anything (values.yaml console.public). Knative maps the host to the
+# chart's plain flyerbase-console Service, which counts as Addressable.
+apiVersion: networking.internal.knative.dev/v1alpha1
+kind: ClusterDomainClaim
+metadata:
+  name: console.flyer-base.com
+spec:
+  namespace: fb-demo-dev
+---
+apiVersion: serving.knative.dev/v1beta1
+kind: DomainMapping
+metadata:
+  name: console.flyer-base.com
+spec:
+  ref:
+    apiVersion: v1
+    kind: Service
+    name: flyerbase-console

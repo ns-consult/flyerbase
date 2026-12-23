@@ -250,8 +250,9 @@ columns existed, until their next write).
 `op` is `create`, `set`, `update` (with optional `updateMask`), `merge` or
 `delete`. `merge` writes the fields in `updateMask` (by default every leaf of
 `data`) and creates the document if it does not exist, as Firestore's set with
-merge. Mask entries are dotted paths, so `profile.name` changes one nested field
-and keeps the rest of `profile`.
+merge. Mask entries are field paths (backticks quote a segment that is not an
+identifier, as in queries), so `profile.name` changes one nested field and keeps
+the rest of `profile`.
 `ifVersion` is the per-write precondition, as `If-Match` is for single writes.
 Version 0 means the document does not exist, which a deleted document satisfies
 too, in `ifVersion` and in transaction `reads`. A document may appear once per
@@ -271,7 +272,8 @@ order.
   ]}
   ```
 
-  `op` is `serverTimestamp` (the event's time, RFC 3339 with nanoseconds),
+  `op` is `serverTimestamp` (the event's time, UTC RFC 3339 with six fraction
+  digits, so timestamps order as strings),
   `increment`, `maximum`, `minimum` (a field that is not a number counts as
   absent), `arrayUnion` or `arrayRemove`. A field can't be both written and
   transformed. Each write's result carries `transformResults`: the new value,
