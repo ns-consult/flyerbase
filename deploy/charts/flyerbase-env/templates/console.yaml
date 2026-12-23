@@ -64,11 +64,11 @@ spec:
       port: 8080
       targetPort: http
     {{- if .Values.console.public.url }}
-    # A Knative DomainMapping (or any Addressable resolver) sends a plain
-    # Service's traffic to port 80.
+    # A Knative DomainMapping sends a plain Service's traffic to port 80,
+    # and Kourier can't resolve a named targetPort there (it dials :0).
     - name: http-80
       port: 80
-      targetPort: http
+      targetPort: 8080
     {{- end }}
 ---
 apiVersion: apps/v1
