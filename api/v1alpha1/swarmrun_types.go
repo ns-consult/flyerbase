@@ -117,6 +117,10 @@ type SwarmRunStatus struct {
 	// Rounds is how many times the swarm's lead planned the goal.
 	// +optional
 	Rounds int `json:"rounds,omitempty"`
+	// Stalls is the lead's current run of setbacks; at spec.lead.maxStalls
+	// the goal's open tasks pause until the lead replans.
+	// +optional
+	Stalls int `json:"stalls,omitempty"`
 	// +optional
 	StartedAt *metav1.Time `json:"startedAt,omitempty"`
 	// +optional
