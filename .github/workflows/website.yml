@@ -67,6 +67,14 @@ jobs:
         env:
           BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: hugo --gc --minify ${BASE_URL:+--baseURL "$BASE_URL/"}
+      - name: llms.txt lists every guide
+        run: |
+          [ -s public/llms-full.txt ] || { echo "llms-full.txt is empty"; exit 1; }
+          for d in public/docs/guides/*/; do
+            g=$(basename "$d")
+            grep -qF "/docs/guides/$g/)" public/llms.txt || { echo "llms.txt lacks the $g guide"; exit 1; }
+          done
+          echo "llms.txt lists $(grep -c '/docs/guides/' public/llms.txt) guides"
       - name: Check internal links and anchors
         run: lychee --offline --include-fragments --index-files index.html --no-progress --root-dir "$PWD/public" 'public/**/*.html'
       - name: Upload Pages artifact

@@ -43,8 +43,22 @@ markup:
     noClasses: false
     style: tango
 
+# llms.txt (https://llmstxt.org/) and llms-full.txt for coding agents, built
+# from the docs on every build (layouts/home.llms.txt, home.llmsfull.txt).
+outputFormats:
+  llms:
+    mediaType: text/plain
+    baseName: llms
+    isPlainText: true
+    notAlternative: true
+  llmsfull:
+    mediaType: text/plain
+    baseName: llms-full
+    isPlainText: true
+    notAlternative: true
+
 outputs:
-  home: [HTML]
+  home: [HTML, llms, llmsfull]
   section: [HTML]
 
 menus:

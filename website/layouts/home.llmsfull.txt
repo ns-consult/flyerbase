@@ -1,0 +1,23 @@
+{{- $d := hugo.Data.llms -}}
+# {{ site.Title }}
+
+> {{ $d.summary }}
+
+{{ $d.intro }}
+
+The guides follow, each as its Markdown source. Links between them are
+relative to https://github.com/ns-consult/flyerbase/tree/main/docs/.
+{{ $pages := slice -}}
+{{- with site.GetPage "/docs/getting-started" }}{{ $pages = $pages | append . }}{{ end -}}
+{{- with site.GetPage "/docs/guides" }}{{ range .Pages.ByWeight }}{{ $pages = $pages | append . }}{{ end }}{{ end -}}
+{{- with site.GetPage "/docs/architecture" }}{{ range .Pages.ByWeight }}{{ $pages = $pages | append . }}{{ end }}{{ end -}}
+{{- range $pages }}
+
+---
+
+# {{ .Title }}
+
+Source: {{ .Permalink }}
+
+{{ .RawContent | strings.TrimSpace }}
+{{ end -}}
