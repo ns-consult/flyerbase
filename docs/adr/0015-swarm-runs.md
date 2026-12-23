@@ -124,6 +124,10 @@ its checkpoint, and the console and the rules see everything it does.
   verified task resets it, and at `lead.maxStalls` (default 3) the goal's
   open tasks pause and the lead is woken to replan, the way Magentic-One's
   orchestrator replans after three stalls.
+- Leases (#350): `swarm.heartbeat` renews a claim for another lease, and
+  no claim lasts past the role's `maxHold` (default 6h). The run controller
+  reopens lapsed claims, keeping the attempt, so a dead claimant's task is
+  picked up again.
 - `swarm.release` lets a worker hand a task back with a reason
   (`spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time`,
   `other`) instead of faking a result. Offering a flag cut test cheating
@@ -131,7 +135,7 @@ its checkpoint, and the console and the rules see everything it does.
 
 Not yet built: checks that the platform runs itself (re-deriving a result
 from the Data API, or tests in the sandbox), independence by the person an
-agent acts for and not just by member, lease heartbeats with a maximum hold, and per-task token caps.
+agent acts for and not just by member, and per-task token caps.
 
 ## Alternatives considered
 
