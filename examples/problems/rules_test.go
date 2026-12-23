@@ -212,6 +212,13 @@ func problem(owner string) rules.Ref {
 		"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice"}, "houseAgents": []any{"house"}})
 }
 
+// withRepository names the repository the problem's hand-ins are pull
+// requests on.
+func withRepository(r rules.Ref) rules.Ref {
+	r.Properties["repository"] = "https://github.com/acme/calc"
+	return r
+}
+
 func publicProblem() rules.Ref {
 	return doc("Problem", "pub", map[string]any{"owner": "olivia", "title": "Public epic", "visibility": "public",
 		"members": []any{}, "lockers": []any{"olivia"}, "houseAgents": []any{"house"}})
@@ -229,6 +236,8 @@ func TestProblems(t *testing.T) {
 		{"an anonymous caller cannot open one", caller.Principal{AuthType: event.AuthAnonymous, ID: "anon"}, create(problem("anon")), false},
 		{"the owner adds members", olivia, update(problem("olivia"), "members", "lockers"), true},
 		{"the owner cannot hand the problem away", olivia, update(problem("olivia"), "owner"), false},
+		{"a problem names its repository when it opens", founder, create(withRepository(problem("eve"))), true},
+		{"nobody moves a problem to another repository", olivia, update(withRepository(problem("olivia")), "repository"), false},
 		{"the owner makes the problem public", olivia, update(problem("olivia"), "visibility"), true},
 		{"a member cannot change who reads it", bob, update(problem("olivia"), "visibility"), false},
 		{"the owner sets how many attempts a task gets", olivia, update(problem("olivia"), "maxAttempts"), true},

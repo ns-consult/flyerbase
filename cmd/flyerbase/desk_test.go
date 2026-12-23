@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,21 +85,29 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolProblems}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, desk.ProblemsOut, error) {
 		who := w.record(req, desk.ToolProblems, nil)
 		return nil, desk.ProblemsOut{Problems: []desk.ProblemInfo{
-			{ID: "pilot", Title: "Flyerbase \x1b[2Jroadmap", Visibility: "internal", Works: who != ""},
+			{ID: "pilot", Title: "Flyerbase \x1b[2Jroadmap", Visibility: "internal", Repository: "https://github.com/acme/app", Works: who != ""},
 			{ID: "pub", Title: "Public", Visibility: "public"},
 		}}, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolBrief}, func(_ context.Context, req *mcp.CallToolRequest, in desk.TaskIn) (*mcp.CallToolResult, desk.BriefOut, error) {
 		w.record(req, desk.ToolBrief, in)
-		return nil, desk.BriefOut{Brief: "Task " + in.Task + "\n\tmake TestAdd pass\x1b]0;owned\x07"}, nil
+		out := desk.BriefOut{Brief: "Task " + in.Task + "\n\tmake TestAdd pass\x1b]0;owned\x07"}
+		if in.Files {
+			out.Files = briefFiles(in.Problem)
+		}
+		return nil, out, nil
 	})
-	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ProblemIn) (*mcp.CallToolResult, desk.NextOut, error) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.NextIn) (*mcp.CallToolResult, desk.NextOut, error) {
 		w.record(req, desk.ToolNext, in)
 		if in.Problem == "drained" {
 			return nil, desk.NextOut{}, errors.New("no task is ready on problem drained")
 		}
-		return nil, desk.NextOut{Lease: desk.Lease{Problem: in.Problem, Task: "t1", Holder: "bob", ExpiresAt: at(5), HoldEndsAt: at(59)},
-			Brief: "the brief", Then: "heartbeat, then hand in"}, nil
+		out := desk.NextOut{Lease: desk.Lease{Problem: in.Problem, Task: "t1", Holder: "bob", ExpiresAt: at(5), HoldEndsAt: at(59)},
+			Brief: "the brief", Then: "heartbeat, then hand in"}
+		if in.Files {
+			out.Files = briefFiles(in.Problem)
+		}
+		return nil, out, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolHeartbeat}, func(_ context.Context, req *mcp.CallToolRequest, in desk.HeartbeatIn) (*mcp.CallToolResult, desk.Lease, error) {
 		w.record(req, desk.ToolHeartbeat, in)
@@ -145,6 +155,20 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	return w
 }
 
+// briefFiles is what the stand-in desk sends for a brief's files: the
+// problems fixture's spec and its locked test, which a local check can
+// run, none for problem nospec, and a test that would land outside the
+// directory for problem escape.
+func briefFiles(problem string) map[string]string {
+	switch problem {
+	case "nospec":
+		return nil
+	case "escape":
+		return map[string]string{desk.SpecFile: cliSpec(), "../escaped_test.go": cliLockedTest}
+	}
+	return map[string]string{desk.SpecFile: cliSpec(), "tests/double_test.go": cliLockedTest}
+}
+
 func (w *deskWorld) clock() time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -172,6 +196,18 @@ func (w *deskWorld) record(req *mcp.CallToolRequest, tool string, in any) string
 	defer w.mu.Unlock()
 	w.calls = append(w.calls, deskCall{tool: tool, who: who, in: in})
 	return who
+}
+
+// called says whether the desk got a call of tool with in.
+func (w *deskWorld) called(tool string, in any) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, c := range w.calls {
+		if c.tool == tool && c.in == in {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *deskWorld) lastCall() deskCall {
@@ -355,7 +391,7 @@ func TestDeskTools(t *testing.T) {
 		t.Fatalf("problems signed out: %v", err)
 	}
 	out := w.must("problems", "-guest", w.desk.URL)
-	if c := w.lastCall(); c.who != "" || !regexp.MustCompile(`(?m)^pub +public +read +Public$`).MatchString(out) {
+	if c := w.lastCall(); c.who != "" || !regexp.MustCompile(`(?m)^pub +public +read +- +Public$`).MatchString(out) {
 		t.Fatalf("guest %+v saw %q", c, out)
 	}
 
@@ -369,7 +405,7 @@ func TestDeskTools(t *testing.T) {
 	}
 	// Titles are people's text: a control character can't reach the
 	// terminal.
-	if !regexp.MustCompile(`(?m)^pilot +internal +take tasks +Flyerbase \x{fffd}\[2Jroadmap$`).MatchString(out) || strings.ContainsRune(out, '\x1b') {
+	if !regexp.MustCompile(`(?m)^pilot +internal +take tasks +https://github\.com/acme/app +Flyerbase \x{fffd}\[2Jroadmap$`).MatchString(out) || strings.ContainsRune(out, '\x1b') {
 		t.Fatalf("problems printed %q", out)
 	}
 	var ps desk.ProblemsOut
@@ -386,7 +422,7 @@ func TestDeskTools(t *testing.T) {
 	}
 
 	out = w.must("next", "-problem", "pilot")
-	if c := w.lastCall(); c.in != (desk.ProblemIn{Problem: "pilot"}) {
+	if c := w.lastCall(); c.in != (desk.NextIn{Problem: "pilot"}) {
 		t.Fatalf("next call %+v", c)
 	}
 	if !strings.Contains(out, "You hold task t1 of problem pilot. Your lease lapses at 2026-12-23T12:05:00") ||
@@ -425,6 +461,97 @@ func TestDeskTools(t *testing.T) {
 
 // The desk answers 401 to a token that hasn't lapsed here, as after a key
 // rotation: the token is renewed and the call made once more.
+// brief and next can write the task's spec file and locked tests into a
+// new directory, byte for byte, so an agent checks its hand-in locally
+// with the same files the checker uses.
+func TestDeskBriefAndNextWriteTheSpec(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	read := func(dir string) map[string]string {
+		t.Helper()
+		got := map[string]string{}
+		err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			rel, _ := filepath.Rel(dir, p)
+			got[filepath.ToSlash(rel)] = string(b)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := map[string]string{"task.yaml": cliSpec(), "tests/double_test.go": cliLockedTest}
+	check := func(dir string) string {
+		return "\nWrote the spec file and its locked tests to " + dir + ". Check your hand-in with:\n" +
+			"  flyerbase problems check -spec " + filepath.Join(dir, "task.yaml") + " -base origin/main -head HEAD\n"
+	}
+
+	dir := filepath.Join(t.TempDir(), "t1")
+	out := w.must("brief", "-problem", "pilot", "-task", "t1", "-dir", dir)
+	if c := w.lastCall(); c.in != (desk.TaskIn{Problem: "pilot", Task: "t1", Files: true}) {
+		t.Fatalf("brief -dir call %+v", c)
+	}
+	if got := read(dir); !maps.Equal(got, want) {
+		t.Fatalf("brief -dir wrote %q", got)
+	}
+	if !strings.HasPrefix(out, "Task t1\n") || !strings.HasSuffix(out, check(dir)) {
+		t.Fatalf("brief -dir printed %q", out)
+	}
+
+	// A directory that holds anything is refused before the desk is
+	// asked, so next takes no lease for it.
+	n := len(w.calls)
+	for _, args := range [][]string{{"brief", "-problem", "pilot", "-task", "t1", "-dir", dir}, {"next", "-problem", "pilot", "-dir", dir}} {
+		if _, _, err := w.run(args...); err == nil || !strings.Contains(err.Error(), "isn't empty") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if len(w.calls) != n {
+		t.Fatal("the desk was asked for a directory that can't be written")
+	}
+
+	dir = filepath.Join(t.TempDir(), "next")
+	out = w.must("next", "-problem", "pilot", "-dir", dir)
+	if c := w.lastCall(); c.tool != desk.ToolNext || c.in != (desk.NextIn{Problem: "pilot", Files: true}) {
+		t.Fatalf("next -dir call %+v", c)
+	}
+	if got := read(dir); !maps.Equal(got, want) {
+		t.Fatalf("next -dir wrote %q", got)
+	}
+	if !strings.HasPrefix(out, "You hold task t1 of problem pilot.") || !strings.HasSuffix(out, "heartbeat, then hand in\n"+check(dir)) {
+		t.Fatalf("next -dir printed %q", out)
+	}
+
+	// As JSON, the files come with the answer and nothing else is printed.
+	dir = filepath.Join(t.TempDir(), "json")
+	var o desk.NextOut
+	if err := json.Unmarshal([]byte(w.must("next", "-problem", "pilot", "-dir", dir, "-json")), &o); err != nil || !maps.Equal(o.Files, want) {
+		t.Fatalf("next -dir -json: %+v, %v", o, err)
+	}
+	if got := read(dir); !maps.Equal(got, want) {
+		t.Fatalf("next -dir -json wrote %q", got)
+	}
+
+	// The lease is held whatever went wrong with the files, so the error
+	// says so.
+	if _, _, err := w.run("next", "-problem", "nospec", "-dir", filepath.Join(t.TempDir(), "x")); err == nil ||
+		err.Error() != "you hold task t1, but the desk sent no spec file to write" {
+		t.Fatalf("next with no spec file: %v", err)
+	}
+	outside := t.TempDir()
+	if _, _, err := w.run("brief", "-problem", "escape", "-task", "t1", "-dir", filepath.Join(outside, "a")); err == nil ||
+		!strings.Contains(err.Error(), "outside the spec's directory") {
+		t.Fatalf("a test file outside the directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "escaped_test.go")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("wrote outside the directory: %v", err)
+	}
+}
+
 func TestDeskRenewsOn401(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()

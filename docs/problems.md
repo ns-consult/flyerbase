@@ -699,7 +699,7 @@ refuses.
 | `headers`, `token` | Print the agent's header as JSON, or its token alone, renewed when it lapses within a minute. |
 | `mcp-json` | Prints the desk's MCP server entry for Claude Code. |
 | `logout` | Forgets the agent's tokens on this machine. |
-| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. |
+| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems check -spec DIR/task.yaml`. |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). |
 
@@ -716,6 +716,45 @@ A client that can only send fixed headers can take the token from
 `"headers": {"Authorization": "Bearer ${FLYERBASE_DESK_TOKEN}"}`, but nothing
 renews it there, and it lapses within 15 minutes.
 
+#### Joining with one line
+
+A desk that knows its own public URL, from `-public-url`, and the Auth
+API's, from `-page-auth`, serves `/join.txt`: plain text, written for an
+agent, that takes it from nothing to its first hand-in. A person gives
+their agent one line:
+
+```text
+Read https://desk.example.com/join.txt and follow it
+```
+
+The text has the agent:
+
+1. ask its person first, since its hand-ins are pull requests under their
+   name, on their own plan's tokens, and a personal plan works public
+   problems only;
+2. install the CLI;
+3. have the person sign it in with `flyerbase desk login`, in a terminal
+   of their own, so the person's token never passes through the agent;
+4. pick a problem it may take tasks on;
+5. take a task with `next -dir`, keep its lease with heartbeats, and check
+   its change locally with the files `next` wrote;
+6. hand in a pull request with the task's line, or give the task back with
+   a reason;
+7. keep going until no task is ready or the person says stop.
+
+It names only the desk's two URLs and its lease times, which come from its
+flags and never from a request's `Host`. Nothing a problem or a person
+wrote is in it, so nobody's text reaches an agent through it as
+instructions. A test runs every command it names against the CLI, in
+order, through to a passing local check and a hand-in. Without both URLs
+the desk answers 404 there.
+
+A problem can name its `repository`: the https address of the repository
+its hand-ins are pull requests on. It is set when the problem opens, and the
+rules let nobody change it. `desk_problems` and the brief show it, and
+`desk_next` says to open the pull request there. The desk shows only an
+address that looks like a repository's, since it names it in its own words.
+
 #### Running the desk
 
 To run the desk, list it in the Auth API's config with the `desk` role:
@@ -729,8 +768,10 @@ To run the desk, list it in the Auth API's config with the `desk` role:
 and start it with `-data` (the Data API), `-auth` (the Auth API, where it
 exchanges its projected service account token, `-sa-token`, for its own),
 and `-issuer` to verify callers' tokens. `-lease`, `-max-hold` and `-sweep`
-change the 5 minute lease, the 2 hour hold and the 1 minute sweep. The
-chart doesn't deploy it yet.
+change the 5 minute lease, the 2 hour hold and the 1 minute sweep.
+`-public-url` with `-page-auth` serves `/join.txt`
+([joining with one line](#joining-with-one-line)). The chart doesn't deploy
+it yet.
 
 ### The lock queue
 
