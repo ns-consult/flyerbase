@@ -244,60 +244,65 @@ type AssistantCheck struct {
 	Note         string      `json:"note,omitempty"`
 }
 
-// assist puts a lock assistant's attack on the card, once its record holds
-// together and is on this spec version, and returns the fakes to run: the
-// given ones, then the attack's.
-func (c *Card) assist(r AttackRecord, spec Loaded, fakes []Fake) ([]Fake, error) {
-	a, err := r.Open()
-	if err != nil {
-		return nil, err
-	}
-	if r.SpecHash != spec.SHA256 {
-		return nil, fmt.Errorf("%w: attack %s is on spec version %s, not %s", ErrAttack, r.ID, short(r.SpecHash), short(spec.SHA256))
-	}
+// assist puts the lock assistants' attacks on the card, once each record
+// holds together, names its attack and is on this spec version, and
+// returns the fakes to run: the given ones, then each attack's, which
+// carry the attack's id.
+func (c *Card) assist(records []AttackRecord, spec Loaded, fakes []Fake) ([]Fake, error) {
 	out := slices.Clone(fakes)
-	for _, f := range a.Fakes {
-		if slices.ContainsFunc(out, func(g Fake) bool { return g.Name == f.Name }) {
-			return nil, fmt.Errorf("%w: two fakes are named %s", ErrAttack, f.Name)
+	for _, r := range records {
+		switch {
+		case r.ID == "":
+			return nil, fmt.Errorf("%w: an attack has no id; give its record as flyerbase desk attack -json prints it", ErrAttack)
+		case slices.ContainsFunc(c.Assistants, func(a AssistantCheck) bool { return a.Attack == r.ID }):
+			return nil, fmt.Errorf("%w: attack %s is given twice", ErrAttack, r.ID)
 		}
-		out = append(out, Fake{Name: f.Name, Patch: []byte(f.Patch)})
+		a, err := r.Open()
+		if err != nil {
+			return nil, err
+		}
+		if r.SpecHash != spec.SHA256 {
+			return nil, fmt.Errorf("%w: attack %s is on spec version %s, not %s", ErrAttack, r.ID, short(r.SpecHash), short(spec.SHA256))
+		}
+		for _, f := range a.Fakes {
+			out = append(out, Fake{Name: f.Name, Patch: []byte(f.Patch), Attack: r.ID})
+		}
+		c.Assistants = append(c.Assistants, AssistantCheck{Attack: r.ID, Hash: r.Hash, Agent: r.Assistant, Person: r.Person,
+			Model: r.Model, Family: ModelFamily(r.Model), WriterModel: r.WriterModel, WriterFamily: ModelFamily(r.WriterModel),
+			Flags: a.Flags, Risk: a.Risk, Note: a.Note})
 	}
-	c.Assistant = &AssistantCheck{Attack: r.ID, Hash: r.Hash, Agent: r.Assistant, Person: r.Person, Model: r.Model,
-		Family: ModelFamily(r.Model), WriterModel: r.WriterModel, WriterFamily: ModelFamily(r.WriterModel),
-		Flags: a.Flags, Risk: a.Risk, Note: a.Note}
 	return out, nil
 }
 
-// assistantFindings are what the lock assistant's attack adds to the card:
-// a finding that blocks the lock if the assistant is of the writer's model
-// family, one that says so if either family isn't known, and each flag
-// with its fix. A flag, or the assistant's own high rating, makes the card
-// high risk, so its tests are read before it is locked.
+// assistantFindings are what the lock assistants' attacks add to the card,
+// for each assistant: a finding that blocks the lock if it is of the
+// writer's model family, one that says so if either family isn't known,
+// and each flag with its fix. A flag, or an assistant's own high rating,
+// makes the card high risk, so its tests are read before it is locked.
 func (c *Card) assistantFindings() []Finding {
-	a := c.Assistant
-	if a == nil {
-		return nil
-	}
 	var out []Finding
-	switch {
-	case a.Family != "" && a.Family == a.WriterFamily:
-		out = append(out, Finding{Kind: FindSameFamily, Blocks: true, Subject: a.Agent,
-			Detail: fmt.Sprintf("The lock assistant runs %s, of the same model family (%s) as the spec's writer, so it shares the writer's blind spots.", a.Model, a.Family),
-			Fix:    "Have a lock assistant of another model family attack the spec."})
-	case a.Family == "" || a.WriterFamily == "":
-		out = append(out, Finding{Kind: FindFamilyUnknown, Subject: a.Agent, Detail: familyUnknown(a),
-			Fix: "Write and attack specs with agents that declare their models; a house agent's revision can name its model, as in planner-claude-sonnet-5."})
-	}
-	var subjects []string
-	for _, f := range a.Flags {
-		out = append(out, Finding{Kind: FindAssistantFlag, Subject: f.Subject, Detail: f.Why, Fix: f.Fix})
-		subjects = append(subjects, f.Subject)
-	}
-	if len(subjects) > 0 {
-		c.raise(fmt.Sprintf("the lock assistant flagged %s", listSome(subjects, 3)))
-	}
-	if a.Risk != nil && a.Risk.Level == RiskHigh {
-		c.raise("the lock assistant rates it high risk: " + a.Risk.Why)
+	for i := range c.Assistants {
+		a := &c.Assistants[i]
+		switch {
+		case a.Family != "" && a.Family == a.WriterFamily:
+			out = append(out, Finding{Kind: FindSameFamily, Blocks: true, Subject: a.Agent,
+				Detail: fmt.Sprintf("Lock assistant %s runs %s, of the same model family (%s) as the spec's writer, so it shares the writer's blind spots.", a.Agent, a.Model, a.Family),
+				Fix:    "Have a lock assistant of another model family attack the spec."})
+		case a.Family == "" || a.WriterFamily == "":
+			out = append(out, Finding{Kind: FindFamilyUnknown, Subject: a.Agent, Detail: familyUnknown(a),
+				Fix: "Write and attack specs with agents that declare their models; a house agent's revision can name its model, as in planner-claude-sonnet-5."})
+		}
+		var subjects []string
+		for _, f := range a.Flags {
+			out = append(out, Finding{Kind: FindAssistantFlag, Subject: f.Subject, Detail: f.Why, Fix: f.Fix})
+			subjects = append(subjects, f.Subject)
+		}
+		if len(subjects) > 0 {
+			c.raise(fmt.Sprintf("lock assistant %s flagged %s", a.Agent, listSome(subjects, 3)))
+		}
+		if a.Risk != nil && a.Risk.Level == RiskHigh {
+			c.raise(fmt.Sprintf("lock assistant %s rates it high risk: %s", a.Agent, a.Risk.Why))
+		}
 	}
 	return out
 }

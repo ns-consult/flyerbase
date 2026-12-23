@@ -498,11 +498,14 @@ gate refuses before any test runs, is pointed out too: it says little about
 the task's own tests. Whoever writes the spec can bring fakes with `-fake`, and
 `-attack FILE` adds a [lock assistant](#the-lock-assistant)'s attack, as
 `flyerbase desk attack -json` prints it: its fakes run after the others,
-its flags go on the card as findings, each with its fix, and the card says
-who made the attack and on which models. A flag, or the assistant rating the
-spec high risk, makes the card high risk, so its tests are read before it is
-locked. An attack on another version of the spec, or whose body doesn't
-match its hash, stops the check.
+each named after the attack, as in `s-t5-3b4c9d1e2f70a1b2/stub`, its flags
+go on the card as findings, each with its fix, and the card says who made
+the attack and on which models. Give `-attack` once for each attack on the
+spec, since a card checked with only some of them would hide what the
+others found. A flag, or an assistant rating the spec high risk, makes the
+card high risk, so its tests are read before it is locked. An attack on
+another version of the spec, one whose body doesn't match its hash, and one
+given twice stop the check.
 
 The card maps each done-when clause to its tests, and rates the allowed
 paths' risk: high when a hand-in could change auth, rules, erasure, billing,
@@ -520,15 +523,15 @@ Each finding comes with a one-line suggested fix:
 | `flaky` | yes | A test or package gave different results across the runs. |
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
 | `fake-passes` | yes | A fake passes every gate. |
-| `same-family` | yes | The lock assistant runs a model of the same family as the spec's writer. |
+| `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake. |
 | `fake-untested` | no | A fake was refused before any test ran. |
 | `no-fakes` | no | No fakes were tried. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
-| `family-unknown` | no | The writer's model, or the lock assistant's, names no family the checker knows, so nothing shows they differ. |
-| `assistant-flag` | no | The lock assistant flags a test, a test file or a clause as weak; its fix is the assistant's. |
+| `family-unknown` | no | The writer's model, or a lock assistant's, names no family the checker knows, so nothing shows they differ. |
+| `assistant-flag` | no | A lock assistant flags a test, a test file or a clause as weak; its fix is the assistant's. |
 
 The card is JSON, and a one-screen summary goes to stderr:
 
