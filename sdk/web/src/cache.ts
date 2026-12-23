@@ -30,6 +30,13 @@ export interface PendingWrite {
    * pending write to the same path produces. Undefined sends none.
    */
   ifVersion?: number | "previous";
+  /**
+   * The write's idempotency key, sent as Idempotency-Key. Every attempt
+   * sends the same one, so a write whose first attempt did commit (its
+   * answer lost on the way) is not applied again. The server remembers keys
+   * for two minutes.
+   */
+  key?: string;
 }
 
 /**
