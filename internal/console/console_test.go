@@ -312,3 +312,20 @@ func TestPage(t *testing.T) {
 		}
 	}
 }
+
+// A task the verifier sent back keeps its earlier tries; the map shows the count.
+func TestBoardTaskAttempts(t *testing.T) {
+	ev, err := event.New(event.DocumentUpdated, "boards/t1", event.Origin{AuthType: "agent", AuthID: "v"}, event.DocumentData{New: map[string]any{
+		"topic": "Mixed-type order", "role": "build", "status": "open", "parent": "run-x", "dependsOn": []any{"t0"},
+		"verification": map[string]any{"verdict": "rejected", "agent": "v"},
+		"attempts":     []any{map[string]any{"verification": map[string]any{"verdict": "rejected"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(ev)
+	task, ok := boardTask(raw)
+	if !ok || task.Attempts != 1 || task.Verification["verdict"] != "rejected" || len(task.DependsOn) != 1 {
+		t.Fatalf("task = %+v, ok %v", task, ok)
+	}
+}

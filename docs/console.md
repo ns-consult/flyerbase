@@ -81,7 +81,22 @@ verifier's verdict and findings, and why a worker released it.
 
 ### The map
 
-The swarm page opens with a map of the work: one tile per task, grouped by
+The swarm page opens with a map of the work. A swarm with a lead or a
+verifier shows it as a **graph**; the **tiles** view, one button away, is
+the default for the rest.
+
+The graph draws the run the way it runs. The lead, the **orchestrator**, is
+on the left, with lines to the tasks it planned; tasks sit in columns by
+`dependsOn`, so work flows left to right. The **verifier** is on the right.
+Workers holding a task sit below it. Moving lines are work happening now:
+orange from a worker to its task, blue from a handed-in task to the
+verifier, and red from the verifier back to a task it rejected, marked
+"sent back, try 2" (the count comes from the task's `attempts`). A red
+dashed line from the orchestrator marks a task that needs you.
+
+![The graph: orchestrator, tasks in dependency order, verifier, and a task sent back](assets/console-graph.png)
+
+In the tiles view there is one tile per task, grouped by
 the area in its brief (`brief.area`), else by the goal it belongs to. A
 sentence on top says where things stand, such as "11 of 18 verified. 2 being
 worked, 2 being checked. 1 needs you. At this pace, about 17 min left." The
