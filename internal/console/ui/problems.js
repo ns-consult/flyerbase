@@ -72,7 +72,7 @@ function problemLines(p, o) {
   if (w.person) out.push(`${w.person} ${w.person === 1 ? "is" : "are"} ready for a person to lock.`);
   if (w.check) out.push(w.assistantDown ? "The lock assistant, which tries to break new tests first, isn't running."
     : `${w.check === waiting ? "Their" : `For ${w.check}, the`} tests are being checked first.`);
-  if (w.fix) out.push(`${w.fix} can't be locked until ${w.fix === 1 ? "its tests are" : "their tests are"} fixed.`);
+  if (w.fix) out.push(`${w.fix} need${w.fix === 1 ? "s" : ""} better tests before anyone can lock ${w.fix === 1 ? "it" : "them"}. That is the planner's turn, not a person's.`);
   return out;
 }
 
@@ -96,7 +96,15 @@ function problemCard(p, o) {
       el("span", { class: "go", text: "Open the live map" })));
 }
 
+// withoutIds drops the spec ids from the desk's words: a task has one newest
+// spec, and a fake fix goes by its short name.
+function withoutIds(s) {
+  return String(s || "").replace(/[\w-]+-[0-9a-f]{16}\//g, "").replace(/,? [\w-]+-[0-9a-f]{16}\b,?/g, "");
+}
+
 // problemNeeds lists what a problem needs from a person, for the inbox.
+// Drafting a spec, or a better one than its card blocked, is the
+// planner's: the problem's card says so instead.
 function problemNeeds(p, o) {
   if (p.error) return [];
   const w = waitingOn(p, o), title = p.title || p.id, out = [];
@@ -110,8 +118,8 @@ function problemNeeds(p, o) {
       meta: "flyerbase-lock-assistant is down", href: "#/services", action: "See the services" });
   }
   for (const t of p.status.tasks || []) {
-    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting");
-    if (a) out.push({ kind: "task", rank: 0, title: `${t.title || t.task} needs a person`, body: [a.detail, a.fix].filter(Boolean).join(" "), meta: title, href: problemHref(p), action: "Open the map" });
+    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.reason !== "no-spec");
+    if (a) out.push({ kind: "task", rank: 0, title: `${t.title || t.task} needs a person`, body: withoutIds([a.detail, a.fix].filter(Boolean).join(" ")), meta: title, href: problemHref(p), action: "Open the map" });
   }
   return out;
 }

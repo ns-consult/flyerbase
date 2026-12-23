@@ -132,7 +132,7 @@ async function pageOverview() {
   for (const s of o.services) counts[s.state] = (counts[s.state] || 0) + 1;
   show(
     el("h1", { text: "Overview" }),
-    el("p", { class: "sub", text: `Project ${o.project}, env ${o.env}, namespace ${o.namespace}` }),
+    el("p", { class: "sub", text: `Project ${o.project}, env ${o.env}` + (o.namespace ? `, namespace ${o.namespace}` : "") }),
     errors(o.errors),
     inbox,
     el("h2", { text: "Swarms" }),

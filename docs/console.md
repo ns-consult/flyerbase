@@ -290,8 +290,10 @@ No agent starts an item before a person locks its tests, so the card says who
 is next: a person, when tests are ready to lock, or the lock assistant and
 the spec check, which go first. "Needs you" lists tests ready to lock, items
 that need a person, and a lock assistant that isn't running while new tests
-wait for it. The cards read the desk again every 20 seconds, with the owner's
-token when they are signed in, and as a guest otherwise.
+wait for it. Tests that their card blocks aren't listed there, since a new
+version is the planner's to draft; the problem's card counts them. The cards
+read the desk again every 20 seconds, with the owner's token when they are
+signed in, and as a guest otherwise.
 
 ![The roadmap beside the swarms](assets/console-problems.png)
 
