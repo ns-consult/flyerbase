@@ -198,6 +198,10 @@ func TestQueryWithoutPlannerRejects(t *testing.T) {
 	if st != 403 {
 		t.Fatalf("%d %v", st, out)
 	}
+	// Aggregations cannot check documents one by one, so they need a planner.
+	if st, out := f.aggregate(t, "alice", map[string]any{"collection": "posts", "aggregations": []any{map[string]any{"op": "count"}}}); st != 403 {
+		t.Fatalf("aggregate without a planner: %d %v", st, out)
+	}
 }
 
 func TestCollectionGroupQuery(t *testing.T) {
@@ -250,5 +254,72 @@ func TestCollectionGroupQuery(t *testing.T) {
 		if st, out := f.query(t, "alice", q); st != 400 {
 			t.Errorf("%v: %d %v", q, st, out)
 		}
+	}
+}
+
+func (f fixture) aggregate(t *testing.T, who string, body any) (int, map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", f.srv.URL+"/v1/aggregate", bytes.NewReader(b))
+	if who != "" {
+		req.Header.Set(PayloadHeader, token(Claims{Sub: who}))
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var out map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	return res.StatusCode, out
+}
+
+// TestAggregateThroughAPI: count over HTTP, narrowed by the rules as a
+// query is (#321).
+func TestAggregateThroughAPI(t *testing.T) {
+	f := setup(t)
+	var last float64
+	for _, c := range []struct {
+		who, id string
+		pub     bool
+	}{{"alice", "a1", false}, {"alice", "a2", false}, {"bob", "b1", false}, {"bob", "b2", true}} {
+		st, out := f.do(t, call{who: c.who, method: "POST", path: "posts/" + c.id, body: post(c.who, "private", c.pub)})
+		if st != 201 {
+			t.Fatalf("%d %v", st, out)
+		}
+		last = out["version"].(float64)
+	}
+	// Without a limit, the rules' page cap (context has limit && ...) refuses
+	// the count, as Firestore's request.query.limit would.
+	if st, out := f.aggregate(t, "alice", map[string]any{"collection": "posts", "minVersion": last,
+		"aggregations": []any{map[string]any{"op": "count"}}}); st != 403 {
+		t.Fatalf("%d %v", st, out)
+	}
+	// Alice may list her own posts and published ones: 3 of 4.
+	st, out := f.aggregate(t, "alice", map[string]any{"collection": "posts", "limit": 50,
+		"aggregations": []any{map[string]any{"alias": "n", "op": "count"}, map[string]any{"op": "count", "upTo": 2}}})
+	if st != 200 || out["readAt"].(float64) < last {
+		t.Fatalf("%d %v", st, out)
+	}
+	if r := out["result"].(map[string]any); r["n"] != 3.0 || r["aggregate_1"] != 2.0 {
+		t.Fatalf("%v", out)
+	}
+	st, out = f.aggregate(t, "alice", map[string]any{"collection": "posts", "limit": 50,
+		"where":        []any{map[string]any{"or": []any{map[string]any{"field": "owner", "op": "==", "value": "bob"}, map[string]any{"field": "__name__", "op": "==", "value": "a1"}}}},
+		"aggregations": []any{map[string]any{"alias": "n", "op": "count"}, map[string]any{"alias": "s", "op": "sum", "field": "owner"}}})
+	if st != 200 || out["result"].(map[string]any)["n"] != 2.0 || out["result"].(map[string]any)["s"] != 0.0 {
+		t.Fatalf("%d %v", st, out)
+	}
+	for _, body := range []map[string]any{
+		{"collection": "posts"},
+		{"collection": "posts", "aggregations": []any{map[string]any{"op": "max", "field": "x"}}},
+		{"collection": "posts", "aggregations": []any{map[string]any{"op": "count"}}, "limit": -1},
+	} {
+		if st, out := f.aggregate(t, "alice", body); st != 400 {
+			t.Errorf("%v: %d %v", body, st, out)
+		}
+	}
+	if st, out := f.aggregate(t, "alice", map[string]any{"collection": "tasks", "limit": 10, "aggregations": []any{map[string]any{"op": "count"}}}); st != 403 {
+		t.Errorf("%d %v", st, out)
 	}
 }
