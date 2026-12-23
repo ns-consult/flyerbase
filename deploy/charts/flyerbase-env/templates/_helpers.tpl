@@ -74,6 +74,14 @@ securityContext:
 {{- end -}}
 {{- end -}}
 
+{{/* How long the service account token of a worker lives that gets this many
+graceSeconds to finish. The kubelet renews a token when a fifth of its life
+is left, and no more once the pod is told to stop, so that fifth has to
+cover the grace. */}}
+{{- define "fb.graceTokenSeconds" -}}
+{{- max 3600 (mul 6 (add (int64 .) 30)) -}}
+{{- end -}}
+
 {{/* Pod annotations for Prometheus (deploy/observability/prometheus): the
 port that serves /metrics. */}}
 {{- define "fb.scrape" -}}

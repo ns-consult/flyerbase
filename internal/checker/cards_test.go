@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -405,6 +406,42 @@ func TestWorkerRun(t *testing.T) {
 	w.statusIs("t1", "done")
 	cancel()
 	<-done
+}
+
+// A checker that is told to stop finishes the check it is on, records what
+// came of it, and takes no other. Without the time to, it leaves the check
+// to the next one.
+func TestWorkerStops(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		grace time.Duration
+		done  int
+	}{{"finishes", time.Minute, 1}, {"is cut off", 0, 0}} {
+		t.Run(c.name, func(t *testing.T) {
+			w, s := cardsWorld(t)
+			w.worker.Grace = c.grace
+			w.write(olivia, create("tasks/t3", map[string]any{"problem": "p1", "title": "Double, a third time", "contentHash": sha("t3"),
+				"status": "open", "createdAt": w.stamp(6)}))
+			w.spec("t3", "s3", specBody("t3", ""))
+			for n := 1; n <= 2; n++ {
+				pullRequest(t, w.remote, n, rightDouble)
+				w.handin(alice, fmt.Sprintf("h%d", n), "t1", specBody("t1", sha(holdoutBody("t1"))), pr(n), 10*n)
+				w.attack(reviewer, fmt.Sprintf("s%d", n+1), map[string]string{"plus-one": wrongDouble})
+			}
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			w.runner.before = func(Job) error { stop(); return nil }
+			if n, err := w.worker.Once(ctx); n != c.done || !errors.Is(err, context.Canceled) || w.runner.count() != 1 {
+				t.Errorf("hand-ins: %d verdicts, %v, after %d checks", n, err, w.runner.count())
+			}
+			ctx, stop = context.WithCancel(context.Background())
+			defer stop()
+			s.check = func(j SpecJob) (*problems.Card, error) { stop(); return madeUp(j), nil }
+			if n, err := w.worker.Cards(ctx); n != c.done || !errors.Is(err, context.Canceled) || s.count() != 1 {
+				t.Errorf("specs: %d cards, %v, after %d checks", n, err, s.count())
+			}
+		})
+	}
 }
 
 // A card another checker wrote first stands, and this one forgets the

@@ -25,13 +25,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/checker"
 	"github.com/ns-consult/flyerbase/internal/checker/checkflags"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/lockassist"
 	"github.com/ns-consult/flyerbase/internal/mcpclient"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -53,7 +52,7 @@ type config struct {
 	model, session                              string
 	rounds, specTokens, answerTokens            int
 	codeBytes, parallel                         int
-	poll                                        time.Duration
+	poll, grace                                 time.Duration
 	once                                        bool
 }
 
@@ -77,6 +76,7 @@ func parse(args []string) (config, error) {
 	fs.IntVar(&c.codeBytes, "code-bytes", lockassist.DefaultCodeBytes, "how much of the code a spec is about the model sees")
 	fs.IntVar(&c.parallel, "parallel", 1, "how many fakes to try at a time")
 	fs.DurationVar(&c.poll, "poll", time.Minute, "time between looks for specs to attack")
+	fs.DurationVar(&c.grace, "grace", 0, "how long the spec in progress may go on once the assistant is told to stop (SIGTERM); 0 cuts it off, and what it has cost is lost")
 	fs.BoolVar(&c.once, "once", false, "attack the specs waiting now, print how many attacks were recorded, and exit")
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -98,6 +98,8 @@ func parse(args []string) (config, error) {
 	case min(c.rounds, c.specTokens, c.answerTokens, c.codeBytes, c.parallel) <= 0 || c.poll <= 0:
 		return c, fmt.Errorf("-rounds %d, -spec-tokens %d, -answer-tokens %d, -code-bytes %d, -parallel %d and -poll %s must be positive",
 			c.rounds, c.specTokens, c.answerTokens, c.codeBytes, c.parallel, c.poll)
+	case c.grace < 0:
+		return c, fmt.Errorf("-grace %s can't be negative", c.grace)
 	}
 	if len(c.tasks) == 1 && c.tasks[0] == "all" {
 		c.tasks = nil
@@ -144,6 +146,7 @@ func assistant(c config, r checker.FakeRunner) *lockassist.Assistant {
 		AnswerTokens: c.answerTokens,
 		CodeBytes:    c.codeBytes,
 		Parallel:     c.parallel,
+		Grace:        c.grace,
 	}
 }
 
@@ -159,7 +162,7 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := drain.Signals()
 	defer stop()
 	r, err := c.checks.Runner()
 	if err != nil {
@@ -173,7 +176,7 @@ func run(args []string, stdout io.Writer) error {
 			word = "attack"
 		}
 		_, _ = fmt.Fprintf(stdout, "recorded %d %s\n", n, word)
-		return err
+		return errors.Join(err, ctx.Err())
 	}
 	shutdown, err := telemetry.Setup(ctx, name)
 	if err != nil {
@@ -181,28 +184,7 @@ func run(args []string, stdout io.Writer) error {
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 	srv := &http.Server{Addr: c.addr, Handler: handler(), ReadHeaderTimeout: 5 * time.Second}
-	errc := make(chan error, 1)
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errc <- err
-		}
-	}()
-	done := make(chan struct{})
-	go func() { defer close(done); a.Run(ctx, c.poll) }()
 	slog.Info("attacking specs", "addr", c.addr, "desk", c.deskURL, "problems", c.problems, "tasks", c.tasks, "model", c.model,
-		"specTokens", c.specTokens, "repository", c.checks.Repo.URL, "branch", c.checks.Repo.Branch, "poll", c.poll)
-	select {
-	case <-ctx.Done():
-	case err := <-errc:
-		return err
-	}
-	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	err = srv.Shutdown(sctx)
-	// The fakes it was trying hold sandbox pods, which it gives back.
-	select {
-	case <-done:
-	case <-sctx.Done():
-	}
-	return err
+		"specTokens", c.specTokens, "repository", c.checks.Repo.URL, "branch", c.checks.Repo.Branch, "poll", c.poll, "grace", c.grace)
+	return drain.Serve(ctx, srv, c.grace+checkflags.WrapUp, func() { a.Run(ctx, c.poll) })
 }

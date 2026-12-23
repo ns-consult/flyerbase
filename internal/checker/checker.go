@@ -42,6 +42,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
@@ -84,8 +85,12 @@ type Worker struct {
 	// tried again, doubled on each failure up to an hour: a minute by
 	// default.
 	Retry time.Duration
-	// Log logs each verdict and each hand-in that couldn't be checked:
-	// slog.Default() by default.
+	// Grace is how long the check it is on may go on once the context of
+	// Run, Once or Cards has ended. With none, the check is cut off, and
+	// the next checker starts it from the beginning.
+	Grace time.Duration
+	// Log logs each check, each verdict and each hand-in that couldn't be
+	// checked: slog.Default() by default.
 	Log *slog.Logger
 	// Now is the clock: time.Now by default.
 	Now func() time.Time
@@ -105,6 +110,8 @@ type retry struct {
 // run is logged and tried again later; the error is the first problem
 // that couldn't be read at all.
 func (w *Worker) Once(ctx context.Context) (int, error) {
+	work, cancel := drain.Context(ctx, w.Grace)
+	defer cancel()
 	recorded := 0
 	for _, p := range w.Problems {
 		todo, err := w.pending(ctx, p)
@@ -118,7 +125,8 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 			if !w.due(h.Path) {
 				continue
 			}
-			ok, err := w.check(ctx, h)
+			w.log().InfoContext(ctx, "checking a hand-in", "handin", h.Path, "task", str(h.Data, "task"))
+			ok, err := w.check(work, h)
 			switch {
 			case err != nil:
 				n := w.failed(h.Path)
@@ -135,7 +143,8 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 }
 
 // Run checks hand-ins, writes the lock cards specs wait for and marks the
-// tasks whose work has merged, every interval until ctx ends.
+// tasks whose work has merged, every interval until ctx ends and the check
+// it is on then is done, or Grace is over.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	for {
 		if n, err := w.Once(ctx); err != nil && ctx.Err() == nil {
@@ -167,6 +176,8 @@ func (w *Worker) Cards(ctx context.Context) (int, error) {
 	if w.Specs == nil {
 		return 0, nil
 	}
+	work, cancel := drain.Context(ctx, w.Grace)
+	defer cancel()
 	written := 0
 	d := &desk.Desk{Data: w.Data}
 	for _, p := range w.Problems {
@@ -181,7 +192,8 @@ func (w *Worker) Cards(ctx context.Context) (int, error) {
 			if !w.due(cw.Spec.Path) {
 				continue
 			}
-			ok, err := w.card(ctx, p, cw)
+			w.log().InfoContext(ctx, "checking a spec", "spec", cw.Spec.Path, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks))
+			ok, err := w.card(work, p, cw)
 			switch {
 			case err != nil:
 				n := w.failed(cw.Spec.Path)
