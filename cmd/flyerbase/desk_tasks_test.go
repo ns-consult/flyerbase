@@ -27,6 +27,9 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			st.Tasks = []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen,
 				Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
 			return nil, st, nil
+		case "planning":
+			st.Summary = &desk.Summary{Text: "Planning the first tasks.", Agent: "house", At: at.Add(-10 * time.Second)}
+			return nil, st, nil
 		default:
 			return nil, st, nil
 		}
@@ -48,6 +51,7 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			}
 		}
 		st.Tokens, st.Budget, st.Forecast = 12345, 15000, desk.Forecast{Left: 3, Done: 1, Need: 2}
+		st.Summary = &desk.Summary{Text: "Squares are in.\nDoubles \x1b[2Jcome next.", Agent: "house", Model: "gpt-\x1b5.1", At: at.Add(-85 * time.Minute)}
 		st.Attention = []desk.Attention{{Reason: desk.NeedsBudgetLow, Detail: "The problem has spent 82% of its \x1b[0mbudget.",
 			Fix: "Raise the problem's budget."}}
 		return nil, st, nil
@@ -65,7 +69,8 @@ func TestDeskTasks(t *testing.T) {
 	}
 	for _, re := range []string{
 		`(?m)^Problem pilot \(Flyerbase \x{FFFD}\[2Jroadmap\): 1 waiting for a lock, 2 leased, 1 merged\. 1 needs a person\. 12,345 of 15,000 tokens spent\.\n` +
-			`Forecast: 3 tasks left; a forecast comes once 2 more are done\.$`,
+			`Forecast: 3 tasks left; a forecast comes once 2 more are done\.\n` +
+			`Summary by house, gpt-\x{FFFD}5\.1, 1h25m ago:\n  Squares are in\.\n  Doubles \x{FFFD}\[2Jcome next\.\n\nSTATE `,
 		`(?m)^STATE +TASK +AREA +HOLDER +ATTEMPTS +TOKENS +TITLE$`,
 		`(?m)^leased +t1 +calc +alice \(own\) +1 +12,345 +Add \x{FFFD}\[31mdouble$`,
 		`(?m)^waiting-for-lock +t2 +- +- +0 +- +Halve$`,
@@ -95,6 +100,9 @@ func TestDeskTasks(t *testing.T) {
 	}
 	if out := w.must("tasks", "-problem", "quiet"); out != "Problem quiet has no tasks yet.\n" {
 		t.Fatalf("no tasks: %q", out)
+	}
+	if out := w.must("tasks", "-problem", "planning"); out != "Problem planning has no tasks yet.\nSummary by house, under a minute ago:\n  Planning the first tasks.\n" {
+		t.Fatalf("no tasks, but a summary: %q", out)
 	}
 	if _, _, err := w.run("tasks"); err == nil || !strings.Contains(err.Error(), "-problem is required") {
 		t.Fatalf("no problem: %v", err)

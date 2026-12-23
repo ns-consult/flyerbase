@@ -9,7 +9,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
-// The thirteen contracts compile, the committed values are current, and the
+// The fourteen contracts compile, the committed values are current, and the
 // rules files they generate load with the release's schema as one strict
 // ruleset, the way flyerbase-rules loads them.
 func TestContracts(t *testing.T) {
@@ -17,8 +17,8 @@ func TestContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) != 13 {
-		t.Fatalf("%d contracts, want 13", len(cs))
+	if len(cs) != 14 {
+		t.Fatalf("%d contracts, want 14", len(cs))
 	}
 	res, err := contract.Compile(cs)
 	if err != nil {
@@ -39,7 +39,7 @@ func TestContracts(t *testing.T) {
 	for coll, typ := range map[string]string{
 		"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock", "cards": "Card", "attacks": "Attack", "holders": "Holder",
 		"leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict", "holdouts": "Holdout",
-		"holdoutRuns": "HoldoutRun",
+		"holdoutRuns": "HoldoutRun", "summaries": "Summary",
 	} {
 		if res.Values.Data.Types[coll] != typ {
 			t.Errorf("data.types.%s = %q, want %s", coll, res.Values.Data.Types[coll], typ)

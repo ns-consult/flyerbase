@@ -94,6 +94,9 @@ type Status struct {
 	// Forecast is when the tasks left might be done, and what they might
 	// take.
 	Forecast Forecast `json:"forecast"`
+	// Summary is where the problem stands, in the newest summary from one
+	// of its house agents, with who wrote it and when.
+	Summary *Summary `json:"summary,omitempty"`
 	// Tasks are the problem's tasks, oldest first.
 	Tasks []TaskStatus `json:"tasks"`
 	// At is when the desk read it.
@@ -273,6 +276,9 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	})
 	st.Forecast = forecast(st.Tasks, now)
 	st.Attention = budgetAttention(st.Tokens, p.budget, st.Forecast)
+	if st.Summary, err = d.summary(ctx, p); err != nil {
+		return Status{}, err
+	}
 	return st, nil
 }
 

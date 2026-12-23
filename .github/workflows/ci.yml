@@ -94,6 +94,15 @@ jobs:
             echo "FLYERBASE_FAULTS_RANDOM=2" >> "$GITHUB_ENV"
           fi
       - run: go test -race ./...
+      # The access rules must keep blocking the known boundary attacks
+      # (cross-user read and delete, self-publish, forged owner). The suite
+      # plants a marker on a throwaway install, replays each attack and a
+      # verifier confirms every one was blocked (docs/redteam.md). This runs
+      # on every build; a new model's review adds to the suite over time.
+      - name: Access rules hold against known boundary attacks
+        env:
+          REDTEAM_PG: ${{ env.FLYERBASE_TEST_PG }}
+        run: FLYERBASE_REDTEAM_TARGET="$PWD/hack/redteam-local.sh" go test -count=1 -run TestRealInstallHolds ./internal/redteam
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0

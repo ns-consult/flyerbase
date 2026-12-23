@@ -1,6 +1,7 @@
 package projection
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/nulchar"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -642,8 +644,18 @@ func (b *batch) add(subj string, raw []byte, seq uint64) error {
 		}
 	}
 	deleted := event.Removes(ev.Type)
+	docPath = nulchar.Clean(docPath)
 	var doc, types *string
 	if !deleted {
+		if bytes.Contains(ev.Data, []byte(`\u0000`)) {
+			// Postgres can't store a NUL, and refusing the event would stop
+			// the projection here for good.
+			data.New, _ = nulchar.CleanValue(data.New).(map[string]any)
+			for f, t := range data.Types {
+				delete(data.Types, f)
+				data.Types[nulchar.Clean(f)] = t
+			}
+		}
 		j, err := json.Marshal(data.New)
 		if err != nil {
 			return err

@@ -55,6 +55,14 @@ func canReview(scopes []string) bool {
 		(slices.Contains(scopes, "problems:read") && slices.Contains(scopes, "problems:review"))
 }
 
+// canSummarize says whether an agent's scopes let it post a problem's
+// summary, as the agent that leads it: desk, or both problems:read and
+// problems:plan, the scope that plans its tasks.
+func canSummarize(scopes []string) bool {
+	return slices.Contains(scopes, "desk") ||
+		(slices.Contains(scopes, "problems:read") && slices.Contains(scopes, "problems:plan"))
+}
+
 // forwarded are the request headers that calls made as the caller pass on
 // to the Data API: its credentials and the cause of its writes.
 var forwarded = []string{"Authorization", caller.PayloadHeader,
@@ -67,7 +75,8 @@ var forwarded = []string{"Authorization", caller.PayloadHeader,
 // token on 401 (Claude Code's headersHelper does) retries with it. A
 // request with no token is a guest's. Only a person signed in as
 // themselves is offered desk_confirm: agents never lock, so their tools
-// don't list it. People aren't offered the lock assistant's tools.
+// don't list it. People aren't offered the lock assistant's tools, or
+// desk_summary, which is a house agent's.
 func (s *Server) Handler() http.Handler {
 	forAgents, forPeople := s.mcpServer(false), s.mcpServer(true)
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
@@ -101,6 +110,8 @@ const (
 	// The lock assistant's tools.
 	ToolReviewNext = "desk_review_next"
 	ToolAttack     = "desk_attack"
+	// The tool of a house agent that leads a problem.
+	ToolSummary = "desk_summary"
 )
 
 // ProblemIn names a problem.
@@ -171,6 +182,12 @@ type AttackIn struct {
 	Note    string                `json:"note,omitempty" jsonschema:"anything else the person locking the spec should know, in a few sentences"`
 }
 
+// SummaryIn is a house agent's summary of where a problem stands.
+type SummaryIn struct {
+	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Text    string `json:"text" jsonschema:"where the problem stands, in a few plain sentences, at most 1000 characters in all"`
+}
+
 // ReviewOut is a spec to attack.
 type ReviewOut struct {
 	Review Review `json:"review"`
@@ -230,6 +247,7 @@ func (s *Server) instructions(people bool) string {
 5. If you can't finish, call desk_release with why and a note for whoever takes the task next.`, s.Desk.lease(), s.Desk.maxHold())
 	if !people {
 		text += "\nA lock assistant attacks specs before people lock them: desk_review_next gives it a spec and how to attack it, and desk_attack records its fakes and flags."
+		text += "\nA house agent that leads a problem says where it stands with desk_summary, for everyone who reads the problem."
 	}
 	return text
 }
@@ -333,6 +351,16 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				rec, err := s.Desk.Attack(ctx, s.as(req), a, in.Problem, in.Spec, atk)
 				return nil, rec, err
 			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolSummary,
+			Description: "As one of a problem's house agents, post where the problem stands, in a few plain sentences: what is done, what is in the way and what comes next. desk_status shows the newest one, with who wrote it and when, to everyone who can read the problem; on a public problem that is anyone. So leave out hand-ins the checker hasn't verified, and anything you know from outside the problem. Post a new one when things change, not at every step."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in SummaryIn) (*mcp.CallToolResult, Summary, error) {
+				c, err := s.leader(ctx, req)
+				if err != nil {
+					return nil, Summary{}, err
+				}
+				out, err := s.Desk.Summarize(ctx, s.as(req), c, in.Problem, in.Text)
+				return nil, out, err
+			})
 	}
 	if people {
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolConfirm,
@@ -369,6 +397,27 @@ func (s *Server) assistant(ctx context.Context, req *mcp.CallToolRequest) (Assis
 		return Assistant{}, ErrSignIn
 	}
 	return Assistant{}, fmt.Errorf("%w: the lock assistant is an agent; people lock specs with desk_confirm", ErrNotAllowed)
+}
+
+// leader is the caller as the agent that leads a problem and says where
+// it stands: an agent with the scopes to read problems and plan them.
+// Whether it is one of a given problem's house agents is the desk's to
+// say.
+func (s *Server) leader(ctx context.Context, req *mcp.CallToolRequest) (Caller, error) {
+	p, err := s.principal(ctx, req)
+	if err != nil {
+		return Caller{}, err
+	}
+	switch p.AuthType {
+	case event.AuthAgent:
+		if !canSummarize(p.Scopes) {
+			return Caller{}, fmt.Errorf("%w: agent %s needs the desk scope, or problems:read and problems:plan, to post a summary", ErrNotAllowed, p.ID)
+		}
+		return Caller{Person: p.Person(), Agent: p.ID, Model: p.AgentRev}, nil
+	case event.AuthUnauthenticated, event.AuthAnonymous:
+		return Caller{}, ErrSignIn
+	}
+	return Caller{}, fmt.Errorf("%w: a summary comes from one of the problem's house agents, not a %s caller", ErrNotAllowed, p.AuthType)
 }
 
 // person is the person the caller is or acts for, if any.

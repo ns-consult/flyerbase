@@ -682,6 +682,7 @@ Objective: Double returns twice its argument.
 | `desk_status` | Gives a problem's tasks as its map shows them ([the status feed](#the-status-feed)), to anyone who can read the problem. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
+| `desk_summary` | Posts where a problem stands, for one of its house agents ([the status feed](#the-status-feed)). Agents only. |
 
 These take tasks:
 
@@ -693,8 +694,8 @@ These take tasks:
 - a house agent, which works as itself.
 
 The `desk` scope lets an agent read problems, draft specs, hand in and
-attack specs as a lock assistant for its person. It never plans tasks or
-locks specs.
+attack specs as a lock assistant for its person, and post the summary of a
+problem that names it a house agent. It never plans tasks or locks specs.
 
 A hand-in is a pull request whose body names its task with a line
 `Task: problems/<problem>/<task>`. `desk_handin` writes it to `handins`
@@ -1098,10 +1099,23 @@ tasks give a wide range rather than a narrow one they can't back. The
 time between finishes already counts work done side by side, and idle
 days too.
 
+Its `summary` says where the problem stands, in a few sentences from the
+house agent that leads it: the `text`, the `agent` that wrote it, the
+`model` its token names, and when (`at`). A house agent posts one with
+`desk_summary`, or `flyerbase desk summary -problem P -text TEXT`, in at
+most 1,000 characters, with the `desk` scope or both `problems:read` and
+`problems:plan`. The desk writes it, and nobody edits it: a newer one takes
+its place. Whoever reads the problem reads it, on a public problem anyone,
+so the tool tells the agent to leave out hand-ins the checker hasn't
+verified and what it knows from outside the problem. Once the owner takes
+an agent off the problem's `houseAgents`, the feed skips its summaries.
+
 ```console
 $ flyerbase desk tasks -problem roadmap
 Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 1 needs a person. 41,200 of 50,000 tokens spent.
 Forecast: 3 tasks left; a forecast comes once 3 more are done.
+Summary by house, claude-opus-5, 25m ago:
+  The status feed is under way. The sandbox runner can start once its spec is locked.
 
 STATE             TASK  AREA      HOLDER       ATTEMPTS  TOKENS  TITLE
 leased            t1    problems  alice (own)  1         41,200  Status feed for the screens
@@ -1119,8 +1133,7 @@ Needs a person:
 ```
 
 `-json` prints the feed as the tool gives it. Still to come (issue #364):
-the lead's summary, and state changes pushed to the screens as they
-happen.
+state changes pushed to the screens as they happen.
 
 ### Reads that lag
 

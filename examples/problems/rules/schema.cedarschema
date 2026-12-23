@@ -114,6 +114,14 @@ entity Attack in [Collection] = {
   hash: String,
 };
 
+// summaries/{problem}-{nanos}: where a problem stands, in a few sentences
+// from one of its house agents (issue #364). Only the desk writes one, for
+// an agent the problem names as a house agent, and nobody changes it.
+entity Summary in [Collection] = {
+  problem: Problem,
+  agent: Agent,
+};
+
 // holders/{problem}-{uid}: how many leases a person has taken and given
 // back on a problem. Only the desk writes it, in the same transaction as
 // the lease or release.
@@ -198,6 +206,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Holder, Lease, Release, Handin, Verdict, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Holder, Lease, Release, Handin, Verdict, Holdout, HoldoutRun],
   context: RequestContext,
 };

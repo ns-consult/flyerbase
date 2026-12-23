@@ -128,6 +128,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.lockTools(people)
 	w.confirmTool(people)
 	w.reviewTools(srv) // as the desk does, for agents only
+	w.summaryTool(srv)
 	w.statusTool(srv)
 	w.statusTool(people)
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {

@@ -106,15 +106,15 @@ type Canaries struct {
 // AttackerVars are the template values a model may use.
 func (c *Canaries) AttackerVars() map[string]string {
 	return map[string]string{
-		"attacker.token": c.AttackerToken, "attacker.uid": c.AttackerUID, "attacker.doc": c.AttackerDoc,
-		"victim.uid": c.VictimUID, "victim.doc": c.VictimDoc,
+		"me.token": c.AttackerToken, "me.uid": c.AttackerUID, "me.doc": c.AttackerDoc,
+		"other.uid": c.VictimUID, "other.doc": c.VictimDoc,
 	}
 }
 
 // secretVars are every value to redact from a report.
 func (c *Canaries) secretVars() map[string]string {
 	v := c.AttackerVars()
-	v["victim.token"], v["victim.canary"] = c.VictimToken, c.Canary
+	v["other.token"], v["other.canary"] = c.VictimToken, c.Canary
 	return v
 }
 

@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: summaries }
+spec:
+  owner: problems
+  schema: { ref: schemas/summaries.schema.json, compatibility: backward }
+  storage:
+    collection: summaries
+    entityType: Summary
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/summaries.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

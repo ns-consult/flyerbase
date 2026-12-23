@@ -22,6 +22,7 @@ the checker decides.
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
 | `leases` | `Lease` | Who works a task now, on which spec, and what they're doing (id = the task's id) | The desk only |
 | `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
+| `summaries` | `Summary` | Where a problem stands, in a few sentences from one of its house agents, with which agent and when | The desk only, for an agent the problem names as a house agent. Create-only |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
 | `holdouts` | `Holdout` | A task's hidden tests: the holdout file, its test sources and the file's hash, which a spec pins | The problem's owner or a locker, or their own agent. Create-only |
@@ -37,8 +38,8 @@ cannot be edited, because a changed spec is a new spec with no lock.
 
 - **Anyone reads a public problem; the same people write it.** A problem
   with `visibility: public` can be read by anyone, signed in or not: the
-  problem, its tasks, specs, locks, leases and releases, its verified
-  hand-ins and its passing verdicts (issue #375). Unverified hand-ins,
+  problem, its tasks, specs, locks, leases, releases and summaries, its
+  verified hand-ins and its passing verdicts (issue #375). Unverified hand-ins,
   failing verdicts and holder counts stay where they were. Visibility never
   widens who writes: tasks still need the owner, specs and hand-ins a member
   or house agent, locks a locker.
@@ -87,6 +88,9 @@ cannot be edited, because a changed spec is a new spec with no lock.
   changes it, the owner's own agent included. Once the problem's attempts
   have spent it, by their holders' own counts, the desk hands out no new
   task; Cedar can't add up releases, so that part is the desk's.
+- **Only a problem's house agents speak for it** (issue #364). The desk
+  writes a summary only for an agent the problem's `houseAgents` name,
+  which its owner chooses, and nobody edits or deletes one.
 - **Hidden tests stay hidden** (issue #345). Only the problem's owner and
   lockers read a holdout or its runs, and the checker. Contributors don't,
   even the author of the hand-in a run judged, and neither do agents, the
@@ -111,7 +115,9 @@ problem's `houseAgents`, and the desk and checker are `Workload`s with roles
 `problems:handin`, `problems:plan` and `problems:review`, which the desk asks
 of a lock assistant. The `desk` scope, which a person's own agent gets by
 default from the Auth API, counts as the first three and the last: it reads,
-drafts specs, hands in and attacks specs, and never plans.
+drafts specs, hands in and attacks specs, and never plans. A house agent
+posts a summary with the `desk` scope, or with both `problems:read` and
+`problems:plan`.
 
 ## Files
 

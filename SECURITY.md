@@ -16,11 +16,15 @@ Include what you can of the following:
 - steps to reproduce, or a proof of concept,
 - the impact you expect.
 
-## Attacks by new models
+## Review by new models
 
-We also attack Flyerbase ourselves with each new frontier model, against a
-throwaway install (see [docs/redteam.md](docs/redteam.md)). Confirmed findings from
-those runs are published as issues labeled `redteam` as soon as they are confirmed.
+We keep a suite of boundary tests for our own access-control rules and run
+it on every build against a throwaway install (see
+[docs/redteam.md](docs/redteam.md)). We also probe each new frontier model
+on release to review the rules and add any gap it can demonstrate; as of
+2026-12 current models decline to drive this, so the suite runs on the
+maintainers' own cases in the meantime. Confirmed gaps are published as
+issues labeled `redteam` as soon as a verifier reproduces them.
 
 ## Supported versions
 
