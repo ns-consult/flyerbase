@@ -128,6 +128,15 @@ the temp directory.
   precondition are now rebuilt and retried (reading from the leader), a
   mismatch with `If-Match` is checked against the leader before it is
   refused, and read-only transactions check against the leader.
+- **An unknown outcome reported as a conflict.** After a lost ack, an
+  append asks the leader whether its earlier attempt landed. When that
+  check itself failed (the leader was being replaced, or the request ran
+  out of time), the append answered "conflict", which tells the client a
+  write failed that may in fact have committed. A write without `If-Match`
+  that ran out of time between retries was reported the same way. Both now
+  return the underlying error, so the client sees an unknown outcome
+  (a timeout or 503), not a 409. Found by the nightly soak's seed
+  1798003321340682534, which failed about one run in three before the fix.
 
 ## Limits
 
