@@ -94,22 +94,33 @@ func (a *API) storedResult(ctx context.Context, l *commitlog.Log, path string, s
 	return WriteResult{Path: path, Version: a.apiVersion(path, seq), EventID: ev.ID, UpdateTime: ev.Time, TransformResults: results}, nil
 }
 
-// settled reports whether a keyed write failed only because an earlier
-// attempt with its key committed (its precondition or rules then see the
-// document it wrote); then it returns that write's result.
-func (a *API) settled(ctx context.Context, l *commitlog.Log, path, msgID string, ts []Transform, err error) (WriteResult, bool, error) {
+// committed looks for the event an earlier attempt logged with msgID, after
+// this one failed with err. If there is none, it returns err, or
+// ErrUnknownOutcome if it could not tell.
+func committed(ctx context.Context, l *commitlog.Log, path, msgID string, err error) (uint64, bool, error) {
 	if errors.Is(err, ErrUnknownOutcome) || errors.Is(err, ErrBadInput) {
-		return WriteResult{}, false, err
+		return 0, false, err
 	}
 	if ctx.Err() != nil {
 		// No time left to look: an earlier attempt may have committed, so
 		// the failure is not final.
-		return WriteResult{}, false, fmt.Errorf("%w: out of time to check whether an earlier attempt committed (after: %w)", ErrUnknownOutcome, err)
+		return 0, false, fmt.Errorf("%w: out of time to check whether an earlier attempt committed (after: %w)", ErrUnknownOutcome, err)
 	}
 	seq, ok, ferr := l.Committed(ctx, path, msgID)
 	if ferr != nil {
-		return WriteResult{}, false, fmt.Errorf("%w: checking whether an earlier attempt committed: %w (after: %w)", ErrUnknownOutcome, ferr, err)
+		return 0, false, fmt.Errorf("%w: checking whether an earlier attempt committed: %w (after: %w)", ErrUnknownOutcome, ferr, err)
 	}
+	if !ok {
+		return 0, false, err
+	}
+	return seq, true, nil
+}
+
+// settled reports whether a keyed write failed only because an earlier
+// attempt with its key committed (its precondition or rules then see the
+// document it wrote); then it returns that write's result.
+func (a *API) settled(ctx context.Context, l *commitlog.Log, path, msgID string, ts []Transform, err error) (WriteResult, bool, error) {
+	seq, ok, err := committed(ctx, l, path, msgID, err)
 	if !ok {
 		return WriteResult{}, false, err
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -271,7 +272,10 @@ func TestTrackTwoAtOnce(t *testing.T) {
 	w.next(bob)
 	err = between(func() {
 		n++
-		w.write(deskClaims, update("feeds/p1", map[string]any{"tasks": map[string]any{}}))
+		// Another task each time: writing the same feed again changes nothing.
+		w.write(deskClaims, update("feeds/p1", map[string]any{"tasks": map[string]FeedTask{
+			fmt.Sprintf("x%d", n): {State: StateOpen, At: w.now()},
+		}}))
 	}).Track(ctx, "p1")
 	if status(err) != http.StatusConflict || n != tries {
 		t.Fatalf("one that always loses tried %d times: %v", n, err)

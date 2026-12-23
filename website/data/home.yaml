@@ -114,7 +114,7 @@ roadmap:
     name: Firestore compatibility
     status: now
     text: Unchanged Firebase SDKs (web, Admin, Android, Apple) talk to Flyerbase; the only client change is the SDK's host setting. The endpoint is off by default in the chart. Two issues with the last edge cases are open.
-    shipped: [Firestore-compatible service over gRPC REST and WebChannel, Firestore write semantics, Firestore value types, Strong reads, OR and document ID filters, Any field name in queries, Count sum and average, Many replicas, Firebase ID tokens, Security Rules to Cedar, Web and Admin SDK suites pass, Android and Apple smoke tests pass, "JS SDK's own tests: 198 of 198 over REST, 544 of 553 over gRPC"]
+    shipped: [Firestore-compatible service over gRPC REST and WebChannel, Firestore write semantics, Firestore value types, Strong reads, OR and document ID filters, Any field name in queries, Count sum and average, Many replicas, Firebase ID tokens, Security Rules to Cedar, Web and Admin SDK suites pass, Android and Apple smoke tests pass, "JS SDK's own tests: 198 of 198 over REST, 545 of 553 over gRPC"]
     left: [A write that changes nothing still makes a new version, Last edge cases from the JS SDK's own tests]
   - phase: "6"
     name: Scale
