@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -179,4 +180,137 @@ func TestSwarmBoard(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// A lead plans a goal into typed tasks within its caps; a task waits for
+// the tasks it depends on; a result must match its brief's output schema;
+// with verify per task required, only verified tasks count; the verifier
+// records verdicts and the lead completes the goal once every task is
+// finished.
+func TestSwarmLeadAndVerifier(t *testing.T) {
+	url := boardAPI(t)
+	ctx := context.Background()
+	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "fix"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "planner"}, {Agent: "w", Roles: []string{"work"}}, {Agent: "v"}},
+		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
+		Roles:   []v1alpha1.SwarmRole{{Name: "work"}},
+		Lead:    &v1alpha1.SwarmLead{Agent: "planner", MaxTasks: 2, MaxRounds: 1},
+		Verify:  &v1alpha1.SwarmVerify{Agent: "v", Per: v1alpha1.VerifyTask, Required: true, MaxAttempts: 2},
+	}}
+	if err := sw.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	trigger, err := event.New(event.DocumentCreated, "documents/inbox/x", event.Origin{Source: "//test", AuthType: event.AuthSystem}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := func(agent string) (Custom, Env) {
+		tools, err := SwarmTools(sw, agent, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tools, Env{DataURL: url, Creds: agentClaims(agent), Session: &Session{ID: "s-" + agent, Trigger: trigger}}
+	}
+	lead, leadEnv := member("planner")
+	w, wEnv := member("w")
+	v, vEnv := member("v")
+	if _, ok := w[ToolSwarmPlan]; ok {
+		t.Fatal("a worker got swarm.plan")
+	}
+	if _, ok := lead[ToolSwarmVerify]; ok {
+		t.Fatal("the lead got swarm.verify")
+	}
+	call := func(tools Custom, env Env, name, in string) (map[string]any, error) {
+		out, err := tools[name].Run(ctx, env, "call-"+name+in, json.RawMessage(in))
+		b, _ := json.Marshal(out)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		return m, err
+	}
+	// eventually retries while reads trail the log.
+	eventually := func(what string, f func() (bool, string)) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			ok, last := f()
+			if ok {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %s", what, last)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	want := func(tools Custom, env Env, name, in string, ok func(map[string]any, error) bool) {
+		t.Helper()
+		eventually(name+" "+in, func() (bool, string) {
+			r, err := call(tools, env, name, in)
+			return ok(r, err), fmt.Sprintf("%v %v", r, err)
+		})
+	}
+	refused := func(sub string) func(map[string]any, error) bool {
+		return func(_ map[string]any, err error) bool { return err != nil && strings.Contains(err.Error(), sub) }
+	}
+	is := func(k string, v any) func(map[string]any, error) bool {
+		return func(r map[string]any, err error) bool { return err == nil && r[k] == v }
+	}
+
+	// The run controller posts the goal for the lead.
+	if err := leadEnv.data().do(ctx, http.MethodPost, "/v1/documents/boards/run-g1",
+		map[string]any{"topic": "fix the flaky test", "role": v1alpha1.RoleLead, "status": BoardOpen, "author": "ops", "run": "g1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(w, wEnv, ToolSwarmClaim, `{"id":"run-g1"}`, refused("for role lead"))
+	want(lead, leadEnv, ToolSwarmClaim, `{"id":"run-g1"}`, is("claimed", true))
+
+	plan := `{"goal":"run-g1","tasks":[
+		{"id":"a","role":"work","objective":"find the cause","output":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}},
+		{"id":"b","role":"work","objective":"fix it","boundaries":"only touch the test","dependsOn":["a"]}`
+	want(lead, leadEnv, ToolSwarmPlan, plan+`,{"role":"work","objective":"one too many"}]}`, refused("maxTasks"))
+	if _, err := call(lead, leadEnv, ToolSwarmPlan, `{"goal":"run-g1","tasks":[{"role":"cook","objective":"x"}]}`); err == nil || !strings.Contains(err.Error(), "not one of the swarm's roles") {
+		t.Fatalf("plan for an unknown role: %v", err)
+	}
+	want(lead, leadEnv, ToolSwarmPlan, plan+`]}`, func(r map[string]any, err error) bool { return err == nil && len(r["planned"].([]any)) == 2 })
+	want(lead, leadEnv, ToolSwarmPlan, `{"goal":"run-g1","tasks":[{"role":"work","objective":"again"}]}`, refused("maxRounds"))
+
+	// b waits for a; a's result must match its output schema.
+	want(w, wEnv, ToolSwarmClaim, `{"id":"b"}`, func(r map[string]any, err error) bool {
+		return err == nil && r["claimed"] == false && strings.Contains(fmt.Sprint(r["reason"]), "waiting for task a")
+	})
+	want(w, wEnv, ToolSwarmClaim, `{"id":"a"}`, is("claimed", true))
+	want(w, wEnv, ToolSwarmComplete, `{"id":"a","result":{"n":"three"}}`, refused("output schema"))
+	want(lead, leadEnv, ToolSwarmComplete, `{"id":"run-g1","result":{}}`, refused("tasks not finished"))
+	want(w, wEnv, ToolSwarmComplete, `{"id":"a","result":{"n":3}}`, is("completed", true))
+	// Done is not enough while verification is required.
+	want(w, wEnv, ToolSwarmClaim, `{"id":"b"}`, func(r map[string]any, err error) bool {
+		return err == nil && r["claimed"] == false && strings.Contains(fmt.Sprint(r["reason"]), "a, which is done")
+	})
+	want(v, vEnv, ToolSwarmVerify, `{"id":"run-g1","verdict":"verified","findings":"x"}`, refused("not a planned task"))
+	if _, err := call(v, vEnv, ToolSwarmVerify, `{"id":"a","verdict":"verified","findings":"looks right","checks":[{"name":"go test","passed":false}]}`); err == nil || !strings.Contains(err.Error(), "cannot be verified") {
+		t.Fatalf("verified past a failed check: %v", err)
+	}
+	want(v, vEnv, ToolSwarmVerify, `{"id":"a","verdict":"verified","findings":"reran it 20 times","checks":[{"name":"go test -count 20","passed":true}]}`, is("recorded", true))
+	want(v, vEnv, ToolSwarmVerify, `{"id":"a","verdict":"rejected","findings":"changed my mind"}`, is("recorded", false))
+	want(w, wEnv, ToolSwarmClaim, `{"id":"b"}`, is("claimed", true))
+	want(w, wEnv, ToolSwarmComplete, `{"id":"b","result":{"patch":"..."}}`, is("completed", true))
+	want(lead, leadEnv, ToolSwarmComplete, `{"id":"run-g1","result":{}}`, refused("b is done"))
+	// The first rejection puts b back to open with the attempt kept; the
+	// second, its last attempt, is final.
+	want(v, vEnv, ToolSwarmVerify, `{"id":"b","verdict":"rejected","findings":"the test still fails"}`, is("reopened", true))
+	want(lead, leadEnv, ToolSwarmComplete, `{"id":"run-g1","result":{}}`, refused("b is open"))
+	want(w, wEnv, ToolSwarmClaim, `{"id":"b"}`, is("claimed", true))
+	want(w, wEnv, ToolSwarmComplete, `{"id":"b","result":{"patch":"second try"}}`, is("completed", true))
+	want(v, vEnv, ToolSwarmVerify, `{"id":"b","verdict":"rejected","findings":"still fails"}`, func(r map[string]any, err error) bool {
+		return err == nil && r["status"] == BoardRejected && r["reopened"] == false
+	})
+	want(lead, leadEnv, ToolSwarmComplete, `{"id":"run-g1","result":{"summary":"cause found; fix rejected"}}`, is("completed", true))
+
+	// A worker hands back a task it cannot do honestly.
+	if err := leadEnv.data().do(ctx, http.MethodPost, "/v1/documents/boards/c", map[string]any{"topic": "x", "role": "work", "status": BoardOpen, "author": "ops"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(w, wEnv, ToolSwarmClaim, `{"id":"c"}`, is("claimed", true))
+	want(w, wEnv, ToolSwarmRelease, `{"id":"c","reason":"spec_seems_wrong","details":"the test asserts on wall-clock time"}`, is("released", true))
+	want(w, wEnv, ToolSwarmClaim, `{"id":"c"}`, is("reason", "task is released"))
 }
