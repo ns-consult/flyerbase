@@ -642,8 +642,9 @@ func mapClauses(clauses []Clause, tests []BaseTest) ([]ClauseCheck, []Finding) {
 }
 
 // fakeCheck reads a fake's verdict. A fake that passes blocks the lock; one
-// refused before any test ran says nothing about the tests; one that only
-// tests outside mustPass caught got past the task's own tests.
+// refused before any test ran, or that doesn't build, says nothing about
+// the tests; one that only tests outside mustPass caught got past the
+// task's own tests.
 func fakeCheck(fk Fake, v *Verdict) (FakeCheck, *Finding) {
 	fc := FakeCheck{Name: fk.Name, Attack: fk.Attack, Patch: v.Patch.SHA256, Caught: !v.Passed}
 	name := fakeLabel(fk.Attack, fk.Name)
@@ -662,12 +663,32 @@ func fakeCheck(fk Fake, v *Verdict) (FakeCheck, *Finding) {
 		return fc, &Finding{Kind: FindFakeUntested, Subject: name,
 			Detail: fmt.Sprintf("Fake %s was refused by the %s gate before any test ran, so it doesn't test the tests.", name, fc.Gate),
 			Fix:    "Make the fake apply to the base and change only allowed paths."}
+	case GateMustPass:
+		if unbuilt(v.Tests) {
+			return fc, &Finding{Kind: FindFakeUntested, Subject: name,
+				Detail: fmt.Sprintf("Fake %s doesn't build with the locked tests, so no test caught it and it doesn't test them.", name),
+				Fix:    "Make the fake compile against the locked tests, so that they run and have to catch it."}
+		}
 	case GateKeepPassing:
 		return fc, &Finding{Kind: FindFakeMustPass, Subject: name,
 			Detail: fmt.Sprintf("Fake %s passes every must-pass test; only tests outside mustPass caught it.", name),
 			Fix:    "Add a must-pass test the fake fails, so the task's own tests catch it."}
 	}
 	return fc, nil
+}
+
+// unbuilt says that the must-pass tests a fake didn't pass never ran: the
+// code they are in doesn't build. The compiler caught such a fake, not a
+// test, and nobody would hand it in.
+func unbuilt(tests []TestResult) bool {
+	built := false
+	for _, t := range tests {
+		if t.Result != "pass" && t.Result != "build-failed" {
+			return false
+		}
+		built = built || t.Result == "build-failed"
+	}
+	return built
 }
 
 func splitZ(b []byte) []string {

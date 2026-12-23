@@ -564,7 +564,7 @@ Each finding comes with a one-line suggested fix:
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake. |
-| `fake-untested` | no | A fake was refused before any test ran. |
+| `fake-untested` | no | A fake was refused before any test ran, or doesn't build with the locked tests. |
 | `no-fakes` | no | No fakes were tried. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
 | `family-unknown` | no | The writer's model, or a lock assistant's, names no family the checker knows, so nothing shows they differ. |
