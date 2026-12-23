@@ -27,9 +27,11 @@ settings instead.
 
 ## Credentials
 
-The service forwards the caller's `Authorization` header to Flyerbase as it
-is. The Data API and realtime gateway verify Flyerbase tokens, and Firebase ID tokens once
-issue #323 lands. `-emulator` adds the Firebase emulators'
+The service forwards the caller's `Authorization` and `X-Firebase-AppCheck`
+headers to Flyerbase as they are (gRPC metadata, REST headers, or
+WebChannel's `$httpHeaders`). The Data API and realtime gateway verify
+Flyerbase tokens and Firebase ID tokens (`-firebase-project`), and App Check
+tokens with `-firebase-app-check`. `-emulator` adds the Firebase emulators'
 convention: `Bearer owner`, which the Admin SDKs send to an emulator,
 becomes an admin. Use it only locally, behind `flyerbase-emulator`.
 
@@ -52,9 +54,17 @@ order as strings. Field paths use Firestore's syntax, backticks included.
 Update times come from the commit log sequence. Queries map to
 `/v1/query`, listeners to `/v1/listen`.
 
+## RPCs
+
+`GetDocument`, `BatchGetDocuments`, `Commit`, `BeginTransaction`,
+`Rollback`, `RunQuery`, `RunAggregationQuery`, `Listen` and `Write`, plus
+`UpdateDocument` and `DeleteDocument` (one-write commits), `BatchWrite`
+(each write on its own, as BulkWriter and `recursiveDelete` use it) and
+`ListDocuments` (existing documents in name order; Flyerbase has no
+"missing" documents, so `showMissing` changes nothing).
+
 ## Not yet
 
-OR filters and document ID filters (#319), quoted field paths (#320),
-server-side aggregations (#321), more than one replica (#324),
-`listCollections`, `listDocuments` and `BatchWrite`. The conformance suite
-(#325) tracks what passes.
+`ListCollectionIds`, OR filters and document ID filters through the service
+(#319), server-side aggregations (#321), more than one replica (#324). The
+conformance suite (#325) tracks what passes.
