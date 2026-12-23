@@ -9,6 +9,21 @@ demo:
   note: The whole walkthrough runs end to end, and it is hosted at demo.flyer-base.com, where you can upload a flyer of your own and watch the agents work.
 items:
   - date: 2026-12-23
+    area: Trust
+    title: Signed rulesets, verified before they serve
+    text: Publish a ruleset to a container registry and sign it like an image. The rules engine checks the signature and who signed it before it serves the rules, and refuses anything else.
+    link: /docs/guides/rules/
+  - date: 2026-12-23
+    area: Install
+    title: A small install for trying it out
+    text: A minimal Helm profile runs the data, rules, realtime and sign-in services with one Postgres, 4 pods instead of 12, and is tested on a cluster in CI.
+    link: /docs/guides/install-minimal/
+  - date: 2026-12-23
+    area: Start
+    title: From nothing to a live query in three commands
+    text: The emulator now brings its own Postgres, so the quickstart needs only Go. Sample apps show the same rules from Go, the web SDK and the unchanged Firebase SDK.
+    link: /docs/guides/quickstart/
+  - date: 2026-12-23
     area: Data
     title: Share a collection with another project
     text: A project can let another project read one of its collections. The grant can be limited to certain kinds of caller, a rule and an expiry date. Remove it, and reads stop within seconds and open listeners close.
