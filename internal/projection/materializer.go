@@ -155,6 +155,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		_ = conn.Close(cctx)
 		cancel()
 	}()
+	log.Debug("projection: waiting for the generation's lock", "generation", m.Gen)
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended(current_schema() || ':' || $1, 0))`, m.lockKey()); err != nil {
 		return fmt.Errorf("lock: %w", err)
 	}
@@ -169,6 +170,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("reset consumer: %w", err)
 	}
+	log.Debug("projection: turn started", "generation", m.Gen, "delivered", delivered)
 
 	applied, _ := meter.Int64Gauge("flyerbase.projection.applied_sequence",
 		metric.WithDescription("Highest commit log sequence applied to the projection"))
@@ -185,7 +187,17 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		case in <- msg:
 		case <-done:
 		}
-	}, jetstream.PullMaxMessages(m.MaxBatch))
+	},
+		jetstream.PullMaxMessages(m.MaxBatch),
+		// A pull request lost with its consumer leader (a step-down, a
+		// killed server) is noticed only after two missed heartbeats, and
+		// the client then asks again. The default heartbeat is 15 seconds,
+		// which left the projection stalled for 30; ask for one a second.
+		jetstream.PullExpiry(5*time.Second),
+		jetstream.PullHeartbeat(time.Second),
+		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
+			log.Warn("projection: consumer", "generation", m.Gen, "err", err)
+		}))
 	if err != nil {
 		return fmt.Errorf("consume: %w", err)
 	}

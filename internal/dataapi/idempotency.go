@@ -82,8 +82,13 @@ func (a *API) storedResult(ctx context.Context, l *commitlog.Log, path string, s
 // attempt with its key committed (its precondition or rules then see the
 // document it wrote); then it returns that write's result.
 func (a *API) settled(ctx context.Context, l *commitlog.Log, path, msgID string, ts []Transform, err error) (WriteResult, bool, error) {
-	if errors.Is(err, ErrUnknownOutcome) || errors.Is(err, ErrBadInput) || ctx.Err() != nil {
+	if errors.Is(err, ErrUnknownOutcome) || errors.Is(err, ErrBadInput) {
 		return WriteResult{}, false, err
+	}
+	if ctx.Err() != nil {
+		// No time left to look: an earlier attempt may have committed, so
+		// the failure is not final.
+		return WriteResult{}, false, fmt.Errorf("%w: out of time to check whether an earlier attempt committed (after: %w)", ErrUnknownOutcome, err)
 	}
 	seq, ok, ferr := l.Committed(ctx, path, msgID)
 	if ferr != nil {

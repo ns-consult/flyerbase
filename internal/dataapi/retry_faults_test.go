@@ -9,10 +9,14 @@ import (
 	"math/rand/v2"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -38,8 +42,16 @@ func TestRetriedTransactionsUnderFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fault test")
 	}
-	dur := faults.Duration(t, 8*time.Second)
-	rng := faults.Rand(t)
+	faults.EachSeed(t, retrySeeds, 4*time.Second, retriedTransactionsUnderFailures)
+}
+
+// Seeds that found a bug (docs/consistency.md), and two more.
+var retrySeeds = []uint64{
+	1798020880277309935, // a transaction applied but reported as not committed
+	1, 2,
+}
+
+func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 	pool := testenv.Postgres(t)
 	ctx := context.Background()
 	c := faults.NewCluster(t, 3)
@@ -52,11 +64,12 @@ func TestRetriedTransactionsUnderFailures(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
+	matLog := &lastLines{n: 20}
 	mctx, stopMat := context.WithCancel(ctx)
 	matDone := make(chan struct{})
 	go func() {
 		defer close(matDone)
-		_ = (&projection.Materializer{JS: admin, Scope: scope, Store: st, Gen: 1, Logger: slog.New(slog.DiscardHandler)}).Run(mctx)
+		_ = (&projection.Materializer{JS: admin, Scope: scope, Store: st, Gen: 1, Logger: slog.New(matLog)}).Run(mctx)
 	}()
 	t.Cleanup(func() { stopMat(); <-matDone })
 	rs, err := rules.LoadDir("../rules/testdata/ruleset")
@@ -80,16 +93,25 @@ func TestRetriedTransactionsUnderFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	waitProjection(t, st, admin, matLog)
 
 	var txnDone, blindDone, unsettled, reruns, repeats atomic.Int64
 	// settle repeats req with its key until the outcome is known: done,
 	// refused (a conflict or another definite error), or out of time.
+	var attemptsMu sync.Mutex
+	attempts := map[string][]string{} // transaction key -> each attempt's outcome
 	settle := func(req CommitRequest) (bool, error) {
 		deadline := time.Now().Add(90 * time.Second)
 		for {
 			opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			began := time.Now()
 			_, err := api.Commit(opCtx, alice, req)
 			cancel()
+			if len(req.Reads) > 0 {
+				attemptsMu.Lock()
+				attempts[req.IdempotencyKey] = append(attempts[req.IdempotencyKey], fmt.Sprintf("%s-%s %v", began.Format("15:04:05.000"), time.Now().Format("15:04:05.000"), err))
+				attemptsMu.Unlock()
+			}
 			if err == nil {
 				return true, nil
 			}
@@ -191,6 +213,7 @@ func TestRetriedTransactionsUnderFailures(t *testing.T) {
 	if unsettled.Load() == 0 {
 		if int64(n) != txnDone.Load() {
 			t.Errorf("transaction counter is %d, but %d increments committed: some were applied twice or lost", n, txnDone.Load())
+			explainTxnCounter(ctx, t, admin, alice, attempts)
 		}
 		if int64(likes) != blindDone.Load() {
 			t.Errorf("blind counter is %v, but %d increments committed: some were applied twice or lost", likes, blindDone.Load())
@@ -198,5 +221,48 @@ func TestRetriedTransactionsUnderFailures(t *testing.T) {
 	}
 	if txnDone.Load() < 10 || blindDone.Load() < 10 {
 		t.Errorf("only %d transactions and %d blind increments committed; too few to prove anything", txnDone.Load(), blindDone.Load())
+	}
+}
+
+// explainTxnCounter prints each transaction the log holds on posts/txn
+// whose runner was not told it committed, with every attempt's outcome.
+func explainTxnCounter(ctx context.Context, t *testing.T, js jetstream.JetStream, p Principal, attempts map[string][]string) {
+	subj, err := scope.Document("posts/txn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cons, err := js.OrderedConsumer(ctx, scope.Stream(), jetstream.OrderedConsumerConfig{FilterSubjects: []string{subj}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byMsgID := map[string]string{}
+	for key := range attempts {
+		byMsgID[keyedMsgID(p, key, 0)] = key
+	}
+	info, err := js.Stream(ctx, scope.Stream())
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := info.CachedInfo().State.LastSeq
+	for {
+		m, err := cons.Next(jetstream.FetchMaxWait(2 * time.Second))
+		if err != nil {
+			t.Logf("reading posts/txn: %v", err)
+			return
+		}
+		md, _ := m.Metadata()
+		key, ok := byMsgID[m.Headers().Get(nats.MsgIdHdr)]
+		if ok {
+			tries := attempts[key]
+			if len(tries) == 0 || !strings.HasSuffix(tries[len(tries)-1], " <nil>") {
+				t.Logf("seq %d committed key %s, whose runner was not told so:", md.Sequence.Stream, key)
+				for _, a := range tries {
+					t.Logf("  attempt %s", a)
+				}
+			}
+		}
+		if md.Sequence.Stream >= last || md.NumPending == 0 {
+			return
+		}
 	}
 }
