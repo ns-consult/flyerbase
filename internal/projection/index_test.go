@@ -111,7 +111,8 @@ func TestGroupColumnMigration(t *testing.T) {
 		  ('cities/sf', 'cities', '{"state":"CA","pop":1}', 1),
 		  ('a/b/cities/x', 'a/b/cities', '{"state":"CA","pop":2}', 2),
 		  ('towns/t', 'towns', '{"state":"CA","pop":3}', 3);
-		CREATE INDEX docs_g1_ix_0123456789ab ON docs_g1 (collection, (data #> '{state}')) WHERE NOT deleted;`); err != nil {
+		CREATE INDEX docs_g1_ix_0123456789ab ON docs_g1 (collection, (data #> '{state}')) WHERE NOT deleted;
+		CREATE INDEX docs_g1_ixp_0123456789ab ON docs_g1 (collection, (data #> '{state}')) WHERE NOT deleted;`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // idempotent

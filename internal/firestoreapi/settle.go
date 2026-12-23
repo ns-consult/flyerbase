@@ -35,7 +35,41 @@ func (e outcomeUnknown) GRPCStatus() *status.Status { return e.st }
 var (
 	settleFor  = 90 * time.Second
 	settleWait = 100 * time.Millisecond
+	// readFor is how long a read that Flyerbase can't serve yet is
+	// repeated.
+	readFor = 20 * time.Second
 )
+
+// read runs a read, repeating it while Flyerbase can't serve it: the
+// projection is behind the commit log for longer than the Data API waits,
+// the database is starting, or the Data API is restarting. The SDKs don't
+// all repeat such a read: the Go SDK gives up on a query.
+func (c *fbClient) read(ctx context.Context, attempt func() error) error {
+	deadline := time.Now().Add(readFor)
+	wait := settleWait
+	for {
+		err := attempt()
+		if status.Code(err) != codes.Unavailable || time.Now().Add(wait).After(deadline) {
+			return err
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return status.FromContextError(ctx.Err()).Err()
+		}
+		wait = min(2*wait, 2*time.Second)
+	}
+}
+
+// inTxn is the error a call in transaction t answers with. A transaction
+// that Flyerbase can't serve yet has not committed, and ABORTED is the one
+// code on which every Firebase SDK runs a transaction again.
+func inTxn(t *txn, err error) error {
+	if t != nil && status.Code(err) == codes.Unavailable {
+		return status.Error(codes.Aborted, status.Convert(err).Message())
+	}
+	return err
+}
 
 // newIdempotencyKey is a fresh key for one commit and its repeats.
 func newIdempotencyKey() string {
@@ -50,10 +84,17 @@ func newIdempotencyKey() string {
 func (c *fbClient) settle(ctx context.Context, attempt func() error) error {
 	deadline := time.Now().Add(settleFor)
 	wait := settleWait
+	unknown := false
 	for {
 		err := attempt()
 		var u outcomeUnknown
-		if !errors.As(err, &u) {
+		switch {
+		case errors.As(err, &u):
+			unknown = true
+		case unknown && status.Code(err) == codes.Unavailable:
+			// This attempt didn't commit, but an earlier one may have.
+			u = outcomeUnknown{status.Convert(err)}
+		default:
 			return err
 		}
 		if ctx.Err() != nil {

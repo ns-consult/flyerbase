@@ -38,6 +38,10 @@ func TestSharedCases(t *testing.T) {
 			B    [2]json.RawMessage `json:"b"`
 			Want *int               `json:"want"`
 		} `json:"compare"`
+		// Strings alike past what orders them here, which Firestore still
+		// tells apart (OrderPrefix), so the adapter's run against Firestore
+		// leaves these out.
+		CompareLong json.RawMessage `json:"compareLong"`
 	}
 	if err := json.Unmarshal(b, &cases); err != nil {
 		t.Fatal(err)
@@ -71,7 +75,11 @@ func TestSharedCases(t *testing.T) {
 		}
 		return p, d
 	}
-	for i, c := range cases.Compare {
+	long := cases.Compare[:0:0]
+	if err := json.Unmarshal(cases.CompareLong, &long); err != nil || len(long) == 0 {
+		t.Fatal("no compareLong cases", err)
+	}
+	for i, c := range slices.Concat(cases.Compare, long) {
 		pa, a := doc(c.A)
 		pb, b := doc(c.B)
 		got, ok := Compare(norm(c.caseQuery), pa, a, pb, b)

@@ -487,6 +487,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		if op.kind == "set" || op.kind == event.DocumentCreated {
 			tk = "create"
 		}
+		if err := query.CheckEntries(a.Indexes, docPath, next); err != nil {
+			return prepared{}, err
+		}
 		if types, err = nextTypes(tk, oldTypes, op.types, op.mask, op.transforms); err != nil {
 			return prepared{}, err
 		}
@@ -653,10 +656,17 @@ func jsonEqual(a, b any) bool {
 	return string(ja) == string(jb)
 }
 
+// maxDocPath keeps a path well under what a Postgres index entry can hold,
+// also in an index that holds the collection beside it.
+const maxDocPath = 1024
+
 func checkDocPath(p string) error {
 	segs := strings.Split(strings.Trim(p, "/"), "/")
 	if len(segs) < 2 || len(segs)%2 != 0 || slices.Contains(segs, "") {
 		return fmt.Errorf("%w: %q is not a document path", ErrBadInput, p)
+	}
+	if len(p) > maxDocPath {
+		return fmt.Errorf("%w: a document path is at most %d bytes", ErrBadInput, maxDocPath)
 	}
 	if nulchar.In(p) {
 		return fmt.Errorf("%w: %q holds a NUL character, which Flyerbase can't store", ErrBadInput, p)

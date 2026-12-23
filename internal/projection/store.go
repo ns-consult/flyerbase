@@ -254,9 +254,9 @@ func (s *Store) createGeneration(ctx context.Context, gen int, state string, sta
 // indexes on a generation. On the live generation pass concurrently, so
 // writes from the materializer are not blocked while an index builds.
 // Declared indexes are only ever added here; dropping one is a new
-// generation. The one exception is composite indexes from before they were
-// partial on the collection group (named _ix_ rather than _ixp_): each is
-// dropped once its replacement exists, since every write maintains it.
+// generation. The one exception is composite indexes in an older layout
+// (query.LegacyIndexPrefixes): they are dropped once their replacements
+// exist, since every write maintains them.
 func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, concurrently bool) error {
 	t := Table(gen)
 	conc := ""
@@ -278,7 +278,8 @@ func (s *Store) EnsureIndexes(ctx context.Context, gen int, ixs []query.Index, c
 		stmts = append(stmts, ddl)
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT indexname FROM pg_indexes
-		WHERE schemaname = current_schema() AND tablename = $1 AND starts_with(indexname, $1 || '_ix_')`, t)
+		WHERE schemaname = current_schema() AND tablename = $1
+		AND EXISTS (SELECT 1 FROM unnest($2::text[]) p WHERE starts_with(indexname, $1 || '_' || p))`, t, query.LegacyIndexPrefixes)
 	if err != nil {
 		return err
 	}

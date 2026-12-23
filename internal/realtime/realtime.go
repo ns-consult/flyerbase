@@ -103,21 +103,14 @@ func push(ch chan reauth, r reauth) {
 	}
 }
 
-// watchUser calls fn with the caller's principal, its roles read again from
-// the identity stream, each time a change concerns the caller; get returns
-// the principal as it is now. The error is caller.ErrDisabled for a user
-// who was disabled or deleted.
-func (g *Gateway) watchUser(get func() dataapi.Principal, fn func(dataapi.Principal, error)) (stop func()) {
+// watchUsers calls fn with the id of each user whose roles or disabled flag
+// changed. A change made before it returns may have been missed, so the
+// caller applies the live roles (caller.ApplyLive) once more afterwards.
+func (g *Gateway) watchUsers(fn func(uid string)) (stop func()) {
 	if g.Users == nil || g.API.Live == nil {
 		return func() {}
 	}
-	return g.Users.Subscribe(func(uid string) {
-		p := get()
-		if !p.Concerns(uid) {
-			return
-		}
-		fn(caller.ApplyLive(g.API.Live, p))
-	})
+	return g.Users.Subscribe(fn)
 }
 
 // Change kinds, as in Firestore's DocumentChange.
@@ -180,7 +173,23 @@ func (g *Gateway) Handler() http.Handler {
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	p, exp, err := g.API.AuthenticateExpires(r)
+	auth, exp, err := g.API.AuthenticateExpires(r)
+	if err != nil {
+		dataapi.WriteError(w, err)
+		return
+	}
+	// Follow the user from here on, not from when the listener is open: a
+	// change while the snapshot is read waits in updates until follow takes
+	// it. One between the authentication and here is picked up by applying
+	// the live roles again.
+	updates := make(chan reauth, 1)
+	defer g.watchUsers(func(uid string) {
+		if auth.Concerns(uid) {
+			np, err := caller.ApplyLive(g.API.Live, auth)
+			push(updates, reauth{p: np, err: err})
+		}
+	})()
+	p, err := caller.ApplyLive(g.API.Live, auth)
 	if err != nil {
 		dataapi.WriteError(w, err)
 		return
@@ -244,10 +253,6 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if !exp.IsZero() {
 		maxDur = min(maxDur, max(time.Until(exp), time.Millisecond))
 	}
-	updates := make(chan reauth, 1)
-	defer g.watchUser(func() dataapi.Principal { return p }, func(np dataapi.Principal, err error) {
-		push(updates, reauth{p: np, err: err})
-	})()
 	g.follow(ctx, sse, l, start, maxDur, updates)
 }
 

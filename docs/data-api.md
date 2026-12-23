@@ -142,7 +142,10 @@ it. `nextCursor` is present when the page is full.
   array, object), then by value, with strings in code point order. A range filter
   only matches values of its operand's type. `!=` and `not-in` skip documents
   where the field is missing or null.
-- **Order by** leaves out documents that lack the field. A field with an
+- **Order by** leaves out documents that lack the field. A string orders by its
+  first 256 characters; strings alike that far, and arrays or objects over 128
+  bytes, order by document path. Firestore does the same past 1500 bytes.
+  Filters always compare whole values. A field with an
   inequality filter that is not in `orderBy` is ordered ascending after the
   explicit orders. The document path breaks ties.
 - **Limit** defaults to 100 and is at most 1000.
@@ -184,6 +187,12 @@ a batch of 100 writes to one collection took 9.5 ms instead of 420 ms
 this get the column on startup (a one-time table rewrite under an exclusive
 lock), and their older indexes over every collection are dropped once the
 partial ones are built.
+
+A Postgres index entry holds at most 2704 bytes, and a write that breaks that
+limit would stop the projection. So index keys hold only what a value orders
+by, a document path is at most 1024 bytes, and a write whose values together
+are still too long for a declared index is refused with 400. Indexes from
+before this are rebuilt in the background on startup.
 
 **Authorization.** The query is intersected with what the rules allow, so a
 caller does not restate the rules. The Data API asks the rules engine's plan

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -52,6 +53,8 @@ func BenchmarkWriteManyIndexes(b *testing.B) {
 				var ps, cs, ds []string
 				var seqs []int64
 				var dels []bool
+				times := make([]time.Time, 100)
+				types := make([]*string, 100)
 				for i := range 100 {
 					seq++
 					id := n*50 + i // half of each batch overwrites the previous one
@@ -61,7 +64,7 @@ func BenchmarkWriteManyIndexes(b *testing.B) {
 					seqs = append(seqs, seq)
 					dels = append(dels, false)
 				}
-				if _, err := st.Pool.Exec(ctx, upsertSQL(1), ps, cs, ds, seqs, dels); err != nil {
+				if _, err := st.Pool.Exec(ctx, upsertSQL(1), ps, cs, ds, seqs, dels, times, times, types); err != nil {
 					b.Fatal(err)
 				}
 			}

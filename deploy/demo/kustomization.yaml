@@ -13,6 +13,7 @@ resources:
   - auth-pods.yaml
   - console.yaml
   - march-guide-run.yaml
+  - spring-guide-run.yaml
 
 configurations:
   - function-images.yaml
@@ -20,7 +21,7 @@ configurations:
 images:
   - name: flyer-triage
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage
-    digest: sha256:561d035cfb6079b79d2a7bbcfec0360360760b2a51ee5604beec340545155de5
+    digest: sha256:e4680101a553f0f7ed3fd4e81adbe2ec1e91a979e7e7478926f77e2a6f7d249c
   - name: flyer-publisher
     newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-publisher
-    digest: sha256:1cc206d2f44631aafe8ec53c728430d634068e5f4515798e39cc04f93f84109a
+    digest: sha256:bdfc7e29cb753e6e3c16dfea8dc4e93161658678a7e74f71dc50ff0d4dbee319

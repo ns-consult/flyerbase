@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -41,7 +42,9 @@ func main() {
 }
 
 func run() error {
-	addr := flag.String("addr", ":8080", "listen address for the page, /healthz and /metrics")
+	addr := flag.String("addr", ":8080", "listen address for the page and /healthz")
+	metricsAddr := flag.String("metrics-addr", ":9090", "listen address for /metrics, apart from the page so a public host never serves it")
+	deskURL := flag.String("desk", "", "flyerbase-desk's URL; the console then serves its pages, join.txt and MCP endpoint under /desk/")
 	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
 	project := flag.String("project", "demo", "project")
 	env := flag.String("env", "dev", "environment")
@@ -76,6 +79,11 @@ func run() error {
 	defer func() { _ = shutdown(context.Background()) }()
 
 	s := &console.Server{Project: *project, Env: *env, Database: *database, Shards: *shards, Namespace: *namespace, History: *history}
+	if *deskURL != "" {
+		if s.Desk, err = url.Parse(*deskURL); err != nil || s.Desk.Host == "" {
+			return fmt.Errorf("-desk %q is not a URL", *deskURL)
+		}
+	}
 	if *publicURL != "" {
 		owners, err := siteauth.ReadOwners(*ownersFile)
 		if err != nil {
@@ -142,15 +150,21 @@ func run() error {
 		go func() { _ = ctrl.Loop(ctx) }()
 	}
 
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", telemetry.MetricsHandler())
-	mux.Handle("/", s.Handler())
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	metrics := http.NewServeMux()
+	metrics.Handle("GET /metrics", telemetry.MetricsHandler())
+	msrv := &http.Server{Addr: *metricsAddr, Handler: metrics, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := msrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("metrics", "err", err)
+		}
+	}()
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(sctx)
+		_ = msrv.Shutdown(sctx)
 	}()
 	slog.Info("serving", "addr", *addr, "namespace", *namespace, "swarms", len(s.Swarms), "runs", *runs)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -49,7 +49,7 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	}
 	base := relPath(parent)
 	if id := from[0].GetCollectionId(); reservedID(id) {
-		return p, status.Errorf(codes.InvalidArgument, "collection id %q is invalid because it is reserved", id)
+		return p, status.Errorf(codes.InvalidArgument, "Collection id %q is invalid because it is reserved.", id)
 	}
 	if from[0].GetAllDescendants() {
 		if base != "" {
@@ -93,12 +93,6 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	p.offset = int(sq.GetOffset())
 	p.sel = sq.GetSelect()
 	return p, nil
-}
-
-// reservedID reports whether a collection id is one Firestore keeps for
-// itself: __anything__.
-func reservedID(id string) bool {
-	return len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
 }
 
 // checkKeyUse refuses the uses of the document ID that Firestore refuses,
@@ -428,6 +422,9 @@ func btoi(b bool) int {
 }
 
 func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer) error {
+	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
+		return err
+	}
 	ctx := st.Context()
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
@@ -458,7 +455,7 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 		err = s.keep(ctx, t)
 	}
 	if err != nil {
-		return err
+		return inTxn(t, err)
 	}
 	// The last message marks the end and carries the read time.
 	res := &pb.RunQueryResponse{ReadTime: versionTime(readAt), ContinuationSelector: &pb.RunQueryResponse_Done{Done: true}}
@@ -473,6 +470,9 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 // (an end cursor or an offset) is aggregated here by reading every
 // matching document.
 func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Firestore_RunAggregationQueryServer) error {
+	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
+		return err
+	}
 	ctx := st.Context()
 	aq := r.GetStructuredAggregationQuery()
 	p, err := buildQuery(r.GetParent(), aq.GetStructuredQuery())

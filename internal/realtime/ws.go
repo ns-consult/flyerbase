@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 )
 
@@ -148,26 +149,36 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		}
 		mu.Unlock()
 	}()
-	// reauthAll gives every open listener a new principal. mu is held.
-	reauthAll := func(np dataapi.Principal) {
+	// reauthAll makes np, with its live roles as of now, the connection's
+	// principal and gives it to every open listener. mu is held, so a role
+	// change is either in those roles or its callback, which waits for mu,
+	// comes after and sees np.
+	reauthAll := func(np dataapi.Principal) error {
+		np, err := caller.ApplyLive(g.API.Live, np)
+		if err != nil {
+			return err
+		}
 		p = np
 		for _, t := range targets {
 			push(t.reauth, reauth{p: np})
 		}
+		return nil
 	}
-	defer g.watchUser(func() dataapi.Principal {
+	refresh := func() {
+		if err := reauthAll(p); err != nil {
+			go func() { _ = conn.Close(CloseUserDisabled, "user disabled") }()
+		}
+	}
+	defer g.watchUsers(func(uid string) {
 		mu.Lock()
 		defer mu.Unlock()
-		return p
-	}, func(np dataapi.Principal, err error) {
-		if err != nil {
-			go func() { _ = conn.Close(CloseUserDisabled, "user disabled") }()
-			return
+		if p.Concerns(uid) {
+			refresh()
 		}
-		mu.Lock()
-		reauthAll(np)
-		mu.Unlock()
 	})()
+	mu.Lock()
+	refresh() // for a change since the request was authenticated
+	mu.Unlock()
 	fail := func(target string, err error) {
 		msg := err.Error()
 		if dataapi.Status(err) == http.StatusInternalServerError {
@@ -195,6 +206,11 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			mu.Lock()
+			if err := reauthAll(np); err != nil {
+				mu.Unlock()
+				fail("", err)
+				continue
+			}
 			if expiry != nil {
 				expiry.Stop()
 			}
@@ -203,7 +219,6 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 					_ = conn.Close(CloseTokenExpired, "token expired")
 				})
 			}
-			reauthAll(np)
 			mu.Unlock()
 			data := map[string]any{"uid": np.ID}
 			if !exp.IsZero() {
@@ -235,6 +250,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 			tctx, tcancel := context.WithCancel(ctx)
 			t := &wsTarget{ctx: tctx, c: c, id: m.ID, cancel: tcancel, reauth: make(chan reauth, 1)}
 			mu.Lock()
+			l.p = p // it may have changed since cur; from here on reauthAll reaches t
 			targets[m.ID] = t
 			mu.Unlock()
 			tok := m.Resume

@@ -87,7 +87,7 @@ spec:
       labels:
         {{- include "fb.labels" $ctx | nindent 8 }}
       annotations:
-        {{- include "fb.scrape" "8080" | nindent 8 }}
+        {{- include "fb.scrape" "9090" | nindent 8 }}
         {{- with .Values.modelgw.swarms }}
         checksum/swarms: {{ toYaml . | sha256sum }}
         {{- end }}
@@ -108,6 +108,10 @@ spec:
             - -nats={{ .Values.nats.url }}
             - -namespace={{ .Release.Namespace }}
             - -history={{ .Values.console.history }}
+            {{- if .Values.console.desk }}
+            {{- if not .Values.desk.enabled }}{{ fail "console.desk serves the desk under /desk/, which needs desk.enabled" }}{{ end }}
+            - -desk=http://flyerbase-desk:8080
+            {{- end }}
             {{- if .Values.console.runs.enabled }}
             - -runs
             - -replicas={{ .Values.nats.replicas }}
@@ -133,6 +137,8 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            - name: metrics
+              containerPort: 9090
           readinessProbe:
             httpGet:
               path: /healthz

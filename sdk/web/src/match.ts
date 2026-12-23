@@ -92,7 +92,7 @@ export function compare(q: QueryShape, pathA: string, a: Data, pathB: string, b:
     const rb = rank(vb);
     if (ra > 3 || rb > 3) return undefined;
     let c = ra - rb;
-    if (c === 0) c = compareScalar(va, vb);
+    if (c === 0) c = compareScalar(orderKey(va), orderKey(vb));
     if (c !== 0) return Math.sign(o.direction === "desc" ? -c : c);
   }
   const c = compareStrings(pathA, pathB);
@@ -200,6 +200,12 @@ function compareScalar(a: unknown, b: unknown): number {
   if (typeof a === "string") return compareStrings(a, b as string);
   if (typeof a === "number") return a < (b as number) ? -1 : a > (b as number) ? 1 : 0;
   return 0;
+}
+
+/** What a value orders by: a string's first 256 characters, as fb_key cuts it. */
+function orderKey(v: unknown): unknown {
+  if (typeof v !== "string" || v.length <= 256) return v;
+  return Array.from(v.slice(0, 512)).slice(0, 256).join("");
 }
 
 /** Code point order, which is UTF-8 byte order, as COLLATE "C" compares. */

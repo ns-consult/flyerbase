@@ -8,7 +8,8 @@ permit (
   resource is Lease
 )
 when {
-  resource.problem.owner == principal || resource.problem.members.contains(principal)
+  resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+  resource.problem.lockers.contains(principal)
 };
 
 @id("agent-read-lease")
