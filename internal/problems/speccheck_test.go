@@ -224,6 +224,41 @@ func TestSpecCheckFakeWithADependency(t *testing.T) {
 	}
 }
 
+// The compiler catches a fake that doesn't build, so it tests nothing
+// either. One that a test caught too did its job.
+func TestSpecCheckFakeThatDoesNotBuild(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, mappedTask(), nil)
+	broken := f.patch(edits(map[string]string{"calc/calc.go": strings.Replace(stubAdd, "return 0", "return sum(a, b)", 1)}))
+	card := f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "broken", Patch: broken}}})
+	if !card.Lockable || !slices.Equal(kinds(card), []string{"fake-untested broken"}) || card.Fakes[0].Gate != GateMustPass {
+		t.Fatalf("lockable %v, findings %v, fakes %+v", card.Lockable, kinds(card), card.Fakes)
+	}
+	if s := card.Summary(); !strings.Contains(s, "Fake broken doesn't build with the locked tests") {
+		t.Fatalf("summary:\n%s", s)
+	}
+	for results, untested := range map[string]bool{
+		"build-failed":              true,
+		"build-failed build-failed": true,
+		"pass build-failed":         true,
+		"build-failed pass":         true,
+		"build-failed fail":         false,
+		"fail build-failed":         false,
+		"timeout":                   false,
+		"missing build-failed":      false,
+		"pass skip":                 false,
+		"pass":                      false,
+	} {
+		v := &Verdict{Gates: []Gate{{Name: GateApply, Passed: true}, {Name: GateMustPass}}}
+		for _, r := range strings.Fields(results) {
+			v.Tests = append(v.Tests, TestResult{Package: "./calc", Test: "TestAdd", Result: r})
+		}
+		if _, got := fakeCheck(Fake{Name: "x"}, v); (got != nil) != untested || untested && (got.Kind != FindFakeUntested || got.Blocks) {
+			t.Errorf("must-pass tests %s: finding %+v, want untested %v", results, got, untested)
+		}
+	}
+}
+
 // A must-pass test that already passes, or doesn't exist, blocks the lock.
 func TestSpecCheckMustPass(t *testing.T) {
 	t.Parallel()
