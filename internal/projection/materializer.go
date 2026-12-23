@@ -321,14 +321,14 @@ func txRemaining(msgs []jetstream.Msg) int {
 
 func upsertSQL(gen int) string {
 	return fmt.Sprintf(`
-		INSERT INTO %[1]s (path, collection, data, seq, deleted, create_time, update_time)
-		SELECT DISTINCT ON (path) path, collection, data, seq, deleted, create_time, update_time
-		FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::bigint[], $5::bool[], $6::timestamptz[], $7::timestamptz[])
-		     AS t(path, collection, data, seq, deleted, create_time, update_time)
+		INSERT INTO %[1]s (path, collection, data, seq, deleted, create_time, update_time, types)
+		SELECT DISTINCT ON (path) path, collection, data, seq, deleted, create_time, update_time, types
+		FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::bigint[], $5::bool[], $6::timestamptz[], $7::timestamptz[], $8::jsonb[])
+		     AS t(path, collection, data, seq, deleted, create_time, update_time, types)
 		ORDER BY path, seq DESC
 		ON CONFLICT (path) DO UPDATE
 		SET data = excluded.data, seq = excluded.seq, deleted = excluded.deleted, updated_at = now(),
-		    update_time = excluded.update_time,
+		    update_time = excluded.update_time, types = excluded.types,
 		    -- A create in the batch (a re-create after a delete included)
 		    -- sets the create time; otherwise the document keeps its own.
 		    create_time = COALESCE(excluded.create_time, %[1]s.create_time)
@@ -345,7 +345,7 @@ func (m *Materializer) apply(ctx context.Context, b *batch, last uint64) error {
 	}
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if len(b.paths) > 0 {
-			if _, err := tx.Exec(ctx, upsertSQL(m.Gen), b.paths, b.colls, b.datas, b.seqs, b.dels, b.ctimes, b.utimes); err != nil {
+			if _, err := tx.Exec(ctx, upsertSQL(m.Gen), b.paths, b.colls, b.datas, b.seqs, b.dels, b.ctimes, b.utimes, b.types); err != nil {
 				return err
 			}
 		}
@@ -532,6 +532,7 @@ func (m *Materializer) Backfill(ctx context.Context, st archive.Store, prefix st
 type batch struct {
 	paths, colls []string
 	datas        []*string
+	types        []*string
 	seqs         []int64
 	dels         []bool
 	ctimes       []*time.Time // set on a create, or carried from one earlier in the batch
@@ -556,7 +557,7 @@ func (b *batch) add(subj string, raw []byte, seq uint64) error {
 		}
 	}
 	deleted := event.Removes(ev.Type)
-	var doc *string
+	var doc, types *string
 	if !deleted {
 		j, err := json.Marshal(data.New)
 		if err != nil {
@@ -564,10 +565,16 @@ func (b *batch) add(subj string, raw []byte, seq uint64) error {
 		}
 		s := string(j)
 		doc = &s
+		if len(data.Types) > 0 {
+			j, _ := json.Marshal(data.Types)
+			t := string(j)
+			types = &t
+		}
 	}
 	b.paths = append(b.paths, docPath)
 	b.colls = append(b.colls, Collection(docPath))
 	b.datas = append(b.datas, doc)
+	b.types = append(b.types, types)
 	b.seqs = append(b.seqs, int64(seq))
 	b.dels = append(b.dels, deleted)
 	var created *time.Time

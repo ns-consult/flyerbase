@@ -25,6 +25,10 @@ type BatchWrite struct {
 	// Transforms change fields from their value at commit (create, set,
 	// update and merge).
 	Transforms []Transform `json:"transforms,omitempty"`
+	// Types names the Firestore types of values in Data that are not
+	// plain JSON (ADR-0016). A create or set replaces the document's map;
+	// an update or merge replaces the entries its mask touches.
+	Types map[string]string `json:"types,omitempty"`
 	// IfVersion, when set, must match the document's current version
 	// (0: the document must not exist).
 	IfVersion *uint64 `json:"ifVersion,omitempty"`
@@ -250,24 +254,27 @@ func batchOp(w BatchWrite, expect uint64) (writeOp, error) {
 		if expect != commitlog.Any && expect != 0 {
 			return writeOp{}, fmt.Errorf("%w: create of %s with version %d", ErrBadInput, w.Path, expect)
 		}
-		return writeOp{kind: event.DocumentCreated, data: w.Data, transforms: w.Transforms, expect: 0}, nil
+		return writeOp{kind: event.DocumentCreated, data: w.Data, transforms: w.Transforms, types: w.Types, expect: 0}, nil
 	case "set":
-		return writeOp{kind: "set", data: w.Data, transforms: w.Transforms, expect: expect}, nil
+		return writeOp{kind: "set", data: w.Data, transforms: w.Transforms, types: w.Types, expect: expect}, nil
 	case "update":
 		mask := w.UpdateMask
 		if len(mask) == 0 && len(w.Transforms) == 0 {
 			mask = topFields(w.Data)
 		}
-		return writeOp{kind: event.DocumentUpdated, data: w.Data, mask: mask, transforms: w.Transforms, expect: expect}, nil
+		return writeOp{kind: event.DocumentUpdated, data: w.Data, mask: mask, transforms: w.Transforms, types: w.Types, expect: expect}, nil
 	case opMerge:
 		mask := w.UpdateMask
 		if len(mask) == 0 {
 			mask = leafPaths(w.Data)
 		}
-		return writeOp{kind: opMerge, data: w.Data, mask: mask, transforms: w.Transforms, expect: expect}, nil
+		return writeOp{kind: opMerge, data: w.Data, mask: mask, transforms: w.Transforms, types: w.Types, expect: expect}, nil
 	case "delete":
 		if len(w.Transforms) > 0 {
 			return writeOp{}, fmt.Errorf("%w: a delete takes no transforms", ErrBadInput)
+		}
+		if len(w.Types) > 0 {
+			return writeOp{}, fmt.Errorf("%w: a delete takes no types", ErrBadInput)
 		}
 		return writeOp{kind: event.DocumentDeleted, expect: expect}, nil
 	}
