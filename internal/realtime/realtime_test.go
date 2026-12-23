@@ -153,9 +153,14 @@ type stream struct {
 
 func (f fixture) listen(t *testing.T, who, params, lastID string) *stream {
 	t.Helper()
+	return f.listenToken(t, token(who), params, lastID)
+}
+
+func (f fixture) listenToken(t *testing.T, tok, params, lastID string) *stream {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, "GET", f.rt.URL+"/v1/listen?"+params, nil)
-	req.Header.Set(dataapi.PayloadHeader, token(who))
+	req.Header.Set(dataapi.PayloadHeader, tok)
 	if lastID != "" {
 		req.Header.Set("Last-Event-ID", lastID)
 	}

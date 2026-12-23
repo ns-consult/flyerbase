@@ -34,6 +34,27 @@ type Runner interface {
 	Run(ctx context.Context, j Job) (Result, error)
 }
 
+// SpecJob is a spec check: a spec before it is locked, the fakes its
+// writer brought and the lock assistants' attacks on it.
+type SpecJob struct {
+	Spec problems.Loaded
+	// Repo is a local git repository that has Base, and Base the commit to
+	// check against: the spec's base by default.
+	Repo, Base string
+	Fakes      []problems.Fake
+	Attacks    []problems.AttackRecord
+	// Runs is how many times the tests run on the base: problems.DefaultRuns
+	// by default.
+	Runs int
+}
+
+// SpecRunner runs spec checks somewhere, and returns the lock card. An
+// error means the check couldn't run; a spec that fails it gets a card
+// that isn't lockable.
+type SpecRunner interface {
+	SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error)
+}
+
 // Local runs each check in this process, with the host's git and go. The
 // hand-in's code then runs here too, next to the checker's credentials,
 // so Local is for development and tests: a deployed checker runs each
@@ -50,4 +71,10 @@ func (l Local) Run(ctx context.Context, j Job) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Verdict: v, Hidden: v.HoldoutReport()}, nil
+}
+
+// SpecCheck implements SpecRunner.
+func (l Local) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error) {
+	return l.Checker.SpecCheck(ctx, problems.SpecInput{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Fakes: j.Fakes,
+		Attacks: j.Attacks, Runs: j.Runs, Runner: "local"})
 }

@@ -27,7 +27,9 @@ const DefaultMaxJob = 512 << 20
 // with one check at a time, each in a fresh directory under Dir: it
 // rebuilds the base from the pack it gets, then runs the gates with
 // Checker and answers with the verdict, or in the holdout phase runs only
-// the hidden tests and answers with their report. It isolates nothing
+// the hidden tests and answers with their report, or in the spec phase
+// runs the spec's tests on the base and answers with the card of those
+// runs. It isolates nothing
 // beyond what Checker does: the pod is the boundary, and it serves one
 // check before it is discarded.
 type Exec struct {
@@ -104,10 +106,6 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 	if err != nil {
 		return response{}, err
 	}
-	patch, err := os.ReadFile(filepath.Join(in, entryPatch))
-	if err != nil {
-		return response{}, err
-	}
 	spec, err := problems.Load(filepath.Join(in, filepath.FromSlash(job.Spec)))
 	if err != nil {
 		return response{}, err
@@ -115,6 +113,14 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 	c := e.Checker
 	c.TempDir = filepath.Join(dir, "tmp")
 	if err := os.Mkdir(c.TempDir, 0o700); err != nil {
+		return response{}, err
+	}
+	if job.Phase == PhaseSpec {
+		card, err := c.SpecBase(ctx, problems.SpecInput{Spec: spec, Repo: repo, Base: job.Base, Runs: job.Runs, Runner: "sandbox"})
+		return response{Card: card}, err
+	}
+	patch, err := os.ReadFile(filepath.Join(in, entryPatch))
+	if err != nil {
 		return response{}, err
 	}
 	input := problems.Input{Spec: spec, Repo: repo, Base: job.Base, Patch: patch, Runner: "sandbox", Protected: job.Protected}
@@ -189,25 +195,32 @@ func readJob(r io.Reader, in string) (request, error) {
 }
 
 // valid checks job.json against the entries that came with it. The gates
-// phase gets no holdout file at all, so its pod never holds hidden tests.
+// and spec phases get no holdout file at all, so their pods never hold
+// hidden tests, and the spec phase gets no hand-in.
 func (job request) valid(seen map[string]bool) error {
 	holdout := false
 	for name := range seen {
 		holdout = holdout || strings.HasPrefix(name, dirHoldout+"/")
 	}
 	switch {
-	case !seen[entryJob] || !seen[entryPack] || !seen[entryPatch]:
-		return fmt.Errorf("%w: a check needs %s, %s and %s", errJob, entryJob, entryPack, entryPatch)
+	case !seen[entryJob] || !seen[entryPack]:
+		return fmt.Errorf("%w: a check needs %s and %s", errJob, entryJob, entryPack)
+	case job.Phase != PhaseGates && job.Phase != PhaseHoldout && job.Phase != PhaseSpec:
+		return fmt.Errorf("%w: phase %q: want %s, %s or %s", errJob, job.Phase, PhaseGates, PhaseHoldout, PhaseSpec)
+	case job.Phase != PhaseSpec && !seen[entryPatch]:
+		return fmt.Errorf("%w: the %s phase needs %s", errJob, job.Phase, entryPatch)
+	case job.Phase == PhaseSpec && seen[entryPatch]:
+		return fmt.Errorf("%w: the spec phase checks no hand-in", errJob)
 	case !commitRE.MatchString(job.Base):
 		return fmt.Errorf("%w: base %q is not a commit id", errJob, job.Base)
 	case !strings.HasPrefix(job.Spec, dirSpec+"/") || !seen[job.Spec]:
 		return fmt.Errorf("%w: spec %q is not one of the spec's files", errJob, job.Spec)
-	case job.Phase == PhaseGates && (job.Holdout != "" || holdout):
-		return fmt.Errorf("%w: the gates run without the holdout", errJob)
+	case job.Phase != PhaseHoldout && (job.Holdout != "" || holdout):
+		return fmt.Errorf("%w: the %s phase runs without the holdout", errJob, job.Phase)
 	case job.Phase == PhaseHoldout && (!strings.HasPrefix(job.Holdout, dirHoldout+"/") || !seen[job.Holdout]):
 		return fmt.Errorf("%w: holdout %q is not one of the holdout's files", errJob, job.Holdout)
-	case job.Phase != PhaseGates && job.Phase != PhaseHoldout:
-		return fmt.Errorf("%w: phase %q: want %s or %s", errJob, job.Phase, PhaseGates, PhaseHoldout)
+	case job.Phase != PhaseSpec && job.Runs != 0:
+		return fmt.Errorf("%w: only the spec phase takes runs", errJob)
 	}
 	return nil
 }
