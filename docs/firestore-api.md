@@ -128,6 +128,10 @@ the Data API can't express, is aggregated in the service from the documents.
 A sum is an integer whenever it is a whole number, since JSON doesn't say
 whether the summed values were doubles.
 
+A `Listen` query target may have cursors and a limit, not an offset; the
+service keeps an end cursor itself, so documents leave the target as they move
+past it. `limitToLast` comes as such a query, reversed by the SDK.
+
 A `Listen` target's resume token is its realtime listener's event id. The
 service sends it with `CURRENT` and after every change, and a target added
 with one (an SDK reconnecting) resumes the gateway listener from it: with
@@ -170,11 +174,10 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 | Doesn't work yet | Issue |
 |---|---|
 | NaN, Infinity and extreme doubles | #489 |
-| Queries with cursors (`startAt`, `endAt`, `limitToLast` with cursors) | #490 |
 | Some error codes and validation messages | #491 |
 
 Everything else the suites cover works: documents, every value type,
-batches, transactions, queries with filters, ordering, limits, OR and
+batches, transactions, queries with filters, ordering, limits, cursors, OR and
 document ID filters, collection groups, aggregations, listeners and
 metadata changes, offline persistence in memory, and field transforms.
 
