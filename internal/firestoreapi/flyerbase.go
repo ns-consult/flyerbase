@@ -242,7 +242,9 @@ func fbStatus(code int, msg string) error {
 
 // get reads a document; found is false when it does not exist.
 func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, err error) {
-	err = c.do(ctx, http.MethodGet, "/v1/documents/"+path+"?consistency=strong", nil, &d)
+	err = c.read(ctx, func() error {
+		return c.do(ctx, http.MethodGet, "/v1/documents/"+path+"?consistency=strong", nil, &d)
+	})
 	if status.Code(err) == codes.NotFound {
 		return fbDoc{Path: path}, false, nil
 	}
@@ -276,7 +278,9 @@ func (c *fbClient) collections(ctx context.Context, parent string) ([]string, er
 	var res struct {
 		CollectionIDs []string `json:"collectionIds"`
 	}
-	err := c.do(ctx, http.MethodGet, "/v1/collections?parent="+url.QueryEscape(parent), nil, &res)
+	err := c.read(ctx, func() error {
+		return c.do(ctx, http.MethodGet, "/v1/collections?parent="+url.QueryEscape(parent), nil, &res)
+	})
 	return res.CollectionIDs, err
 }
 
@@ -284,14 +288,16 @@ func (c *fbClient) collections(ctx context.Context, parent string) ([]string, er
 func (c *fbClient) aggregate(ctx context.Context, q fbQuery, aggs []fbAggregation) (fbAggregateResult, error) {
 	q.Consistency = "strong"
 	var res fbAggregateResult
-	err := c.do(ctx, http.MethodPost, "/v1/aggregate", fbAggregateRequest{fbQuery: q, Aggregations: aggs}, &res)
+	err := c.read(ctx, func() error {
+		return c.do(ctx, http.MethodPost, "/v1/aggregate", fbAggregateRequest{fbQuery: q, Aggregations: aggs}, &res)
+	})
 	return res, err
 }
 
 func (c *fbClient) query(ctx context.Context, q fbQuery) (fbQueryResult, error) {
 	q.Consistency = "strong"
 	var res fbQueryResult
-	err := c.do(ctx, http.MethodPost, "/v1/query", q, &res)
+	err := c.read(ctx, func() error { return c.do(ctx, http.MethodPost, "/v1/query", q, &res) })
 	return res, err
 }
 

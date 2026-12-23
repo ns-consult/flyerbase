@@ -56,7 +56,7 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 	path := relPath(r.GetName())
 	d, found, err := s.fb.get(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, inTxn(t, err)
 	}
 	if t != nil {
 		t.saw(path, d.Version)
@@ -87,7 +87,7 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 		path := relPath(name)
 		d, found, err := s.fb.get(ctx, path)
 		if err != nil {
-			return err
+			return inTxn(t, err)
 		}
 		if t != nil {
 			t.saw(path, d.Version)
@@ -132,7 +132,7 @@ func (s *server) Commit(ctx context.Context, r *pb.CommitRequest) (*pb.CommitRes
 	defer s.end(context.WithoutCancel(ctx), r.GetTransaction())
 	results, ct, err := s.apply(ctx, r.GetDatabase(), r.GetWrites(), t)
 	if err != nil {
-		return nil, err
+		return nil, inTxn(t, err)
 	}
 	return &pb.CommitResponse{WriteResults: results, CommitTime: ct}, nil
 }
