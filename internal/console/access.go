@@ -78,7 +78,7 @@ func publicTask(t Task, agents map[string]bool) Task {
 	out := Task{
 		ID: t.ID, Topic: t.Topic, Role: t.Role, Status: t.Status, PostedAt: t.PostedAt, Updated: t.Updated,
 		Correlation: t.Correlation, Parent: t.Parent, DependsOn: t.DependsOn, Rounds: t.Rounds,
-		Stalls: t.Stalls, Stalled: t.Stalled, Author: publicName(t.Author, agents),
+		Stalls: t.Stalls, Stalled: t.Stalled, Attempts: t.Attempts, Author: publicName(t.Author, agents),
 	}
 	if a, ok := t.Claim["agent"].(string); ok {
 		out.Claim = map[string]any{"agent": publicName(a, agents)}
