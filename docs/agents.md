@@ -497,6 +497,8 @@ the worker its `attempt` and `tokenCap`; `swarm.complete` and
 `swarm.release` record the attempt's `tokens` on the task, a rejection
 keeps them in `attempts`, and the console shows them on the task's card.
 `model.v1.usage` and `agent.v1.step` carry the task and its running count.
+A call refused because its swarm run used its tokens or is over records
+`swarm.v1.runRefused` with reason `budget` or `stopped`.
 A lead's goal is not a held task: the run's budget bounds it.
 
 **Board tools.** Run a member with `-swarm swarm.yaml` and grant it any of

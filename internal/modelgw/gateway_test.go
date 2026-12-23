@@ -183,6 +183,11 @@ func TestSwarmBudget(t *testing.T) {
 func TestSwarmRunBudgetAndStop(t *testing.T) {
 	ctx := context.Background()
 	_, js := testenv.NATS(t)
+	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "AGENTS", Subjects: []string{"fb.demo.dev.agent.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Every event the gateway records must match its schema.
+	t.Cleanup(func() { eventtest.CheckStream(t, js, "AGENTS", nil) })
 	kv, err := js.CreateOrUpdateKeyValue(ctx, RunsBucket("demo", "dev", 1))
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +203,7 @@ func TestSwarmRunBudgetAndStop(t *testing.T) {
 	g := &Gateway{
 		Models:    map[string]v1alpha1.ModelSpec{"vision": {Provider: "fake", Model: "fake-1"}},
 		Providers: map[string]Provider{"fake": sc}, DefaultBudget: 1000, Budget: budget, Runs: runs,
+		JS: js, Project: "demo", Env: "dev", Source: "//test/modelgw",
 	}
 	call := func(session, correlation string) (Response, error) {
 		p := caller.Principal{AuthType: event.AuthAgent, ID: "checker"}
@@ -229,6 +235,22 @@ func TestSwarmRunBudgetAndStop(t *testing.T) {
 	all, err := runs.All(ctx)
 	if err != nil || len(all) != 2 {
 		t.Fatalf("all = %+v %v", all, err)
+	}
+	// Both refusals are swarm.v1.runRefused, with their reasons.
+	cons, _ := js.OrderedConsumer(ctx, "AGENTS", jetstream.OrderedConsumerConfig{FilterSubjects: []string{subject.AgentUsage("demo", "dev", "checker")}})
+	batch, _ := cons.FetchNoWait(100)
+	var reasons []string
+	for m := range batch.Messages() {
+		var e event.Event
+		_ = json.Unmarshal(m.Data(), &e)
+		if e.Type == event.SwarmRunRefused {
+			var d struct{ Reason string }
+			_ = json.Unmarshal(e.Data, &d)
+			reasons = append(reasons, d.Reason)
+		}
+	}
+	if strings.Join(reasons, ",") != "budget,stopped" {
+		t.Fatalf("run refusals %v, want budget then stopped", reasons)
 	}
 }
 
