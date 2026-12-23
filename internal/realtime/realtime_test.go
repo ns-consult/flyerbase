@@ -81,12 +81,19 @@ type fakeUsers struct {
 	m    map[string]caller.LiveUser
 	subs map[int]func(string)
 	n    int
+	// afterLookup runs once, after the next Lookup has read its answer.
+	afterLookup func()
 }
 
 func (f *fakeUsers) Lookup(uid string) (caller.LiveUser, bool) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	u, ok := f.m[uid]
+	hook := f.afterLookup
+	f.afterLookup = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	return u, ok
 }
 
@@ -523,6 +530,78 @@ func TestLiveRolesReauthorizeListeners(t *testing.T) {
 	// And a new listener is refused.
 	if s := f.listen(t, "mod", q, ""); s.status != 401 {
 		t.Fatalf("disabled user listens: %d", s.status)
+	}
+}
+
+// flushHook is a ResponseWriter that runs fn right after the first flush,
+// before the handler goes on.
+type flushHook struct {
+	http.ResponseWriter
+	once sync.Once
+	fn   func()
+}
+
+func (h *flushHook) Flush() {
+	h.ResponseWriter.(http.Flusher).Flush()
+	h.once.Do(h.fn)
+}
+
+// A role change while a listener opens takes effect on it: right after the
+// caller was authenticated, and right after the snapshot was sent.
+func TestLiveRolesChangeWhileOpening(t *testing.T) {
+	f := setup(t)
+	f.write(t, "bob", "POST", "posts/b1", map[string]any{"owner": "bob", "visibility": "private", "published": false, "readers": []any{}, "title": "t"})
+	time.Sleep(200 * time.Millisecond)
+	q := url.Values{"query": {`{"collection":"posts","limit":10}`}}.Encode()
+	admin, none := caller.LiveUser{Roles: []string{"admin"}}, caller.LiveUser{}
+	hookLookup := func(fn func()) {
+		f.users.mu.Lock()
+		f.users.afterLookup = fn
+		f.users.mu.Unlock()
+	}
+
+	f.users.set("mod", admin)
+	hookLookup(func() { f.users.set("mod", none) })
+	if got := paths(t, f.listen(t, "mod", q, "").next(t)); len(got) != 0 {
+		t.Fatalf("snapshot with the old roles: %v", got)
+	}
+	f.users.set("mod", admin)
+	hookLookup(func() { f.users.set("mod", caller.LiveUser{Disabled: true}) })
+	if s := f.listen(t, "mod", q, ""); s.status != 401 {
+		t.Fatalf("disabled user listens: %d", s.status)
+	}
+
+	f.users.set("mod", admin)
+	inner := f.rt.Config.Handler
+	hooked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(&flushHook{ResponseWriter: w, fn: func() { f.users.set("mod", none) }}, r)
+	}))
+	t.Cleanup(func() { hooked.CloseClientConnections(); hooked.Close() })
+	s := fixture{rt: hooked}.listen(t, "mod", q, "")
+	if got := paths(t, s.next(t)); len(got) != 1 {
+		t.Fatalf("admin snapshot %v", got)
+	}
+	change(t, s.next(t), Removed, "posts/b1")
+
+	// The same on a WebSocket, whose token comes in a message.
+	f.users.set("mod", admin)
+	c := f.dial(t)
+	hookLookup(func() { f.users.set("mod", none) })
+	c.send(ClientMessage{Type: "auth", Token: token("mod")})
+	if m := c.next(); m.Type != "authenticated" {
+		t.Fatalf("%+v", m)
+	}
+	c.send(ClientMessage{Type: "listen", ID: "a", Query: json.RawMessage(`{"collection":"posts","limit":10}`)})
+	if m := c.next(); m.Type != "snapshot" || len(m.Data.(map[string]any)["documents"].([]any)) != 0 {
+		t.Fatalf("snapshot with the old roles: %+v", m)
+	}
+	// And with the token in the header of the request that opens it.
+	f.users.set("mod", admin)
+	hookLookup(func() { f.users.set("mod", none) })
+	c = f.dialWith(t, http.Header{dataapi.PayloadHeader: {token("mod")}})
+	c.send(ClientMessage{Type: "listen", ID: "a", Query: json.RawMessage(`{"collection":"posts","limit":10}`)})
+	if m := c.next(); m.Type != "snapshot" || len(m.Data.(map[string]any)["documents"].([]any)) != 0 {
+		t.Fatalf("snapshot with the old roles: %+v", m)
 	}
 }
 
