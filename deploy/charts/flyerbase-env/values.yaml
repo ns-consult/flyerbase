@@ -235,6 +235,12 @@ realtime:
   # The realtime gateway (docs/realtime.md): listeners over SSE /v1/listen
   # and WebSocket /v1/connect.
   enabled: true
+  # Serve listeners from the flyerbase-data pods (flyerbase-data -realtime)
+  # instead of their own Deployment, for small installs: one pod fewer, but
+  # listeners then share the data pods' memory and scaling. The
+  # flyerbase-realtime Service stays and selects the data pods. replicas
+  # and autoscaling are then unused.
+  embedded: false
   replicas: 2
   # Sync event interval on idle listeners. Keep it below every proxy's idle
   # timeout between clients and the gateway.

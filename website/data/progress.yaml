@@ -16,7 +16,7 @@ items:
   - date: 2026-12-23
     area: Install
     title: A small install for trying it out
-    text: A minimal Helm profile runs the data, rules, realtime and sign-in services with one Postgres, 4 pods instead of 12, and is tested on a cluster in CI.
+    text: A minimal Helm profile runs the data service (serving live listeners too), rules and sign-in with one Postgres, 3 pods instead of 12, and is tested on a cluster in CI.
     link: /docs/guides/install-minimal/
   - date: 2026-12-23
     area: Start

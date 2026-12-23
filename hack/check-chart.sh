@@ -26,7 +26,14 @@ echo "-- minimal profile"
 MIN=$(render -f "$CHART/values-minimal.yaml" --set rules.files.a=b --set auth.keysSecret=auth-keys)
 check <<<"$MIN"
 GOT=$(grep -A3 '^kind: Deployment' <<<"$MIN" | sed -n 's/^  name: //p' | sort | paste -sd' ')
-[ "$GOT" = "flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules" ] || { echo "minimal profile runs: $GOT" >&2; exit 1; }
+[ "$GOT" = "flyerbase-auth flyerbase-data flyerbase-rules" ] || { echo "minimal profile runs: $GOT" >&2; exit 1; }
+# Realtime is served by the data pods there, through the same Service name.
+grep -q -- '- -realtime$' <<<"$MIN" || { echo "minimal profile: flyerbase-data without -realtime" >&2; exit 1; }
+grep -A16 '^  name: flyerbase-realtime$' <<<"$MIN" | grep -q 'app.kubernetes.io/name: flyerbase-data' ||
+  { echo "minimal profile: the flyerbase-realtime Service does not select the data pods" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" --set rules.files.a=b | grep -q -- '- -realtime$'; then
+  echo "default profile embeds realtime in flyerbase-data" >&2; exit 1
+fi
 if grep -qE '^  replicas: [^1]|^  instances: [^1]' <<<"$MIN"; then echo "minimal profile has more than one replica" >&2; exit 1; fi
 echo "-- rules bundle"
 REF=reg.example/rules/app@sha256:$(printf '0%.0s' $(seq 64))
