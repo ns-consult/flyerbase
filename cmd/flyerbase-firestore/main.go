@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -37,6 +38,8 @@ func run() error {
 	rt := flag.String("realtime", "", "base URL of the realtime gateway (empty: the -flyerbase URL)")
 	natsURL := flag.String("nats", "", "NATS URL for open transactions shared by every replica (empty: in memory, one replica only)")
 	txnBucket := flag.String("txn-bucket", "FIRESTORE_TXNS", "NATS key-value bucket for open transactions")
+	self := flag.String("self", "", "this replica's REST and WebChannel address as the others reach it, such as $(POD_IP):8092 (empty: one replica)")
+	peers := flag.String("peers", "", "DNS name that resolves to every replica, such as a headless Service; WebChannel requests for another replica's session are forwarded there")
 	emulator := flag.Bool("emulator", false, "accept the Firebase emulators' credentials (\"Bearer owner\" is an admin); local use only")
 	flag.Parse()
 
@@ -57,7 +60,18 @@ func run() error {
 			return err
 		}
 	}
-	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: *fb, Realtime: *rt, Emulator: *emulator, Txns: txns})
+	cfg := firestoreapi.Config{Flyerbase: *fb, Realtime: *rt, Emulator: *emulator, Txns: txns, Self: *self}
+	if *peers != "" {
+		if *self == "" {
+			return errors.New("-peers needs -self")
+		}
+		_, port, err := net.SplitHostPort(*self)
+		if err != nil {
+			return fmt.Errorf("-self: %w", err)
+		}
+		cfg.Peers = firestoreapi.DNSPeers(*peers, port)
+	}
+	srv := firestoreapi.New(cfg)
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", *grpcAddr)
@@ -71,7 +85,7 @@ func run() error {
 		hs = &http.Server{Addr: *httpAddr, Handler: srv.HTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() { errs <- hs.ListenAndServe() }()
 	}
-	slog.Info("flyerbase-firestore", "grpc", *grpcAddr, "http", *httpAddr, "flyerbase", *fb, "realtime", *rt, "emulator", *emulator, "shared transactions", *natsURL != "")
+	slog.Info("flyerbase-firestore", "grpc", *grpcAddr, "http", *httpAddr, "flyerbase", *fb, "realtime", *rt, "emulator", *emulator, "shared transactions", *natsURL != "", "self", *self, "peers", *peers)
 	select {
 	case err = <-errs:
 	case <-ctx.Done():
