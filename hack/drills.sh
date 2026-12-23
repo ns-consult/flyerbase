@@ -73,8 +73,14 @@ count() {
     -d "{\"collection\": \"events\", \"where\": [{\"field\": \"owner\", \"op\": \"==\", \"value\": \"$UID_\"}], \"limit\": 500}" 2>/dev/null |
     jq -r '.documents | length' 2>/dev/null || echo 0
 }
+# wait_ready waits for every rollout to finish, not only for the deployments to
+# be Available: they are that from the start of a restart, on the old pods, and
+# a port-forward opened then dies with its old pod.
 wait_ready() {
-  kubectl -n $NS wait --for=condition=Available deploy --all --timeout=5m >/dev/null
+  local d
+  for d in $(kubectl -n $NS get deploy -o name); do
+    kubectl -n $NS rollout status "$d" --timeout=5m >/dev/null
+  done
   kubectl -n $NS wait --for=condition=Ready cluster.postgresql.cnpg.io/$PG --timeout=5m >/dev/null
 }
 
