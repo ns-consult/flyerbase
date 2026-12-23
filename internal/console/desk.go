@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -28,13 +29,17 @@ const (
 	// callers together at deskAllRate.
 	deskRate, deskBurst       = rate.Limit(2), 20
 	deskAllRate, deskAllBurst = rate.Limit(50), 200
+	// Each address may have deskStreams live feeds open, and all callers
+	// together deskAllStreams: an open one costs memory here, at the desk
+	// and at the realtime gateway, however little it says.
+	deskStreams, deskAllStreams = 20, 500
 	// deskAddresses caps how many addresses are remembered at once.
 	deskAddresses = 10000
 )
 
 // deskHandler serves target's public paths, under a stripped /desk prefix:
-// the pages, join.txt and /mcp. Everything else, such as the desk's
-// /metrics, is not found.
+// the pages, join.txt, /mcp and the live feeds. Everything else, such as the
+// desk's /metrics, is not found.
 func (s *Server) deskHandler(target *url.URL) http.Handler {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -63,6 +68,31 @@ func (s *Server) deskHandler(target *url.URL) http.Handler {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, deskBody)
 		proxy.ServeHTTP(w, r)
+	})
+	streams := &streamLimit{from: map[netip.Addr]int{}}
+	mux.HandleFunc("GET /v1/listen", func(w http.ResponseWriter, r *http.Request) {
+		leave, ok := streams.enter(r)
+		if ok {
+			defer leave()
+			ok = limit.allow(r)
+		}
+		if !ok {
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "Too many live feeds are open. Try again in a moment.", http.StatusTooManyRequests)
+			return
+		}
+		// It goes on for as long as a page is open: when the console stops,
+		// the page connects again.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		go func() {
+			select {
+			case <-s.Stopping:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		proxy.ServeHTTP(w, r.WithContext(ctx))
 	})
 	mux.Handle("GET /{$}", http.RedirectHandler("/desk/problems/", http.StatusFound))
 	return http.StripPrefix("/desk", mux)
@@ -106,6 +136,39 @@ func (l *callerLimit) of(a netip.Addr, now time.Time) *rate.Limiter {
 		l.from[a] = lim
 	}
 	return lim
+}
+
+// streamLimit limits open streams by client address, and in total.
+type streamLimit struct {
+	mu   sync.Mutex
+	all  int
+	from map[netip.Addr]int
+}
+
+// enter counts a stream in, unless too many are open. Call leave when it
+// ends.
+func (l *streamLimit) enter(r *http.Request) (leave func(), ok bool) {
+	a, named := clientAddr(r)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.all >= deskAllStreams || named && l.from[a] >= deskStreams {
+		return nil, false
+	}
+	l.all++
+	if named {
+		l.from[a]++
+	}
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.all--
+		if !named {
+			return
+		}
+		if l.from[a]--; l.from[a] == 0 {
+			delete(l.from, a)
+		}
+	}, true
 }
 
 // clientAddr is the caller's public address: the last one in

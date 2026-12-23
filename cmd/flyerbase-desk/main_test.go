@@ -35,6 +35,9 @@ func TestParse(t *testing.T) {
 		{[]string{"-trust-payload-header", "-lease", "3h"}, "no longer than the hold"},
 		{[]string{"-trust-payload-header", "-sweep", "-1s"}, "negative"},
 		{[]string{"-trust-payload-header", "extra"}, "unexpected arguments"},
+		{[]string{"-trust-payload-header", "-realtime", "flyerbase-realtime:8080"}, "want the gateway's URL"},
+		{[]string{"-trust-payload-header", "-realtime", "http://"}, "want the gateway's URL"},
+		{[]string{"-trust-payload-header", "-realtime", "ws://flyerbase-realtime:8080"}, "want the gateway's URL"},
 		{[]string{"-trust-payload-header", "-public-url", "https://desk.example.com"}, "needs -page-auth too"},
 		{[]string{"-trust-payload-header", "-public-url", "http://desk.example.com", "-page-auth", "https://auth.example.com"}, "want https, or http to this machine"},
 		{[]string{"-trust-payload-header", "-public-url", "https://desk.example.com", "-page-auth", "https://auth.example.com/?next=x"}, "no query"},
@@ -47,6 +50,9 @@ func TestParse(t *testing.T) {
 	if err != nil || c.lease != desk.DefaultLease || c.maxHold != desk.DefaultMaxHold || c.sweep != time.Minute || c.dataURL != "http://flyerbase-data:8080" ||
 		c.audience != "fb-demo-dev" {
 		t.Fatalf("defaults %+v, %v", c, err)
+	}
+	if c.realtime != nil {
+		t.Errorf("live feeds from %s without -realtime", c.realtime)
 	}
 	// The audience is the environment's, the one the Auth API mints tokens
 	// for, unless -audience names another.
@@ -108,7 +114,7 @@ func TestHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(handler(c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
+	srv := httptest.NewServer(handler(t.Context(), c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
 	t.Cleanup(srv.Close)
 	res, err := http.Get(srv.URL + "/healthz")
 	if err != nil || res.StatusCode != http.StatusNoContent {
@@ -141,6 +147,52 @@ func TestHandler(t *testing.T) {
 	}
 }
 
+// With -realtime the desk streams live feeds from that gateway, as the
+// caller, until it stops.
+func TestLiveFeeds(t *testing.T) {
+	asked := make(chan *http.Request, 1)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "id: 1\nevent: snapshot\ndata: {}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(gateway.Close)
+	c, err := parse([]string{"-trust-payload-header", "-realtime", gateway.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, stop := context.WithCancel(t.Context())
+	srv := httptest.NewServer(handler(running, c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/v1/listen?doc=feeds/roadmap&sync=progress", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = http.Header{"Authorization": {"Bearer t"}, "Cookie": {"session=1"}}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = res.Body.Close() })
+	first := make([]byte, 5)
+	if _, err := io.ReadFull(res.Body, first); err != nil || string(first) != "id: 1" || res.StatusCode != http.StatusOK {
+		t.Fatalf("%s %q, %v", res.Status, first, err)
+	}
+	if got := <-asked; got.URL.String() != "/v1/listen?doc=feeds%2Froadmap" || got.Header.Get("Authorization") != "Bearer t" || got.Header.Get("Cookie") != "" {
+		t.Errorf("asked the gateway for %s with %v", got.URL, got.Header)
+	}
+	stop()
+	ended := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, res.Body); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream goes on after the desk stops")
+	}
+}
+
 // A page's address without its trailing slash goes on to the page,
 // relative to the address asked for, so the prefix of a desk served
 // under one, behind a proxy that strips it, stays: /desk/problems goes to
@@ -150,7 +202,7 @@ func TestPagesRedirectRelatively(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := handler(c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}})
+	h := handler(t.Context(), c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}})
 	public, _ := url.Parse("https://console.example.com/desk/")
 	for in, want := range map[string]string{
 		"/locks": "/desk/locks/", "/problems?problem=roadmap": "/desk/problems/?problem=roadmap", "/join": "/desk/join/",
@@ -178,7 +230,7 @@ func TestJoinTxt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv := httptest.NewServer(handler(c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
+		srv := httptest.NewServer(handler(t.Context(), c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
 		t.Cleanup(srv.Close)
 		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/join.txt", nil)
 		req.Host = "evil.example"
@@ -304,7 +356,7 @@ func TestHandlerVerifiesTheEnvironmentsTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(handler(c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
+	srv := httptest.NewServer(handler(t.Context(), c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
 	t.Cleanup(srv.Close)
 	tools := func(audience string) (map[string]bool, error) {
 		is := &auth.Issuer{URL: jwks.URL, Audience: audience, Keys: ks, TTL: time.Minute}

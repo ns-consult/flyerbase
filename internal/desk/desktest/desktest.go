@@ -5,6 +5,7 @@ package desktest
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
+	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/testenv"
@@ -22,7 +24,8 @@ import (
 // DataAPI serves a Data API with the shared problems' rules, from
 // examples/problems, over a real log and projection, for a test in a
 // package under internal/, and returns its address. It trusts the claims in
-// a request's X-Jwt-Payload header.
+// a request's X-Jwt-Payload header. The same address serves the realtime
+// gateway's listeners, as flyerbase-data -realtime does.
 func DataAPI(t *testing.T) string {
 	t.Helper()
 	pool := testenv.Postgres(t)
@@ -70,7 +73,11 @@ func DataAPI(t *testing.T) string {
 	eng.Loader = projection.RulesLoader{Store: st, Collections: collections}
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Indexes: indexes,
 		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true}
-	srv := httptest.NewServer(api.Handler())
-	t.Cleanup(srv.Close)
+	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
+	mux := http.NewServeMux()
+	mux.Handle("/", api.Handler())
+	mux.Handle("GET /v1/listen", gw.Handler())
+	srv := httptest.NewServer(mux)
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close(); gw.Close() })
 	return srv.URL
 }

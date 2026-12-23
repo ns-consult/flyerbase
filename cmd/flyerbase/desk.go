@@ -14,11 +14,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"text/tabwriter"
 	"time"
 	"unicode"
@@ -56,10 +58,11 @@ Working tasks, through the desk's MCP tools:
   release    -task T -why REASON [-note TEXT] [-tokens N]: give the task back;
              REASON is spec_seems_wrong, needs_other_task, too_big,
              out_of_time or other
-  tasks      -problem P: list a problem's tasks: each one's state, who
-             holds it and what they're doing, its attempts and tokens, what
-             needs a person, a forecast for the rest, and where the problem
-             stands, in its newest summary
+  tasks      -problem P [-follow]: list a problem's tasks: each one's
+             state, who holds it and what they're doing, its attempts and
+             tokens, what needs a person, a forecast for the rest, and where
+             the problem stands, in its newest summary; -follow then prints
+             each task's moves as they happen, until you stop it
 
 Locking specs, for a problem's lockers:
   locks      -problem P: list the specs that wait for a person to lock them,
@@ -150,6 +153,9 @@ var errDeskRefused = errors.New("the desk refused")
 // errDeskSignedOut is returned when no agent is signed in.
 var errDeskSignedOut = errors.New("no agent is signed in")
 
+// errAuthRefused is returned when the Auth API refuses to give a token.
+var errAuthRefused = errors.New("the Auth API refused")
+
 // deskRefreshMargin is how close to its expiry a saved token is renewed.
 // Claude Code runs the headers helper again after a 401, by when the token
 // has lapsed on this machine's clock too, unless the clocks are further
@@ -235,10 +241,16 @@ type deskCLI struct {
 	now            func() time.Time
 	sleep          func(context.Context, time.Duration) error
 	getenv         func(string) string
+	// interrupted is a context that ends when the person stops a command
+	// that otherwise runs on.
+	interrupted func() (context.Context, context.CancelFunc)
 }
 
 func deskCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	d := &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, sleep: sleepFor, getenv: os.Getenv}
+	d := &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, sleep: sleepFor, getenv: os.Getenv,
+		interrupted: func() (context.Context, context.CancelFunc) {
+			return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		}}
 	return d.run(args)
 }
 
@@ -550,7 +562,7 @@ func (d *deskCLI) exchange(ctx context.Context, authBase string, form url.Values
 			Description string `json:"error_description"`
 		}
 		if json.Unmarshal(body, &e) == nil && e.Error != "" {
-			return nil, fmt.Errorf("the Auth API refused (%s): %s", e.Error, printable(e.Description, false))
+			return nil, fmt.Errorf("%w (%s): %s", errAuthRefused, e.Error, printable(e.Description, false))
 		}
 		return nil, fmt.Errorf("the Auth API answered %s", resp.Status)
 	}

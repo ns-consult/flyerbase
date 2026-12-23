@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -40,12 +41,14 @@ func main() {
 
 type config struct {
 	addr, dataURL, authURL, saToken string
-	issuer, audience, jwksURL       string
-	project, env                    string
-	trustHeader                     bool
-	lease, maxHold, sweep           time.Duration
-	pageAuth, pageGoogle            string
-	pageSiteAuth                    string
+	// realtime is the realtime gateway, for the live feeds; nil without one.
+	realtime                  *url.URL
+	issuer, audience, jwksURL string
+	project, env              string
+	trustHeader               bool
+	lease, maxHold, sweep     time.Duration
+	pageAuth, pageGoogle      string
+	pageSiteAuth              string
 	// publicURL is the desk's own public URL, and join join.txt, made from
 	// it and pageAuth.
 	publicURL, join string
@@ -56,6 +59,7 @@ func parse(args []string) (config, error) {
 	var c config
 	fs.StringVar(&c.addr, "addr", ":8080", "listen address")
 	fs.StringVar(&c.dataURL, "data", "http://flyerbase-data:8080", "Data API base URL")
+	realtimeURL := fs.String("realtime", "", "realtime gateway base URL, from which the desk streams the problems' live feeds at /v1/listen (empty: no live feeds)")
 	fs.StringVar(&c.authURL, "auth", "", "Auth API base URL, where the desk exchanges its service account token for its workload token, which needs the desk role")
 	fs.StringVar(&c.saToken, "sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth)")
 	fs.StringVar(&c.issuer, "issuer", "", "token issuer (the Auth API's -issuer); callers' bearer tokens are verified against its JWKS")
@@ -89,6 +93,13 @@ func parse(args []string) (config, error) {
 		return c, fmt.Errorf("-sweep %s is negative", c.sweep)
 	case c.publicURL != "" && c.pageAuth == "":
 		return c, errors.New("-public-url is for join.txt, which needs -page-auth too")
+	}
+	if *realtimeURL != "" {
+		u, err := url.Parse(*realtimeURL)
+		if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
+			return c, fmt.Errorf("-realtime %q: want the gateway's URL, such as http://flyerbase-realtime:8080", *realtimeURL)
+		}
+		c.realtime = u
 	}
 	if c.audience == "" {
 		// The Auth API mints tokens for fb-{project}-{env}: an empty
@@ -129,7 +140,6 @@ func deskAuth(c config) func(*http.Request) error {
 	}
 }
 
-// handler serves the desk's MCP endpoint and its health check.
 // slash sends a page's address without its trailing slash on to the
 // page, relative to the address asked for, so a desk served under a path
 // prefix that its proxy strips, such as /desk/, keeps the prefix. The
@@ -145,14 +155,17 @@ func slash(page string) http.Handler {
 	})
 }
 
-func handler(c config, d *desk.Desk) http.Handler {
+// handler serves the desk's MCP endpoint, the live feeds until closing is
+// done, the pages, join.txt and the health check.
+func handler(closing context.Context, c config, d *desk.Desk) http.Handler {
 	auth := caller.Authenticator{TrustPayloadHeader: c.trustHeader}
 	if c.issuer != "" {
 		auth.Verifier = &authn.Verifier{Issuer: c.issuer, Audience: c.audience, JWKSURL: c.jwksURL}
 	}
-	srv := &desk.Server{Desk: d, DataURL: c.dataURL, Auth: auth, Version: version.Version}
+	srv := &desk.Server{Desk: d, DataURL: c.dataURL, RealtimeURL: c.realtime, Auth: auth, Version: version.Version}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", srv.Handler())
+	mux.Handle("GET "+desk.ListenPath, srv.Listen(closing))
 	pages := deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle, SiteAuth: c.pageSiteAuth})
 	for _, p := range deskui.Paths {
 		mux.Handle("GET "+p, pages)
@@ -224,7 +237,7 @@ func run(args []string) error {
 
 	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c)}, Lease: c.lease, MaxHold: c.maxHold}
 	background(ctx, c, d)
-	srv := &http.Server{Addr: c.addr, Handler: handler(c, d), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: c.addr, Handler: handler(ctx, c, d), ReadHeaderTimeout: 5 * time.Second}
 	errc := make(chan error, 1)
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

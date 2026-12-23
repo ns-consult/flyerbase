@@ -101,6 +101,9 @@ type Status struct {
 	// Summary is where the problem stands, in the newest summary from one
 	// of its house agents, with who wrote it and when.
 	Summary *Summary `json:"summary,omitempty"`
+	// Live is where to listen to the problem's live feed (feed.go), relative
+	// to the desk's address, on a desk that streams it.
+	Live string `json:"live,omitempty"`
 	// Tasks are the problem's tasks, oldest first.
 	Tasks []TaskStatus `json:"tasks"`
 	// At is when the desk read it.
