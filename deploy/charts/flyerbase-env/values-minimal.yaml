@@ -1,0 +1,67 @@
+# Minimal profile: the smallest useful project env. Core data (Data API,
+# rules, Postgres projection), the Auth API and realtime listeners, one
+# replica each; every optional component off. Use it on top of the
+# defaults, which stay as they are so existing installs don't change:
+#
+#   helm install demo-dev deploy/charts/flyerbase-env -n fb-demo-dev \
+#     -f deploy/charts/flyerbase-env/values-minimal.yaml \
+#     --set auth.issuer=https://auth.example.com --set auth.keysSecret=auth-keys \
+#     --set-file 'rules.files.schema\.cedarschema=rules/schema.cedarschema' ...
+#
+# It still needs NATS JetStream and the CloudNativePG operator in the
+# cluster (or postgres.create=false with postgres.existingSecret), but not
+# Knative, object storage, the identity stack or the rollouts service.
+# Turn components back on one at a time as the app needs them. This is
+# not highly available: one replica of everything, one Postgres instance.
+# See docs/install-minimal.md.
+
+nats:
+  # One JetStream replica, for a one-server NATS. Use 3 with a 3-server
+  # cluster.
+  replicas: 1
+  storage: 2Gi
+
+auth:
+  # Run the Auth API in this release, so no separate identity stack is
+  # needed. Give it auth.keysSecret: the default in-memory key is lost on
+  # every restart.
+  deploy: true
+  # One replica, even with keysSecret.
+  replicas: 1
+  # The in-cluster Auth API.
+  issuer: http://flyerbase-auth:8080
+  jwks: http://flyerbase-auth:8080/.well-known/jwks.json
+
+postgres:
+  instances: 1
+  storage: 1Gi
+
+rules:
+  replicas: 1
+
+data:
+  replicas: 1
+
+realtime:
+  replicas: 1
+
+storage:
+  enabled: false
+
+config:
+  enabled: false
+
+dispatcher:
+  # Functions need Knative and the Function controller.
+  enabled: false
+
+rollouts:
+  # No rollouts service to bind.
+  bindRole: false
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 48Mi
+  limits:
+    memory: 256Mi

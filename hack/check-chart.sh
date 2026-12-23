@@ -22,6 +22,12 @@ render --set-file 'rules.files.schema\.cedarschema=examples/flyer-triage/rules/s
   --set storage.bucket=flyers --set data.types.events=Event --set data.approvals=approvals \
   --set archive.enabled=true --set realtime.autoscaling.enabled=true --set 'realtime.wsOrigins={app.flyer-base.com}' \
   --set-file data.indexes=<(echo '{"indexes": []}') | check
+echo "-- minimal profile"
+MIN=$(render -f "$CHART/values-minimal.yaml" --set rules.files.a=b --set auth.keysSecret=auth-keys)
+check <<<"$MIN"
+GOT=$(grep -A3 '^kind: Deployment' <<<"$MIN" | sed -n 's/^  name: //p' | sort | paste -sd' ')
+[ "$GOT" = "flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules" ] || { echo "minimal profile runs: $GOT" >&2; exit 1; }
+if grep -qE '^  replicas: [^1]|^  instances: [^1]' <<<"$MIN"; then echo "minimal profile has more than one replica" >&2; exit 1; fi
 echo "-- e2e"
 render -f "$ROOT/hack/e2e/values.yaml" | check
 echo "-- demo"
