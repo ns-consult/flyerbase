@@ -65,31 +65,39 @@ func ParseTemplate(s string) Template {
 
 // bind matches a concrete document path against t and returns the
 // wildcard values, or false. A recursive wildcard matches zero or more
-// segments (rules_version 2) and must be last.
+// segments (rules_version 2), anywhere in the template.
 func (t Template) bind(path []string) (map[string]string, bool) {
 	out := map[string]string{}
-	for i, s := range t {
-		if s.Recursive {
-			if i != len(t)-1 {
-				return nil, false
-			}
-			out[s.Var] = strings.Join(path[i:], "/")
-			return out, true
-		}
-		if i >= len(path) {
-			return nil, false
-		}
-		switch {
-		case s.Var != "":
-			out[s.Var] = path[i]
-		case s.Lit != path[i]:
-			return nil, false
-		}
-	}
-	if len(path) != len(t) {
+	if !bindAt(t, path, out) {
 		return nil, false
 	}
 	return out, true
+}
+
+func bindAt(t Template, path []string, out map[string]string) bool {
+	if len(t) == 0 {
+		return len(path) == 0
+	}
+	s := t[0]
+	if s.Recursive {
+		for n := len(path); n >= 0; n-- {
+			if bindAt(t[1:], path[n:], out) {
+				out[s.Var] = strings.Join(path[:n], "/")
+				return true
+			}
+		}
+		return false
+	}
+	if len(path) == 0 || (s.Lit != "" && s.Lit != path[0]) {
+		return false
+	}
+	if !bindAt(t[1:], path[1:], out) {
+		return false
+	}
+	if s.Var != "" {
+		out[s.Var] = path[0]
+	}
+	return true
 }
 
 // constraint says a wildcard of the type's template must equal a literal
@@ -101,35 +109,46 @@ type constraint struct {
 // covers reports whether every document of type template b that also
 // matches a can be identified by constraints on b's wildcards. It returns
 // false when the two never overlap or when the overlap cannot be stated.
+// A recursive wildcard in a matches zero or more of b's segments; one in b
+// can only be covered by a trailing one in a.
 func covers(a, b Template) ([]constraint, bool) {
-	var cs []constraint
-	j := 0
-	for i, s := range a {
-		if s.Recursive {
-			if i != len(a)-1 {
+	if len(a) == 0 {
+		return nil, len(b) == 0
+	}
+	s := a[0]
+	if s.Recursive {
+		if len(a) == 1 {
+			return nil, true
+		}
+		for n := 0; n <= len(b); n++ {
+			if n > 0 && b[n-1].Recursive {
 				return nil, false
 			}
-			return cs, true // matches the rest of b, recursive or not
+			if cs, ok := covers(a[1:], b[n:]); ok {
+				return cs, true
+			}
 		}
-		if j >= len(b) {
+		return nil, false
+	}
+	if len(b) == 0 || b[0].Recursive {
+		return nil, false
+	}
+	bs := b[0]
+	var c *constraint
+	switch {
+	case s.Lit != "" && bs.Lit != "":
+		if s.Lit != bs.Lit {
 			return nil, false
 		}
-		bs := b[j]
-		if bs.Recursive {
-			return nil, false // b goes deeper than a can state
-		}
-		switch {
-		case s.Lit != "" && bs.Lit != "":
-			if s.Lit != bs.Lit {
-				return nil, false
-			}
-		case s.Lit != "" && bs.Var != "":
-			cs = append(cs, constraint{Var: bs.Var, Lit: s.Lit})
-		}
-		j++
+	case s.Lit != "" && bs.Var != "":
+		c = &constraint{Var: bs.Var, Lit: s.Lit}
 	}
-	if j != len(b) {
+	cs, ok := covers(a[1:], b[1:])
+	if !ok {
 		return nil, false
+	}
+	if c != nil {
+		cs = append([]constraint{*c}, cs...)
 	}
 	return cs, true
 }

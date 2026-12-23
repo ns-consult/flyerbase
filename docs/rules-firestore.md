@@ -76,15 +76,25 @@ wildcards and the lookup ids. It drops fields whose values don't fit the
 schema, so a rule that reads one fails closed, as a type error does in
 Firestore. `Manifest.List` does the same for a query on a collection.
 
-The engine loads looked-up documents through the projection: run
-`flyerbase-rules` with `-pg` and the `-entities` value the import prints.
+To enforce an imported ruleset, mount the same directory into both services:
+
+- `flyerbase-rules -rules DIR -pg URL -entities ...`, with the `-entities`
+  value the import prints, so `get()` and `exists()` load documents from the
+  projection.
+- `flyerbase-data -firestore-ruleset DIR`, which reads `paths.json` and
+  replaces `-types`. Every document path, subcollections included, gets the
+  type of its match statement; a path no match covers is denied. Queries
+  plan with the bound wildcards, so `match /users/{uid}/notes/{n}` with
+  `allow list: if request.auth.uid == uid` lists a user's own notes.
+  Collection group queries are denied for now.
 
 ## Not translated
 
 These become false and are listed in the report:
 
-- `size()` of strings and maps, and list sizes other than empty or not;
-  string functions (`lower`, `split`, concatenation); regular expressions
+- `size()` of values other than document fields, documents and wildcards
+  (those read `__sizes__` and `context.paramSizes`, which the enforcement
+  point fills in); string functions (`lower`, `split`, concatenation); regular expressions
   beyond literal text and `.*`.
 - Floating point numbers. Integer fields work; a document value with a
   fraction is dropped, so rules reading it fail closed.

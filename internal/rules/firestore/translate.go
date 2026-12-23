@@ -90,6 +90,8 @@ type entityType struct {
 	Fields *Type
 	// Lookups the type's policies read, by name.
 	lookups map[string]bool
+	// Fields whose size() the rules read, from __sizes__.
+	sizes map[string]bool
 }
 
 type lookup struct {
@@ -99,18 +101,20 @@ type lookup struct {
 }
 
 type translator struct {
-	opts    Options
-	infer   bool
-	types   map[string]*entityType
-	byKey   map[string]*entityType
-	token   *Type
-	params  map[string]bool
-	lookups map[string]*lookup // by key
-	looked  []*lookup
-	rules   []rule
-	matches map[string]Template
-	issues  map[string]Issue
-	report  *Report
+	opts   Options
+	infer  bool
+	types  map[string]*entityType
+	byKey  map[string]*entityType
+	token  *Type
+	params map[string]bool
+	// Wildcards whose size() the rules read.
+	paramSizes map[string]bool
+	lookups    map[string]*lookup // by key
+	looked     []*lookup
+	rules      []rule
+	matches    map[string]Template
+	issues     map[string]Issue
+	report     *Report
 
 	cur          *entityType
 	depth        int
@@ -125,7 +129,7 @@ func fail(format string, args ...any) { panic(bail{fmt.Sprintf(format, args...)}
 func TranslateFile(f *File, opts Options) (*Result, error) {
 	t := &translator{
 		opts: opts, types: map[string]*entityType{}, byKey: map[string]*entityType{},
-		token: tRecord(), params: map[string]bool{}, lookups: map[string]*lookup{},
+		token: tRecord(), params: map[string]bool{}, paramSizes: map[string]bool{}, lookups: map[string]*lookup{},
 		matches: map[string]Template{}, issues: map[string]Issue{},
 		report: &Report{Source: opts.Source},
 	}
@@ -142,9 +146,19 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 	if len(t.rules) == 0 {
 		return nil, fmt.Errorf("no allow statements for cloud.firestore found")
 	}
-	// Types: one per match template, plus catch-alls for recursive ones.
+	// Types: one per match template, plus catch-alls for recursive ones. A
+	// recursive wildcard before the end (collection group rules) types the
+	// documents it matches with zero segments.
 	for _, r := range t.rules {
-		t.typeFor(r.tmpl)
+		var tm Template
+		for i, s := range r.tmpl {
+			if !s.Recursive || i == len(r.tmpl)-1 {
+				tm = append(tm, s)
+			}
+		}
+		if len(tm) > 0 {
+			t.typeFor(tm)
+		}
 	}
 
 	// Pass 1 infers attribute types; pass 2 writes policies with them.
@@ -209,11 +223,6 @@ func (t *translator) collect(b *Block, prefix Template, parent *scope) {
 			t.issue(m.Line, SevSkipped, "match %s is not under /databases/{database}/documents", Template(m.Path))
 			continue
 		}
-		for _, s := range path[:max(0, len(path)-1)] {
-			if s.Recursive {
-				t.issue(m.Line, SevSkipped, "recursive wildcard before the end of %s", path)
-			}
-		}
 		t.collectMatch(m, path, inner)
 	}
 }
@@ -249,7 +258,7 @@ func (t *translator) typeFor(tmpl Template) *entityType {
 	for i := 2; t.types[name] != nil; i++ {
 		name = fmt.Sprintf("%s%d", typeName(tmpl), i)
 	}
-	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}}
+	et := &entityType{Name: name, Tmpl: tmpl, Fields: tRecord(), lookups: map[string]bool{}, sizes: map[string]bool{}}
 	t.types[name] = et
 	t.byKey[tmpl.key()] = et
 	return et
@@ -303,12 +312,13 @@ func (t *translator) emitAll() string {
 			continue
 		}
 		before := t.untranslated
-		emitted := 0
+		emitted, covered := 0, 0
 		for _, et := range t.sortedTypes() {
 			cs, ok := covers(r.tmpl, et.Tmpl)
 			if !ok {
 				continue
 			}
+			covered++
 			t.cur = et
 			cond := "true"
 			if a.Cond != nil {
@@ -337,9 +347,14 @@ func (t *translator) emitAll() string {
 			b.WriteString(";\n")
 			emitted++
 		}
+		if covered == 0 {
+			t.issue(a.Line, SevSkipped, "match /%s covers no document type", r.tmpl)
+		}
 		switch {
-		case emitted == 0:
+		case emitted == 0 && (t.untranslated > before || covered == 0):
 			rep.Dropped++
+		case emitted == 0:
+			rep.Translated++ // allow ... if false: nothing to permit
 		case t.untranslated > before:
 			rep.Partial++
 		default:
@@ -1182,6 +1197,13 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 		return expr(a.cedar+".containsAll("+recv.cedar+")", tBool(), recv.guards, a.guards)
 	case "size":
+		if recv.docField != nil || recv.docRoot == "resource" || recv.docRoot == "next" {
+			return t.sizeOf(recv)
+		}
+		if recv.param != "" {
+			t.paramSizes[recv.param] = true
+			return expr(attr("context.paramSizes", recv.param), tLong(), []string{"context has paramSizes", has("context.paramSizes", recv.param)})
+		}
 		if recv.k == kExpr && recv.t.Kind == "Set" {
 			return &val{k: kSize, cedar: recv.cedar, guards: recv.guards}
 		}
@@ -1233,6 +1255,22 @@ func (t *translator) call(c *Call, en *env) *val {
 	}
 	fail("method %s() is not translated", m.Name)
 	return nil
+}
+
+// sizeOf reads the size of a document field, or of the document, from
+// __sizes__, which the enforcement point fills in: Cedar cannot count.
+func (t *translator) sizeOf(v *val) *val {
+	doc, name := v.docRoot, "__doc__"
+	if v.docField != nil {
+		doc, name = v.docField.Doc, v.docField.Field
+	}
+	base, guards := "resource", []string{}
+	if doc == "next" || doc == "request" {
+		base, guards = "resource.__next__", []string{"resource has __next__"}
+	}
+	t.cur.sizes[name] = true
+	sz := base + ".__sizes__"
+	return expr(attr(sz, name), tLong(), guards, []string{base + " has __sizes__", has(sz, name)})
 }
 
 func (t *translator) nsCall(name string, c *Call) *val {

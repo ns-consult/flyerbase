@@ -1,0 +1,605 @@
+package problems
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// buildAllowance is how long building the test binaries may take on top of
+// the spec's timeout for running them.
+const buildAllowance = 10 * time.Minute
+
+// Checker checks hand-ins with the host's git and go.
+type Checker struct {
+	// Git and Go are the binaries to run: "git" and "go" from PATH by
+	// default.
+	Git, Go string
+	// TempDir holds the clean checkouts: os.TempDir() by default.
+	TempDir string
+	// Env is added to the scrubbed environment the tests run in.
+	Env []string
+	// Now is the clock: time.Now by default.
+	Now func() time.Time
+}
+
+// Input is one hand-in to check against one task.
+type Input struct {
+	Spec Loaded
+	// Repo is the git repository that holds the base commit and Head: "."
+	// by default.
+	Repo string
+	// Base is the commit or ref to check against: the spec's base by
+	// default, then HEAD.
+	Base string
+	// Patch is the hand-in as a git diff. When Head is set it is used
+	// instead, and the hand-in is Head's change since its merge base with
+	// Base.
+	Patch []byte
+	Head  string
+	// Runner is recorded in the verdict: local (the default), ci or
+	// sandbox.
+	Runner string
+}
+
+// Check runs the gates in order and returns the verdict. An error means
+// the check couldn't run (a bad spec, an unknown commit, no git or go), not
+// that the hand-in failed: that is a verdict with Passed false.
+//
+// The gates: the patch applies to a clean checkout of the base; it changes
+// only allowed paths and no protected one, adds no symlink and no
+// submodule; then, with the locked tests copied in, every must-pass test
+// reports passed and every other test in the tested packages keeps passing.
+func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
+	now := c.Now
+	if now == nil {
+		now = time.Now
+	}
+	v := &Verdict{
+		Task:    in.Spec.Metadata.Name,
+		Problem: in.Spec.Spec.Problem,
+		Started: now().UTC(),
+		Runner:  Runner{Kind: firstOf(in.Runner, "local"), Image: in.Spec.Spec.Tests.Image},
+	}
+	defer func() { v.Finished = now().UTC() }()
+	locked, digests, err := in.Spec.lockedFiles()
+	if err != nil {
+		return nil, err
+	}
+	v.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
+
+	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-check-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	genv, err := c.goEnv(ctx, tmp)
+	if err != nil {
+		return nil, err
+	}
+	v.Runner.Go = genv.GOVERSION
+
+	repo := firstOf(in.Repo, ".")
+	base := firstOf(in.Base, in.Spec.Spec.Base, "HEAD")
+	if v.Base, err = c.commit(ctx, repo, base); err != nil {
+		return nil, fmt.Errorf("base %s: %w", base, err)
+	}
+	patch := in.Patch
+	if in.Head != "" {
+		if v.Head, err = c.commit(ctx, repo, in.Head); err != nil {
+			return nil, fmt.Errorf("head %s: %w", in.Head, err)
+		}
+		mb, err := c.git(ctx, repo, nil, "merge-base", v.Base, v.Head)
+		if err != nil {
+			return nil, fmt.Errorf("no merge base for %s and %s: %w", base, in.Head, err)
+		}
+		patch, err = c.git(ctx, repo, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+			"--binary", "--full-index", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+			strings.TrimSpace(string(mb)), v.Head)
+		if err != nil {
+			return nil, err
+		}
+	}
+	sum := sha256.Sum256(patch)
+	v.Patch.SHA256 = hex.EncodeToString(sum[:])
+
+	work := filepath.Join(tmp, "work")
+	if _, err := c.git(ctx, repo, nil, "worktree", "add", "--quiet", "--detach", work, v.Base); err != nil {
+		return nil, fmt.Errorf("checkout of %s: %w", v.Base, err)
+	}
+	defer func() {
+		bg := context.WithoutCancel(ctx)
+		_, _ = c.git(bg, repo, nil, "worktree", "remove", "--force", work)
+		_, _ = c.git(bg, repo, nil, "worktree", "prune")
+	}()
+
+	// Gate 1: the hand-in applies cleanly to the base and changes something.
+	if len(bytes.TrimSpace(patch)) == 0 {
+		v.add(Gate{Name: GateApply, Detail: "the hand-in changes nothing"})
+		return v, nil
+	}
+	if _, err := c.git(ctx, work, patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
+		v.add(Gate{Name: GateApply, Detail: fmt.Sprintf("the patch doesn't apply to %.12s: %v", v.Base, err)})
+		return v, nil
+	}
+	raw, err := c.git(ctx, work, nil, "diff", "--cached", "--raw", "-z", "--no-renames", "--no-ext-diff", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	changes, err := parseRaw(raw)
+	if err != nil {
+		return nil, err
+	}
+	v.Patch.Changed = changes
+	if len(changes) == 0 {
+		v.add(Gate{Name: GateApply, Detail: "the hand-in changes nothing"})
+		return v, nil
+	}
+	v.add(Gate{Name: GateApply, Passed: true})
+
+	// Gate 2: only allowed paths change, and no protected one. Nothing the
+	// hand-in brought has run yet.
+	if bad := in.Spec.outOfScope(changes); len(bad) > 0 {
+		v.add(Gate{Name: GateScope, Detail: strings.Join(bad, "; ")})
+		return v, nil
+	}
+	v.add(Gate{Name: GateScope, Passed: true})
+
+	// The locked tests go in over whatever is there.
+	for i, f := range in.Spec.Spec.Tests.Files {
+		if err := writeInside(work, f.Path, locked[i]); err != nil {
+			return nil, fmt.Errorf("locked test %s: %w", f.Path, err)
+		}
+	}
+
+	// Gates 3 and 4 come from one go test run.
+	if err := c.runTests(ctx, in.Spec, work, tmp, genv, v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func (c Checker) runTests(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars, v *Verdict) error {
+	env, err := c.testEnv(genv, tmp)
+	if err != nil {
+		return err
+	}
+	gomod, err := os.ReadFile(filepath.Join(work, "go.mod"))
+	if err != nil {
+		return fmt.Errorf("the base has no go.mod at its root: %w", err)
+	}
+	pkgs := testPackages(spec)
+	declared := c.listTests(ctx, work, env, pkgs)
+
+	limit := spec.Timeout + buildAllowance
+	rctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	args := append([]string{"test", "-json", "-count=1", "-timeout", spec.Timeout.String()}, pkgs...)
+	cmd := exec.CommandContext(rctx, firstOf(c.Go, "go"), args...)
+	// WaitDelay also bounds the wait for output from a process a test
+	// started and left behind, which may hold go test's stdout open.
+	cmd.Dir, cmd.Env, cmd.WaitDelay = work, env, 10*time.Second
+	var stderr tail
+	cmd.Stderr = writerFunc(func(p []byte) (int, error) { stderr.add(string(p)); return len(p), nil })
+	pr, pw := io.Pipe()
+	cmd.Stdout = pw
+	type parsed struct {
+		run *goTestRun
+		err error
+	}
+	done := make(chan parsed, 1)
+	go func() {
+		run, err := parseGoTest(pr)
+		_, _ = io.Copy(io.Discard, pr)
+		done <- parsed{run, err}
+	}()
+	inGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		_ = pw.Close()
+		<-done
+		return fmt.Errorf("go test: %w", err)
+	}
+	_ = cmd.Wait() // a failing test is a verdict, not an error
+	killGroup(cmd)
+	_ = pw.Close()
+	res := <-done
+	if res.err != nil {
+		return fmt.Errorf("reading go test output: %w", res.err)
+	}
+	run := res.run
+	o := outcome{
+		mod: modulePath(gomod), run: run, declared: declared, stderr: stderr.String(),
+		timeout: spec.Timeout,
+	}
+	if errors.Is(rctx.Err(), context.DeadlineExceeded) {
+		o.killedAfter = limit
+	}
+	o.judge(spec, v)
+	return nil
+}
+
+// outcome is one go test run and what the checker knows about it.
+type outcome struct {
+	mod      string
+	run      *goTestRun
+	declared map[string][]string // tests found in each package's test files
+	stderr   string
+	timeout  time.Duration
+	// killedAfter is set when go test as a whole ran out of time.
+	killedAfter time.Duration
+}
+
+// judge adds the must-pass and keep-passing gates. Each must-pass test has
+// to report passed. Every other test the tested packages declare has to
+// report a result and not fail, and each package has to build and finish.
+func (o outcome) judge(spec Loaded, v *Verdict) {
+	musts := map[string]map[string]bool{}
+	mp := Gate{Name: GateMustPass, Passed: true}
+	var why []string
+	for _, m := range spec.Spec.Tests.MustPass {
+		ip := importPath(o.mod, m.Package)
+		if musts[ip] == nil {
+			musts[ip] = map[string]bool{}
+		}
+		p := o.run.pkgs[ip]
+		for _, name := range m.Tests {
+			musts[ip][name] = true
+			r := TestResult{Package: m.Package, Test: name, Result: "missing"}
+			t := testOf(p, name)
+			switch {
+			case p != nil && p.failedBuild != "":
+				r.Result = "build-failed"
+			case t != nil && t.result != "":
+				r.Result, r.Elapsed = t.result, t.elapsed
+			case p != nil && p.timedOut:
+				r.Result = "timeout"
+			}
+			if r.Result != "pass" {
+				if t != nil {
+					r.Output = t.output.String()
+				}
+				mp.Passed = false
+				why = append(why, fmt.Sprintf("%s %s %s", m.Package, name, o.describe(r.Result)))
+			}
+			v.Tests = append(v.Tests, r)
+		}
+	}
+
+	var notes []string
+	ips := make([]string, 0, len(o.run.pkgs)+len(o.declared))
+	seen := map[string]bool{}
+	for _, set := range []map[string]bool{keys(o.run.pkgs), keys(o.declared)} {
+		for ip := range set {
+			if !seen[ip] {
+				seen[ip] = true
+				ips = append(ips, ip)
+			}
+		}
+	}
+	sort.Strings(ips)
+	for _, ip := range ips {
+		if note := o.packageNote(ip, musts[ip]); note != "" {
+			notes = append(notes, note)
+			v.FailedPackages = append(v.FailedPackages, relPackage(o.mod, ip))
+		}
+	}
+	if len(o.run.pkgs) == 0 {
+		notes = append(notes, "go test ran no package: "+strings.TrimSpace(o.stderr))
+	}
+	if o.killedAfter > 0 {
+		msg := fmt.Sprintf("go test didn't finish within %s and was stopped", o.killedAfter)
+		notes, why = append(notes, msg), append(why, msg)
+		mp.Passed = false
+	}
+	mp.Detail = strings.Join(why, "; ")
+	v.add(mp)
+	kp := Gate{Name: GateKeepPassing, Passed: len(notes) == 0, Detail: strings.Join(notes, "; ")}
+	v.add(kp)
+}
+
+// packageNote says why a tested package fails the keep-passing gate, or
+// returns "" if it doesn't. Must-pass tests are judged by their own gate.
+func (o outcome) packageNote(ip string, musts map[string]bool) string {
+	rel := relPackage(o.mod, ip)
+	p := o.run.pkgs[ip]
+	if p == nil {
+		if len(o.run.pkgs) == 0 {
+			return "" // reported once for the whole run
+		}
+		return rel + " never ran"
+	}
+	if p.failedBuild != "" {
+		out := ""
+		if b := o.run.builds[p.failedBuild]; b != nil {
+			out = ": " + strings.TrimSpace(b.String())
+		}
+		return rel + " didn't build" + out
+	}
+	if p.timedOut {
+		return fmt.Sprintf("%s hit the %s timeout while running %s", rel, o.timeout, firstOf(strings.Join(p.unfinished(), ", "), "its tests"))
+	}
+	if others := p.otherFailures(musts); len(others) > 0 {
+		sort.Strings(others)
+		return rel + ": " + strings.Join(others, ", ") + " failed"
+	}
+	var missing []string
+	for _, name := range o.declared[ip] {
+		if t := p.tests[name]; !musts[name] && (t == nil || t.result == "") {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return rel + ": " + strings.Join(missing, ", ") + " reported no result, so the test binary exited before they ran"
+	}
+	if p.result == "fail" && !anyFailed(p) {
+		return rel + " failed outside any test: " + strings.TrimSpace(p.output.String())
+	}
+	if p.result == "" {
+		return rel + " never finished"
+	}
+	return ""
+}
+
+func keys[V any](m map[string]V) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k := range m {
+		out[k] = true
+	}
+	return out
+}
+
+func testOf(p *pkgRun, name string) *testRun {
+	if p == nil {
+		return nil
+	}
+	return p.tests[name]
+}
+
+func anyFailed(p *pkgRun) bool {
+	for _, t := range p.tests {
+		if t.result == "fail" {
+			return true
+		}
+	}
+	return false
+}
+
+func (o outcome) describe(result string) string {
+	switch result {
+	case "fail":
+		return "failed"
+	case "skip":
+		return "was skipped, and a skip doesn't count"
+	case "build-failed":
+		return "didn't build"
+	case "timeout":
+		return fmt.Sprintf("didn't finish within the %s timeout", o.timeout)
+	default:
+		return "reported no result: it doesn't exist, or the test binary exited before it ran"
+	}
+}
+
+// outOfScope lists why each change the task doesn't allow is refused.
+func (l Loaded) outOfScope(changes []Change) []string {
+	var bad []string
+	for _, ch := range changes {
+		switch {
+		case ch.Mode == "120000":
+			bad = append(bad, ch.Path+" is a symlink, and hand-ins may not add one")
+		case ch.Mode == "160000" || ch.oldMode == "160000":
+			bad = append(bad, ch.Path+" is a submodule, and hand-ins may not change one")
+		case l.Protected(ch.Path):
+			bad = append(bad, ch.Path+" is protected")
+		case !l.Allowed(ch.Path):
+			bad = append(bad, ch.Path+" is outside the allowed paths")
+		}
+	}
+	return bad
+}
+
+// parseRaw reads `git diff --raw -z --no-renames` output.
+func parseRaw(b []byte) ([]Change, error) {
+	parts := bytes.Split(b, []byte{0})
+	var out []Change
+	for i := 0; i+1 < len(parts); i += 2 {
+		meta := string(parts[i])
+		if meta == "" {
+			break
+		}
+		f := strings.Fields(strings.TrimPrefix(meta, ":"))
+		if len(f) < 5 || f[4] == "" {
+			return nil, fmt.Errorf("unexpected git diff --raw line %q", meta)
+		}
+		mode := f[1]
+		if strings.Trim(mode, "0") == "" {
+			mode = ""
+		}
+		out = append(out, Change{Path: string(parts[i+1]), Status: f[4][:1], Mode: mode, oldMode: f[0]})
+	}
+	return out, nil
+}
+
+// writeInside writes rel under root without following a symlink on the
+// way, creating directories as needed.
+func writeInside(root, rel string, data []byte) error {
+	dir := root
+	segs := strings.Split(rel, "/")
+	for _, s := range segs[:len(segs)-1] {
+		dir = filepath.Join(dir, s)
+		fi, err := os.Lstat(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case !fi.IsDir():
+			return fmt.Errorf("%s is not a plain directory", dir)
+		}
+	}
+	dst := filepath.Join(root, filepath.FromSlash(rel))
+	if fi, err := os.Lstat(dst); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", rel)
+	}
+	return os.WriteFile(dst, data, 0o644)
+}
+
+// testPackages lists the packages to test, must-pass ones first, once each.
+func testPackages(l Loaded) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, m := range l.Spec.Tests.MustPass {
+		add(m.Package)
+	}
+	for _, p := range l.Spec.Tests.KeepPassing {
+		add(p)
+	}
+	return out
+}
+
+// modulePath reads the module path from a go.mod file.
+func modulePath(gomod []byte) string {
+	for _, line := range strings.Split(string(gomod), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module")
+		if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
+			continue
+		}
+		m := strings.TrimSpace(rest)
+		if i := strings.Index(m, "//"); i >= 0 {
+			m = strings.TrimSpace(m[:i])
+		}
+		if u, err := strconv.Unquote(m); err == nil {
+			m = u
+		}
+		return m
+	}
+	return ""
+}
+
+func importPath(mod, pkg string) string {
+	if pkg == "." {
+		return mod
+	}
+	return mod + "/" + strings.TrimPrefix(pkg, "./")
+}
+
+func relPackage(mod, ip string) string {
+	if ip == mod {
+		return "."
+	}
+	if rest, ok := strings.CutPrefix(ip, mod+"/"); ok {
+		return "./" + rest
+	}
+	return ip
+}
+
+type goEnvVars struct {
+	GOPATH, GOMODCACHE, GOCACHE, GOVERSION, CGO_ENABLED string //nolint:revive // go env's own names
+}
+
+// goEnv asks the host's go where its caches are, so the scrubbed test
+// environment can reuse them.
+func (c Checker) goEnv(ctx context.Context, dir string) (goEnvVars, error) {
+	cmd := exec.CommandContext(ctx, firstOf(c.Go, "go"), "env", "-json", "GOPATH", "GOMODCACHE", "GOCACHE", "GOVERSION", "CGO_ENABLED")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off")
+	out, err := cmd.Output()
+	if err != nil {
+		return goEnvVars{}, fmt.Errorf("go env: %w", err)
+	}
+	var g goEnvVars
+	if err := json.Unmarshal(out, &g); err != nil {
+		return goEnvVars{}, fmt.Errorf("go env: %w", err)
+	}
+	return g, nil
+}
+
+// testEnv is the environment tests run in: nothing from the caller's
+// environment but the path, the locale and the C compilers, so no token or
+// key reaches code the hand-in brought. Modules come only from the local
+// cache, and the toolchain is the one installed.
+func (c Checker) testEnv(g goEnvVars, tmp string) ([]string, error) {
+	home, tmpdir := filepath.Join(tmp, "home"), filepath.Join(tmp, "tmp")
+	for _, d := range []string{home, tmpdir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	env := []string{
+		"HOME=" + home, "TMPDIR=" + tmpdir,
+		"GOPATH=" + g.GOPATH, "GOMODCACHE=" + g.GOMODCACHE, "GOCACHE=" + g.GOCACHE, "CGO_ENABLED=" + g.CGO_ENABLED,
+		"GOENV=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOWORK=off",
+	}
+	for _, k := range []string{"PATH", "LANG", "LC_ALL", "TZ", "CC", "CXX"} {
+		if val, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+val)
+		}
+	}
+	return append(env, c.Env...), nil
+}
+
+func (c Checker) commit(ctx context.Context, repo, rev string) (string, error) {
+	if strings.HasPrefix(rev, "-") {
+		return "", errors.New("a revision can't start with -")
+	}
+	out, err := c.git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if err != nil {
+		return "", errors.New("not a commit in " + repo)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// git runs git in dir with hooks off, so checking out a hand-in runs
+// nothing it brought.
+func (c Checker) git(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
+	full := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=off", "-C", dir}, args...)
+	cmd := exec.CommandContext(ctx, firstOf(c.Git, "git"), full...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > keepBytes {
+			msg = msg[:keepBytes] + "…"
+		}
+		return out, fmt.Errorf("git %s: %s", args[0], firstOf(msg, err.Error()))
+	}
+	return out, nil
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func firstOf(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}

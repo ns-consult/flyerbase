@@ -79,6 +79,8 @@ func TestEvaluate(t *testing.T) {
 		{"guest reads public subtree", guest, "get", "public/a/b/c", map[string]any{}, nil, nil, true},
 		{"admin reads anything", admin, "get", "misc/x", map[string]any{}, nil, nil, true},
 		{"member cannot read misc", alice, "get", "misc/x", map[string]any{}, nil, nil, false},
+		{"admin small write anywhere", admin, "create", "misc/y", nil, map[string]any{"a": 1, "b": 2}, nil, true},
+		{"admin large write anywhere", admin, "create", "misc/y", nil, map[string]any{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7, "h": 8, "i": 9, "j": 10}, nil, false},
 		{"workloads bypass rules", rules.Ref{Type: "Workload", ID: "fn", Properties: map[string]any{}}, "delete", "misc/x", map[string]any{}, nil, nil, true},
 	}
 	for _, c := range cases {

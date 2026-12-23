@@ -213,3 +213,63 @@ func TestShardArchiversShareOneTable(t *testing.T) {
 		t.Fatalf("%d files for %d segments", len(files), segs)
 	}
 }
+
+// Rewriting a segment for an erasure swaps its data file in the table and
+// expires the snapshots that still read the old one, whose file goes too.
+func TestRewriteReplacesTheDataFile(t *testing.T) {
+	endpoint, key, secret := testenv.S3(t)
+	pool := testenv.Postgres(t)
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	s3 := storage.NewS3(storage.S3Config{Endpoint: endpoint, Bucket: bucket, AccessKey: key, SecretKey: secret})
+	if err := s3.EnsureBucket(ctx); err != nil {
+		t.Fatal(err)
+	}
+	prefix := fmt.Sprintf("lake-erase-%d", time.Now().UnixNano())
+	l := &commitlog.Log{JS: js, Scope: scope}
+	if err := l.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	db := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = db.Close() })
+	cat, err := lakehouse.Open(ctx, lakehouse.Config{DB: db, Warehouse: "s3://" + bucket + "/" + prefix + "/iceberg",
+		S3Endpoint: endpoint, S3Region: "us-east-1", S3AccessKey: key, S3SecretKey: secret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb := &lakehouse.Table{Catalog: cat, Namespace: "demo_dev", Name: "log_erase",
+		Location: func(k string) string { return "s3://" + bucket + "/" + k }}
+	last := writeN(t, l, 0, 20)
+	archiveUntil(t, &archive.Archiver{JS: js, Scope: scope, Store: s3, Prefix: prefix, MaxRecords: 10, MaxAge: 100 * time.Millisecond, Table: tb}, last)
+	if n, _ := rows(t, tb); n != 20 {
+		t.Fatalf("%d rows before", n)
+	}
+
+	swap := func(ctx context.Context, old, next archive.Segment) error { return tb.Replace(ctx, old.Key, next.Key) }
+	drop := func(r archive.Record) bool { return r.Path == "posts/p3" }
+	segs, _ := archive.Segments(ctx, s3, prefix, scope.Stream())
+	if n, err := archive.RewriteStream(ctx, s3, prefix, scope.Stream(), last, drop, swap); err != nil || n != 1 {
+		t.Fatalf("rewrote %d: %v", n, err)
+	}
+	if n, _ := rows(t, tb); n != 19 {
+		t.Fatalf("%d rows after, want 19", n)
+	}
+	tbl, _ := cat.LoadTable(ctx, tb.Ident())
+	if n := len(tbl.Metadata().Snapshots()); n != 1 {
+		t.Errorf("%d snapshots left; earlier ones still read the erased rows", n)
+	}
+	files, _ := lakehouse.Files(ctx, tbl)
+	if files["s3://"+bucket+"/"+segs[0].Key] || len(files) != 2 {
+		t.Errorf("files %v", files)
+	}
+	if _, err := s3.Get(ctx, segs[0].Key); err == nil {
+		t.Error("old segment still stored")
+	}
+	// Again: nothing changes.
+	if err := tb.Replace(ctx, segs[0].Key, segs[0].Key[:len(segs[0].Key)-len(".parquet")]+".r1.parquet"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := rows(t, tb); n != 19 {
+		t.Fatalf("%d rows after a second replace", n)
+	}
+}

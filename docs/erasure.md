@@ -22,6 +22,29 @@ document:
    subject, which overwrites the message instead of only marking it
    deleted. On a sharded database it works on the document's shard stream.
 
+### The log archive
+
+The archive keeps a copy of every event in Parquet segments. Once the
+erased documents are scrubbed from the log, the worker reads each
+segment up to the latest erased event, and writes every segment that holds
+an earlier event of an erased document again without it, as the next
+revision (`{first}-{last}.r{n}.parquet`). With Iceberg on, the table swaps
+the data file and expires every earlier snapshot, so time travel can't
+read the erased rows, and iceberg-go deletes the old file and manifests.
+Then the old segment is deleted. `completed.archived` counts the archived
+events removed. A crash between the two writes is finished on the next
+run.
+
+The archive and storage buckets are not versioned. If you turn on
+versioning for either, add a lifecycle rule that deletes noncurrent
+versions within 7 days, or old versions keep the erased bytes past the
+window.
+
+When the worker has erased documents it also runs a plain `VACUUM` on
+every projection generation table (`docs_g{n}`), so the old row versions
+that still held the erased data are freed for reuse. It takes no exclusive
+lock.
+
 The erased event stays as the subject's last message, so versions and
 `ifVersion` checks keep working and the path can be created again. `Erase`
 is idempotent: run it again after any failure. A document that is missing
@@ -230,5 +253,20 @@ left in place and the next attempt tries again. `completed.upstreamUsers`
 counts the users deleted. Without an issuer, `completed` lists the
 Keycloak user as a residual.
 
-Not built yet: self-service deletion (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
-get an erasure step when a service writes them.
+### Self-service deletion
+
+With `auth.selfErasure` (Auth API flag `-self-erasure`), a signed-in user
+can ask to erase their own account:
+
+```sh
+curl -X DELETE -H "Authorization: Bearer $TOKEN" https://auth.example.com/v1/users/me
+```
+
+The Auth API records a user request in the ledger, made by
+`user:{uid}`, and answers 202 with its id; the worker then carries it out
+like `flyerbase erase user`. Only the user's own token counts: workload
+tokens and agents acting for the user get 403. The request can't be
+withdrawn, so the app should ask the user to confirm first.
+
+Relationship tuples are written only by tests today; they get an erasure
+step when a service writes them.
