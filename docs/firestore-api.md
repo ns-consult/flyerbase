@@ -16,7 +16,14 @@ flyerbase-firestore -flyerbase http://flyerbase-data:8080 -realtime http://flyer
   -grpc :8091 -http :8092
 ```
 
-`-realtime` defaults to the `-flyerbase` URL, which suits `flyerbase-emulator`.
+`-realtime` defaults to the `-flyerbase` URL. Locally, `flyerbase-emulator`
+runs the endpoint itself, in emulator mode:
+
+```sh
+flyerbase-emulator -pg "$PG" -rules ./rules -types cities=City \
+  -firestore 127.0.0.1:8080 -firestore-http 127.0.0.1:8081
+```
+
 In the env chart, set `firestore.enabled` (one replica until #324).
 
 Point the SDKs at it as you would at the Firestore emulator:
