@@ -258,7 +258,7 @@ func (c *fbClient) commit(ctx context.Context, reads []fbRead, writes []fbWrite)
 
 // aggregate computes aggregations in the Data API (POST /v1/aggregate).
 func (c *fbClient) aggregate(ctx context.Context, q fbQuery, aggs []fbAggregation) (fbAggregateResult, error) {
-	q.MinVersion = c.written.Load()
+	q.Consistency = "strong"
 	var res fbAggregateResult
 	err := c.do(ctx, http.MethodPost, "/v1/aggregate", fbAggregateRequest{fbQuery: q, Aggregations: aggs}, &res)
 	return res, err
