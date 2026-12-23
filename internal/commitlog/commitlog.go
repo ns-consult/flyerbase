@@ -28,6 +28,35 @@ var ErrConflict = errors.New("document version conflict")
 // back before retrying anything that is not idempotent.
 var ErrUnknownOutcome = errors.New("write outcome unknown")
 
+// ErrFull means JetStream refused the append because its storage is full:
+// nothing was written. Writes work again once storage is freed (commit log
+// compaction, a bigger volume); see docs/operations.md#a-full-commit-log.
+var ErrFull = errors.New("commit log storage is full")
+
+// isFull reports whether JetStream refused a publish for lack of storage.
+func isFull(err error) bool {
+	var apiErr *jetstream.APIError
+	return errors.As(err, &apiErr) &&
+		(apiErr.ErrorCode == errCodeInsufficientResources || apiErr.ErrorCode == errCodeStorageExceeded)
+}
+
+// JetStream error codes for a server or account out of storage.
+const (
+	errCodeInsufficientResources jetstream.ErrorCode = 10023
+	errCodeStorageExceeded       jetstream.ErrorCode = 10047
+)
+
+// answered reports whether the stream answered a publish with an error:
+// that attempt was refused, so it did not commit.
+func answered(err error) bool {
+	var apiErr *jetstream.APIError
+	return errors.As(err, &apiErr)
+}
+
+// settled reports whether a failed publish certainly did not commit: it
+// reached no stream, or the stream refused it.
+func settled(err error) bool { return unsent(err) || answered(err) }
+
 // unsent reports whether a failed publish certainly reached no stream.
 func unsent(err error) bool {
 	return errors.Is(err, nats.ErrNoResponders) || errors.Is(err, jetstream.ErrNoStreamResponse)
@@ -182,7 +211,12 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 			}
 			return 0, fmt.Errorf("%w: %s", ErrConflict, path)
 		}
-		lastErr, uncertain = err, uncertain || !unsent(err)
+		if isFull(err) {
+			// Retrying won't free storage; say so now rather than after
+			// every retry, and not as an unknown outcome.
+			return 0, outcome(uncertain, fmt.Errorf("%w: %w", ErrFull, err))
+		}
+		lastErr, uncertain = err, uncertain || !settled(err)
 	}
 	return 0, outcome(uncertain, lastErr)
 }

@@ -46,7 +46,8 @@ Alert on it.
 ## Alerts
 
 [`deploy/observability/prometheus/alerts.yml`](../deploy/observability/prometheus/alerts.yml)
-holds the alerting rules Prometheus loads. Route them with an Alertmanager.
+holds the alerting rules Prometheus loads. Route them with an Alertmanager. What to do when one fires is in
+[operations](operations.md).
 
 | Alert | Fires when |
 |---|---|

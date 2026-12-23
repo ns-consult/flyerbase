@@ -136,6 +136,9 @@ var (
 	// acknowledgement was lost and the check that followed failed too).
 	// Read the document back before retrying it.
 	ErrUnknownOutcome = commitlog.ErrUnknownOutcome
+	// ErrFull is a write refused because the commit log's storage is full.
+	// Nothing was written; writes work again once storage is freed.
+	ErrFull = commitlog.ErrFull
 	// ErrNotCommitted is a write that certainly did not commit, such as one
 	// without a precondition that ran out of time while concurrent writes
 	// kept moving its document. Retrying it is safe.
@@ -661,6 +664,10 @@ func Status(err error) int {
 	case errors.Is(err, ErrUnknownOutcome), errors.Is(err, context.DeadlineExceeded):
 		// The request timed out; for a write, it may have committed.
 		return http.StatusGatewayTimeout
+	case errors.Is(err, ErrFull):
+		// After the unknown-outcome case: an earlier attempt that went
+		// unanswered may still have committed.
+		return http.StatusInsufficientStorage
 	case errors.Is(err, event.ErrTooDeep):
 		return http.StatusUnprocessableEntity
 	}

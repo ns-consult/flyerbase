@@ -261,6 +261,8 @@ func fail(w http.ResponseWriter, err error) {
 	switch status {
 	case http.StatusInternalServerError:
 		msg = "internal error"
+	case http.StatusInsufficientStorage:
+		msg = "the commit log is full, so nothing was written; writes work again once an operator frees storage"
 	case http.StatusGatewayTimeout:
 		if errors.Is(err, ErrUnknownOutcome) {
 			// Not "retry": a write that did commit would be applied twice.
