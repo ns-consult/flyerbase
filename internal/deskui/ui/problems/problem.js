@@ -114,7 +114,7 @@ function budgetBar(s) {
   const low = (s.attention || []).some((a) => a.reason === "budget-low" || a.reason === "budget-spent");
   return el("div", { class: "budget" + (low ? " low" : "") },
     el("div", { class: "brow" }, el("b", { text: "Token budget" }),
-      el("span", { class: "muted", text: f.tokensLow ? `spent, then the forecast for the tasks left; the line is the budget of ${tok(s.budget)}` : `spent of ${tok(s.budget)}` })),
+      el("span", { class: "muted", text: f.tokensLow ? `spent, then the forecast for the tasks left; the line is the budget of ${tok(s.budget)}` : `${tok(spent)} of ${tok(s.budget)} spent` })),
     el("div", { class: "bbar", role: "img", "aria-label": `${tok(spent)} spent of a ${tok(s.budget)} budget` + (f.tokensLow ? `, ${range(f.tokensLow, f.tokensHigh, tok)} more forecast` : "") }, used, lo, hi, end));
 }
 
