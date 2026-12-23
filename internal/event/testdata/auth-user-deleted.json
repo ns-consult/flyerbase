@@ -1,0 +1,19 @@
+{
+  "specversion": "1.0",
+  "id": "01JFB7A0Q2N8D4K6M1V3X5Z7AD",
+  "type": "dev.flyerbase.auth.v1.userDeleted",
+  "source": "//flyerbase/projects/acme/envs/prod/auth",
+  "subject": "users/u_7Kq2",
+  "time": "2026-12-23T02:40:00.001Z",
+  "datacontenttype": "application/json",
+  "authtype": "system",
+  "authid": "flyerbase-erasure",
+  "correlationid": "01JFB7A0Q2N8D4K6M1V3X5Z7AD",
+  "hops": 0,
+  "sensitivity": "confidential",
+  "dataschema": "https://flyerbase.dev/schemas/events/auth.v1.userDeleted.schema.json",
+  "data": {
+    "uid": "u_7Kq2",
+    "deletedAt": "2026-12-23T02:40:00.001Z"
+  }
+}
