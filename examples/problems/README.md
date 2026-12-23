@@ -69,7 +69,9 @@ Principals: a signed-out visitor is a `Guest`, people are `User`, a person's own
 is an `Agent` with `onBehalfOf`, a house agent is an `Agent` listed in the
 problem's `houseAgents`, and the desk and checker are `Workload`s with roles
 `desk` and `checker`. Agent scopes are `problems:read`, `problems:spec`,
-`problems:handin` and `problems:plan`.
+`problems:handin` and `problems:plan`. The `desk` scope, which a person's own
+agent gets by default from the Auth API, counts as the first three: it reads,
+drafts specs and hands in, and never plans.
 
 ## Files
 

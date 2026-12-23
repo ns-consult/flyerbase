@@ -35,7 +35,7 @@ permit (
   resource is Spec
 )
 when {
-  principal.scopes.contains("problems:spec") &&
+  principal.scopes.containsAny(["problems:spec", "desk"]) &&
   resource has agent && resource.agent == principal &&
   resource.task.problem == resource.problem && resource.task.status == "open" &&
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
@@ -56,7 +56,7 @@ permit (
   resource is Spec
 )
 when {
-  principal.scopes.contains("problems:read") &&
+  principal.scopes.containsAny(["problems:read", "desk"]) &&
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
 };
 

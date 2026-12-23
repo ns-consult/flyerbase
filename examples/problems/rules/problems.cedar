@@ -64,7 +64,7 @@ permit (
   resource is Problem
 )
 when {
-  principal.scopes.contains("problems:read") &&
+  principal.scopes.containsAny(["problems:read", "desk"]) &&
   (principal has onBehalfOf || resource.houseAgents.contains(principal))
 };
 
