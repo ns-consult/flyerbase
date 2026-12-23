@@ -184,14 +184,13 @@ for `firebase@13.5.1` (2026-12-23):
 | Suite | Protocol | Passed | Failed | Pass rate |
 |---|---|---|---|---|
 | `firestore/lite` | REST | 198 | 0 | 100% |
-| `firestore` in Node | gRPC | 544 | 9 | 98.4% |
+| `firestore` in Node | gRPC | 545 | 8 | 98.6% |
 
 Tests the suite itself skips against an emulator (pipelines, and features
 the Firestore emulator lacks) aren't counted. What fails, by issue:
 
 | Doesn't work yet | Issue |
 |---|---|
-| A write that changes nothing still makes a new version of the document | #524 |
 | Edge cases in merges, and `null` in the list of `in` and `array-contains-any` | #530 |
 
 One difference is here to stay: a string can't hold a NUL character (`\u0000`),

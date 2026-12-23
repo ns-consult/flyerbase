@@ -42,6 +42,11 @@ func (w Write) msgID() string {
 // ErrBatch wraps errors about a batch's shape.
 var ErrBatch = errors.New("invalid batch")
 
+// ErrRepeat is a batch refused because an earlier one committed with some
+// of its message ids, but not all: the same request, when fewer of its
+// writes changed their document. Nothing was written.
+var ErrRepeat = errors.New("a batch with some of these message ids committed before")
+
 // Read is a document a transaction read but does not write, at the version
 // it saw (0: it did not exist).
 type Read struct {
@@ -66,8 +71,8 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 	if len(writes) == 0 || len(writes) > MaxBatch {
 		return nil, fmt.Errorf("%w: %d writes, want 1 to %d", ErrBatch, len(writes), MaxBatch)
 	}
-	if len(reads) > MaxBatch {
-		return nil, fmt.Errorf("%w: %d reads, want at most %d", ErrBatch, len(reads), MaxBatch)
+	if len(writes)+len(reads) > 2*MaxBatch {
+		return nil, fmt.Errorf("%w: %d writes and reads, want at most %d", ErrBatch, len(writes)+len(reads), 2*MaxBatch)
 	}
 	if len(batchID) > 64 {
 		return nil, fmt.Errorf("%w: batch id longer than 64 bytes", ErrBatch)
@@ -121,6 +126,9 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 				// attempt (or an earlier request with the same ids)
 				// committed it.
 				seqs, err := l.findBatch(ctx, writes)
+				if errors.Is(err, ErrRepeat) {
+					return nil, err
+				}
 				if err != nil {
 					return nil, fmt.Errorf("%w: the batch committed before, but finding it failed: %w", ErrUnknownOutcome, err)
 				}
@@ -175,9 +183,11 @@ const (
 	errCodeBatchesInFlight = 10210
 )
 
-// findBatch returns the sequences at which writes' message ids were stored.
+// findBatch returns the sequences at which writes' message ids were stored,
+// or ErrRepeat if only some of them were.
 func (l *Log) findBatch(ctx context.Context, writes []Write) ([]uint64, error) {
 	seqs := make([]uint64, len(writes))
+	found := 0
 	for i, w := range writes {
 		subj, err := l.names().Document(w.Path)
 		if err != nil {
@@ -187,12 +197,43 @@ func (l *Log) findBatch(ctx context.Context, writes []Write) ([]uint64, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
-			return nil, fmt.Errorf("message %s not found on %s", w.msgID(), subj)
+		if ok {
+			seqs[i] = seq
+			found++
 		}
-		seqs[i] = seq
 	}
-	return seqs, nil
+	switch found {
+	case len(writes):
+		return seqs, nil
+	case 0:
+		return nil, errors.New("none of its messages were found")
+	}
+	return nil, ErrRepeat
+}
+
+// ReadChecks returns the read checks of the batch whose first write is at
+// seq: the version of each document it relied on. They come right before
+// it, after the last write of whatever was committed before.
+func (l *Log) ReadChecks(ctx context.Context, seq uint64) (map[string]uint64, error) {
+	out := map[string]uint64{}
+	for seq--; seq > 0; seq-- {
+		m, err := l.msgFromLeader(ctx, map[string]any{"seq": seq})
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if m.Subject != l.names().ReadCheckPrefix() {
+			break
+		}
+		var c readCheck
+		if err := json.Unmarshal(m.Data, &c); err != nil {
+			return nil, err
+		}
+		out[c.Path] = c.Version
+	}
+	return out, nil
 }
 
 // batchMsgs builds the messages of one batch: read checks first, then the

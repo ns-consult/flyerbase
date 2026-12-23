@@ -104,15 +104,28 @@ func (s *Sharded) Append(ctx context.Context, path string, expect uint64, ev *ev
 	return Version{Shard: k, Seq: seq}, err
 }
 
+// OneShard is the shard that holds every path, or ErrCrossShard if they
+// are in more than one.
+func (s *Sharded) OneShard(paths []string) (int, error) {
+	k := 0
+	for i, p := range paths {
+		pk, err := s.shardOf(p)
+		if err != nil {
+			return 0, err
+		}
+		if i > 0 && pk != k {
+			return 0, fmt.Errorf("%w: %s is in shard %d, %s in shard %d", ErrCrossShard, paths[0], k, p, pk)
+		}
+		k = pk
+	}
+	return k, nil
+}
+
 // AppendBatch commits all writes or none. Every write and read must be in
 // one shard; otherwise it fails with ErrCrossShard before writing.
 func (s *Sharded) AppendBatch(ctx context.Context, batchID string, writes []Write, reads []Read) ([]Version, error) {
 	if len(writes) == 0 {
 		return nil, fmt.Errorf("%w: no writes", ErrBatch)
-	}
-	k, err := s.shardOf(writes[0].Path)
-	if err != nil {
-		return nil, err
 	}
 	paths := make([]string, 0, len(writes)+len(reads))
 	for _, w := range writes {
@@ -121,14 +134,9 @@ func (s *Sharded) AppendBatch(ctx context.Context, batchID string, writes []Writ
 	for _, r := range reads {
 		paths = append(paths, r.Path)
 	}
-	for _, p := range paths {
-		pk, err := s.shardOf(p)
-		if err != nil {
-			return nil, err
-		}
-		if pk != k {
-			return nil, fmt.Errorf("%w: %s is in shard %d, %s in shard %d", ErrCrossShard, writes[0].Path, k, p, pk)
-		}
+	k, err := s.OneShard(paths)
+	if err != nil {
+		return nil, err
 	}
 	seqs, err := s.Logs[k].AppendBatch(ctx, batchID, writes, reads)
 	if err != nil {

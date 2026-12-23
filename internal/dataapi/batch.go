@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -126,6 +128,9 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	if len(req.Writes) == 0 || len(req.Writes) > commitlog.MaxBatch {
 		return CommitResult{}, fmt.Errorf("%w: a batch holds 1 to %d writes", ErrBadInput, commitlog.MaxBatch)
 	}
+	if len(req.Reads) > commitlog.MaxBatch {
+		return CommitResult{}, fmt.Errorf("%w: a transaction reads at most %d documents", ErrBadInput, commitlog.MaxBatch)
+	}
 	written := map[string]int{}
 	for i, w := range req.Writes {
 		if err := checkDocPath(w.Path); err != nil {
@@ -185,9 +190,10 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	}
 
 	txID, at := event.NewID(), writeTime()
-	writes := make([]commitlog.Write, len(req.Writes))
-	revs := make([]string, len(req.Writes))
-	results := make([][]any, len(req.Writes))
+	pws := make([]prepared, len(req.Writes))
+	seqs := make([]uint64, len(req.Writes)) // API versions
+	var writes []commitlog.Write            // the writes that change something
+	var logged []int                        // and their places in req.Writes
 	for i, w := range req.Writes {
 		op, err := batchOp(w, expect[i])
 		if err != nil {
@@ -198,16 +204,41 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 		if err != nil {
 			return CommitResult{}, fmt.Errorf("write %d (%s): %w", i, w.Path, err)
 		}
-		pw.ev.TransactionID = txID
-		pw.ev.TransactionSize = len(req.Writes)
-		writes[i] = commitlog.Write{Path: w.Path, Expect: pw.version, Event: pw.ev}
-		if req.IdempotencyKey != "" {
-			writes[i].MsgID = keyedMsgID(p, req.IdempotencyKey, i)
+		pws[i] = pw
+		if pw.same {
+			// Not written, but the batch commits only if it still holds.
+			reads = append(reads, commitlog.Read{Path: w.Path, Version: pw.version})
+			seqs[i] = a.apiVersion(w.Path, pw.version)
+			continue
 		}
-		revs[i] = pw.revision
-		results[i] = pw.results
+		cw := commitlog.Write{Path: w.Path, Expect: pw.version, Event: pw.ev}
+		if req.IdempotencyKey != "" {
+			cw.MsgID = keyedMsgID(p, req.IdempotencyKey, i)
+		}
+		writes, logged = append(writes, cw), append(logged, i)
 	}
-	seqs, err := a.appendBatch(ctx, txID, writes, reads)
+	for _, w := range writes {
+		w.Event.TransactionID = txID
+		w.Event.TransactionSize = len(writes)
+	}
+	if req.IdempotencyKey != "" && len(writes) < len(req.Writes) {
+		// A write may change nothing because an earlier attempt committed.
+		// Then the others must not be written again either.
+		if r, ok, err := a.storedCommit(ctx, p, req, errRepeat); ok || !errors.Is(err, errRepeat) {
+			return r, err
+		}
+	}
+	var err error
+	if len(writes) == 0 {
+		txID = "" // the log has no trace of it
+		err = a.unchanged(ctx, reads)
+	} else {
+		var vs []uint64
+		vs, err = a.appendBatch(ctx, txID, writes, reads)
+		for k, v := range vs {
+			seqs[logged[k]] = v
+		}
+	}
 	if errors.Is(err, commitlog.ErrBatch) || errors.Is(err, commitlog.ErrCrossShard) {
 		return CommitResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -221,15 +252,14 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	if err != nil {
 		return CommitResult{}, err
 	}
-	if req.IdempotencyKey != "" {
+	if req.IdempotencyKey != "" && len(writes) > 0 {
 		// A repeat of a commit that committed gets the first one's
 		// sequences back from the log, not a new commit.
 		l, err := a.log(writes[0].Path)
 		if err != nil {
 			return CommitResult{}, err
 		}
-		seq, _ := a.logSeq(writes[0].Path, seqs[0])
-		stored, err := l.Event(ctx, seq)
+		stored, err := l.Event(ctx, mustSeq(a, writes[0].Path, seqs[logged[0]]))
 		if err != nil {
 			return CommitResult{}, fmt.Errorf("%w: %w", ErrUnknownOutcome, err)
 		}
@@ -241,12 +271,28 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 			return r, nil
 		}
 	}
-	out := CommitResult{TransactionID: txID, Writes: make([]WriteResult, len(writes))}
-	for i, w := range writes {
-		out.Writes[i] = WriteResult{Path: w.Path, Version: seqs[i], EventID: w.Event.ID, Revision: revs[i], UpdateTime: w.Event.Time, TransformResults: results[i]}
+	out := CommitResult{TransactionID: txID, Writes: make([]WriteResult, len(pws))}
+	for i, pw := range pws {
+		out.Writes[i] = WriteResult{Path: pw.path, Version: seqs[i], EventID: pw.ev.ID, Revision: pw.revision, UpdateTime: pw.ev.Time, TransformResults: pw.results}
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("flyerbase.transaction_id", txID), attribute.Int("flyerbase.writes", len(writes)))
 	return out, nil
+}
+
+// unchanged commits a batch in which no write changes anything: there is
+// nothing to append, only versions to check. Like any batch, it must stay
+// in one shard.
+func (a *API) unchanged(ctx context.Context, reads []commitlog.Read) error {
+	if a.Shards != nil {
+		paths := make([]string, len(reads))
+		for i, r := range reads {
+			paths[i] = r.Path
+		}
+		if _, err := a.Shards.OneShard(paths); err != nil {
+			return err
+		}
+	}
+	return a.unmoved(ctx, reads)
 }
 
 // check commits a transaction that only read: it fails with ErrConflict if
@@ -358,38 +404,63 @@ func (a *API) movedRead(ctx context.Context, reads []ReadVersion) error {
 
 // storedCommit returns the result of the commit that an earlier attempt
 // with req's key made, if there was one; otherwise err, which the attempt
-// failed with. As the batch was atomic, its first write tells.
+// failed with. As the batch was atomic, any of its writes in the log tells.
+// The others changed nothing then, and the batch's read checks have the
+// versions their documents were at.
 func (a *API) storedCommit(ctx context.Context, p Principal, req CommitRequest, err error) (CommitResult, bool, error) {
-	first := req.Writes[0]
-	l, lerr := a.log(first.Path)
-	if lerr != nil {
-		return CommitResult{}, false, err
+	unknown := func(err error) (CommitResult, bool, error) {
+		return CommitResult{}, false, fmt.Errorf("%w: reading back a committed batch: %w", ErrUnknownOutcome, err)
 	}
-	r, ok, err := a.settled(ctx, l, first.Path, keyedMsgID(p, req.IdempotencyKey, 0), first.Transforms, err)
-	if !ok {
-		return CommitResult{}, false, err
-	}
-	out := CommitResult{Writes: make([]WriteResult, len(req.Writes))}
-	out.Writes[0] = r
-	for i := 1; i < len(req.Writes); i++ {
-		w := req.Writes[i]
+	seqs := make([]uint64, len(req.Writes))
+	first := -1
+	for i, w := range req.Writes {
 		l, lerr := a.log(w.Path)
 		if lerr != nil {
-			return CommitResult{}, false, lerr
+			return CommitResult{}, false, err
 		}
-		seq, found, ferr := l.Committed(ctx, w.Path, keyedMsgID(p, req.IdempotencyKey, i))
-		if ferr != nil {
-			return CommitResult{}, false, fmt.Errorf("%w: looking up write %d of a committed batch: %w", ErrUnknownOutcome, i, ferr)
+		seq, ok, cerr := committed(ctx, l, w.Path, keyedMsgID(p, req.IdempotencyKey, i), err)
+		if errors.Is(cerr, ErrUnknownOutcome) || errors.Is(cerr, ErrBadInput) {
+			return CommitResult{}, false, cerr
 		}
-		if !found {
-			return CommitResult{}, false, fmt.Errorf("%w: write %d of a committed batch not found", ErrUnknownOutcome, i)
+		if ok && first < 0 {
+			first = i
 		}
-		if out.Writes[i], err = a.storedResult(ctx, l, w.Path, seq, w.Transforms); err != nil {
-			return CommitResult{}, false, fmt.Errorf("%w: %w", ErrUnknownOutcome, err)
+		seqs[i] = seq
+	}
+	if first < 0 {
+		return CommitResult{}, false, err
+	}
+	l, err := a.log(req.Writes[first].Path)
+	if err != nil {
+		return unknown(err)
+	}
+	ev, err := l.Event(ctx, seqs[first])
+	if err != nil {
+		return unknown(err)
+	}
+	var at map[string]uint64
+	if slices.Contains(seqs, 0) {
+		if at, err = l.ReadChecks(ctx, seqs[first]); err != nil {
+			return unknown(err)
 		}
 	}
-	if ev, err := l.Event(ctx, mustSeq(a, first.Path, r.Version)); err == nil {
-		out.TransactionID = ev.TransactionID
+	out := CommitResult{TransactionID: ev.TransactionID, Writes: make([]WriteResult, len(req.Writes))}
+	for i, w := range req.Writes {
+		seq := seqs[i]
+		if seq == 0 {
+			if seq = at[w.Path]; seq == 0 {
+				return unknown(fmt.Errorf("write %d not found", i))
+			}
+		}
+		r, err := a.storedResult(ctx, l, w.Path, seq, w.Transforms)
+		if seqs[i] == 0 && errors.Is(err, jetstream.ErrMsgNotFound) {
+			// The document moved on and the log dropped the version it was at.
+			r, err = WriteResult{Path: w.Path, Version: a.apiVersion(w.Path, seq)}, nil
+		}
+		if err != nil {
+			return unknown(err)
+		}
+		out.Writes[i] = r
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("flyerbase.idempotent_repeat", true))
 	return out, true, nil

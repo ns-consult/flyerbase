@@ -315,9 +315,12 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		if w, err = a.prepare(ctx, p, docPath, op); err != nil {
 			return fail(err)
 		}
-		if msgID != "" {
+		switch {
+		case w.same:
+			seq, err = w.version, a.unmoved(ctx, []commitlog.Read{{Path: docPath, Version: w.version}})
+		case msgID != "":
 			seq, err = l.AppendKeyed(ctx, docPath, w.version, w.ev, msgID)
-		} else {
+		default:
 			seq, err = l.Append(ctx, docPath, w.version, w.ev)
 		}
 		// Without ifVersion the caller asked for no precondition; the
@@ -340,7 +343,13 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		}
 		break
 	}
-	if msgID != "" {
+	if msgID != "" && w.same {
+		// Nothing changes, perhaps because an earlier attempt committed.
+		if r, err := fail(errRepeat); !errors.Is(err, errRepeat) {
+			return r, err
+		}
+	}
+	if msgID != "" && !w.same {
 		// A repeat of a write that committed gets the first one's sequence
 		// back from the log, not a new commit.
 		stored, err := l.Event(ctx, seq)
@@ -357,10 +366,34 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	return WriteResult{Path: docPath, Version: seq, EventID: w.ev.ID, Revision: w.revision, UpdateTime: w.ev.Time, TransformResults: w.results}, nil
 }
 
+// unmoved fails with ErrConflict unless every document is still at the
+// version read, by the log's leader. As versions only grow, they all were
+// at once, when the first was asked about.
+func (a *API) unmoved(ctx context.Context, reads []commitlog.Read) error {
+	for _, r := range reads {
+		l, err := a.log(r.Path)
+		if err != nil {
+			return err
+		}
+		_, seq, _, err := l.Latest(ctx, r.Path)
+		if err != nil {
+			return err
+		}
+		if seq != r.Version {
+			return versionConflict(r.Path, a.apiVersion(r.Path, seq), "%s changed during the write", r.Path)
+		}
+	}
+	return nil
+}
+
 // prepared is an authorized write, ready to append.
 type prepared struct {
-	path     string
-	ev       *event.Event
+	path string
+	ev   *event.Event
+	// same is a write that changes neither the document nor its types. It
+	// isn't appended: ev is the document's current event, at version, and
+	// the write holds if the log's leader says it still is (unmoved).
+	same     bool
 	version  uint64 // the document's current log sequence, the append's precondition
 	revision string
 	results  []any // the transforms' results
@@ -558,6 +591,10 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		if dec, err = a.decideDoc(ctx, p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
 			return prepared{}, err
 		}
+	}
+
+	if action == "update" && len(changedFields(old, next)) == 0 && maps.Equal(oldTypes, types) {
+		return prepared{path: docPath, ev: cur, same: true, version: seq, revision: dec.Revision, results: results}, nil
 	}
 
 	ev, err := event.New(typ, "documents/"+docPath, event.Origin{
