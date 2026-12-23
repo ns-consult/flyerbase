@@ -261,15 +261,25 @@ func (c Checker) checkout(ctx context.Context, repo, commit, tmp string) (work s
 	return work, done, err
 }
 
-// checkoutAt adds a detached worktree of commit at work. done removes it.
+// checkoutTries is how often a check tries to add its worktree.
+const checkoutTries = 3
+
+// checkoutAt adds a detached worktree of commit at work. done removes it,
+// and nothing else: git worktree prune would also take a worktree that
+// another check in the same repository is only just adding, which has no
+// gitdir file yet. Git's own clean-up can do the same, so a worktree that
+// couldn't be added is tried again.
 func (c Checker) checkoutAt(ctx context.Context, repo, commit, work string) (done func(), err error) {
-	if _, err := c.git(ctx, repo, nil, "worktree", "add", "--quiet", "--detach", work, commit); err != nil {
-		return nil, fmt.Errorf("checkout of %s: %w", commit, err)
+	for try := 1; ; try++ {
+		if _, err = c.git(ctx, repo, nil, "worktree", "add", "--quiet", "--detach", work, commit); err == nil {
+			break
+		}
+		if try == checkoutTries || ctx.Err() != nil {
+			return nil, fmt.Errorf("checkout of %s: %w", commit, err)
+		}
 	}
 	return func() {
-		bg := context.WithoutCancel(ctx)
-		_, _ = c.git(bg, repo, nil, "worktree", "remove", "--force", work)
-		_, _ = c.git(bg, repo, nil, "worktree", "prune")
+		_, _ = c.git(context.WithoutCancel(ctx), repo, nil, "worktree", "remove", "--force", work)
 	}, nil
 }
 

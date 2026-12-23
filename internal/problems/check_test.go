@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -453,6 +454,52 @@ func TestCheckApply(t *testing.T) {
 	}
 	if _, err := f.tryCheck(Input{Head: "--output=/tmp/x"}); err == nil || !strings.Contains(err.Error(), "can't start with -") {
 		t.Errorf("option as a revision: %v", err)
+	}
+}
+
+// Checks that run at once in one repository share its list of worktrees,
+// and git can drop one from it that another check is only just adding. A
+// check tries again then, and never prunes the list, which would do that to
+// another check. Not parallel, as the test runs a script it has just written.
+func TestCheckAddsItsWorktreeAgain(t *testing.T) {
+	f := newFixture(t, fixtureTask(), nil)
+	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
+	for _, c := range []struct {
+		fails, adds int
+		want        string
+	}{
+		{2, 3, ""},
+		{3, 3, "could not open 'worktrees/work/gitdir'"},
+	} {
+		dir := t.TempDir()
+		asked := filepath.Join(dir, "asked")
+		script := fmt.Sprintf(`#!/bin/sh
+echo "$*" >> %[1]q
+case "$*" in *"worktree add"*)
+  if [ "$(grep -c "worktree add" %[1]q)" -le %[2]d ]; then
+    echo "fatal: could not open 'worktrees/work/gitdir' for writing: No such file or directory" >&2
+    exit 128
+  fi
+esac
+exec git "$@"
+`, asked, c.fails)
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		v, err := Checker{TempDir: t.TempDir(), Git: filepath.Join(dir, "git")}.Check(context.Background(), Input{Spec: f.spec, Repo: f.repo, Patch: patch})
+		if c.want == "" && (err != nil || !v.Passed) || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("git fails %d times: %+v, %v; want %q", c.fails, v, err, c.want)
+		}
+		b, err := os.ReadFile(asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(b), "worktree add"); n != c.adds || strings.Contains(string(b), "worktree prune") {
+			t.Errorf("git fails %d times: added the worktree %d times, want %d, and never prune:\n%s", c.fails, n, c.adds, b)
+		}
+	}
+	if wt := git(t, f.repo, "worktree", "list"); strings.Count(wt, "\n") != 0 {
+		t.Errorf("worktrees left behind:\n%s", wt)
 	}
 }
 
