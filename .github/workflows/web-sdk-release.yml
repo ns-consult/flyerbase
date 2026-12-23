@@ -1,0 +1,60 @@
+name: web-sdk-release
+
+# Publishes sdk/web to npm as @flyerbase/web. Nothing runs on its own: a
+# release starts only from a web-v* tag (web-v0.1.0 for version 0.1.0) or
+# by hand, and by hand it is a dry run unless you turn that off. The steps
+# to set up npm are in docs/releasing.md.
+#
+# It authenticates with npm trusted publishing (OIDC) once the package has
+# a trusted publisher for this workflow, or with an NPM_TOKEN secret before
+# then (npm can't trust a workflow for a package that doesn't exist yet).
+on:
+  push:
+    tags: ["web-v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only show what would be published
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing and provenance
+
+concurrency:
+  group: web-sdk-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    defaults:
+      run:
+        working-directory: sdk/web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # Trusted publishing needs npm 11.5.1 or later, which Node 24 has.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: The tag matches package.json
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="web-v$(node -p 'require("./package.json").version')"
+          [ "$TAG" = "$want" ] || { echo "tag $TAG does not match package.json ($want)"; exit 1; }
+      - run: npm ci
+      - run: npm run build
+      - run: npm run pack:check
+      - name: Publish
+        env:
+          # Empty once trusted publishing is set up; npm then uses OIDC.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then npm publish --dry-run; else npm publish; fi

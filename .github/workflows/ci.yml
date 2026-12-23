@@ -144,6 +144,9 @@ jobs:
           cache-dependency-path: sdk/web/package-lock.json
       - run: npm ci
       - run: npm test
+      # The package as npm would publish it: pack, install into an empty
+      # project, import it and type-check against it.
+      - run: npm run pack:check
 
   firebase-bridge:
     name: Firebase bridge

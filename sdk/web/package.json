@@ -3,7 +3,27 @@
   "version": "0.1.0",
   "description": "Flyerbase client for the browser: documents, queries, batches, transactions, realtime listeners and remote config.",
   "license": "Apache-2.0",
+  "author": "Flyerbase contributors",
+  "homepage": "https://flyer-base.com/docs/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ns-consult/flyerbase.git",
+    "directory": "sdk/web"
+  },
+  "bugs": {
+    "url": "https://github.com/ns-consult/flyerbase/issues"
+  },
+  "keywords": [
+    "flyerbase",
+    "database",
+    "realtime",
+    "firestore",
+    "firebase",
+    "offline",
+    "sdk"
+  ],
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
   "exports": {
@@ -13,18 +33,25 @@
     }
   },
   "files": [
-    "dist/src"
+    "dist/src",
+    "src"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "build": "tsc -p .",
-    "test": "tsc -p . && node --test --test-concurrency=1 \"dist/test/*.test.js\""
+    "test": "tsc -p . && node --test --test-concurrency=1 \"dist/test/*.test.js\"",
+    "prepack": "tsc -p .",
+    "pack:check": "node scripts/pack-check.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
     "fake-indexeddb": "6.2.9",
     "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }
