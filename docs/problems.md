@@ -218,6 +218,15 @@ compilers, modules come only from the local cache (`GOPROXY=off`), and the
 toolchain is the one installed (`GOTOOLCHAIN=local`). On Unix the run gets
 its own process group, so a timeout stops the test binaries too.
 
+Before the first gate, the check loads the tested packages, their tests and
+their dependencies at the base, in the same environment. If go would have to
+download a module, or the base's `go` line is newer than the installed Go,
+the check stops with an error and gives no verdict. The hand-in isn't at
+fault, and the check can run again once the module cache or the toolchain
+has what the base needs. A tested package the base doesn't have yet is fine,
+since the hand-in may add it. A module that only the hand-in needs fails the
+hand-in at the test gates.
+
 ## The verdict
 
 A verdict names everything the check depended on by hash, so anyone can run

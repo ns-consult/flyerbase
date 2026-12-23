@@ -1,12 +1,14 @@
 package problems
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
 
@@ -285,4 +287,160 @@ func TestCheckHoldoutRefused(t *testing.T) {
 func isHoldoutError(err error) bool {
 	var he *HoldoutError
 	return errors.As(err, &he) && errors.Is(err, ErrSpec)
+}
+
+// holdout runs only the hidden tests, as a sandbox's second run does.
+func (f *fixture) holdout(in Input) (*HoldoutReport, error) {
+	if in.Repo == "" {
+		in.Repo = f.repo
+	}
+	if in.Spec.File == "" {
+		in.Spec = f.spec
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), MaxTimeout)
+	defer cancel()
+	return Checker{TempDir: f.t.TempDir()}.Holdout(ctx, in)
+}
+
+// sameVerdict reports whether two verdicts say the same, whenever they ran
+// and however long their tests took.
+func sameVerdict(t *testing.T, a, b *Verdict) bool {
+	t.Helper()
+	var js [2]string
+	for i, v := range []*Verdict{a, b} {
+		w := *v
+		w.Started, w.Finished = time.Time{}, time.Time{}
+		w.Tests = append([]TestResult(nil), v.Tests...)
+		for i := range w.Tests {
+			w.Tests[i].Elapsed = 0
+		}
+		j, err := json.Marshal(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		js[i] = string(j)
+	}
+	if js[0] != js[1] {
+		t.Logf("%s\n%s", js[0], js[1])
+	}
+	return js[0] == js[1]
+}
+
+func TestHoldoutApart(t *testing.T) {
+	t.Parallel()
+	f, h := holdoutFixture(t)
+	for name, c := range map[string]struct {
+		calc   string
+		passed bool
+	}{
+		"a fix":  {fixedCalc, true},
+		"a fake": {fakeAdd, false},
+	} {
+		// The gates without the holdout, then the hidden tests on their
+		// own, add up to the check with the holdout.
+		ref := f.branch(strings.ReplaceAll(name, " ", "-"), edits(map[string]string{"calc/calc.go": c.calc}))
+		v := f.check(Input{Head: ref})
+		if !v.Passed || v.Holdout.Ran {
+			t.Fatalf("%s: the gates: %+v %+v", name, v.Gates, v.Holdout)
+		}
+		r, err := f.holdout(Input{Head: ref, Holdout: &h})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if r.Passed != c.passed || r.Patch != v.Patch.SHA256 || r.Base != v.Base || r.Task != v.Task ||
+			r.Problem != v.Problem || r.Spec != v.Spec.SHA256 || r.Holdout != h.SHA256 || len(r.Tests) != 1 {
+			t.Fatalf("%s: its report %+v", name, r)
+		}
+		if err := v.AddHoldout(r); err != nil {
+			t.Fatalf("%s: AddHoldout: %v", name, err)
+		}
+		whole := f.check(Input{Head: ref, Holdout: &h})
+		if v.Passed != c.passed || !sameVerdict(t, v, whole) || v.HoldoutReport() != r {
+			t.Errorf("%s: %+v %+v, want %+v %+v", name, v.Gates, v.Holdout, whole.Gates, whole.Holdout)
+		}
+		// Once is all.
+		if err := v.AddHoldout(r); err == nil || !strings.Contains(err.Error(), "ran already") {
+			t.Errorf("%s: a second report: %v", name, err)
+		}
+	}
+
+	// A patch works as well as a head.
+	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
+	if r, err := f.holdout(Input{Patch: patch, Holdout: &h}); err != nil || !r.Passed || r.Patch != sum(string(patch)) {
+		t.Fatalf("a patch: %+v, %v", r, err)
+	}
+	// Holdout needs a holdout, and one the spec pins.
+	if _, err := f.holdout(Input{Patch: patch}); err == nil || !strings.Contains(err.Error(), "no holdout") {
+		t.Errorf("no holdout: %v", err)
+	}
+	other := validHoldout()
+	other.Spec.Tests[0].Tests = []string{"TestAddLarge", "TestAdd"}
+	o := writeHoldout(t, other)
+	if _, err := f.holdout(Input{Patch: patch, Holdout: &o}); !isHoldoutError(err) {
+		t.Errorf("another holdout: %v", err)
+	}
+	// A hand-in that doesn't apply to the base is an error here: it applied
+	// to the base when its gates ran.
+	if _, err := f.holdout(Input{Patch: []byte("not a patch\n"), Holdout: &h}); err == nil ||
+		!strings.Contains(err.Error(), "applied once but not again") {
+		t.Errorf("a patch that doesn't apply: %v", err)
+	}
+}
+
+func TestAddHoldoutRefuses(t *testing.T) {
+	t.Parallel()
+	f, h := holdoutFixture(t)
+	ref := f.branch("fix", edits(map[string]string{"calc/calc.go": fixedCalc}))
+	r, err := f.holdout(Input{Head: ref, Holdout: &h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gates := f.check(Input{Head: ref})
+	failed := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": brokenCalc + "\n// still wrong\n"}))})
+	for name, c := range map[string]struct {
+		v    *Verdict
+		edit func(*HoldoutReport)
+		want string
+	}{
+		"no report":         {gates, nil, "no holdout report"},
+		"a failed verdict":  {failed, func(*HoldoutReport) {}, "failed a gate"},
+		"another holdout":   {gates, func(r *HoldoutReport) { r.Holdout = sum("other") }, "is for holdout"},
+		"another task":      {gates, func(r *HoldoutReport) { r.Task = "fix-sub" }, "another check"},
+		"another problem":   {gates, func(r *HoldoutReport) { r.Problem = "algebra" }, "another check"},
+		"another spec":      {gates, func(r *HoldoutReport) { r.Spec = sum("spec") }, "another check"},
+		"another hand-in":   {gates, func(r *HoldoutReport) { r.Patch = sum("patch") }, "another check"},
+		"another base":      {gates, func(r *HoldoutReport) { r.Base = strings.Repeat("0", 40) }, "another check"},
+		"a test that broke": {gates, func(r *HoldoutReport) { r.Tests[0].Result = "fail" }, "not every hidden test"},
+		"no tests":          {gates, func(r *HoldoutReport) { r.Tests = nil }, "not every hidden test"},
+	} {
+		v := *c.v
+		v.Holdout = new(*c.v.Holdout)
+		var report *HoldoutReport
+		if c.edit != nil {
+			cp := *r
+			cp.Tests = append([]TestResult(nil), r.Tests...)
+			c.edit(&cp)
+			report = &cp
+		}
+		if err := v.AddHoldout(report); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if v.HoldoutReport() != nil || v.Holdout.Ran || v.Passed != c.v.Passed || len(v.Gates) != len(c.v.Gates) {
+			t.Errorf("%s: the verdict changed: %+v %+v", name, v.Gates, v.Holdout)
+		}
+	}
+	// A report that failed is a fine report: the verdict fails.
+	v := *gates
+	v.Holdout = new(*gates.Holdout)
+	bad := *r
+	bad.Passed, bad.Tests = false, []TestResult{{Package: "./calc", Test: "TestAddLarge", Result: "fail"}}
+	if err := v.AddHoldout(&bad); err != nil || v.Passed || !v.Holdout.Ran || v.Holdout.Passed {
+		t.Fatalf("a failed report: %v %+v", err, v.Holdout)
+	}
+	// A verdict whose spec pins no holdout takes no report.
+	plain := newFixture(t, fixtureTask(), nil)
+	pv := plain.check(Input{Patch: plain.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))})
+	if err := pv.AddHoldout(r); err == nil || !strings.Contains(err.Error(), "pins no holdout") {
+		t.Errorf("no pin: %v", err)
+	}
 }
