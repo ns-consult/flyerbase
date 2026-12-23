@@ -19,11 +19,11 @@ func TestCode(t *testing.T) {
 	ctx := context.Background()
 	filler := strings.Repeat("// nothing to see\n", 20)
 	repo := newRepo(t, map[string]string{
-		"calc/filler.go": "package calc\n\n" + filler,
-		"calc/other.go":  "package calc\n\n// Twice is Double by another name.\nfunc Twice(n int) int { return Double(n) }",
+		"calc/filler.go": "package calc\n\n" + filler + "// and no last newline",
 		"calc/huge.go":   "package calc\n\n// Double Double TestDouble\n" + strings.Repeat(filler, 10),
-		"calc/logo.png":  "\x89PNG\r\n\x1a\n\x00\x00",
 		"calc/latin1.go": "package calc // caf\xe9\n",
+		"calc/logo.png":  "PNG\x00\x00",
+		"calc/twice.go":  "package calc\n\n// Twice is Double by another name, for TestDouble.\nfunc Twice(n int) int { return Double(n) }",
 	})
 	spec, err := checker.LoadSpec(filepath.Join(t.TempDir(), "spec"), specBody("t1"), map[string]string{"tests/double_test.go": lockedTest})
 	if err != nil {
@@ -43,10 +43,10 @@ func TestCode(t *testing.T) {
 		want  []string
 		left  string
 	}{
-		{100_000, []string{"calc/double.go", "calc/filler.go", "calc/half.go", "calc/huge.go", "calc/other.go"}, ""},
-		{len(doubleGo) + 100, []string{"calc/double.go", "calc/other.go"}, "calc/filler.go, calc/half.go, calc/huge.go"},
-		{len(doubleGo), []string{"calc/double.go"}, "calc/filler.go, calc/half.go, calc/huge.go, calc/other.go"},
-		{10, nil, "calc/double.go, calc/filler.go, calc/half.go, calc/huge.go, calc/latin1.go, calc/other.go"},
+		{100_000, []string{"calc/double.go", "calc/filler.go", "calc/half.go", "calc/huge.go", "calc/twice.go"}, ""},
+		{len(doubleGo) + 130, []string{"calc/double.go", "calc/twice.go"}, "calc/filler.go, calc/half.go, calc/huge.go"},
+		{len(doubleGo), []string{"calc/double.go"}, "calc/filler.go, calc/half.go, calc/huge.go, calc/twice.go"},
+		{10, nil, "calc/double.go, calc/filler.go, calc/half.go, calc/huge.go, calc/latin1.go, calc/twice.go"},
 	} {
 		got, err := code(ctx, repo, base, files, spec, map[string]string{"tests/double_test.go": lockedTest}, c.limit)
 		if err != nil {

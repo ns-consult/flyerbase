@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/agent"
@@ -440,6 +441,18 @@ func TestAttackWithinItsTokens(t *testing.T) {
 		t.Errorf("with no tokens for a second answer: %v after %d calls", err, len(w.model.asked))
 	}
 
+	// Without a fake to show for the first answer, it starts over later: a
+	// first message is shorter than the next one would have been.
+	w = newWorld(t, waiting("t1"), costly("No.", 20_000, 10_000), costly(stub+fine, 1, 1))
+	w.SpecTokens = 65_000
+	if err := w.once(t, 0); !errors.Is(err, errTokens) || len(w.model.asked) != 1 {
+		t.Errorf("with nothing to show and no tokens for a second answer: %v after %d calls", err, len(w.model.asked))
+	}
+	w.clock = w.clock.Add(time.Hour)
+	if err := w.once(t, 1); err != nil {
+		t.Errorf("starting over: %v", err)
+	}
+
 	// A spec that doesn't fit is left alone, for good.
 	w = newWorld(t, waiting("t1"))
 	w.SpecTokens = leastAnswer
@@ -466,15 +479,18 @@ func TestAttackWithinItsTokens(t *testing.T) {
 // names, so another one's answer ends the work, with nothing recorded.
 func TestAttackByAnotherModel(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, waiting("t1", "t2"), modelgw.Response{Content: []modelgw.Part{{Type: modelgw.Text, Text: stub + fine}}, Model: "claude-opus-5-5"})
-	for range 2 {
-		if err := w.once(t, 0); !errors.Is(err, ErrStopped) || !strings.Contains(err.Error(), `claude-opus-5-5 answered, of model family "anthropic", but the assistant's token says "google"`) {
-			t.Errorf("another family: %v", err)
+	other := modelgw.Response{Content: []modelgw.Part{{Type: modelgw.Text, Text: stub + fine}}, Model: "claude-opus-5-5"}
+	for calls, answers := range map[int][]any{1: {other}, 2: {stub + fine, other}} {
+		w := newWorld(t, waiting("t1", "t2"), answers...)
+		for range 2 {
+			if err := w.once(t, 0); !errors.Is(err, ErrStopped) || !strings.Contains(err.Error(), `claude-opus-5-5 answered, of model family "anthropic", but the assistant's token says "google"`) {
+				t.Errorf("another family in answer %d: %v", calls, err)
+			}
+			w.clock = w.clock.Add(48 * time.Hour)
 		}
-		w.clock = w.clock.Add(48 * time.Hour)
-	}
-	if len(w.model.asked) != 1 {
-		t.Errorf("%d calls", len(w.model.asked))
+		if len(w.model.asked) != calls {
+			t.Errorf("another family in answer %d: %d calls", calls, len(w.model.asked))
+		}
 	}
 }
 
@@ -517,6 +533,34 @@ func TestAttackTriesAgain(t *testing.T) {
 	if err := w.once(t, 0); err == nil || len(w.model.asked) != 3 {
 		t.Errorf("down for good: %v after %d calls", err, len(w.model.asked))
 	}
+}
+
+// slow is a model that says nothing until it is given up on.
+type slow struct{ asked int }
+
+func (s *slow) Complete(ctx context.Context, _ modelgw.Request) (modelgw.Response, error) {
+	s.asked++
+	<-ctx.Done()
+	return modelgw.Response{}, ctx.Err()
+}
+
+// An answer that took too long may have been charged for in full, so the
+// call isn't made again, and the spec has that much less left.
+func TestAttackTakesTooLong(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t, waiting("t1"), stub+fine)
+		m := &slow{}
+		w.Model, w.SpecTokens = m, 60_000
+		start := time.Now()
+		if err := w.once(t, 0); err == nil || !strings.Contains(err.Error(), "the model took longer than 10m0s") || m.asked != 1 || time.Since(start) != callLimit {
+			t.Fatalf("%v after %d calls in %s", err, m.asked, time.Since(start))
+		}
+		w.clock, w.Model = w.clock.Add(time.Hour), w.model
+		if err := w.once(t, 1); err != nil || len(w.model.asked) != 1 || w.model.asked[0].MaxTokens >= 60_000-DefaultAnswerTokens {
+			t.Errorf("the next try: %v, asked %d times", err, len(w.model.asked))
+		}
+	})
 }
 
 // A model that refuses, or answers nothing at all, comes to a spec that
@@ -628,7 +672,7 @@ func TestAttackIsWrittenOnce(t *testing.T) {
 func TestAttackWhenChecksCannotRun(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, waiting("t1"), stub+answersAll+fine)
-	w.runner.before = func(name string, n int) error {
+	w.runner.before = func(name string, _ int) error {
 		if name == "stub" {
 			return errors.New("the pod went away")
 		}
@@ -656,6 +700,47 @@ func TestAttackWhenChecksCannotRun(t *testing.T) {
 	w.runner.before = func(string, int) error { return errors.New("no pod") }
 	if err := w.once(t, 0); err == nil || !strings.Contains(err.Error(), "the check couldn't run: no pod") || len(w.model.asked) != 1 {
 		t.Errorf("no check runs: %v after %d calls", err, len(w.model.asked))
+	}
+
+	for _, verdicts := range [][]*problems.Verdict{nil, {nil}, {{}, {}}} {
+		w = newWorld(t, waiting("t1"), stub+fine)
+		w.Runner = silent(verdicts)
+		if err := w.once(t, 0); err == nil || !strings.Contains(err.Error(), "verdicts for one fake") {
+			t.Errorf("a runner that gives %v: %v", verdicts, err)
+		}
+	}
+}
+
+// silent is a runner that runs nothing and gives these verdicts.
+type silent []*problems.Verdict
+
+func (s silent) TryFakes(context.Context, checker.SpecJob) ([]*problems.Verdict, error) {
+	return s, nil
+}
+
+// A fake may change only what a hand-in may, and has to change something.
+func TestAttackWithinItsPaths(t *testing.T) {
+	t.Parallel()
+	write := func(path, body string) string {
+		return "=== FAKE f (other)\n--- WRITE " + path + "\n<<<<<<< NEW\n" + body + ">>>>>>> END\n"
+	}
+	for fake, want := range map[string]string{
+		write("calc/secret.go", "package calc\n"):                                          "it changes calc/secret.go, which no change to this task may touch",
+		write("calc/double_test.go", "package calc\n"):                                     "it changes calc/double_test.go, which no change to this task may touch",
+		write("README.md", "# calc 2\n"):                                                   "it changes README.md, which is outside the task's allowed paths",
+		write("../calc/x.go", "package calc\n"):                                            `"../calc/x.go" isn't a path in the repository`,
+		write("calc/../calc/x.go", "package calc\n"):                                       `"calc/../calc/x.go" isn't a path in the repository`,
+		write("/calc/x.go", "package calc\n"):                                              `"/calc/x.go" isn't a path in the repository`,
+		write("", "package calc\n"):                                                        `"" isn't a path in the repository`,
+		write("calc/double.go", doubleGo):                                                  "it changes nothing",
+		write("calc/big.go", "package calc\n"+strings.Repeat("// "+halfGo[:9]+"\n", 6000)): "bytes as a diff, and the most is 65536: change less",
+	} {
+		w := newWorld(t, waiting("t1"), fake+fine, stub+fine)
+		if err := w.once(t, 1); err != nil || !slices.Equal(w.runner.names, []string{"stub"}) {
+			t.Errorf("%.60q: %v, tried %v", fake, err, w.runner.names)
+		} else if !strings.Contains(w.model.said(1), "f (other): couldn't be used: ") || !strings.Contains(w.model.said(1), want) {
+			t.Errorf("%.60q: said %s, want %q", fake, w.model.said(1), want)
+		}
 	}
 }
 

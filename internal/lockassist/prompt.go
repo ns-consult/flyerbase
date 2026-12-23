@@ -142,9 +142,6 @@ func code(ctx context.Context, repo *checker.Repo, base string, files []checker.
 	fmt.Fprintf(&w, "The files under the allowed paths, at commit %.12s:\n", base)
 	for _, s := range show {
 		fmt.Fprintf(&w, "\n##### %s\n%s", s.path, s.text)
-		if !strings.HasSuffix(s.text, "\n") {
-			w.WriteString("\n")
-		}
 	}
 	if len(show)+len(left) == 0 {
 		w.WriteString("\nThere are none yet.\n")

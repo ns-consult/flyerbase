@@ -111,7 +111,8 @@ func webAddress(s string) bool {
 }
 
 // signedIn sends the assistant's agent token with each request to the
-// desk.
+// desk. The MCP client follows no redirect to another origin, so the token
+// stays there.
 type signedIn struct{ tokens agent.TokenSource }
 
 func (t signedIn) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -130,10 +131,7 @@ func assistant(c config, r checker.FakeRunner) *lockassist.Assistant {
 	tokens := &agent.AuthTokens{URL: c.authURL, ServiceAccountTokenFile: c.saToken}
 	repo := c.checks.Repo
 	return &lockassist.Assistant{
-		Desk: lockassist.MCPDesk{Server: &mcpclient.Server{Endpoint: c.deskURL, Client: name, HTTP: &http.Client{
-			Transport:     signedIn{tokens},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}}},
+		Desk:         lockassist.MCPDesk{Server: &mcpclient.Server{Endpoint: c.deskURL, Client: name, HTTP: &http.Client{Transport: signedIn{tokens}}}},
 		Model:        lockassist.GatewayModel{Gateway: agent.Gateway{URL: c.gatewayURL}, Tokens: tokens},
 		Runner:       r,
 		Repo:         &repo,

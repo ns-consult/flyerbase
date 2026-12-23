@@ -28,7 +28,7 @@ func parse(t *testing.T, args ...string) (*Flags, error) {
 
 func TestCheck(t *testing.T) {
 	repository := []string{"-repository", "https://github.com/acme/calc"}
-	pods := append(repository, "-runner", "sandbox", "-sandbox-warm-pool", "checks")
+	pods := slices.Concat(repository, []string{"-runner", "sandbox", "-sandbox-warm-pool", "checks"})
 	for _, c := range []struct {
 		args []string
 		want string

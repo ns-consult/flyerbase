@@ -95,6 +95,7 @@ func TestParseAnswerMistakes(t *testing.T) {
 		"--- EDIT a.go\n<<<<<<< NEW\nx\n>>>>>>> END\n":                   "a NEW block belongs under a WRITE",
 		"<<<<<<< NEW\nx\n>>>>>>> END\n":                                  "a NEW block belongs under a WRITE",
 		"":                                                               "it changes nothing",
+		"--- MOVE a.go b.go\n--- EDIT a.go\n":                            `"--- MOVE a.go b.go" isn't EDIT, WRITE or DELETE`,
 		"--- EDIT a.go\n<<<<<<< FIND\nx\n=======\ny\n>>>>>>> REPLACE\n--- WRITE c.go\n=== END\n": "WRITE c.go has no block after it",
 	} {
 		got := parseAnswer(head + text)
@@ -126,6 +127,20 @@ func TestParseAnswerMistakes(t *testing.T) {
 	got := parseAnswer(head + "--- WRITE `a.go`\n<<<<<<< NEW\n>>>>>>> END\n--- EDIT b.go\n<<<<<<< FIND\nx\n=======\n>>>>>>> REPLACE\n")
 	if want := []edit{{op: opWrite, path: "a.go"}, {op: opEdit, path: "b.go", find: "x\n"}}; got.fakes[0].err != nil || !reflect.DeepEqual(got.fakes[0].edits, want) {
 		t.Errorf("empty blocks: %+v", got.fakes)
+	}
+	// A block ends at its marker, and not where its text has one further in.
+	got = parseAnswer(head + "--- WRITE a.go\n<<<<<<< NEW\n\t>>>>>>> END\nx\n>>>>>>> END \n")
+	if want := []edit{{op: opWrite, path: "a.go", text: "\t>>>>>>> END\nx\n"}}; !reflect.DeepEqual(got.fakes[0].edits, want) {
+		t.Errorf("a marker in the text: %+v", got.fakes)
+	}
+}
+
+func TestClip(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"": "", "abc": "abc", "abcd": "abc…", "abé": "ab…", "aéb": "aé…"} {
+		if got := clip(in, 3); got != want {
+			t.Errorf("clip(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
