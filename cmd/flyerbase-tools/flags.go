@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"time"
 )
 
 type flags struct {
@@ -13,6 +14,7 @@ type flags struct {
 	project, env              *string
 	issuer, audience, jwksURL *string
 	trustHeader               *bool
+	grace                     *time.Duration
 }
 
 func newFlags() *flags {
@@ -29,6 +31,7 @@ func newFlags() *flags {
 		audience:    fs.String("audience", "", "token audience (default fb-{project}-{env})"),
 		jwksURL:     fs.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)"),
 		trustHeader: fs.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)"),
+		grace:       fs.Duration("grace", 3*time.Minute, "how long the calls in progress may go on once the proxy is told to stop (SIGTERM)"),
 	}
 }
 

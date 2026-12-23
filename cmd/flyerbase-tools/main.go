@@ -7,19 +7,17 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/datamcp"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/mcpclient"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -43,8 +41,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	told, stop := drain.Signals()
 	defer stop()
+	// What the requests need goes on until the last of them is answered.
+	ctx, cancel := drain.Context(told, drain.Linger+*fs.grace)
+	defer cancel()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-tools")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -64,24 +65,14 @@ func run() error {
 	}
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	srv := &http.Server{Addr: *fs.addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	errc := make(chan error, 1)
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errc <- err
+	defer func() {
+		for _, s := range servers {
+			s.Close()
 		}
 	}()
 	slog.Info("listening", "addr", *fs.addr, "servers", len(servers), "data", *fs.dataURL)
-	select {
-	case <-ctx.Done():
-	case err := <-errc:
-		return err
-	}
-	for _, s := range servers {
-		s.Close()
-	}
-	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return srv.Shutdown(sctx)
+	defer cancel() // first of the defers, so that nothing holds up the others
+	return drain.Serve(told, srv, *fs.grace)
 }
 
 // allowlist reads -servers: comma-separated MCP endpoint URLs.

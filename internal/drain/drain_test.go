@@ -257,6 +257,35 @@ func TestServeCannotListen(t *testing.T) {
 	}
 }
 
+// Several servers stop together, each once it has answered, and when one
+// can't listen the others don't stay behind.
+func TestServeAll(t *testing.T) {
+	t.Parallel()
+	a, b := newServer(), newServer()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ended := make(chan error, 1)
+	go func() { ended <- ServeAll(ctx, time.Minute, a.Server, b.Server) }()
+	first, second := a.ask(t), b.ask(t)
+	stop()
+	close(a.release)
+	goesOn(t, ended, "with a request going on")
+	close(b.release)
+	if err := <-ended; err != nil {
+		t.Errorf("ServeAll returned %v", err)
+	}
+	for _, c := range []<-chan string{first, second} {
+		if got := <-c; got != "answered<nil>" {
+			t.Errorf("a request in flight got %q", got)
+		}
+	}
+
+	err := ServeAll(context.Background(), time.Minute, newServer().Server, &http.Server{Addr: "not an address", ReadHeaderTimeout: time.Second})
+	if err == nil || errors.Is(err, http.ErrServerClosed) {
+		t.Errorf("with one that can't listen: %v", err)
+	}
+}
+
 // The first signal ends the context, and the second the program.
 func TestSignals(t *testing.T) {
 	if os.Getenv("DRAIN_TEST_CHILD") != "" {
