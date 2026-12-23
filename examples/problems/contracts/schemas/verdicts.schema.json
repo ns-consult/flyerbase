@@ -34,6 +34,50 @@
     "agent": {
       "type": "string"
     },
+    "base": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "head": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "patch": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "runner": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "local",
+            "ci",
+            "sandbox"
+          ]
+        },
+        "image": {
+          "type": "string"
+        },
+        "go": {
+          "type": "string"
+        }
+      }
+    },
+    "holdout": {
+      "type": "object",
+      "properties": {
+        "ran": {
+          "type": "boolean"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "spent": {
+          "type": "boolean"
+        }
+      }
+    },
     "checks": {
       "type": "array",
       "items": {
@@ -44,9 +88,16 @@
           },
           "passed": {
             "type": "boolean"
+          },
+          "detail": {
+            "type": "string"
           }
         }
       }
+    },
+    "body": {
+      "type": "string",
+      "maxLength": 262144
     },
     "createdAt": {
       "type": "string",

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "hash",
+    "writer",
+    "body"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "writer": {
+      "type": "string"
+    },
+    "agent": {
+      "type": "string"
+    },
+    "body": {
+      "type": "string",
+      "maxLength": 65536
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 262144
+      }
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

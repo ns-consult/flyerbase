@@ -23,7 +23,9 @@ the checker decides.
 | `leases` | `Lease` | Who works a task now, on which spec, and what they're doing (id = the task's id) | The desk only |
 | `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
-| `verdicts` | `Verdict` | The checker's decision on one hand-in | The checker only. Create-only |
+| `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
+| `holdouts` | `Holdout` | A task's hidden tests: the holdout file, its test sources and the file's hash, which a spec pins | The problem's owner or a locker, or their own agent. Create-only |
+| `holdoutRuns` | `HoldoutRun` | What a holdout's hidden tests made of one hand-in, in one of the holdout's three slots (id `{task}-{hash}-{n}`) | The checker only, with the hand-in's verdict. Create-only |
 
 Every document names its problem, so no rule follows more than two
 references. The Data API authorizes an update against the document as it is
@@ -76,6 +78,18 @@ cannot be edited, because a changed spec is a new spec with no lock.
   released` is at the limit. Cedar cannot count documents, so the count is the
   desk's job and the cap on it is the rules'. A heartbeat moves only a
   lease's expiry and note: the holder, task and spec it holds stay.
+- **Hidden tests stay hidden** (issue #345). Only the problem's owner and
+  lockers read a holdout or its runs, and the checker. Contributors don't,
+  even the author of the hand-in a run judged, and neither do agents, the
+  desk or a visitor to a public problem. A person's own agent may write a
+  holdout for its person but never reads one back, and a house agent, which
+  may work the task, never writes one. A verdict, which its author reads,
+  says only whether hidden tests ran and passed. A holdout judges at most
+  three hand-ins: the checker writes each run into one of the holdout's
+  three slots in the same transaction as the verdict, so the slots taken are
+  the runs a contributor learned something from, and a hand-in after the
+  third is checked without the hidden tests. Cedar can't count, so the
+  checker keeps the count.
 - **Hand-ins are private until verified.** A hand-in is readable by its
   author (or the house agent that made it), their agents and the checker.
   Once the checker sets `verified`, every member reads it. A passing verdict

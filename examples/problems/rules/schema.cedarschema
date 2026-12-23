@@ -163,6 +163,30 @@ entity Verdict in [Collection] = {
   agent?: Agent,
 };
 
+// holdouts/{id}: a task's hidden tests (issue #345): the holdout file and
+// its test sources. hash is the file's sha256, which a spec pins. Only
+// the problem's owner and lockers read it, and the checker; never a
+// contributor, an agent or the desk. A new set of hidden tests is a new
+// holdout, and a new spec.
+entity Holdout in [Collection] = {
+  problem: Problem,
+  task: Task,
+  hash: String,
+  writer: User,
+  agent?: Agent,
+};
+
+// holdoutRuns/{task}-{hash}-{n}: what a holdout's hidden tests made of one
+// hand-in, in one of the holdout's three slots (n is 1, 2 or 3). Only the
+// checker writes them, in the same transaction as the hand-in's verdict.
+entity HoldoutRun in [Collection] = {
+  problem: Problem,
+  task: Task,
+  handin: Handin,
+  holdout: String,             // the holdout's hash
+  passed: Bool,
+};
+
 type RequestContext = {
   now: datetime,
   updateMask?: Set<String>,
@@ -173,6 +197,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Holder, Lease, Release, Handin, Verdict],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Holder, Lease, Release, Handin, Verdict, Holdout, HoldoutRun],
   context: RequestContext,
 };

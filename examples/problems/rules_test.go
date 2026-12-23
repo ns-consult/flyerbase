@@ -96,6 +96,7 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Spec", "s2"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h2", "agent": "house"}, Parents: coll("specs")},
 		uid("Spec", "s3"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h3", "writer": "bob", "agent": "helper"}, Parents: coll("specs")},
 		uid("Handin", "hi1"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/1", "author": "alice"}, Parents: coll("handins")},
+		uid("Handin", "hi2"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/3", "author": "bob"}, Parents: coll("handins")},
 		// Cards: the checker's lock cards. c1 and c3 are low risk, c2 high
 		// risk with two test files, and cx found a fake that passes.
 		uid("Card", "c1"):  {Attrs: cardAttrs("p1", "t1", "s1", "h1", true, "low", "hc1", fileA), Parents: coll("cards")},
@@ -159,7 +160,8 @@ func houseAgent(id string, hops int) caller.Principal {
 func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
-		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts",
+		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Holdout": "holdouts",
+		"HoldoutRun": "holdoutRuns",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -677,5 +679,96 @@ func TestVerdicts(t *testing.T) {
 		{"a visitor reads a public problem's pass", guest, get(pubVerdict("pass")), true},
 		{"but not its fail", guest, get(pubVerdict("fail")), false},
 		{"a visitor reads nothing of a members-only problem", guest, get(verdict(nil)), false},
+	})
+}
+
+func holdout(props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "p1", "task": "t1", "hash": "hh1", "writer": "larry"}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("Holdout", "ho", p)
+}
+
+// Hidden tests are for the people who lock specs and for the checker:
+// never for a contributor, an agent, the desk or a visitor, even on a
+// public problem.
+func TestHoldouts(t *testing.T) {
+	pub := doc("Holdout", "pho", map[string]any{"problem": "pub", "task": "pt1", "hash": "hh2", "writer": "olivia"})
+	run(t, []check{
+		{"a locker writes a holdout", larry, create(holdout(nil)), true},
+		{"the owner writes one", olivia, create(holdout(map[string]any{"writer": "olivia"})), true},
+		{"a locker who isn't a member writes one", lena, create(holdout(map[string]any{"writer": "lena"})), true},
+		{"a member who doesn't lock cannot", bob, create(holdout(map[string]any{"writer": "bob"})), false},
+		{"nobody writes one under another's name", larry, create(holdout(map[string]any{"writer": "alice"})), false},
+		{"nor for a task that is done", larry, create(holdout(map[string]any{"task": "t2"})), false},
+		{"nor for another problem's task", larry, create(holdout(map[string]any{"task": "x1"})), false},
+		{"an outsider cannot", eve, create(holdout(map[string]any{"writer": "eve"})), false},
+		{"a locker's own agent writes one for them", agentFor("cc", "larry", "problems:spec"),
+			create(holdout(map[string]any{"agent": "cc"})), true},
+		{"with the desk scope too", agentFor("cc", "larry", "desk"), create(holdout(map[string]any{"agent": "cc"})), true},
+		{"an agent without the spec scope cannot", agentFor("cc", "larry", "problems:read", "problems:handin"),
+			create(holdout(map[string]any{"agent": "cc"})), false},
+		{"an agent names itself on it", agentFor("cc", "larry", allScopes...), create(holdout(nil)), false},
+		{"a member's agent cannot", agentFor("cc", "bob", allScopes...),
+			create(holdout(map[string]any{"writer": "bob", "agent": "cc"})), false},
+		{"a house agent cannot", houseAgent("house", 1), create(holdout(map[string]any{"agent": "house"})), false},
+		{"the checker cannot write one", checker, create(holdout(nil)), false},
+		{"the desk cannot", desk, create(holdout(nil)), false},
+		{"nobody changes one", larry, update(holdout(nil), "body"), false},
+		{"nobody deletes one", olivia, del(holdout(nil)), false},
+		{"the owner reads it", olivia, get(holdout(nil)), true},
+		{"a locker reads it", alice, get(holdout(nil)), true},
+		{"a locker who isn't a member reads it", lena, get(holdout(nil)), true},
+		{"a member who doesn't lock cannot", bob, get(holdout(nil)), false},
+		{"an outsider cannot", eve, get(holdout(nil)), false},
+		{"no agent reads one, not even its writer's", agentFor("cc", "larry", allScopes...), get(holdout(map[string]any{"agent": "cc"})), false},
+		{"a house agent cannot", houseAgent("house", 1), get(holdout(nil)), false},
+		{"the checker reads it", checker, get(holdout(nil)), true},
+		{"the desk cannot", desk, get(holdout(nil)), false},
+		{"another service cannot", other, get(holdout(nil)), false},
+		{"a public problem's holdout stays hidden from visitors", guest, get(pub), false},
+		{"and from people signed in", eve, get(pub), false},
+		{"its owner reads it", olivia, get(pub), true},
+	})
+}
+
+func holdoutRun(props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "p1", "task": "t1", "handin": "hi2", "holdout": "hh1", "passed": false}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("HoldoutRun", "t1-hh1-1", p)
+}
+
+// A run says which hidden tests ran and what they printed, so the
+// hand-in's author never reads it, and only the checker writes it.
+func TestHoldoutRuns(t *testing.T) {
+	pub := doc("HoldoutRun", "pt1-hh2-1", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "holdout": "hh2", "passed": true})
+	run(t, []check{
+		{"the checker writes a run", checker, create(holdoutRun(nil)), true},
+		{"the run must name the hand-in's task", checker, create(holdoutRun(map[string]any{"task": "t2"})), false},
+		{"and the hand-in's problem", checker, create(holdoutRun(map[string]any{"problem": "p2"})), false},
+		{"a made-up hand-in does not count", checker, create(holdoutRun(map[string]any{"handin": "nope"})), false},
+		{"the owner cannot write one", olivia, create(holdoutRun(nil)), false},
+		{"a locker cannot", larry, create(holdoutRun(nil)), false},
+		{"the author's agent cannot", agentFor("cc", "bob", allScopes...), create(holdoutRun(nil)), false},
+		{"a house agent cannot", houseAgent("house", 1), create(holdoutRun(nil)), false},
+		{"the desk cannot", desk, create(holdoutRun(nil)), false},
+		{"another service cannot", other, create(holdoutRun(nil)), false},
+		{"nobody changes a run, not even the checker", checker, update(holdoutRun(nil), "passed"), false},
+		{"nobody deletes one", checker, del(holdoutRun(nil)), false},
+		{"the owner reads it", olivia, get(holdoutRun(nil)), true},
+		{"a locker reads it", larry, get(holdoutRun(nil)), true},
+		{"a locker who isn't a member reads it", lena, get(holdoutRun(nil)), true},
+		{"the hand-in's author does not", bob, get(holdoutRun(nil)), false},
+		{"nor their agent", agentFor("cc", "bob", allScopes...), get(holdoutRun(nil)), false},
+		{"an outsider cannot", eve, get(holdoutRun(nil)), false},
+		{"a house agent cannot", houseAgent("house", 1), get(holdoutRun(nil)), false},
+		{"the checker reads it", checker, get(holdoutRun(nil)), true},
+		{"the desk cannot", desk, get(holdoutRun(nil)), false},
+		{"another service cannot", other, get(holdoutRun(nil)), false},
+		{"a public problem's run stays hidden from visitors", guest, get(pub), false},
+		{"its owner reads it", olivia, get(pub), true},
 	})
 }

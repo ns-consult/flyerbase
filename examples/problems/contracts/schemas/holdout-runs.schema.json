@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "handin",
+    "holdout",
+    "slot",
+    "passed"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "handin": {
+      "type": "string"
+    },
+    "holdout": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "slot": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "passed": {
+      "type": "boolean"
+    },
+    "report": {
+      "type": "string",
+      "maxLength": 262144
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
