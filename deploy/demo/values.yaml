@@ -111,6 +111,13 @@ checker:
   repository: https://github.com/ns-consult/flyerbase
   warmPool: 0
 
+# The lock assistant (docs/problems.md), on Gemini: it attacks a spec before
+# a person locks it. It works on these three tasks only, and all its attacks
+# together may cost at most lockAssistant.tokens. Each task here spends money.
+lockAssistant:
+  enabled: true
+  tasks: [stall-pauses-its-task, merge-masks, null-in-lists]
+
 dispatcher:
   replicas: 1
 
