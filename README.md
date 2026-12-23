@@ -72,9 +72,12 @@ The full reasoning, alternatives and trade-offs are in the
 
 ## Roadmap
 
-Flyerbase is pre-alpha. Phases 0 to 4 and the Firebase
-migration tooling are done, and phase 5 and Firestore compatibility are in progress. Current status is on
-[flyer-base.com](https://flyer-base.com/#progress).
+Flyerbase is pre-alpha. Phases 0 to 4 and the Firebase migration tooling are
+done. Phase 5 (shared problems), Firestore compatibility (two issues with the
+last edge cases) and the trust work are in progress. In phase 6, sharding and
+cross-project sharing are built, multi-cluster is a design only and the
+WebAssembly runtime is parked. What is done, in progress, in the backlog and
+parked is on the [roadmap page](https://flyer-base.com/roadmap/).
 
 | Phase | Outcome |
 |---|---|
@@ -85,7 +88,8 @@ migration tooling are done, and phase 5 and Firestore compatibility are in progr
 | 4. Breadth | Storage, hosting, queues, schedules, config, messaging |
 | 5. Agents | Agent principals, delegation, tools over MCP, model gateway, budgets |
 | F. Firestore compatibility | Unchanged Firebase SDKs talk to Flyerbase, with only the SDK's host setting changed ([epic #327](https://github.com/ns-consult/flyerbase/issues/327)) |
-| 6. Scale | Sharding, multi-cluster, WebAssembly runtime |
+| 6. Scale | Sharding, cross-project sharing, multi-cluster, WebAssembly runtime |
+| T. Trust | Fault and upgrade tests, signed images and rulesets, known attacks replayed on every build, erasure of personal data |
 
 ## Security: tested on every build
 

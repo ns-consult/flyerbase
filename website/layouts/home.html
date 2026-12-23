@@ -12,7 +12,7 @@
     <div class="row align-items-center g-5">
       <div class="col-lg-6">
         {{ $p := hugo.Data.progress }}
-        <a class="fb-pill" href="#progress"><i class="fa-solid fa-flask"></i> Pre-alpha · {{ len $p.items }} updates this week · <span class="fb-pill__go">See progress <i class="fa-solid fa-arrow-down"></i></span></a>
+        <a class="fb-pill" href="{{ "roadmap/" | relURL }}"><i class="fa-solid fa-flask"></i> Pre-alpha · {{ len $p.items }} updates this week · <span class="fb-pill__go">See the roadmap <i class="fa-solid fa-arrow-right"></i></span></a>
         <h1 class="fb-hero__title">The backend your agents can <span class="fb-grad">build on and run inside.</span></h1>
         <p class="fb-hero__tagline" aria-label="AI native backend. Open source. Kubernetes native.">
           <span class="fb-tw">AI native backend.</span>
@@ -436,51 +436,35 @@
   </div>
 </section>
 
-{{/* Progress: kept in data/progress.yaml and the roadmap in data/home.yaml. */}}
+{{/* A short summary. The full roadmap, open work and progress are on /roadmap/
+     (layouts/roadmap/list.html), from the same data files. */}}
 {{ $p := hugo.Data.progress }}
 <section class="fb-section" id="progress">
   <div class="container">
     <h2 class="fb-section__title">Where Flyerbase is today</h2>
-    <p class="fb-section__lead">Pre-alpha and moving fast. Everything below runs on a live GKE cluster or in CI. Updated {{ (time $p.updated).Format "2 January 2006" }}.</p>
-    <div class="row g-5">
-      <div class="col-lg-6">
-        <h3 class="fb-sub">Latest progress</h3>
-        <ol class="fb-news">
-          {{ range $p.items }}
-          <li>
-            <span class="fb-news__area">{{ .area }}</span>
-            <h4>{{ with .link }}<a href="{{ . | relURL }}">{{ end }}{{ .title }}{{ with .link }}</a>{{ end }}</h4>
-            <p>{{ .text }}</p>
-          </li>
-          {{ end }}
-        </ol>
-        {{ with $p.demo }}
-        <div class="fb-demo-meter">
-          <div class="fb-demo-meter__head"><strong>{{ .title }}</strong><span>{{ .done }} of {{ .total }} steps</span></div>
-          <div class="fb-demo-meter__bar"><span style="width: {{ div (mul .done 100) .total }}%"></span></div>
-          <p>{{ .note }}</p>
-        </div>
-        {{ end }}
-      </div>
-      <div class="col-lg-6">
-        <h3 class="fb-sub">Roadmap</h3>
-        <div class="fb-roadmap">
-          {{ range hugo.Data.home.roadmap }}
-          <div class="fb-phase fb-phase--{{ .status }}">
-            <div class="fb-phase__num">{{ .phase }}</div>
-            <div>
-              <h4>{{ .name }}
-                {{ if eq .status "done" }}<span class="fb-badge fb-badge--graduated">Done</span>
-                {{ else if eq .status "now" }}<span class="fb-badge fb-badge--incubating">In progress</span>
-                {{ else if eq .status "started" }}<span class="fb-badge fb-badge--sandbox">Started</span>{{ end }}</h4>
-              <p>{{ .text }}</p>
-              {{ with .shipped }}<ul class="fb-shipped">{{ range . }}<li><i class="fa-solid fa-check"></i> {{ . }}</li>{{ end }}</ul>{{ end }}
-              {{ with .left }}<ul class="fb-left">{{ range . }}<li><i class="fa-regular fa-circle"></i> {{ . }}</li>{{ end }}</ul>{{ end }}
-            </div>
-          </div>
-          {{ end }}
+    <p class="fb-section__lead">Pre-alpha and moving fast. Everything marked done runs on a live GKE cluster or in CI. Updated {{ (time $p.updated).Format "2 January 2006" }}.</p>
+    <ul class="fb-phases">
+      {{ range hugo.Data.home.roadmap }}
+      <li class="fb-phases__item fb-phases__item--{{ .status }}">
+        <span class="fb-phases__num">{{ .phase }}</span>
+        <span class="fb-phases__name">{{ .name }}</span>
+        <span class="fb-phases__status">{{ partial "phase-status.html" .status }}</span>
+      </li>
+      {{ end }}
+    </ul>
+    <div class="row g-4 mt-2">
+      {{ range first 3 $p.items }}
+      <div class="col-md-4">
+        <div class="fb-card h-100">
+          <span class="fb-news__area">{{ .area }}</span>
+          <h3>{{ with .link }}<a href="{{ . | relURL }}">{{ end }}{{ .title }}{{ with .link }}</a>{{ end }}</h3>
+          <p>{{ .text }}</p>
         </div>
       </div>
+      {{ end }}
+    </div>
+    <div class="text-center mt-4">
+      <a class="btn btn-lg fb-btn-primary" href="{{ "roadmap/" | relURL }}">See the roadmap and progress <i class="fa-solid fa-arrow-right ms-1"></i></a>
     </div>
   </div>
 </section>
