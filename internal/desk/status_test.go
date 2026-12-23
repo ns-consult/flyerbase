@@ -640,12 +640,21 @@ func TestStatusVisibility(t *testing.T) {
 		t.Fatalf("a guest sees %+v", a)
 	}
 
-	// Verified, the house agent's hand-in is everyone's to read.
+	// Verified, the house agent's hand-in is everyone's to read. The task
+	// was done when that hand-in passed, not when the other one failed.
+	w.verdict(l, byHouse, "fail")
 	w.verdict(l, id, "pass")
 	pt1 := guest(stateIs("pt1", StateVerified))
 	if a := pt1.Attempts; len(a) != 1 || a[0].Handin != id || a[0].Patch != "https://github.com/o/r/pull/5" ||
 		a[0].Verdict != "pass" || !a[0].Verified {
 		t.Fatalf("a guest sees %+v", a)
+	}
+	vd, err := w.desk.Data.Get(ctx, "verdicts/"+id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pt1.DoneAt.Equal(bornAt(vd)) {
+		t.Fatalf("pt1 done at %v, not when it passed (%v)", pt1.DoneAt, bornAt(vd))
 	}
 }
 
