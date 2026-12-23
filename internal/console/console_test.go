@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -305,7 +306,7 @@ func TestLiveFeed(t *testing.T) {
 // The page is served with a policy that allows only its own script.
 func TestPage(t *testing.T) {
 	f := setup(t)
-	for _, p := range []string{"/", "/app.js", "/map.js", "/sample.js", "/inbox.js", "/launch.js", "/app.css"} {
+	for _, p := range []string{"/", "/app.js", "/map.js", "/sample.js", "/inbox.js", "/launch.js", "/problems.js", "/app.css"} {
 		r, err := http.Get(f.srv.URL + p)
 		if err != nil {
 			t.Fatal(err)
@@ -313,6 +314,19 @@ func TestPage(t *testing.T) {
 		_ = r.Body.Close()
 		if r.StatusCode != http.StatusOK || !strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") {
 			t.Fatalf("%s: %d %q", p, r.StatusCode, r.Header.Get("Content-Security-Policy"))
+		}
+	}
+}
+
+// The page asks the desk for its problems only when the console serves one.
+func TestOverviewDesk(t *testing.T) {
+	f := setup(t)
+	for _, desk := range []*url.URL{nil, {Scheme: "http", Host: "desk.invalid"}} {
+		f.s.Desk = desk
+		var o Overview
+		getAs(t, http.DefaultClient, f.srv.URL+"/api/overview", &o)
+		if o.Desk != (desk != nil) {
+			t.Fatalf("desk %v: overview says %v", desk, o.Desk)
 		}
 	}
 }

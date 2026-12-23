@@ -35,8 +35,9 @@ const needGlyph = { task: "!", budget: "¢", run: "×" };
 // nothing when nothing does, beyond one quiet line.
 async function inboxView(o) {
   const box = el("section", { class: "inbox", "aria-live": "polite" });
-  const details = await Promise.all(o.swarms.map((s) => get("api/swarms/" + encodeURIComponent(s.name)).catch(() => null)));
-  const needs = details.filter(Boolean).flatMap(needsOf).sort((a, b) => a.rank - b.rank);
+  const [problems, ...details] = await Promise.all([loadProblems(o).catch(() => []),
+    ...o.swarms.map((s) => get("api/swarms/" + encodeURIComponent(s.name)).catch(() => null))]);
+  const needs = problems.flatMap((p) => problemNeeds(p, o)).concat(details.filter(Boolean).flatMap(needsOf)).sort((a, b) => a.rank - b.rank);
   // A visitor can't fix anything, so the same list reads as what the
   // owner has waiting, and each card opens the task to look at it.
   const owner = !o.viewer || o.viewer.canWrite !== false;

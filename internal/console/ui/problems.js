@@ -1,0 +1,132 @@
+// The desk's shared problems beside the swarms: a card for each on the
+// overview, a line in the menu, and what they need from a person. Read
+// from the desk's own tools at desk/mcp, so a visitor sees what the desk
+// shows a guest. Plain DOM like app.js; values set with textContent.
+"use strict";
+
+let deskToken = ""; // the signed-in owner's, in memory only
+let deskId = 0;
+
+// deskCall calls one of the desk's tools. The owner's token shows them
+// private problems too; without one the desk answers as to a guest.
+async function deskCall(o, name, args, again) {
+  const owner = o.viewer && o.viewer.canWrite && o.viewer.signOutUrl;
+  if (owner && !deskToken) {
+    const t = await fetch("auth/token", { method: "POST", headers: { "X-Flyerbase-Console": "1" } }).catch(() => null);
+    if (t && t.status === 200) deskToken = (await t.json()).access_token || "";
+  }
+  const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+  if (deskToken) headers.Authorization = "Bearer " + deskToken;
+  const r = await fetch("desk/mcp", { method: "POST", headers,
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++deskId, method: "tools/call", params: { name, arguments: args } }) });
+  if (r.status === 401 && deskToken && !again) { deskToken = ""; return deskCall(o, name, args, true); }
+  if (!r.ok) throw new Error(`the desk answered ${r.status}`);
+  const b = await r.json();
+  const text = ((b.result && b.result.content) || []).map((c) => c.text || "").join(" ");
+  if (b.error || b.result.isError) throw new Error((b.error && b.error.message) || text || "the desk refused");
+  return b.result.structuredContent || JSON.parse(text);
+}
+
+// loadProblems reads every problem's status, and its lock queue while
+// tasks wait for a lock. A problem that can't be read keeps its card.
+let problemsRead = null; // {at, all}: the menu and the page share one read
+function loadProblems(o) {
+  if (!o.desk) return Promise.resolve([]);
+  if (problemsRead && Date.now() - problemsRead.at < 5000) return problemsRead.all;
+  const all = (async () => {
+    const ps = (await deskCall(o, "desk_problems", {})).problems || [];
+    return Promise.all(ps.slice(0, 6).map(async (p) => {
+      try {
+        const status = await deskCall(o, "desk_status", { problem: p.id });
+        const cards = (status.counts || {})["waiting-for-lock"] ? (await deskCall(o, "desk_locks", { problem: p.id })).cards || [] : [];
+        return { ...p, status, cards };
+      } catch (e) { return { ...p, error: String(e.message || e) }; }
+    }));
+  })();
+  problemsRead = { at: Date.now(), all };
+  return all;
+}
+
+const problemHref = (p, page) => `desk/${page || "problems"}/?problem=` + encodeURIComponent(p.id);
+const items = (k) => `${k} item${k === 1 ? "" : "s"}`;
+const doneOf = (st) => ((st.counts || {}).verified || 0) + ((st.counts || {}).merged || 0);
+
+// waitingOn splits the tasks waiting for a lock by whose turn it is.
+// assistantDown: nothing checks new tests until it runs again.
+function waitingOn(p, o) {
+  const by = (...states) => p.cards.filter((c) => states.includes(c.state)).length;
+  const fresh = p.cards.filter((c) => c.state === "unchecked" && !c.attacks).length;
+  return { person: by("ready", "read-first"), check: by("unchecked"), fix: by("blocked"),
+    assistantDown: fresh > 0 && (o.services || []).some((s) => s.name === "flyerbase-lock-assistant" && s.state === "down") };
+}
+
+// problemLines says in words where a problem stands.
+function problemLines(p, o) {
+  const st = p.status, c = st.counts || {}, total = (st.tasks || []).length, w = waitingOn(p, o);
+  if (!total) return ["Open, with no items yet."];
+  const busy = [c.leased && `${c.leased} being worked`, c.checking && `${c.checking} being checked`, c.open && `${c.open} ready for an agent`].filter(Boolean);
+  const out = [`${doneOf(st)} of ${items(total)} done.` + (busy.length ? ` ${busy.join(", ")}.` : "")];
+  const waiting = c["waiting-for-lock"] || 0;
+  if (!waiting) return out;
+  out.push(`${waiting === total ? (total === 1 ? "It waits" : `All ${total} wait`) : `${waiting} wait${waiting === 1 ? "s" : ""}`} for ${waiting === 1 ? "its" : "their"} tests to be locked. No agent starts an item before that.`);
+  if (w.person) out.push(`${w.person} ${w.person === 1 ? "is" : "are"} ready for a person to lock.`);
+  if (w.check) out.push(w.assistantDown ? "The lock assistant, which tries to break new tests first, isn't running."
+    : `${w.check === waiting ? "Their" : `For ${w.check}, the`} tests are being checked first.`);
+  if (w.fix) out.push(`${w.fix} can't be locked until ${w.fix === 1 ? "its tests are" : "their tests are"} fixed.`);
+  return out;
+}
+
+function problemCard(p, o) {
+  if (p.error) {
+    return el("a", { class: "card problem", href: problemHref(p) }, el("h3", {}, state("down"), p.title || p.id),
+      el("div", { class: "muted", text: "Shared problem" }), el("p", { text: "Its state couldn't be read: " + p.error }));
+  }
+  const st = p.status, c = st.counts || {}, total = (st.tasks || []).length;
+  const moving = (c.leased || 0) + (c.checking || 0) > 0;
+  const bar = el("div", { class: "mapbar", role: "img", "aria-label": `${doneOf(st)} of ${items(total)} done` },
+    [["verified", doneOf(st)], ["checking", c.checking], ["working", c.leased], ["open", c.open], ["halted", c["waiting-for-lock"]]].map(([k, v]) => {
+      if (!v) return null;
+      const s = el("span", { class: "s-" + k }); s.style.width = (100 * v) / total + "%"; return s;
+    }));
+  return el("a", { class: "card problem", href: problemHref(p) },
+    el("h3", {}, state(moving || (total && doneOf(st) === total) ? "ready" : c["waiting-for-lock"] ? "progressing" : "idle"), p.title || p.id),
+    el("div", { class: "muted", text: "Shared problem: people's own agents and house agents take its items" }),
+    bar, problemLines(p, o).map((l) => el("p", { text: l })),
+    el("div", { class: "row" }, st.budget ? el("span", { class: "pill", text: `${n(st.tokens)} of ${n(st.budget)} tokens` }) : null,
+      el("span", { class: "go", text: "Open the live map" })));
+}
+
+// problemNeeds lists what a problem needs from a person, for the inbox.
+function problemNeeds(p, o) {
+  if (p.error) return [];
+  const w = waitingOn(p, o), title = p.title || p.id, out = [];
+  if (w.person) {
+    out.push({ kind: "task", rank: 0, title: `${items(w.person)} of ${title} ${w.person === 1 ? "is" : "are"} ready to lock`,
+      body: "Confirm the tests, and agents can start.", meta: "Someone other than the tests' author locks them", href: problemHref(p, "locks"), action: "Open Tests to lock" });
+  }
+  if (w.assistantDown) {
+    out.push({ kind: "run", rank: 0, title: `The lock assistant isn't running, so ${title} can't start`,
+      body: "It tries to break each item's tests before a person locks them. Until it runs, nothing gets ready to lock.",
+      meta: "flyerbase-lock-assistant is down", href: "#/services", action: "See the services" });
+  }
+  for (const t of p.status.tasks || []) {
+    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting");
+    if (a) out.push({ kind: "task", rank: 0, title: `${t.title || t.task} needs a person`, body: [a.detail, a.fix].filter(Boolean).join(" "), meta: title, href: problemHref(p), action: "Open the map" });
+  }
+  return out;
+}
+
+// problemsNav lists the problems in the menu, under the swarms.
+function problemsNav(o) {
+  const box = document.getElementById("nav-problems");
+  loadProblems(o).then((ps) => box.replaceChildren(...ps.map((p) => el("a", { href: problemHref(p), title: "Shared problem" },
+    p.title || p.id, p.error ? null : el("span", { class: "muted", text: `${doneOf(p.status)}/${(p.status.tasks || []).length} done` })))))
+    .catch(() => box.replaceChildren());
+}
+
+// problemCards fills box with a card for each problem, and keeps them fresh.
+function problemCards(o, box) {
+  return loadProblems(o).then((ps) => { box.replaceChildren(...ps.map((p) => problemCard(p, o))); return ps.length; })
+    .catch((e) => { box.replaceChildren(el("a", { class: "card problem", href: "desk/problems/" }, el("h3", {}, state("down"), "Shared problems"),
+      el("p", { text: "The desk couldn't be read: " + (e.message || e) }))); return 1; });
+}
