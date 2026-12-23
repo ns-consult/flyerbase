@@ -1,0 +1,38 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: barman-cloud
+  namespace: argocd
+  annotations:
+    # After CloudNativePG and cert-manager (wave 0): the plugin registers
+    # with the operator and gets its TLS certificates from cert-manager.
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: plugin-barman-cloud
+    targetRevision: 0.9.0 # BARMAN_CLOUD_CHART_VERSION in deploy/dev/versions.env
+    helm:
+      valuesObject:
+        replicaCount: 1
+        # One small pod; the per-instance sidecar only runs in Clusters
+        # with postgres.backup.enabled.
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            memory: 256Mi
+  destination:
+    server: https://kubernetes.default.svc
+    # The plugin must run in the operator's namespace.
+    namespace: cnpg-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
