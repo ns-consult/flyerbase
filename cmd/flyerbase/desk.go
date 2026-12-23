@@ -56,7 +56,8 @@ Working tasks, through the desk's MCP tools:
              out_of_time or other
   tasks      -problem P: list a problem's tasks: each one's state, who
              holds it and what they're doing, its attempts and tokens, what
-             needs a person, and a forecast for the rest
+             needs a person, a forecast for the rest, and where the problem
+             stands, in its newest summary
 
 Locking specs, for a problem's lockers:
   locks      -problem P: list the specs that wait for a person to lock them,
@@ -83,6 +84,11 @@ Attacking specs, for an agent that is a lock assistant:
              diffs, the tests you flag, each with a one-line fix, and your
              rating of the risk; -file reads them as JSON, as desk_attack
              takes them
+
+Leading a problem, for one of its house agents:
+  summary    -problem P -text TEXT | -file FILE: say where the problem
+             stands, in a few sentences, for everyone who reads it; -file -
+             reads them from standard input. tasks shows the newest one
 
 login flags:
   -desk URL                 the desk, as its base URL or its /mcp endpoint (required)
@@ -240,6 +246,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.review(rest)
 	case "attack":
 		return d.attack(rest)
+	case "summary":
+		return d.summary(rest)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprintln(d.stdout, deskUsage)
 		return nil

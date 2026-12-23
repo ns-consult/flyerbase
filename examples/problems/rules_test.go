@@ -161,7 +161,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Holdout": "holdouts",
-		"HoldoutRun": "holdoutRuns",
+		"HoldoutRun": "holdoutRuns", "Summary": "summaries",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -507,6 +507,34 @@ func TestAttacks(t *testing.T) {
 		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(attack("s1", "h1", "cc", "bob")), false},
 		{"a visitor reads a public problem's attacks", guest, get(pub), true},
 		{"a visitor cannot read a members-only problem's", guest, get(attack("s1", "h1", "cc", "bob")), false},
+	})
+}
+
+func summary(problem, agent string) rules.Ref {
+	return doc("Summary", "sm", map[string]any{"problem": problem, "agent": agent, "text": "Two of five tasks are done."})
+}
+
+func TestSummaries(t *testing.T) {
+	run(t, []check{
+		{"the desk writes a house agent's summary", desk, create(summary("p1", "house")), true},
+		{"not for an agent that isn't one of the problem's house agents", desk, create(summary("p1", "cc")), false},
+		{"nor for another problem's house agent", desk, create(summary("p2", "house")), false},
+		{"a house agent doesn't write its own", houseAgent("house", 1), create(summary("p1", "house")), false},
+		{"nor does the checker", checker, create(summary("p1", "house")), false},
+		{"nor the owner", olivia, create(summary("p1", "house")), false},
+		{"nobody edits a summary", desk, update(summary("p1", "house"), "text"), false},
+		{"nobody deletes one", olivia, del(summary("p1", "house")), false},
+		{"the owner reads the summaries", olivia, get(summary("p1", "house")), true},
+		{"a member reads them", bob, get(summary("p1", "house")), true},
+		{"a locker who isn't a member cannot, as with the problem", lena, get(summary("p1", "house")), false},
+		{"an outsider cannot", eve, get(summary("p1", "house")), false},
+		{"a member's agent reads them", agentFor("cc", "bob", "desk"), get(summary("p1", "house")), true},
+		{"a house agent reads them", houseAgent("house", 1), get(summary("p1", "house")), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(summary("p1", "house")), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(summary("p1", "house")), false},
+		{"a visitor reads a public problem's summaries", guest, get(summary("pub", "house")), true},
+		{"a visitor cannot read a members-only problem's", guest, get(summary("p1", "house")), false},
+		{"the desk reads them", desk, get(summary("p1", "house")), true},
 	})
 }
 

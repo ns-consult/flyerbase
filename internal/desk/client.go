@@ -96,6 +96,17 @@ func (c Client) Query(ctx context.Context, q query.Query) ([]dataapi.Doc, error)
 	return nil, fmt.Errorf("query %s: more than %d pages", q.Collection, maxPages)
 }
 
+// Page runs a structured query and reads its first page alone: at most
+// q.Limit documents, or the Data API's page size. Query reads on, and
+// with a small limit would read every match a few at a time.
+func (c Client) Page(ctx context.Context, q query.Query) ([]dataapi.Doc, error) {
+	var res dataapi.QueryResult
+	if err := c.do(ctx, http.MethodPost, "/v1/query", dataapi.QueryRequest{Query: q}, &res); err != nil {
+		return nil, err
+	}
+	return res.Documents, nil
+}
+
 // Check asks the log whether documents are still at the versions they
 // were read at. A 409 names the first that moved and its version now.
 func (c Client) Check(ctx context.Context, reads ...dataapi.ReadVersion) error {

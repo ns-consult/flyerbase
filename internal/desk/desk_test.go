@@ -21,6 +21,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/contract"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -70,15 +71,28 @@ func problemsAPI(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	types := map[string]string{"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock", "cards": "Card",
-		"attacks": "Attack", "holders": "Holder", "leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict"}
+	// The collections' types and the composite indexes, as the contracts
+	// declare them, so a query the desk makes with no index fails here too.
+	cs, err := contract.LoadPaths("../../examples/problems/contracts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, err := contract.Compile(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexes, err := query.ParseIndexes(strings.NewReader(compiled.Values.Data.Indexes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := compiled.Values.Data.Types
 	collections := map[string]string{}
 	for c, e := range types {
 		collections[e] = c
 	}
 	eng := rules.New(rs)
 	eng.Loader = projection.RulesLoader{Store: st, Collections: collections}
-	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types,
+	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Indexes: indexes,
 		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true}
 	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)
