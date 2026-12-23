@@ -11,6 +11,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // The status feed (#364): what each task of a problem is doing and what
@@ -297,6 +298,55 @@ func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string
 		}
 	}
 	return byTask, verdicts, passed, nil
+}
+
+// Unmerged is a hand-in that passed on its task's locked spec, with the
+// checker's verdict on it, while the task is open: its pull request has yet
+// to merge, or nobody has marked the task done since.
+type Unmerged struct {
+	Task, Handin, Verdict dataapi.Doc
+}
+
+// Unmerged lists a problem's hand-ins that passed on tasks that aren't done
+// yet, oldest first. It reads with the desk's Data credentials, so the
+// checker asks it with its own.
+func (d *Desk) Unmerged(ctx context.Context, problemID string) ([]Unmerged, error) {
+	handins, err := d.Data.Query(ctx, query.Query{Collection: "handins", Where: []query.Filter{
+		{Field: "problem", Op: "==", Value: problemID}, {Field: "verified", Op: "==", Value: true}}})
+	if err != nil || len(handins) == 0 {
+		return nil, err
+	}
+	tasks, err := d.byProblem(ctx, "tasks", problemID)
+	if err != nil {
+		return nil, err
+	}
+	locks, err := d.byProblem(ctx, "locks", problemID)
+	if err != nil {
+		return nil, err
+	}
+	open, locked := map[string]dataapi.Doc{}, latestLocks(locks)
+	for _, t := range tasks {
+		if str(t.Data, "status") == "open" {
+			open[lastSegment(t.Path)] = t
+		}
+	}
+	var out []Unmerged
+	for _, h := range handins {
+		id := str(h.Data, "task")
+		t, ok := open[id]
+		if !ok || str(h.Data, "specHash") != locked[id] {
+			continue
+		}
+		v, err := d.Data.Get(ctx, "verdicts/"+lastSegment(h.Path))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Unmerged{Task: t, Handin: h, Verdict: v})
+	}
+	slices.SortFunc(out, func(x, y Unmerged) int {
+		return cmp.Or(bornAt(x.Handin).Compare(bornAt(y.Handin)), strings.Compare(x.Handin.Path, y.Handin.Path))
+	})
+	return out, nil
 }
 
 // budgetAttention is what a problem's budget needs, if it has one and

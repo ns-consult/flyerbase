@@ -324,13 +324,14 @@ flyerbase problems check -spec task.yaml -head my-fix \
 
 ## The platform's checker
 
-`flyerbase-checker` checks the hand-ins the desk records, and writes the
-[lock cards](#the-lock-queue) specs wait for (below). It looks for
-every hand-in to its problems that has no verdict yet, oldest first. For
-each one, it fetches the repository's branch and the hand-in's pull request
-into a local mirror, and checks the hand-in against the head of the branch.
-Then it records what it found in one transaction, as the checker, the one
-principal the rules let write verdicts:
+`flyerbase-checker` checks the hand-ins the desk records, writes the [lock
+cards](#the-lock-queue) specs wait for, and marks a task done once its work
+has merged (both below). It looks for every hand-in to its problems that
+has no verdict yet, oldest first. For each one, it fetches the repository's
+branch and the hand-in's pull request into a local mirror, and checks the
+hand-in against the head of the branch. Then it records what it found in
+one transaction, as the checker, the one principal the rules let write
+verdicts:
 
 - the verdict, at `verdicts/{hand-in}`, with each gate and its detail, the
   base and head it checked, the runner, whether hidden tests ran and
@@ -375,6 +376,26 @@ a hand-in is. One that doesn't load, or is another task's, never gets one:
 its writer needs to write a new version. A card checks the spec on the head
 of the branch when it was written, not on the base the spec names, because
 that head is what hand-ins are checked against.
+
+**Merged work.** A task whose hand-in passed waits for the pull request to
+merge. The checker marks the task done once it has, so nobody has to say
+so. It reads that from the branch, which it fetches for the checks anyway,
+and needs no access to the forge's API. A pull request has merged when the
+branch, since the commit the hand-in was checked against, took in one of:
+
+- the commit the verdict names as `head`, as a merge or a fast-forward
+  does;
+- a commit of the branch's own whose subject ends with the pull request's
+  number, as in `Fix the total (#12)`. GitHub writes a squash merge so.
+
+A pull request that merged before its check is checked against the commit
+it merged into, because it changes nothing on a branch that has it.
+
+A pull request rebased onto the branch leaves neither. So its check fails
+if it merged first, and if it merged after, the problem's owner sets the
+task's `status` to `done`. A hand-in that failed, or whose spec a newer
+lock has replaced, never marks its task done, whether its pull request
+merges or not.
 
 **Holdouts on the platform.** A holdout lives in the `holdouts` collection
 ([the documents](../examples/problems/README.md)), which only the problem's
@@ -470,7 +491,7 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
 | `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
-| `-once` | Check the hand-ins and write the cards waiting now, then exit. |
+| `-once` | Check the hand-ins and write the cards waiting now, mark the tasks whose work has merged, then exit. |
 | `-mirror` | The directory for the repository's local mirror. |
 
 ## What a local check doesn't isolate
@@ -1265,8 +1286,9 @@ task has:
 
 - **`state`**, where it stands on the map: `waiting-for-lock` (none of its
   specs is locked), `open`, `leased`, `checking` (a hand-in waits for its
-  verdict), `verified` (a hand-in passed), `merged` (the task is done) or
-  `closed`. Only hand-ins on the spec its newest lock names count.
+  verdict), `verified` (a hand-in passed), `merged` (the task is done: [its
+  pull request merged](#the-platforms-checker)) or `closed`. Only hand-ins
+  on the spec its newest lock names count.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
 - **`holder`**, who holds its live lease: the person, or `agent:<name>`

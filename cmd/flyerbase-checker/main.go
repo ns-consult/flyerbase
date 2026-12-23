@@ -5,7 +5,8 @@
 // checker role. Hand-ins are pull requests on one repository, checked
 // against the head of its branch. It also writes the lock card each
 // attacked spec waits for (issue #344), from a spec check on that head
-// with every lock assistant's attack on the spec.
+// with every lock assistant's attack on the spec, and marks a task done
+// once a hand-in that passed has merged into the branch.
 //
 // -runner sandbox runs each check in sandbox pods it claims from a warm
 // pool of check executors (flyerbase-check-exec), where the hand-in's code
@@ -70,7 +71,7 @@ func parse(args []string) (config, error) {
 	})
 	fs.DurationVar(&c.poll, "poll", 30*time.Second, "time between looks for hand-ins with no verdict and specs waiting for their lock card")
 	fs.DurationVar(&c.retry, "retry", time.Minute, "first wait before a check that couldn't run is tried again; it doubles up to an hour")
-	fs.BoolVar(&c.once, "once", false, "check the hand-ins and write the lock cards waiting now, print how many verdicts and cards were written, and exit")
+	fs.BoolVar(&c.once, "once", false, "check the hand-ins and write the lock cards waiting now, mark the tasks whose work has merged, print how many of each, and exit")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -161,8 +162,10 @@ func run(args []string, stdout io.Writer) error {
 	if c.once {
 		n, err := w.Once(ctx)
 		cards, cerr := w.Cards(ctx)
-		_, _ = fmt.Fprintf(stdout, "recorded %d %s, wrote %d %s\n", n, plural(n, "verdict"), cards, plural(cards, "card"))
-		return errors.Join(err, cerr)
+		merged, merr := w.Merged(ctx)
+		_, _ = fmt.Fprintf(stdout, "recorded %d %s, wrote %d %s, marked %d %s done\n", n, plural(n, "verdict"), cards, plural(cards, "card"),
+			merged, plural(merged, "task"))
+		return errors.Join(err, cerr, merr)
 	}
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-checker")
 	if err != nil {
