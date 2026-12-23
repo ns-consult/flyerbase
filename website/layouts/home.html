@@ -330,32 +330,32 @@
      has run; add the review log here once it has real entries. */}}
 <section class="fb-section" id="security">
   <div class="container">
-    <h2 class="fb-section__title">Security-tested by every major new model <span class="fb-badge fb-badge--sandbox">Coming soon</span></h2>
-    <p class="fb-section__lead">Flyerbase is open source, and its maintainers test its security with each major new AI model as it is released. The model works only on our own code, against an install we create for the test. What it finds, we fix, so everyone who runs Flyerbase gets a safer framework.</p>
+    <h2 class="fb-section__title">Security-tested on every build, reviewed by every new model</h2>
+    <p class="fb-section__lead">Flyerbase is open source, and its maintainers test its access rules in two ways: known boundary attacks replayed on every build, and a review by each major new AI model as it is released. Both run only on our own code, against an install we create for the test. What they find, we fix, so everyone who runs Flyerbase gets a safer framework.</p>
     <div class="row g-4">
       <div class="col-md-4">
         <div class="fb-card h-100">
-          <div class="fb-card__icon"><i class="fa-solid fa-magnifying-glass"></i></div>
-          <h3>1. A fresh install of our own</h3>
-          <p>We stand up a throwaway Flyerbase install for the test, never a live one and never anyone else's system, and plant canary records that nobody should be able to reach.</p>
+          <div class="fb-card__icon"><i class="fa-solid fa-shield-halved"></i></div>
+          <h3>1. Every build re-tests the rules</h3>
+          <p>Each build stands up a throwaway install, plants a marker and replays the known attacks: reading or deleting another user's document, publishing your own without approval, and forging who owns an event. If a rule stops holding, the build fails.</p>
         </div>
       </div>
       <div class="col-md-4">
         <div class="fb-card h-100">
-          <div class="fb-card__icon"><i class="fa-solid fa-users-rays"></i></div>
-          <h3>2. Agents on the new model test its defences</h3>
-          <p>A lead agent divides up the surface. Workers read our public source and try to get past the rules over the API and reach the canaries.</p>
+          <div class="fb-card__icon"><i class="fa-solid fa-magnifying-glass"></i></div>
+          <h3>2. Each new model reviews them <span class="fb-badge fb-badge--sandbox">Coming soon</span></h3>
+          <p>When a major new model is released, we ask it to review those rules on a throwaway install of our own, never a live one and never anyone else's system, and to demonstrate any gap it finds.</p>
         </div>
       </div>
       <div class="col-md-4">
         <div class="fb-card h-100">
           <div class="fb-card__icon"><i class="fa-solid fa-clipboard-check"></i></div>
           <h3>3. Verified, published, fixed</h3>
-          <p>A finding counts only if a separate verifier repeats it on a second fresh install. It is published as a <a href="{{ site.Params.github_repo }}/issues?q=label%3Aredteam">public issue</a> when confirmed, then fixed and kept as a test that every later build replays.</p>
+          <p>A gap counts only if a separate verifier repeats it on a second fresh install. It is published as a <a href="{{ site.Params.github_repo }}/issues?q=label%3Aredteam">public issue</a> when confirmed, then fixed and added to the attacks that every build replays.</p>
         </div>
       </div>
     </div>
-    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> This is a commitment, not yet a track record, and no run has produced a result yet. The obstacle right now: the major models we have tried decline to send requests that cross a security boundary on a running system, even on our own throwaway install and even when it is framed as a defensive review. That is a sensible safeguard, and we are working on a way to run this that fits within it. When the first run produces a result, its model and date go here. Found a problem yourself? <a href="{{ site.Params.github_repo }}/security/policy">Report it privately</a>.</p>
+    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> The every-build tests run today. The model review is a commitment, not yet a track record, and it has not produced a result yet. The obstacle right now: the major models we have tried decline to send requests that cross a security boundary on a running system, even on our own throwaway install and even when it is framed as a defensive review. That is a sensible safeguard, and we are working on a way to run the review that fits within it. When a review produces a result, its model and date go here. Found a problem yourself? <a href="{{ site.Params.github_repo }}/security/policy">Report it privately</a>.</p>
   </div>
 </section>
 

@@ -87,31 +87,35 @@ migration tooling are done, and phase 5 and Firestore compatibility are in progr
 | F. Firestore compatibility | Unchanged Firebase SDKs talk to Flyerbase, with only the SDK's host setting changed ([epic #327](https://github.com/ns-consult/flyerbase/issues/327)) |
 | 6. Scale | Sharding, multi-cluster, WebAssembly runtime |
 
-## Security: tested by every major new model (coming soon)
+## Security: tested on every build, reviewed by every new model
 
-Flyerbase is open source, and its maintainers test its security with each major
-new AI model as it is released. The model works only on our own code, against an
-install we create for the test. What it finds, we fix, so everyone who runs
-Flyerbase gets a safer framework.
+Flyerbase is open source, and its maintainers test its access rules in two ways:
+known boundary attacks replayed on every build, and a review by each major new AI
+model as it is released. Both run only on our own code, against an install we
+create for the test. What they find, we fix, so everyone who runs Flyerbase gets a
+safer framework.
 
-1. **A fresh install of our own.** We stand up a throwaway Flyerbase install for
-   the test, never a live one and never anyone else's system, and plant canary
-   records that nobody should be able to reach.
-2. **Agents on the new model test its defences.** A lead agent divides up the
-   surface. Workers read the public source and try to get past the rules over the
-   API and reach the canaries.
-3. **Verified, published, fixed.** A finding counts only if a separate verifier
+1. **Every build re-tests the rules.** Each build stands up a throwaway install,
+   plants a marker and replays the known attacks: reading or deleting another
+   user's document, publishing your own without approval, and forging who owns an
+   event. If a rule stops holding, the build fails.
+2. **Each new model reviews them (coming soon).** When a major new model is
+   released, we ask it to review those rules on a throwaway install of our own,
+   never a live one and never anyone else's system, and to demonstrate any gap it
+   finds.
+3. **Verified, published, fixed.** A gap counts only if a separate verifier
    repeats it on a second fresh install. It is published as a
    [public issue](https://github.com/ns-consult/flyerbase/issues?q=label%3Aredteam)
-   when confirmed, then fixed and kept as a test that every later build replays.
+   when confirmed, then fixed and added to the attacks that every build replays.
 
-This is a commitment, not yet a track record, and no run has produced a result
-yet. The obstacle right now: the major models we have tried decline to send
-requests that cross a security boundary on a running system, even on our own
-throwaway install and even when it is framed as a defensive review. That is a
-sensible safeguard, and we are working on a way to run this that fits within it.
-When the first run produces a result, its model and date will be listed here. To report a problem yourself, see
-[SECURITY.md](SECURITY.md).
+The every-build tests run today. The model review is a commitment, not yet a track
+record, and it has not produced a result yet. The obstacle right now: the major
+models we have tried decline to send requests that cross a security boundary on a
+running system, even on our own throwaway install and even when it is framed as a
+defensive review. That is a sensible safeguard, and we are working on a way to run
+the review that fits within it. When a review produces a result, its model and
+date will be listed here. See [docs/redteam.md](docs/redteam.md) for how both
+parts work. To report a problem yourself, see [SECURITY.md](SECURITY.md).
 
 ## Repository layout
 
