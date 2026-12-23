@@ -20,6 +20,13 @@ spec:
   {{- end }}
   storage:
     size: {{ .Values.postgres.storage }}
+  {{- if .Values.postgres.backup.enabled }}
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: {{ .Release.Name }}-pg-backup
+  {{- end }}
   bootstrap:
     initdb:
       database: flyerbase
@@ -31,4 +38,52 @@ spec:
       postInitApplicationSQL:
         - CREATE EXTENSION IF NOT EXISTS vector
       {{- end }}
+{{- with .Values.postgres.backup }}
+{{- if .enabled }}
+{{- if not (hasPrefix "gs://" .destinationPath) }}
+{{- fail "postgres.backup.destinationPath must be gs://{bucket}/{path}" }}
+{{- end }}
+{{- if and (gt (add (int .retentionDays) (int .softDeleteDays)) 30) (not .allowPastErasureWindow) }}
+{{- fail (printf "postgres.backup: %d retention days plus %d soft delete days end after the 30 day erasure window (ADR-0014); lower retentionDays or set allowPastErasureWindow" (int .retentionDays) (int .softDeleteDays)) }}
+{{- end }}
+---
+# Where the Barman Cloud plugin keeps base backups and WAL. Retention
+# keeps erased rows from outliving the erasure window in old backups.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: {{ $.Release.Name }}-pg-backup
+  labels:
+    {{- include "fb.labels" (dict "root" $ "name" "flyerbase-postgres") | nindent 4 }}
+spec:
+  retentionPolicy: {{ printf "%dd" (int .retentionDays) | quote }}
+  configuration:
+    destinationPath: {{ .destinationPath }}
+    googleCredentials:
+      {{- if .credentialsSecret }}
+      applicationCredentials:
+        name: {{ .credentialsSecret }}
+        key: credentials.json
+      {{- else }}
+      gkeEnvironment: true
+      {{- end }}
+    wal:
+      compression: gzip
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ $.Release.Name }}-pg-daily
+  labels:
+    {{- include "fb.labels" (dict "root" $ "name" "flyerbase-postgres") | nindent 4 }}
+spec:
+  schedule: {{ .schedule | quote }}
+  backupOwnerReference: self
+  cluster:
+    name: {{ $.Release.Name }}-pg
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+{{- end }}
+{{- end }}
 {{- end }}
