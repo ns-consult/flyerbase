@@ -10,19 +10,22 @@ const cases = JSON.parse(
 ) as {
   fieldPaths: { in: string; segs?: string[]; canonical?: string; error?: boolean }[];
   match: (Omit<QueryShape, "collection"> & { path?: string; data: Record<string, unknown>; want: boolean })[];
-  compare: (Omit<QueryShape, "collection"> & {
+  compare: CompareCase[];
+  /** Strings alike past what orders them in Flyerbase; Firestore keeps 1500 bytes. */
+  compareLong: CompareCase[];
+};
+type CompareCase = Omit<QueryShape, "collection"> & {
     a: [string, Record<string, unknown>];
     b: [string, Record<string, unknown>];
     want: number | null;
-  })[];
-};
+  };
 
 test("client-side matching agrees with the server's case table", () => {
   cases.match.forEach((c, i) => assert.equal(matches({ collection: "c", ...c }, c.path ?? "c/doc", c.data), c.want, `match ${i}`));
 });
 
 test("client-side ordering agrees with the server's case table", () => {
-  cases.compare.forEach((c, i) =>
+  [...cases.compare, ...cases.compareLong].forEach((c, i) =>
     assert.equal(compare({ collection: "c", ...c }, c.a[0], c.a[1], c.b[0], c.b[1]) ?? null, c.want, `compare ${i}`),
   );
 });
