@@ -104,8 +104,10 @@ func (b *laggingBoard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type stallGoal struct {
 	id    string
 	tasks []string
-	// held is the task another member has claimed; the rest are open.
-	held string
+	// held is a task another member has claimed. late is one they claimed so
+	// recently that plain reads still show it open, and released one they gave
+	// back so recently that plain reads still show it claimed.
+	held, late, released string
 }
 
 func stallName() string {
@@ -118,24 +120,29 @@ func stallName() string {
 
 func newStallGoal() stallGoal {
 	g := stallGoal{id: stallName()}
-	for range 4 + rand.IntN(4) {
+	for range 6 + rand.IntN(4) {
 		g.tasks = append(g.tasks, stallName())
 	}
-	g.held = g.tasks[1+rand.IntN(len(g.tasks)-2)]
+	// Three of the tasks between the first and the last.
+	p := rand.Perm(len(g.tasks) - 2)
+	g.held, g.late, g.released = g.tasks[1+p[0]], g.tasks[1+p[1]], g.tasks[1+p[2]]
 	return g
 }
 
-// free is the goal's tasks that no other member holds, in its order. It
-// starts with the goal's first task and ends with its last.
+// free is the goal's tasks that nobody has touched, in its order. It starts
+// with the goal's first task, ends with its last and has one between them.
 func (g stallGoal) free() []string {
 	var out []string
 	for _, id := range g.tasks {
-		if id != g.held {
+		if id != g.held && id != g.late && id != g.released {
 			out = append(out, id)
 		}
 	}
 	return out
 }
+
+// open is every task of the goal that no other member holds.
+func (g stallGoal) open() []string { return append(g.free(), g.released) }
 
 // rejectAndStall has the checker reject task id of a goal that stalls at
 // its first setback, and returns the board and what the tool answered.
@@ -151,10 +158,16 @@ func rejectAndStall(t *testing.T, g stallGoal, id string, maxAttempts int, after
 	for _, task := range g.tasks {
 		b.put(task, map[string]any{"parent": g.id, "role": role, "status": BoardOpen})
 	}
-	b.put(g.held, map[string]any{"status": BoardClaimed, "claim": map[string]any{"agent": stallName()}})
+	claimed := func() map[string]any {
+		return map[string]any{"status": BoardClaimed, "claim": map[string]any{"agent": stallName()}}
+	}
+	b.put(g.held, claimed())
+	b.put(g.released, claimed())
 	b.put(id, map[string]any{"status": BoardClaimed, "claim": map[string]any{"agent": writer}})
 	b.put(id, map[string]any{"status": BoardDone, "result": map[string]any{"ok": true}})
 	b.settled = b.seq
+	b.put(g.late, claimed())
+	b.put(g.released, map[string]any{"status": BoardOpen, "claim": nil})
 	if after != nil {
 		b.after[id] = after
 	}
@@ -188,7 +201,7 @@ func rejectAndStall(t *testing.T, g stallGoal, id string, maxAttempts int, after
 
 // The task whose rejection stalls its goal is paused with the goal's other
 // open tasks, wherever it is in the goal's list, though a plain read still
-// shows it as done.
+// shows it as done. Plain reads lag for the other tasks just the same.
 func TestStallPausesTheRejectedTask(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -208,13 +221,15 @@ func TestStallPausesTheRejectedTask(t *testing.T) {
 			if a, _ := b.newest(id)["attempts"].([]any); len(a) != 1 {
 				t.Errorf("rejected task %s keeps %d attempts, want 1", id, len(a))
 			}
-			for _, other := range g.free() {
+			for _, other := range g.open() {
 				if s := b.newest(other)["status"]; s != BoardPaused {
 					t.Errorf("open task %s of %v is %v, want %s", other, g, s, BoardPaused)
 				}
 			}
-			if s := b.newest(g.held)["status"]; s != BoardClaimed {
-				t.Errorf("task %s, which another member holds, is %v", g.held, s)
+			for _, held := range []string{g.held, g.late} {
+				if s := b.newest(held)["status"]; s != BoardClaimed {
+					t.Errorf("task %s of %v, which another member holds, is %v", held, g, s)
+				}
 			}
 			if b.newest(g.id)["stalled"] != true {
 				t.Error("the goal isn't stalled")
@@ -230,7 +245,7 @@ func TestStallPausesTheRejectedTask(t *testing.T) {
 		if s := b.newest(id)["status"]; s != BoardRejected || res["reopened"] != false {
 			t.Fatalf("a task out of attempts is %v (%v), want %s", s, res, BoardRejected)
 		}
-		for _, other := range g.free() {
+		for _, other := range g.open() {
 			if s := b.newest(other)["status"]; other != id && s != BoardPaused {
 				t.Errorf("open task %s of %v is %v, want %s", other, g, s, BoardPaused)
 			}
