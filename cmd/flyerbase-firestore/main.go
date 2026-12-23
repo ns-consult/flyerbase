@@ -31,13 +31,14 @@ func main() {
 func run() error {
 	grpcAddr := flag.String("grpc", ":8091", "gRPC listen address")
 	httpAddr := flag.String("http", ":8092", "REST and WebChannel listen address (empty: off)")
-	fb := flag.String("flyerbase", "http://127.0.0.1:8090", "base URL of the Data API and realtime gateway")
+	fb := flag.String("flyerbase", "http://127.0.0.1:8090", "base URL of the Data API")
+	rt := flag.String("realtime", "", "base URL of the realtime gateway (empty: the -flyerbase URL)")
 	emulator := flag.Bool("emulator", false, "accept the Firebase emulators' credentials (\"Bearer owner\" is an admin); local use only")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: *fb, Emulator: *emulator})
+	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: *fb, Realtime: *rt, Emulator: *emulator})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", *grpcAddr)
@@ -51,7 +52,7 @@ func run() error {
 		hs = &http.Server{Addr: *httpAddr, Handler: srv.HTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() { errs <- hs.ListenAndServe() }()
 	}
-	slog.Info("flyerbase-firestore", "grpc", *grpcAddr, "http", *httpAddr, "flyerbase", *fb, "emulator", *emulator)
+	slog.Info("flyerbase-firestore", "grpc", *grpcAddr, "http", *httpAddr, "flyerbase", *fb, "realtime", *rt, "emulator", *emulator)
 	select {
 	case err = <-errs:
 	case <-ctx.Done():

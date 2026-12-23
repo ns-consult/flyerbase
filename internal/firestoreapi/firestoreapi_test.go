@@ -80,13 +80,12 @@ func start(t *testing.T) stack {
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Source: "//flyerbase/test",
 		Verifier: unsignedTokens{}, AllowUnindexed: true}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
-	mux := http.NewServeMux()
-	mux.Handle("/v1/listen", gw.Handler())
-	mux.Handle("/v1/connect", gw.Handler())
-	mux.Handle("/", api.Handler())
-	fb := httptest.NewServer(mux)
+	// The Data API and realtime gateway on their own URLs, as in the env
+	// chart.
+	fb := httptest.NewServer(api.Handler())
+	rt := httptest.NewServer(gw.Handler())
 
-	srv := New(Config{Flyerbase: fb.URL, Emulator: true})
+	srv := New(Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: true})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -98,7 +97,8 @@ func start(t *testing.T) stack {
 	t.Cleanup(func() {
 		g.Stop()
 		hs.Close()
-		fb.CloseClientConnections()
+		rt.CloseClientConnections()
+		rt.Close()
 		fb.Close()
 		gw.Close()
 		cancel()

@@ -58,6 +58,8 @@ jobs:
           # digest line for it, so nothing is pinned.
           - name: flyerbase-console
             values: deploy/charts/flyerbase-env/values.yaml
+          - name: flyerbase-firestore
+            values: deploy/charts/flyerbase-env/values.yaml
     steps:
       - uses: actions/checkout@v7
         with:
