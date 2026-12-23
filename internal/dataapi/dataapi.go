@@ -25,6 +25,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/nulchar"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -461,6 +462,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	}
 	var types map[string]string
 	if next != nil {
+		for f, v := range next {
+			if nulchar.In(f) || nulchar.In(v) {
+				return prepared{}, fmt.Errorf("%w: field %q holds a NUL character, which Flyerbase can't store", ErrBadInput, f)
+			}
+		}
 		tk := "update"
 		if op.kind == "set" || op.kind == event.DocumentCreated {
 			tk = "create"
@@ -629,6 +635,9 @@ func checkDocPath(p string) error {
 	segs := strings.Split(strings.Trim(p, "/"), "/")
 	if len(segs) < 2 || len(segs)%2 != 0 || slices.Contains(segs, "") {
 		return fmt.Errorf("%w: %q is not a document path", ErrBadInput, p)
+	}
+	if nulchar.In(p) {
+		return fmt.Errorf("%w: %q holds a NUL character, which Flyerbase can't store", ErrBadInput, p)
 	}
 	return nil
 }

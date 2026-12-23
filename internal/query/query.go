@@ -21,6 +21,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ns-consult/flyerbase/internal/nulchar"
 )
 
 // ErrInvalid is wrapped by every validation error.
@@ -240,11 +242,24 @@ func isInequality(op string) bool {
 	return false
 }
 
+// errNUL refuses a NUL character, which no stored document holds and
+// Postgres takes in no argument.
+var errNUL = fmt.Errorf("%w: a query can't hold a NUL character", ErrInvalid)
+
+func filterNUL(fs []Filter) bool {
+	return slices.ContainsFunc(fs, func(f Filter) bool {
+		return nulchar.In(f.Value) || filterNUL(f.Or) || filterNUL(f.And)
+	})
+}
+
 // Normalize validates q and fills in defaults: the limit, and an ascending
 // order for every field with an inequality filter that is not already
 // ordered, as Firestore does. It returns a copy.
 func (q Query) Normalize() (_ Query, err error) {
 	q.Collection = strings.Trim(q.Collection, "/")
+	if nulchar.In(q.Collection) || nulchar.In(q.CollectionGroup) || filterNUL(q.Where) {
+		return q, errNUL
+	}
 	switch {
 	case q.CollectionGroup != "" && q.Collection != "":
 		return q, fmt.Errorf("%w: give collection or collectionGroup, not both", ErrInvalid)
@@ -546,6 +561,16 @@ func DecodeCursor(s string) (Cursor, error) {
 	}
 	if err != nil || c.Path == "" {
 		return c, fmt.Errorf("%w: bad cursor", ErrInvalid)
+	}
+	holds := nulchar.In(c.Path)
+	for _, raw := range c.Values {
+		var v any
+		if json.Unmarshal(raw, &v) == nil && nulchar.In(v) {
+			holds = true
+		}
+	}
+	if holds {
+		return c, errNUL
 	}
 	return c, nil
 }

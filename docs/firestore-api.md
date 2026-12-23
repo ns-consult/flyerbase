@@ -176,6 +176,9 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 | Ordering NaN and infinities among numbers, and aggregations that overflow | #489 |
 | Some error codes and validation messages | #491 |
 
+One difference is here to stay: a string can't hold a NUL character (`\u0000`),
+which Postgres can't store. Such a write or query gets `invalid-argument`.
+
 Everything else the suites cover works: documents, every value type,
 batches, transactions, queries with filters, ordering, limits, cursors, OR and
 document ID filters, collection groups, aggregations, listeners and
