@@ -34,7 +34,7 @@ metadata:
     {{- include "fb.labels" $ctx | nindent 4 }}
 spec:
   # Without a keys Secret each replica would sign with its own key.
-  replicas: {{ if .Values.auth.keysSecret }}2{{ else }}1{{ end }}
+  replicas: {{ if .Values.auth.replicas }}{{ .Values.auth.replicas }}{{ else if .Values.auth.keysSecret }}2{{ else }}1{{ end }}
   selector:
     matchLabels:
       {{- include "fb.selector" $ctx | nindent 6 }}

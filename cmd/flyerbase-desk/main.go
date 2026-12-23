@@ -114,6 +114,7 @@ func handler(c config, d *desk.Desk) http.Handler {
 	}
 	mux.Handle("GET /locks", http.RedirectHandler("/locks/", http.StatusFound))
 	mux.Handle("GET /problems", http.RedirectHandler("/problems/", http.StatusFound))
+	mux.Handle("GET /join", http.RedirectHandler("/join/", http.StatusFound))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return mux
