@@ -17,6 +17,9 @@ import (
 // HeaderIdempotencyKey names a write's idempotency key over HTTP. A commit
 // may carry it in its body (CommitRequest.IdempotencyKey) instead.
 //
+// Keys are scoped to the caller. Callers without a token all share one
+// scope, so their keys must be random and at least 32 characters.
+//
 // A client that does not know whether a write committed (a timeout, a lost
 // connection, a 504 with outcome "unknown") repeats the same request with
 // the same key. If the first one committed, the repeat writes nothing and
@@ -40,9 +43,22 @@ func keyFrom(ctx context.Context) string {
 	return k
 }
 
-func checkKey(key string) error {
-	if key != "" && !keyPattern.MatchString(key) {
+// minAnonymousKey is the shortest key a caller without a token may use.
+// Keys are scoped to the caller, and every such caller is the same one, so
+// a short or guessable key could meet another visitor's: the later write
+// would be taken for a repeat of the earlier and get its result. 32
+// characters is a random UUID or 128 bits in hex, as the SDKs send.
+const minAnonymousKey = 32
+
+func checkKey(p Principal, key string) error {
+	if key == "" {
+		return nil
+	}
+	if !keyPattern.MatchString(key) {
 		return fmt.Errorf("%w: an idempotency key is 1 to 100 of A-Z a-z 0-9 . _ : -", ErrBadInput)
+	}
+	if p.AuthType == event.AuthUnauthenticated && len(key) < minAnonymousKey {
+		return fmt.Errorf("%w: without a token, an idempotency key must be random and at least %d characters", ErrBadInput, minAnonymousKey)
 	}
 	return nil
 }
@@ -82,8 +98,13 @@ func (a *API) storedResult(ctx context.Context, l *commitlog.Log, path string, s
 // attempt with its key committed (its precondition or rules then see the
 // document it wrote); then it returns that write's result.
 func (a *API) settled(ctx context.Context, l *commitlog.Log, path, msgID string, ts []Transform, err error) (WriteResult, bool, error) {
-	if errors.Is(err, ErrUnknownOutcome) || errors.Is(err, ErrBadInput) || ctx.Err() != nil {
+	if errors.Is(err, ErrUnknownOutcome) || errors.Is(err, ErrBadInput) {
 		return WriteResult{}, false, err
+	}
+	if ctx.Err() != nil {
+		// No time left to look: an earlier attempt may have committed, so
+		// the failure is not final.
+		return WriteResult{}, false, fmt.Errorf("%w: out of time to check whether an earlier attempt committed (after: %w)", ErrUnknownOutcome, err)
 	}
 	seq, ok, ferr := l.Committed(ctx, path, msgID)
 	if ferr != nil {

@@ -126,3 +126,44 @@ func TestRebuildCompareSwitchDrop(t *testing.T) {
 		t.Fatalf("scratch generation has %d rows, want 1", rows)
 	}
 }
+
+// A new generation's row is never seen without its state and start: the
+// Supervisor starts a materializer for any row it sees, and one seen
+// between an insert and a later update replayed a scratch generation from
+// the beginning of the log (CI: "scratch generation has 4 rows, want 1").
+func TestNewGenerationSeenWhole(t *testing.T) {
+	pool := testenv.Postgres(t)
+	ctx := context.Background()
+	st := &Store{Pool: pool}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	seen := make(chan Generation, 1)
+	go func() {
+		defer close(seen)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			gens, _ := st.Generations(ctx)
+			for _, g := range gens {
+				if g.Gen > 1 && (g.State != StateScratch || g.StartSeq != 7) {
+					seen <- g
+					return
+				}
+			}
+		}
+	}()
+	for range 30 {
+		if _, err := st.NewGeneration(ctx, StateScratch, 7, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	if g, ok := <-seen; ok {
+		t.Fatalf("saw generation %d as %q from %d; want scratch from 7", g.Gen, g.State, g.StartSeq)
+	}
+}

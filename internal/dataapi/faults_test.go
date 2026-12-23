@@ -40,8 +40,18 @@ func TestWritesUnderFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fault test")
 	}
-	dur := faults.Duration(t, 8*time.Second)
-	rng := faults.Rand(t)
+	faults.EachSeed(t, writesSeeds, 4*time.Second, writesUnderFailures)
+}
+
+// Seeds that found a bug (docs/consistency.md), and one more.
+var writesSeeds = []uint64{
+	1798003321340682534, // an unknown outcome reported as a conflict
+	1798004458537291388, // half a transaction visible after a slow delivery
+	1798016772322577024, // reads that waited out their deadline after a lost reply
+	1,
+}
+
+func writesUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 	pool := testenv.Postgres(t)
 	ctx := context.Background()
 	c := faults.NewCluster(t, 3)
@@ -89,6 +99,7 @@ func TestWritesUnderFailures(t *testing.T) {
 	if _, err := api.Update(ctx, alice, "posts/counter", map[string]any{"title": "0"}, nil, commitlog.Any, ""); err != nil {
 		t.Fatal(err)
 	}
+	waitProjection(t, st, admin, matLog)
 
 	var acked, unknown, retries, spurious, blindConflicts, staleCommits atomic.Int64
 	var mu sync.Mutex
@@ -342,4 +353,27 @@ func (h *lastLines) lines() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]string(nil), h.buf...)
+}
+
+// waitProjection waits, before any fault, until the projection has applied
+// everything in the log, so a run measures the system under faults rather
+// than a materializer still starting up on a loaded machine.
+func waitProjection(t *testing.T, st *projection.Store, js jetstream.JetStream, matLog *lastLines) {
+	t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		head, herr := (&commitlog.Log{JS: js, Scope: scope}).Head(ctx)
+		applied, aerr := st.Applied(ctx, 1)
+		if herr == nil && aerr == nil && applied >= head {
+			return
+		}
+		if time.Now().After(deadline) {
+			for _, line := range matLog.lines() {
+				t.Logf("materializer: %s", line)
+			}
+			t.Fatalf("before any fault, the projection applied %d of log head %d in 30s (%v, %v)", applied, head, herr, aerr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

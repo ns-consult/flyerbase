@@ -73,21 +73,31 @@ a document only they write with `If-Match` on their own last version, and
 write without `If-Match`. The counter must end between the acknowledged
 increments and those plus the ones whose outcome was unknown.
 
-## Running it longer
+## Seeds and running it longer
 
-The default run is 8 seconds, part of `go test ./...`. To soak:
+Each fault test runs once per seed, as subtests named `seed=N`. A seed
+fixes the fault schedule and the workers' choices (the timing still
+varies). On every change the tests run a fixed set of seeds, which
+includes every seed that has found a bug, for 4 seconds each, so a change
+elsewhere does not fail on an interleaving nobody has seen. A pull request
+that changes the commit log, projection, Data API, realtime or the fault
+harness also gets two random seeds.
+
+New interleavings are looked for in the nightly `faults-soak` workflow:
+30 random seeds per test, 15 seconds each (both can be set when run by
+hand). Each failed seed opens an issue with the test, the seed, the
+command that replays it and its log. Once the bug is fixed, add the seed
+to the test's fixed list.
 
 ```sh
-FLYERBASE_FAULTS_DURATION=10m go test -run UnderFailures -timeout 30m ./internal/commitlog ./internal/projection ./internal/dataapi
+FLYERBASE_FAULTS_SEED=1798020880277309935 go test -count=1 -v -run '^TestRetriedTransactionsUnderFailures$' ./internal/dataapi  # replay one seed
+FLYERBASE_FAULTS_RANDOM=20 FLYERBASE_FAULTS_DURATION=30s go test -run UnderFailures -timeout 60m ./internal/commitlog ./internal/projection ./internal/dataapi
 ```
 
-The `faults-soak` workflow does this nightly for five minutes per test (any
-duration when run by hand), and keeps the failure files as an artifact.
-
-Each run logs `FLYERBASE_FAULTS_SEED`; set it to replay the same fault
-choices. When the history is not linearizable, the test writes Porcupine's
-visualization (HTML) and the raw history (JSON) to `FLYERBASE_FAULTS_OUT`, or
-the temp directory.
+When the history is not linearizable, the test writes Porcupine's
+visualization (HTML) and the raw history (JSON) to `FLYERBASE_FAULTS_OUT`,
+or the temp directory. When a counter is off or progress is too low, the
+Data API tests print what each worker was doing and its last errors.
 
 ## What the tests found
 
@@ -164,6 +174,23 @@ the temp directory.
   the runners do, settling unknown commits by repeating them with the key,
   and checks that both counters equal the increments that committed; with
   a new key on each repeat, as without this, it fails.
+- **A projection stalled for 30 seconds after a lost pull.** The
+  materializer consumes with pull requests, which live on the consumer
+  leader. One lost with its leader (a step-down, a killed server) was
+  noticed only after two missed heartbeats, 15 seconds each by default,
+  so a CI run applied nothing for a whole seed (seed 1, "projection
+  applied 0 of log head 592"). The materializer now asks for a heartbeat
+  every second.
+- **A committed transaction reported as a conflict.** When a repeat with
+  the key failed its precondition just as the caller's deadline ran out,
+  the check for an earlier committed attempt was skipped and the conflict
+  was returned as final. A runner told "conflict" runs the transaction
+  again, so an attempt that had committed could be applied twice. Out of
+  time to check, the outcome is now unknown, and the runner repeats it
+  with the key. This is the likely cause of a CI failure (seed
+  1798020880277309935: counter 80, 79 commits acknowledged) that did not
+  replay locally; the test now prints every attempt of a transaction that
+  committed without its runner being told.
 
 ## Limits
 

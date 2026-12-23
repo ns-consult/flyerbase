@@ -218,6 +218,14 @@ func addGroupColumn(table string) string {
 
 // CreateGeneration creates an empty generation table.
 func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
+	return s.createGeneration(ctx, gen, StateActive, 0, nil)
+}
+
+// createGeneration creates gen's table, then its row with its state and
+// start: the row is what the Supervisor starts a materializer for, so it
+// must never be seen without its start (a scratch replay would read the
+// whole log).
+func (s *Store) createGeneration(ctx context.Context, gen int, state string, startSeq uint64, startTime *time.Time) error {
 	t := Table(gen)
 	if _, err := s.Pool.Exec(ctx, fmt.Sprintf(`
 		CREATE TABLE IF NOT EXISTS %[1]s (
@@ -237,8 +245,8 @@ func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
 		CREATE INDEX IF NOT EXISTS %[1]s_data ON %[1]s USING gin (data jsonb_path_ops) WHERE NOT deleted;`, t, query.GroupColumnDDL, groupIndexCols)); err != nil {
 		return err
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-		gen, Durable(gen))
+	_, err := s.Pool.Exec(ctx, `INSERT INTO projection_generations (gen, durable, state, start_seq, start_time) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+		gen, Durable(gen), state, int64(startSeq), startTime)
 	return err
 }
 

@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -356,6 +358,46 @@ func StepDown(nc *nats.Conn, stream string) error {
 // be replayed.
 func Rand(t testing.TB) *rand.Rand {
 	t.Helper()
-	seed := Seed(t)
+	return seeded(Seed(t))
+}
+
+func seeded(seed uint64) *rand.Rand {
 	return rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+}
+
+// EachSeed runs a fault test once per seed, each as a subtest named
+// seed=N, with a random source seeded from it and how long its workload
+// runs (def, or FLYERBASE_FAULTS_DURATION).
+//
+// The seeds are fixed, so an unrelated change does not fail on a new
+// interleaving: fixed lists the ones that have found a bug, and a test
+// adds a few more of its own. FLYERBASE_FAULTS_RANDOM=n adds n seeds from
+// the clock (CI does that when the data path changes, and the nightly run
+// with many), and FLYERBASE_FAULTS_SEED=n runs only seed n, to replay one.
+func EachSeed(t *testing.T, fixed []uint64, def time.Duration, run func(t *testing.T, rng *rand.Rand, dur time.Duration)) {
+	t.Helper()
+	dur := Duration(t, def)
+	seeds := fixed
+	if s := os.Getenv("FLYERBASE_FAULTS_SEED"); s != "" {
+		v, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			t.Fatalf("FLYERBASE_FAULTS_SEED: %v", err)
+		}
+		seeds = []uint64{v}
+	} else if s := os.Getenv("FLYERBASE_FAULTS_RANDOM"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			t.Fatalf("FLYERBASE_FAULTS_RANDOM: %v", err)
+		}
+		seeds = append([]uint64(nil), fixed...)
+		for i := range n {
+			seeds = append(seeds, uint64(time.Now().UnixNano())+uint64(i))
+		}
+	}
+	for _, seed := range seeds {
+		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
+			t.Logf("FLYERBASE_FAULTS_SEED=%d", seed)
+			run(t, seeded(seed), dur)
+		})
+	}
 }
