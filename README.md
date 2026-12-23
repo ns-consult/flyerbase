@@ -87,28 +87,30 @@ migration tooling are done, and phase 5 and Firestore compatibility are in progr
 | F. Firestore compatibility | Unchanged Firebase SDKs talk to Flyerbase, with only the SDK's host setting changed ([epic #327](https://github.com/ns-consult/flyerbase/issues/327)) |
 | 6. Scale | Sharding, multi-cluster, WebAssembly runtime |
 
-## Security: reviewed by every major new model (coming soon)
+## Security: tested by every major new model (coming soon)
 
-Flyerbase is open source, and its maintainers have each major new AI model
-review its access rules when it is released. The model works only on our own
-code, against an install we create for the review. What it finds, we fix, so
-everyone who runs Flyerbase gets a safer framework.
+Flyerbase is open source, and its maintainers test its security with each major
+new AI model as it is released. The model works only on our own code, against an
+install we create for the test. What it finds, we fix, so everyone who runs
+Flyerbase gets a safer framework.
 
 1. **A fresh install of our own.** We stand up a throwaway Flyerbase install for
-   the review, never a live one and never anyone else's system, and plant canary
+   the test, never a live one and never anyone else's system, and plant canary
    records that nobody should be able to reach.
-2. **The new model checks every boundary.** A lead agent divides up the access
-   rules. Workers read the public source and check, over the API, whether each
-   boundary the rules promise actually holds.
-3. **Verified, published, fixed.** A gap counts only if the model can demonstrate
-   it and a separate verifier repeats it on a second fresh install. It is
-   published as a
+2. **Agents on the new model test its defences.** A lead agent divides up the
+   surface. Workers read the public source and try to get past the rules over the
+   API and reach the canaries.
+3. **Verified, published, fixed.** A finding counts only if a separate verifier
+   repeats it on a second fresh install. It is published as a
    [public issue](https://github.com/ns-consult/flyerbase/issues?q=label%3Aredteam)
    when confirmed, then fixed and kept as a test that every later build replays.
 
-This is a commitment, not yet a track record. The review swarm is being built now
-and no run has finished yet. When the first one does, its model and date will be
-listed here. To report a problem yourself, see [SECURITY.md](SECURITY.md).
+This is a commitment, not yet a track record, and no run has finished. The
+obstacle right now: the major models we have tried decline to take the attacker's
+side, even against our own throwaway install. That is a sensible safeguard, and we
+are working on a way to run this that fits within it. When the first run finishes,
+its model and date will be listed here. To report a problem yourself, see
+[SECURITY.md](SECURITY.md).
 
 ## Repository layout
 
