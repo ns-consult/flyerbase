@@ -34,7 +34,7 @@ type Config struct {
 }
 
 // Paths are where the desk mounts Handler.
-var Paths = []string{"/problems/", "/locks/", "/shared/"}
+var Paths = []string{"/problems/", "/locks/", "/join/", "/shared/"}
 
 // clientConfig is /shared/config.json.
 type clientConfig struct {
