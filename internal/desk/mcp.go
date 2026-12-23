@@ -172,6 +172,12 @@ type ConfirmIn struct {
 	Note    string         `json:"note,omitempty" jsonschema:"why, in a few words; it goes on each lock"`
 }
 
+// ReviewIn asks for a spec to attack.
+type ReviewIn struct {
+	Problem string   `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Skip    []string `json:"skip,omitempty" jsonschema:"ids of specs to pass over, such as ones you tried and couldn't attack"`
+}
+
 // AttackIn is a lock assistant's attack on a spec.
 type AttackIn struct {
 	Problem string                `json:"problem"`
@@ -329,12 +335,12 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 	if !people {
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolReviewNext, Annotations: ro,
 			Description: "As a lock assistant, take the spec that has waited longest for an attack: its tests, and how to attack them. You get only specs you didn't draft or write for, whose task you didn't plan, and whose writer ran another model family than yours."},
-			func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, ReviewOut, error) {
+			func(ctx context.Context, req *mcp.CallToolRequest, in ReviewIn) (*mcp.CallToolResult, ReviewOut, error) {
 				a, err := s.assistant(ctx, req)
 				if err != nil {
 					return nil, ReviewOut{}, err
 				}
-				r, err := s.Desk.ReviewNext(ctx, s.as(req), a, in.Problem)
+				r, err := s.Desk.ReviewNext(ctx, s.as(req), a, in.Problem, in.Skip...)
 				if err != nil {
 					return nil, ReviewOut{}, err
 				}

@@ -47,7 +47,7 @@ func (d *deskCLI) review(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var o desk.ReviewOut
-	if err := d.callDesk(ctx, path, "", desk.ToolReviewNext, desk.ProblemIn{Problem: *problem}, &o); err != nil {
+	if err := d.callDesk(ctx, path, "", desk.ToolReviewNext, desk.ReviewIn{Problem: *problem}, &o); err != nil {
 		return err
 	}
 	var wrote []string

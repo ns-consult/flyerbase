@@ -927,7 +927,9 @@ spec check, and the card a person locks from carries its flags.
 
 `desk_review_next` gives an assistant the spec that has waited longest for
 an attack: the newest spec of an open task, with no lock and no attack yet,
-fenced as data like a brief, with how to attack it. `desk_attack` records
+fenced as data like a brief, with how to attack it. An assistant that
+couldn't attack a spec names it in `skip` and gets the one behind it; the
+skipped spec keeps waiting. `desk_attack` records
 the attack in `attacks`, as the desk: at most 6 fakes of at most 64 KiB
 each, at most 20 flags, and 256 KiB in all. Each assistant attacks a spec
 version once; the same attack sent again, as after a lost reply, gets the

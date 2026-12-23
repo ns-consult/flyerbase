@@ -25,7 +25,7 @@ const (
 // Problem drained has no spec waiting, and problem escape sends a test
 // file whose path leaves the spec's directory.
 func (w *deskWorld) reviewTools(srv *mcp.Server) {
-	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolReviewNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ProblemIn) (*mcp.CallToolResult, desk.ReviewOut, error) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolReviewNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ReviewIn) (*mcp.CallToolResult, desk.ReviewOut, error) {
 		w.record(req, desk.ToolReviewNext, in)
 		files := map[string]string{"tests/square_test.go": reviewTest}
 		switch in.Problem {

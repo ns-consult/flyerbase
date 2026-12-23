@@ -195,7 +195,7 @@ current-context: x
 		t.Errorf("no namespace: %v", err)
 	}
 	// And so does the cluster.
-	c.sandbox.kubecfg = ""
+	c.sandbox.Kubeconfig = ""
 	if _, err := runnerOf(c); err == nil || !strings.Contains(err.Error(), "kubernetes config") {
 		t.Errorf("no cluster: %v", err)
 	}
