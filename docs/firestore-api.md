@@ -134,8 +134,11 @@ with one (an SDK reconnecting) resumes the gateway listener from it: with
 nothing missed the target is current at once and no documents are resent,
 and missed changes arrive as changes unless the gateway has to send a new
 snapshot, which resets the target. A token the gateway can't read starts the
-target over. Read times are per stream and only move forward, but are not
-yet one consistent point across a stream's targets.
+target over. A stream's read time is one point in the log for all its
+current targets: the lowest of their positions, and only ever forward. The
+service listens with `sync=progress`, so a target with nothing to report
+still moves with the log, and a write to one document reaches the read time
+after one sync from each of the other targets, not their next heartbeat.
 
 ## SDK suites
 

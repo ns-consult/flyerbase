@@ -165,6 +165,7 @@ type Snapshot struct {
 //
 //	GET /v1/listen?query={json}   SSE: a structured query, as POST /v1/query takes
 //	GET /v1/listen?doc=posts/p1   SSE: one document
+//	  &sync=progress              also a sync each time the log moves past it
 //	GET /v1/connect               WebSocket: many listeners, in-band tokens
 //
 // For SSE, Last-Event-ID (or ?resumeAfter=N) resumes after a log sequence.
@@ -196,6 +197,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		dataapi.WriteError(w, err)
 		return
 	}
+	l.progressSync = qs.Get("sync") == "progress"
 	s, start, fresh, err := g.open(ctx, l, resume)
 	if err != nil {
 		dataapi.WriteError(w, err)
@@ -278,13 +280,20 @@ func (g *Gateway) feedStream(ctx context.Context, sh subject.Shard, filter strin
 	}
 	go func() {
 		for {
-			ms, err := h.wait(ctx, pos, filter)
+			ms, scanned, err := h.wait(ctx, pos, filter)
 			if errors.Is(err, errTooOld) {
 				g.feedFromConsumer(ctx, stream, filter, pos, send)
 				return
 			}
 			if err != nil {
 				return
+			}
+			if len(ms) == 0 {
+				if !send(logMsg{seq: scanned, progress: true}) {
+					return
+				}
+				pos = scanned
+				continue
 			}
 			for _, m := range ms {
 				if !send(m) {
@@ -493,6 +502,12 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 			sendChanges(out, pos, changes)
 		case m := <-msgs:
 			pos = pos.advance(m.seq)
+			if m.progress {
+				if l.progressSync && len(msgs) == 0 {
+					out.send("sync", pos, pos.sync())
+				}
+				continue
+			}
 			changes, err := l.apply(ctx, m)
 			if err != nil {
 				if ctx.Err() != nil {

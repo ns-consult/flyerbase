@@ -310,6 +310,9 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, resu
 		b, _ := json.Marshal(q)
 		v.Set("query", string(b))
 	}
+	// A sync each time the log moves past the target, so the stream's read
+	// time, the minimum over its targets, is not held back by an idle one.
+	v.Set("sync", "progress")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rt+"/v1/listen?"+v.Encode(), nil)
 	if err != nil {
 		return err
