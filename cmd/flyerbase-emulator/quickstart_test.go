@@ -36,6 +36,7 @@ func TestQuickstart(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Process.Signal(os.Interrupt); _ = cmd.Wait() })
 	line := make(chan string, 1)
 	go func() {
+		defer close(line)
 		s := bufio.NewScanner(out)
 		if s.Scan() {
 			line <- s.Text()
@@ -44,6 +45,9 @@ func TestQuickstart(t *testing.T) {
 	var base string
 	select {
 	case base = <-line:
+		if base == "" {
+			t.Fatal("the emulator stopped before it was ready: its log above says why")
+		}
 	case <-time.After(3 * time.Minute):
 		t.Fatal("emulator did not start")
 	}

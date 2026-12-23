@@ -63,6 +63,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # TestQuickstart's emulator runs a Postgres of its own, whose binaries
+      # it downloads from Maven Central. That limits how often one address may
+      # ask, and runners share theirs, so keep the download between runs.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/flyerbase/embedded-postgres
+          key: embedded-postgres-${{ hashFiles('go.sum') }}
+          restore-keys: embedded-postgres-
       - run: go build ./...
       # Inside v1 event schemas only gain optional fields, and golden events
       # are kept forever (docs/events.md#evolving-a-schema).
