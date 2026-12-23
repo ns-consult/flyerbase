@@ -1,24 +1,29 @@
 name: faults-soak
 
-# The fault-injection tests (docs/consistency.md) for longer than the few
-# seconds each gets in every CI run: more faults, rarer interleavings.
+# The fault-injection tests (docs/consistency.md) with many random seeds.
+# Pull requests run fixed seeds (plus a few random ones when the data path
+# changes), so new interleavings are found here: a failure opens an issue
+# with the test and seed to replay.
 on:
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
     inputs:
+      seeds:
+        description: Random seeds per fault test
+        default: "30"
       duration:
-        description: How long each fault test runs (Go duration)
-        default: 5m
+        description: How long each seed's workload runs (Go duration)
+        default: 15s
 
 permissions:
   contents: read
 
 jobs:
   soak:
-    name: Fault tests, long run
+    name: Fault tests, many seeds
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     services:
       postgres:
         image: pgvector/pgvector:0.8.1-pg16
@@ -30,7 +35,8 @@ jobs:
           --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       FLYERBASE_TEST_PG: postgres://postgres:pg@localhost:5432/fb?sslmode=disable
-      FLYERBASE_FAULTS_DURATION: ${{ inputs.duration || '5m' }}
+      FLYERBASE_FAULTS_RANDOM: ${{ inputs.seeds || '30' }}
+      FLYERBASE_FAULTS_DURATION: ${{ inputs.duration || '15s' }}
       FLYERBASE_FAULTS_OUT: ${{ github.workspace }}/faults-out
     steps:
       - uses: actions/checkout@v7
@@ -38,11 +44,63 @@ jobs:
         with:
           go-version-file: go.mod
       - run: mkdir -p "$FLYERBASE_FAULTS_OUT"
-      - run: go test -count=1 -timeout 50m -run UnderFailures -v ./internal/commitlog ./internal/projection ./internal/dataapi 2>&1 | tee "$FLYERBASE_FAULTS_OUT/test.log"; exit "${PIPESTATUS[0]}"
+      - run: go test -count=1 -timeout 70m -run UnderFailures -v ./internal/commitlog ./internal/projection ./internal/dataapi 2>&1 | tee "$FLYERBASE_FAULTS_OUT/test.log"; exit "${PIPESTATUS[0]}"
         shell: bash
+      - name: List the failed seeds
+        if: failure()
+        run: |
+          grep -oE -- '--- FAIL: Test[A-Za-z]+/seed=[0-9]+' faults-out/test.log | sed 's/--- FAIL: //' | sort -u > faults-out/failed.txt || true
       # Porcupine's visualization and the raw history of a failed check.
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: faults-out
           path: faults-out
+
+  report:
+    name: Open an issue per failed seed
+    needs: soak
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: faults-out
+          path: faults-out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ ! -s faults-out/failed.txt ]; then
+            gh issue create -R "$GITHUB_REPOSITORY" --title "Nightly fault run failed without a failed seed" \
+              --body "The nightly fault run failed, but no seed's subtest did (a build or setup failure?): $RUN_URL"
+            exit 0
+          fi
+          while IFS=/ read -r test seed; do
+            n="${seed#seed=}"
+            title="Fault test $test failed with seed $n"
+            if gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[].number' | grep -q .; then
+              continue
+            fi
+            {
+              echo "The nightly fault run failed \`$test\` with seed $n: $RUN_URL"
+              echo
+              echo "Replay it with:"
+              echo
+              echo '```'
+              echo "FLYERBASE_FAULTS_SEED=$n go test -count=1 -v -run '^$test\$' ./internal/..."
+              echo '```'
+              echo
+              echo "Once it is fixed, add the seed to the test's fixed seeds (internal/faults.EachSeed)."
+              echo
+              echo "Log of the failed subtest:"
+              echo
+              echo '```'
+              awk -v name="$test/$seed" 'p && /^=== RUN/ {exit} index($0, "=== RUN   " name) {p=1} p {print}' faults-out/test.log | tail -n 80
+              echo '```'
+            } > body.md
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
+          done < faults-out/failed.txt

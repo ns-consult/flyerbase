@@ -83,6 +83,16 @@ jobs:
         run: echo "KUBEBUILDER_ASSETS=$(make -s envtest)" >> "$GITHUB_ENV"
       - name: Wait for SeaweedFS
         run: for _ in $(seq 60); do curl -s -o /dev/null localhost:18333 && exit 0; sleep 1; done; docker logs seaweedfs; exit 1
+      # Fault tests run fixed seeds (internal/faults.EachSeed), so a change
+      # elsewhere does not fail on a new interleaving. A change to the data
+      # path also gets random ones; the nightly fault run gets many.
+      - name: Random fault seeds when the data path changed
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+          if git diff --name-only FETCH_HEAD HEAD | grep -qE '^internal/(commitlog|projection|dataapi|realtime|faults)/'; then
+            echo "FLYERBASE_FAULTS_RANDOM=2" >> "$GITHUB_ENV"
+          fi
       - run: go test -race ./...
       - uses: golangci/golangci-lint-action@v9
         with:

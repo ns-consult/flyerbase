@@ -65,3 +65,17 @@ func TestIdempotencyKey(t *testing.T) {
 		t.Fatalf("bad key: %v", err)
 	}
 }
+
+// A keyed write that failed when no time was left to check whether an
+// earlier attempt committed has an unknown outcome, not the failure: a
+// runner told "conflict" would run the transaction again, and apply it
+// twice if the earlier attempt had committed.
+func TestSettledOutOfTime(t *testing.T) {
+	f := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, ok, err := f.api.settled(ctx, f.log, "posts/k", "kx:0", nil, ErrConflict)
+	if ok || !errors.Is(err, ErrUnknownOutcome) {
+		t.Fatalf("settled out of time: %v, %v; want ErrUnknownOutcome", ok, err)
+	}
+}
