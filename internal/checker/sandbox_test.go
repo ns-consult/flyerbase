@@ -192,17 +192,20 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 	for name, c := range map[string]struct {
 		pull           string
 		holdout        bool
-		passed, hidden bool // the verdict, and whether hidden tests ran
+		passed, hidden bool     // the verdict, and whether hidden tests ran
+		protected      []string // paths no hand-in may change
 	}{
-		"a fix":                       {rightDouble, true, true, true},
-		"a fake":                      {fakeDouble, true, false, true},
-		"a wrong hand-in":             {wrongDouble, true, false, false},
-		"a fix with no holdout":       {rightDouble, false, true, false},
-		"a wrong one with no holdout": {wrongDouble, false, false, false},
+		"a fix":                       {rightDouble, true, true, true, nil},
+		"a fake":                      {fakeDouble, true, false, true, nil},
+		"a wrong hand-in":             {wrongDouble, true, false, false, nil},
+		"a fix with no holdout":       {rightDouble, false, true, false, nil},
+		"a wrong one with no holdout": {wrongDouble, false, false, false, nil},
+		"a fix to a protected path":   {rightDouble, true, false, false, []string{"calc/**"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			j := sandboxJob(t, c.pull, c.holdout)
+			j.Protected = c.protected
 			local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.Run(ctx, j)
 			if err != nil {
 				t.Fatal(err)
