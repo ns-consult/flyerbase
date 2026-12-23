@@ -89,7 +89,7 @@ if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF -- '-shares='; then echo "-
 echo "-- firestore"
 FS=$(render -f "$ROOT/hack/e2e/values.yaml" --set firestore.enabled=true)
 check <<<"$FS"
-for want in '- -flyerbase=http://flyerbase-data:8080' '- -realtime=http://flyerbase-realtime:8080' 'appProtocol: kubernetes.io/h2c'; do
+for want in '- -flyerbase=http://flyerbase-data:8080' '- -realtime=http://flyerbase-realtime:8080' '- "-database=(default)"' 'appProtocol: kubernetes.io/h2c'; do
   grep -qF -- "$want" <<<"$FS" || { echo "firestore lacks: $want" >&2; exit 1; }
 done
 if grep -qF -- '-emulator' <<<"$FS"; then echo "firestore rendered -emulator" >&2; exit 1; fi
