@@ -83,9 +83,15 @@ func (a *API) planTop(ctx context.Context, pl Planner, p Principal, top, coll st
 	if !ok {
 		return rulesFilter{}, fmt.Errorf("%w: no rules cover collection %q", ErrDenied, top)
 	}
+	// An aggregation without a limit has none in the context, as
+	// request.query.limit is unset in Firestore's rules.
+	rctx := map[string]any{}
+	if limit > 0 {
+		rctx["limit"] = limit
+	}
 	plan, err := pl.Plan(ctx, rules.PlanRequest{
 		Subject: p.Ref(), Action: "list", ResourceType: typ,
-		Context: map[string]any{"limit": limit},
+		Context: rctx,
 		Parents: []rules.Ref{{Type: "Collection", ID: top}},
 	})
 	if err != nil {

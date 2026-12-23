@@ -219,6 +219,35 @@ export function documentId(): string {
   return DOCUMENT_ID;
 }
 
+/** One aggregation: count(), sum(field) or average(field). */
+export interface AggregateField {
+  op: "count" | "sum" | "avg";
+  field?: string;
+  upTo?: number;
+}
+
+/** Counts the matching documents, stopping at upTo when given. */
+export function count(opts: { upTo?: number } = {}): AggregateField {
+  return { op: "count", ...(opts.upTo !== undefined && { upTo: opts.upTo }) };
+}
+
+/** Adds the field's numeric values; 0 when there are none. */
+export function sum(field: string): AggregateField {
+  return { op: "sum", field };
+}
+
+/** The mean of the field's numeric values; null when there are none. */
+export function average(field: string): AggregateField {
+  return { op: "avg", field };
+}
+
+/** An aggregation's result: one value per alias, as of readAt. */
+export interface AggregateSnapshot<T extends Record<string, AggregateField>> {
+  data: { [K in keyof T]: T[K]["op"] extends "avg" ? number | null : number };
+  readAt: number;
+  omittedRules?: string[];
+}
+
 interface QueryJSON {
   collection?: string;
   collectionGroup?: string;
@@ -776,6 +805,27 @@ export class Query {
   }
   startAt(cursor: string): Query {
     return new Query(this.db, { ...this.q, startAfter: undefined, startAt: cursor });
+  }
+
+  /**
+   * Computes aggregations over the matching documents in the database
+   * (POST /v1/aggregate), without reading them: the query's limit, if set,
+   * aggregates only its first that many, and may be above 1000.
+   */
+  async aggregate<T extends Record<string, AggregateField>>(spec: T, opts: { minVersion?: number } = {}): Promise<AggregateSnapshot<T>> {
+    const aggregations = Object.entries(spec).map(([alias, a]) => ({ alias, ...a }));
+    const res = (await this.db.request("POST", "/v1/aggregate", { ...this.q, aggregations, minVersion: opts.minVersion })) as {
+      result: AggregateSnapshot<T>["data"];
+      readAt: number;
+      omittedRules?: string[];
+    };
+    return { data: res.result, readAt: res.readAt, ...(res.omittedRules && { omittedRules: res.omittedRules }) };
+  }
+
+  /** The number of matching documents, counted in the database. */
+  async count(opts: { minVersion?: number; upTo?: number } = {}): Promise<number> {
+    const snap = await this.aggregate({ count: count({ upTo: opts.upTo }) }, opts);
+    return snap.data.count;
   }
 
   /** The query as the Data API takes it. */

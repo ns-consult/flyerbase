@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { initializeApp, deleteApp, type FirebaseApp } from "firebase/app";
 import { connectFirestoreEmulator, getFirestore, setLogLevel, terminate, type Firestore } from "firebase/firestore";
-import { Flyerbase, type FilterShape } from "@flyerbase/web";
+import { Flyerbase, average, count, filter, or, sum, type FilterShape } from "@flyerbase/web";
 import { firestoreAdapter, type Data, type DataStore, type QueryRef, type WhereOp } from "../src/index.js";
 import { eventually, firestoreHost, pg, startEmulator, token, type Emulator } from "./emulators.js";
 
@@ -91,5 +91,31 @@ describe("the shared query table, as queries on both stores", { skip }, () => {
     }
     assert.ok(unordered.size > 0);
     for (const [i, got] of unordered) assert.deepEqual(got.firestore, got.flyerbase, `compare ${i}: both stores order it alike`);
+  });
+
+  test("aggregations agree on both stores", async () => {
+    const want = [
+      // { m: 1 } lacks n, so a request that sums n leaves it out of the count.
+      { n: 4, s: 6.5, a: 6.5 / 3 },
+      { n: 2, s: 5.5, a: 2.75 },
+      { n: 2, s: 3, a: 3 },
+      { n: 0, s: 0, a: null },
+    ];
+    for (const [name, db] of stores) {
+      const coll = "table/agg/items";
+      const docs: Data[] = [{ n: 1 }, { n: 2.5 }, { n: "x" }, { m: 1 }, { n: 3 }];
+      for (const [i, d] of docs.entries()) await db.doc(`${coll}/d${i}`).set(d);
+      await eventually(() => db.collection(coll).get(), (s) => s.size === docs.length);
+      const spec = { n: count(), s: sum("n"), a: average("n") };
+      const got = [
+        (await db.collection(coll).aggregate(spec)).data,
+        (await db.collection(coll).where("n", ">=", 2).aggregate(spec)).data,
+        // Strings sort after numbers, so the first two by n desc are "x" and 3.
+        (await db.collection(coll).orderBy("n", "desc").limit(2).aggregate(spec)).data,
+        (await db.collection(coll).where("n", "==", 99).aggregate(spec)).data,
+      ];
+      assert.deepEqual(got, want, name);
+      assert.equal(await db.collection(coll).where(or(filter("n", "==", 1), filter("m", "==", 1))).count(), 2, name);
+    }
   });
 });

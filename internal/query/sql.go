@@ -381,6 +381,26 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 	if err != nil {
 		return Compiled{}, err
 	}
+	p, err := compileParts(q, extra)
+	if err != nil {
+		return Compiled{}, err
+	}
+	sql := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d",
+		strings.Join(p.cols, ", "), table, strings.Join(p.where, "\n  AND "), strings.Join(p.order, ", "), q.Limit)
+	return Compiled{SQL: sql, Args: p.b.args, OrderBy: p.fields}, nil
+}
+
+// parts is a compiled query before it is put together.
+type parts struct {
+	b      *builder
+	where  []string // ANDed
+	cols   []string // path, data, seq, then one per field order
+	order  []string // ORDER BY keys
+	fields []Order
+}
+
+// compileParts compiles a normalized query's conditions and order.
+func compileParts(q Query, extra Pred) (parts, error) {
 	b := &builder{}
 	where := []string{"NOT deleted"}
 	if !q.IsGroup() {
@@ -403,7 +423,7 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 	for _, p := range preds {
 		s, err := p.sql(b)
 		if err != nil {
-			return Compiled{}, err
+			return parts{}, err
 		}
 		where = append(where, s)
 	}
@@ -429,10 +449,10 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 	if tok := q.StartAt + q.StartAfter; tok != "" {
 		c, err := DecodeCursor(tok)
 		if err != nil {
-			return Compiled{}, err
+			return parts{}, err
 		}
 		if len(c.Values) != len(fields) {
-			return Compiled{}, fmt.Errorf("%w: cursor does not match the query's order", ErrInvalid)
+			return parts{}, fmt.Errorf("%w: cursor does not match the query's order", ErrInvalid)
 		}
 		var vals []string
 		for _, raw := range c.Values {
@@ -466,7 +486,5 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 			order[i] += " DESC"
 		}
 	}
-	sql := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT %d",
-		strings.Join(cols, ", "), table, strings.Join(where, "\n  AND "), strings.Join(order, ", "), q.Limit)
-	return Compiled{SQL: sql, Args: b.args, OrderBy: fields}, nil
+	return parts{b: b, where: where, cols: cols, order: order, fields: fields}, nil
 }

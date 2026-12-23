@@ -197,6 +197,35 @@ ones, without asking for either. Firestore rejects such a query instead.
 - A rules service without the plan endpoint gets Firestore's behaviour: a query
   that could return a document the caller may not list is rejected with 403.
 
+### Aggregations
+
+`POST /v1/aggregate` takes a query and up to five aggregations, and computes
+them in the database without reading the documents out, as Firestore's
+`count()`, `sum()` and `average()`:
+
+```json
+{"collection": "cities", "where": [{"field": "state", "op": "==", "value": "CA"}], "limit": 500,
+ "aggregations": [{"alias": "n", "op": "count"}, {"alias": "people", "op": "sum", "field": "pop"},
+                  {"alias": "mean", "op": "avg", "field": "pop"}]}
+```
+
+The reply is `{"result": {"n": 2, "people": 4770000, "mean": 2385000}, "readAt": 99}`.
+
+- `count` counts the matching documents, stopping at `upTo` if given.
+- `sum` adds the field's numeric values exactly and ignores other values; with
+  none it is 0. `avg` is their mean as a double, `null` with none.
+- As in Firestore, a request that sums or averages a field reads only documents
+  that have the field, so a `count` beside it counts only those too.
+- `limit`, if set, aggregates only the first that many documents in the query's
+  order and may be over 1000; without it every matching document counts.
+  Filters, `orderBy`, cursors, indexes and aliases (default `aggregate_<i>`) work
+  as for queries.
+- The rules narrow the query as above, and the rules see the aggregation's
+  `limit` as `context.limit`. Without a limit the context has none, as
+  `request.query.limit` is unset in Firestore, so a rule that caps list pages
+  also refuses an unlimited count. No document comes back to check one by one, so
+  an API whose rules service cannot plan refuses aggregations with 403.
+
 ## Search
 
 `POST /v1/search {collection, text, limit, minVersion}` returns the documents
