@@ -457,8 +457,15 @@ func (b board) tryVerify(ctx context.Context, env Env, id, verdict, findings str
 	case per == v1alpha1.VerifyTask && doc["parent"] == nil:
 		return nil, apiErr(fmt.Errorf("%s is not a planned task; this swarm verifies planned tasks only", p))
 	}
-	if c, _ := doc["claim"].(map[string]any); c != nil && c["agent"] == b.member.Agent {
-		return nil, apiErr(fmt.Errorf("%s is your own work", p))
+	if c, _ := doc["claim"].(map[string]any); c != nil {
+		// Independence goes by agent and by person: nobody verifies their
+		// own work or the work of another agent acting for them.
+		if c["agent"] == b.member.Agent {
+			return nil, apiErr(fmt.Errorf("%s is your own work", p))
+		}
+		if env.Person != "" && c["onBehalfOf"] == env.Person {
+			return nil, apiErr(fmt.Errorf("%s was done for %s, whom you act for: another person's agent must verify it", p, env.Person))
+		}
 	}
 	switch doc["status"] {
 	case BoardDone:
@@ -473,6 +480,9 @@ func (b board) tryVerify(ctx context.Context, env Env, id, verdict, findings str
 	// check against the same result.
 	rec := map[string]any{"agent": b.member.Agent, "session": env.Session.ID, "verdict": verdict, "findings": findings,
 		"at": b.now().UTC().Format(time.RFC3339), "version": version}
+	if env.Person != "" {
+		rec["onBehalfOf"] = env.Person
+	}
 	if len(checks) > 0 {
 		rec["checks"] = checks
 	}

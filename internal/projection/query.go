@@ -75,3 +75,62 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 	})
 	return res, err
 }
+
+// AggregateResult is the result of an aggregation query.
+type AggregateResult struct {
+	// Values by alias: count as int64, sum as a json.Number holding the
+	// exact sum, avg as float64 or nil.
+	Values map[string]any
+	ReadAt uint64
+}
+
+// Aggregate computes aggregations over a query against the live
+// generation, in one snapshot as Query reads. extra is ANDed in.
+func (s *Store) Aggregate(ctx context.Context, q query.Query, aggs []query.Aggregation, extra query.Pred) (AggregateResult, error) {
+	c, err := query.CompileAggregate(q, aggs, "documents", extra)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+	aggs, _ = query.NormalizeAggregations(aggs)
+	res := AggregateResult{Values: map[string]any{}}
+	err = pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var applied int64
+		if err := tx.QueryRow(ctx, `SELECT applied FROM projection_generations WHERE live`).Scan(&applied); err != nil {
+			return err
+		}
+		res.ReadAt = uint64(applied)
+		dest := make([]any, len(aggs))
+		counts := make([]int64, len(aggs))
+		sums := make([]string, len(aggs))
+		avgs := make([]*float64, len(aggs))
+		for i, a := range aggs {
+			switch a.Op {
+			case query.AggCount:
+				dest[i] = &counts[i]
+			case query.AggSum:
+				dest[i] = &sums[i]
+			default:
+				dest[i] = &avgs[i]
+			}
+		}
+		if err := tx.QueryRow(ctx, c.SQL, c.Args...).Scan(dest...); err != nil {
+			return err
+		}
+		for i, a := range aggs {
+			switch a.Op {
+			case query.AggCount:
+				res.Values[a.Alias] = counts[i]
+			case query.AggSum:
+				res.Values[a.Alias] = json.Number(sums[i])
+			default:
+				if avgs[i] == nil {
+					res.Values[a.Alias] = nil
+				} else {
+					res.Values[a.Alias] = *avgs[i]
+				}
+			}
+		}
+		return nil
+	})
+	return res, err
+}

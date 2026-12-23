@@ -613,6 +613,78 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	return out, nil
 }
 
+// AggregateRequest is an aggregation over a structured query. The query's
+// limit, if set, aggregates only its first that many documents and may be
+// above the page limit; without one every matching document counts.
+type AggregateRequest struct {
+	query.Query
+	Aggregations []query.Aggregation `json:"aggregations"`
+	MinVersion   uint64              `json:"minVersion,omitempty"`
+}
+
+// AggregateResult holds one value per aggregation, by alias.
+type AggregateResult struct {
+	Result map[string]any `json:"result"`
+	// ReadAt is the log sequence the result is consistent with.
+	ReadAt uint64 `json:"readAt"`
+	// OmittedRules, as in QueryResult: documents only those rules would
+	// allow are not counted.
+	OmittedRules []string `json:"omittedRules,omitempty"`
+}
+
+// Aggregate computes count, sum and avg aggregations over a structured
+// query in the database, as Firestore's aggregation queries.
+//
+// No document reaches the caller, so results cannot be checked one by one
+// against the list rule: the query is narrowed by the rules' filter (see
+// Query), and an API whose rules engine cannot plan refuses aggregations.
+// The rules see the aggregation's limit as context.limit; without one the
+// context has no limit, as request.query.limit is unset in Firestore, so a
+// rule that caps list pages also refuses an unlimited count.
+func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_ AggregateResult, err error) {
+	ctx, span := tracer.Start(ctx, "dataapi.aggregate", trace.WithAttributes(
+		attribute.String("flyerbase.collection", r.Collection), attribute.String("flyerbase.collection_group", r.CollectionGroup)))
+	defer func() { endSpan(span, err) }()
+	if r.MinVersion > 0 {
+		if err := a.waitFor(ctx, r.MinVersion); err != nil {
+			return AggregateResult{}, err
+		}
+	}
+	if _, err := query.CompileAggregate(r.Query, r.Aggregations, "documents", nil); err != nil {
+		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	limit := r.Limit
+	q := r.Query
+	q.Limit = 1 // validated above; the page limit does not apply
+	if q, err = q.Normalize(); err != nil {
+		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if !a.AllowUnindexed {
+		if err := query.CheckIndexes(q, a.Indexes); err != nil {
+			return AggregateResult{}, err
+		}
+	}
+	pl, ok := a.Rules.(Planner)
+	if !ok {
+		return AggregateResult{}, fmt.Errorf("%w: aggregations need a rules engine that can plan queries", ErrDenied)
+	}
+	var rf rulesFilter
+	if q.IsGroup() {
+		rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, limit)
+	} else {
+		rf, err = a.planFilter(ctx, pl, p, q.Collection, limit)
+	}
+	if err != nil {
+		return AggregateResult{}, err
+	}
+	q.Limit = limit
+	res, err := a.Store.Aggregate(ctx, q, r.Aggregations, rf.pred)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+	return AggregateResult{Result: res.Values, ReadAt: res.ReadAt, OmittedRules: rf.omitted}, nil
+}
+
 func (a *API) readWait() time.Duration {
 	if a.ReadWait == 0 {
 		return 2 * time.Second

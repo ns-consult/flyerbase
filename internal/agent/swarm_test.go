@@ -538,3 +538,89 @@ func TestSwarmLeases(t *testing.T) {
 		t.Fatal("lapsed inside the lease")
 	}
 }
+
+// Independence goes by person: a verifier acting for the person a worker
+// acted for can't verify that work, but another person's verifier can.
+func TestSwarmVerifyByPerson(t *testing.T) {
+	url := boardAPI(t)
+	ctx := context.Background()
+	sw := &v1alpha1.Swarm{Metadata: v1alpha1.ObjectMeta{Name: "desk"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "planner"}, {Agent: "w", Roles: []string{"work"}}, {Agent: "v"}},
+		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
+		Roles:   []v1alpha1.SwarmRole{{Name: "work"}},
+		Lead:    &v1alpha1.SwarmLead{Agent: "planner"},
+		Verify:  &v1alpha1.SwarmVerify{Agent: "v", Per: v1alpha1.VerifyTask},
+	}}
+	if err := sw.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	trigger, err := event.New(event.DocumentCreated, "documents/inbox/x", event.Origin{Source: "//test", AuthType: event.AuthSystem}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := func(agent, person string) (Custom, Env) {
+		tools, err := SwarmTools(sw, agent, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tools, Env{DataURL: url, Creds: agentClaims(agent), Person: person, Session: &Session{ID: "s-" + agent + person, Trigger: trigger}}
+	}
+	w, wEnv := member("w", "ann")
+	v, annV := member("v", "ann")
+	_, bobV := member("v", "bob")
+	call := func(tools Custom, env Env, name, in string) (map[string]any, error) {
+		out, err := tools[name].Run(ctx, env, "call-"+name+in+env.Person, json.RawMessage(in))
+		b, _ := json.Marshal(out)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		return m, err
+	}
+	want := func(tools Custom, env Env, name, in string, ok func(map[string]any, error) bool) map[string]any {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			r, err := call(tools, env, name, in)
+			if ok(r, err) {
+				return r
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s %s: %v %v", name, in, r, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	is := func(k string, val any) func(map[string]any, error) bool {
+		return func(r map[string]any, err error) bool { return err == nil && r[k] == val }
+	}
+	if err := wEnv.data().do(ctx, http.MethodPost, "/v1/documents/boards/t1",
+		map[string]any{"topic": "x", "role": "work", "status": BoardOpen, "author": "ops", "parent": "run-g1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want(w, wEnv, ToolSwarmClaim, `{"id":"t1"}`, is("claimed", true))
+	want(w, wEnv, ToolSwarmComplete, `{"id":"t1","result":{"patch":"..."}}`, is("completed", true))
+	want(v, annV, ToolSwarmVerify, `{"id":"t1","verdict":"verified","findings":"mine"}`, func(_ map[string]any, err error) bool {
+		return err != nil && strings.Contains(err.Error(), "whom you act for")
+	})
+	want(v, bobV, ToolSwarmVerify, `{"id":"t1","verdict":"verified","findings":"ok"}`, is("recorded", true))
+
+	var doc struct {
+		Data struct {
+			Claim        map[string]any `json:"claim"`
+			Verification map[string]any `json:"verification"`
+		} `json:"data"`
+	}
+	// Reads may trail the log: read until the verdict shows.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := wEnv.data().do(ctx, http.MethodGet, "/v1/documents/boards/t1", nil, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Data.Verification != nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if doc.Data.Claim["onBehalfOf"] != "ann" || doc.Data.Verification["onBehalfOf"] != "bob" {
+		t.Fatalf("claim %v, verification %v", doc.Data.Claim, doc.Data.Verification)
+	}
+}
