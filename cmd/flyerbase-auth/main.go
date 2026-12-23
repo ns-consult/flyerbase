@@ -6,12 +6,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -20,13 +23,9 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
-	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/erasure"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
-
-// grace is how long requests in flight have to finish at shutdown.
-const grace = 10 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -72,11 +71,8 @@ func run() error {
 		return err
 	}
 
-	told, stop := drain.Signals()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// What the requests need goes on until the last of them is answered.
-	ctx, cancel := drain.Context(told, drain.Linger+grace)
-	defer cancel()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-auth")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -126,9 +122,17 @@ func run() error {
 	}
 
 	srv := &http.Server{Addr: *addr, Handler: auth.CORS(splitList(*corsOrigins), svc.Handler()), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
 	slog.Info("flyerbase-auth listening", "addr", *addr, "issuer", *issuer, "project", *project, "env", *env)
-	defer cancel() // first of the defers, so that nothing holds up the others
-	return drain.Serve(told, srv, grace)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 func splitList(s string) []string {

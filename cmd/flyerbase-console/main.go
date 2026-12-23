@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -26,15 +28,11 @@ import (
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/console"
-	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 	"github.com/ns-consult/flyerbase/internal/siteauth"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
-
-// grace is how long requests in flight have to finish at shutdown.
-const grace = 10 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -73,11 +71,8 @@ func run() error {
 			*namespace = "fb-" + *project + "-" + *env
 		}
 	}
-	told, stop := drain.Signals()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// What the requests need goes on until the last of them is answered.
-	ctx, cancel := drain.Context(told, drain.Linger+grace)
-	defer cancel()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-console")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -158,8 +153,6 @@ func run() error {
 
 	metrics := http.NewServeMux()
 	metrics.Handle("GET /metrics", telemetry.MetricsHandler())
-	stopping := make(chan struct{})
-	s.Stopping = stopping
 	msrv := &http.Server{Addr: *metricsAddr, Handler: metrics, ReadHeaderTimeout: 5 * time.Second}
 	srv := &http.Server{Addr: *addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -167,10 +160,18 @@ func run() error {
 			slog.Error("metrics", "err", err)
 		}
 	}()
-	srv.RegisterOnShutdown(func() { close(stopping) })
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+		_ = msrv.Shutdown(sctx)
+	}()
 	slog.Info("serving", "addr", *addr, "namespace", *namespace, "swarms", len(s.Swarms), "runs", *runs)
-	defer cancel() // first of the defers, so that nothing holds up the others
-	return drain.Serve(told, srv, grace)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // lazyBudget reads the model gateway's budget bucket once it exists.

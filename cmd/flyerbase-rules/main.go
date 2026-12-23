@@ -21,7 +21,6 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rollout"
@@ -30,9 +29,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/share"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
-
-// grace is how long requests in flight have to finish at shutdown.
-const grace = 10 * time.Second
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "diff" {
@@ -105,11 +101,8 @@ func run() error {
 		eng.Sink = rules.LogSink{Pub: asyncPublisher{js}, Subject: *subj, Source: *source}
 	}
 
-	told, stop := drain.Signals()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// What the requests need goes on until the last of them is answered.
-	ctx, cancel := drain.Context(told, drain.Linger+grace)
-	defer cancel()
 	if *pgURL != "" {
 		cols := map[string]string{}
 		for _, kv := range strings.Split(*entities, ",") {
@@ -170,9 +163,17 @@ func run() error {
 	go w.run(ctx, *poll)
 
 	srv := &http.Server{Addr: *addr, Handler: telemetry.WithMetrics(rules.Handler(eng)), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
 	slog.Info("listening", "addr", *addr)
-	defer cancel() // first of the defers, so that nothing holds up the others
-	return drain.Serve(told, srv, grace)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // newVerifier is swapped in tests, which trust a virtual Sigstore.
