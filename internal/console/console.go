@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -68,6 +69,9 @@ type Server struct {
 	// everyone else gets a stripped, read-only view (access.go). Nil means
 	// the console is only reachable inside the cluster.
 	Site *siteauth.Site
+	// Desk is flyerbase-desk's URL; the console serves its public paths
+	// under /desk/ (desk.go). Nil serves none.
+	Desk *url.URL
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
 }
@@ -92,7 +96,14 @@ func (s *Server) Handler() http.Handler {
 	if s.Site != nil {
 		s.Site.Handle(mux)
 	}
-	return securityHeaders(mux)
+	if s.Desk == nil {
+		return securityHeaders(mux)
+	}
+	// Outside the console's headers: the desk's pages set their own.
+	all := http.NewServeMux()
+	all.Handle("/desk/", s.deskHandler(s.Desk))
+	all.Handle("/", securityHeaders(mux))
+	return all
 }
 
 func securityHeaders(h http.Handler) http.Handler {

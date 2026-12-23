@@ -484,6 +484,9 @@ vectors:
 # reach it with `kubectl -n <namespace> port-forward svc/flyerbase-console 8080`.
 console:
   enabled: false
+  # Serve the desk (desk.enabled) under /desk/ on the console's own host:
+  # its pages, join.txt and MCP endpoint, never its /metrics.
+  desk: false
   # How many of the latest agent events a swarm page reads for its
   # session list.
   history: 2000
