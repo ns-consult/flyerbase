@@ -424,7 +424,7 @@ Dependencies decide the order across products:
 | Firebase | Moves to | How it moves | State |
 |---|---|---|---|
 | Authentication | Auth API, Keycloak | Federate (stage 2), then import (stage 7) | Runs today, with uid preservation and user import. |
-| Firestore | Data API, event log, Postgres projections | Mirror, flip reads, flip writes | Runs today. Bridge to build. |
+| Firestore | Data API, event log, Postgres projections | Mirror, flip reads, flip writes, or keep the Firebase SDKs ([below](#keep-the-firebase-sdks)) | Runs today, the bridge included. |
 | Firestore indexes | Composite indexes | The Data API reads `firestore.indexes.json` as is ([queries](data-api.md#queries)) | Runs today |
 | Security Rules | Cedar rules, OpenFGA | Translate by hand, replay recorded requests, shadow, canary | Runs today |
 | Cloud Functions, events | Function with a trigger | Dry run from mirrored events, then switch the live side | Runs today |
@@ -437,6 +437,25 @@ Dependencies decide the order across products:
 | App Check | App attestation service | Verify both tokens at the edge during the overlap | On the roadmap |
 | Realtime Database | Open decision | Keep it, or model the tree as documents | Not planned yet |
 | Analytics, Crashlytics, Performance | Out of scope | Keep them, or export with OpenTelemetry | Stays |
+
+## Keep the Firebase SDKs
+
+The seam is the general path. For Firestore data there is a shorter one: the
+[Firestore-compatible endpoint](firestore-api.md) serves the Firestore API in
+front of the Data API, so an app on the Firebase SDKs keeps its code and
+changes only the SDK's host setting. Stages 5 and 6 then flip by build or by
+config instead of by flag: an old build talks to Firestore, a new one with the
+other host talks to Flyerbase, and the bridge keeps both sides current in
+between. Rules still have to be translated to Cedar
+([`flyerbase rules import`](rules-firestore.md)). Sign-in can stay on Firebase
+for a while, because the Data API also verifies Firebase ID tokens
+([credentials](firestore-api.md#credentials)).
+
+Check what your app uses against the endpoint's
+[compatibility table](firestore-api.md#compatibility) first. The Firebase JS
+SDK's own integration tests run against it every week. They pass about 97% of
+the lite SDK's tests and 85% of the full SDK's. The failures are listed by
+issue, and an app that avoids those features works unchanged.
 
 ## What you can do after that you could not do before
 
