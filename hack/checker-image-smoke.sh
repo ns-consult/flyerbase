@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Builds the checker image (deploy/checker/Dockerfile), starts its check
+# executor the way a sandbox pod runs it, with a read-only root, /work as
+# its only writable place and no capabilities, and checks real hand-ins in
+# it (TestCheckerImage): the gates and the hidden tests must come out as
+# the local runner's do. Used by CI; needs docker, curl and go.
+# RUNTIME=runsc runs it under gVisor, as the cluster does (docker needs a
+# runsc runtime configured). IMAGE=name skips the build and uses that image.
+set -euo pipefail
+image=${IMAGE:-}
+if [ -z "$image" ]; then
+  image=flyerbase-checker:smoke
+  docker build -f deploy/checker/Dockerfile -t "$image" .
+fi
+name=fb-checker-smoke
+docker rm -f "$name" >/dev/null 2>&1 || true
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+# A tmpfs is noexec unless asked, and go test runs the binaries it builds.
+docker run -d --name "$name" --runtime "${RUNTIME:-runc}" --read-only \
+  --tmpfs /work:exec,uid=65532,gid=65532,size=2g --cap-drop ALL \
+  --security-opt no-new-privileges -p 127.0.0.1:18889:8888 "$image" >/dev/null
+for _ in $(seq 30); do curl -fsS http://127.0.0.1:18889/healthz >/dev/null 2>&1 && break; sleep 1; done
+curl -fsS http://127.0.0.1:18889/healthz >/dev/null
+if [ "$(docker exec "$name" id -u)" != 65532 ]; then
+  echo "FAIL: the executor doesn't run as uid 65532" >&2
+  exit 1
+fi
+FLYERBASE_CHECK_EXEC_URL=http://127.0.0.1:18889 go test -count=1 -run '^TestCheckerImage$' -v ./internal/checker

@@ -26,6 +26,10 @@ digest:
    `image-<name>`, and a table is printed in the job log. The job fails when a
    **critical** vulnerability **with a fix available** is found.
 
+`images.yml` also builds the checker image from `deploy/checker/Dockerfile`
+and signs and scans it the same way. It pins no digest yet, since nothing runs
+the checker until the chart turns it on (issue #345).
+
 Signing and scanning run after the digest is pinned. A Sigstore outage or a
 new vulnerability therefore never holds back a rollout of the website or the
 demo; it shows up as a failed job on `main` instead.

@@ -373,9 +373,15 @@ stores it with its sources, as `body` and `files`, the way a spec is stored.
 **Where the check runs.** `-runner sandbox` runs each check in pods it
 claims from a warm pool of check executors (`flyerbase-check-exec`), as the
 [code sandbox](agents.md#running-code) claims its own. A pod has no network
-and no credentials, serves one check, and is deleted after it. The
-checker's image and its warm pool in the chart are still to come
-(issue #345).
+and no credentials, serves one check, and is deleted after it. The pods
+and the checker run the checker image,
+[`deploy/checker/Dockerfile`](../deploy/checker/Dockerfile): the Go
+toolchain, git and this repository's modules, since a check can't download
+any. A base whose `go.mod` needs a module the image lacks waits for the next
+image, which `images.yml` builds whenever main's Go code or `go.mod` changes.
+[`hack/checker-image-smoke.sh`](../hack/checker-image-smoke.sh) checks real
+hand-ins in the image with a read-only root, under gVisor in CI. The warm
+pool in the chart is still to come (issue #345).
 
 - **A pod gets only what the check needs.** The base commit comes as a pack
   of its tree, with none of the repository's history. The hand-in comes as
