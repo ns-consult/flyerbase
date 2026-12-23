@@ -1,0 +1,22 @@
+# Images CI builds must be signed by one of the image workflows on main
+# (docs/supply-chain.md). mode: warn reports an unsigned image and admits
+# it; switch to enforce only after warn mode has run clean for a while.
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: flyerbase-images
+  annotations:
+    # The CRD comes from the chart in the same sync.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  mode: warn
+  images:
+    - glob: "us-east1-docker.pkg.dev/flyer-base/flyerbase/**"
+  authorities:
+    - keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subjectRegExp: '^https://github\.com/ns-consult/flyerbase/\.github/workflows/(images|demo-images|website-image)\.yml@refs/heads/main$'
+      ctlog:
+        url: https://rekor.sigstore.dev
