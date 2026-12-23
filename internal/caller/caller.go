@@ -232,38 +232,56 @@ var unauthenticated = Principal{AuthType: event.AuthUnauthenticated}
 // Principal reads the caller from the request. A request with no
 // credentials is an unauthenticated caller; a bad token is an error.
 func (a Authenticator) Principal(r *http.Request) (Principal, error) {
-	p, err := a.principal(r)
+	p, _, err := a.PrincipalExpires(r)
+	return p, err
+}
+
+// PrincipalExpires is Principal that also returns when the caller's token
+// expires: zero for a caller without a token, or a token without exp.
+// Connections that outlive the request, such as realtime listeners, end
+// then.
+func (a Authenticator) PrincipalExpires(r *http.Request) (Principal, time.Time, error) {
+	p, exp, err := a.principal(r)
 	if err != nil || a.AppCheck == nil {
-		return p, err
+		return p, exp, err
 	}
 	tok := strings.TrimSpace(r.Header.Get(authn.AppCheckHeader))
 	if tok == "" {
 		if a.RequireAppCheck {
-			return Principal{}, ErrAppCheckRequired
+			return Principal{}, time.Time{}, ErrAppCheckRequired
 		}
-		return p, nil
+		return p, exp, nil
 	}
 	app, err := a.AppCheck.VerifyApp(r.Context(), tok)
 	if err != nil {
-		return Principal{}, fmt.Errorf("%w: app check: %w", ErrUnauthenticated, err)
+		return Principal{}, time.Time{}, fmt.Errorf("%w: app check: %w", ErrUnauthenticated, err)
 	}
 	p.App = app
-	return p, nil
+	return p, exp, nil
 }
 
-func (a Authenticator) principal(r *http.Request) (Principal, error) {
+func (a Authenticator) principal(r *http.Request) (Principal, time.Time, error) {
 	if a.Verifier != nil {
 		tok, ok := authn.BearerToken(r)
 		if !ok {
-			return unauthenticated, nil
+			return unauthenticated, time.Time{}, nil
 		}
-		p, _, err := a.verify(r.Context(), tok)
-		return p, err
+		p, raw, err := a.verify(r.Context(), tok)
+		if err != nil {
+			return p, time.Time{}, err
+		}
+		return p, expiry(raw), nil
 	}
 	if a.TrustPayloadHeader {
-		return a.live(PrincipalFrom(r))
+		h := r.Header.Get(PayloadHeader)
+		p, err := a.live(PrincipalFrom(r))
+		if err != nil || h == "" {
+			return p, time.Time{}, err
+		}
+		raw, _ := base64.RawURLEncoding.DecodeString(strings.TrimRight(h, "="))
+		return p, expiry(raw), nil
 	}
-	return unauthenticated, nil
+	return unauthenticated, time.Time{}, nil
 }
 
 func (a Authenticator) live(p Principal, err error) (Principal, error) {

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 )
 
 type wsClient struct {
@@ -24,9 +26,15 @@ type wsClient struct {
 
 func (f fixture) dial(t *testing.T) *wsClient {
 	t.Helper()
+	return f.dialWith(t, nil)
+}
+
+// dialWith dials with these request headers.
+func (f fixture) dialWith(t *testing.T, h http.Header) *wsClient {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.rt.URL, "http")+"/v1/connect", nil)
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.rt.URL, "http")+"/v1/connect", &websocket.DialOptions{HTTPHeader: h})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,6 +196,53 @@ func TestWebSocketTokenExpiry(t *testing.T) {
 	var ce websocket.CloseError
 	if err := <-c.err; !errors.As(err, &ce) || ce.Code != CloseTokenExpired {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A token sent in the Authorization header (here the gateway's payload
+// header) ends the connection when it expires, as an in-band one does.
+func TestWebSocketHeaderTokenExpiry(t *testing.T) {
+	f := setup(t)
+	h := http.Header{}
+	h.Set(dataapi.PayloadHeader, tokenWithExp("alice", time.Now().Add(1500*time.Millisecond)))
+	c := f.dialWith(t, h)
+	c.send(ClientMessage{Type: "listen", ID: "a", Doc: "posts/x"})
+	if m := c.next(); m.Type != "snapshot" {
+		t.Fatalf("%+v", m)
+	}
+	select {
+	case _, ok := <-c.msgs:
+		if ok {
+			t.Fatal("unexpected message")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection not closed at expiry")
+	}
+	var ce websocket.CloseError
+	if err := <-c.err; !errors.As(err, &ce) || ce.Code != CloseTokenExpired {
+		t.Fatalf("%v", err)
+	}
+}
+
+// An SSE listener ends with "expired" when its token does, well before
+// MaxDuration, so the client reconnects with a fresh token.
+func TestListenTokenExpiry(t *testing.T) {
+	f := setup(t)
+	s := f.listenToken(t, tokenWithExp("alice", time.Now().Add(1500*time.Millisecond)), "doc=posts/x", "")
+	if s.status != http.StatusOK {
+		t.Fatal(s.status)
+	}
+	if ev := s.next(t); ev.kind != "snapshot" {
+		t.Fatalf("%+v", ev)
+	}
+	for {
+		ev := s.next(t)
+		if ev.kind == "expired" {
+			return
+		}
+		if ev.kind != "sync" {
+			t.Fatalf("%+v", ev)
+		}
 	}
 }
 

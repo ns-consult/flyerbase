@@ -33,11 +33,18 @@ func PrincipalFrom(r *http.Request) (Principal, error) {
 }
 
 func (a *API) principal(r *http.Request) (Principal, error) {
-	p, err := a.authenticator().Principal(r)
-	if errors.Is(err, caller.ErrBadClaims) {
-		return p, fmt.Errorf("%w: %w", ErrBadInput, err)
-	}
+	p, _, err := a.AuthenticateExpires(r)
 	return p, err
+}
+
+// AuthenticateExpires is Authenticate that also returns when the caller's
+// token expires (zero if it has no expiry).
+func (a *API) AuthenticateExpires(r *http.Request) (Principal, time.Time, error) {
+	p, exp, err := a.authenticator().PrincipalExpires(r)
+	if errors.Is(err, caller.ErrBadClaims) {
+		return p, exp, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	return p, exp, err
 }
 
 // Handler serves the API under /v1/documents/{path...}.
