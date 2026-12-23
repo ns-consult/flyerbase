@@ -49,13 +49,13 @@ func TestNullInListsMatch(t *testing.T) {
 		f := Filter{Field: "v", Op: c.op, Value: c.list}
 		data := map[string]any{"v": c.value, "w": 1.0}
 		name := fmt.Sprintf("v=%v %s %v", c.value, c.op, c.list)
-		if got := Match(normalized(t, f), "c/x", data); got != c.want {
+		if got := Match(normalized(t, f), Document{Path: "c/x", Data: data}); got != c.want {
 			t.Errorf("%s: match %v, want %v", name, got, c.want)
 		}
 		// The same inside a composite filter, beside another condition.
 		and := Filter{And: []Filter{f, {Field: "w", Op: OpEq, Value: 1.0}}}
 		or := Filter{Or: []Filter{and, {Field: "w", Op: OpEq, Value: 2.0}}}
-		if got := Match(normalized(t, or), "c/x", data); got != c.want {
+		if got := Match(normalized(t, or), Document{Path: "c/x", Data: data}); got != c.want {
 			t.Errorf("%s in a composite filter: match %v, want %v", name, got, c.want)
 		}
 	}
@@ -117,7 +117,7 @@ func TestNullOutsideListsStays(t *testing.T) {
 		{Filter{Field: "v", Op: OpNotIn, Value: []any{"a"}}, "a", false},
 		{Filter{Field: "v", Op: OpNotIn, Value: []any{"a"}}, "b", true},
 	} {
-		if got := Match(normalized(t, c.f), "c/x", map[string]any{"v": c.value}); got != c.want {
+		if got := Match(normalized(t, c.f), Document{Path: "c/x", Data: map[string]any{"v": c.value}}); got != c.want {
 			t.Errorf("v=%v %s %v: match %v, want %v", c.value, c.f.Op, c.f.Value, got, c.want)
 		}
 	}
