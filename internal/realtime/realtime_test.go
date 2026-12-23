@@ -218,6 +218,14 @@ func change(t *testing.T, ev sseEvent, typ, path string) {
 	}
 }
 
+// synced checks that a resumed listener that missed nothing starts with a sync.
+func synced(t *testing.T, ev sseEvent) {
+	t.Helper()
+	if ev.kind != "sync" {
+		t.Fatalf("want sync, got %+v", ev)
+	}
+}
+
 func doc(owner string, published bool) map[string]any {
 	return map[string]any{"owner": owner, "visibility": "public", "published": published, "readers": []any{}, "title": "t"}
 }
@@ -265,6 +273,7 @@ func TestQueryListener(t *testing.T) {
 	r.cancel()
 	// Resume from the last change: nothing since, so no snapshot.
 	last := f.listen(t, "alice", q, fmt.Sprint(f.write(t, "bob", "POST", "posts/b9", doc("bob", false))))
+	synced(t, last.next(t))
 	last.quiet(t)
 	f.write(t, "bob", "PATCH", "posts/b9?updateMask=published", map[string]any{"published": true})
 	change(t, last.next(t), Added, "posts/b9")

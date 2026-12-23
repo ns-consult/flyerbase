@@ -136,6 +136,7 @@ func TestShardedDocListener(t *testing.T) {
 	if r.status != 200 {
 		t.Fatalf("resume status %d", r.status)
 	}
+	synced(t, r.next(t))
 	r.quiet(t)
 	v2 := f.write(t, "alice", "PATCH", path, map[string]any{"title": "new"})
 	ev2 := r.next(t)
@@ -213,6 +214,7 @@ func TestShardedQueryListener(t *testing.T) {
 	if r.status != 200 {
 		t.Fatalf("resume status %d", r.status)
 	}
+	synced(t, r.next(t))
 	r.quiet(t)
 	f.write(t, "alice", "PATCH", paths[0], map[string]any{"title": "again"})
 	change(t, r.next(t), Modified, paths[0])
@@ -266,6 +268,7 @@ func TestShardedQueryListenerResumeAheadOfProjection(t *testing.T) {
 	if r.status != 200 {
 		t.Fatalf("resume status %d", r.status)
 	}
+	synced(t, r.next(t))
 	r.quiet(t)
 	f.write(t, "alice", "PATCH", paths[0], map[string]any{"title": "again"})
 	change(t, r.next(t), Modified, paths[0])
