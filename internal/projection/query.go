@@ -48,7 +48,7 @@ func (s *Store) Query(ctx context.Context, q query.Query, extra query.Pred) (Que
 			var raw []byte
 			var seq int64
 			vals := make([][]byte, len(c.OrderBy))
-			dest := []any{&d.Path, &raw, &seq, &d.CreateTime, &d.UpdateTime}
+			dest := []any{&d.Path, &raw, &seq, &d.CreateTime, &d.UpdateTime, &d.Types}
 			for i := range vals {
 				dest = append(dest, &vals[i])
 			}

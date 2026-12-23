@@ -383,6 +383,10 @@ type DocumentData struct {
 	Old        map[string]any `json:"old,omitempty"`
 	New        map[string]any `json:"new,omitempty"`
 	UpdateMask []string       `json:"updateMask,omitempty"`
+	// Types names the Firestore types of values in New that are not plain
+	// JSON, by field path (ADR-0016): timestamp, bytes, reference,
+	// geopoint or double.
+	Types map[string]string `json:"types,omitempty"`
 }
 
 // ObjectData is the payload of object.v1.* events.

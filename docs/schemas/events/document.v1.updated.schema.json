@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://flyerbase.dev/schemas/events/document.v1.updated.schema.json",
   "title": "dev.flyerbase.document.v1.updated data",
-  "description": "A document was written over (set) or updated. old and new hold the fields before and after; updateMask is set for an update.",
+  "description": "A document was written over (set) or updated. old and new hold the fields before and after; updateMask is set for an update. types, when present, names the Firestore types of values in new (ADR-0016).",
   "type": "object",
   "required": [
     "old",
@@ -25,6 +25,19 @@
         "minLength": 1
       },
       "description": "The dotted field paths an update named."
+    },
+    "types": {
+      "type": "object",
+      "description": "The Firestore types of values in new that are not plain JSON (ADR-0016): field path to timestamp, bytes, reference, geopoint or double.",
+      "additionalProperties": {
+        "enum": [
+          "timestamp",
+          "bytes",
+          "reference",
+          "geopoint",
+          "double"
+        ]
+      }
     }
   }
 }
