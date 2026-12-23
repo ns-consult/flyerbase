@@ -60,6 +60,8 @@ func run() error {
 	issuer := flag.String("issuer", "", "token issuer (the Auth API's -issuer); bearer tokens are verified against its JWKS")
 	audience := flag.String("audience", "", "token audience (default fb-{project}-{env})")
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
+	firebaseProject := flag.String("firebase-project", "", "also accept Firebase Auth ID tokens of this Firebase project, mapped to the Flyerbase user linked to them (needs -issuer)")
+	firebaseJWKS := flag.String("firebase-jwks", "", "JWKS URL for Firebase ID tokens (default Google's securetoken keys)")
 	indexFile := flag.String("indexes", "", "composite indexes in firestore.indexes.json format")
 	allowUnindexed := flag.Bool("allow-unindexed", false, "run queries that need a composite index that is not declared (development only)")
 	archiveOn := flag.Bool("archive", false, "copy the commit log to object storage and replay it into new generations (run in one replica, with -materialize)")
@@ -70,6 +72,8 @@ func run() error {
 	icebergOn := flag.Bool("iceberg", false, "with -archive, register each archived segment in an Iceberg table (SQL catalog in -pg; warehouse s3://{bucket}/iceberg) for DuckDB, Spark and Trino (internal/archive/lakehouse)")
 	erasureOn := flag.Bool("erasure", false, "run the erasure worker (ADR-0014, docs/erasure.md): erase the documents that `flyerbase erase` requests and secure-delete their earlier commit log events; run in exactly one replica, with -materialize")
 	erasureBucket := flag.String("erasure-storage-bucket", "", "with -erasure, the storage service's physical bucket (its -s3-bucket), reached at -s3-endpoint with the same S3 credentials as the archive: erase objects named by the personal map and in users' owner folders; empty leaves objects as a residual")
+	kcIssuer := flag.String("erasure-keycloak-issuer", "", "with -erasure, a Keycloak realm issuer (https://{host}/realms/{realm}) whose users the worker deletes through the admin API, signing in as -erasure-keycloak-client with the secret in $KEYCLOAK_ERASURE_CLIENT_SECRET")
+	kcClient := flag.String("erasure-keycloak-client", "flyerbase-erasure", "with -erasure-keycloak-issuer, the confidential client with the realm-management manage-users role")
 	ownerFolders := flag.String("owner-folders", "users", "with -erasure-storage-bucket, the storage service's -owner-folders")
 	compactOn := flag.Bool("compact", false, "with -archive, compact the commit log: below the archived sequence keep only each document's latest event (deletes stay as tombstones), so the stream grows with live documents, not with time (docs/archive.md)")
 	compactKeep := flag.Duration("compact-keep", 7*24*time.Hour, "with -compact, keep full history in the stream for this long")
@@ -88,6 +92,9 @@ func run() error {
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	if *firebaseProject != "" && *issuer == "" {
+		return errors.New("-firebase-project needs -issuer")
 	}
 	if *audience == "" {
 		*audience = fmt.Sprintf("fb-%s-%s", *project, *env)
@@ -297,7 +304,8 @@ func run() error {
 		api.Domain = map[string]dataapi.DomainEvents{*approvals: dataapi.ApprovalEvents}
 	}
 	if *issuer != "" {
-		api.Verifier = &authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL}
+		api.Verifier = authn.Accept(&authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL},
+			auth.FirebaseTokens(js, *project, *env, *firebaseProject, *firebaseJWKS))
 	}
 	if *liveRoles {
 		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
@@ -319,6 +327,9 @@ func run() error {
 			Map:       &erasure.Map{Store: api.Store, Governance: governance},
 			Messaging: &messaging.Env{JS: js, Project: *project, Env: *env},
 			Identity:  &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
+		}
+		if *kcIssuer != "" {
+			w.Upstreams = []*auth.KeycloakAdmin{{Issuer: *kcIssuer, ClientID: *kcClient, ClientSecret: os.Getenv("KEYCLOAK_ERASURE_CLIENT_SECRET")}}
 		}
 		if *erasureBucket != "" {
 			w.Storage = &storage.API{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure",

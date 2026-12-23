@@ -27,6 +27,8 @@ type Erased struct {
 	// Removed counts the identity events secure-deleted: the user's
 	// earlier events and every message on its provider link subjects.
 	Removed int
+	// Upstream counts the users deleted from upstream providers.
+	Upstream int
 }
 
 // ErrReadersBehind means a durable reader of the identity stream has not
@@ -38,10 +40,11 @@ var ErrReadersBehind = errors.New("auth: a reader of the identity stream has not
 // identity stream has passed it, secure-deletes the user subject's earlier
 // events (email, name, providers, claims) and every message on the user's
 // provider link subjects, so the same upstream account signs up again as
-// a new user. Running it again scrubs what is left. wait bounds the wait
-// for readers. The upstream provider's own record (Keycloak) is not
-// touched.
-func (d *Directory) EraseUser(ctx context.Context, uid string, by event.Origin, wait time.Duration) (Erased, error) {
+// a new user. Before the scrub, each provider link owned by one of
+// upstreams has its upstream user deleted (the Keycloak user), so a
+// failure there leaves the links in place for the retry. Running it again
+// scrubs what is left. wait bounds the wait for readers.
+func (d *Directory) EraseUser(ctx context.Context, uid string, by event.Origin, wait time.Duration, upstreams ...*KeycloakAdmin) (Erased, error) {
 	var out Erased
 	st, err := d.JS.Stream(ctx, d.Stream())
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
@@ -54,6 +57,7 @@ func (d *Directory) EraseUser(ctx context.Context, uid string, by event.Origin, 
 	// Every provider the user ever had, from all their events.
 	var events []jetstream.RawStreamMsg
 	links := map[string]bool{}
+	var providers []ProviderLink
 	for from := uint64(1); ; {
 		m, err := st.GetMsg(ctx, from, jetstream.WithGetMsgSubject(userSubj))
 		if errors.Is(err, jetstream.ErrMsgNotFound) {
@@ -67,7 +71,11 @@ func (d *Directory) EraseUser(ctx context.Context, uid string, by event.Origin, 
 		var u User
 		if json.Unmarshal(m.Data, &ev) == nil && json.Unmarshal(ev.Data, &u) == nil {
 			for _, l := range u.Providers {
-				links[subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject)] = true
+				s := subject.AuthLink(d.Project, d.Env, l.Issuer, l.Subject)
+				if !links[s] {
+					links[s] = true
+					providers = append(providers, l)
+				}
 			}
 		}
 		from = m.Sequence + 1
@@ -100,6 +108,16 @@ func (d *Directory) EraseUser(ctx context.Context, uid string, by event.Origin, 
 	}
 	if err := waitForReaders(ctx, st, deletedSeq, wait); err != nil {
 		return out, err
+	}
+	for _, l := range providers {
+		for _, up := range upstreams {
+			if up.Owns(l) {
+				if err := up.DeleteUser(ctx, l.Subject); err != nil {
+					return out, err
+				}
+				out.Upstream++
+			}
+		}
 	}
 	del := func(seq uint64) error {
 		if err := st.SecureDeleteMsg(ctx, seq); err != nil && !errors.Is(err, jetstream.ErrMsgNotFound) {

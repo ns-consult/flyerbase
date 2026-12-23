@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -283,4 +284,64 @@ func isWrongSeq(err error) bool {
 	var apiErr *jetstream.APIError
 	return errors.As(err, &apiErr) &&
 		(apiErr.ErrorCode == jetstream.JSErrCodeStreamWrongLastSequence || apiErr.ErrorCode == 10164)
+}
+
+// LinkResolver maps an upstream identity to the Flyerbase uid it is linked
+// to, for services that accept upstream tokens directly (Firebase ID
+// tokens, authn.FirebaseVerifier). Without a link the upstream sub is the
+// uid, which is the uid preserveSubject gives that user on first sign-in.
+// Links are written once, so found ones are cached for good; misses are
+// cached for MissTTL (default 10 s) so a first sign-in shows up quickly.
+type LinkResolver struct {
+	Dir     *Directory
+	MissTTL time.Duration
+	// Max bounds the cache; it is cleared when full. Default 100,000.
+	Max int
+
+	mu    sync.Mutex
+	cache map[ProviderLink]linkHit
+}
+
+type linkHit struct {
+	uid string
+	at  time.Time // zero for a found link
+}
+
+// Resolve returns the Flyerbase uid for issuer and sub.
+func (r *LinkResolver) Resolve(ctx context.Context, issuer, sub string) (string, error) {
+	l := ProviderLink{Issuer: issuer, Subject: sub}
+	ttl := r.MissTTL
+	if ttl == 0 {
+		ttl = 10 * time.Second
+	}
+	r.mu.Lock()
+	h, ok := r.cache[l]
+	r.mu.Unlock()
+	if ok && (h.at.IsZero() || time.Since(h.at) < ttl) {
+		return h.uid, nil
+	}
+	h = linkHit{uid: sub, at: time.Now()}
+	ev, _, err := r.Dir.last(ctx, subject.AuthLink(r.Dir.Project, r.Dir.Env, issuer, sub))
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return "", err
+	default:
+		var ld linkData
+		if err := json.Unmarshal(ev.Data, &ld); err != nil || ld.UID == "" {
+			return "", fmt.Errorf("link %s: bad data", sub)
+		}
+		h = linkHit{uid: ld.UID}
+	}
+	limit := r.Max
+	if limit == 0 {
+		limit = 100_000
+	}
+	r.mu.Lock()
+	if r.cache == nil || len(r.cache) >= limit {
+		r.cache = map[ProviderLink]linkHit{}
+	}
+	r.cache[l] = h
+	r.mu.Unlock()
+	return h.uid, nil
 }
