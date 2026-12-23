@@ -1,0 +1,6 @@
+# The image signature policy that policy-controller (deploy/argocd/image-policy.yaml)
+# checks, in warn mode. See docs/supply-chain.md "Checks in the cluster".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flyerbase-images.yaml

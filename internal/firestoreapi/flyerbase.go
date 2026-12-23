@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -25,9 +24,10 @@ type fbClient struct {
 	// rt is the realtime gateway's base URL (/v1/listen).
 	rt   string
 	http *http.Client
-	// written is the highest version this proxy has committed. Reads wait
-	// for the projection to reach it, so a client reads its own writes as
-	// Firestore promises (Flyerbase's projection is asynchronous).
+	// written is the highest version this proxy has committed; it bounds
+	// read times. Reads are strong (the Data API waits for the projection
+	// to reach the log head), so a write through any replica is visible
+	// to the next read through any other, as Firestore promises.
 	written atomic.Uint64
 	// emulator maps the Firebase emulators' credentials: "Bearer owner"
 	// from Admin SDKs becomes an admin. Off, a token passes through as is.
@@ -89,7 +89,7 @@ type fbQuery struct {
 	Limit           int       `json:"limit,omitempty"`
 	StartAt         string    `json:"startAt,omitempty"`
 	StartAfter      string    `json:"startAfter,omitempty"`
-	MinVersion      uint64    `json:"minVersion,omitempty"`
+	Consistency     string    `json:"consistency,omitempty"`
 }
 
 // fbAggregation is one Data API aggregation (count, sum or avg).
@@ -227,11 +227,7 @@ func fbStatus(code int, msg string) error {
 
 // get reads a document; found is false when it does not exist.
 func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, err error) {
-	q := ""
-	if w := c.written.Load(); w > 0 {
-		q = "?minVersion=" + strconv.FormatUint(w, 10)
-	}
-	err = c.do(ctx, http.MethodGet, "/v1/documents/"+path+q, nil, &d)
+	err = c.do(ctx, http.MethodGet, "/v1/documents/"+path+"?consistency=strong", nil, &d)
 	if status.Code(err) == codes.NotFound {
 		return fbDoc{Path: path}, false, nil
 	}
@@ -269,7 +265,7 @@ func (c *fbClient) aggregate(ctx context.Context, q fbQuery, aggs []fbAggregatio
 }
 
 func (c *fbClient) query(ctx context.Context, q fbQuery) (fbQueryResult, error) {
-	q.MinVersion = c.written.Load()
+	q.Consistency = "strong"
 	var res fbQueryResult
 	err := c.do(ctx, http.MethodPost, "/v1/query", q, &res)
 	return res, err
