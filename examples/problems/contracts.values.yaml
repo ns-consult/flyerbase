@@ -1,0 +1,833 @@
+data:
+  governance:
+    handins:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    holders:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    leases:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    locks:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    problems:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    releases:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    specs:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    tasks:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+    verdicts:
+      purpose:
+      - shared-problems
+      sensitivity: internal
+  indexes: |
+    {
+      "indexes": [
+        {
+          "collectionGroup": "handins",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "task",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "handins",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "author",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "leases",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "holder",
+              "order": "ASCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "locks",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "task",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "releases",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "task",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "specs",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "task",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "tasks",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "problem",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "status",
+              "order": "ASCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "verdicts",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "task",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "verdicts",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "handin",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        }
+      ]
+    }
+  types:
+    handins: Handin
+    holders: Holder
+    leases: Lease
+    locks: Lock
+    problems: Problem
+    releases: Release
+    specs: Spec
+    tasks: Task
+    verdicts: Verdict
+realtime:
+  enabled: true
+rules:
+  files:
+    handins.cedar: |
+      // Hand-ins: attempts at a task. Private to their author (or the house
+      // agent that made one) and the checker until the checker marks them
+      // verified; then every member may read them.
+
+      @id("handin-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Handin
+      )
+      when {
+        (resource has author && resource.author == principal) ||
+        ((resource has verified && resource.verified) &&
+         (resource.problem.owner == principal || resource.problem.members.contains(principal)))
+      };
+
+      @id("agent-read-handin")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Handin
+      )
+      when {
+        principal.scopes.contains("problems:read") &&
+        (principal has onBehalfOf ||
+         (resource.problem.houseAgents.contains(principal) &&
+          ((resource has agent && resource.agent == principal) ||
+           (resource has verified && resource.verified))))
+      };
+
+      // A member hands in under their own name, for an open task.
+      @id("handin-create-member")
+      permit (
+        principal is User,
+        action == Action::"create",
+        resource is Handin
+      )
+      when {
+        (resource.problem.owner == principal || resource.problem.members.contains(principal)) &&
+        resource has author && resource.author == principal &&
+        resource.task.problem == resource.problem && resource.task.status == "open"
+      };
+
+      // An agent hands in and names itself. For a person, the person is the
+      // author (handin-create-member applies to them too); a house agent's
+      // hand-in has no author.
+      @id("agent-create-handin")
+      permit (
+        principal is Agent,
+        action == Action::"create",
+        resource is Handin
+      )
+      when {
+        principal.scopes.contains("problems:handin") &&
+        resource has agent && resource.agent == principal &&
+        resource.task.problem == resource.problem && resource.task.status == "open" &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("house-agent-handin-has-no-author")
+      forbid (
+        principal is Agent,
+        action == Action::"create",
+        resource is Handin
+      )
+      when { !(principal has onBehalfOf) && resource has author };
+
+      // Nobody hands in something already verified.
+      @id("handin-born-unverified")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Handin
+      )
+      when { resource has verified };
+
+      // Only the checker changes a hand-in, and only to mark it verified.
+      @id("handin-checker-update")
+      permit (
+        principal is Workload,
+        action == Action::"update",
+        resource is Handin
+      )
+      when { principal.roles.contains("checker") };
+
+      @id("handin-checker-only")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Handin
+      )
+      unless { principal is Workload && principal.roles.contains("checker") };
+
+      @id("handin-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Handin
+      )
+      unless { context has updateMask && ["verified"].containsAll(context.updateMask) };
+
+      @id("handin-no-delete")
+      forbid (
+        principal,
+        action == Action::"delete",
+        resource is Handin
+      );
+    holders.cedar: |
+      // Holders: how many leases a person has on a problem. held = claimed -
+      // released. The desk bumps claimed by one in the same transaction as each
+      // lease, so a forbid on the old count caps what anyone holds. The limit
+      // is the problem's maxLeases, or 5.
+
+      @id("holder-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Holder
+      )
+      when { resource.holder == principal || resource.problem.owner == principal };
+
+      @id("holder-desk-write")
+      permit (
+        principal is Workload,
+        action in [Action::"create", Action::"update"],
+        resource is Holder
+      )
+      when { principal.roles.contains("desk") };
+
+      @id("holder-desk-only")
+      forbid (
+        principal,
+        action in [Action::"create", Action::"update", Action::"delete"],
+        resource is Holder
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      @id("holder-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Holder
+      )
+      unless { context has updateMask && ["claimed", "released"].containsAll(context.updateMask) };
+
+      // A new holder starts at no more than the limit.
+      @id("holder-cap-create")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Holder
+      )
+      unless {
+        resource.released >= 0 && resource.claimed >= resource.released &&
+        resource.claimed - resource.released <=
+          (if resource.problem has maxLeases then resource.problem.maxLeases else 5)
+      };
+
+      // No new claim while a person already holds the limit.
+      @id("holder-cap")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Holder
+      )
+      when {
+        context has updateMask && context.updateMask.contains("claimed") &&
+        resource.claimed - resource.released >=
+          (if resource.problem has maxLeases then resource.problem.maxLeases else 5)
+      };
+    leases.cedar: |
+      // Leases: who works a task now. Only the desk writes them, one per task
+      // (the document id is the task's), together with the holder count.
+
+      @id("lease-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Lease
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal)
+      };
+
+      @id("agent-read-lease")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Lease
+      )
+      when {
+        principal.scopes.contains("problems:read") &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("lease-desk-write")
+      permit (
+        principal is Workload,
+        action in [Action::"create", Action::"update", Action::"delete"],
+        resource is Lease
+      )
+      when { principal.roles.contains("desk") };
+
+      @id("lease-desk-only")
+      forbid (
+        principal,
+        action in [Action::"create", Action::"update", Action::"delete"],
+        resource is Lease
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // Heartbeats move the expiry; the holder and task stay.
+      @id("lease-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Lease
+      )
+      unless { context has updateMask && ["expiresAt", "heartbeatAt"].containsAll(context.updateMask) };
+    locks.cedar: |
+      // Locks: a person's yes to one exact spec version. The person must be one
+      // of the problem's lockers and must not be the spec's writer, who is also
+      // the person whose agent wrote it (see specs.cedar).
+
+      @id("lock-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Lock
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal)
+      };
+
+      @id("lock-create")
+      permit (
+        principal is User,
+        action == Action::"create",
+        resource is Lock
+      )
+      when {
+        resource.by == principal &&
+        resource.problem.lockers.contains(principal) &&
+        resource.spec.problem == resource.problem &&
+        resource.spec.task == resource.task &&
+        resource.spec.hash == resource.specHash
+      };
+
+      @id("lock-not-own-spec")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Lock
+      )
+      when { resource.spec has writer && resource.spec.writer == principal };
+
+      // Locking is a person's act, never an agent's, not even one acting for a locker.
+      @id("lock-people-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Lock
+      )
+      unless { principal is User };
+
+      @id("agent-read-lock")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Lock
+      )
+      when {
+        principal.scopes.contains("problems:read") &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      // A lock stays as the record of what was agreed.
+      @id("lock-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Lock
+      );
+    problems.cedar: |
+      // Problems, and the rules that hold on every problem document.
+
+      // Members and the owner read the problem.
+      @id("problem-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Problem
+      )
+      when { resource.owner == principal || resource.members.contains(principal) };
+
+      // A signed-in person opens a problem as its owner.
+      @id("problem-create")
+      permit (
+        principal is User,
+        action == Action::"create",
+        resource is Problem
+      )
+      when { principal.emailVerified && resource.owner == principal };
+
+      // The owner edits who takes part and the lease limit, never the owner.
+      @id("problem-update-owner")
+      permit (
+        principal is User,
+        action == Action::"update",
+        resource is Problem
+      )
+      when { resource.owner == principal };
+
+      @id("problem-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Problem
+      )
+      unless {
+        context has updateMask &&
+        ["title", "description", "members", "lockers", "houseAgents", "maxLeases"].containsAll(context.updateMask)
+      };
+
+      // An agent reads a problem with the read scope, either for a person (who
+      // must be able to read it too) or as one of the problem's house agents.
+      @id("agent-read-problem")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Problem
+      )
+      when {
+        principal.scopes.contains("problems:read") &&
+        (principal has onBehalfOf || resource.houseAgents.contains(principal))
+      };
+
+      // The desk and the checker read every problem document.
+      @id("service-read")
+      permit (
+        principal is Workload,
+        action in [Action::"get", Action::"list"],
+        resource
+      )
+      when { principal.roles.contains("desk") || principal.roles.contains("checker") };
+
+      // Loop and depth control: no agent acts more than three agents deep.
+      @id("agent-hop-limit")
+      forbid (
+        principal is Agent,
+        action,
+        resource
+      )
+      when { principal.hops > 3 };
+
+      // Agents never delete.
+      @id("agent-no-delete")
+      forbid (
+        principal is Agent,
+        action == Action::"delete",
+        resource
+      );
+    releases.cedar: |
+      // Releases: a lease given back or expired, and why. The desk writes them
+      // with the holder's released count; they are never changed.
+
+      @id("release-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Release
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal)
+      };
+
+      @id("release-desk-create")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Release
+      )
+      when { principal.roles.contains("desk") };
+
+      @id("release-desk-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Release
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      @id("release-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Release
+      );
+    specs.cedar: |
+      // Specs: versions of a task's tests. Create-only, so a spec someone has
+      // locked cannot be edited; a new version is a new spec and needs its own lock.
+
+      @id("spec-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Spec
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal)
+      };
+
+      // A member writes a spec under their own name, for an open task of the
+      // same problem.
+      @id("spec-create-member")
+      permit (
+        principal is User,
+        action == Action::"create",
+        resource is Spec
+      )
+      when {
+        (resource.problem.owner == principal || resource.problem.members.contains(principal)) &&
+        resource has writer && resource.writer == principal &&
+        resource.task.problem == resource.problem && resource.task.status == "open"
+      };
+
+      // An agent drafts a spec and names itself on it. For a person, that
+      // person must be the writer (spec-create-member applies to them too). A
+      // house agent's spec has no writer.
+      @id("agent-create-spec")
+      permit (
+        principal is Agent,
+        action == Action::"create",
+        resource is Spec
+      )
+      when {
+        principal.scopes.contains("problems:spec") &&
+        resource has agent && resource.agent == principal &&
+        resource.task.problem == resource.problem && resource.task.status == "open" &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("house-agent-spec-has-no-writer")
+      forbid (
+        principal is Agent,
+        action == Action::"create",
+        resource is Spec
+      )
+      when { !(principal has onBehalfOf) && resource has writer };
+
+      @id("agent-read-spec")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Spec
+      )
+      when {
+        principal.scopes.contains("problems:read") &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("spec-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Spec
+      );
+    tasks.cedar: |
+      // Tasks: small, checkable pieces of a problem.
+
+      @id("task-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Task
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal)
+      };
+
+      // The owner splits the problem into open tasks.
+      @id("task-create-owner")
+      permit (
+        principal is User,
+        action == Action::"create",
+        resource is Task
+      )
+      when { resource.problem.owner == principal && resource.status == "open" };
+
+      // A lead agent plans tasks: for the owner, or as a house agent.
+      @id("agent-plan-task")
+      permit (
+        principal is Agent,
+        action == Action::"create",
+        resource is Task
+      )
+      when {
+        principal.scopes.contains("problems:plan") && resource.status == "open" &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("agent-read-task")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Task
+      )
+      when {
+        principal.scopes.contains("problems:read") &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      // The owner renames or closes a task; the desk and checker mark it done.
+      @id("task-update-owner")
+      permit (
+        principal is User,
+        action == Action::"update",
+        resource is Task
+      )
+      when { resource.problem.owner == principal };
+
+      @id("task-update-service")
+      permit (
+        principal is Workload,
+        action == Action::"update",
+        resource is Task
+      )
+      when { principal.roles.contains("desk") || principal.roles.contains("checker") };
+
+      // A task's statement and problem never change: a changed task is a new task.
+      @id("task-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Task
+      )
+      unless { context has updateMask && ["title", "status"].containsAll(context.updateMask) };
+    verdicts.cedar: |
+      // Verdicts: the checker's decision on one hand-in. Only the checker's
+      // service principal writes them, and nobody changes them.
+
+      @id("verdict-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Verdict
+      )
+      when {
+        (resource has author && resource.author == principal) ||
+        (resource.outcome == "pass" &&
+         (resource.problem.owner == principal || resource.problem.members.contains(principal)))
+      };
+
+      @id("agent-read-verdict")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Verdict
+      )
+      when {
+        principal.scopes.contains("problems:read") &&
+        (principal has onBehalfOf ||
+         (resource.problem.houseAgents.contains(principal) &&
+          ((resource has agent && resource.agent == principal) || resource.outcome == "pass")))
+      };
+
+      // The verdict must match the hand-in it judges and the spec it was checked against.
+      @id("verdict-checker-create")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Verdict
+      )
+      when {
+        principal.roles.contains("checker") &&
+        resource.handin.task == resource.task &&
+        resource.handin.problem == resource.problem &&
+        resource.handin.specHash == resource.specHash
+      };
+
+      @id("verdict-checker-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Verdict
+      )
+      unless { principal is Workload && principal.roles.contains("checker") };
+
+      @id("verdict-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Verdict
+      );
+x-contracts:
+- collection: handins
+  name: handins
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: holders
+  name: holders
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: leases
+  name: leases
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: locks
+  name: locks
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: problems
+  name: problems
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: releases
+  name: releases
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: specs
+  name: specs
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: tasks
+  name: tasks
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
+- collection: verdicts
+  name: verdicts
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: internal
