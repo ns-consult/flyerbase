@@ -13,11 +13,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
+	"github.com/ns-consult/flyerbase/internal/archive/lakehouse"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
@@ -39,6 +42,9 @@ type Eraser struct {
 	// until it holds the erased event too.
 	Archive archive.Store
 	Prefix  string
+	// Table, when set, is the archive's Iceberg table: rewritten segments
+	// replace their data file there (RewriteArchive).
+	Table *lakehouse.Table
 	// Timeout bounds the wait for readers (default 5 minutes); Poll is how
 	// often it checks (default 1 second).
 	Timeout, Poll time.Duration
@@ -56,6 +62,10 @@ type Result struct {
 	Erased bool
 	// Removed is how many earlier events were secure-deleted.
 	Removed int
+	// Stream, Subject and ErasedSeq locate the erased event, for
+	// RewriteArchive; ErasedSeq is 0 when the path holds none.
+	Stream, Subject string
+	ErasedSeq       uint64
 }
 
 // Erase erases the document at path: it appends document.v1.erased if the
@@ -89,6 +99,7 @@ func (e *Eraser) Erase(ctx context.Context, path string) (Result, error) {
 	if t, _ := eventType(last.Data); t != event.DocumentErased {
 		return res, fmt.Errorf("erasure: %s was written again after it was erased; erase it again", path)
 	}
+	res.Stream, res.Subject, res.ErasedSeq = stream, subj, last.Sequence
 	if err := e.waitForReaders(ctx, s, stream, last.Sequence); err != nil {
 		return res, err
 	}
@@ -208,4 +219,49 @@ func eventType(data []byte) (string, error) {
 	}
 	err := json.Unmarshal(data, &ev)
 	return ev.Type, err
+}
+
+// RewriteArchive rewrites the archive segments that hold events erased
+// documents had before their erased event (ADR-0014, section 4): each
+// such segment is written again without them, replaces its data file in
+// the Iceberg table if there is one, and the old object is deleted. It
+// reads each stream's segments once for all of results and returns how
+// many archived events went. Without a rewritable archive it does nothing.
+func (e *Eraser) RewriteArchive(ctx context.Context, results []Result) (int, error) {
+	st, ok := e.Archive.(archive.RewriteStore)
+	if !ok {
+		return 0, nil
+	}
+	erased := map[string]map[string]uint64{} // stream -> subject -> erased seq
+	upTo := map[string]uint64{}
+	for _, r := range results {
+		if r.ErasedSeq == 0 {
+			continue
+		}
+		if erased[r.Stream] == nil {
+			erased[r.Stream] = map[string]uint64{}
+		}
+		erased[r.Stream][r.Subject] = r.ErasedSeq
+		upTo[r.Stream] = max(upTo[r.Stream], r.ErasedSeq-1)
+	}
+	var swap func(ctx context.Context, old, next archive.Segment) error
+	if e.Table != nil {
+		swap = func(ctx context.Context, old, next archive.Segment) error {
+			return e.Table.Replace(ctx, old.Key, next.Key)
+		}
+	}
+	n := 0
+	for _, stream := range slices.Sorted(maps.Keys(erased)) {
+		subs := erased[stream]
+		drop := func(r archive.Record) bool {
+			seq, ok := subs[r.Subject]
+			return ok && uint64(r.Seq) < seq
+		}
+		k, err := archive.RewriteStream(ctx, st, e.Prefix, stream, upTo[stream], drop, swap)
+		n += k
+		if err != nil {
+			return n, fmt.Errorf("archive %s: %w", stream, err)
+		}
+	}
+	return n, nil
 }

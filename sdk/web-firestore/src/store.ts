@@ -1,7 +1,7 @@
 // The data surface an app's seam module codes against. @flyerbase/web's
 // Flyerbase client satisfies it as is, and firestoreAdapter provides it over
 // firebase/firestore, so call sites stay the same while a slice moves.
-import type { Data, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
+import type { Data, FilterShape, Unsubscribe, WhereOp, WriteOptions } from "@flyerbase/web";
 
 export type { Data, Unsubscribe, WhereOp, WriteOptions };
 
@@ -57,6 +57,8 @@ export interface DocRef {
 
 export interface QueryRef {
   where(field: string, op: WhereOp, value: unknown): QueryRef;
+  /** A filter from @flyerbase/web's or(), and() or filter(). */
+  where(f: FilterShape): QueryRef;
   orderBy(field: string, direction?: "asc" | "desc"): QueryRef;
   limit(n: number): QueryRef;
   startAfter(cursor: string): QueryRef;

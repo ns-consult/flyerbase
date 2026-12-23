@@ -102,6 +102,18 @@ func TestQuery(t *testing.T) {
 			[]string{"cities/dc", "cities/la", "cities/sf", "cities/tok", "cities/ab"}},
 		{"subcollection", query.Query{Collection: "cities/sf/landmarks"}, []string{"cities/sf/landmarks/gg"}},
 		{"limit", query.Query{Collection: "cities", Limit: 2}, []string{"cities/ab", "cities/bj"}},
+		{"or", query.Query{Collection: "cities", Where: []query.Filter{{Or: []query.Filter{f("state", "==", "TX"), f("capital", "==", true)}}}},
+			[]string{"cities/ab", "cities/bj"}},
+		{"or with a range orders by it", query.Query{Collection: "cities", Where: []query.Filter{{Or: []query.Filter{f("state", "==", "CA"), f("pop", "<", 700000)}}}},
+			[]string{"cities/ab", "cities/dc", "cities/sf", "cities/la"}},
+		{"document id in", query.Query{Collection: "cities", Where: []query.Filter{f("__name__", "in", []any{"tok", "cities/dc", "other/x"})}},
+			[]string{"cities/dc", "cities/tok"}},
+		{"document id range", query.Query{Collection: "cities", Where: []query.Filter{f("__name__", ">=", "la")}},
+			[]string{"cities/la", "cities/sf", "cities/tok"}},
+		{"order by document id desc", query.Query{Collection: "cities", Limit: 3, OrderBy: []query.Order{desc("__name__")}},
+			[]string{"cities/tok", "cities/sf", "cities/la"}},
+		{"group by document path", query.Query{CollectionGroup: "landmarks", Where: []query.Filter{f("__name__", "==", "cities/sf/landmarks/gg")}},
+			[]string{"cities/sf/landmarks/gg"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -126,6 +138,8 @@ func TestQueryPaging(t *testing.T) {
 		nil,
 		{{Field: "pop", Direction: "desc"}},
 		{{Field: "state"}, {Field: "pop", Direction: "desc"}},
+		{{Field: "__name__", Direction: "desc"}},
+		{{Field: "state"}, {Field: "__name__", Direction: "desc"}},
 	} {
 		q := query.Query{Collection: "cities", OrderBy: ord}
 		full, err := st.Query(ctx, q, nil)
@@ -187,6 +201,12 @@ func TestMatchAgreesWithSQL(t *testing.T) {
 		f("state", "not-in", []any{"CA"}), f("tags", "array-contains", "west"), f("tags", "array-contains-any", []any{"east", "asia"}),
 		f("capital", "==", true), f("pop", "==", 690000), f("pop", ">=", 125000.5), f("meta", "==", map[string]any{"rank": 3.0}),
 		f("tags", "==", []any{"west"}), f("missing", "!=", 1),
+		f("__name__", "==", "sf"), f("__name__", ">", "cities/dc"), f("__name__", "<=", "cities/la"),
+		f("__name__", "in", []any{"la", "cities/tok", "other/x"}), f("__name__", "not-in", []any{"sf"}), f("__name__", "!=", "cities/sf"),
+		{Or: []query.Filter{f("state", "==", "CA"), f("pop", ">", 1000000)}},
+		{Or: []query.Filter{f("state", "==", nil), {And: []query.Filter{f("tags", "array-contains", "west"), f("meta.rank", ">", 1)}}}},
+		{Or: []query.Filter{f("__name__", "==", "bj"), f("name", ">=", "T"), f("tags", "array-contains-any", []any{"asia"})}},
+		{And: []query.Filter{{Or: []query.Filter{f("state", "==", "CA"), f("state", "==", "TX")}}, {Or: []query.Filter{f("pop", "<", 1000000), f("capital", "==", true)}}}},
 	}
 	var all []map[string]any
 	var allPaths []string
@@ -210,7 +230,7 @@ func TestMatchAgreesWithSQL(t *testing.T) {
 		n, _ := q.Normalize()
 		var goPaths []string
 		for i, d := range all {
-			if query.Match(n, d) {
+			if query.Match(n, allPaths[i], d) {
 				goPaths = append(goPaths, allPaths[i])
 			}
 		}
@@ -240,6 +260,8 @@ func TestCompareAgreesWithSQL(t *testing.T) {
 		{{Field: "state"}, {Field: "name", Direction: "desc"}},
 		{{Field: "capital", Direction: "desc"}, {Field: "pop"}},
 		{{Field: "meta.rank"}},
+		{{Field: "__name__", Direction: "desc"}},
+		{{Field: "pop"}, {Field: "__name__", Direction: "desc"}},
 	}
 	for _, ob := range orders {
 		q, err := query.Query{Collection: "cities", OrderBy: ob}.Normalize()
@@ -253,7 +275,7 @@ func TestCompareAgreesWithSQL(t *testing.T) {
 		want := paths(r)
 		var got []string
 		for p, d := range docs {
-			if query.Match(q, d) {
+			if query.Match(q, p, d) {
 				got = append(got, p)
 			}
 		}
