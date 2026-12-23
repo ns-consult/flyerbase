@@ -27,6 +27,18 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "consistency",
+            "in": "query",
+            "description": "strong waits until the projection has applied every write committed before the read, from any replica; eventual (the default) reads the projection as it is.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "eventual",
+                "strong"
+              ]
+            }
           }
         ],
         "responses": {
@@ -1043,6 +1055,14 @@
           },
           "minVersion": {
             "$ref": "#/components/schemas/Version"
+          },
+          "consistency": {
+            "type": "string",
+            "enum": [
+              "eventual",
+              "strong"
+            ],
+            "description": "strong waits until the projection has applied every write committed before the query, from any replica; eventual (the default) reads the projection as it is."
           }
         },
         "oneOf": [
@@ -1164,6 +1184,14 @@
           },
           "minVersion": {
             "$ref": "#/components/schemas/Version"
+          },
+          "consistency": {
+            "type": "string",
+            "enum": [
+              "eventual",
+              "strong"
+            ],
+            "description": "strong waits until the projection has applied every write committed before the aggregation, from any replica; eventual (the default) reads the projection as it is."
           },
           "aggregations": {
             "type": "array",

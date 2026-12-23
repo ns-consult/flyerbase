@@ -25,7 +25,7 @@ type Client struct {
 	HTTP *http.Client
 	// Auth sets the request's credentials. Nil sends none, which the
 	// rules see as a signed-out visitor.
-	Auth func(*http.Request)
+	Auth func(*http.Request) error
 }
 
 // Error is a Data API refusal. A version conflict names the document
@@ -127,7 +127,9 @@ func (c Client) do(ctx context.Context, method, path string, in, out any) error 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.Auth != nil {
-		c.Auth(req)
+		if err := c.Auth(req); err != nil {
+			return err
+		}
 	}
 	hc := c.HTTP
 	if hc == nil {

@@ -31,7 +31,7 @@ import (
 func as(url string, c caller.Claims) Client {
 	b, _ := json.Marshal(c)
 	h := base64.RawURLEncoding.EncodeToString(b)
-	return Client{URL: url, Auth: func(r *http.Request) { r.Header.Set(dataapi.PayloadHeader, h) }}
+	return Client{URL: url, Auth: func(r *http.Request) error { r.Header.Set(dataapi.PayloadHeader, h); return nil }}
 }
 
 var (
@@ -610,8 +610,9 @@ func (w *world) snapshot(path string, version uint64) []byte {
 
 // The projection can be behind the log. A heartbeat that read an old
 // lease still lands; a lease that only looks lapsed in an old copy is
-// neither called lapsed nor handed out; and a holder count the projection
-// doesn't show yet still counts the next lease.
+// neither called lapsed nor handed out; a holder count the projection
+// doesn't show yet still counts the next lease; and a lease the projection
+// hasn't applied yet is found in the log.
 func TestStaleReads(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
@@ -658,8 +659,12 @@ func TestStaleReads(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if lag.served != 4 {
-		t.Fatalf("served %d old copies, want 4; not served: reads %v, queries %v", lag.served, keys(lag.gets), keys(lag.queries))
+	lag.gets["leases/t3"] = nil
+	if _, err := w.desk.Heartbeat(ctx, Caller{Person: "alice", Agent: "a2"}, "t3", "four"); err != nil {
+		t.Fatalf("a heartbeat on a lease the projection didn't show yet: %v", err)
+	}
+	if lag.served != 5 {
+		t.Fatalf("served %d old copies, want 5; not served: reads %v, queries %v", lag.served, keys(lag.gets), keys(lag.queries))
 	}
 }
 
@@ -669,4 +674,23 @@ func keys(m map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// SweepAll releases lapsed leases on every problem at once.
+func TestSweepAll(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.next(alice)
+	if _, err := w.desk.Next(ctx, Caller{Agent: "house"}, "pub"); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	w.waitFor(w.desk.Data, "leases", "problem", "pub", 1)
+	if n, err := w.desk.SweepAll(ctx); err != nil || n != 0 {
+		t.Fatalf("a sweep of live leases released %d, %v", n, err)
+	}
+	w.advance(DefaultLease)
+	if n, err := w.desk.SweepAll(ctx); err != nil || n != 2 {
+		t.Fatalf("sweep all released %d, %v; want both", n, err)
+	}
 }
