@@ -436,6 +436,37 @@ checker:
   nodeSelector: {}
   tolerations: []
 
+# The desk for shared problems (docs/problems.md, "The desk"):
+# flyerbase-desk hands out tasks over MCP at /mcp and serves the problem
+# page, the lock queue and the join page at /problems/, /locks/ and /join/.
+# Off by default. Needs the problems contracts in the Data API
+# (examples/problems/contracts.values.yaml), and the Auth API must list
+# system:serviceaccount:{namespace}:flyerbase-desk under workloads with the
+# desk role. No ingress: route the paths to publish to the flyerbase-desk
+# Service, never /metrics. Behind a proxy that strips a path prefix such as
+# /desk, the pages and their redirects still work.
+desk:
+  enabled: false
+  # Every replica sweeps; their sweeps don't conflict.
+  replicas: 1
+  # Time between sweeps that release lapsed leases.
+  sweep: 1m
+  # The Auth API's public URL, where the pages sign people in with Google
+  # and where join.txt has people sign their agents in. Empty: people paste
+  # a token on the pages, and there is no join.txt.
+  pageAuth: ""
+  # Google OAuth client ID for the pages' sign-in button. Needs pageAuth.
+  googleClientID: ""
+  # The desk's own public URL, such as https://console.example.com/desk:
+  # with pageAuth, the desk serves join.txt, which names it. Needs pageAuth.
+  publicURL: ""
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
 # Semantic memory (docs/agents.md): vector indexes built from the log and
 # embedded through the model gateway (modelgw.enabled). Each spec is
 # {collection, fields, model, dimensions}; changing one builds a new index

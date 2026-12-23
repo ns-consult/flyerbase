@@ -59,6 +59,10 @@ jobs:
           # in a file of its own so its pin can't conflict with theirs.
           - name: flyerbase-console
             values: deploy/demo/values-console.yaml
+          # The shared problems desk (docs/problems.md, "The desk"), in a
+          # file of its own too; the chart runs it once desk.enabled says.
+          - name: flyerbase-desk
+            values: deploy/demo/values-desk.yaml
           - name: flyerbase-firestore
             values: deploy/charts/flyerbase-env/values.yaml
     steps:

@@ -1,0 +1,112 @@
+{{- /*
+The desk for shared problems (docs/problems.md, "The desk", issue #342).
+flyerbase-desk hands out tasks and leases over MCP at /mcp, and serves the
+problem page, the lock queue and the join page at /problems/, /locks/ and
+/join/, with join.txt once desk.publicURL and desk.pageAuth are set. It
+reads and writes through the Data API with its own workload token, whose
+desk role the problems rules let write leases, holder counts and releases,
+so the Data API must load the problems contracts
+(examples/problems/contracts.values.yaml). It verifies callers' tokens
+against the Auth API's keys, and needs no NATS and no cloud credentials.
+No ingress here: route the paths to publish to the flyerbase-desk Service,
+and keep /metrics off them. The Auth API must list
+system:serviceaccount:{namespace}:flyerbase-desk under workloads with the
+desk role.
+*/}}
+{{- if .Values.desk.enabled }}
+{{- $ctx := dict "root" . "name" "flyerbase-desk" -}}
+{{- $authURL := .Values.auth.url | default .Values.auth.issuer }}
+{{- if and .Values.desk.publicURL (not .Values.desk.pageAuth) }}{{ fail "desk.publicURL is for join.txt, which needs desk.pageAuth too" }}{{ end -}}
+{{- if and .Values.desk.googleClientID (not .Values.desk.pageAuth) }}{{ fail "desk.googleClientID signs people in through desk.pageAuth: set it too" }}{{ end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flyerbase-desk
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+# The desk calls no Kubernetes API: its only token is the projected one the
+# Auth API exchanges.
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flyerbase-desk
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fb.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flyerbase-desk
+  labels:
+    {{- include "fb.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.desk.replicas }}
+  selector:
+    matchLabels:
+      {{- include "fb.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fb.labels" $ctx | nindent 8 }}
+      annotations:
+        {{- include "fb.scrape" "8080" | nindent 8 }}
+    spec:
+      serviceAccountName: flyerbase-desk
+      automountServiceAccountToken: false
+      {{- include "fb.podSecurity" . | nindent 6 }}
+      containers:
+        - name: desk
+          image: {{ include "fb.image" $ctx }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          args:
+            - -data=http://flyerbase-data:8080
+            - -auth={{ $authURL }}
+            - -sa-token=/var/run/secrets/flyerbase/token
+            - -project={{ .Values.project }}
+            - -env={{ .Values.env }}
+            {{- include "fb.authArgs" . | trim | nindent 12 }}
+            - -sweep={{ .Values.desk.sweep }}
+            {{- with .Values.desk.pageAuth }}
+            - -page-auth={{ . }}
+            {{- end }}
+            {{- with .Values.desk.googleClientID }}
+            - -page-google-client-id={{ . }}
+            {{- end }}
+            {{- with .Values.desk.publicURL }}
+            - -public-url={{ . }}
+            {{- end }}
+          env:
+            {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-desk") .) | trim | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.desk.resources | trim | nindent 12 }}
+          {{- include "fb.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - name: flyerbase-token
+              mountPath: /var/run/secrets/flyerbase
+              readOnly: true
+      volumes:
+        # The token the Auth API exchanges for the desk's own token.
+        - name: flyerbase-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: flyerbase-auth
+                  expirationSeconds: 3600
+                  path: token
+{{- end }}

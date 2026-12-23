@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
@@ -41,8 +43,22 @@ func TestParse(t *testing.T) {
 		}
 	}
 	c, err := parse([]string{"-issuer", "https://auth.example", "-auth", "http://flyerbase-auth:8080"})
-	if err != nil || c.lease != desk.DefaultLease || c.maxHold != desk.DefaultMaxHold || c.sweep != time.Minute || c.dataURL != "http://flyerbase-data:8080" {
+	if err != nil || c.lease != desk.DefaultLease || c.maxHold != desk.DefaultMaxHold || c.sweep != time.Minute || c.dataURL != "http://flyerbase-data:8080" ||
+		c.audience != "fb-demo-dev" {
 		t.Fatalf("defaults %+v, %v", c, err)
+	}
+	// The audience is the environment's, the one the Auth API mints tokens
+	// for, unless -audience names another.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-project", "flyer", "-env", "prod"}, "fb-flyer-prod"},
+		{[]string{"-project", "flyer", "-audience", "custom"}, "custom"},
+	} {
+		if c, err := parse(append([]string{"-trust-payload-header"}, tc.args...)); err != nil || c.audience != tc.want {
+			t.Errorf("%q: audience %q, %v; want %q", tc.args, c.audience, err, tc.want)
+		}
 	}
 }
 
@@ -124,6 +140,33 @@ func TestHandler(t *testing.T) {
 	}
 }
 
+// A page's address without its trailing slash goes on to the page,
+// relative to the address asked for, so the prefix of a desk served
+// under one, behind a proxy that strips it, stays: /desk/problems goes to
+// /desk/problems/, with its query.
+func TestPagesRedirectRelatively(t *testing.T) {
+	c, err := parse([]string{"-trust-payload-header"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := handler(c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}})
+	public, _ := url.Parse("https://console.example.com/desk/")
+	for in, want := range map[string]string{
+		"/locks": "/desk/locks/", "/problems?problem=roadmap": "/desk/problems/?problem=roadmap", "/join": "/desk/join/",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, in, nil))
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		if rec.Code != http.StatusFound || err != nil {
+			t.Fatalf("%s: %d to %q, %v", in, rec.Code, rec.Header().Get("Location"), err)
+		}
+		asked, _ := public.Parse(strings.TrimPrefix(in, "/"))
+		if got := asked.ResolveReference(loc); got.RequestURI() != want {
+			t.Errorf("%s through the /desk/ prefix: to %s, want %s", in, got.RequestURI(), want)
+		}
+	}
+}
+
 // With its public URL and the Auth API's, the desk serves join.txt with
 // both filled in from its flags, whatever Host a request names; without
 // them, a 404 that says what's missing.
@@ -192,4 +235,62 @@ func TestSweep(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// bearer sends a token with each request.
+type bearer string
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+string(b))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Signed-in calls are verified against the environment's audience by
+// default, the one the Auth API mints tokens for: a person's token for
+// fb-demo-dev is offered desk_confirm, and one for another environment is
+// turned away.
+func TestHandlerVerifiesTheEnvironmentsTokens(t *testing.T) {
+	ks, err := auth.EphemeralKeys("k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(ks.Public())
+	}))
+	t.Cleanup(jwks.Close)
+	c, err := parse([]string{"-issuer", jwks.URL, "-jwks", jwks.URL, "-auth", "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(handler(c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
+	t.Cleanup(srv.Close)
+	tools := func(audience string) (map[string]bool, error) {
+		is := &auth.Issuer{URL: jwks.URL, Audience: audience, Keys: ks, TTL: time.Minute}
+		tok, _, err := is.Mint(auth.Claims{Claims: jwt.Claims{Subject: "olivia"}, Kind: auth.KindUser})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(context.Background(),
+			&mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer(tok)}}, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = cs.Close() }()
+		res, err := cs.ListTools(context.Background(), nil)
+		if err != nil {
+			return nil, err
+		}
+		got := map[string]bool{}
+		for _, tl := range res.Tools {
+			got[tl.Name] = true
+		}
+		return got, nil
+	}
+	if got, err := tools("fb-demo-dev"); err != nil || !got[desk.ToolConfirm] {
+		t.Fatalf("a person signed in to this environment: tools %v, %v", got, err)
+	}
+	if got, err := tools("fb-demo-prod"); err == nil {
+		t.Fatalf("a token for another environment was let in: tools %v", got)
+	}
 }
