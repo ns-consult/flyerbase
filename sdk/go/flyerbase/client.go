@@ -36,6 +36,7 @@ func StaticToken(tok string) TokenSource {
 type Client struct {
 	url      string
 	realtime string
+	storage  string
 	token    TokenSource
 	http     *http.Client
 }
@@ -111,8 +112,14 @@ func (c *Client) do(ctx context.Context, method, path string, body any, header h
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	return c.send(req, out)
+}
+
+// send adds the token to req, sends it, and decodes a JSON answer into out
+// (if not nil). A status of 300 or more is an *Error.
+func (c *Client) send(req *http.Request, out any) error {
 	if c.token != nil {
-		tok, err := c.token(ctx)
+		tok, err := c.token(req.Context())
 		if err != nil {
 			return fmt.Errorf("flyerbase: token: %w", err)
 		}
