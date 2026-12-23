@@ -8,11 +8,18 @@ metadata:
     {{- include "fb.labels" $ctx | nindent 4 }}
 spec:
   selector:
+    {{- if .Values.realtime.embedded }}
+    # flyerbase-data serves the listeners (-realtime): routes and the
+    # Firestore endpoint keep this name.
+    {{- include "fb.selector" (dict "root" . "name" "flyerbase-data") | nindent 4 }}
+    {{- else }}
     {{- include "fb.selector" $ctx | nindent 4 }}
+    {{- end }}
   ports:
     - name: http
       port: 8080
       targetPort: http
+{{- if not .Values.realtime.embedded }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -131,6 +138,7 @@ spec:
         - type: Pods
           value: 1
           periodSeconds: 120
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
