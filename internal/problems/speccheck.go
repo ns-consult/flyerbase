@@ -529,7 +529,7 @@ func fakeCheck(name string, v *Verdict) (FakeCheck, *Finding) {
 		return fc, &Finding{Kind: FindFakePasses, Blocks: true, Subject: name,
 			Detail: fmt.Sprintf("Fake %s passes every gate, so the tests can be gamed this way.", name),
 			Fix:    "Add a test case the fake gets wrong, such as an input it doesn't special-case."}
-	case GateApply, GateScope:
+	case GateApply, GateScope, GateDependencies:
 		return fc, &Finding{Kind: FindFakeUntested, Subject: name,
 			Detail: fmt.Sprintf("Fake %s was refused by the %s gate before any test ran, so it doesn't test the tests.", name, fc.Gate),
 			Fix:    "Make the fake apply to the base and change only allowed paths."}

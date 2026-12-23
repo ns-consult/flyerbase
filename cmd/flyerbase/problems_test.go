@@ -322,6 +322,128 @@ func TestProblemsSpecCheckCmd(t *testing.T) {
 	}
 }
 
+const cliHiddenTest = `package calc
+
+import "testing"
+
+func TestDoubleLarge(t *testing.T) {
+	if Double(21) != 42 {
+		t.Fatalf("Double(21) = %d", Double(21))
+	}
+}
+`
+
+// holdoutFixture is problemsFixture with a holdout its spec pins. It
+// returns the repository, the spec and the holdout's file.
+func holdoutFixture(t *testing.T) (string, string, string) {
+	t.Helper()
+	repo, spec := problemsFixture(t)
+	dir := t.TempDir()
+	h := sha256.Sum256([]byte(cliHiddenTest))
+	holdout := fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTaskHoldout
+metadata:
+  name: fix-double
+spec:
+  files:
+  - path: calc/hidden_test.go
+    source: hidden/double_test.go
+    sha256: %s
+  tests:
+  - package: ./calc
+    tests: [TestDoubleLarge]
+`, hex.EncodeToString(h[:]))
+	for rel, body := range map[string]string{"holdout.yaml": holdout, "hidden/double_test.go": cliHiddenTest} {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := sha256.Sum256([]byte(holdout))
+	b = []byte(strings.Replace(string(b), "  tests:\n", "  tests:\n    holdout: "+hex.EncodeToString(pin[:])+"\n", 1))
+	if err := os.WriteFile(spec, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return repo, spec, filepath.Join(dir, "holdout.yaml")
+}
+
+func TestProblemsCheckHoldout(t *testing.T) {
+	repo, spec, holdout := holdoutFixture(t)
+	report := filepath.Join(t.TempDir(), "holdout.json")
+	check := func(body string, extra ...string) (problems.Verdict, string, error) {
+		t.Helper()
+		var out, errb bytes.Buffer
+		args := append([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-"}, extra...)
+		err := problemsCmd(args, strings.NewReader(diffFor(body)), &out, &errb)
+		var v problems.Verdict
+		if jerr := json.Unmarshal(out.Bytes(), &v); jerr != nil && err == nil {
+			t.Fatal(jerr, out.String())
+		}
+		if strings.Contains(out.String(), "TestDoubleLarge") || strings.Contains(errb.String(), "TestDoubleLarge") {
+			t.Errorf("the verdict or its summary names the hidden test: %s %s", out.String(), errb.String())
+		}
+		return v, errb.String(), err
+	}
+
+	// A fake that knows the locked test's input fails the hidden test.
+	v, summary, err := check("map[int]int{4: 8}[n]", "-holdout", holdout, "-holdout-report", report)
+	if !errors.Is(err, errHandInFailed) || v.Holdout == nil || !v.Holdout.Ran || v.Holdout.Passed {
+		t.Fatalf("a fake: %v %+v", err, v.Holdout)
+	}
+	if !strings.Contains(summary, "holdout       failed: a hidden test didn't pass") {
+		t.Errorf("summary %q", summary)
+	}
+	var r problems.HoldoutReport
+	b, rerr := os.ReadFile(report)
+	if rerr != nil || json.Unmarshal(b, &r) != nil || r.Passed || len(r.Tests) != 1 || r.Tests[0].Test != "TestDoubleLarge" ||
+		!strings.Contains(r.Tests[0].Output, "Double(21) = 0") {
+		t.Fatalf("the report %s: %v", b, rerr)
+	}
+	if fi, err := os.Stat(report); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the report's mode: %v %v", fi.Mode(), err)
+	}
+
+	// A fix passes them; a stale report is replaced, and keeps its mode.
+	if err := os.Chmod(report, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err := check("2 * n", "-holdout", holdout, "-holdout-report", report); err != nil || !v.Passed || !v.Holdout.Passed {
+		t.Fatalf("a fix: %v %+v", err, v.Holdout)
+	}
+	if b, _ := os.ReadFile(report); json.Unmarshal(b, &r) != nil || !r.Passed {
+		t.Fatalf("the fix's report %s", b)
+	}
+	if fi, _ := os.Stat(report); fi.Mode().Perm() != 0o600 {
+		t.Errorf("a stale report's mode stayed %v", fi.Mode())
+	}
+
+	// A wrong hand-in spends no hidden run, and its report says so.
+	if _, _, err := check("n + 1", "-holdout", holdout, "-holdout-report", report); !errors.Is(err, errHandInFailed) {
+		t.Fatalf("a wrong hand-in: %v", err)
+	}
+	if b, _ := os.ReadFile(report); strings.TrimSpace(string(b)) != "null" {
+		t.Errorf("a wrong hand-in's report %s", b)
+	}
+
+	// Without the holdout, the fake passes what a contributor can check.
+	if v, _, err := check("map[int]int{4: 8}[n]"); err != nil || !v.Passed || v.Holdout == nil || v.Holdout.Ran {
+		t.Fatalf("without the holdout: %v %+v", err, v.Holdout)
+	}
+	if _, _, err := check("2 * n", "-holdout-report", report); err == nil || !strings.Contains(err.Error(), "-holdout-report needs -holdout") {
+		t.Errorf("a report without a holdout: %v", err)
+	}
+	if _, _, err := check("2 * n", "-holdout", holdout+".missing"); err == nil {
+		t.Error("a missing holdout file")
+	}
+}
+
 // -attack runs a lock assistant's fakes too, and puts its flags on the
 // card, each with its fix.
 func TestProblemsSpecCheckAttack(t *testing.T) {

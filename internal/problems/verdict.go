@@ -4,10 +4,12 @@ import "time"
 
 // Gate names, in the order a check runs them.
 const (
-	GateApply       = "apply"
-	GateScope       = "scope"
-	GateMustPass    = "must-pass"
-	GateKeepPassing = "keep-passing"
+	GateApply        = "apply"
+	GateScope        = "scope"
+	GateDependencies = "dependencies"
+	GateMustPass     = "must-pass"
+	GateKeepPassing  = "keep-passing"
+	GateHoldout      = "holdout"
 )
 
 // Verdict is the outcome of checking one hand-in against one task. It
@@ -32,10 +34,16 @@ type Verdict struct {
 	// Tests are the results of the tests that must pass.
 	Tests []TestResult `json:"tests,omitempty"`
 	// FailedPackages failed for some reason other than a must-pass test.
-	FailedPackages []string  `json:"failedPackages,omitempty"`
-	Runner         Runner    `json:"runner"`
-	Started        time.Time `json:"started"`
-	Finished       time.Time `json:"finished"`
+	FailedPackages []string `json:"failedPackages,omitempty"`
+	// Holdout is the spec's pinned holdout, when it pins one: whether the
+	// check ran its hidden tests and whether they passed. Which tests ran
+	// and what they printed are only in HoldoutReport.
+	Holdout  *HoldoutDigest `json:"holdout,omitempty"`
+	Runner   Runner         `json:"runner"`
+	Started  time.Time      `json:"started"`
+	Finished time.Time      `json:"finished"`
+
+	hidden *HoldoutReport
 }
 
 // PatchDigest identifies a hand-in and lists what it changes.

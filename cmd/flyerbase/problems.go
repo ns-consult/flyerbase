@@ -23,9 +23,10 @@ check checks a hand-in to a shared problem's task against the task's locked
 spec. The hand-in is a git diff (-patch, - for stdin) or a commit (-head,
 taken as its change since its merge base with the base). The checker
 applies it to a clean checkout of the base, refuses changes outside the
-task's allowed paths, to protected paths, symlinks and submodules, copies
-the locked tests in, and runs go test without module downloads and with a
-scrubbed environment. Run go mod download first. See docs/problems.md.
+task's allowed paths, to protected paths, symlinks and submodules, and
+dependency changes the task doesn't allow, copies the locked tests in, and
+runs go test without module downloads and with a scrubbed environment. Run
+go mod download first. See docs/problems.md.
 
 Flags:
   -spec FILE     the task spec (required)
@@ -36,6 +37,11 @@ Flags:
   -env K=V       add a variable to the tests' environment (repeatable)
   -runner KIND   recorded in the verdict: local (default), ci or sandbox
   -protect GLOB  a path no hand-in may change, on top of the spec's (repeatable)
+  -holdout FILE  the spec's pinned holdout: hidden tests that run, in a fresh
+                 checkout, once every other gate passed
+  -holdout-report FILE
+                 write which hidden tests ran and what they printed there;
+                 the verdict only says whether they passed. Needs -holdout
   -out FILE      write the verdict there instead of stdout
   -markdown FILE add a Markdown summary of the verdict to FILE, such as
                  $GITHUB_STEP_SUMMARY
@@ -112,6 +118,8 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	out := fs.String("out", "", "verdict file")
 	markdown := fs.String("markdown", "", "file to add a Markdown summary to")
 	annotate := fs.Bool("annotate", false, "print GitHub Actions errors for failed gates")
+	holdout := fs.String("holdout", "", "the spec's pinned holdout")
+	holdoutReport := fs.String("holdout-report", "", "file for the hidden tests' results")
 	var protect []string
 	fs.Func("protect", "a path no hand-in may change (repeatable)", func(s string) error {
 		protect = append(protect, s)
@@ -130,14 +138,23 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		return errors.New("give one of -patch and -head")
 	case *annotate && *out == "":
 		return errors.New("-annotate prints on stdout, so give -out for the verdict")
+	case *holdoutReport != "" && *holdout == "":
+		return errors.New("-holdout-report needs -holdout")
 	}
 	switch *runner {
 	case "local", "ci", "sandbox":
 	default:
 		return fmt.Errorf("-runner %q: want local, ci or sandbox", *runner)
 	}
-	v, err := runCheck(stdin, problems.Input{Repo: *repo, Base: *base, Head: *head, Runner: *runner, Protected: protect},
-		*specFile, *patchFile, *env)
+	in := problems.Input{Repo: *repo, Base: *base, Head: *head, Runner: *runner, Protected: protect}
+	if *holdout != "" {
+		h, err := problems.LoadHoldout(*holdout)
+		if err != nil {
+			return err
+		}
+		in.Holdout = &h
+	}
+	v, err := runCheck(stdin, in, *specFile, *patchFile, *env)
 	if err != nil {
 		// Say why where CI shows it, then fail as before.
 		if *markdown != "" {
@@ -147,6 +164,20 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 			_, _ = fmt.Fprintln(stdout, problems.AnnotationError(err))
 		}
 		return err
+	}
+	if *holdoutReport != "" {
+		// Written even when the hidden tests didn't run, so a stale
+		// report never stands for this check.
+		b, err := json.MarshalIndent(v.HoldoutReport(), "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(*holdoutReport, append(b, '\n'), 0o600); err != nil {
+			return err
+		}
+		if err := os.Chmod(*holdoutReport, 0o600); err != nil { // WriteFile keeps an old file's mode
+			return err
+		}
 	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
