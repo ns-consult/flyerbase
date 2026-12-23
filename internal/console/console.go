@@ -55,6 +55,9 @@ type Server struct {
 	Budget modelgw.BudgetStore
 	// Kube lists Deployments and Functions; nil hides service health.
 	Kube dynamic.Interface
+	// Stopping, when closed, ends the live feeds, which would go on for as
+	// long as a page is open. Nil never does.
+	Stopping <-chan struct{}
 	// History is how many of the latest agent events a swarm page reads to
 	// build its session list. Zero means 2000.
 	History int
@@ -831,6 +834,8 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.Stopping:
+			return // the browser connects again
 		case <-ping.C:
 			_, _ = fmt.Fprint(w, ": ping\n\n")
 			fl.Flush()

@@ -48,6 +48,7 @@ spec:
       labels:
         app: seaweedfs
     spec:
+      enableServiceLinks: false # see fb.podSecurity in the chart
       containers:
         - name: seaweedfs
           image: chrislusf/seaweedfs:4.58

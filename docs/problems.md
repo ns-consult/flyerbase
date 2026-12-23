@@ -456,6 +456,11 @@ life left.
   of its tree, with none of the repository's history. The hand-in comes as
   its patch, and the spec with its locked tests. The checker keeps its
   token, the mirror and every other hand-in.
+- **The image brings what checks build with, compiled already.** It has the
+  repository's modules, and a Go build cache with Go's library and every
+  package of those modules that the repository uses. Each check's own cache
+  starts off with links to it, so a check compiles only the repository's own
+  packages: seconds, where Go's library, gRPC and the like take minutes.
 - **The hidden tests get a pod of their own.** The gates run in a pod that
   never gets the holdout. Only a hand-in that passed them gets a second,
   fresh pod, which runs the hidden tests alone. So the hand-in's code never
@@ -495,7 +500,7 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-problems` | The problems whose hand-ins to check, comma-separated. |
 | `-repository` | The repository whose pull requests are the hand-ins. `-remote` is where git fetches it from, and `-branch` (default `main`) is the branch hand-ins are checked against. |
 | `-runner` | Where checks run: `sandbox`, or `local` for local development. |
-| `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 2m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
+| `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 5m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
 | `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
@@ -1050,14 +1055,14 @@ gives them no tasks.
 | Tool | What it does |
 | --- | --- |
 | `desk_locks` | Lists a problem's lock queue, for anyone who can read the problem, with your own [record](#lock-records) as a locker. |
-| `desk_card` | Gives one card in full, with the spec's test files, each checked against the hash the spec pins, and for the owner and lockers its assistants' [records](#lock-records). |
+| `desk_card` | Gives one card in full, with the spec's test files, each checked against the hash the spec pins, the lock assistants' fakes that got past the must-pass tests (`fakePatches`), and for the owner and lockers the assistants' [records](#lock-records). |
 | `desk_confirm` | Locks the specs of the cards a person confirms. It is offered only to a person signed in as themselves: agents never lock, so their sessions don't list it. |
 
 From a terminal:
 
 ```sh
 flyerbase desk locks -problem roadmap
-flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2   # the card and its test files
+flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2   # the card, its test files and the fakes that got past them
 flyerbase desk confirm -problem roadmap -ready    # every ready card, after a look and a yes
 flyerbase desk confirm -problem roadmap s-t5-3b4c9d1e2f70a1b2
 ```
@@ -1072,6 +1077,15 @@ locker locks. Reading the queue works with your agent's token, or with
 `-token-file`, else `$FLYERBASE_TOKEN`, else asked for, which `confirm`
 uses for that one call and keeps nowhere. `-desk URL` names the desk if no
 agent of yours is signed in to it.
+
+A blocked card's spec needs a new version, whose tests catch the fakes that
+got through. `card -fakes DIR` saves them as files, so you can try the new
+tests against each before you publish them:
+
+```sh
+flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2 -fakes fakes
+flyerbase problems spec-check -spec problems/roadmap/t5/task.yaml -fake fakes/stub.diff
+```
 
 The [platform's checker](#the-platforms-checker) writes the cards. Once a
 lock assistant has attacked a spec in the queue, the checker runs the spec

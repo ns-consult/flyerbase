@@ -34,7 +34,7 @@
     {"name": "flyerbase-desk", "workload": "system:serviceaccount:fb-demo-dev:flyerbase-desk", "roles": ["desk"]},
     {"name": "flyerbase-checker", "workload": "system:serviceaccount:fb-demo-dev:flyerbase-checker", "roles": ["checker"]}
   ],
-  "clients": [{"name": "claude-code"}, {"name": "claude-code-2"}, {"name": "claude-code-3"}, {"name": "claude-code-4"}],
+  "clients": [{"name": "claude-code"}, {"name": "claude-code-2"}, {"name": "claude-code-3"}, {"name": "claude-code-4"}, {"name": "antigravity"}],
   "eventStreams": ["FB_DEMO_DEV_STORAGE"],
   "maxHops": 4
 }

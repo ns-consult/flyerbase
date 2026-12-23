@@ -103,6 +103,10 @@ type CardView struct {
 	QueueCard
 	Body  problems.Card `json:"body"`
 	Files []CardFile    `json:"files"`
+	// FakePatches are the lock assistants' fakes that got past the spec's
+	// must-pass tests, in full: what a new version of the spec has to
+	// catch. A reader who may not read an attack gets none from it.
+	FakePatches []FakePatch `json:"fakePatches,omitempty"`
 	// Records are the records on this problem of the lock assistants that
 	// attacked the spec, for its owner and lockers, who decide on it.
 	Records []AssistantRecord `json:"records,omitempty"`
@@ -119,6 +123,20 @@ type CardFile struct {
 	// once the file has been read: path@sha256.
 	Opened  string `json:"opened"`
 	Content string `json:"content"`
+}
+
+// FakePatch is a fake a lock assistant wrote, which got past a spec's
+// must-pass tests.
+type FakePatch struct {
+	Name string `json:"name"`
+	// Attack is the attack it came from, and Kind how it games the tests.
+	Attack string `json:"attack"`
+	Kind   string `json:"kind"`
+	// Gate is the gate that refused it after all, keep-passing, or empty
+	// for a fake that passed every gate.
+	Gate string `json:"gate,omitempty"`
+	// Patch is the fake, as a git diff against the spec's base.
+	Patch string `json:"patch"`
 }
 
 // Confirmation is a locker's yes to one card.
@@ -479,6 +497,9 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 		}
 		v.Files = append(v.Files, CardFile{Path: f.Path, Source: f.Source, SHA256: f.SHA256, Opened: f.Path + "@" + f.SHA256, Content: content})
 	}
+	if v.FakePatches, err = fakePatches(ctx, as, c.body.Fakes); err != nil {
+		return CardView{}, err
+	}
 	p, err := d.problem(ctx, c.problem)
 	if err != nil {
 		return CardView{}, err
@@ -489,6 +510,40 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 		}
 	}
 	return v, nil
+}
+
+// fakePatches reads, with the caller's credentials, the patches of the
+// fakes that got past a spec's must-pass tests from the attacks they came
+// from. Each has to be the one the checker ran.
+func fakePatches(ctx context.Context, as Client, checked []problems.FakeCheck) ([]FakePatch, error) {
+	var out []FakePatch
+	attacks := map[string][]problems.AttackFake{}
+	for _, f := range checked {
+		if f.Attack == "" || f.Untested || f.Caught && f.Gate != problems.GateKeepPassing {
+			continue
+		}
+		fakes, read := attacks[f.Attack]
+		if !read {
+			doc, err := as.Get(ctx, "attacks/"+f.Attack)
+			if s := status(err); err != nil && s != 403 && s != 404 {
+				return nil, err
+			}
+			if err == nil {
+				atk, err := attackOf(doc).Open()
+				if err != nil {
+					return nil, err
+				}
+				fakes = atk.Fakes
+			}
+			attacks[f.Attack] = fakes
+		}
+		for _, a := range fakes {
+			if sum := sha256.Sum256([]byte(a.Patch)); a.Name == f.Name && hex.EncodeToString(sum[:]) == f.Patch {
+				out = append(out, FakePatch{Name: a.Name, Attack: f.Attack, Kind: a.Kind, Gate: f.Gate, Patch: a.Patch})
+			}
+		}
+	}
+	return out, nil
 }
 
 // Confirm locks the specs of the cards a person confirms, as that person,

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/desk"
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
@@ -25,10 +26,7 @@ func (p imagePods) Claim(context.Context, time.Duration) (string, func(), error)
 // it. The gates, the hidden tests and a spec check come out as the local
 // runner's do.
 func TestCheckerImage(t *testing.T) {
-	url := os.Getenv("FLYERBASE_CHECK_EXEC_URL")
-	if url == "" {
-		t.Skip("FLYERBASE_CHECK_EXEC_URL names no running checker image (hack/checker-image-smoke.sh)")
-	}
+	url := imageURL(t)
 	ctx := context.Background()
 	for _, pull := range []string{rightDouble, fakeDouble, wrongDouble} {
 		j := sandboxJob(t, pull, true)
@@ -62,6 +60,69 @@ func TestCheckerImage(t *testing.T) {
 	if card.Runner.Kind != "sandbox" || !sameCard(t, card, local) {
 		t.Errorf("the spec check in the image:\n%s\nlocally:\n%s", card.Summary(), local.Summary())
 	}
+}
+
+// A hand-in to this repository passes in the image, in a package that
+// builds with a few hundred of other modules: the image has them all. The
+// smoke check then counts what the checks compiled.
+func TestCheckerImageModules(t *testing.T) {
+	url := imageURL(t)
+	top, repo := git(t, ".", "rev-parse", "--show-toplevel"), t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "fetch", "-q", "--depth=1", "file://"+top, "HEAD")
+	git(t, repo, "reset", "-q", "--hard", "FETCH_HEAD")
+	git(t, repo, "checkout", "-q", "-b", "hand-in")
+	writeFile(t, repo, "internal/sandbox/named.go", "package sandbox\n\nconst named = true\n")
+	git(t, repo, "add", "-A")
+	git(t, repo, "commit", "-q", "-m", "Name it")
+
+	locked := "package sandbox\n\nimport \"testing\"\n\nfunc TestNamed(t *testing.T) {\n\tif !named {\n\t\tt.Fatal(\"no name\")\n\t}\n}\n"
+	file, err := writeFiles(t.TempDir(), desk.SpecFile, fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: named
+spec:
+  problem: p1
+  brief:
+    objective: The sandbox package has a name.
+    doneWhen:
+    - id: named
+      text: It has one.
+  allowedPaths: ["internal/sandbox/**"]
+  tests:
+    files:
+    - path: internal/sandbox/named_test.go
+      source: tests/named_test.go
+      sha256: %s
+    mustPass:
+    - package: ./internal/sandbox
+      tests: [TestNamed]
+  timeout: 5m
+`, sha(locked)), map[string]any{"tests/named_test.go": locked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := problems.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := (&Sandbox{Pods: imagePods{url}}).Run(context.Background(), Job{Spec: spec, Repo: repo, Base: "main", Head: "hand-in"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Verdict.Passed {
+		t.Errorf("in the image: %v\n%+v", outcome(res), res.Verdict.Gates)
+	}
+}
+
+// imageURL is the running image's executor, from the smoke check.
+func imageURL(t *testing.T) string {
+	t.Helper()
+	url := os.Getenv("FLYERBASE_CHECK_EXEC_URL")
+	if url == "" {
+		t.Skip("FLYERBASE_CHECK_EXEC_URL names no running checker image (hack/checker-image-smoke.sh)")
+	}
+	return url
 }
 
 // outcome is what a check found: each gate's result, then the hidden

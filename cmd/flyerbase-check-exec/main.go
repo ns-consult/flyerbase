@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -30,8 +31,8 @@ func main() {
 }
 
 type config struct {
-	addr, dir string
-	maxJob    int64
+	addr, dir, warmCache, goCache string
+	maxJob                        int64
 }
 
 func parse(args []string) (config, error) {
@@ -39,12 +40,21 @@ func parse(args []string) (config, error) {
 	fs := flag.NewFlagSet("flyerbase-check-exec", flag.ContinueOnError)
 	fs.StringVar(&c.addr, "addr", ":8888", "listen address")
 	fs.StringVar(&c.dir, "dir", os.TempDir(), "where each check gets its directory")
+	fs.StringVar(&c.warmCache, "warm-cache", "", "a Go build cache that the checks' own, at $GOCACHE, starts off with; it is only read")
 	fs.Int64Var(&c.maxJob, "max-job", checker.DefaultMaxJob, "largest check request, in bytes: the base's pack, the patch and the spec's files")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
 	if st, err := os.Stat(c.dir); err != nil || !st.IsDir() {
 		return c, fmt.Errorf("-dir %q is not a directory", c.dir)
+	}
+	if c.warmCache != "" {
+		if st, err := os.Stat(c.warmCache); err != nil || !st.IsDir() {
+			return c, fmt.Errorf("-warm-cache %q is not a directory", c.warmCache)
+		}
+		if c.goCache = os.Getenv("GOCACHE"); !filepath.IsAbs(c.goCache) {
+			return c, errors.New("-warm-cache needs GOCACHE, the checks' own build cache")
+		}
 	}
 	if c.maxJob <= 0 {
 		return c, fmt.Errorf("-max-job %d: want a positive size", c.maxJob)
@@ -59,7 +69,7 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	e := &checker.Exec{Dir: c.dir, MaxJob: c.maxJob}
+	e := &checker.Exec{Dir: c.dir, MaxJob: c.maxJob, WarmCache: c.warmCache, GoCache: c.goCache}
 	// No read or write timeout beyond the header: a check lasts as long as
 	// its spec's timeout and the build allow.
 	srv := &http.Server{Addr: c.addr, Handler: e.Handler(), ReadHeaderTimeout: 5 * time.Second}

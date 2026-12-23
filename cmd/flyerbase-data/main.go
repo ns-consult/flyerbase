@@ -10,9 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,6 +23,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/erasure"
 	"github.com/ns-consult/flyerbase/internal/hibernate"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
@@ -39,6 +38,9 @@ import (
 	"github.com/ns-consult/flyerbase/internal/tasks"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
+
+// grace is how long requests in flight have to finish at shutdown.
+const grace = 10 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -126,8 +128,11 @@ func run() error {
 		return err
 	}
 	scope := subject.Scope{Project: *project, Env: *env, Database: *db}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	told, stop := drain.Signals()
 	defer stop()
+	// What the requests need goes on until the last of them is answered.
+	ctx, cancel := drain.Context(told, drain.Linger+grace)
+	defer cancel()
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-data")
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -406,17 +411,12 @@ func run() error {
 	}
 	mux := dataMux(api, enqueue, gw)
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
-	slog.Info("listening", "addr", *addr, "stream", scope.Stream())
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if gw != nil {
+		srv.RegisterOnShutdown(gw.End)
 	}
-	return nil
+	slog.Info("listening", "addr", *addr, "stream", scope.Stream())
+	defer cancel() // first of the defers, so that nothing holds up the others
+	return drain.Serve(told, srv, grace)
 }
 
 func parseTypes(s string) (map[string]string, error) {

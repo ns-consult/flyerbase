@@ -21,6 +21,9 @@ on:
       - internal/query/**
       - internal/storage/**
       - internal/archive/**
+      - internal/drain/**
+      - internal/realtime/**
+      - hack/rollprobe/**
       - hack/upgrade.sh
       - hack/minimal.sh
       - hack/drills.sh

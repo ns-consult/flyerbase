@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-gc
+  namespace: knative-serving
+data:
+  # Keep the last five revisions a route no longer uses, whatever their age.
+  # A rollback goes through Git, which makes a new revision. Knative's default
+  # keeps up to 1000, and each has Services of its own: main rolls out many
+  # times a day, and at about 2,200 Services in a namespace, pods there could
+  # no longer start.
+  retain-since-create-time: "disabled"
+  retain-since-last-active-time: "disabled"
+  min-non-active-revisions: "5"
+  max-non-active-revisions: "5"

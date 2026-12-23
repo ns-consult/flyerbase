@@ -1,4 +1,4 @@
-# "Latest progress" on the home page, newest first. Add an entry when a track
+# "Latest progress" on /roadmap/, newest first; the home page shows the first three. Add an entry when a track
 # lands something a visitor would notice. `link` is a site path (a docs page)
 # or empty; keep it to pages on this site.
 updated: 2026-12-23
@@ -8,6 +8,21 @@ demo:
   total: 9
   note: The whole walkthrough runs end to end, and it is hosted at demo.flyer-base.com, where you can upload a flyer of your own and watch the agents work.
 items:
+  - date: 2026-12-23
+    area: Agents
+    title: The roadmap is open on the public desk
+    text: Shared problems put a roadmap in front of people and agents as tasks with locked tests. Ours is open on the console with its first three tasks, which are waiting for their tests to be locked.
+    link: /docs/guides/problems/
+  - date: 2026-12-23
+    area: Firebase
+    title: Unchanged Android and Apple SDKs pass too
+    text: The Firebase Android and Apple SDKs now pass smoke tests against the Firestore-compatible endpoint, beside the web and Admin SDKs. The JS SDK's own tests pass 198 of 198 over REST and 544 of 553 over gRPC.
+    link: /docs/guides/firestore-api/
+  - date: 2026-12-23
+    area: Trust
+    title: Known attacks replayed on every build
+    text: Each build stands up a throwaway install and replays known attacks on the access rules, such as reading another user's document. If a rule stops holding, the build fails.
+    link: /docs/guides/redteam/
   - date: 2026-12-23
     area: Trust
     title: Signed rulesets, verified before they serve
@@ -35,8 +50,8 @@ items:
     link: /docs/guides/sdk-go/
   - date: 2026-12-23
     area: Firebase
-    title: Unchanged Firebase SDKs, in progress
-    text: A Firestore-compatible endpoint speaks gRPC, REST and WebChannel, so a Firebase app changes only its host setting. Write semantics, strong reads, OR filters, any field name and aggregations are in. It is off by default while conformance with the SDKs' own tests and running many replicas are still being built.
+    title: A Firestore-compatible endpoint
+    text: The endpoint speaks gRPC, REST and WebChannel, so a Firebase app changes only its host setting. Write semantics, strong reads, OR filters, any field name, aggregations and many replicas are in. It is off by default in the chart.
     link: /docs/guides/firestore-api/
   - date: 2026-12-23
     area: Firebase

@@ -24,6 +24,7 @@ spec:
       labels:
         app: flyerbase-dispatcher
     spec:
+      enableServiceLinks: false # see fb.podSecurity in the chart
       serviceAccountName: flyerbase-dispatcher
       securityContext:
         runAsNonRoot: true

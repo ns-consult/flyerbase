@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -72,6 +73,13 @@ func person(who string) string {
 	return who
 }
 
+// stubFakes are the fakes that got past the blocked card's tests: two lock
+// assistants named theirs alike.
+var stubFakes = []desk.FakePatch{
+	{Name: "stub", Attack: "s-t6-a1", Kind: problems.FakeStub, Patch: "diff --git a/half.go b/half.go\n+\x1b[2J one\n"},
+	{Name: "stub", Attack: "s-t6-a2", Kind: problems.FakeSpecialCase, Gate: problems.GateKeepPassing, Patch: "diff --git a/half.go b/half.go\n+two"},
+}
+
 // view is the stand-in desk's view of a card, for the caller who.
 func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
 	for _, c := range append(stubQueue(),
@@ -99,6 +107,9 @@ func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
 		if id == cardT5 && person(who) == "bob" {
 			v.Records = []desk.AssistantRecord{{Agent: "cc\x1b[2J", Model: "gpt-5.1", Record: desk.Record{Specs: 4, Escaped: 1}},
 				{Agent: "house2", Record: desk.Record{Specs: 1}}, {Agent: "house3", Model: "extractor-r1"}}
+		}
+		if id == cardT6 {
+			v.FakePatches = stubFakes
 		}
 		return v, true
 	}
@@ -276,6 +287,52 @@ func TestDeskCard(t *testing.T) {
 	}
 	if _, _, err := w.run("card", "-card", "nope"); !errors.Is(err, errDeskRefused) {
 		t.Fatalf("an unknown card: %v", err)
+	}
+}
+
+// A card shows the fakes that got past its tests, and -fakes saves each to
+// a file of its own, exactly as the desk sent it.
+func TestDeskCardFakes(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	out := w.must("card", "-card", cardT6)
+	for _, want := range []string{
+		"\n2 fakes got past its must-pass tests:\n\n=== stub (stub, from s-t6-a1) ===\ndiff --git a/half.go b/half.go\n+\uFFFD[2J one\n=== end of stub ===\n",
+		"\n=== stub (special-case, from s-t6-a2; other tests caught it) ===\ndiff --git a/half.go b/half.go\n+two\n=== end of stub ===\n",
+		"needs a new version. Save the fakes it has to catch with -fakes DIR, and try it against each:\n" +
+			"flyerbase problems spec-check -spec FILE -fake DIR/stub.diff\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("card doesn't say %q:\n%s", want, out)
+		}
+	}
+
+	dir := filepath.Join(t.TempDir(), "new", "fakes")
+	stdout, stderr, err := w.run("card", "-card", cardT6, "-fakes", dir, "-json")
+	if err != nil || !json.Valid([]byte(stdout)) || !strings.Contains(stderr, "Saved "+filepath.Join(dir, "stub.diff")+"\nSaved "+filepath.Join(dir, "stub-2.diff")+"\n") {
+		t.Fatalf("%v\n%s\n%s", err, stdout, stderr)
+	}
+	for name, want := range map[string]string{"stub.diff": stubFakes[0].Patch, "stub-2.diff": stubFakes[1].Patch} {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != want {
+			t.Errorf("%s: %q, %v; want %q", name, b, err, want)
+		}
+	}
+
+	none := filepath.Join(t.TempDir(), "none")
+	if _, stderr, err := w.run("card", "-card", cardT4, "-fakes", none); err != nil || !strings.Contains(stderr, "there is none to save") {
+		t.Errorf("a card no fake got past: %v\n%s", err, stderr)
+	}
+	if out := w.must("card", "-card", cardT4); strings.Contains(out, "got past") {
+		t.Errorf("card %s:\n%s", cardT4, out)
+	}
+	if _, err := os.Stat(none); err == nil {
+		t.Error("made a directory for no fakes")
+	}
+	d := &deskCLI{stderr: io.Discard}
+	for _, name := range []string{"../evil", "..", "/etc/evil", "a/b", ""} {
+		if err := d.saveFakes(t.TempDir(), []desk.FakePatch{{Name: name}}); err == nil || !strings.Contains(err.Error(), "can't be a file's name") {
+			t.Errorf("a fake named %q: %v", name, err)
+		}
 	}
 }
 

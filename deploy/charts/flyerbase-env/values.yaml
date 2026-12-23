@@ -421,7 +421,9 @@ checker:
   # Ready executor pods kept waiting for a check. 0 starts one for each
   # check, which costs nothing while idle and adds the pod's start-up time.
   warmPool: 0
-  readyTimeout: 2m
+  # How long to wait for a pod: a new node may have to start first, and then
+  # fetch the image, which is over 1 GB with its modules and build cache.
+  readyTimeout: 5m
   # Time between looks for hand-ins with no verdict.
   poll: 30s
   # How long the check in progress may go on once the pod is told to stop, as

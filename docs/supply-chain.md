@@ -27,12 +27,15 @@ digest:
    **critical** vulnerability **with a fix available** is found.
 
 `images.yml` also builds the checker image from `deploy/checker/Dockerfile`
-and signs and scans it the same way. It pins no digest yet, since nothing runs
-the checker until the chart turns it on (issue #345).
+and signs and scans it the same way. It pins that image's digest only once the
+scan has passed, since the image runs other people's code. The registry keeps
+its layers for the next build, as the tag `buildcache`. Every build still takes
+the newest base images, and git as of that day. A manual run uses no cached
+layer.
 
-Signing and scanning run after the digest is pinned. A Sigstore outage or a
-new vulnerability therefore never holds back a rollout of the website or the
-demo; it shows up as a failed job on `main` instead.
+For the other images, signing and scanning run after the digest is pinned. A
+Sigstore outage or a new vulnerability therefore never holds back a rollout of
+the website or the demo; it shows up as a failed job on `main` instead.
 
 Pull requests also run [govulncheck](https://go.dev/doc/security/vuln/) in
 `ci.yml`. It reports only vulnerabilities in code the module actually calls,

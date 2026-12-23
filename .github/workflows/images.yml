@@ -216,6 +216,11 @@ jobs:
           fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
           echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"
+      # The registry keeps the image's layers for the next build, as the tag
+      # buildcache. The modules and what they compile to, 1 GB, stay the same
+      # layers until go.mod or Go changes: this job doesn't push them again, and
+      # a node that has them doesn't pull them again. The base images and git
+      # are still the newest. A manual run uses no cached layer.
       - name: Build and push
         id: image
         if: steps.code.outputs.state == 'changed'
@@ -225,9 +230,14 @@ jobs:
         run: |
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
           image="$REPO/$NAME"
-          docker build -t "$image:$GITHUB_SHA" -t "$image:main" -f deploy/checker/Dockerfile .
-          docker push "$image:$GITHUB_SHA"
-          docker push "$image:main"
+          layers="type=registry,ref=$image:buildcache"
+          from=(--cache-from "$layers")
+          if [ "$GITHUB_EVENT_NAME" != push ]; then from=(--no-cache); fi
+          docker buildx create --use
+          docker buildx build --push --provenance=false "${from[@]}" \
+            --cache-to "$layers,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true" \
+            --build-arg DAY="$(date +%F)" \
+            -t "$image:$GITHUB_SHA" -t "$image:main" -f deploy/checker/Dockerfile .
           digest=$(gcloud artifacts docker images describe "$image:$GITHUB_SHA" --format='value(image_summary.digest)')
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
