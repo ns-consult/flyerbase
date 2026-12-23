@@ -56,7 +56,7 @@ func TestJoinTextCommands(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "t1")
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first")
+		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<tokens>", "1200")
 
 	// A line indented two spaces after a blank line is a command, or the
 	// line a pull request carries; indented lines under a list item are
@@ -122,8 +122,9 @@ func TestJoinTextCommands(t *testing.T) {
 		t.Fatalf("join.txt's commands ran in this order:\n%s\nwant:\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
 	}
 	for tool, in := range map[string]any{desk.ToolNext: desk.NextIn{Problem: "pilot", Files: true},
-		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it"},
-		desk.ToolRelease:   desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first"}} {
+		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
+		desk.ToolHandin:    desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
+		desk.ToolRelease:   desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
 		if !w.called(tool, in) {
 			t.Errorf("the desk got no %s call with %+v", tool, in)
 		}

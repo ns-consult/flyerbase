@@ -42,9 +42,11 @@ type fbDoc struct {
 }
 
 type fbWrite struct {
-	Op         string            `json:"op"`
-	Path       string            `json:"path"`
-	Data       map[string]any    `json:"data,omitempty"`
+	Op   string `json:"op"`
+	Path string `json:"path"`
+	// Data is sent when not nil, empty too: a new document of transforms
+	// only has empty fields, which the Data API needs to apply them to.
+	Data       map[string]any    `json:"data,omitzero"`
 	Types      map[string]string `json:"types,omitempty"`
 	UpdateMask []string          `json:"updateMask,omitempty"`
 	Transforms []fbTransform     `json:"transforms,omitempty"`

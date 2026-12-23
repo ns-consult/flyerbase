@@ -162,14 +162,13 @@ for `firebase@13.5.1` (2026-12-23):
 | Suite | Protocol | Passed | Failed | Pass rate |
 |---|---|---|---|---|
 | `firestore/lite` | REST | 192 | 6 | 97.0% |
-| `firestore` in Node | gRPC | 471 | 82 | 85.2% |
+| `firestore` in Node | gRPC | 472 | 81 | 85.4% |
 
 Tests the suite itself skips against an emulator (pipelines, and features
 the Firestore emulator lacks) aren't counted. What fails, by issue:
 
 | Doesn't work yet | Issue |
 |---|---|
-| Commits with no writes, deleting a document that doesn't exist, transform-only writes, creates with transforms | #488 |
 | NaN, Infinity and extreme doubles | #489 |
 | Queries with cursors (`startAt`, `endAt`, `limitToLast` with cursors) | #490 |
 | Some error codes and validation messages | #491 |

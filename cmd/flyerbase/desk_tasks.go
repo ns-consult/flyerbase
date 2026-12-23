@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -72,9 +73,17 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	default:
 		need = fmt.Sprintf(" %d need a person.", st.NeedYou)
 	}
-	_, _ = fmt.Fprintf(d.stdout, "Problem %s (%s): %s.%s\n\n", problem, printable(st.Title, false), strings.Join(counts, ", "), need)
+	spent := ""
+	if st.Tokens > 0 {
+		spent = fmt.Sprintf(" %s tokens spent.", count(st.Tokens))
+	}
+	_, _ = fmt.Fprintf(d.stdout, "Problem %s (%s): %s.%s%s\n", problem, printable(st.Title, false), strings.Join(counts, ", "), need, spent)
+	if f := forecastLine(st.Forecast); f != "" {
+		_, _ = fmt.Fprintln(d.stdout, f)
+	}
+	_, _ = fmt.Fprintln(d.stdout)
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTITLE")
+	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
 	var doing, needs []string
 	for _, ts := range st.Tasks {
 		task, holder := printable(ts.Task, false), "-"
@@ -84,8 +93,12 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 			doing = append(doing, fmt.Sprintf("  %s  %s, for %s: %s", task, who, held(st.At.Sub(h.Since)),
 				cmpOr(printable(h.Doing, false), "no word yet")))
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\n", printable(ts.State, false), task, cmpOr(printable(ts.Area, false), "-"),
-			holder, len(ts.Attempts), printable(ts.Title, false))
+		tokens := "-"
+		if ts.Tokens > 0 {
+			tokens = count(ts.Tokens)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", printable(ts.State, false), task, cmpOr(printable(ts.Area, false), "-"),
+			holder, len(ts.Attempts), tokens, printable(ts.Title, false))
 		for _, a := range ts.Attention {
 			needs = append(needs, fmt.Sprintf("  %s  %s: %s", task, printable(a.Reason, false), printable(a.Detail, false)))
 			if a.Fix != "" {
@@ -104,6 +117,38 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	}
 	_, err := fmt.Fprintf(d.stdout, "\nNeeds a person:\n%s\n", strings.Join(needs, "\n"))
 	return err
+}
+
+// forecastLine says what the forecast says, if there are tasks left.
+func forecastLine(f desk.Forecast) string {
+	switch {
+	case f.Left == 0:
+		return ""
+	case f.Need > 0:
+		return fmt.Sprintf("Forecast: %s left; a forecast comes once %d more %s done.", tasksWord(f.Left), f.Need, plural(f.Need, "is", "are"))
+	}
+	var parts []string
+	if f.TokensHigh > 0 {
+		parts = append(parts, fmt.Sprintf("%s to %s tokens", count(f.TokensLow), count(f.TokensHigh)))
+	}
+	if !f.FinishHigh.IsZero() {
+		parts = append(parts, fmt.Sprintf("done between %s and %s", localTime(f.FinishLow), localTime(f.FinishHigh)))
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("Forecast: %s left; the done tasks don't say their tokens or when they were done.", tasksWord(f.Left))
+	}
+	return fmt.Sprintf("Forecast: %s left, %s, from %d done.", tasksWord(f.Left), strings.Join(parts, ", "), f.Done)
+}
+
+func tasksWord(n int) string { return fmt.Sprintf("%d %s", n, plural(n, "task", "tasks")) }
+
+// count writes a number of tokens with a comma between each three digits.
+func count(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // held says how long a lease has been held, to the minute.

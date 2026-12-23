@@ -430,17 +430,17 @@ func TestDeskTools(t *testing.T) {
 		t.Fatalf("next printed %q", out)
 	}
 
-	if out := w.must("heartbeat", "-task", "t1", "-note", "writing the parser"); !strings.Contains(out, "Kept your lease on task t1 until 2026-12-23T12:10:00") ||
-		w.lastCall().in != (desk.HeartbeatIn{Task: "t1", Note: "writing the parser"}) {
+	if out := w.must("heartbeat", "-task", "t1", "-note", "writing the parser", "-tokens", "4200"); !strings.Contains(out, "Kept your lease on task t1 until 2026-12-23T12:10:00") ||
+		w.lastCall().in != (desk.HeartbeatIn{Task: "t1", Note: "writing the parser", Tokens: 4200}) {
 		t.Fatalf("heartbeat %q, %+v", out, w.lastCall())
 	}
 	pr := "https://github.com/acme/app/pull/7"
-	if out := w.must("handin", "-task", "t1", "-pr", pr); !strings.Contains(out, "Handed in as problems/pilot/handins/t1.") ||
-		w.lastCall().in != (desk.HandinIn{Task: "t1", PullRequest: pr}) {
+	if out := w.must("handin", "-task", "t1", "-pr", pr, "-tokens", "9000"); !strings.Contains(out, "Handed in as problems/pilot/handins/t1.") ||
+		w.lastCall().in != (desk.HandinIn{Task: "t1", PullRequest: pr, Tokens: 9000}) {
 		t.Fatalf("handin %q, %+v", out, w.lastCall())
 	}
-	if out := w.must("release", "-task", "t1", "-why", "too_big", "-note", "split it"); !strings.Contains(out, "Gave task t1 back.") ||
-		w.lastCall().in != (desk.ReleaseIn{Task: "t1", Why: "too_big", Note: "split it"}) {
+	if out := w.must("release", "-task", "t1", "-why", "too_big", "-note", "split it", "-tokens", "77"); !strings.Contains(out, "Gave task t1 back.") ||
+		w.lastCall().in != (desk.ReleaseIn{Task: "t1", Why: "too_big", Note: "split it", Tokens: 77}) {
 		t.Fatalf("release %q, %+v", out, w.lastCall())
 	}
 
