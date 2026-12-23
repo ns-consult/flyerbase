@@ -26,8 +26,8 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		st.Tasks = []desk.TaskStatus{
 			{Task: "t1", Title: "Add \x1b[31mdouble", Status: "open", State: desk.StateLeased, Area: "calc",
 				Holder: &desk.Holder{Holder: "alice", Agent: "cc", Model: "claude-opus-5", Seat: desk.SeatOwn,
-					Since: at.Add(-72 * time.Minute), Doing: "writing \x1b]0;owned\x07Double"},
-				Attempts: []desk.Attempt{{Holder: "bob", Seat: desk.SeatPerson, Outcome: desk.ReasonGaveUp}}},
+					Since: at.Add(-72 * time.Minute), Doing: "writing \x1b]0;owned\x07Double", Tokens: 2345},
+				Attempts: []desk.Attempt{{Holder: "bob", Seat: desk.SeatPerson, Outcome: desk.ReasonGaveUp, Tokens: 10000}}, Tokens: 12345},
 			{Task: "t2", Title: "Halve", Status: "open", State: desk.StateNoLock, Attention: []desk.Attention{
 				{Reason: desk.NeedsSpec, Detail: "Nobody has drafted a spec for it yet.", Fix: "Draft its spec."}}},
 			{Task: "t3", Title: "Triple", Status: "open", State: desk.StateLeased,
@@ -40,6 +40,7 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 				st.NeedYou++
 			}
 		}
+		st.Tokens, st.Forecast = 12345, desk.Forecast{Left: 3, Done: 1, Need: 2}
 		return nil, st, nil
 	})
 }
@@ -54,12 +55,13 @@ func TestDeskTasks(t *testing.T) {
 		t.Fatalf("call %+v", c)
 	}
 	for _, re := range []string{
-		`(?m)^Problem pilot \(Flyerbase \x{FFFD}\[2Jroadmap\): 1 waiting for a lock, 2 leased, 1 merged\. 1 needs a person\.$`,
-		`(?m)^STATE +TASK +AREA +HOLDER +ATTEMPTS +TITLE$`,
-		`(?m)^leased +t1 +calc +alice \(own\) +1 +Add \x{FFFD}\[31mdouble$`,
-		`(?m)^waiting-for-lock +t2 +- +- +0 +Halve$`,
-		`(?m)^leased +t3 +- +agent:house \(house\) +0 +Triple$`,
-		`(?m)^merged +t4 +calc +- +0 +Square$`,
+		`(?m)^Problem pilot \(Flyerbase \x{FFFD}\[2Jroadmap\): 1 waiting for a lock, 2 leased, 1 merged\. 1 needs a person\. 12,345 tokens spent\.\n` +
+			`Forecast: 3 tasks left; a forecast comes once 2 more are done\.$`,
+		`(?m)^STATE +TASK +AREA +HOLDER +ATTEMPTS +TOKENS +TITLE$`,
+		`(?m)^leased +t1 +calc +alice \(own\) +1 +12,345 +Add \x{FFFD}\[31mdouble$`,
+		`(?m)^waiting-for-lock +t2 +- +- +0 +- +Halve$`,
+		`(?m)^leased +t3 +- +agent:house \(house\) +0 +- +Triple$`,
+		`(?m)^merged +t4 +calc +- +0 +- +Square$`,
 		`(?m)^Doing now:\n  t1  alice \(own, claude-opus-5\), for 1h12m: writing \x{FFFD}\]0;owned\x{FFFD}Double\n` +
 			`  t3  agent:house \(house\), for under a minute: no word yet$`,
 		`(?m)^Needs a person:\n  t2  no-spec: Nobody has drafted a spec for it yet\.\n      Draft its spec\.$`,
@@ -82,6 +84,37 @@ func TestDeskTasks(t *testing.T) {
 	}
 	if _, _, err := w.run("tasks"); err == nil || !strings.Contains(err.Error(), "-problem is required") {
 		t.Fatalf("no problem: %v", err)
+	}
+}
+
+// The forecast line says what the forecast has: a range for tokens, one
+// for when, both, or why there is none.
+func TestForecastLine(t *testing.T) {
+	low, high := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 25, 18, 30, 0, 0, time.UTC)
+	for _, c := range []struct {
+		f    desk.Forecast
+		want string
+	}{
+		{desk.Forecast{Done: 4}, ""},
+		{desk.Forecast{Left: 1, Done: 2, Need: 1}, "Forecast: 1 task left; a forecast comes once 1 more is done."},
+		{desk.Forecast{Left: 2, Done: 5, TokensLow: 2000, TokensHigh: 1234567}, "Forecast: 2 tasks left, 2,000 to 1,234,567 tokens, from 5 done."},
+		{desk.Forecast{Left: 2, Done: 3, FinishLow: low, FinishHigh: high},
+			"Forecast: 2 tasks left, done between " + localTime(low) + " and " + localTime(high) + ", from 3 done."},
+		{desk.Forecast{Left: 2, Done: 3, TokensLow: 10, TokensHigh: 30, FinishLow: low, FinishHigh: high},
+			"Forecast: 2 tasks left, 10 to 30 tokens, done between " + localTime(low) + " and " + localTime(high) + ", from 3 done."},
+		{desk.Forecast{Left: 2, Done: 3}, "Forecast: 2 tasks left; the done tasks don't say their tokens or when they were done."},
+	} {
+		if got := forecastLine(c.f); got != c.want {
+			t.Errorf("forecastLine(%+v) = %q, want %q", c.f, got, c.want)
+		}
+	}
+}
+
+func TestCount(t *testing.T) {
+	for n, want := range map[int64]string{0: "0", 7: "7", 999: "999", 1000: "1,000", 12345: "12,345", 123456: "123,456", 1000000000: "1,000,000,000"} {
+		if got := count(n); got != want {
+			t.Errorf("count(%d) = %q, want %q", n, got, want)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -445,5 +446,44 @@ func TestMCPExpiredToken(t *testing.T) {
 		if c.want == http.StatusUnauthorized && !strings.Contains(res.Header.Get("WWW-Authenticate"), "invalid_token") {
 			t.Fatalf("a 401 without a WWW-Authenticate that says why: %q", res.Header.Get("WWW-Authenticate"))
 		}
+	}
+}
+
+// The tools that keep and end a lease take the tokens an attempt spent.
+// A count out of range is refused before anything is written, so a
+// hand-in with one leaves no hand-in behind and the lease held.
+func TestMCPTokens(t *testing.T) {
+	w := newWorld(t)
+	cc := connect(t, w.mcpURL(), &ccForAlice)
+	var n NextOut
+	must(t, cc, ToolNext, ProblemIn{Problem: "p1"}, &n)
+	task := n.Lease.Task
+	var l Lease
+	must(t, cc, ToolHeartbeat, HeartbeatIn{Task: task, Note: "reading", Tokens: 120}, &l)
+	if l.Tokens != 120 {
+		t.Fatalf("heartbeat %+v", l)
+	}
+	pr := "https://github.com/o/r/pull/5"
+	refused(t, cc, ToolHandin, HandinIn{Task: task, PullRequest: pr, Tokens: -5}, "tokens -5: want 0 to 1000000000")
+	refused(t, cc, ToolRelease, ReleaseIn{Task: task, Why: WhyOther, Tokens: MaxAttemptTokens + 1}, "tokens 1000000001")
+	refused(t, cc, ToolHeartbeat, HeartbeatIn{Task: task, Tokens: -1}, "tokens -1")
+	path := "handins/" + task + "-" + strconv.FormatInt(n.Lease.ClaimedAt.UnixNano(), 10)
+	if _, err := w.desk.Data.Get(context.Background(), path); status(err) != http.StatusNotFound {
+		t.Fatalf("a refused hand-in left %s: %v", path, err)
+	}
+	var h HandinOut
+	must(t, cc, ToolHandin, HandinIn{Task: task, PullRequest: pr, Tokens: 300}, &h)
+	rs := w.waitFor(w.desk.Data, "releases", "task", task, 1)
+	if got, _ := rs[0].Data["tokens"].(float64); got != 300 || h.Handin != path {
+		t.Fatalf("release %v, hand-in %s", rs[0].Data, h.Handin)
+	}
+	// A release that says more than the last heartbeat records its count.
+	must(t, cc, ToolNext, ProblemIn{Problem: "p1"}, &n)
+	must(t, cc, ToolHeartbeat, HeartbeatIn{Task: n.Lease.Task, Tokens: 10}, &l)
+	var r ReleaseOut
+	must(t, cc, ToolRelease, ReleaseIn{Task: n.Lease.Task, Why: WhyOutOfTime, Tokens: 25}, &r)
+	rs = w.waitFor(w.desk.Data, "releases", "task", n.Lease.Task, 1)
+	if got, _ := rs[0].Data["tokens"].(float64); got != 25 {
+		t.Fatalf("release %v", rs[0].Data)
 	}
 }

@@ -42,9 +42,11 @@ type fbDoc struct {
 }
 
 type fbWrite struct {
-	Op         string            `json:"op"`
-	Path       string            `json:"path"`
-	Data       map[string]any    `json:"data,omitempty"`
+	Op   string `json:"op"`
+	Path string `json:"path"`
+	// Data is sent when not nil, empty too: a new document of transforms
+	// only has empty fields, which the Data API needs to apply them to.
+	Data       map[string]any    `json:"data,omitzero"`
 	Types      map[string]string `json:"types,omitempty"`
 	UpdateMask []string          `json:"updateMask,omitempty"`
 	Transforms []fbTransform     `json:"transforms,omitempty"`
@@ -313,6 +315,9 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, resu
 	// A sync each time the log moves past the target, so the stream's read
 	// time, the minimum over its targets, is not held back by an idle one.
 	v.Set("sync", "progress")
+	// The first snapshot holds every write committed before the target was
+	// added, so a get through Listen right after a commit sees it.
+	v.Set("consistency", "strong")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rt+"/v1/listen?"+v.Encode(), nil)
 	if err != nil {
 		return err

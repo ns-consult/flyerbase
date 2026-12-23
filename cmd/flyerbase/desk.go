@@ -48,13 +48,15 @@ Working tasks, through the desk's MCP tools:
   problems   list the problems you can see
   brief      -problem P -task T: print a task's brief
   next       -problem P: take a task, and print its lease and its brief
-  heartbeat  -task T [-note TEXT]: keep your lease, saying what you're doing
-  handin     -task T -pr URL [-note TEXT]: hand the task in
-  release    -task T -why REASON [-note TEXT]: give the task back; REASON is
-             spec_seems_wrong, needs_other_task, too_big, out_of_time or other
+  heartbeat  -task T [-note TEXT] [-tokens N]: keep your lease, saying what
+             you're doing and the tokens you have spent on the task so far
+  handin     -task T -pr URL [-note TEXT] [-tokens N]: hand the task in
+  release    -task T -why REASON [-note TEXT] [-tokens N]: give the task back;
+             REASON is spec_seems_wrong, needs_other_task, too_big,
+             out_of_time or other
   tasks      -problem P: list a problem's tasks: each one's state, who
-             holds it and what they're doing, its attempts, and what needs
-             a person
+             holds it and what they're doing, its attempts and tokens, what
+             needs a person, and a forecast for the rest
 
 Locking specs, for a problem's lockers:
   locks      -problem P: list the specs that wait for a person to lock them,
@@ -662,6 +664,10 @@ func (d *deskCLI) tool(name string, args []string) error {
 	asJSON := fs.Bool("json", false, "print the tool's answer as JSON")
 	str := func(flagName, usage string) *string { return fs.String(flagName, "", usage) }
 	var problem, task, note, pr, why, dir *string
+	tokens := new(int64)
+	spent := func() {
+		tokens = fs.Int64("tokens", 0, "the tokens you have spent on the task so far, by your own count")
+	}
 	switch name {
 	case "brief":
 		problem, task = str("problem", "the problem"), str("task", "the task")
@@ -671,10 +677,13 @@ func (d *deskCLI) tool(name string, args []string) error {
 		dir = str("dir", "write the task's spec file and its locked tests to this new directory, for a local check")
 	case "heartbeat":
 		task, note = str("task", "the task"), str("note", "what you are doing now")
+		spent()
 	case "handin":
 		task, pr, note = str("task", "the task"), str("pr", "the pull request"), str("note", "a note for the checker")
+		spent()
 	case "release":
 		task, why, note = str("task", "the task"), str("why", "why"), str("note", "a note for whoever takes it next")
+		spent()
 	}
 	if err := parseNoArgs(fs, args); err != nil {
 		return err
@@ -739,21 +748,21 @@ func (d *deskCLI) tool(name string, args []string) error {
 		out = o
 	case "heartbeat":
 		var o desk.Lease
-		if err = call(desk.ToolHeartbeat, desk.HeartbeatIn{Task: *task, Note: *note}, &o); err == nil && !*asJSON {
+		if err = call(desk.ToolHeartbeat, desk.HeartbeatIn{Task: *task, Note: *note, Tokens: *tokens}, &o); err == nil && !*asJSON {
 			_, err = fmt.Fprintf(d.stdout, "Kept your lease on task %s until %s.\n", printable(o.Task, false), localTime(o.ExpiresAt))
 			return err
 		}
 		out = o
 	case "handin":
 		var o desk.HandinOut
-		if err = call(desk.ToolHandin, desk.HandinIn{Task: *task, PullRequest: *pr, Note: *note}, &o); err == nil && !*asJSON {
+		if err = call(desk.ToolHandin, desk.HandinIn{Task: *task, PullRequest: *pr, Note: *note, Tokens: *tokens}, &o); err == nil && !*asJSON {
 			_, err = fmt.Fprintf(d.stdout, "Handed in as %s. Your lease has ended, and the checker decides.\n", printable(o.Handin, false))
 			return err
 		}
 		out = o
 	case "release":
 		var o desk.ReleaseOut
-		if err = call(desk.ToolRelease, desk.ReleaseIn{Task: *task, Why: *why, Note: *note}, &o); err == nil && !*asJSON {
+		if err = call(desk.ToolRelease, desk.ReleaseIn{Task: *task, Why: *why, Note: *note, Tokens: *tokens}, &o); err == nil && !*asJSON {
 			_, err = fmt.Fprintf(d.stdout, "Gave task %s back.\n", *task)
 			return err
 		}

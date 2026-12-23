@@ -38,15 +38,15 @@ forbid (
 )
 unless { principal is Workload && principal.roles.contains("desk") };
 
-// Heartbeats move the expiry and say what the holder is doing; the holder,
-// task and spec stay.
+// Heartbeats move the expiry and say what the holder is doing and the
+// tokens it has spent; the holder, task and spec stay.
 @id("lease-fields")
 forbid (
   principal,
   action == Action::"update",
   resource is Lease
 )
-unless { context has updateMask && ["expiresAt", "heartbeatAt", "note"].containsAll(context.updateMask) };
+unless { context has updateMask && ["expiresAt", "heartbeatAt", "note", "tokens"].containsAll(context.updateMask) };
 
 // Anyone sees who works which task of a public problem.
 @id("public-read-lease")

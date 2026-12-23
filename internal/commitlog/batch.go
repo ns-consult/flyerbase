@@ -137,6 +137,9 @@ func (l *Log) AppendBatch(ctx context.Context, batchID string, writes []Write, r
 			if isWrongSeq(err) {
 				return nil, fmt.Errorf("%w: %s", ErrConflict, apiErr.Description)
 			}
+			if isFull(err) {
+				return nil, outcome(uncertain, fmt.Errorf("%w: %w", ErrFull, err))
+			}
 			return nil, err
 		}
 		lastErr, uncertain = err, uncertain || !unsent(err)

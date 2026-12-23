@@ -75,7 +75,7 @@ roadmap:
     name: Walking skeleton
     status: done
     text: A document write through the log into Postgres, rules enforced, a trigger firing a function, all traced.
-    shipped: [Data API, Cedar rules engine, Postgres projection, Auth API with Google sign-in, Function resource and templates, Tracing, Helm install and end-to-end test, Functions built from source, Flyer triage demo end to end, GitOps installs per environment]
+    shipped: [Data API, Cedar rules engine, Postgres projection, Auth API with Google sign-in, Function resource and templates, Tracing, Helm install and end-to-end test, Functions built from source, Flyer triage demo end to end, GitOps installs per environment, Minimal install profile, Three-command quickstart]
     left: []
   - phase: "2"
     name: Database
@@ -122,5 +122,5 @@ roadmap:
     name: Trust
     status: now
     text: Proof that data survives failures and upgrades, that images are what CI built, and that personal data can be erased.
-    shipped: [Fault-injection and consistency tests, Upgrade test, Signed images with SBOMs, Vulnerability scan, Erasure across every store, Self-service account deletion (off by default)]
+    shipped: [Fault-injection and consistency tests, Upgrade test, Signed images with SBOMs, Vulnerability scan, Erasure across every store, Self-service account deletion (off by default), Signed rulesets verified before serving]
     left: [Enforce signatures at admission (warn-only today)]
