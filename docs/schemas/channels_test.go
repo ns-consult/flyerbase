@@ -42,7 +42,7 @@ func TestCheckSubject(t *testing.T) {
 		{"dev.flyerbase.task.v1.dispatched", "fb.acme.dev.task.q.emails.extra", "task.q.{queue} or"},
 		{"dev.flyerbase.messaging.v1.sendRequested", "fb.acme.dev.messages.send", ""},
 		{"dev.flyerbase.decision.v1.made", "fb.system.dev.decisions", ""},
-		{"dev.flyerbase.auth.v1.userDeleted", "anything", ""}, // no schema yet
+		{"dev.flyerbase.test.v1.unschemaed", "anything", ""}, // no schema
 	} {
 		err := CheckSubject(c.typ, c.subj)
 		switch {

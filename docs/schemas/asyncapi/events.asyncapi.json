@@ -104,6 +104,9 @@
         "auth.v1.userCreated": {
           "$ref": "#/components/messages/auth.v1.userCreated"
         },
+        "auth.v1.userDeleted": {
+          "$ref": "#/components/messages/auth.v1.userDeleted"
+        },
         "auth.v1.userLinked": {
           "$ref": "#/components/messages/auth.v1.userLinked"
         },
@@ -588,6 +591,14 @@
         },
         "title": "auth.v1.userCreated"
       },
+      "auth.v1.userDeleted": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.auth.v1.userDeleted",
+        "payload": {
+          "$ref": "#/components/schemas/auth.v1.userDeleted"
+        },
+        "title": "auth.v1.userDeleted"
+      },
       "auth.v1.userLinked": {
         "contentType": "application/cloudevents+json",
         "name": "dev.flyerbase.auth.v1.userLinked",
@@ -1068,6 +1079,31 @@
               },
               "type": {
                 "const": "dev.flyerbase.auth.v1.userCreated"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "auth.v1.userDeleted": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/auth.v1.userDeleted.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/auth.v1.userDeleted.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.auth.v1.userDeleted"
               }
             },
             "required": [
@@ -2061,6 +2097,9 @@
         },
         {
           "$ref": "#/channels/authUsers/messages/auth.v1.userUpdated"
+        },
+        {
+          "$ref": "#/channels/authUsers/messages/auth.v1.userDeleted"
         }
       ]
     },

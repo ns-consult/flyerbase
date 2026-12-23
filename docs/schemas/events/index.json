@@ -10,6 +10,7 @@
     "dev.flyerbase.auth.v1.identityLinked": "events/auth.v1.identityLinked.schema.json",
     "dev.flyerbase.auth.v1.userCreated": "events/auth.v1.userCreated.schema.json",
     "dev.flyerbase.auth.v1.userLinked": "events/auth.v1.userLinked.schema.json",
+    "dev.flyerbase.auth.v1.userDeleted": "events/auth.v1.userDeleted.schema.json",
     "dev.flyerbase.auth.v1.userUpdated": "events/auth.v1.userUpdated.schema.json",
     "dev.flyerbase.budget.v1.exhausted": "events/budget.v1.exhausted.schema.json",
     "dev.flyerbase.config.v1.updated": "events/config.v1.updated.schema.json",
