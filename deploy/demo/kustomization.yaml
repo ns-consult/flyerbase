@@ -11,6 +11,7 @@ resources:
   - publisher.yaml
   - flyer-demo.yaml
   - auth-pods.yaml
+  - console.yaml
 
 configurations:
   - function-images.yaml

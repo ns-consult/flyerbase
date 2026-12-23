@@ -108,6 +108,19 @@ spec:
             {{- if and .Values.modelgw.enabled .Values.modelgw.swarms }}
             - -swarms=/etc/flyerbase/swarms
             {{- end }}
+            {{- with .Values.console.public }}
+            {{- if .url }}
+            {{- if not (and .issuer .secretName) }}
+            {{- fail "console.public.url needs console.public.issuer and console.public.secretName" }}
+            {{- end }}
+            # On the internet: sign-in, owner-only changes, the visitors' view.
+            - -public-url={{ .url }}
+            - -oidc-issuer={{ .issuer }}
+            - -oidc-client={{ .clientId }}
+            - -owners-file=/etc/flyerbase/console-access/owners
+            - -session-key-file=/etc/flyerbase/console-access/session-key
+            {{- end }}
+            {{- end }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-console") .) | trim | nindent 12 }}
           ports:
@@ -120,16 +133,34 @@ spec:
           resources:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-          {{- if and .Values.modelgw.enabled .Values.modelgw.swarms }}
+          {{- $swarms := and .Values.modelgw.enabled .Values.modelgw.swarms }}
+          {{- $public := .Values.console.public.url }}
+          {{- if or $swarms $public }}
           volumeMounts:
+            {{- if $swarms }}
             - name: swarms
               mountPath: /etc/flyerbase/swarms
               readOnly: true
+            {{- end }}
+            {{- if $public }}
+            - name: console-access
+              mountPath: /etc/flyerbase/console-access
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if and .Values.modelgw.enabled .Values.modelgw.swarms }}
+      {{- if or $swarms $public }}
       volumes:
+        {{- if $swarms }}
         - name: swarms
           configMap:
             name: {{ .Release.Name }}-swarms
+        {{- end }}
+        {{- if $public }}
+        # Created by hand, never committed: owners (one email per line) and
+        # session-key (32+ random bytes). docs/console.md, "On the internet".
+        - name: console-access
+          secret:
+            secretName: {{ .Values.console.public.secretName }}
+        {{- end }}
       {{- end }}
 {{- end }}
