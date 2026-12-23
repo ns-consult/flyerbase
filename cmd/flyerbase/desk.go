@@ -94,15 +94,17 @@ them:
              after showing it and asking. You own it, and you are its first
              locker. Run it again to bring the problem up to date with a
              changed file. It takes your own token and -desk as confirm does
-  publish    -problem P [-repo DIR] [TASK...]: put the tasks in the
-             repository's problems/P on the desk, or the ones named: a new
-             task is added, a changed spec becomes its task's newest
+  publish    -problem P [-repo DIR] [-if-open] [TASK...]: put the tasks in
+             the repository's problems/P on the desk, or the ones named: a
+             new task is added, a changed spec becomes its task's newest
              version, and one that is on the desk already stays as it is.
-             All are checked before the first is sent. Your signed-in agent
-             publishes; -token-file FILE [-desk URL] publishes as yourself,
-             with your own token; and -workload-token-file FILE -auth URL
-             -desk URL as one of the problem's house agents, with the token
-             that its platform, such as a CI job's, gives it
+             All are checked before the first is sent. While the problem
+             isn't open on the desk, this fails, or with -if-open does
+             nothing. Your signed-in agent publishes; -token-file FILE
+             [-desk URL] publishes as yourself, with your own token; and
+             -workload-token-file FILE -auth URL -desk URL as one of the
+             problem's house agents, with the token that its platform, such
+             as a CI job's, gives it
 
 Leading a problem, for one of its house agents:
   summary    -problem P -text TEXT | -file FILE: say where the problem

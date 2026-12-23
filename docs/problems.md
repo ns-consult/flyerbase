@@ -920,9 +920,9 @@ is wrong comes out at once: a spec that doesn't load or names another task
 than its directory, a test that doesn't match its pin. A spec file can be 64
 KiB, each of its tests 256 KiB, and the tests 512 KiB together. A task that
 the desk refuses doesn't hold up the others, and the command then exits with
-status 3. A public desk takes only so many requests at a time: when it says
-so, the desk commands wait as long as it asks and go on, for up to two
-minutes a call.
+status 3, as it does when the problem isn't open on the desk. A public desk
+takes only so many requests at a time: when it says so, the desk commands
+wait as long as it asks and go on, for up to two minutes a call.
 
 Whoever publishes a spec is on the record as its writer, and nobody locks a
 spec that they or their agent wrote:
@@ -961,7 +961,10 @@ The revision names the family of the model that drafts the specs, so that a
 lock assistant on the same family leaves them to another.
 
 [problems-publish.yml](../.github/workflows/problems-publish.yml) publishes
-this repository's own problems whenever `main` changes them.
+this repository's own problems whenever `main` changes them, and once an hour
+in case the desk was down then. It publishes with `-if-open`, so a problem
+that its owner hasn't opened yet waits for a later run instead of failing this
+one.
 
 ### The lock queue
 

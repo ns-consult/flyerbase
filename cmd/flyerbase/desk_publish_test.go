@@ -55,8 +55,9 @@ func (w *deskWorld) ciToken(sub string) string {
 
 // publishTool gives a stand-in desk server desk_publish. The problem has
 // every task named old, takes a new version of the ones named again, and
-// refuses the ones named taken. After a task named last, it takes no more
-// from the same token.
+// refuses the ones named taken. It says the problem isn't there for the
+// ones named early. After a task named last, it takes no more from the same
+// token.
 func (w *deskWorld) publishTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolPublish}, func(_ context.Context, req *mcp.CallToolRequest, in desk.PublishIn) (*mcp.CallToolResult, desk.Published, error) {
 		w.record(req, desk.ToolPublish, in)
@@ -65,6 +66,9 @@ func (w *deskWorld) publishTool(srv *mcp.Server) {
 			return nil, desk.Published{}, err
 		}
 		name := l.Metadata.Name
+		if strings.HasPrefix(name, "early") {
+			return nil, desk.Published{}, desk.NoProblem(in.Problem)
+		}
 		out := desk.Published{Problem: in.Problem, Task: name, Title: l.TaskTitle(), Spec: name + "-" + l.SHA256[:16], SpecHash: l.SHA256, New: true, NewTask: true}
 		switch {
 		case strings.HasPrefix(name, "taken"):
@@ -275,6 +279,38 @@ func TestDeskPublishRefused(t *testing.T) {
 	}
 	if out, _, err := w.run("publish", "-problem", "roadmap", "-repo", repo, "-json", "taken-one"); !errors.Is(err, errDeskRefused) || !strings.Contains(out, `"published": []`) {
 		t.Errorf("all refused: %q, %v", out, err)
+	}
+}
+
+// Every task of a problem that isn't open yet would be refused, so publish
+// asks once, and a job that goes ahead of the problem's owner needn't fail.
+func TestDeskPublishBeforeItIsOpen(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	repo := roadmap(t, "early-one", "early-two")
+	args := []string{"publish", "-problem", "roadmap", "-repo", repo}
+	out, _, err := w.run(args...)
+	if !errors.Is(err, errDeskRefused) || err.Error() != "the desk refused: problem roadmap isn't open on it: its owner opens it with flyerbase desk open -problem roadmap" || out != "" {
+		t.Errorf("publish: %q, %v", out, err)
+	}
+	if out := w.must(append(args, "-if-open")...); out != "Published nothing: problem roadmap isn't open on the desk yet, and its owner opens it with flyerbase desk open -problem roadmap.\n" {
+		t.Errorf("publish -if-open printed %q", out)
+	}
+	var got publishedTasks
+	if out := w.must(append(args, "-if-open", "-json")...); json.Unmarshal([]byte(out), &got) != nil || !got.NotOpen || !strings.Contains(out, `"published": []`) {
+		t.Errorf("publish -if-open -json printed %s", out)
+	}
+	if got := w.published(w.saved().Agent); !reflect.DeepEqual(got, []string{"early-one", "early-one", "early-one"}) {
+		t.Errorf("published %v, want one task sent each time", got)
+	}
+
+	// Any other refusal still fails, and so does one that comes later.
+	repo = roadmap(t, "a-new-one", "early-one")
+	if out, _, err := w.run("publish", "-problem", "roadmap", "-repo", repo, "-if-open"); !errors.Is(err, errDeskRefused) || !strings.Contains(out, "early-one  refused") {
+		t.Errorf("a later refusal: %q, %v", out, err)
+	}
+	if out, _, err := w.run("publish", "-problem", "roadmap", "-repo", roadmap(t, "taken-one"), "-if-open"); !errors.Is(err, errDeskRefused) || !strings.Contains(out, "taken-one  refused") {
+		t.Errorf("another refusal: %q, %v", out, err)
 	}
 }
 

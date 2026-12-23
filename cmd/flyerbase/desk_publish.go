@@ -19,6 +19,8 @@ type publishedTasks struct {
 	Problem   string           `json:"problem"`
 	Published []desk.Published `json:"published"`
 	Refused   []refusedTask    `json:"refused,omitempty"`
+	// NotOpen says the desk has no such problem, with -if-open.
+	NotOpen bool `json:"notOpen,omitempty"`
 }
 
 type refusedTask struct {
@@ -45,6 +47,7 @@ func (d *deskCLI) publish(args []string) error {
 	workloadFile := set.String("workload-token-file", "", "publish as a house agent, with its workload token from this file, - for stdin")
 	authURL := set.String("auth", "", "the Auth API that takes the workload token")
 	deskURL := set.String("desk", "", "the desk (default: the one your agent signed in to)")
+	ifOpen := set.Bool("if-open", false, "say so and change nothing, instead of failing, while the problem isn't open on the desk")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -96,11 +99,16 @@ func (d *deskCLI) publish(args []string) error {
 
 	out := publishedTasks{Problem: *problem, Published: []desk.Published{}}
 	var failed error
-	for _, v := range versions {
+	for i, v := range versions {
 		var p desk.Published
 		err := call(desk.PublishIn{Problem: *problem, Spec: v.body, Files: v.files}, &p)
 		if errors.Is(err, errDeskRefused) {
-			out.Refused = append(out.Refused, refusedTask{Task: v.task, Why: strings.TrimPrefix(err.Error(), errDeskRefused.Error()+": ")})
+			why := strings.TrimPrefix(err.Error(), errDeskRefused.Error()+": ")
+			if i == 0 && why == desk.NoProblem(*problem).Error() {
+				out.NotOpen = true // to every task, so the rest can wait
+				break
+			}
+			out.Refused = append(out.Refused, refusedTask{Task: v.task, Why: why})
 			continue
 		}
 		if err != nil {
@@ -112,6 +120,16 @@ func (d *deskCLI) publish(args []string) error {
 	}
 	if failed != nil && len(out.Published)+len(out.Refused) == 0 {
 		return failed
+	}
+	if out.NotOpen {
+		how := "its owner opens it with flyerbase desk open -problem " + *problem
+		if !*ifOpen {
+			return fmt.Errorf("%w: problem %s isn't open on it: %s", errDeskRefused, *problem, how)
+		}
+		if !*asJSON {
+			_, err := fmt.Fprintf(d.stdout, "Published nothing: problem %s isn't open on the desk yet, and %s.\n", printable(*problem, false), printable(how, false))
+			return err
+		}
 	}
 	if *asJSON {
 		err = d.printJSON(out)

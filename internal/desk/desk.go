@@ -271,11 +271,15 @@ type problem struct {
 	budget int64
 }
 
+// NoProblem is the desk's answer for a problem that nobody has opened on
+// it.
+func NoProblem(id string) error { return fmt.Errorf("%w: no problem %s", ErrNotAllowed, id) }
+
 func (d *Desk) problem(ctx context.Context, id string) (problem, error) {
 	doc, err := d.Data.Get(ctx, "problems/"+id)
 	if err != nil {
 		if status(err) == 404 {
-			return problem{}, fmt.Errorf("%w: no problem %s", ErrNotAllowed, id)
+			return problem{}, NoProblem(id)
 		}
 		return problem{}, err
 	}
