@@ -978,6 +978,8 @@ included on a public one:
   shows what is spent, the forecast's range on top of it and the budget's
   end, and **Needs a person** opens with the problem's own `budget-low` or
   `budget-spent` item and its fix.
+- **Where it stands** is the newest summary from one of the problem's house
+  agents, in its own words, with who wrote it and when.
 - **Needs a person** lists each task's attention entry with its fix, and
   sends lock waits to the lock queue page.
 - **The map** shows every task as a tile, grouped by area and coloured by
@@ -1013,6 +1015,11 @@ can do nothing the tools can't, and the rules still decide every lock.
 - **Being checked** lists specs with no card that ran every attack on them:
   waiting for a lock assistant to attack them, or attacked and waiting for
   the checker's card.
+
+Where the desk sends them, the page also shows records: how many specs you
+have locked here and how many of those let a wrong hand-in through, and, to
+the problem's owner and lockers, the same for each lock assistant that
+attacked a card's spec.
 
 A visitor on a public problem sees all of it without the ticks and
 buttons. To lock, sign in with Google (`-page-auth`, the Auth API's public
