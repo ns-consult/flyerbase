@@ -78,7 +78,7 @@ func publicTask(t Task, agents map[string]bool) Task {
 	out := Task{
 		ID: t.ID, Topic: t.Topic, Role: t.Role, Status: t.Status, PostedAt: t.PostedAt, Updated: t.Updated,
 		Correlation: t.Correlation, Parent: t.Parent, DependsOn: t.DependsOn, Rounds: t.Rounds,
-		Stalls: t.Stalls, Stalled: t.Stalled, Attempts: t.Attempts, Author: publicName(t.Author, agents),
+		Stalls: t.Stalls, Stalled: t.Stalled, Attempts: t.Attempts, Rejected: t.Rejected, LastTry: t.LastTry, Author: publicName(t.Author, agents),
 	}
 	if a, ok := t.Claim["agent"].(string); ok {
 		out.Claim = map[string]any{"agent": publicName(a, agents)}
@@ -103,11 +103,12 @@ func publicService(sv Service) Service {
 }
 
 // publicRun keeps a run's progress and budget, not its goal text, which
-// can quote a brief.
+// can quote a brief. Its correlation is on its public tasks already, and
+// tells the map which of them ended with it.
 func publicRun(r RunView) RunView {
 	return RunView{Name: r.Name, Created: r.Created,
 		Spec:   v1alpha1.SwarmRunSpec{Swarm: r.Spec.Swarm, Role: r.Spec.Role, Budget: r.Spec.Budget, Stop: r.Spec.Stop},
-		Status: v1alpha1.SwarmRunStatus{Phase: r.Status.Phase, Tasks: r.Status.Tasks, Tokens: r.Status.Tokens, Sessions: r.Status.Sessions, Rounds: r.Status.Rounds, Stalls: r.Status.Stalls, StartedAt: r.Status.StartedAt, FinishedAt: r.Status.FinishedAt}}
+		Status: v1alpha1.SwarmRunStatus{Phase: r.Status.Phase, Correlation: r.Status.Correlation, Tasks: r.Status.Tasks, Tokens: r.Status.Tokens, Sessions: r.Status.Sessions, Rounds: r.Status.Rounds, Stalls: r.Status.Stalls, StartedAt: r.Status.StartedAt, FinishedAt: r.Status.FinishedAt}}
 }
 
 func publicOverview(o Overview) Overview {

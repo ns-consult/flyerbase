@@ -70,7 +70,7 @@ class SampleRun {
       if (what === "claim") { t.status = "claimed"; t.claim = { agent: x, expiresAt: new Date(Date.now() + 4 * 60e3).toISOString() }; t.verification = null; }
       if (what === "done") { t.status = "done"; t.result = { handin: `sample hand-in for ${t.topic}` }; }
       if (what === "verified") { t.status = "verified"; t.verification = { verdict: "passed", agent: "verifier" }; }
-      if (what === "rejected") { t.status = "open"; t.attempts++; t.claim = null; t.verification = { verdict: "rejected", agent: "verifier", findings: x }; }
+      if (what === "rejected") { t.status = "open"; t.attempts++; t.rejected = t.attempts; t.lastTry = "rejected"; t.claim = null; t.verification = { verdict: "rejected", agent: "verifier", findings: x }; }
     }
     return [goal, ...tasks.values()];
   }

@@ -116,7 +116,8 @@ func TestOnlyOwnerChangesThings(t *testing.T) {
 func TestVisitorsView(t *testing.T) {
 	f, iss, url := publicFixture(t)
 	f.post(t, "flyer-1", 0, map[string]any{"topic": "Extract jazz night", "role": "extract", "status": "claimed", "author": "user-7f3a",
-		"claim": map[string]any{"agent": "extractor", "session": "s1"}, "data": map[string]any{"phone": "555-0100"},
+		"attempts": []any{map[string]any{"lapsed": "out_of_time", "result": map[string]any{"text": "half a draft"}}},
+		"claim":    map[string]any{"agent": "extractor", "session": "s1"}, "data": map[string]any{"phone": "555-0100"},
 		"brief": map[string]any{"text": "secret brief", "area": "intake"}})
 	f.post(t, "flyer-2", 0, map[string]any{"topic": "Check overlap", "role": "check", "status": "done", "author": "extractor",
 		"result": map[string]any{"conflict": true}, "verification": map[string]any{"verdict": "verified", "findings": "the venue's private notes"},
@@ -143,7 +144,7 @@ func TestVisitorsView(t *testing.T) {
 		return string(b)
 	}
 	body := raw(http.DefaultClient)
-	for _, leak := range []string{"555-0100", "secret brief", "private notes", "said something", "conflict", "sk-123", "user-7f3a", "no buildpack", "fb-demo-dev"} {
+	for _, leak := range []string{"555-0100", "secret brief", "half a draft", "private notes", "said something", "conflict", "sk-123", "user-7f3a", "no buildpack", "fb-demo-dev"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("visitor sees %q", leak)
 		}
@@ -156,7 +157,8 @@ func TestVisitorsView(t *testing.T) {
 	for _, task := range d.Board {
 		byID[task.ID] = task
 	}
-	if t1 := byID["flyer-1"]; t1.Topic != "Extract jazz night" || t1.Status != "claimed" || t1.Author != aPerson || t1.Claim["agent"] != "extractor" || t1.Brief["area"] != "intake" || len(t1.Brief) != 1 {
+	if t1 := byID["flyer-1"]; t1.Topic != "Extract jazz night" || t1.Status != "claimed" || t1.Author != aPerson || t1.Claim["agent"] != "extractor" || t1.Brief["area"] != "intake" || len(t1.Brief) != 1 ||
+		t1.Attempts != 1 || t1.Rejected != 0 || t1.LastTry != "lapsed" {
 		t.Fatalf("flyer-1 = %+v", t1)
 	}
 	if t2 := byID["flyer-2"]; t2.Author != "extractor" || t2.Verification["verdict"] != "verified" || t2.Release["reason"] != "too_big" {
@@ -171,6 +173,15 @@ func TestVisitorsView(t *testing.T) {
 		if !strings.Contains(full, want) {
 			t.Errorf("owner misses %q", want)
 		}
+	}
+}
+
+// The map needs a run's correlation to tell which tasks ended with it.
+func TestPublicRun(t *testing.T) {
+	r := publicRun(RunView{Name: "r", Spec: v1alpha1.SwarmRunSpec{Goal: v1alpha1.Goal{Text: "secret goal"}},
+		Status: v1alpha1.SwarmRunStatus{Phase: v1alpha1.RunBudgetExhausted, Reason: "secret reason", Correlation: "c1"}})
+	if r.Spec.Goal.Text != "" || r.Status.Reason != "" || r.Status.Correlation != "c1" || r.Status.Phase != v1alpha1.RunBudgetExhausted {
+		t.Fatalf("run = %+v", r)
 	}
 }
 
