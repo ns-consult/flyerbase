@@ -5,6 +5,9 @@
 let problems = [], problem = "", queue = null, done = "";
 // Kept across refreshes, by card id.
 const picked = new Map(), opened = new Map(), views = new Map(), showing = new Map();
+// For a card locked with a known gap: the wrong fixes read, by sha256, and
+// why they are no reason to wait.
+const fixesRead = new Map(), whys = new Map();
 let busy = false, note = "";
 page.signedIn = () => tools.has("desk_confirm") ? "Signed in. You can lock specs." : "Signed in with a token that can't lock (an agent's?).";
 
@@ -51,7 +54,7 @@ function readyBox() {
         "aria-label": (on ? "Leave out " : "Include ") + (c.taskTitle || c.task), text: on ? "✓" : "",
         onclick: () => { picked.set(c.card, !on); render(); } }),
       el("div", { class: "body" }, el("b", { text: c.taskTitle || c.task }),
-        el("span", { class: "muted", text: proofLine(c) }),
+        el("span", { class: "muted", text: proofLine(c) }), earlierLine(c),
         c.yours ? el("span", { class: "chip yours", text: "You wrote this; someone else locks it" }) : null,
         c.summary ? el("details", {}, el("summary", { text: "The whole card" }), el("pre", { class: "summary", text: c.summary }), recordsLater(c)) : null),
       el("span", { class: "meta", text: [c.testFiles ? `${c.testFiles.length} test file${c.testFiles.length > 1 ? "s" : ""}` : "", c.agent ? `drafted by ${c.agent}` : ""].filter(Boolean).join(" · ") }));
@@ -102,10 +105,12 @@ function yourRecord() {
 function facts(b) {
   const tests = b.tests || [], fakes = b.fakes || [];
   const failed = tests.filter((t) => (t.results || []).every((r) => r === "fail")).length;
-  const caught = fakes.filter((f) => f.caught).length;
+  // A fake no test had a say on was neither caught nor missed.
+  const caught = fakes.filter((f) => f.caught).length, untested = fakes.filter((f) => f.untested).length;
+  const ran = fakes.length - untested;
   return el("div", { class: "facts" },
     el("div", { class: "fact" }, el("b", { text: "Fails on main" }), `${failed} of ${tests.length} tests, every one of ${b.runs || 0} runs`),
-    el("div", { class: "fact" }, el("b", { text: "Fake fixes caught" }), fakes.length ? `${caught} of ${fakes.length}` : "none tried"),
+    el("div", { class: "fact" }, el("b", { text: "Fake fixes caught" }), (ran ? `${caught} of ${ran}` : "none tried") + (untested ? `, ${untested} couldn't be tested` : "")),
     el("div", { class: "fact" }, el("b", { text: "Clauses with a test" }), `${(b.clauses || []).filter((c) => (c.tests || []).length).length} of ${(b.clauses || []).length}`),
     el("div", { class: "fact" }, el("b", { text: "Allowed paths" }), (b.allowedPaths || []).join(", ") || "any"));
 }
@@ -114,11 +119,95 @@ function runsOf(results) {
   return el("span", { class: "runs", "aria-label": results.join(", ") }, results.map((r) => el("span", { class: "r-" + r, title: r })));
 }
 
+// earlierLine says what became of the wrong fixes that got past earlier
+// versions of a spec.
+function earlierLine(c) {
+  const fs = c.earlier || [];
+  if (!fs.length) return null;
+  const n = (now) => fs.filter((f) => f.now === now).length;
+  const parts = [[n("caught"), "caught now"], [n("passes"), "still not caught"], [n("untested"), "not tested against this version"]];
+  return el("span", { class: n("passes") ? "hint" : "muted", text: `Wrong fixes that got past an earlier version: ${parts.filter(([k]) => k).map(([k, t]) => `${k} ${t}`).join(", ")}.` });
+}
+
+// How a fake games the tests, by its kind.
+const kindLabel = { "hard-coded": "hard-codes the expected answers", "special-case": "handles only the tested cases", stub: "leaves the work out" };
+
+// tabs shows files one at a time under their names. An item is {key, label,
+// content}; seen holds the keys already opened, and open is told of a new one.
+function tabs(card, label, items, seen, open) {
+  const shown = items.find((i) => i.key === showing.get(card));
+  return [el("div", { class: "files", role: "group", "aria-label": label }, items.map((i) => el("button", {
+    class: "file" + (seen && seen.has(i.key) ? " seen" : ""), type: "button", "aria-pressed": shown === i ? "true" : "false",
+    text: (seen ? (seen.has(i.key) ? "✓ " : "○ ") : "") + i.label,
+    onclick: () => { if (open) open(i.key); showing.set(card, shown === i ? "" : i.key); render(); } }))),
+  shown ? (shown.diff ? diffBox(shown.content) : el("pre", { class: "code", text: shown.content })) : null];
+}
+
+// diffBox shows a patch with its added and removed lines colored.
+function diffBox(patch) {
+  return el("pre", { class: "code" }, patch.split("\n").map((l) => {
+    const kind = /^(\+\+\+|---|diff |index |@@)/.test(l) ? "d-meta" : l[0] === "+" ? "d-add" : l[0] === "-" ? "d-del" : "";
+    return el("span", { class: kind, text: l + "\n" });
+  }));
+}
+
+const fileItems = (v) => (v.files || []).map((f) => ({ key: f.opened, label: f.path, content: f.content }));
+// A patch without its sha256 (an older desk) is told apart by its attack and name.
+const fixItems = (v) => (v.fakePatches || []).map((f) => ({ key: f.sha256 || f.attack + "/" + f.name, label: f.name, content: f.patch, diff: true, kind: f.kind }));
+
+function remember(map, card, key) { map.set(card, new Set(map.get(card)).add(key)); }
+
+// gapBox is a card that only wrong fixes nobody's tests catch keep from
+// being locked. A person may accept them, once they have read the tests and
+// each of those fixes and said why they are no reason to wait.
+function gapBox(c) {
+  const v = views.get(c.card);
+  if (!v) view(c.card).then(render).catch(() => {});
+  const gaps = c.acceptable, n = gaps.length;
+  const head = (btn) => el("div", { class: "cardhead" },
+    el("div", {}, el("h2", { text: c.taskTitle || c.task }), el("div", { class: "chips" },
+      el("span", { class: "chip warn", text: `${n} wrong fix${n > 1 ? "es get" : " gets"} past its tests` }),
+      c.risk ? el("span", { class: "chip" + (c.risk === "low" ? "" : " high"), text: c.risk + " risk" }) : null,
+      c.yours ? el("span", { class: "chip yours", text: "You wrote this; someone else locks it" }) : null)), btn);
+  if (!v) return el("section", { class: "card gap" }, head(null), el("p", { class: "muted", text: "Reading the card…" }));
+
+  const files = fileItems(v), patches = fixItems(v);
+  const fixes = gaps.map((g) => patches.find((p) => p.key === g.patch)).filter(Boolean);
+  const seenFiles = opened.get(c.card) || new Set(), seenFixes = fixesRead.get(c.card) || new Set();
+  const left = files.filter((f) => !seenFiles.has(f.key)).length + fixes.filter((f) => !seenFixes.has(f.key)).length;
+  const hidden = n - fixes.length, mine = canLock() && !c.yours;
+  const why = () => (whys.get(c.card) || "").trim();
+  const btn = mine && !hidden ? el("button", { class: "btn pri", type: "button",
+    onclick: () => confirm([{ card: c.card, cardHash: v.hash, opened: files.map((f) => f.key), accepted: gaps.map((g) => g.patch), why: why() }]) }) : null;
+  // The button follows the reason as it is typed, without drawing the page
+  // again under the cursor.
+  const ready = () => {
+    if (!btn) return;
+    btn.disabled = busy || left > 0 || !why();
+    btn.textContent = left ? `Open ${left} more to lock` : why() ? "Accept and lock" : "Say why to lock";
+  };
+  ready();
+  const b = v.body || {};
+  return el("section", { class: "card gap" }, head(btn),
+    b.objective ? el("p", { text: b.objective }) : null,
+    el("p", { text: `An agent could hand in ${n > 1 ? "one of these wrong fixes" : "this wrong fix"} and pass. If one could plausibly write it, a new version of the tests is the better answer. If it is too far-fetched to wait for, a person can accept it here, on the record.` }),
+    facts(b), earlierLine(c), recordsBox(v),
+    el("b", { text: n > 1 ? "The wrong fixes" : "The wrong fix" }),
+    fixes.map((f) => el("span", { class: "muted", text: f.label + (kindLabel[f.kind] ? ": " + kindLabel[f.kind] : "") })),
+    tabs(c.card, "Wrong fixes", fixes, mine ? seenFixes : null, (k) => remember(fixesRead, c.card, k)),
+    hidden ? el("p", { class: "hint", text: `${hidden} of ${n} can't be shown to you, so you can't accept ${n > 1 ? "them" : "it"} here.` }) : null,
+    el("b", { text: "The tests" }),
+    tabs(c.card, "Test files", files, mine ? seenFiles : null, (k) => remember(opened, c.card, k)),
+    btn ? el("label", {}, el("b", { text: "Why is it fine to lock anyway?" }),
+      el("textarea", { rows: 2, maxlength: 300, placeholder: "One sentence, kept with the lock", disabled: busy, text: whys.get(c.card) || "",
+        oninput: (e) => { whys.set(c.card, e.target.value); ready(); } })) : null,
+    btn && left ? el("p", { class: "hint", text: "The desk refuses this lock until you have opened every wrong fix and every test file." }) : null);
+}
+
 function readFirstBox(c) {
   const v = views.get(c.card), seen = opened.get(c.card) || new Set();
   const files = v ? v.files || [] : [];
   const left = files.filter((f) => !seen.has(f.opened)).length;
-  const shown = files.find((f) => f.opened === showing.get(c.card));
   const head = el("div", { class: "cardhead" },
     el("div", {}, el("h2", { text: c.taskTitle || c.task }),
       el("div", { class: "chips" }, el("span", { class: "chip high", text: (c.risk || "high") + " risk" }), (c.areas || []).map((a) => el("span", { class: "chip", text: a })),
@@ -139,17 +228,16 @@ function readFirstBox(c) {
     b.objective ? el("p", { text: b.objective }) : null,
     facts(b),
     recordsBox(v),
-    el("div", { class: "files", "aria-label": "Test files" }, files.map((f) => el("button", {
-      class: "file" + (seen.has(f.opened) ? " seen" : ""), type: "button", "aria-pressed": showing.get(c.card) === f.opened ? "true" : "false",
-      text: (seen.has(f.opened) ? "✓ " : "○ ") + f.path,
-      onclick: () => { const s = new Set(seen); s.add(f.opened); opened.set(c.card, s); showing.set(c.card, showing.get(c.card) === f.opened ? "" : f.opened); render(); } }))),
-    shown ? el("pre", { class: "code", text: shown.content }) : null,
+    earlierLine(c),
+    ...tabs(c.card, "Test files", fileItems(v), seen, (k) => remember(opened, c.card, k)),
     left && canLock() ? el("p", { class: "hint", text: "The desk refuses this lock until you have opened every test file." }) : null].filter((x) => x != null && x !== false));
   return box;
 }
 
+const hasGap = (c) => c.state === "blocked" && (c.acceptable || []).length > 0;
+
 function blockedBox() {
-  const list = cardsIn("blocked");
+  const list = cardsIn("blocked").filter((c) => !hasGap(c));
   if (!list.length) return null;
   return el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Can't lock yet" }), el("span", { class: "muted", text: "the spec check found a problem; each comes with a fix" }))),
@@ -164,6 +252,8 @@ function blockedBox() {
         fs.map((f) => el("div", { class: "finding" },
           el("div", {}, el("span", { class: f.blocks ? "chip warn" : "chip", text: f.kind }), f.subject ? el("span", { class: "mono", text: " " + f.subject }) : null),
           el("span", { text: f.detail }), el("span", { class: "fix" }, el("b", { text: "Fix:" }), f.fix))),
+        earlierLine(c),
+        v && fixItems(v).length ? [el("span", { class: "muted", text: "Wrong fixes that got past its tests, for the next version to catch:" }), ...tabs(c.card, "Wrong fixes", fixItems(v))] : null,
         tests.map((t) => el("div", { class: "muted" }, `${t.test} on main (green: failed, as it should)`, runsOf(t.results || []))),
         el("span", { class: "muted", text: "A new version of the spec comes back through this queue." })));
     }));
@@ -205,7 +295,7 @@ function render() {
     queue && !queue.cards.length ? el("div", { class: "banner info", text: "Nothing is waiting for a lock." }) : null,
     canLock() && queue && queue.cards.some((c) => c.state === "ready" || c.state === "read-first") ?
       el("label", { class: "muted" }, "A note on each lock (optional)", el("textarea", { rows: 1, maxlength: 200, text: note, oninput: (e) => { note = e.target.value; } })) : null,
-    readyBox(), cardsIn("read-first").map(readFirstBox), blockedBox(), uncheckedBox()].flat().filter((x) => x != null && x !== false));
+    readyBox(), cardsIn("read-first").map(readFirstBox), (queue ? queue.cards : []).filter(hasGap).map(gapBox), blockedBox(), uncheckedBox()].flat().filter((x) => x != null && x !== false));
 }
 
 function reset() { queue = null; done = ""; error = ""; views.clear(); }
@@ -216,6 +306,11 @@ async function load() {
     if (!problem) ({ problems, problem } = await problemList());
     if (!problem) { error = ""; return; }
     queue = await call("desk_locks", { problem }); error = "";
+    // A card written again, under its old id, has to be read again.
+    for (const c of queue.cards) {
+      const v = views.get(c.card);
+      if (v && v.hash !== c.hash) for (const m of [views, opened, fixesRead, showing]) m.delete(c.card);
+    }
   }
   catch (e) { error = e.message; }
 }
@@ -234,5 +329,9 @@ addEventListener("DOMContentLoaded", async () => {
   await start();
   // The queue moves as the checker writes cards and others lock: read it
   // again now and then, keeping what you picked and opened.
-  setInterval(async () => { if (!busy && document.visibilityState === "visible") { await load(); render(); } }, 20000);
+  setInterval(async () => { if (!busy && document.visibilityState === "visible") {
+    await load();
+    // Not under someone's typing: the next round draws it.
+    if (!(document.activeElement instanceof HTMLTextAreaElement)) render();
+  } }, 20000);
 });
