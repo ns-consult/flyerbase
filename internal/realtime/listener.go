@@ -31,6 +31,10 @@ type listener struct {
 	// (N > 1); zero otherwise. Positions are then that shard's API
 	// versions, seq * N + K (ADR-0013).
 	sh subject.Shard
+	// progressSync sends a sync whenever the log has moved past the
+	// listener with nothing for it (once the events queued so far are
+	// handled), not only on the heartbeat (GET /v1/listen?sync=progress).
+	progressSync bool
 
 	window []item
 	// more is true when documents beyond the window may match.

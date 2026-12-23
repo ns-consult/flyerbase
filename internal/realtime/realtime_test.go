@@ -313,6 +313,39 @@ func TestDocListener(t *testing.T) {
 	}
 }
 
+// With sync=progress a listener hears how far the log has moved past it,
+// at once: a write elsewhere brings a sync at that write's position, which
+// resumes without missing the listener's own later changes.
+func TestProgressSync(t *testing.T) {
+	f := setup(t)
+	s := f.listen(t, "alice", "doc=posts/a1&sync=progress", "")
+	if ev := s.next(t); ev.kind != "snapshot" {
+		t.Fatalf("%+v", ev)
+	}
+	vb := f.write(t, "bob", "POST", "posts/b1", doc("bob", true))
+	ev := s.next(t)
+	for ev.kind == "sync" && ev.id != fmt.Sprint(vb) {
+		ev = s.next(t) // an earlier progress sync
+	}
+	if ev.kind != "sync" || ev.data["position"] != float64(vb) {
+		t.Fatalf("after a write elsewhere: %+v, want a sync at %d", ev, vb)
+	}
+	va := f.write(t, "alice", "POST", "posts/a1", doc("alice", false))
+	change(t, s.next(t), Added, "posts/a1")
+	s.cancel()
+
+	// The sync's position is a resume token: the write after it comes
+	// again, as a change or in a snapshot.
+	r := f.listen(t, "alice", "doc=posts/a1", fmt.Sprint(vb))
+	ev = r.next(t)
+	for ev.kind == "sync" {
+		ev = r.next(t)
+	}
+	if ev.id != fmt.Sprint(va) || (ev.kind != "change" && ev.kind != "snapshot") {
+		t.Fatalf("resumed from %d: %+v, want the write at %d", vb, ev, va)
+	}
+}
+
 func TestBadListen(t *testing.T) {
 	f := setup(t)
 	for _, p := range []string{"", "doc=posts", "query=nope", `query={"collection":"posts","limit":5000}`, "doc=posts/a&query={}"} {
