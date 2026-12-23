@@ -2,8 +2,8 @@
 
 `flyerbase-firestore` serves `google.firestore.v1.Firestore` in front of the
 Data API and realtime gateway, so that an app built on the Firebase SDKs
-moves to Flyerbase by changing the SDK's host setting, not its code (epic
-#327). It speaks:
+moves to Flyerbase by changing the SDK's host setting, not its code
+(epic #327). It speaks:
 
 - **gRPC**, used by the Admin SDKs, the Android and Apple SDKs, and the web
   SDK in Node.
@@ -24,7 +24,7 @@ settings instead.
 ## Credentials
 
 The service forwards the caller's `Authorization` header to Flyerbase as it
-is. The Data API and realtime gateway verify Flyerbase tokens and, once
+is. The Data API and realtime gateway verify Flyerbase tokens and, once issue
 #323 lands, Firebase ID tokens. `-emulator` adds the Firebase emulators'
 convention: `Bearer owner`, which the Admin SDKs send to an emulator,
 becomes an admin. Use it only locally, behind `flyerbase-emulator`.
