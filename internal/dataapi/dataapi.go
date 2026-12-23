@@ -122,6 +122,14 @@ var (
 	// ErrUnavailable is a projection database that can't be reached, such
 	// as one that is hibernated and waking. Callers retry.
 	ErrUnavailable = errors.New("projection database unavailable")
+	// ErrUnknownOutcome is a write that may or may not have committed (its
+	// acknowledgement was lost and the check that followed failed too).
+	// Read the document back before retrying it.
+	ErrUnknownOutcome = commitlog.ErrUnknownOutcome
+	// ErrNotCommitted is a write that certainly did not commit, such as one
+	// without a precondition that ran out of time while concurrent writes
+	// kept moving its document. Retrying it is safe.
+	ErrNotCommitted = errors.New("not committed")
 )
 
 // RetryAfter is the Retry-After, in seconds, of an ErrUnavailable reply:
@@ -267,8 +275,9 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		if errors.Is(err, ErrConflict) && op.expect == commitlog.Any {
 			if ctx.Err() != nil {
 				// Out of time to rebuild: the caller set no precondition,
-				// so this is a timeout, not a conflict.
-				return WriteResult{}, ctx.Err()
+				// so this is a timeout, not a conflict. The conflicted
+				// append wrote nothing.
+				return WriteResult{}, fmt.Errorf("%w: %s kept changing under concurrent writes: %w", ErrNotCommitted, docPath, ctx.Err())
 			}
 			if attempt < unconditionalRetries {
 				op.latest = true
@@ -581,8 +590,11 @@ func Status(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, ErrConflict):
 		return http.StatusConflict
-	case errors.Is(err, ErrNotLatest), Unavailable(err):
+	case errors.Is(err, ErrNotLatest), errors.Is(err, ErrNotCommitted), Unavailable(err):
 		return http.StatusServiceUnavailable
+	case errors.Is(err, ErrUnknownOutcome), errors.Is(err, context.DeadlineExceeded):
+		// The request timed out; for a write, it may have committed.
+		return http.StatusGatewayTimeout
 	case errors.Is(err, event.ErrTooDeep):
 		return http.StatusUnprocessableEntity
 	}

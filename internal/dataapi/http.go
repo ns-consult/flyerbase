@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -243,9 +244,22 @@ func reply(w http.ResponseWriter, status int, v any) {
 func fail(w http.ResponseWriter, err error) {
 	status := Status(err)
 	msg := err.Error()
+	if status >= 500 {
+		// The client sees little of a server-side failure; the log has it.
+		slog.Error("dataapi: request failed", "status", status, "err", err)
+	}
+	body := map[string]any{}
 	switch status {
 	case http.StatusInternalServerError:
 		msg = "internal error"
+	case http.StatusGatewayTimeout:
+		if errors.Is(err, ErrUnknownOutcome) {
+			// Not "retry": a write that did commit would be applied twice.
+			msg = "the write may have committed; read the document back before retrying"
+			body["outcome"] = "unknown"
+		} else {
+			msg = "timed out"
+		}
 	case http.StatusUnauthorized:
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		msg = "invalid token"
@@ -254,8 +268,12 @@ func fail(w http.ResponseWriter, err error) {
 			w.Header().Set("Retry-After", strconv.Itoa(RetryAfter))
 			msg = "the database is starting; retry"
 		}
+		if errors.Is(err, ErrNotCommitted) {
+			w.Header().Set("Retry-After", "1")
+			msg = "not committed: " + err.Error() + "; safe to retry"
+		}
 	}
-	body := map[string]any{"error": msg}
+	body["error"] = msg
 	if vc := (*VersionConflict)(nil); errors.As(err, &vc) {
 		// The document's version in the log: retry reads with it as
 		// minVersion.
