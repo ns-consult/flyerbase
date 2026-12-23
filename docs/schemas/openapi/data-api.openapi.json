@@ -1078,7 +1078,7 @@
           },
           "collectionGroup": {
             "type": "string",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$",
+            "pattern": "^[^/]+$",
             "description": "A collection group query: every collection whose last segment is this id, at any depth."
           },
           "where": {
@@ -1208,7 +1208,7 @@
           },
           "collectionGroup": {
             "type": "string",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$",
+            "pattern": "^[^/]+$",
             "description": "A collection group query: every collection whose last segment is this id, at any depth."
           },
           "where": {

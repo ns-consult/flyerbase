@@ -632,7 +632,7 @@ export class Flyerbase {
    * indexes for it are declared with queryScope COLLECTION_GROUP.
    */
   collectionGroup(id: string): Query {
-    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(id)) throw new Error(`${id} is not a collection group id`);
+    if (!id || id.includes("/")) throw new Error(`${id} is not a collection group id`);
     return new Query(this, { collectionGroup: id });
   }
 

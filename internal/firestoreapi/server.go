@@ -250,6 +250,11 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		if pc := w.GetCurrentDocument(); pc != nil {
 			switch c := pc.GetConditionType().(type) {
 			case *pb.Precondition_Exists:
+				if c.Exists && !st.exists && st.touched {
+					// Not a missing document but a commit that contradicts
+					// itself: an earlier write in it deleted the document.
+					return nil, nil, status.Errorf(codes.InvalidArgument, "cannot update a document deleted earlier in the same commit: %s", name)
+				}
 				if c.Exists && !st.exists {
 					return nil, nil, status.Errorf(codes.NotFound, "no document to update: %s", name)
 				}

@@ -174,7 +174,7 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 | Doesn't work yet | Issue |
 |---|---|
 | Ordering NaN and infinities among numbers, and aggregations that overflow | #489 |
-| Some error codes and validation messages | #491 |
+| A write that changes nothing still makes a new version of the document | #524 |
 
 Everything else the suites cover works: documents, every value type,
 batches, transactions, queries with filters, ordering, limits, cursors, OR and
