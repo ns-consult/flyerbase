@@ -11,32 +11,61 @@
 # Executor pods run under gVisor with no network, no service account token
 # and a read-only root: /work, a volume, is their only writable place, and
 # holds each check and the build cache (hack/checker-image-smoke.sh).
-FROM golang:1.27 AS build
+FROM golang:1.27 AS modules
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+# Without what no check reads: the modules' archives, half of the download,
+# since go builds from them unpacked; and a test fixture in a dependency, a
+# program built with Go 1.17, which the image scan rightly calls full of
+# holes.
+RUN go mod download && \
+    chmod -R u+w /go/pkg/mod/github.com/in-toto && \
+    find /go/pkg/mod/github.com/in-toto -path '*/test/data/helloworld' -delete && \
+    find /go/pkg/mod/cache/download -name '*.zip' -delete
+
+FROM modules AS build
 COPY . .
 ENV CGO_ENABLED=0 GOOS=linux
-RUN go build -trimpath -o /out/ ./cmd/flyerbase-checker ./cmd/flyerbase-check-exec ./cmd/flyerbase-lock-assistant
-# A test fixture in a dependency: a program built with Go 1.17, which the
-# image scan rightly calls full of holes. No check runs it.
-RUN chmod -R u+w /go/pkg/mod/github.com/in-toto && \
-    find /go/pkg/mod/github.com/in-toto -path '*/test/data/helloworld' -delete
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -o /out/ ./cmd/flyerbase-checker ./cmd/flyerbase-check-exec ./cmd/flyerbase-lock-assistant
+# For the next stage: a test that imports every package from outside this
+# repository that its own packages and tests build with.
+RUN mkdir -p /warm/warm && cp go.mod go.sum /warm && \
+    go list -deps -test -f '{{if and (ne .Name "main") (not (and .Module .Module.Main))}}{{.ImportPath}}{{end}}' ./... > /tmp/deps && \
+    { echo 'package warm'; echo 'import ('; \
+      grep -vE '^$| |(^|/)internal(/|$)|^vendor/' /tmp/deps | sort -u | sed 's/.*/\t_ "&"/'; \
+      echo ')'; } > /warm/warm/warm_test.go
+
+# Those packages compiled and vetted, as go test does it in the image below,
+# so that a check only has the repository's own packages left: seconds
+# instead of minutes. The stage changes only when they do.
+FROM golang:1.27-alpine AS cache
+ENV CGO_ENABLED=0 GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOCACHE=/cache
+COPY --from=build /warm /warm
+WORKDIR /warm
+RUN --mount=type=bind,from=modules,source=/go/pkg/mod,target=/go/pkg/mod \
+    go test -exec true ./warm
 
 # Alpine: the Debian image also carries curl, perl, python and ssh, which
 # checks don't use and whose holes would block the image. It has no C
 # compiler, so checks build with cgo off, like the services.
 FROM golang:1.27-alpine
-RUN apk add --no-cache git
-# The modules checks build with, readable by everyone and written by no one.
-COPY --from=build /go/pkg/mod /go/pkg/mod
-COPY --from=build /out/flyerbase-checker /out/flyerbase-check-exec /out/flyerbase-lock-assistant /usr/local/bin/
-RUN addgroup -g 65532 checker && adduser -D -H -u 65532 -G checker -h /work checker && \
+# images.yml passes the date, so that it installs git anew each day rather
+# than take the layer with an older one from its cache.
+ARG DAY
+RUN apk add --no-cache git && \
+    addgroup -g 65532 checker && adduser -D -H -u 65532 -G checker -h /work checker && \
     mkdir -p /work && chown checker:checker /work
+WORKDIR /work
+# The modules checks build with, readable by everyone and written by no one,
+# and the build cache that each check's own starts off with. With --link they
+# stay the same layers, 1 GB, when the ones before them change.
+COPY --link --from=modules /go/pkg/mod /go/pkg/mod
+COPY --link --from=cache /cache /opt/go-build
+COPY --link --from=build /out/flyerbase-checker /out/flyerbase-check-exec /out/flyerbase-lock-assistant /usr/local/bin/
 # Checks never download, and use the Go they find. HOME and the build
 # cache go on the writable volume.
 ENV GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local HOME=/work GOCACHE=/work/.cache/go-build
 USER 65532:65532
-WORKDIR /work
 EXPOSE 8888
-ENTRYPOINT ["/usr/local/bin/flyerbase-check-exec", "-dir", "/work"]
+ENTRYPOINT ["/usr/local/bin/flyerbase-check-exec", "-dir", "/work", "-warm-cache", "/opt/go-build"]

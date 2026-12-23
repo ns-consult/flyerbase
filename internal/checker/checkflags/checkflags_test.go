@@ -53,7 +53,7 @@ func TestCheck(t *testing.T) {
 	}
 	f, err := parse(t, slices.Concat(pods, []string{"-sandbox-port", "65535"})...)
 	want := Flags{Repo: checker.Repo{URL: "https://github.com/acme/calc", Branch: "main", Dir: filepath.Join(os.TempDir(), "flyerbase-test", "mirror")},
-		Where: "sandbox", Sandbox: sandbox.Cluster{WarmPool: "checks", Port: 65535, ReadyTimeout: 2 * time.Minute}}
+		Where: "sandbox", Sandbox: sandbox.Cluster{WarmPool: "checks", Port: 65535, ReadyTimeout: 5 * time.Minute}}
 	if err != nil || *f != want {
 		t.Errorf("%+v, %v; want %+v", *f, err, want)
 	}

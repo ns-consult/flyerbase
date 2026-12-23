@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
@@ -38,8 +39,13 @@ type Exec struct {
 	Checker problems.Checker
 	// MaxJob caps a request's body, in bytes; 0 means DefaultMaxJob.
 	MaxJob int64
+	// WarmCache is a build cache that the checks' own, at GoCache, starts
+	// off with (LinkBuildCache). Without one, the first check compiles
+	// everything it builds with, Go's library included.
+	WarmCache, GoCache string
 
-	mu sync.Mutex
+	mu   sync.Mutex
+	warm bool // GoCache has been started off
 }
 
 // Handler serves the executor's API.
@@ -59,6 +65,15 @@ func (e *Exec) serveCheck(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer e.mu.Unlock()
+	if e.WarmCache != "" && !e.warm {
+		e.warm = true
+		start := time.Now()
+		n, err := LinkBuildCache(e.WarmCache, e.GoCache)
+		if err != nil { // the check only takes longer
+			slog.WarnContext(req.Context(), "warm build cache", "err", err)
+		}
+		slog.InfoContext(req.Context(), "warm build cache", "entries", n, "took", time.Since(start))
+	}
 	dir, err := os.MkdirTemp(e.Dir, "check-")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, response{Error: err.Error()})

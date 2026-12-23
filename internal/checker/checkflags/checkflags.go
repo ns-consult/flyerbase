@@ -49,7 +49,7 @@ func (f *Flags) Add(fs *flag.FlagSet) {
 	fs.StringVar(&f.Sandbox.WarmPool, "sandbox-warm-pool", "", "with -runner sandbox: the SandboxWarmPool of check executor pods to claim from")
 	fs.StringVar(&f.Sandbox.Namespace, "sandbox-namespace", "", "namespace of the warm pool and its claims (default: this pod's)")
 	fs.IntVar(&f.Sandbox.Port, "sandbox-port", 8888, "the check executor's port in its pod")
-	fs.DurationVar(&f.Sandbox.ReadyTimeout, "sandbox-ready-timeout", 2*time.Minute, "how long to wait for a claimed pod")
+	fs.DurationVar(&f.Sandbox.ReadyTimeout, "sandbox-ready-timeout", 5*time.Minute, "how long to wait for a claimed pod")
 	fs.StringVar(&f.Sandbox.Kubeconfig, "kubeconfig", "", "kubeconfig file for claiming pods (default: in-cluster config)")
 }
 
