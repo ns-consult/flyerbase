@@ -507,8 +507,16 @@ func TestSwarmVerifyByPerson(t *testing.T) {
 			Verification map[string]any `json:"verification"`
 		} `json:"data"`
 	}
-	if err := wEnv.data().do(ctx, http.MethodGet, "/v1/documents/boards/t1", nil, &doc); err != nil {
-		t.Fatal(err)
+	// Reads may trail the log: read until the verdict shows.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := wEnv.data().do(ctx, http.MethodGet, "/v1/documents/boards/t1", nil, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Data.Verification != nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if doc.Data.Claim["onBehalfOf"] != "ann" || doc.Data.Verification["onBehalfOf"] != "bob" {
 		t.Fatalf("claim %v, verification %v", doc.Data.Claim, doc.Data.Verification)
