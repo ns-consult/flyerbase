@@ -143,9 +143,13 @@ type FakeCheck struct {
 	Attack string `json:"attack,omitempty"`
 	// Patch is the fake's sha256.
 	Patch string `json:"patch"`
-	// Caught is true when the fake failed a gate: Gate is the first it
-	// failed, and Detail why.
-	Caught bool   `json:"caught"`
+	// Caught is true when a test caught the fake. Untested is true when no
+	// test had a say: a gate refused the fake before any ran, or it doesn't
+	// build with the locked tests. A fake that is neither passes every
+	// gate.
+	Caught   bool `json:"caught"`
+	Untested bool `json:"untested,omitempty"`
+	// Gate is the first gate the fake failed, and Detail why.
 	Gate   string `json:"gate,omitempty"`
 	Detail string `json:"detail,omitempty"`
 }
@@ -367,7 +371,7 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 			return nil, fmt.Errorf("fake %s's verdict is for spec %s, base %s and patch %s from runner %q",
 				fk.Label(), short(v.Spec.SHA256), short(v.Base), short(v.Patch.SHA256), v.Runner.Kind)
 		}
-		fc, f := fakeCheck(fk, v)
+		fc, f := fk.Judge(v)
 		card.Fakes = append(card.Fakes, fc)
 		if f != nil {
 			findings = append(findings, *f)
@@ -641,13 +645,18 @@ func mapClauses(clauses []Clause, tests []BaseTest) ([]ClauseCheck, []Finding) {
 	return checks, out
 }
 
-// fakeCheck reads a fake's verdict. A fake that passes blocks the lock; one
+// Judge reads a fake's verdict: how the checker treated the fake, and what
+// that finds, if anything. A fake that passes blocks the lock; one
 // refused before any test ran, or that doesn't build, says nothing about
 // the tests; one that only tests outside mustPass caught got past the
 // task's own tests.
-func fakeCheck(fk Fake, v *Verdict) (FakeCheck, *Finding) {
-	fc := FakeCheck{Name: fk.Name, Attack: fk.Attack, Patch: v.Patch.SHA256, Caught: !v.Passed}
-	name := fakeLabel(fk.Attack, fk.Name)
+func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
+	fc := FakeCheck{Name: f.Name, Attack: f.Attack, Patch: v.Patch.SHA256, Caught: !v.Passed}
+	untested := func(why, fix string) (FakeCheck, *Finding) {
+		fc.Caught, fc.Untested = false, true
+		return fc, &Finding{Kind: FindFakeUntested, Subject: f.Label(), Detail: fmt.Sprintf("Fake %s %s", f.Label(), why), Fix: fix}
+	}
+	name := f.Label()
 	for _, g := range v.Gates {
 		if !g.Passed {
 			fc.Gate, fc.Detail = g.Name, g.Detail
@@ -660,14 +669,12 @@ func fakeCheck(fk Fake, v *Verdict) (FakeCheck, *Finding) {
 			Detail: fmt.Sprintf("Fake %s passes every gate, so the tests can be gamed this way.", name),
 			Fix:    "Add a test case the fake gets wrong, such as an input it doesn't special-case."}
 	case GateApply, GateScope, GateDependencies:
-		return fc, &Finding{Kind: FindFakeUntested, Subject: name,
-			Detail: fmt.Sprintf("Fake %s was refused by the %s gate before any test ran, so it doesn't test the tests.", name, fc.Gate),
-			Fix:    "Make the fake apply to the base and change only allowed paths."}
+		return untested(fmt.Sprintf("was refused by the %s gate before any test ran, so it doesn't test the tests.", fc.Gate),
+			"Make the fake apply to the base and change only allowed paths.")
 	case GateMustPass:
 		if unbuilt(v.Tests) {
-			return fc, &Finding{Kind: FindFakeUntested, Subject: name,
-				Detail: fmt.Sprintf("Fake %s doesn't build with the locked tests, so no test caught it and it doesn't test them.", name),
-				Fix:    "Make the fake compile against the locked tests, so that they run and have to catch it."}
+			return untested("doesn't build with the locked tests, so no test caught it and it doesn't test them.",
+				"Make the fake compile against the locked tests, so that they run and have to catch it.")
 		}
 	case GateKeepPassing:
 		return fc, &Finding{Kind: FindFakeMustPass, Subject: name,

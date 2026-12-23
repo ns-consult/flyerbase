@@ -53,10 +53,16 @@ func (c *Card) Summary() string {
 		line("fakes:")
 		rows(&b, len(c.Fakes), func(i int) string {
 			f := c.Fakes[i]
-			if !f.Caught {
-				return fmt.Sprintf("    %s: PASSED every gate", fakeLabel(f.Attack, f.Name))
+			how := "PASSED every gate"
+			switch {
+			case f.Caught:
+				how = "caught by " + f.Gate
+			case f.Untested && f.Gate == GateMustPass:
+				how = "untested, it doesn't build"
+			case f.Untested:
+				how = "untested, refused by " + f.Gate
 			}
-			return fmt.Sprintf("    %s: caught by %s", fakeLabel(f.Attack, f.Name), f.Gate)
+			return fmt.Sprintf("    %s: %s", fakeLabel(f.Attack, f.Name), how)
 		})
 	}
 	if len(c.Assistants) > 0 {

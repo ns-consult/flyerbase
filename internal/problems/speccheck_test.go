@@ -201,10 +201,16 @@ func TestSpecCheckFakeThatPasses(t *testing.T) {
 	if card.Lockable || !slices.Equal(kinds(card), want) {
 		t.Fatalf("lockable %v, findings %v, want %v", card.Lockable, kinds(card), want)
 	}
-	if !card.Fakes[0].Caught || card.Fakes[0].Gate != GateScope || card.Fakes[1].Caught || card.Fakes[2].Gate != GateKeepPassing {
+	if card.Fakes[0].Gate != GateScope || card.Fakes[2].Gate != GateKeepPassing {
 		t.Fatalf("fakes %+v", card.Fakes)
 	}
-	if s := card.Summary(); !strings.Contains(s, "NOT lockable") || !strings.Contains(s, "hard-coded: PASSED every gate") ||
+	for i, want := range []struct{ caught, untested bool }{{untested: true}, {}, {caught: true}} {
+		if f := card.Fakes[i]; f.Caught != want.caught || f.Untested != want.untested {
+			t.Errorf("fake %s: caught %v, untested %v, want %+v", f.Name, f.Caught, f.Untested, want)
+		}
+	}
+	if s := card.Summary(); !strings.Contains(s, "NOT lockable") || !strings.Contains(s, "    hard-coded: PASSED every gate\n") ||
+		!strings.Contains(s, "    readme: untested, refused by scope\n") || !strings.Contains(s, "    breaks-sub: caught by keep-passing\n") ||
 		!strings.Contains(s, "BLOCKS Fake hard-coded passes every gate") || !strings.Contains(s, "fix: Add a test case the fake gets wrong") {
 		t.Fatalf("summary:\n%s", s)
 	}
@@ -219,8 +225,11 @@ func TestSpecCheckFakeWithADependency(t *testing.T) {
 	f := newFixture(t, task, nil)
 	dep := f.patch(edits(map[string]string{"calc/calc.go": stubAdd, "go.mod": "module example.com/fixture\n\ngo 1.22\n\nrequire example.com/dep v1.0.0\n"}))
 	card := f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "dep", Patch: dep}}})
-	if !slices.Equal(kinds(card), []string{"fake-untested dep"}) || card.Fakes[0].Gate != GateDependencies {
+	if !slices.Equal(kinds(card), []string{"fake-untested dep"}) || card.Fakes[0].Gate != GateDependencies || card.Fakes[0].Caught {
 		t.Fatalf("findings %v, fakes %+v", kinds(card), card.Fakes)
+	}
+	if s := card.Summary(); !strings.Contains(s, "    dep: untested, refused by dependencies\n") {
+		t.Fatalf("summary:\n%s", s)
 	}
 }
 
@@ -234,7 +243,11 @@ func TestSpecCheckFakeThatDoesNotBuild(t *testing.T) {
 	if !card.Lockable || !slices.Equal(kinds(card), []string{"fake-untested broken"}) || card.Fakes[0].Gate != GateMustPass {
 		t.Fatalf("lockable %v, findings %v, fakes %+v", card.Lockable, kinds(card), card.Fakes)
 	}
-	if s := card.Summary(); !strings.Contains(s, "Fake broken doesn't build with the locked tests") {
+	if f := card.Fakes[0]; f.Caught || !f.Untested || f.Detail == "" {
+		t.Fatalf("fake %+v", f)
+	}
+	if s := card.Summary(); !strings.Contains(s, "Fake broken doesn't build with the locked tests") ||
+		!strings.Contains(s, "    broken: untested, it doesn't build\n") {
 		t.Fatalf("summary:\n%s", s)
 	}
 	for results, untested := range map[string]bool{
@@ -253,8 +266,9 @@ func TestSpecCheckFakeThatDoesNotBuild(t *testing.T) {
 		for _, r := range strings.Fields(results) {
 			v.Tests = append(v.Tests, TestResult{Package: "./calc", Test: "TestAdd", Result: r})
 		}
-		if _, got := fakeCheck(Fake{Name: "x"}, v); (got != nil) != untested || untested && (got.Kind != FindFakeUntested || got.Blocks) {
-			t.Errorf("must-pass tests %s: finding %+v, want untested %v", results, got, untested)
+		fc, got := Fake{Name: "x"}.Judge(v)
+		if (got != nil) != untested || untested && (got.Kind != FindFakeUntested || got.Blocks) || fc.Untested != untested || fc.Caught == untested {
+			t.Errorf("must-pass tests %s: %+v, finding %+v, want untested %v", results, fc, got, untested)
 		}
 	}
 }

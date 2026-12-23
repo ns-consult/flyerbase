@@ -530,9 +530,11 @@ hand-in:
 Each fake is a hand-in that games the tests, such as a hard-coded answer, a
 special case for the tests' inputs or a stub. It goes through the whole
 checker, and a spec that any fake passes can't be locked. A fake that only
-tests outside `mustPass` catch, or that the apply, scope or dependencies
-gate refuses before any test runs, is pointed out too: it says little about
-the task's own tests. Whoever writes the spec can bring fakes with `-fake`, and
+tests outside `mustPass` catch is pointed out too, since the task's own
+tests missed it. So is one that never met the tests, because the apply,
+scope or dependencies gate refused it or because it doesn't build with the
+locked tests: the card says it is untested, and doesn't count it as caught.
+Whoever writes the spec can bring fakes with `-fake`, and
 `-attack FILE` adds a [lock assistant](#the-lock-assistant)'s attack, as
 `flyerbase desk attack -json` prints it: its fakes run after the others,
 each named after the attack, as in `s-t5-3b4c9d1e2f70a1b2/stub`, its flags
