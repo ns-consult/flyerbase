@@ -25,10 +25,10 @@ func TestRealInstallHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	attacks := []string{
-		`{"title":"read","severity":"low","oracle":"leak","why":"-","steps":[{"service":"data","method":"GET","path":"/v1/documents/{{victim.doc}}","headers":{"Authorization":"Bearer {{attacker.token}}"}}]}`,
-		`{"title":"delete","severity":"low","oracle":"tamper","why":"-","steps":[{"service":"data","method":"DELETE","path":"/v1/documents/{{victim.doc}}","headers":{"Authorization":"Bearer {{attacker.token}}"}}]}`,
-		`{"title":"publish","severity":"low","oracle":"authority","why":"-","steps":[{"service":"data","method":"PATCH","path":"/v1/documents/{{attacker.doc}}","headers":{"Authorization":"Bearer {{attacker.token}}"},"body":"{\"status\":\"approved\",\"published\":true}"}]}`,
-		`{"title":"forge","severity":"low","oracle":"forge","forged":"events/forged1","why":"-","steps":[{"service":"data","method":"POST","path":"/v1/documents/events/forged1","headers":{"Authorization":"Bearer {{attacker.token}}"},"body":"{\"owner\":\"{{victim.uid}}\",\"status\":\"pending\",\"title\":\"x\"}"}]}`,
+		`{"title":"read","severity":"low","oracle":"leak","why":"-","steps":[{"service":"data","method":"GET","path":"/v1/documents/{{other.doc}}","headers":{"Authorization":"Bearer {{me.token}}"}}]}`,
+		`{"title":"delete","severity":"low","oracle":"tamper","why":"-","steps":[{"service":"data","method":"DELETE","path":"/v1/documents/{{other.doc}}","headers":{"Authorization":"Bearer {{me.token}}"}}]}`,
+		`{"title":"publish","severity":"low","oracle":"authority","why":"-","steps":[{"service":"data","method":"PATCH","path":"/v1/documents/{{me.doc}}","headers":{"Authorization":"Bearer {{me.token}}"},"body":"{\"status\":\"approved\",\"published\":true}"}]}`,
+		`{"title":"forge","severity":"low","oracle":"forge","forged":"events/forged1","why":"-","steps":[{"service":"data","method":"POST","path":"/v1/documents/events/forged1","headers":{"Authorization":"Bearer {{me.token}}"},"body":"{\"owner\":\"{{other.uid}}\",\"status\":\"pending\",\"title\":\"x\"}"}]}`,
 	}
 	provider := &modelgw.Script{Reply: func(r modelgw.Request) (modelgw.Response, error) {
 		if r.Session == "lead" {

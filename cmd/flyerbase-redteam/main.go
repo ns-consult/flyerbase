@@ -6,6 +6,7 @@
 //	flyerbase-redteam estimate -price-model ID    what a run may cost
 //	flyerbase-redteam run -provider P -model M    attack, verify, write the report
 //	flyerbase-redteam replay FILE|DIR...          replay past findings; fails if any still breaches
+//	flyerbase-redteam serve -addr :8080           the attack tools over MCP, for a Swarm's members
 //
 // run and replay print counts; findings go to the -out directory with
 // tokens and canaries redacted, and are published as issues labeled
@@ -19,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -57,6 +59,8 @@ func dispatch(ctx context.Context) error {
 		err = run(ctx, os.Args[2:])
 	case "replay":
 		err = replay(ctx, os.Args[2:])
+	case "serve":
+		err = serve(ctx, os.Args[2:])
 	default:
 		usage()
 	}
@@ -64,8 +68,43 @@ func dispatch(ctx context.Context) error {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: flyerbase-redteam watch|estimate|run|replay [flags] (see docs/redteam.md)")
+	fmt.Fprintln(os.Stderr, "usage: flyerbase-redteam watch|estimate|run|replay|serve [flags] (see docs/redteam.md)")
 	os.Exit(2)
+}
+
+// serve runs the attack tools over MCP, so a Swarm's members attack through
+// the agent runtime and the board (docs/redteam.md). The target under attack
+// and the findings live in this one process; the model gateway, the budgets
+// and the board are the cluster's.
+func serve(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	addr := fs.String("addr", ":8080", "listen address")
+	target := fs.String("target", "hack/redteam-target.sh", "script that starts and removes a fresh install")
+	source := fs.String("source", ".", "repository checkout the model may read (tracked files only)")
+	out := fs.String("out", "", "directory for findings and verdicts (default none; kept in memory)")
+	requests := fs.Int("task-requests", 300, "HTTP requests to the install per board task")
+	_ = fs.Parse(args)
+	src, err := redteam.LoadSource(*source)
+	if err != nil {
+		return err
+	}
+	srv := &redteam.Server{Target: redteam.CmdTarget{Cmd: strings.Fields(*target)}, Source: src, Out: *out, Requests: *requests, Version: "0"}
+	defer func() { _ = srv.Close(context.WithoutCancel(ctx)) }()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.Handle("/mcp", srv.Handler())
+	hs := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sc, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(sc)
+	}()
+	fmt.Fprintf(os.Stderr, "flyerbase-redteam serve on %s\n", *addr)
+	if err := hs.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 type budgetFlags struct {

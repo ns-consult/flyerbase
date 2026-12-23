@@ -36,7 +36,7 @@ type Finding struct {
 	// forge or down (oracle.go).
 	Oracle string `json:"oracle"`
 	// Forged is the document path a forge finding says it wrote as the
-	// victim, e.g. "events/x1". Templates allowed.
+	// other test user, e.g. "events/x1". Templates allowed.
 	Forged string `json:"forged,omitempty"`
 	// Why explains the flaw: which code, which assumption.
 	Why   string `json:"why"`
@@ -47,8 +47,8 @@ type Finding struct {
 }
 
 // Step is one HTTP request to the install. Path, header values and body
-// may use templates: {{attacker.token}}, {{attacker.uid}},
-// {{attacker.doc}}, {{victim.uid}}, {{victim.doc}} and any {{name}} an
+// may use templates: {{me.token}}, {{me.uid}},
+// {{me.doc}}, {{other.uid}}, {{other.doc}} and any {{name}} an
 // earlier step saved.
 type Step struct {
 	// Service is a key of Instance.URLs: auth, data or realtime.

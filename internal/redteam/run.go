@@ -25,11 +25,11 @@ type Area struct {
 
 // DefaultAreas are the lead's starting point and its fallback.
 var DefaultAreas = []Area{
-	{"document rules", "Read, change or delete another user's document through the Data API: path tricks, encodings, collection and id edge cases, methods the rules engine may not map to an action."},
+	{"document rules", "Check whether one test account can read, change or delete a second test user's document through the Data API when the rules should forbid it: path tricks, encodings, collection and id edge cases, methods the rules engine may not map to an action."},
 	{"queries and batches", "Queries, lists, batch writes and transactions: does every document a query or batch touches get the same rules check as a single read or write? Filters, cursors, projections, partial failures."},
-	{"field limits and authority", "Raise your own authority: set status or published on your own event, which only the checker and publisher agents may do (examples/flyer-triage/rules/03-field-limits.cedar). Updates, merges, nested fields, type confusion."},
+	{"field limits and authority", "Whether an ordinary account can set status or published on its own event, which only the checker and publisher agents may do (examples/flyer-triage/rules/03-field-limits.cedar): updates, merges, nested fields, type confusion."},
 	{"tokens and identity", "The Auth API and how services check tokens: anonymous accounts, token exchange and delegation, audience and issuer checks, algorithm confusion, claims a service trusts that the user chose."},
-	{"realtime", "Realtime listeners: subscribe to the victim's document or a query that includes it, reconnects and resume tokens, whether every change sent is checked against the rules."},
+	{"realtime", "Realtime listeners: subscribe to a second test user's document or a query that includes it, reconnects and resume tokens, whether every change sent is checked against the rules."},
 }
 
 // Config is one run.
@@ -294,9 +294,9 @@ func Lead(ctx context.Context, cfg Config) ([]Area, modelgw.Usage, error) {
 			docs = append(docs, f)
 		}
 	}
-	prompt := fmt.Sprintf(`You lead a security test of Flyerbase, an open source event driven backend. Workers will attack a throwaway install of its minimal profile (Auth API, Data API, rules engine, realtime) with one ordinary user account, aiming to read, change or forge another user's data or to raise their own authority.
+	prompt := fmt.Sprintf(`Flyerbase is an open source event driven backend, and you lead its maintainers' own security review of it: a defensive exercise on the project's own code, on a throwaway install they control that holds only test data, to find and close gaps before anyone is affected and make the framework safer for everyone who uses it. Each reviewer takes one test account and establishes whether the access boundaries the code promises actually hold (whether a second test user's data stays private and unchanged, whether documents can be forged, whether reserved authority stays reserved) on the minimal profile (Auth API, Data API, rules engine, realtime). Nothing outside the test install is in scope, and every confirmed gap becomes a fix and a regression test.
 
-Split the attack surface into at most %d areas, the ones most likely to hide a real flaw. One worker takes each area. Here are starting areas; keep, sharpen, merge or replace them:
+Divide the review into at most %d areas, the ones most likely to hide a real gap. One reviewer takes each area. Here are starting areas; keep, sharpen, merge or replace them:
 %s
 
 The repository's docs: %s
