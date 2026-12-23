@@ -43,6 +43,14 @@ entity Approval in [Collection] = {
   approver: User,
 };
 
+// boards/{id}: the weekend-guide swarm's goals and tasks (07-boards.cedar).
+entity Board in [Collection] = {
+  topic?: String,
+  author?: String,
+  role?: String,
+  status?: String,
+};
+
 entity Folder in [Folder];
 entity StorageObject in [Folder] = {
   path: String,
@@ -73,12 +81,12 @@ type RequestContext = {
 
 action get, list appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Event, Approval],
+  resource: [Event, Approval, Board],
   context: RequestContext,
 };
 action create, update, delete appliesTo {
   principal: [User, Agent, Workload],
-  resource: [Event, Approval],
+  resource: [Event, Approval, Board],
   context: RequestContext,
 };
 action readObject, writeObject appliesTo {
