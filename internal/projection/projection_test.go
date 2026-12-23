@@ -92,13 +92,17 @@ func TestWritesBecomeReadable(t *testing.T) {
 func TestDeleteIsATombstone(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	v1 := write(t, e.log, event.DocumentCreated, "posts/p1", 0, map[string]any{"title": "a"})
-	v2 := write(t, e.log, event.DocumentDeleted, "posts/p1", v1, nil)
-	if err := e.store.WaitFor(ctx, v2, 5*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, _ := e.store.Get(ctx, "posts/p1"); ok {
-		t.Fatal("deleted document still readable")
+	// An erasure (ADR-0014) removes the document as a delete does.
+	for i, typ := range []string{event.DocumentDeleted, event.DocumentErased} {
+		path := fmt.Sprintf("posts/p%d", i)
+		v1 := write(t, e.log, event.DocumentCreated, path, 0, map[string]any{"title": "a"})
+		v2 := write(t, e.log, typ, path, v1, nil)
+		if err := e.store.WaitFor(ctx, v2, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, _ := e.store.Get(ctx, path); ok {
+			t.Fatalf("%s: document still readable", typ)
+		}
 	}
 }
 

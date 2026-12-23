@@ -205,6 +205,9 @@
         "document.v1.deleted": {
           "$ref": "#/components/messages/document.v1.deleted"
         },
+        "document.v1.erased": {
+          "$ref": "#/components/messages/document.v1.erased"
+        },
         "document.v1.updated": {
           "$ref": "#/components/messages/document.v1.updated"
         }
@@ -225,6 +228,33 @@
         }
       },
       "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_DB_{DATABASE}"
+    },
+    "erasure": {
+      "address": "fb.{project}.{env}.erasure.{request}",
+      "description": "The erasure ledger (ADR-0014): one subject per request, never compacted or aged out.",
+      "messages": {
+        "erasure.v1.completed": {
+          "$ref": "#/components/messages/erasure.v1.completed"
+        },
+        "erasure.v1.planned": {
+          "$ref": "#/components/messages/erasure.v1.planned"
+        },
+        "erasure.v1.requested": {
+          "$ref": "#/components/messages/erasure.v1.requested"
+        }
+      },
+      "parameters": {
+        "env": {
+          "description": "Environment name: lowercase letters, digits and dashes."
+        },
+        "project": {
+          "description": "Project name: lowercase letters, digits and dashes."
+        },
+        "request": {
+          "description": "Erasure request id."
+        }
+      },
+      "x-flyerbase-stream": "FB_{PROJECT}_{ENV}_ERASURE"
     },
     "hosting": {
       "address": "fb.{project}.{env}.hosting.{site}.{channel}",
@@ -622,6 +652,14 @@
         },
         "title": "document.v1.deleted"
       },
+      "document.v1.erased": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.document.v1.erased",
+        "payload": {
+          "$ref": "#/components/schemas/document.v1.erased"
+        },
+        "title": "document.v1.erased"
+      },
       "document.v1.updated": {
         "contentType": "application/cloudevents+json",
         "name": "dev.flyerbase.document.v1.updated",
@@ -629,6 +667,30 @@
           "$ref": "#/components/schemas/document.v1.updated"
         },
         "title": "document.v1.updated"
+      },
+      "erasure.v1.completed": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.erasure.v1.completed",
+        "payload": {
+          "$ref": "#/components/schemas/erasure.v1.completed"
+        },
+        "title": "erasure.v1.completed"
+      },
+      "erasure.v1.planned": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.erasure.v1.planned",
+        "payload": {
+          "$ref": "#/components/schemas/erasure.v1.planned"
+        },
+        "title": "erasure.v1.planned"
+      },
+      "erasure.v1.requested": {
+        "contentType": "application/cloudevents+json",
+        "name": "dev.flyerbase.erasure.v1.requested",
+        "payload": {
+          "$ref": "#/components/schemas/erasure.v1.requested"
+        },
+        "title": "erasure.v1.requested"
       },
       "hosting.v1.released": {
         "contentType": "application/cloudevents+json",
@@ -1216,6 +1278,31 @@
           }
         ]
       },
+      "document.v1.erased": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/document.v1.erased.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/document.v1.erased.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.document.v1.erased"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "document.v1.updated": {
         "allOf": [
           {
@@ -1231,6 +1318,81 @@
               },
               "type": {
                 "const": "dev.flyerbase.document.v1.updated"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "erasure.v1.completed": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/erasure.v1.completed.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/erasure.v1.completed.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.erasure.v1.completed"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "erasure.v1.planned": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/erasure.v1.planned.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/erasure.v1.planned.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.erasure.v1.planned"
+              }
+            },
+            "required": [
+              "type",
+              "data"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "erasure.v1.requested": {
+        "allOf": [
+          {
+            "$ref": "../event-v1.schema.json"
+          },
+          {
+            "properties": {
+              "data": {
+                "$ref": "../events/erasure.v1.requested.schema.json"
+              },
+              "dataschema": {
+                "const": "https://flyerbase.dev/schemas/events/erasure.v1.requested.schema.json"
+              },
+              "type": {
+                "const": "dev.flyerbase.erasure.v1.requested"
               }
             },
             "required": [
@@ -1960,10 +2122,30 @@
           "$ref": "#/channels/documents/messages/document.v1.deleted"
         },
         {
+          "$ref": "#/channels/documents/messages/document.v1.erased"
+        },
+        {
           "$ref": "#/channels/documents/messages/approval.v1.granted"
         },
         {
           "$ref": "#/channels/documents/messages/approval.v1.denied"
+        }
+      ]
+    },
+    "receiveErasure": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/erasure"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/erasure/messages/erasure.v1.requested"
+        },
+        {
+          "$ref": "#/channels/erasure/messages/erasure.v1.planned"
+        },
+        {
+          "$ref": "#/channels/erasure/messages/erasure.v1.completed"
         }
       ]
     },

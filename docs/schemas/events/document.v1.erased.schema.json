@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/document.v1.erased.schema.json",
+  "title": "dev.flyerbase.document.v1.erased data",
+  "description": "A document was erased (ADR-0014). Consumers treat it as a delete. It carries no fields, not even the last ones, so the log stops holding them once the earlier events are secure-deleted.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {}
+}

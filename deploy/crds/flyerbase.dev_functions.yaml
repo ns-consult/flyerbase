@@ -398,6 +398,7 @@ spec:
                           - created
                           - updated
                           - deleted
+                          - erased
                           type: string
                         type: array
                       path:

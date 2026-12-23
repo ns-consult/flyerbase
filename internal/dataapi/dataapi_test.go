@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -201,4 +202,44 @@ func TestCrossDocumentRuleUsesProjection(t *testing.T) {
 	if st != 403 {
 		t.Fatalf("outsider got %d", st)
 	}
+}
+
+// Erase appends document.v1.erased: no data at all, only for operators and
+// the system, and the document reads as deleted and can be created again.
+func TestErase(t *testing.T) {
+	f := setup(t)
+	want := func(got, want int, out map[string]any) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("status %d, want %d: %v", got, want, out)
+		}
+	}
+	ctx := context.Background()
+	st, out := f.do(t, call{who: "alice", method: "POST", path: "posts/e1", body: post("alice", "public", true)})
+	want(st, 201, out)
+	v1 := uint64(out["version"].(float64))
+
+	alice := Principal{AuthType: event.AuthUser, ID: "alice"}
+	if _, err := f.api.Erase(ctx, alice, "posts/e1", v1); !errors.Is(err, ErrDenied) {
+		t.Fatalf("a user erased: %v", err)
+	}
+	job := Principal{AuthType: event.AuthSystem, ID: "flyerbase-erasure"}
+	if _, err := f.api.Erase(ctx, job, "posts/e1", v1+100); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale ifVersion: %v", err)
+	}
+	res, err := f.api.Erase(ctx, job, "posts/e1", v1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, _, exists, err := f.log.Current(ctx, "posts/e1")
+	if err != nil || exists || ev.Type != event.DocumentErased || string(ev.Data) != "{}" || ev.AuthType != event.AuthSystem {
+		t.Fatalf("%+v exists=%v %v", ev, exists, err)
+	}
+	st, out = f.do(t, call{who: "alice", method: "GET", path: fmt.Sprintf("posts/e1?minVersion=%d", res.Version)})
+	want(st, 404, out)
+	if _, err := f.api.Erase(ctx, job, "posts/e1", 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("erasing an erased document: %v", err)
+	}
+	st, out = f.do(t, call{who: "alice", method: "POST", path: "posts/e1", body: post("alice", "public", true)})
+	want(st, 201, out)
 }

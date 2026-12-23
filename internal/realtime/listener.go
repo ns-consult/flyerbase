@@ -210,7 +210,7 @@ func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
 		}
 	}
 	data := dd.New
-	if ev.Type == event.DocumentDeleted {
+	if event.Removes(ev.Type) {
 		data = nil
 	}
 	idx := slices.IndexFunc(l.window, func(it item) bool { return it.Path == path })

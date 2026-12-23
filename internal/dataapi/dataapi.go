@@ -191,6 +191,19 @@ func (a *API) Delete(ctx context.Context, p Principal, docPath string, ifVersion
 	return a.write(ctx, p, docPath, writeOp{kind: event.DocumentDeleted, expect: ifVersion, traceparent: tp})
 }
 
+// Erase removes a document for erasure (ADR-0014): it appends
+// document.v1.erased, which carries no data, not even the last fields, and
+// which every consumer treats as a delete. Only operators and the system
+// (the erasure job) may erase, and the rules are not asked: erasure is an
+// obligation, not a user's request. ifVersion guards against a concurrent
+// write, as for Delete; Any erases whatever is there.
+func (a *API) Erase(ctx context.Context, p Principal, docPath string, ifVersion uint64) (WriteResult, error) {
+	if p.AuthType != event.AuthOperator && p.AuthType != event.AuthSystem {
+		return WriteResult{}, fmt.Errorf("%w: only operators and the erasure job may erase", ErrDenied)
+	}
+	return a.write(ctx, p, docPath, writeOp{kind: event.DocumentErased, expect: ifVersion})
+}
+
 type writeOp struct {
 	kind        string
 	data        map[string]any
@@ -292,6 +305,12 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			return prepared{}, ErrNotFound
 		}
 		action = "delete"
+	case event.DocumentErased:
+		if !exists {
+			return prepared{}, ErrNotFound
+		}
+		// No old fields: the point is that the log stops holding them.
+		action, old = "erase", nil
 	}
 
 	// Create authorizes the proposed document; update and delete authorize
@@ -321,9 +340,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 			return prepared{}, err
 		}
 	}
-	dec, err := a.decide(ctx, p, action, docPath, subjectDoc, rctx)
-	if err != nil {
-		return prepared{}, err
+	var dec rules.Decision
+	if action != "erase" { // Erase checked the caller; the rules have no say
+		if dec, err = a.decide(ctx, p, action, docPath, subjectDoc, rctx); err != nil {
+			return prepared{}, err
+		}
 	}
 
 	ev, err := event.New(typ, "documents/"+docPath, event.Origin{

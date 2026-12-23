@@ -1,0 +1,150 @@
+# Erasure
+
+Flyerbase keeps every version of every document in the commit log, so
+deleting a document is not enough to remove a person's data.
+[ADR-0014](adr/0014-erasure.md) describes how erasure removes it from every
+store within 30 days. This page tracks what is built.
+
+## Erasing a document from the commit log
+
+`internal/erasure.Eraser.Erase(ctx, path)` does section 3 of the ADR for one
+document:
+
+1. It appends `document.v1.erased` through the Data API as the system
+   principal `flyerbase-erasure`. The event has no data, and every consumer
+   treats it as a delete ([events](events.md#event-types)).
+2. It waits until every durable consumer of the document's stream (the
+   projection, vector indexes, function and agent triggers) has
+   acknowledged the erased event, and until the log archive holds it when
+   one is configured. If a reader stays behind past `Timeout`, it fails with
+   `ErrReadersBehind` and nothing is removed yet.
+3. It calls `SecureDeleteMsg` on every earlier event of the document's
+   subject, which overwrites the message instead of only marking it
+   deleted. On a sharded database it works on the document's shard stream.
+
+The erased event stays as the subject's last message, so versions and
+`ifVersion` checks keep working and the path can be created again. `Erase`
+is idempotent: run it again after any failure. A document that is missing
+or already erased is scrubbed of anything left before its erased event.
+
+## Requests and the ledger
+
+Each project environment has a ledger, the stream `FB_{P}_{E}_ERASURE`, with
+one subject per request (`fb.{p}.{e}.erasure.{request}`). It has no `MaxAge`
+and is never compacted.
+
+```sh
+flyerbase erase paths -project acme -env prod -by ops@example.com users/u1 comments/c9
+flyerbase erase status <request>
+```
+
+`erase paths` appends `erasure.v1.requested` and prints the request id;
+`-wait 10m` waits for it to complete. The worker, `flyerbase-data -erasure`
+(one replica, beside `-materialize`), takes each request through:
+
+1. `erasure.v1.planned`: the frozen list of documents (the paths, cleaned,
+   sorted, without repeats).
+2. `Eraser.Erase` for each document. If one fails, for example because a
+   reader is behind, the request stays planned and is tried again a
+   minute later.
+3. `erasure.v1.completed`: how many documents and earlier events were
+   erased, the stores not covered yet (`residuals`), and `completeBy`, 30
+   days on. It names no document or person.
+
+Each step appends only if the request's last event is the one it read, so
+two workers never both move a request on, and a crash resumes from the
+last event.
+
+Turn the worker on in the Helm chart with `archive.erasure.enabled: true`;
+it runs in the `flyerbase-archiver` pod.
+
+### After completeBy
+
+Every hour the worker sweeps the ledger. For each completed request whose
+`completeBy` has passed, it secure-deletes the `requested` and `planned`
+events, which name documents and who asked. Only the `completed` record
+stays, so the ledger holds no personal data past the 30 days, and
+`erase status` still answers with `completed`.
+
+### After restoring a backup
+
+A backup taken before an erasure brings the erased data back. After
+restoring Postgres, a JetStream volume or Keycloak from a backup taken at
+time T, ask again for every request made since then:
+
+```sh
+flyerbase erase reapply -project acme -env prod -by ops@example.com 2026-12-01T00:00:00Z
+```
+
+It prints one new request id per request it found, each with the same
+documents. Requests older than 30 days have no details left, so keep
+backups for less than that (#296 sets 21 days).
+
+## Erasing a user: the personal data map
+
+`data.governance` (the `-governance` flag of `flyerbase-data`) says, per
+top-level collection, whose personal data it holds:
+
+```yaml
+data:
+  governance:
+    users:    { sensitivity: confidential, personal: { subject: id } }
+    comments: { sensitivity: internal, personal: { subject: "field:authorId" } }
+    flyers:   { personal: { subject: "field:owner.uid", objects: "uploads/flyers/{id}" } }
+    venues:   { personal: { subject: none } }
+```
+
+- `subject: id`: the document id is the uid (`users/{uid}`).
+- `subject: field:<name>`: a field, dotted for nested maps, holds the uid.
+- `subject: none`: checked, holds no personal data.
+- `objects`: the object of each matching document, as `{bucket}/{name}`
+  with `{id}` and `{uid}` (`uploads/flyers/{id}` is object `flyers/{id}` in
+  bucket `uploads`).
+
+```sh
+flyerbase erase user -project acme -env prod -by ops@example.com u1
+```
+
+The worker plans a user request from the projection. The plan includes
+every live document that matches, everything under those documents
+(subcollections share their top-level collection's entry), and the object
+keys. It also lists the top-level collections that have documents but no
+`personal` entry as `unmapped`. The map can't say whether those hold the
+user's data. `completed` lists them by collection name, with a count of
+objects not yet erased, as residuals.
+
+The map finds a person by uid only. A name or email written inside someone
+else's document is not found. So never use emails or names as uids or
+document ids. Map each collection that holds personal data, or set a
+retention for it.
+
+For a user request the worker also secure-deletes the user's device
+tokens from the messaging registry: each token still registered to them,
+its topic memberships, and every link from the user to a token (old
+unregistered ones too, since they name the uid). A token that moved to
+another user stays with that user. `completed.messaging` counts the
+messages removed. Sends and receipts age out of the messages stream after
+7 days, well inside the window.
+
+It also secure-deletes every agent session that ran on the user's behalf:
+each session on the agents stream with an event whose `onbehalfof` is the
+uid loses all its events. Sessions of self-mode agents and the model
+gateway's usage events (token counts) stay. `completed.agentSessions`
+counts the sessions. A session still running for the user when the
+worker scans can add events afterwards; `erase reapply` erases those.
+
+### Objects
+
+With `-erasure-storage-bucket` (the chart sets it to `storage.bucket` when
+storage is on), the worker also erases objects: those the `objects`
+patterns name, and for a user everything in their owner folders
+(`users/{uid}/...`, or the storage service's `-owner-folders`) in every
+bucket that has storage events. For each it deletes the bytes, appends
+`object.v1.deleted`, and once every durable reader of the storage stream
+has passed that event, secure-deletes the object's earlier events (who
+uploaded what). It reaches the bucket with the archive's S3 endpoint and
+credentials, which the chart's defaults share with storage.
+`completed.objects` counts the objects deleted.
+
+Not built yet: identity (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
+get an erasure step when a service writes them.

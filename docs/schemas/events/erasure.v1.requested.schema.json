@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/erasure.v1.requested.schema.json",
+  "title": "dev.flyerbase.erasure.v1.requested data",
+  "description": "Someone asked to erase personal data (ADR-0014). It names what to erase, so the job secure-deletes it after completeBy.",
+  "type": "object",
+  "required": ["request", "requestedBy", "scope"],
+  "additionalProperties": false,
+  "properties": {
+    "request": { "type": "string", "minLength": 1, "description": "The request id, also the ledger subject's last token." },
+    "requestedBy": { "type": "string", "minLength": 1, "description": "The operator who asked." },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Document paths to erase." },
+        "user": { "type": "string", "minLength": 1, "description": "A uid whose personal data to erase, found through the governance config's personal map." }
+      }
+    }
+  }
+}

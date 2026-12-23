@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyerbase.dev/schemas/events/erasure.v1.planned.schema.json",
+  "title": "dev.flyerbase.erasure.v1.planned data",
+  "description": "The frozen plan of an erasure request: what the job erases. Secure-deleted after completeBy.",
+  "type": "object",
+  "required": ["request", "documents"],
+  "additionalProperties": false,
+  "properties": {
+    "request": { "type": "string", "minLength": 1 },
+    "documents": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Document paths, sorted, without repeats." },
+    "user": { "type": "string", "minLength": 1, "description": "The uid of a user request, for stores erased by uid (device tokens)." },
+    "objects": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Storage object keys from the personal map's objects patterns." },
+    "unmapped": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Top-level collections with documents but no personal entry." }
+  }
+}

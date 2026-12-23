@@ -201,12 +201,17 @@ func TestIndexer(t *testing.T) {
 		t.Errorf("after update: %v", got)
 	}
 
-	// A delete leaves a tombstone that search skips.
+	// A delete leaves a tombstone that search skips, and so does an
+	// erasure (ADR-0014).
 	seq = e.write(event.DocumentDeleted, "events/jazz", seq-1, nil)
 	wait(seq)
+	gone := e.write(event.DocumentCreated, "events/gone", 0, map[string]any{"title": "Jazz night"})
+	wait(gone)
+	seq = e.write(event.DocumentErased, "events/gone", gone, nil)
+	wait(seq)
 	for _, p := range paths(e.nearest(spec, "jazz night")) {
-		if p == "events/jazz" {
-			t.Error("deleted document still found")
+		if p == "events/jazz" || p == "events/gone" {
+			t.Errorf("%s still found", p)
 		}
 	}
 	applied, _ := e.store.Applied(context.Background(), spec)
