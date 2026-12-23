@@ -35,7 +35,8 @@ type SwarmRunSpec struct {
 	Swarm string `json:"swarm"`
 	Goal  Goal   `json:"goal"`
 	// Role is the swarm role whose member takes the goal. Empty means the
-	// swarm's first role.
+	// swarm's first role. Ignored when the swarm has a lead: the lead
+	// always takes the goal.
 	// +optional
 	Role string `json:"role,omitempty"`
 	// Data is handed to the goal task as-is.
@@ -113,6 +114,9 @@ type SwarmRunStatus struct {
 	// Sessions is how many agent sessions the run started.
 	// +optional
 	Sessions int `json:"sessions,omitempty"`
+	// Rounds is how many times the swarm's lead planned the goal.
+	// +optional
+	Rounds int `json:"rounds,omitempty"`
 	// +optional
 	StartedAt *metav1.Time `json:"startedAt,omitempty"`
 	// +optional

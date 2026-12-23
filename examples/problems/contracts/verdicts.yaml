@@ -1,0 +1,15 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: verdicts }
+spec:
+  owner: problems
+  schema: { ref: schemas/verdicts.schema.json, compatibility: backward }
+  storage:
+    collection: verdicts
+    entityType: Verdict
+    indexes:
+      - [task, createdAt desc]
+      - [handin, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/verdicts.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

@@ -247,3 +247,63 @@ func TestLaunchAndStop(t *testing.T) {
 		t.Fatalf("launch while off: %d", res.StatusCode)
 	}
 }
+
+// With a lead the goal goes to the lead whatever role the run names; with
+// verify per goal required, done is not the end: the verifier's verdict is.
+func TestSwarmRunLeadAndVerifier(t *testing.T) {
+	f, r, _ := runsFixture(t)
+	ctx := context.Background()
+	f.s.Swarms = []*v1alpha1.Swarm{{Metadata: v1alpha1.ObjectMeta{Name: "fix"}, Spec: v1alpha1.SwarmSpec{
+		Members: []v1alpha1.SwarmMember{{Agent: "planner"}, {Agent: "w", Roles: []string{"work"}}, {Agent: "v"}},
+		Board:   v1alpha1.SwarmBoard{Collection: "boards"},
+		Roles:   []v1alpha1.SwarmRole{{Name: "work"}},
+		Lead:    &v1alpha1.SwarmLead{Agent: "planner"},
+		Verify:  &v1alpha1.SwarmVerify{Agent: "v", Required: true},
+	}}}
+	for _, name := range []string{"ok", "bad"} {
+		f.createRun(t, v1alpha1.SwarmRun{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1alpha1.SwarmRunSpec{
+			Swarm: "fix", Role: "work", Goal: v1alpha1.Goal{Text: "Fix the flaky test"}}})
+	}
+	pass(t, r)
+	write := func(name string, doc map[string]any) {
+		t.Helper()
+		p := "boards/" + GoalID(name)
+		l, _ := r.Log.Log(p)
+		cur, version, _, err := l.Current(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc["topic"], doc["role"], doc["run"] = "Fix the flaky test", v1alpha1.RoleLead, name
+		ev, _ := event.CausedBy(cur, event.DocumentUpdated, p, origin, event.DocumentData{New: doc})
+		if _, err := l.Append(ctx, p, version, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, _ := r.Log.Log("boards/run-ok")
+	goal, _, _, _ := l.Current(ctx, "boards/run-ok")
+	var d event.DocumentData
+	_ = json.Unmarshal(goal.Data, &d)
+	if d.New["role"] != v1alpha1.RoleLead {
+		t.Fatalf("goal role = %v, want the lead's", d.New["role"])
+	}
+	write("ok", map[string]any{"status": agent.BoardClaimed, "claim": map[string]any{"agent": "planner"}, "rounds": 1, "tasks": []any{"a"}})
+	pass(t, r)
+	if st := f.getRun(t, "ok").Status; st.Rounds != 1 || st.Reason != "the lead planner has the goal: round 1 of 3" {
+		t.Fatalf("while planning: %+v", st)
+	}
+	write("ok", map[string]any{"status": agent.BoardDone, "rounds": 1})
+	write("bad", map[string]any{"status": agent.BoardDone})
+	pass(t, r)
+	if st := f.getRun(t, "ok").Status; st.Phase != v1alpha1.RunRunning || st.Reason != "the goal is done; waiting for v to verify it" {
+		t.Fatalf("done, unverified: %+v", st)
+	}
+	write("ok", map[string]any{"status": agent.BoardVerified, "verification": map[string]any{"agent": "v", "findings": "tests pass"}})
+	write("bad", map[string]any{"status": agent.BoardRejected, "verification": map[string]any{"agent": "v", "findings": "still flaky"}})
+	pass(t, r)
+	if st := f.getRun(t, "ok").Status; st.Phase != v1alpha1.RunSucceeded {
+		t.Fatalf("verified: %+v", st)
+	}
+	if st := f.getRun(t, "bad").Status; st.Phase != v1alpha1.RunFailed || st.Reason != "the goal task was rejected: still flaky" {
+		t.Fatalf("rejected: %+v", st)
+	}
+}

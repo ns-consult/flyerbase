@@ -990,6 +990,7 @@ just presence and disconnect hooks on the document model.
 | 3. Safe change | Revisions and rollouts for functions and rules, shadow evaluation, preview environments, projection generations. |
 | 4. Breadth | Storage, hosting, queues and schedules, config, messaging, app attestation. |
 | 5. Agents | Agent principal and delegation, event-step runtime, tools over MCP, model gateway, sandboxes, budgets, evaluation-gated rollouts. Depends on phase 3. |
+| F. Firestore compatibility | A Firestore-compatible endpoint (gRPC, REST, WebChannel) so unchanged Firebase SDKs work, Firestore write semantics and value types in the Data API, Firebase ID tokens, a Security Rules to Cedar translator. Added 2026-12-23 after the spike in `spikes/firestore-compat`. |
 | 6. Scale | Database sharding, multi-cluster, WebAssembly runtime, object-native projection, cross-project sharing. |
 
 ---

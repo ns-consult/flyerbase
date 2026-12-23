@@ -1,0 +1,69 @@
+// Tasks: small, checkable pieces of a problem.
+
+@id("task-read")
+permit (
+  principal is User,
+  action in [Action::"get", Action::"list"],
+  resource is Task
+)
+when {
+  resource.problem.owner == principal || resource.problem.members.contains(principal)
+};
+
+// The owner splits the problem into open tasks.
+@id("task-create-owner")
+permit (
+  principal is User,
+  action == Action::"create",
+  resource is Task
+)
+when { resource.problem.owner == principal && resource.status == "open" };
+
+// A lead agent plans tasks: for the owner, or as a house agent.
+@id("agent-plan-task")
+permit (
+  principal is Agent,
+  action == Action::"create",
+  resource is Task
+)
+when {
+  principal.scopes.contains("problems:plan") && resource.status == "open" &&
+  (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+};
+
+@id("agent-read-task")
+permit (
+  principal is Agent,
+  action in [Action::"get", Action::"list"],
+  resource is Task
+)
+when {
+  principal.scopes.contains("problems:read") &&
+  (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+};
+
+// The owner renames or closes a task; the desk and checker mark it done.
+@id("task-update-owner")
+permit (
+  principal is User,
+  action == Action::"update",
+  resource is Task
+)
+when { resource.problem.owner == principal };
+
+@id("task-update-service")
+permit (
+  principal is Workload,
+  action == Action::"update",
+  resource is Task
+)
+when { principal.roles.contains("desk") || principal.roles.contains("checker") };
+
+// A task's statement and problem never change: a changed task is a new task.
+@id("task-fields")
+forbid (
+  principal,
+  action == Action::"update",
+  resource is Task
+)
+unless { context has updateMask && ["title", "status"].containsAll(context.updateMask) };
