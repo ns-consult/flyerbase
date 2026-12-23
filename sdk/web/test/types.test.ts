@@ -69,14 +69,15 @@ describe("value types against the emulator", { skip: pg ? false : "set FLYERBASE
   test("orders and filters NaN and the infinities as numbers", async () => {
     const col = db.collection("posts");
     const n: [string, unknown][] = [["d1", NaN], ["d2", -Infinity], ["d3", 0], ["d4", Infinity], ["d5", "NaN"]];
-    for (const [id, score] of n) await db.doc(`posts/${id}`).create(post({ score, title: "doubles" }));
+    let minVersion = 0; // queries may trail a write
+    for (const [id, score] of n) ({ version: minVersion } = await db.doc(`posts/${id}`).create(post({ score, title: "doubles" })));
     const q = col.where("owner", "==", "alice").where("title", "==", "doubles").limit(10);
-    const find = async (query: typeof q) => (await query.get()).docs.map((d) => d.id).join(" ");
+    const find = async (query: typeof q) => (await query.get({ minVersion })).docs.map((d) => d.id).join(" ");
     assert.equal(await find(q.orderBy("score")), "d1 d2 d3 d4 d5");
     assert.equal(await find(q.where("score", "<", 1)), "d2 d3");
     assert.equal(await find(q.where("score", "==", NaN)), "d1");
     assert.equal(await find(q.where("score", "in", [Infinity, "NaN"])), "d4 d5");
-    assert.deepEqual((await db.doc("posts/d1").get()).data()?.score, NaN);
+    assert.deepEqual((await db.doc("posts/d1").get({ minVersion })).data()?.score, NaN);
   });
 
   test("writes and reads typed values", async () => {
