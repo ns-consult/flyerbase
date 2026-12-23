@@ -90,6 +90,9 @@ type Worker struct {
 	// Run, Once or Cards has ended. With none, the check is cut off, and
 	// the next checker starts it from the beginning.
 	Grace time.Duration
+	// Watch is how often Cards looks at the spec it is checking again, to
+	// stop once nobody waits for its card: half a minute by default.
+	Watch time.Duration
 	// Log logs each check, each verdict and each hand-in that couldn't be
 	// checked: slog.Default() by default.
 	Log *slog.Logger
@@ -173,7 +176,7 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 // it, on the head of the branch, against which its hand-ins will be
 // checked. A spec whose check couldn't run is logged and tried again
 // later, as a hand-in is; the error is the first problem that couldn't be
-// read at all.
+// read at all. One that stops waiting for its card gets none.
 func (w *Worker) Cards(ctx context.Context) (int, error) {
 	if w.Specs == nil {
 		return 0, nil
@@ -181,22 +184,29 @@ func (w *Worker) Cards(ctx context.Context) (int, error) {
 	work, cancel := drain.Context(ctx, w.Grace)
 	defer cancel()
 	written := 0
-	d := &desk.Desk{Data: w.Data}
 	for _, p := range w.Problems {
-		waits, err := d.WaitingForCards(ctx, p)
-		if err != nil {
-			return written, fmt.Errorf("problem %s: %w", p, err)
-		}
-		for _, cw := range waits {
-			if ctx.Err() != nil {
-				return written, ctx.Err()
+		// A spec check can take long, so look at what waits before each.
+		// None is checked twice in a pass, even if its card doesn't show.
+		tried := map[string]bool{}
+		for {
+			waits, err := (&desk.Desk{Data: w.Data}).WaitingForCards(ctx, p)
+			if err != nil {
+				return written, fmt.Errorf("problem %s: %w", p, err)
 			}
-			if !w.due(cw.Spec.Path) {
-				continue
+			i := slices.IndexFunc(waits, func(cw desk.CardWait) bool { return !tried[cw.Spec.Path] && w.due(cw.Spec.Path) })
+			if i < 0 {
+				break
 			}
+			cw := waits[i]
 			w.log().InfoContext(ctx, "checking a spec", "spec", cw.Spec.Path, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks))
 			ok, err := w.card(work, p, cw)
+			// One that another attack overtook waits for its next card
+			// already.
+			tried[cw.Spec.Path] = !errors.Is(err, errOvertaken)
 			switch {
+			case errors.Is(err, errOvertaken):
+				w.done(cw.Spec.Path)
+				w.log().InfoContext(ctx, "card given up", "spec", cw.Spec.Path, "attacks", len(cw.Attacks), "err", err)
 			case err != nil:
 				n := w.failed(cw.Spec.Path)
 				w.log().WarnContext(ctx, "card not written", "spec", cw.Spec.Path, "attacks", len(cw.Attacks), "failures", n, "err", err)
@@ -210,6 +220,51 @@ func (w *Worker) Cards(ctx context.Context) (int, error) {
 		}
 	}
 	return written, nil
+}
+
+// errOvertaken means the spec stopped waiting for its card while its check
+// ran: a newer version has replaced it, another attack on it came in, its
+// task isn't open anymore, or another checker's card is there. The card
+// wouldn't count, or nobody would look at it.
+var errOvertaken = errors.New("nobody waits for this card anymore")
+
+// specCheck runs the spec check j for the card cw waits for, and stops it
+// with errOvertaken once cw's spec doesn't wait for that card anymore.
+func (w *Worker) specCheck(ctx context.Context, problem string, cw desk.CardWait, j SpecJob) (*problems.Card, error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	every := w.Watch
+	if every <= 0 {
+		every = 30 * time.Second
+	}
+	go func() {
+		look := time.NewTicker(every)
+		defer look.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-look.C:
+			}
+			waits, err := (&desk.Desk{Data: w.Data}).WaitingForCards(ctx, problem)
+			switch {
+			case ctx.Err() != nil:
+				return
+			case err != nil:
+				w.log().WarnContext(ctx, "looking whether a spec still waits for its card", "spec", cw.Spec.Path, "err", err)
+			case !slices.ContainsFunc(waits, func(x desk.CardWait) bool {
+				return x.Spec.Path == cw.Spec.Path && len(x.Attacks) == len(cw.Attacks)
+			}):
+				stop(errOvertaken)
+				return
+			}
+		}
+	}()
+	card, err := w.Specs.SpecCheck(ctx, j)
+	if err != nil && errors.Is(context.Cause(ctx), errOvertaken) {
+		return nil, errOvertaken
+	}
+	return card, err
 }
 
 // card runs the spec check of a spec that waits for its card, and writes
@@ -237,7 +292,7 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 	if err != nil {
 		return false, err
 	}
-	card, err := w.Specs.SpecCheck(ctx, SpecJob{Spec: spec, Repo: w.Repo.Dir, Base: base, Attacks: cw.Attacks})
+	card, err := w.specCheck(ctx, problem, cw, SpecJob{Spec: spec, Repo: w.Repo.Dir, Base: base, Attacks: cw.Attacks})
 	if err != nil {
 		return false, err
 	}

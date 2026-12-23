@@ -1,12 +1,14 @@
 package checker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,19 +34,27 @@ var (
 )
 
 // specs runs the spec checks for the cards and keeps each job; check,
-// when set, runs in place of the local spec check.
+// when set, runs in place of the local spec check, and during, when set,
+// before either, with the check's context: a check whose context ended by
+// then fails.
 type specs struct {
 	Local
-	mu    sync.Mutex
-	jobs  []SpecJob
-	check func(SpecJob) (*problems.Card, error)
+	mu     sync.Mutex
+	jobs   []SpecJob
+	check  func(SpecJob) (*problems.Card, error)
+	during func(context.Context, SpecJob)
 }
 
 func (s *specs) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error) {
 	s.mu.Lock()
 	s.jobs = append(s.jobs, j)
-	check := s.check
+	check, during := s.check, s.during
 	s.mu.Unlock()
+	if during != nil {
+		if during(ctx, j); ctx.Err() != nil {
+			return nil, errors.New("the check executor hung up")
+		}
+	}
 	if check != nil {
 		return check(j)
 	}
@@ -476,6 +486,172 @@ func TestCardWriterLosesTheRace(t *testing.T) {
 	}
 	if len(w.worker.later) != 0 {
 		t.Fatalf("still waiting on %v", w.worker.later)
+	}
+}
+
+// The checker stops the check of a spec that no longer waits for its card,
+// and takes what waits then: with another attack, the same spec again.
+func TestCardWriterGivesUp(t *testing.T) {
+	newer := strings.Replace(specBody("t2", ""), "is 2n", "is twice n", 1)
+	for _, c := range []struct {
+		name string
+		by   func(w *world)
+		want []string // each check's spec and attacks
+	}{
+		{"a newer version", func(w *world) { w.spec("t2", "s2b", newer) }, []string{"t2 1", "t3 1"}},
+		{"another attack", func(w *world) { w.attack(critic, "s2", map[string]string{"plus-one": wrongDouble}) }, []string{"t2 1", "t2 2", "t3 1"}},
+		{"its task is closed", func(w *world) {
+			w.write(olivia, dataapi.BatchWrite{Op: "update", Path: "tasks/t2", UpdateMask: []string{"status"}, Data: map[string]any{"status": "closed"}})
+		}, []string{"t2 1", "t3 1"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, s := cardsWorld(t)
+			var log bytes.Buffer
+			w.worker.Log = slog.New(slog.NewTextHandler(&log, nil))
+			w.worker.Watch = 5 * time.Millisecond
+			w.write(olivia, create("tasks/t3", map[string]any{"problem": "p1", "title": "Double, a third time", "contentHash": sha("t3"),
+				"status": "open", "createdAt": w.stamp(6)}))
+			w.spec("t3", "s3", specBody("t3", ""))
+			w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+			w.attack(reviewer, "s3", map[string]string{"plus-one": wrongDouble})
+			s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+			var checked []string
+			s.during = func(ctx context.Context, j SpecJob) {
+				if checked = append(checked, fmt.Sprintf("%s %d", j.Spec.Metadata.Name, len(j.Attacks))); len(checked) > 1 {
+					return
+				}
+				c.by(w)
+				select {
+				case <-ctx.Done():
+				case <-time.After(30 * time.Second):
+					t.Error("the check went on for 30 seconds")
+				}
+			}
+			w.cards(len(c.want) - 1)
+			if !slices.Equal(checked, c.want) {
+				t.Errorf("checked %q, want %q", checked, c.want)
+			}
+			if n := len(w.cardsOn("s2")); n != len(c.want)-2 {
+				t.Errorf("%d cards on s2", n)
+			}
+			if len(w.worker.later) != 0 {
+				t.Errorf("still waiting on %v", w.worker.later)
+			}
+			if got := log.String(); !strings.Contains(got, `level=INFO msg="card given up" spec=specs/s2 attacks=1 err="nobody waits`) ||
+				strings.Contains(got, "level=WARN") {
+				t.Errorf("the log:\n%s", got)
+			}
+		})
+	}
+}
+
+// looks counts the requests made once it is on, and answers 503 to the
+// first ones, up to deaf.
+type looks struct {
+	mu      sync.Mutex
+	on      bool
+	n, deaf int
+	enough  chan struct{} // closed once the desk has read who waits three times
+}
+
+func (l *looks) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.on {
+		return res, nil
+	}
+	switch l.n++; {
+	case l.n <= l.deaf:
+		_ = res.Body.Close()
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Request: r, Body: http.NoBody}, nil
+	case l.n == l.deaf+3*5: // it reads five collections each time
+		close(l.enough)
+	}
+	return res, nil
+}
+
+// A check goes on while its spec waits for the card, and while nobody can
+// say whether it does.
+func TestCardWriterGoesOn(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.worker.Watch = time.Millisecond
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	l := &looks{deaf: 3, enough: make(chan struct{})}
+	w.worker.Data.HTTP = &http.Client{Transport: l}
+	s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+	s.during = func(ctx context.Context, _ SpecJob) {
+		l.mu.Lock()
+		l.on = true
+		l.mu.Unlock()
+		select {
+		case <-l.enough:
+		case <-ctx.Done():
+			t.Error("the check was stopped")
+		case <-time.After(30 * time.Second):
+			t.Error("30 seconds with too few looks")
+		}
+	}
+	w.cards(1)
+	if n := len(w.cardsOn("s2")); n != 1 || s.count() != 1 {
+		t.Fatalf("%d cards on s2 after %d checks", n, s.count())
+	}
+}
+
+// The checker looks at what waits before each check, not only once: while
+// it was on s2, s3 was replaced and s4 attacked.
+func TestCardWriterLooksAgain(t *testing.T) {
+	w, s := cardsWorld(t)
+	for i, id := range []string{"3", "4"} {
+		w.write(olivia, create("tasks/t"+id, map[string]any{"problem": "p1", "title": "Double, time " + id, "contentHash": sha("t" + id),
+			"status": "open", "createdAt": w.stamp(6 + i)}))
+		w.spec("t"+id, "s"+id, specBody("t"+id, ""))
+	}
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	w.attack(reviewer, "s3", map[string]string{"plus-one": wrongDouble})
+	s.check = func(j SpecJob) (*problems.Card, error) { return madeUp(j), nil }
+	s.during = func(_ context.Context, j SpecJob) {
+		if j.Spec.Metadata.Name == "t2" {
+			w.spec("t3", "s3b", strings.Replace(specBody("t3", ""), "is 2n", "is twice n", 1))
+			w.attack(reviewer, "s4", map[string]string{"plus-one": wrongDouble})
+		}
+	}
+	w.cards(2)
+	for spec, want := range map[string]int{"s2": 1, "s3": 0, "s3b": 0, "s4": 1} {
+		if n := len(w.cardsOn(spec)); n != want {
+			t.Errorf("%d cards on %s, want %d", n, spec, want)
+		}
+	}
+	if s.count() != 2 {
+		t.Errorf("%d checks, want 2", s.count())
+	}
+}
+
+// A spec that still waits after its check, here because the card in its
+// place can't be read, isn't checked again in the same pass.
+func TestCardWriterChecksOnceAPass(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		c := madeUp(j)
+		if s.count() == 1 {
+			p, data, err := desk.CardDoc(*c, "s2", w.now())
+			if err != nil {
+				return nil, err
+			}
+			data["body"] = "{"
+			w.write(checkerToken, create(p, data))
+		}
+		return c, nil
+	}
+	for want := 1; want < 3; want++ {
+		w.cards(0)
+		if n := s.count(); n != want {
+			t.Fatalf("%d checks after %d passes", n, want)
+		}
 	}
 }
 

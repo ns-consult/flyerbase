@@ -60,7 +60,7 @@ func TestParse(t *testing.T) {
 	}
 	w := worker(c, checker.Local{})
 	if w.Repo.URL != "https://github.com/acme/calc" || len(w.Problems) != 2 || len(w.Protected) != 2 || w.Retry != time.Minute ||
-		w.Grace != 0 || w.Specs == nil {
+		w.Grace != 0 || w.Watch != 30*time.Second || w.Specs == nil {
 		t.Fatalf("worker %+v", w)
 	}
 	c.grace = time.Hour
