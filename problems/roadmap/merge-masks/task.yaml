@@ -4,6 +4,7 @@ kind: ProblemTask
 metadata:
   name: merge-masks
 spec:
+  title: Merges take server timestamps and empty masks
   problem: roadmap
   area: firestore
   brief:
@@ -16,7 +17,7 @@ spec:
     - id: empty-mask
       text: A merge with an empty mask keeps the document's fields, or creates a missing document empty.
       tests: [TestMergeWithAnEmptyMask]
-  base: d1760d04c091d7a9a4f0c47b18f200bcdb2c8a12
+  base: 868f29a77c9a7e459bcfbef88df139eee8a9beec
   allowedPaths:
   - internal/firestoreapi/*.go
   tests:
