@@ -102,6 +102,8 @@ type options struct {
 	// peers tells the replicas each other's addresses, so WebChannel
 	// requests reach the replica holding their session.
 	peers bool
+	// transport carries the service's Data API calls.
+	transport http.RoundTripper
 }
 
 func startWith(t *testing.T, o options) stack {
@@ -159,9 +161,13 @@ func startWith(t *testing.T, o options) stack {
 		}
 		txns = nt
 	}
+	var hc *http.Client
+	if o.transport != nil {
+		hc = &http.Client{Transport: o.transport}
+	}
 	hs, hs2 := httptest.NewUnstartedServer(nil), httptest.NewUnstartedServer(nil)
 	cfg := func(self string) Config {
-		c := Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns}
+		c := Config{Flyerbase: fb.URL, Realtime: rt.URL, Emulator: o.emulator, Txns: txns, HTTP: hc}
 		if o.peers {
 			c.Self = self
 			c.Peers = func(context.Context) ([]string, error) {

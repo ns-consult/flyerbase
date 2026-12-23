@@ -1386,6 +1386,11 @@
             "items": {
               "$ref": "#/components/schemas/BatchWrite"
             }
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+            "description": "Repeat a request whose outcome is unknown with the same key: if the first attempt committed, the repeat returns its result and writes nothing (docs/data-api.md, Repeating a write safely). Scoped to the caller; holds for two minutes."
           }
         }
       },
@@ -1429,6 +1434,11 @@
             "items": {
               "$ref": "#/components/schemas/BatchWrite"
             }
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+            "description": "Repeat a request whose outcome is unknown with the same key: if the first attempt committed, the repeat returns its result and writes nothing (docs/data-api.md, Repeating a write safely). Scoped to the caller; holds for two minutes."
           }
         }
       },

@@ -188,12 +188,20 @@ func (c *fbClient) do(ctx context.Context, method, path string, body any, out an
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return status.Error(codes.Unavailable, err.Error())
+		// The request may have reached the Data API and done its work.
+		return outcomeUnknown{status.New(codes.Unavailable, err.Error())}
 	}
 	defer func() { _ = res.Body.Close() }()
-	b, _ := io.ReadAll(res.Body)
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		return outcomeUnknown{status.New(codes.Unavailable, err.Error())}
+	}
 	if res.StatusCode >= 300 {
-		return fbStatus(res.StatusCode, string(b))
+		err := fbStatus(res.StatusCode, string(b))
+		if res.StatusCode == http.StatusGatewayTimeout || res.StatusCode == http.StatusBadGateway {
+			return outcomeUnknown{status.Convert(err)}
+		}
+		return err
 	}
 	if out == nil {
 		return nil
@@ -223,6 +231,9 @@ func fbStatus(code int, msg string) error {
 		c = codes.Unavailable
 	case http.StatusInternalServerError:
 		c = codes.Internal
+	case http.StatusGatewayTimeout:
+		// As Firestore answers a call that ran out of time.
+		c = codes.DeadlineExceeded
 	}
 	return status.Error(c, strings.TrimSpace(msg))
 }
@@ -239,12 +250,12 @@ func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, e
 func (c *fbClient) commit(ctx context.Context, reads []fbRead, writes []fbWrite) (fbCommitResult, error) {
 	var res fbCommitResult
 	path := "/v1/batch"
-	body := map[string]any{"writes": writes}
+	body := map[string]any{"writes": writes, "idempotencyKey": newIdempotencyKey()}
 	if len(reads) > 0 {
 		path = "/v1/transactions/commit"
 		body["reads"] = reads
 	}
-	err := c.do(ctx, http.MethodPost, path, body, &res)
+	err := c.settle(ctx, func() error { return c.do(ctx, http.MethodPost, path, body, &res) })
 	if err == nil {
 		for _, w := range res.Writes {
 			for {

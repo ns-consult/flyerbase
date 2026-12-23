@@ -66,6 +66,25 @@ document in one commit, a delete with an exists precondition, and array
 transforms with timestamps, bytes or references in them fall back to
 reading the documents and writing them whole with `ifVersion`.
 
+Each commit carries an idempotency key. If the Data API's answer is lost
+(a broken connection, or a 504 with `"outcome": "unknown"`), the service
+repeats the identical request with the same key until the answer is
+definite ([data-api.md](data-api.md#repeating-a-write-safely)), so a
+transaction runner that runs its function again never applies it twice. If
+the outcome is still unknown after 90 seconds, inside the Data API's two
+minute window, the call fails with `DEADLINE_EXCEEDED`, which the Admin
+SDKs don't resend by themselves. A 504 otherwise maps to
+`DEADLINE_EXCEEDED` and a 503 to `UNAVAILABLE`, as Firestore answers.
+
+Between the SDK and this service, writes are at least once, as with
+Firestore. When a Write stream breaks before a write is acknowledged, the
+browser and mobile SDKs open a new stream and send the write again. The new
+stream carries no stream token or other id that ties it to the first
+attempt (the web SDK leaves the token off on purpose), so neither Firestore
+nor this service can tell it is a repeat. A set, an update, an array union
+or an array removal applies again with the same result. An increment counts
+twice, as it does on Firestore.
+
 Firestore's types that JSON can't carry go in the Data API's `types` map
 beside the document (ADR-0016, [data-api.md](data-api.md#batches-and-transactions)),
 so rules, queries and other clients see plain data. A masked write sends
