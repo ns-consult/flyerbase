@@ -20,7 +20,7 @@ import (
 // emulator starts flyerbase-emulator (FLYERBASE_EMULATOR, or built from
 // the repo) with every Data API exchange checked against the OpenAPI
 // document, and returns its URL. It needs FLYERBASE_TEST_PG.
-func emulator(t *testing.T) string {
+func emulator(t *testing.T, extra ...string) string {
 	t.Helper()
 	pg := os.Getenv("FLYERBASE_TEST_PG")
 	if pg == "" {
@@ -39,6 +39,7 @@ func emulator(t *testing.T) string {
 	}
 	cmd := exec.Command(bin, "-addr", "127.0.0.1:0", "-pg", pg,
 		"-rules", filepath.Join(repo, "internal/rules/testdata/ruleset"), "-types", "posts=Post", "-check-openapi")
+	cmd.Args = append(cmd.Args, extra...)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {

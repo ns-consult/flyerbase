@@ -16,12 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/firestore"
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/ns-consult/flyerbase/internal/authn"
 )
@@ -323,5 +325,81 @@ func TestTransactionsAcrossReplicas(t *testing.T) {
 				t.Fatalf("commit on the other replica: %v", err)
 			}
 		})
+	}
+}
+
+// Aggregations run in the database through POST /v1/aggregate (#321); a
+// query with an end cursor, which the Data API can't express, is
+// aggregated here from the documents.
+func TestAggregations(t *testing.T) {
+	s := start(t)
+	c := client(t, s)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	for id, d := range map[string]map[string]any{
+		"LA": {"state": "CA", "pop": int64(3800000), "area": 1302.0},
+		"SF": {"state": "CA", "pop": int64(870000), "area": 121.5},
+		"SD": {"state": "CA", "pop": int64(1380000)},
+		"NY": {"state": "NY", "pop": int64(8300000), "area": 783.8},
+	} {
+		if _, err := c.Doc("cities/"+id).Set(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cities := c.Collection("cities")
+	agg := func(q firestore.Query) *firestore.AggregationQuery { return q.NewAggregationQuery() }
+	ca := cities.Where("state", "==", "CA")
+	s.calls.reset()
+	res, err := ca.NewAggregationQuery().WithCount("n").WithSum("pop", "people").WithAvg("pop", "mean").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countOf(t, res["n"]); got != 3 {
+		t.Errorf("count %d, want 3", got)
+	}
+	if got := countOf(t, res["people"]); got != 6050000 {
+		t.Errorf("sum %d, want 6050000", got)
+	}
+	if got, ok := res["mean"].(*pb.Value); !ok || got.GetDoubleValue() != 6050000.0/3 {
+		t.Errorf("avg %v (%T)", res["mean"], res["mean"])
+	}
+	if got := strings.Join(s.calls.get(), " "); got != "POST /v1/aggregate" {
+		t.Errorf("Data API calls %q, want one POST /v1/aggregate", got)
+	}
+
+	// A double sum, an avg over no documents, count upTo and a limit.
+	res, err = ca.NewAggregationQuery().WithSum("area", "area").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := res["area"].(*pb.Value); !ok || got.GetDoubleValue() != 1423.5 {
+		t.Errorf("double sum %v (%T)", res["area"], res["area"])
+	}
+	res, err = agg(cities.Where("state", "==", "TX")).WithAvg("pop", "mean").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := res["mean"].(*pb.Value); !ok || v.GetNullValue() != structpb.NullValue_NULL_VALUE || v.GetValueType() == nil {
+		t.Errorf("avg over nothing %v, want null", res["mean"])
+	}
+	n, err := agg(cities.Limit(2)).WithCount("n").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countOf(t, n["n"]); got != 2 {
+		t.Errorf("count with limit %d, want 2", got)
+	}
+
+	// An end cursor falls back to reading the documents.
+	s.calls.reset()
+	n, err = agg(cities.OrderBy("pop", firestore.Asc).EndAt(int64(1380000))).WithCount("n").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countOf(t, n["n"]); got != 2 {
+		t.Errorf("count with an end cursor %d, want 2", got)
+	}
+	if got := strings.Join(s.calls.get(), " "); !strings.Contains(got, "POST /v1/query") {
+		t.Errorf("Data API calls %q, want a query", got)
 	}
 }

@@ -250,3 +250,60 @@ func TestProblemsTaskCmd(t *testing.T) {
 		}
 	}
 }
+
+func TestProblemsSpecCheckCmd(t *testing.T) {
+	repo, spec := problemsFixture(t)
+	dir := t.TempDir()
+	stub, hard := filepath.Join(dir, "stub.diff"), filepath.Join(dir, "hard-coded.diff")
+	for file, body := range map[string]string{stub: diffFor("0"), hard: diffFor("8")} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var out, errb bytes.Buffer
+	if err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-fake", stub, "-runs", "2"}, nil, &out, &errb); err != nil {
+		t.Fatal(err, errb.String())
+	}
+	var card problems.Card
+	if err := json.Unmarshal(out.Bytes(), &card); err != nil {
+		t.Fatal(err, out.String())
+	}
+	if !card.Lockable || card.Runs != 2 || len(card.Fakes) != 1 || !card.Fakes[0].Caught || card.Fakes[0].Name != stub {
+		t.Fatalf("card %+v", card)
+	}
+	if !strings.Contains(errb.String(), "fix-double: lockable, low risk") || !strings.Contains(errb.String(), "./calc TestDouble: fail, fail") {
+		t.Errorf("summary %q", errb.String())
+	}
+
+	// A fake that hard-codes the one answer the test checks gets through,
+	// so the spec can't be locked.
+	file := filepath.Join(dir, "card.json")
+	out.Reset()
+	errb.Reset()
+	err := problemsCmd([]string{"spec-check", "-spec", spec, "-repo", repo, "-fake", stub, "-fake", hard, "-runs", "1", "-out", file}, nil, &out, &errb)
+	if !errors.Is(err, errNotLockable) {
+		t.Fatalf("a fake got through: %v", err)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || json.Unmarshal(b, &card) != nil || card.Lockable || out.Len() != 0 || card.Findings[0].Kind != problems.FindFakePasses {
+		t.Fatalf("card file %s: %v, stdout %q", b, err, out.String())
+	}
+	if !strings.Contains(errb.String(), "BLOCKS Fake "+hard+" passes every gate") {
+		t.Errorf("summary %q", errb.String())
+	}
+
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"spec-check"}, "-spec is required"},
+		{[]string{"spec-check", "-spec", spec, "-runs", "0"}, "-runs 0"},
+		{[]string{"spec-check", "-spec", spec, "-runner", "cloud"}, "-runner"},
+		{[]string{"spec-check", "-spec", spec, "-fake", filepath.Join(dir, "none.diff")}, "none.diff"},
+	} {
+		if err := problemsCmd(c.args, nil, io.Discard, io.Discard); err == nil || errors.Is(err, errNotLockable) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v, want an error with %q", c.args, err, c.want)
+		}
+	}
+}

@@ -81,10 +81,14 @@ type Brief struct {
 	DoneWhen  []Clause `json:"doneWhen,omitempty"`
 }
 
-// Clause is one "done when" condition.
+// Clause is one "done when" condition, and the must-pass tests that check
+// it.
 type Clause struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
+	// Tests name must-pass tests, as in mustPass. Spec checks list a
+	// clause that names none.
+	Tests []string `json:"tests,omitempty"`
 }
 
 // Tests names the locked test files and the results a hand-in needs.
@@ -174,6 +178,21 @@ func (l *Loaded) validate() error {
 	s := l.Spec
 	if s.Area != "" && (len(s.Area) > 63 || !nameRE.MatchString(s.Area)) {
 		return fmt.Errorf("spec.area %q must be lowercase letters, digits and dashes", s.Area)
+	}
+	ids := map[string]bool{}
+	for i, c := range s.Brief.DoneWhen {
+		if len(c.ID) > 63 || !nameRE.MatchString(c.ID) {
+			return fmt.Errorf("spec.brief.doneWhen[%d].id %q must be lowercase letters, digits and dashes", i, c.ID)
+		}
+		if ids[c.ID] {
+			return fmt.Errorf("spec.brief.doneWhen[%d].id %s is used twice", i, c.ID)
+		}
+		ids[c.ID] = true
+		for _, n := range c.Tests {
+			if !testRE.MatchString(n) {
+				return fmt.Errorf("spec.brief.doneWhen[%d]: %q is not a test name", i, n)
+			}
+		}
 	}
 	if len(s.AllowedPaths) == 0 {
 		return errors.New("spec.allowedPaths is empty, so no hand-in could change anything")

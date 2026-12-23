@@ -16,6 +16,7 @@ import (
 )
 
 const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE | -head REF) [flags]
+       flyerbase problems spec-check -spec FILE [-fake FILE]... [flags]
        flyerbase problems task [-body FILE] [-repo DIR]
 
 check checks a hand-in to a shared problem's task against the task's locked
@@ -46,26 +47,53 @@ means the hand-in passed, 3 that it failed a gate, and 1 that the check
 couldn't run: a bad spec, a locked test that doesn't match its hash, an
 unknown commit.
 
+spec-check checks a spec before anyone locks it, and writes its lock card:
+what the person confirming the lock reads. With the locked tests in a clean
+checkout of the base and no hand-in, each must-pass test has to exist and
+not pass, every test has to give the same result in each run, and every
+other test has to pass. Each fake (a hand-in that games the tests: a
+hard-coded answer, a special case for the tests' inputs, a stub) goes
+through the whole checker and has to fail. The card also maps the brief's
+done-when clauses to tests, rates the allowed paths' risk, and gives a
+suggested fix for each finding.
+
+Flags:
+  -spec FILE     the task spec (required)
+  -fake FILE     a fake hand-in as a git diff (repeatable)
+  -runs N        how many times the tests run on the base (default 3, at most 10)
+  -base, -repo, -env, -runner and -out as for check
+
+The card is JSON; a one-screen summary goes to stderr. Exit status 0 means
+the spec can be locked, 3 that a finding blocks the lock, and 1 that the
+checks couldn't run.
+
 task reads a pull request's body (-body FILE, or stdin) and finds the line
 "Task: problems/<problem>/<task>" that makes it a hand-in. It prints that
 task's spec file, after checking that the repository at -repo has it and
 that it names that problem and task. It prints nothing when no line
 declares a task, and fails when one is malformed.`
 
-// errHandInFailed is returned when a hand-in fails a gate; main exits 3.
-var errHandInFailed = errors.New("the hand-in failed")
+// errHandInFailed is returned when a hand-in fails a gate, and
+// errNotLockable when a spec check finds something that blocks the lock;
+// main exits 3 for both.
+var (
+	errHandInFailed = errors.New("the hand-in failed")
+	errNotLockable  = errors.New("the spec can't be locked")
+)
 
 func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) > 0 {
 		switch args[0] {
 		case "check":
 			return problemsCheck(args[1:], stdin, stdout, stderr)
+		case "spec-check":
+			return problemsSpecCheck(args[1:], stdout, stderr)
 		case "task":
 			return problemsTask(args[1:], stdin, stdout, stderr)
 		}
 	}
 	_, _ = fmt.Fprintln(stderr, problemsUsage)
-	return errors.New("want a subcommand: check or task")
+	return errors.New("want a subcommand: check, spec-check or task")
 }
 
 func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -81,18 +109,12 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	out := fs.String("out", "", "verdict file")
 	markdown := fs.String("markdown", "", "file to add a Markdown summary to")
 	annotate := fs.Bool("annotate", false, "print GitHub Actions errors for failed gates")
-	var env, protect []string
+	var protect []string
 	fs.Func("protect", "a path no hand-in may change (repeatable)", func(s string) error {
 		protect = append(protect, s)
 		return nil
 	})
-	fs.Func("env", "K=V for the tests' environment (repeatable)", func(s string) error {
-		if k, _, ok := strings.Cut(s, "="); !ok || k == "" {
-			return fmt.Errorf("%q is not K=V", s)
-		}
-		env = append(env, s)
-		return nil
-	})
+	env := envFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -112,7 +134,7 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		return fmt.Errorf("-runner %q: want local, ci or sandbox", *runner)
 	}
 	v, err := runCheck(stdin, problems.Input{Repo: *repo, Base: *base, Head: *head, Runner: *runner, Protected: protect},
-		*specFile, *patchFile, env)
+		*specFile, *patchFile, *env)
 	if err != nil {
 		// Say why where CI shows it, then fail as before.
 		if *markdown != "" {
@@ -186,6 +208,91 @@ func appendFile(file, s string) error {
 		return err
 	}
 	return f.Close()
+}
+
+// envFlag adds the repeatable -env K=V flag.
+func envFlag(fs *flag.FlagSet) *[]string {
+	var env []string
+	fs.Func("env", "K=V for the tests' environment (repeatable)", func(s string) error {
+		if k, _, ok := strings.Cut(s, "="); !ok || k == "" {
+			return fmt.Errorf("%q is not K=V", s)
+		}
+		env = append(env, s)
+		return nil
+	})
+	return &env
+}
+
+// problemsSpecCheck checks a spec before it is locked and writes its lock
+// card.
+func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("problems spec-check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	specFile := fs.String("spec", "", "task spec")
+	base := fs.String("base", "", "commit to check against")
+	repo := fs.String("repo", ".", "git repository")
+	runner := fs.String("runner", "local", "local, ci or sandbox")
+	runs := fs.Int("runs", problems.DefaultRuns, "how many times the tests run on the base")
+	out := fs.String("out", "", "card file")
+	env := envFlag(fs)
+	var fakes []string
+	fs.Func("fake", "a fake hand-in as a git diff (repeatable)", func(s string) error {
+		fakes = append(fakes, s)
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	switch {
+	case fs.NArg() > 0:
+		return fmt.Errorf("unexpected arguments %q", fs.Args())
+	case *specFile == "":
+		return errors.New("-spec is required")
+	case *runs < 1 || *runs > problems.MaxRuns:
+		return fmt.Errorf("-runs %d: want 1 to %d", *runs, problems.MaxRuns)
+	}
+	switch *runner {
+	case "local", "ci", "sandbox":
+	default:
+		return fmt.Errorf("-runner %q: want local, ci or sandbox", *runner)
+	}
+	spec, err := problems.Load(*specFile)
+	if err != nil {
+		return err
+	}
+	in := problems.SpecInput{Spec: spec, Repo: *repo, Base: *base, Runs: *runs, Runner: *runner}
+	for _, f := range fakes {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		in.Fakes = append(in.Fakes, problems.Fake{Name: f, Patch: b})
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	card, err := problems.Checker{Env: *env}.SpecCheck(ctx, in)
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(card, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	if *out != "" {
+		err = os.WriteFile(*out, b, 0o644)
+	} else {
+		_, err = stdout.Write(b)
+	}
+	if err != nil {
+		return err
+	}
+	_, _ = io.WriteString(stderr, card.Summary())
+	if !card.Lockable {
+		return errNotLockable
+	}
+	return nil
 }
 
 // problemsTask prints the spec file of the task a pull request body

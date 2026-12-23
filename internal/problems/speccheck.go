@@ -1,0 +1,543 @@
+package problems
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// DefaultRuns and MaxRuns bound how many times spec checks run the tests
+// on the base.
+const (
+	DefaultRuns = 3
+	MaxRuns     = 10
+)
+
+// Kinds of finding on a lock card. The first five block the lock; the rest
+// are for the person confirming it to weigh.
+const (
+	FindNoSuchTest     = "no-such-test"
+	FindPassesOnBase   = "passes-on-base"
+	FindFlaky          = "flaky"
+	FindBaseFails      = "base-fails"
+	FindFakePasses     = "fake-passes"
+	FindSkipsOnBase    = "skips-on-base"
+	FindUnlistedTest   = "unlisted-test"
+	FindFakeUntested   = "fake-untested"
+	FindFakeMustPass   = "fake-passes-must-pass"
+	FindNoFakes        = "no-fakes"
+	FindNoClauses      = "no-clauses"
+	FindUnmappedClause = "unmapped-clause"
+	FindClauseTest     = "clause-test-not-must-pass"
+	FindUnmappedTest   = "unmapped-test"
+)
+
+// SpecInput is a spec to check before anyone locks it.
+type SpecInput struct {
+	Spec Loaded
+	// Repo and Base are as in Input.
+	Repo, Base string
+	// Fakes are hand-ins the tests should catch: hard-coded answers,
+	// special cases for the tests' inputs, stubs.
+	Fakes []Fake
+	// Runs is how many times the tests run on the base: DefaultRuns by
+	// default.
+	Runs int
+	// Runner is recorded on the card: local (the default), ci or sandbox.
+	Runner string
+}
+
+// Fake is a hand-in, as a git diff, that a strong spec's tests catch.
+type Fake struct {
+	Name  string
+	Patch []byte
+}
+
+// Card is the lock card: what the person confirming a spec's lock reads.
+type Card struct {
+	Task      string `json:"task"`
+	Problem   string `json:"problem,omitempty"`
+	Area      string `json:"area,omitempty"`
+	Objective string `json:"objective,omitempty"`
+	// Lockable is true when no finding blocks the lock.
+	Lockable bool `json:"lockable"`
+	Risk     Risk `json:"risk"`
+	// Base is the commit the spec was checked against.
+	Base         string     `json:"base"`
+	Spec         SpecDigest `json:"spec"`
+	AllowedPaths []string   `json:"allowedPaths"`
+	// Clauses are the brief's "done when" clauses and the tests that
+	// check each.
+	Clauses []ClauseCheck `json:"clauses,omitempty"`
+	// Tests are the must-pass tests and their results on the base, one per
+	// run, with the locked tests in and no hand-in.
+	Tests []BaseTest `json:"tests"`
+	Runs  int        `json:"runs"`
+	// Fakes are the fakes that went through the checker.
+	Fakes []FakeCheck `json:"fakes,omitempty"`
+	// Findings come blocking ones first, each with a suggested fix.
+	Findings []Finding `json:"findings,omitempty"`
+	Runner   Runner    `json:"runner"`
+	Started  time.Time `json:"started"`
+	Finished time.Time `json:"finished"`
+}
+
+// ClauseCheck is a clause of the brief and the must-pass tests it names.
+type ClauseCheck struct {
+	ID    string   `json:"id"`
+	Text  string   `json:"text"`
+	Tests []string `json:"tests,omitempty"`
+}
+
+// BaseTest is a must-pass test's result in each run on the base: fail,
+// pass, skip, missing, timeout or build-failed. Clauses are the clauses
+// that name it.
+type BaseTest struct {
+	Package string   `json:"package"`
+	Test    string   `json:"test"`
+	Results []string `json:"results"`
+	Clauses []string `json:"clauses,omitempty"`
+}
+
+// FakeCheck is how the checker treated a fake.
+type FakeCheck struct {
+	Name string `json:"name"`
+	// Patch is the fake's sha256.
+	Patch string `json:"patch"`
+	// Caught is true when the fake failed a gate: Gate is the first it
+	// failed, and Detail why.
+	Caught bool   `json:"caught"`
+	Gate   string `json:"gate,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// Finding is something the spec checks found, with a suggested fix.
+type Finding struct {
+	Kind string `json:"kind"`
+	// Blocks is true when the spec can't be locked until it is fixed.
+	Blocks bool `json:"blocks"`
+	// Subject is the test, package, clause or fake it is about.
+	Subject string `json:"subject,omitempty"`
+	Detail  string `json:"detail"`
+	Fix     string `json:"fix"`
+}
+
+// SpecCheck checks a spec before it goes to a person for locking, and
+// returns the lock card. With the locked tests copied into a clean
+// checkout of the base and no hand-in, each must-pass test has to exist
+// and not pass, and every test has to give the same result in each run;
+// every other test has to pass, unless it can't build or run without the
+// change the task asks for. Each fake goes through the whole checker and
+// has to fail it. The card also maps the brief's clauses to tests and
+// rates the risk of the allowed paths.
+//
+// An error means the checks couldn't run: a bad spec, an unknown commit,
+// no git or go. A spec that fails them gets a card with Lockable false.
+func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
+	now := c.Now
+	if now == nil {
+		now = time.Now
+	}
+	runs := in.Runs
+	if runs == 0 {
+		runs = DefaultRuns
+	}
+	if runs < 1 || runs > MaxRuns {
+		return nil, fmt.Errorf("runs %d: want 1 to %d", runs, MaxRuns)
+	}
+	s := in.Spec.Spec
+	card := &Card{
+		Task: in.Spec.Metadata.Name, Problem: s.Problem, Area: s.Area, Objective: s.Brief.Objective,
+		AllowedPaths: s.AllowedPaths, Runs: runs, Started: now().UTC(),
+		Runner: Runner{Kind: firstOf(in.Runner, "local"), Image: s.Tests.Image},
+	}
+	defer func() { card.Finished = now().UTC() }()
+	locked, digests, err := in.Spec.lockedFiles()
+	if err != nil {
+		return nil, err
+	}
+	card.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
+
+	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-spec-check-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	genv, err := c.goEnv(ctx, tmp)
+	if err != nil {
+		return nil, err
+	}
+	card.Runner.Go = genv.GOVERSION
+	repo := firstOf(in.Repo, ".")
+	base := firstOf(in.Base, s.Base, "HEAD")
+	if card.Base, err = c.commit(ctx, repo, base); err != nil {
+		return nil, fmt.Errorf("base %s: %w", base, err)
+	}
+	files, err := c.git(ctx, repo, nil, "ls-tree", "-r", "-z", "--name-only", card.Base)
+	if err != nil {
+		return nil, err
+	}
+	card.Risk = rateRisk(s.AllowedPaths, splitZ(files))
+
+	work, done, err := c.checkout(ctx, repo, card.Base, tmp)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if err := writeLocked(work, in.Spec, locked); err != nil {
+		return nil, err
+	}
+	b := baseRuns{spec: in.Spec, locked: map[string]bool{}}
+	for range runs {
+		o, err := c.goTest(ctx, in.Spec, work, tmp, genv)
+		if err != nil {
+			return nil, err
+		}
+		b.runs = append(b.runs, o)
+	}
+	for _, f := range s.Tests.Files {
+		for _, name := range testsIn(filepath.Join(work, filepath.FromSlash(f.Path))) {
+			b.locked[importPath(b.mod(), packageOf(f.Path))+" "+name] = true
+		}
+	}
+	var findings []Finding
+	card.Tests, findings = b.mustPass()
+	findings = append(findings, b.others()...)
+	var more []Finding
+	card.Clauses, more = mapClauses(s.Brief.DoneWhen, card.Tests)
+	findings = append(findings, more...)
+
+	if len(in.Fakes) == 0 {
+		findings = append(findings, Finding{Kind: FindNoFakes,
+			Detail: "No fakes were tried, so nothing shows the tests can't be gamed.",
+			Fix:    "Run the spec check with fakes: a hard-coded answer, a special case for the tests' inputs, a stub."})
+	}
+	for _, fk := range in.Fakes {
+		v, err := c.Check(ctx, Input{Spec: in.Spec, Repo: repo, Base: card.Base, Patch: fk.Patch, Runner: in.Runner})
+		if err != nil {
+			return nil, fmt.Errorf("fake %s: %w", fk.Name, err)
+		}
+		fc, f := fakeCheck(fk.Name, v)
+		card.Fakes = append(card.Fakes, fc)
+		if f != nil {
+			findings = append(findings, *f)
+		}
+	}
+	sort.SliceStable(findings, func(i, j int) bool { return findings[i].Blocks && !findings[j].Blocks })
+	card.Findings = findings
+	card.Lockable = !slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocks })
+	return card, nil
+}
+
+// baseRuns are the runs on the base, with the locked tests in.
+type baseRuns struct {
+	spec Loaded
+	runs []outcome
+	// locked holds "importpath TestName" for each test a locked file
+	// declares.
+	locked map[string]bool
+}
+
+func (b baseRuns) mod() string { return b.runs[0].mod }
+
+// results lists a test's result in each run.
+func (b baseRuns) results(ip, name string) []string {
+	out := make([]string, len(b.runs))
+	for i, o := range b.runs {
+		out[i], _ = resultOf(o.run.pkgs[ip], name)
+	}
+	return out
+}
+
+// declared reports whether the package's test files declare the top-level
+// test that name belongs to.
+func (b baseRuns) declared(ip, name string) bool {
+	top, _, _ := strings.Cut(name, "/")
+	for _, o := range b.runs {
+		if slices.Contains(o.declared[ip], top) {
+			return true
+		}
+	}
+	return false
+}
+
+// mustPass lists each must-pass test's results, and finds the ones that
+// don't exist, pass on the base, flake or skip.
+func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
+	var tests []BaseTest
+	var out []Finding
+	for _, m := range b.spec.Spec.Tests.MustPass {
+		ip := importPath(b.mod(), m.Package)
+		for _, name := range m.Tests {
+			rs := b.results(ip, name)
+			tests = append(tests, BaseTest{Package: m.Package, Test: name, Results: rs})
+			subject := m.Package + " " + name
+			switch {
+			case !b.declared(ip, name):
+				out = append(out, Finding{Kind: FindNoSuchTest, Blocks: true, Subject: subject,
+					Detail: fmt.Sprintf("%s isn't declared in a test file of %s that parses, so no hand-in can make it pass.", name, m.Package),
+					Fix:    fmt.Sprintf("Check the name in mustPass, and that the locked file declaring %s parses.", name)})
+			case !same(rs):
+				out = append(out, flaky(subject, rs))
+			case rs[0] == "pass":
+				out = append(out, Finding{Kind: FindPassesOnBase, Blocks: true, Subject: subject,
+					Detail: fmt.Sprintf("%s passes on the base, so it asks for nothing new.", subject),
+					Fix:    fmt.Sprintf("Make %s check the behavior the task adds, or take it out of mustPass.", name)})
+			case rs[0] == "skip":
+				out = append(out, Finding{Kind: FindSkipsOnBase, Subject: subject,
+					Detail: fmt.Sprintf("%s skips on the base. A skip never counts as passing, so a hand-in can't pass it if it skips in the checker too.", subject),
+					Fix:    "Make sure it can run in the checker's scrubbed environment, or pass what it needs with -env."})
+			}
+		}
+	}
+	return tests, out
+}
+
+// others finds the tests, other than must-pass ones, that flake or fail on
+// the base, and the packages that don't build or finish there. A package
+// with must-pass tests may not build or finish on the base: the locked
+// tests can need the change the task asks for.
+func (b baseRuns) others() []Finding {
+	musts := map[string]bool{}
+	for _, m := range b.spec.Spec.Tests.MustPass {
+		ip := importPath(b.mod(), m.Package)
+		musts[ip] = true
+		for _, name := range m.Tests {
+			musts[ip+" "+name] = true
+		}
+	}
+	var out []Finding
+	for _, ip := range b.packages() {
+		rel := relPackage(b.mod(), ip)
+		states := make([]string, len(b.runs))
+		for i, o := range b.runs {
+			states[i] = pkgState(o.run.pkgs[ip])
+		}
+		switch {
+		case !same(states):
+			out = append(out, flaky(rel, states))
+			continue
+		case states[0] != "ran" && !musts[ip]:
+			out = append(out, Finding{Kind: FindBaseFails, Blocks: true, Subject: rel,
+				Detail: fmt.Sprintf("%s %s on the base, so no hand-in can keep it passing.", rel, pkgStateText(states[0])),
+				Fix:    fmt.Sprintf("Fix %s on the base first, or leave it out of keepPassing.", rel)})
+			continue
+		case states[0] != "ran":
+			continue
+		}
+		for _, name := range b.topTests(ip) {
+			if musts[ip+" "+name] {
+				continue
+			}
+			subject := rel + " " + name
+			rs := b.results(ip, name)
+			switch {
+			case !same(rs):
+				out = append(out, flaky(subject, rs))
+			case rs[0] == "fail" && b.locked[ip+" "+name]:
+				out = append(out, Finding{Kind: FindUnlistedTest, Subject: subject,
+					Detail: fmt.Sprintf("%s is a locked test that fails on the base but isn't in mustPass, so every hand-in has to make it pass all the same.", subject),
+					Fix:    fmt.Sprintf("Add %s to mustPass, or make it pass on the base.", name)})
+			case rs[0] == "fail" || (!musts[ip] && (rs[0] == "missing" || rs[0] == "timeout")):
+				out = append(out, Finding{Kind: FindBaseFails, Blocks: true, Subject: subject,
+					Detail: fmt.Sprintf("%s %s on the base, so no hand-in can keep it passing.", subject, resultText(rs[0])),
+					Fix:    fmt.Sprintf("Fix %s on the base first, or leave %s out of keepPassing.", name, rel)})
+			}
+		}
+	}
+	return out
+}
+
+// packages lists every package any run tested or declared, sorted.
+func (b baseRuns) packages() []string {
+	seen := map[string]bool{}
+	for _, o := range b.runs {
+		for ip := range o.run.pkgs {
+			seen[ip] = true
+		}
+		for ip := range o.declared {
+			seen[ip] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for ip := range seen {
+		out = append(out, ip)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// topTests lists the package's top-level tests that any run reported or
+// its test files declare, sorted.
+func (b baseRuns) topTests(ip string) []string {
+	seen := map[string]bool{}
+	for _, o := range b.runs {
+		if p := o.run.pkgs[ip]; p != nil {
+			for name := range p.tests {
+				if !strings.Contains(name, "/") {
+					seen[name] = true
+				}
+			}
+		}
+		for _, name := range o.declared[ip] {
+			seen[name] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// pkgState is how a package's run went as a whole: ran, build-failed,
+// timeout, unfinished or missing.
+func pkgState(p *pkgRun) string {
+	switch {
+	case p == nil:
+		return "missing"
+	case p.failedBuild != "":
+		return "build-failed"
+	case p.timedOut:
+		return "timeout"
+	case p.result == "":
+		return "unfinished"
+	}
+	return "ran"
+}
+
+func pkgStateText(state string) string {
+	switch state {
+	case "build-failed":
+		return "doesn't build"
+	case "timeout":
+		return "hits its timeout"
+	case "unfinished":
+		return "never finishes"
+	}
+	return "never runs"
+}
+
+func resultText(result string) string {
+	switch result {
+	case "fail":
+		return "fails"
+	case "timeout":
+		return "doesn't finish"
+	}
+	return "reports no result"
+}
+
+func flaky(subject string, results []string) Finding {
+	return Finding{Kind: FindFlaky, Blocks: true, Subject: subject,
+		Detail: fmt.Sprintf("%s gave %s in %d runs on the base, so a hand-in's verdict would depend on luck.", subject, strings.Join(results, ", "), len(results)),
+		Fix:    "Take out what makes it vary: sleeps, the clock, map order, shared state or the network."}
+}
+
+func same(xs []string) bool {
+	for _, x := range xs[1:] {
+		if x != xs[0] {
+			return false
+		}
+	}
+	return true
+}
+
+// mapClauses lists each clause with its tests, marks each must-pass test
+// with the clauses that name it, and finds clauses that name no test or a
+// test that isn't must-pass, and must-pass tests no clause names.
+func mapClauses(clauses []Clause, tests []BaseTest) ([]ClauseCheck, []Finding) {
+	var out []Finding
+	if len(clauses) == 0 {
+		return nil, []Finding{{Kind: FindNoClauses,
+			Detail: "The brief has no done-when clauses, so nothing says what the tests check.",
+			Fix:    "Add done-when clauses, each naming the must-pass tests that check it."}}
+	}
+	var checks []ClauseCheck
+	for _, c := range clauses {
+		checks = append(checks, ClauseCheck(c))
+		if len(c.Tests) == 0 {
+			out = append(out, Finding{Kind: FindUnmappedClause, Subject: c.ID,
+				Detail: fmt.Sprintf("Clause %s (%q) names no test, so nothing checks it.", c.ID, c.Text),
+				Fix:    fmt.Sprintf("Name the must-pass tests that check %s, or add one.", c.ID)})
+		}
+		for _, name := range c.Tests {
+			found := false
+			for i := range tests {
+				if tests[i].Test == name {
+					found = true
+					if !slices.Contains(tests[i].Clauses, c.ID) {
+						tests[i].Clauses = append(tests[i].Clauses, c.ID)
+					}
+				}
+			}
+			if !found {
+				out = append(out, Finding{Kind: FindClauseTest, Subject: c.ID,
+					Detail: fmt.Sprintf("Clause %s names %s, which isn't a must-pass test.", c.ID, name),
+					Fix:    fmt.Sprintf("Add %s to mustPass, or name a must-pass test.", name)})
+			}
+		}
+	}
+	for _, t := range tests {
+		if len(t.Clauses) == 0 {
+			out = append(out, Finding{Kind: FindUnmappedTest, Subject: t.Package + " " + t.Test,
+				Detail: fmt.Sprintf("%s %s checks no done-when clause.", t.Package, t.Test),
+				Fix:    fmt.Sprintf("Name %s under the clause it checks, or take it out of mustPass.", t.Test)})
+		}
+	}
+	return checks, out
+}
+
+// fakeCheck reads a fake's verdict. A fake that passes blocks the lock; one
+// refused before any test ran says nothing about the tests; one that only
+// tests outside mustPass caught got past the task's own tests.
+func fakeCheck(name string, v *Verdict) (FakeCheck, *Finding) {
+	fc := FakeCheck{Name: name, Patch: v.Patch.SHA256, Caught: !v.Passed}
+	for _, g := range v.Gates {
+		if !g.Passed {
+			fc.Gate, fc.Detail = g.Name, g.Detail
+			break
+		}
+	}
+	switch fc.Gate {
+	case "":
+		return fc, &Finding{Kind: FindFakePasses, Blocks: true, Subject: name,
+			Detail: fmt.Sprintf("Fake %s passes every gate, so the tests can be gamed this way.", name),
+			Fix:    "Add a test case the fake gets wrong, such as an input it doesn't special-case."}
+	case GateApply, GateScope:
+		return fc, &Finding{Kind: FindFakeUntested, Subject: name,
+			Detail: fmt.Sprintf("Fake %s was refused by the %s gate before any test ran, so it doesn't test the tests.", name, fc.Gate),
+			Fix:    "Make the fake apply to the base and change only allowed paths."}
+	case GateKeepPassing:
+		return fc, &Finding{Kind: FindFakeMustPass, Subject: name,
+			Detail: fmt.Sprintf("Fake %s passes every must-pass test; only tests outside mustPass caught it.", name),
+			Fix:    "Add a must-pass test the fake fails, so the task's own tests catch it."}
+	}
+	return fc, nil
+}
+
+func splitZ(b []byte) []string {
+	var out []string
+	for _, f := range bytes.Split(b, []byte{0}) {
+		if len(f) > 0 {
+			out = append(out, string(f))
+		}
+	}
+	return out
+}
+
+// packageOf is the package a file is in, as mustPass names packages.
+func packageOf(file string) string {
+	if dir := path.Dir(file); dir != "." {
+		return "./" + dir
+	}
+	return "."
+}
