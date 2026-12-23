@@ -45,6 +45,9 @@ down() {
   rm -rf "$STATE"
 }
 
+# setsid detaches the process so the caller's pipes close; macOS has none.
+detach() { if command -v setsid >/dev/null; then setsid "$@"; else nohup "$@"; fi; }
+
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 
 up() {
@@ -84,7 +87,7 @@ up() {
   declare -A port
   for svc in auth data realtime; do
     port[$svc]=$(free_port)
-    setsid kubectl -n "$NS" port-forward "svc/flyerbase-$svc" "${port[$svc]}:8080" >"$STATE/$svc.log" 2>&1 </dev/null &
+    detach kubectl -n "$NS" port-forward "svc/flyerbase-$svc" "${port[$svc]}:8080" >"$STATE/$svc.log" 2>&1 </dev/null &
     echo $! >>"$STATE/pids"
   done
   for svc in auth data realtime; do

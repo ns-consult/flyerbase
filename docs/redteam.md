@@ -105,6 +105,11 @@ go run ./cmd/flyerbase-redteam run -provider gemini -model <vertex model id> \
 go run ./cmd/flyerbase-redteam replay test/redteam
 ```
 
+Vertex AI's default safety settings block the harness's prompts before
+the model sees them (`blockReason: SAFETY`). `-gemini-safety off` turns
+Gemini's harm filters off for this tool's requests only; the hosted model
+gateway keeps Google's defaults.
+
 `run` refuses to start when the budget's hard cap is above `-max-usd`. The
 default budget is 5 areas, 2 workers at once, 300,000 tokens, 60 turns and
 300 requests per worker, and 8,000 output tokens per response. At $4 in and

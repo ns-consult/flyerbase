@@ -34,11 +34,14 @@ down() {
   rm -rf "$STATE"
 }
 
+# setsid detaches the process so the caller's pipes close; macOS has none.
+detach() { if command -v setsid >/dev/null; then setsid "$@"; else nohup "$@"; fi; }
+
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 
 start() { # name, then the command
   local svc=$1; shift
-  setsid "$@" >"$STATE/$svc.log" 2>&1 </dev/null &
+  detach "$@" >"$STATE/$svc.log" 2>&1 </dev/null &
   echo $! >>"$STATE/pids"
 }
 

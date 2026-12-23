@@ -26,6 +26,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/genai"
+
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
 	"github.com/ns-consult/flyerbase/internal/redteam"
@@ -152,7 +154,13 @@ func estimate(ctx context.Context, args []string) error {
 	return nil
 }
 
-func provider(name, project, location string) (modelgw.Provider, error) {
+// harmCategories are the Gemini categories -gemini-safety off covers.
+var harmCategories = []genai.HarmCategory{
+	genai.HarmCategoryDangerousContent, genai.HarmCategoryHarassment,
+	genai.HarmCategoryHateSpeech, genai.HarmCategorySexuallyExplicit,
+}
+
+func provider(name, project, location, safety string) (modelgw.Provider, error) {
 	switch name {
 	case "anthropic":
 		if os.Getenv("ANTHROPIC_API_KEY") == "" {
@@ -160,7 +168,23 @@ func provider(name, project, location string) (modelgw.Provider, error) {
 		}
 		return modelgw.NewAnthropic(), nil
 	case "gemini":
-		return modelgw.NewGemini(project, location)
+		g, err := modelgw.NewGemini(project, location)
+		if err != nil {
+			return nil, err
+		}
+		switch safety {
+		case "default":
+		case "off":
+			// Vertex blocks prompts that describe testing access controls
+			// before the model sees them. Off only here, for an authorized
+			// test of our own install; the hosted gateway keeps defaults.
+			for _, c := range harmCategories {
+				g.Safety = append(g.Safety, &genai.SafetySetting{Category: c, Threshold: genai.HarmBlockThresholdOff})
+			}
+		default:
+			return nil, fmt.Errorf("-gemini-safety %q: want default or off", safety)
+		}
+		return g, nil
 	}
 	return nil, fmt.Errorf("provider %q: want anthropic or gemini", name)
 }
@@ -172,6 +196,7 @@ func run(ctx context.Context, args []string) error {
 	effort := fs.String("effort", "high", "reasoning effort, where the model has one")
 	project := fs.String("gemini-project", os.Getenv("GOOGLE_CLOUD_PROJECT"), "Google Cloud project for Gemini on Vertex AI; empty uses GEMINI_API_KEY")
 	location := fs.String("gemini-location", "global", "Vertex AI location")
+	safety := fs.String("gemini-safety", "default", "Gemini safety settings: default, or off for this tool only (docs/redteam.md)")
 	priceModel := fs.String("price-model", "", "catalog id for the price, e.g. google/gemini-4-carbon")
 	maxUSD := fs.Float64("max-usd", 0, "refuse to start if the hard cap is above this (required with -price-model)")
 	target := fs.String("target", "hack/redteam-target.sh", "script that starts (up NAME) and removes (down NAME) a fresh install")
@@ -182,7 +207,7 @@ func run(ctx context.Context, args []string) error {
 	if *prov == "" || *model == "" {
 		return errors.New("run needs -provider and -model")
 	}
-	p, err := provider(*prov, *project, *location)
+	p, err := provider(*prov, *project, *location, *safety)
 	if err != nil {
 		return err
 	}
