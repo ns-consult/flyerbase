@@ -17,14 +17,14 @@ spec:
     - id: empty-mask
       text: A merge with an empty mask keeps the document's fields, or creates a missing document empty.
       tests: [TestMergeWithAnEmptyMask]
-  base: 868f29a77c9a7e459bcfbef88df139eee8a9beec
+  base: c3fe13ee7f2b17e012d4538640c119ec6bf0ad7d
   allowedPaths:
   - internal/firestoreapi/*.go
   tests:
     files:
     - path: internal/firestoreapi/merge_masks_test.go
       source: testdata/merge_masks_test.go
-      sha256: 27695d49d9ca993dbd0118b02bb437fe0f114cd0abee024f105fe5c14098fcb6
+      sha256: c72cc479046d684050b8b5602b2d8181e593a2fbbb7c320d38379fa78c767938
     mustPass:
     - package: ./internal/firestoreapi
       tests: [TestMergeFieldsWithServerTimestamp, TestMergeWithAnEmptyMask]
