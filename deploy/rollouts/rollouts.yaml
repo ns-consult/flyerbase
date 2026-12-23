@@ -23,6 +23,7 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8282"
     spec:
+      enableServiceLinks: false # see fb.podSecurity in the chart
       serviceAccountName: rollouts
       containers:
         - name: rollouts

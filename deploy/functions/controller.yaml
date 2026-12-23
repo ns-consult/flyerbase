@@ -67,6 +67,7 @@ spec:
       labels:
         app: flyerbase-functions
     spec:
+      enableServiceLinks: false # see fb.podSecurity in the chart
       serviceAccountName: flyerbase-functions
       securityContext:
         runAsNonRoot: true
