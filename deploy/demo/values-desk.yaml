@@ -4,4 +4,4 @@
 # turns the desk on (desk.enabled); until the first pin, the chart's tag.
 images:
   digests:
-    flyerbase-desk: "sha256:ad2e3e798073831044a5607451eb46b4a30b9b8d5af7539ef508d4fa5f74b969"
+    flyerbase-desk: "sha256:92b4f190ee7b30cab49192f53cf122eca11f808ddfb52400d81577895354a825"
