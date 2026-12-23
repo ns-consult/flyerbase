@@ -16,7 +16,7 @@ const stateName = Object.fromEntries(states);
 const seatName = { house: "house agent", own: "own agent", person: "person" };
 const reasonText = {
   "no-spec": "The planner drafts its tests next", "lock-waiting": "Tests wait for a lock",
-  "spec-seems-wrong": "The spec seems wrong", "over-attempts": "Out of tries",
+  "spec-seems-wrong": "The spec seems wrong", "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
 };
 

@@ -241,14 +241,17 @@ func TestStatus(t *testing.T) {
 			a.Handin != id3 || a.Patch != "https://github.com/o/r/pull/8" || a.Verdict != "pass" || !a.Verified {
 			t.Fatalf("%s sees %+v", who.c.Person, a)
 		}
+		if reasons(t3) != NeedsMerge || t3.Attention[0].Fix != "Review and merge https://github.com/o/r/pull/8" {
+			t.Fatalf("%s sees that t3 needs %+v", who.c.Person, t3.Attention)
+		}
 		// It was done when it passed; t1's failing verdict doesn't make it
 		// done.
 		st := w.feed(&who.claims, who.c, "p1", nil)
 		if d := taskIn(t, st, "t3").DoneAt; !d.Equal(passedAt) || !taskIn(t, st, "t1").DoneAt.IsZero() {
 			t.Fatalf("%s sees t3 done at %v, t1 at %v", who.c.Person, d, taskIn(t, st, "t1").DoneAt)
 		}
-		if f := st.Forecast; f.Done != 1 || f.Left != 2 || f.Need != 2 || f.TokensHigh != 0 || !f.FinishHigh.IsZero() {
-			t.Fatalf("forecast %+v", f)
+		if f := st.Forecast; f.Done != 1 || f.Left != 2 || f.Need != 2 || f.TokensHigh != 0 || !f.FinishHigh.IsZero() || st.NeedYou != 1 {
+			t.Fatalf("forecast %+v, and %d need you", f, st.NeedYou)
 		}
 	}
 
@@ -271,7 +274,7 @@ func TestStatus(t *testing.T) {
 	w.spec("p1", "t3", "s-t3-2", stricter)
 	w.lock("p1", "t3", "s-t3-2", stricter, 20)
 	t3 := taskIn(t, owner(func(st Status) bool { return taskIn(t, st, "t3").Spec == "s-t3-2" }), "t3")
-	if t3.State != StateOpen || len(t3.Attempts) != 1 || t3.SpecHash != sum(stricter) || !t3.DoneAt.IsZero() {
+	if t3.State != StateOpen || len(t3.Attempts) != 1 || t3.SpecHash != sum(stricter) || !t3.DoneAt.IsZero() || len(t3.Attention) != 0 {
 		t.Fatalf("t3 after a new lock: %+v", t3)
 	}
 
@@ -300,7 +303,7 @@ func TestStatus(t *testing.T) {
 	}
 	// Merged by hand, after its pass on a spec a newer lock replaced: done,
 	// but not when.
-	if t3 := taskIn(t, st, "t3"); !t3.DoneAt.IsZero() || st.Forecast.Done != 1 || st.Forecast.Left != 1 {
+	if t3 := taskIn(t, st, "t3"); !t3.DoneAt.IsZero() || st.Forecast.Done != 1 || st.Forecast.Left != 1 || len(t3.Attention) != 0 {
 		t.Fatalf("merged t3 %+v, forecast %+v", t3, st.Forecast)
 	}
 }
@@ -472,6 +475,27 @@ func TestDoneAt(t *testing.T) {
 	}
 	if got := doneAt(TaskStatus{State: StateMerged, SpecHash: "other"}, hs, verdicts); !got.IsZero() {
 		t.Errorf("done by hand: %v", got)
+	}
+}
+
+// Of the pull requests that passed on a task's locked spec, the first to
+// pass is the one to merge.
+func TestToMerge(t *testing.T) {
+	at := time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC)
+	handin := func(id, spec string, verified bool) dataapi.Doc {
+		return dataapi.Doc{Path: "handins/" + id, Data: map[string]any{"specHash": spec, "patch": "pull " + id, "verified": verified}}
+	}
+	verdicts := map[string]verdict{"failed": {outcome: "fail", at: at}, "second": {outcome: "pass", at: at.Add(2 * time.Minute)},
+		"first": {outcome: "pass", at: at.Add(time.Minute)}, "third": {outcome: "pass", at: at.Add(3 * time.Minute)}, "old": {outcome: "pass", at: at}}
+	for want, hs := range map[string][]dataapi.Doc{
+		"first": {handin("old", "s1", true), handin("failed", "s2", false), handin("waits", "s2", false), handin("second", "s2", true),
+			handin("first", "s2", false), handin("third", "s2", true)},
+		"marked": {handin("marked", "s2", true)}, // its verdict doesn't show yet
+	} {
+		got := toMerge("s2", hs, verdicts)
+		if len(got) != 1 || got[0].Reason != NeedsMerge || got[0].Fix != "Review and merge pull "+want {
+			t.Errorf("%+v, want %s merged", got, want)
+		}
 	}
 }
 

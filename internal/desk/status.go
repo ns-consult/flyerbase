@@ -53,6 +53,9 @@ const (
 	// NeedsOverAttempts: its locked spec has had the problem's
 	// maxAttempts, so the desk doesn't hand it out.
 	NeedsOverAttempts = "over-attempts"
+	// NeedsMerge: a hand-in on its locked spec passed the checker, and its
+	// pull request hasn't merged yet.
+	NeedsMerge = "merge-waiting"
 )
 
 // Why a whole problem needs a person.
@@ -298,8 +301,11 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		ts.Tokens = spent(leases[id], releases[id])
 		ts.State = ts.state(handins[id], verdicts)
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
-		if ts.State == StateOpen || ts.State == StateNoLock {
+		switch ts.State {
+		case StateOpen, StateNoLock:
 			ts.Attention = b.attention(ts, releases[id], p.maxAttempts)
+		case StateVerified:
+			ts.Attention = toMerge(ts.SpecHash, handins[id], verdicts)
 		}
 		ts.by, ts.at = ts.lastMove(p, t, lock, releases[id], handins[id], verdicts)
 		out = append(out, ts)
@@ -736,6 +742,26 @@ func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int) []Attent
 		}
 	}
 	return out
+}
+
+// toMerge is what a verified task needs: a merge of the pull request that
+// passed on its locked spec, the first of them if several did.
+func toMerge(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) []Attention {
+	pull, at := "", time.Time{}
+	for _, h := range hs {
+		if str(h.Data, "specHash") != specHash {
+			continue
+		}
+		v := verdicts[lastSegment(h.Path)]
+		if verified, _ := h.Data["verified"].(bool); !verified && v.outcome != "pass" {
+			continue
+		}
+		if pull == "" || v.at.Before(at) {
+			pull, at = str(h.Data, "patch"), v.at
+		}
+	}
+	return []Attention{{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.",
+		Fix: "Review and merge " + pull}}
 }
 
 // toLock is what a spec nobody has locked needs: a lock, if the card on it

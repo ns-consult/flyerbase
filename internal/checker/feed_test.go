@@ -78,7 +78,7 @@ func TestCheckerTracks(t *testing.T) {
 	is("after a fail", "t1", " open checker")
 	w.handin(alice, "h2", "t1", body, pr(2), 11)
 	w.once(1)
-	is("after a pass", "t1", "open verified checker")
+	is("after a pass", "t1", "open verified checker merge-waiting")
 	squash(t, w.remote, 2)
 	w.merged(1)
 	is("once merged", "t1", "verified merged ")
