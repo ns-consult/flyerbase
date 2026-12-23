@@ -14,6 +14,7 @@ resources:
   - cluster-issuer.yaml
 
 patches:
+  - path: config-gc.yaml
   - path: config-network.yaml
   - path: config-domain.yaml
   - path: config-certmanager.yaml
