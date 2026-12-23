@@ -355,14 +355,19 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 	return st.Send(res)
 }
 
-// RunAggregationQuery serves count, sum and avg by reading every matching
-// document: Flyerbase has no aggregation queries yet.
+// RunAggregationQuery serves count, sum and avg. The Data API computes them
+// in the database (POST /v1/aggregate); a query it cannot express there
+// (an end cursor or an offset) is aggregated here by reading every
+// matching document.
 func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Firestore_RunAggregationQueryServer) error {
 	ctx := st.Context()
 	aq := r.GetStructuredAggregationQuery()
 	p, err := buildQuery(r.GetParent(), aq.GetStructuredQuery())
 	if err != nil {
 		return err
+	}
+	if p.end == nil && p.offset == 0 {
+		return s.aggregateInDB(st, p, aq.GetAggregations())
 	}
 	db := dbName(r.GetParent())
 	type acc struct {
@@ -439,4 +444,56 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 		Result:   &pb.AggregationResult{AggregateFields: fields},
 		ReadTime: versionTime(readAt),
 	})
+}
+
+// aggregateInDB runs aggregations through the Data API.
+func (s *server) aggregateInDB(st pb.Firestore_RunAggregationQueryServer, p plan, aggs []*pb.StructuredAggregationQuery_Aggregation) error {
+	q := p.q
+	q.Limit = p.limit
+	ops := make([]fbAggregation, len(aggs))
+	for i, a := range aggs {
+		ops[i].Alias = a.GetAlias()
+		switch {
+		case a.GetCount() != nil:
+			ops[i].Op = "count"
+			ops[i].UpTo = a.GetCount().GetUpTo().GetValue()
+		case a.GetSum() != nil:
+			ops[i].Op = "sum"
+			ops[i].Field = fieldPath(a.GetSum().GetField().GetFieldPath())
+		case a.GetAvg() != nil:
+			ops[i].Op = "avg"
+			ops[i].Field = fieldPath(a.GetAvg().GetField().GetFieldPath())
+		default:
+			return status.Error(codes.InvalidArgument, "an aggregation needs count, sum or avg")
+		}
+	}
+	res, err := s.fb.aggregate(st.Context(), q, ops)
+	if err != nil {
+		return err
+	}
+	fields := map[string]*pb.Value{}
+	for _, a := range ops {
+		fields[a.Alias] = aggValue(a.Op, res.Result[a.Alias])
+	}
+	return st.Send(&pb.RunAggregationQueryResponse{
+		Result:   &pb.AggregationResult{AggregateFields: fields},
+		ReadTime: versionTime(res.ReadAt),
+	})
+}
+
+// aggValue is an aggregation result as Firestore types it: count is an
+// integer, sum an integer when it is a whole number that fits (the Data API
+// sums exactly, and JSON doesn't say whether the summed values were
+// doubles), avg a double, and an avg over no documents is null.
+func aggValue(op string, n json.Number) *pb.Value {
+	if n == "" {
+		return &pb.Value{ValueType: &pb.Value_NullValue{}}
+	}
+	if op != "avg" {
+		if i, err := n.Int64(); err == nil {
+			return &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: i}}
+		}
+	}
+	f, _ := n.Float64()
+	return &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: f}}
 }
