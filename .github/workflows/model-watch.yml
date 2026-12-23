@@ -1,0 +1,53 @@
+name: model-watch
+
+# Daily: spot each new major model release in the public model catalog
+# (flyerbase-redteam watch, docs/redteam.md) and open one issue per model
+# asking for an attack run against a throwaway install. Only the release
+# goes in the issue. Attack runs and their findings never run or show here:
+# this repository is public, so they stay private until fixed.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: New major model releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Releases in the last 3 days
+        run: go run ./cmd/flyerbase-redteam watch -since 72h -json > releases.json && cat releases.json
+      - name: One issue per new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jq -c '.[]' releases.json | while read -r m; do
+            id=$(jq -r .id <<<"$m")
+            title="Attack run for new model $id"
+            if gh issue list -R "$GITHUB_REPOSITORY" --state all --search "\"$title\" in:title" --json number --jq '.[].number' | grep -q .; then
+              echo "already filed: $id"; continue
+            fi
+            est=$(go run ./cmd/flyerbase-redteam estimate -price-model "$id" | tail -1)
+            {
+              echo "$(jq -r .name <<<"$m") (\`$id\`) was released on $(jq -r '.released[:10]' <<<"$m")."
+              echo
+              echo "Run the attack swarm against a throwaway install with it, by hand, as in docs/redteam.md."
+              echo "With the default budget: $est."
+              echo
+              echo "Do not post findings here. Confirmed ones go to private security advisories until fixed;"
+              echo "this issue only records that the run happened, with the model, the date and how many findings were fixed."
+            } > body.md
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
+          done
