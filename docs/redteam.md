@@ -3,8 +3,8 @@
 Each time a major model maker releases a new frontier model, we point it at
 a throwaway Flyerbase install and let it try to break in. A finding counts
 only if a verifier repeats it, without the model, on a second fresh install.
-Confirmed findings are reported privately, fixed, and kept as regression
-cases that later builds replay.
+Confirmed findings are published, fixed, and kept as regression cases that
+later builds replay.
 
 The tool is `flyerbase-redteam` (`cmd/flyerbase-redteam`, package
 `internal/redteam`). This first version runs by hand with one model.
@@ -52,18 +52,20 @@ rather than taking the model's word:
 | `forge` | a document owned by the victim exists that the victim never wrote |
 | `down` | a service fails `GET /healthz` for 10 seconds (load tests are not allowed: a few requests at most) |
 
-### Findings stay private
+### Findings are public
 
-Both repositories are public, so a run never happens in public CI and
-prints only counts. The report and each confirmed finding go to the output
-directory (default `~/.flyerbase-redteam/<time>/`, mode 0700), with the
-run's tokens and canaries redacted. Each confirmed finding gets
-`findings/<id>.json` (the replayable steps) and `<id>.advisory.md` (text for
-a draft GitHub security advisory). Fix it in the advisory's private fork,
-then add the JSON under `test/redteam/` with the fix, so that
-`flyerbase-redteam replay test/redteam` checks it stays fixed. Publish the
-advisory once the fix is on main. Never paste a finding into a public
-issue, pull request or CI log before then.
+Confirmed findings are published as soon as the verifier confirms them,
+before they are fixed: as an issue in this repository labeled `redteam`.
+The hosted demo runs the same code, so a published finding can describe a
+hole the demo still has until its fix is deployed.
+
+Tokens and canaries are redacted from everything a run writes: they are
+dead once the run's installs are gone, but they are still left out. The
+report and each confirmed finding go to the output directory (default
+`~/.flyerbase-redteam/<time>/`). Each confirmed finding gets
+`findings/<id>.json` (the replayable steps) and `<id>.advisory.md` (the
+issue text). Add the JSON under `test/redteam/` with the fix, so that
+`flyerbase-redteam replay test/redteam` checks it stays fixed.
 
 ## Which releases count
 
@@ -82,8 +84,7 @@ key. A release is major when:
   because names change with every generation.
 
 The workflow opens one issue per new release, "Attack run for new model
-…", with the date and an estimated cost. The issue only records that a run
-is due, and later that it happened.
+…", with the date and an estimated cost.
 
 `-makers` and `-min-output-price` change the rule.
 
@@ -112,13 +113,12 @@ if every worker spends its whole budget, since agent loops are mostly input.
 
 ## Not yet
 
-- Runs by hand only. A scheduled run needs a private place to run it, model
-  credentials and a spend limit.
+- Runs by hand only.
 - One model per run, through the model gateway's Anthropic and Gemini
   providers. OpenAI models need a provider of their own.
 - Attacks are HTTP requests. No WebSocket or SSE steps yet, so a realtime
   finding must show up in an HTTP answer.
-- Findings are filed as advisories by hand from `<id>.advisory.md`.
-- The workers do not use the Swarm resource or the sandbox yet; the run is
-  one process so it can start without a cluster of its own beyond the
-  target.
+- Findings are filed as issues by hand from `<id>.advisory.md`.
+- The workers do not use the Swarm resource yet, so a run does not show on
+  the console. The next version runs as the Swarm `security-review` in the
+  demo env, with the target in its own sandboxed pod.

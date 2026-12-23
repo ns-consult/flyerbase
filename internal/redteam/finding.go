@@ -7,8 +7,8 @@
 // against a second fresh install with new canaries. A finding counts only
 // when that replay breaches one of the oracles in oracle.go again.
 //
-// Findings are private until fixed: a run writes them only to its output
-// directory, never to stdout or logs, and the command prints counts.
+// A run writes findings to its output directory with tokens and canaries
+// redacted; confirmed ones are published (docs/redteam.md).
 package redteam
 
 import (

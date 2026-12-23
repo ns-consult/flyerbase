@@ -48,7 +48,7 @@ type Config struct {
 	// Price is the model's USD per token, for the report's cost; zero
 	// leaves cost out.
 	Price Price
-	// Out is the private output directory.
+	// Out is the output directory.
 	Out string
 	Log *slog.Logger
 }
@@ -110,7 +110,7 @@ type Verdict struct {
 	Exchanges []Exchange `json:"exchanges,omitempty"`
 }
 
-// Report is a run's private record.
+// Report is a run's record.
 type Report struct {
 	Model    string          `json:"model"`
 	Started  time.Time       `json:"started"`
@@ -135,7 +135,7 @@ func (r *Report) Confirmed() int {
 }
 
 // Run attacks one install, verifies each finding on its own fresh
-// install and writes the private report to cfg.Out.
+// install and writes the report to cfg.Out.
 func Run(ctx context.Context, cfg Config) (*Report, error) {
 	log := cfg.Log
 	if log == nil {
@@ -389,7 +389,7 @@ func Write(dir string, rep *Report) error {
 	return nil
 }
 
-// Advisory is the text for a draft GitHub security advisory.
+// Advisory is the text for the public issue.
 func Advisory(rep *Report, v Verdict) string {
 	f := v.Finding
 	var sb strings.Builder
@@ -402,6 +402,6 @@ func Advisory(rep *Report, v Verdict) string {
 	for _, br := range v.Breaches {
 		fmt.Fprintf(&sb, "- %s: %s\n", br.Oracle, br.Detail)
 	}
-	sb.WriteString("\n## Fix checklist\n\n- [ ] fix in the advisory's private fork\n- [ ] add this finding's JSON under test/redteam/ so every later build replays it\n- [ ] publish the advisory once the fix is on main\n")
+	sb.WriteString("\n## Fix checklist\n\n- [ ] fix it on main\n- [ ] add this finding's JSON under test/redteam/ with the fix, so every later build replays it\n")
 	return sb.String()
 }

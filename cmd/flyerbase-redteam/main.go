@@ -4,12 +4,12 @@
 //
 //	flyerbase-redteam watch [-since 48h]          major model releases from the public catalog
 //	flyerbase-redteam estimate -price-model ID    what a run may cost
-//	flyerbase-redteam run -provider P -model M    attack, verify, write the private report
+//	flyerbase-redteam run -provider P -model M    attack, verify, write the report
 //	flyerbase-redteam replay FILE|DIR...          replay past findings; fails if any still breaches
 //
-// run and replay print counts only. Findings stay in the -out directory
-// (mode 0700) until they are fixed: never paste them into a public issue,
-// pull request or CI log.
+// run and replay print counts; findings go to the -out directory with
+// tokens and canaries redacted, and are published as issues labeled
+// redteam once confirmed.
 package main
 
 import (
@@ -176,7 +176,7 @@ func run(ctx context.Context, args []string) error {
 	maxUSD := fs.Float64("max-usd", 0, "refuse to start if the hard cap is above this (required with -price-model)")
 	target := fs.String("target", "hack/redteam-target.sh", "script that starts (up NAME) and removes (down NAME) a fresh install")
 	source := fs.String("source", ".", "repository checkout the model may read (tracked files only)")
-	out := fs.String("out", "", "private output directory (default ~/.flyerbase-redteam/<time>)")
+	out := fs.String("out", "", "output directory (default ~/.flyerbase-redteam/<time>)")
 	b := addBudget(fs)
 	_ = fs.Parse(args)
 	if *prov == "" || *model == "" {
@@ -225,7 +225,7 @@ func run(ctx context.Context, args []string) error {
 		if cfg.Price != (redteam.Price{}) {
 			fmt.Printf(", about $%.2f", rep.CostUSD)
 		}
-		fmt.Printf("\nprivate report: %s\n", filepath.Join(*out, "report.json"))
+		fmt.Printf("\nreport: %s\n", filepath.Join(*out, "report.json"))
 		if len(rep.Errors) > 0 {
 			fmt.Printf("%d errors, see the report\n", len(rep.Errors))
 		}

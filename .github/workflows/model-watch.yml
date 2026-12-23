@@ -2,9 +2,8 @@ name: model-watch
 
 # Daily: spot each new major model release in the public model catalog
 # (flyerbase-redteam watch, docs/redteam.md) and open one issue per model
-# asking for an attack run against a throwaway install. Only the release
-# goes in the issue. Attack runs and their findings never run or show here:
-# this repository is public, so they stay private until fixed.
+# asking for an attack run against a throwaway install. Confirmed findings
+# are filed as their own issues, labeled redteam.
 on:
   schedule:
     - cron: "41 6 * * *"
@@ -46,8 +45,7 @@ jobs:
               echo "Run the attack swarm against a throwaway install with it, by hand, as in docs/redteam.md."
               echo "With the default budget: $est."
               echo
-              echo "Do not post findings here. Confirmed ones go to private security advisories until fixed;"
-              echo "this issue only records that the run happened, with the model, the date and how many findings were fixed."
+              echo "Confirmed findings are filed as their own issues, labeled redteam."
             } > body.md
             gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
           done

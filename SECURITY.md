@@ -19,8 +19,8 @@ Include what you can of the following:
 ## Attacks by new models
 
 We also attack Flyerbase ourselves with each new frontier model, against a
-throwaway install (see [docs/redteam.md](docs/redteam.md)). Findings from those
-runs are handled the same way as reports: privately until fixed.
+throwaway install (see [docs/redteam.md](docs/redteam.md)). Confirmed findings from
+those runs are published as issues labeled `redteam` as soon as they are confirmed.
 
 ## Supported versions
 
