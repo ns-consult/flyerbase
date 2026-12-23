@@ -531,6 +531,14 @@ only done.
 | `swarm.release` | any member | Hands back a claimed task without a result, with a reason: `spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time` or `other`. Use it instead of faking a result. The lead decides what happens next. |
 
 `swarm.complete` also checks a result against its brief's `output` schema.
+
+**Independence by person.** The verifier never verifies its own claim, and
+for members with `delegation.mode: onBehalfOf` it also can't verify work
+done for the person it acts for. Claims and verdicts record that person as
+`onBehalfOf`, and `swarm.verify` refuses when the two match, so one
+person's agents (say their Claude Code and their Codex, signed in as
+[client agents](auth-api.md#client-agents)) never vouch for each other.
+Members in `self` mode act for no one and are compared by agent only.
 Grant the tools in `spec.tools` like the others. The runtime offers
 `swarm.plan` only to the lead and `swarm.verify` only to the verifier.
 

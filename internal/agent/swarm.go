@@ -252,10 +252,11 @@ func (b board) tryClaim(ctx context.Context, env Env, id string) (map[string]any
 		return map[string]any{"claimed": false, "reason": fmt.Sprintf("task is %v", doc["status"])}, nil
 	}
 	exp := now.Add(b.sw.Lease(role))
-	ok, err := b.patchIf(ctx, env, p, version, map[string]any{
-		"status": BoardClaimed,
-		"claim":  map[string]any{"agent": b.member.Agent, "session": env.Session.ID, "expiresAt": exp.Format(time.RFC3339)},
-	})
+	claim := map[string]any{"agent": b.member.Agent, "session": env.Session.ID, "expiresAt": exp.Format(time.RFC3339)}
+	if env.Person != "" {
+		claim["onBehalfOf"] = env.Person
+	}
+	ok, err := b.patchIf(ctx, env, p, version, map[string]any{"status": BoardClaimed, "claim": claim})
 	if err != nil || !ok {
 		return nil, err
 	}
