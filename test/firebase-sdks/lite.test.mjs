@@ -1,0 +1,35 @@
+// firebase/firestore/lite (REST over fetch) against the compat endpoint.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { initializeApp } from "firebase/app";
+import {
+  getFirestore, connectFirestoreEmulator, doc, collection, setDoc, getDoc, updateDoc, query, where, orderBy,
+  getDocs, runTransaction, writeBatch, increment, getCount, Timestamp, terminate,
+} from "firebase/firestore/lite";
+
+const [host, port] = (process.env.FIRESTORE_REST_HOST ?? "127.0.0.1:8092").split(":");
+const app = initializeApp({ projectId: "demo", apiKey: "x" }, "lite-" + Date.now());
+const db = getFirestore(app);
+connectFirestoreEmulator(db, host, Number(port), { mockUserToken: { user_id: "alice", sub: "alice" } });
+const run = Date.now().toString(36);
+after(() => terminate(db));
+
+test("lite: writes, reads, queries, count, transaction", async () => {
+  const ref = doc(db, "notes", `lite-${run}`);
+  await setDoc(ref, { n: 1, at: Timestamp.fromMillis(1700000000000) });
+  await updateDoc(ref, { n: increment(1) });
+  const s = await getDoc(ref);
+  assert.equal(s.get("n"), 2);
+  assert.ok(s.get("at") instanceof Timestamp);
+  const c = collection(db, "cities", `lite-${run}`, "cities");
+  const b = writeBatch(db);
+  for (const [id, pop] of [["x", 3], ["y", 1], ["z", 2]]) b.set(doc(c, id), { pop });
+  await b.commit();
+  assert.deepEqual((await getDocs(query(c, where("pop", ">", 1), orderBy("pop")))).docs.map((d) => d.id), ["z", "x"]);
+  assert.equal((await getCount(c)).data().count, 3);
+  await runTransaction(db, async (tx) => {
+    const cur = await tx.get(ref);
+    tx.update(ref, { n: cur.get("n") * 10 });
+  });
+  assert.equal((await getDoc(ref)).get("n"), 20);
+});

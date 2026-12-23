@@ -1,0 +1,35 @@
+// Bundles browser-app.mjs, serves it, and runs it in Chromium twice: with
+// streaming WebChannel and with forced long polling.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { build } from "esbuild";
+import { chromium } from "playwright";
+
+test("full web SDK in Chromium", async (t) => {
+  const out = await build({ entryPoints: [new URL("./browser-app.mjs", import.meta.url).pathname], bundle: true, write: false, format: "esm" });
+  const js = out.outputFiles[0].text;
+  const srv = http.createServer((req, res) => {
+    if (req.url.startsWith("/app.js")) return res.writeHead(200, { "Content-Type": "text/javascript" }).end(js);
+    res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><meta charset="utf-8"><script type="module" src="/app.js"></script>`);
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const browser = await chromium.launch();
+  try {
+    for (const mode of ["", "longpoll"]) {
+      await t.test(mode || "streaming", async () => {
+        const page = await browser.newPage();
+        page.on("console", (m) => m.type() === "error" && console.error("[browser]", m.text()));
+        await page.goto(`http://127.0.0.1:${srv.address().port}/?${mode}`);
+        const results = await page.waitForFunction(() => window.__results, null, { timeout: 60000 }).then((h) => h.jsonValue());
+        for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"} ${r.name}${r.ok ? "" : ": " + r.detail}`);
+        assert.ok(results.length >= 8, `${results.length} checks ran`);
+        assert.ok(results.every((r) => r.ok));
+        await page.close();
+      });
+    }
+  } finally {
+    await browser.close();
+    srv.close();
+  }
+});
