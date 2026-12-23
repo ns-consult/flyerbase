@@ -27,6 +27,9 @@ type Config struct {
 	// Emulator accepts the Firebase emulators' credentials. Never set it
 	// on a server reachable from a network.
 	Emulator bool
+	// Txns keeps open transactions; nil keeps them in memory, which only
+	// works with one replica. Use NATSTxns behind a load balancer.
+	Txns TxnStore
 }
 
 // Server is a Firestore-compatible endpoint.
@@ -42,7 +45,7 @@ func New(cfg Config) *Server {
 	if rt == "" {
 		rt = cfg.Flyerbase
 	}
-	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, rt: rt, http: hc, emulator: cfg.Emulator})}
+	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, rt: rt, http: hc, emulator: cfg.Emulator}, cfg.Txns)}
 }
 
 // Register adds the Firestore service to a gRPC server.
