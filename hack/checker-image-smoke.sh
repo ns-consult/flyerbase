@@ -3,7 +3,8 @@
 # executor the way a sandbox pod runs it, with a read-only root, /work as
 # its only writable place and no capabilities, and checks real hand-ins in
 # it (TestCheckerImage): the gates and the hidden tests must come out as
-# the local runner's do. Used by CI; needs docker, curl and go.
+# the local runner's do, this repository must build, and the checks must use
+# what the image has compiled already. Used by CI; needs docker, curl and go.
 # RUNTIME=runsc runs it under gVisor, as the cluster does (docker needs a
 # runsc runtime configured). IMAGE=name skips the build and uses that image.
 set -euo pipefail
@@ -25,4 +26,12 @@ if [ "$(docker exec "$name" id -u)" != 65532 ]; then
   echo "FAIL: the executor doesn't run as uid 65532" >&2
   exit 1
 fi
-FLYERBASE_CHECK_EXEC_URL=http://127.0.0.1:18889 go test -count=1 -run '^TestCheckerImage$' -v ./internal/checker
+FLYERBASE_CHECK_EXEC_URL=http://127.0.0.1:18889 go test -count=1 -run '^TestCheckerImage' -v ./internal/checker
+# Go's library alone makes about 400 of them, and the modules many more.
+compiled=$(docker exec "$name" find /work/.cache/go-build -type f -name '*-d' | wc -l)
+linked=$(docker exec "$name" find /work/.cache/go-build -type l | wc -l)
+echo "build cache: $linked entries from the image, $compiled compiled by the checks"
+if [ "$linked" -lt 5000 ] || [ "$compiled" -gt 300 ]; then
+  echo "FAIL: the checks don't build with the image's cache (/opt/go-build)" >&2
+  exit 1
+fi

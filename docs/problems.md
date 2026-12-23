@@ -456,6 +456,11 @@ life left.
   of its tree, with none of the repository's history. The hand-in comes as
   its patch, and the spec with its locked tests. The checker keeps its
   token, the mirror and every other hand-in.
+- **The image brings what checks build with, compiled already.** It has the
+  repository's modules, and a Go build cache with Go's library and every
+  package of those modules that the repository uses. Each check's own cache
+  starts off with links to it, so a check compiles only the repository's own
+  packages: seconds, where Go's library, gRPC and the like take minutes.
 - **The hidden tests get a pod of their own.** The gates run in a pod that
   never gets the holdout. Only a hand-in that passed them gets a second,
   fresh pod, which runs the hidden tests alone. So the hand-in's code never
@@ -495,7 +500,7 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-problems` | The problems whose hand-ins to check, comma-separated. |
 | `-repository` | The repository whose pull requests are the hand-ins. `-remote` is where git fetches it from, and `-branch` (default `main`) is the branch hand-ins are checked against. |
 | `-runner` | Where checks run: `sandbox`, or `local` for local development. |
-| `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 2m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
+| `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 5m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
 | `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
