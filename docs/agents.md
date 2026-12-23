@@ -327,8 +327,9 @@ token whose audience is the Auth API; it never holds a user's token.
 - resolves the Model name to a provider and model, so agents never name
   providers and provider keys exist only in the gateway's pod;
 - accepts agent tokens only (embeddings also take workload tokens);
-- enforces a token budget per agent session, shared across replicas in a
-  JetStream key-value bucket, and caps each answer at what is left;
+- enforces a token budget per agent session (chart `modelgw.defaultBudget`,
+  or `modelgw.budgets` by agent), shared across replicas in a JetStream
+  key-value bucket, and caps each answer at what is left;
 - with `-correlation-budget` (chart `modelgw.correlationBudget`), also caps
   the tokens of every session caused by one event chain. The runtime sends the
   trigger's correlation id with each call, so agents that react to each other's

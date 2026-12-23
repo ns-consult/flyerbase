@@ -1,0 +1,15 @@
+# The model that attacks specs before people lock them (docs/problems.md,
+# "The platform's lock assistant"). It should be of another family than the
+# agents that write the specs, since models of one family share blind spots.
+# The assistant's revision at the Auth API has to name the same family.
+apiVersion: flyerbase.dev/v1alpha1
+kind: Model
+metadata:
+  name: lock-assistant
+spec:
+  provider: gemini
+  model: gemini-3.8-flash
+  # Thinking and three fakes in one answer. The assistant asks for no more
+  # than -answer-tokens, 48000 unless set.
+  maxTokens: 48000
+  effort: high

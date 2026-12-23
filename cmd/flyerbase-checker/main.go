@@ -24,20 +24,16 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/checker"
+	"github.com/ns-consult/flyerbase/internal/checker/checkflags"
 	"github.com/ns-consult/flyerbase/internal/desk"
-	"github.com/ns-consult/flyerbase/internal/problems"
-	"github.com/ns-consult/flyerbase/internal/sandbox"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -52,9 +48,7 @@ type config struct {
 	addr, dataURL, authURL, saToken string
 	trustHeader                     bool
 	problems, protect               []string
-	repo                            checker.Repo
-	runner                          string
-	sandbox                         sandbox.Cluster // where -runner sandbox claims its pods
+	checks                          checkflags.Flags
 	poll, retry                     time.Duration
 	once                            bool
 }
@@ -69,16 +63,7 @@ func parse(args []string) (config, error) {
 	fs.StringVar(&c.saToken, "sa-token", "/var/run/secrets/flyerbase/token", "projected service account token (audience flyerbase-auth)")
 	fs.BoolVar(&c.trustHeader, "trust-payload-header", false, "without -auth, send the checker's claims unsigned in X-Jwt-Payload (tests and local development only)")
 	fs.StringVar(&problemList, "problems", "", "comma-separated ids of the problems whose hand-ins to check")
-	fs.StringVar(&c.repo.URL, "repository", "", "the repository whose pull requests are the hand-ins, such as https://github.com/ns-consult/flyerbase")
-	fs.StringVar(&c.repo.Remote, "remote", "", "where git fetches the repository from (default: -repository with .git)")
-	fs.StringVar(&c.repo.Branch, "branch", "main", "the branch pull requests merge into, which hand-ins are checked against")
-	fs.StringVar(&c.repo.Dir, "mirror", filepath.Join(os.TempDir(), "flyerbase-checker", "mirror"), "directory for the repository's local mirror")
-	fs.StringVar(&c.runner, "runner", "", `where checks run: "sandbox", in fresh sandbox pods, or "local", in this process (local development only)`)
-	fs.StringVar(&c.sandbox.WarmPool, "sandbox-warm-pool", "", "with -runner sandbox: the SandboxWarmPool of check executor pods to claim from")
-	fs.StringVar(&c.sandbox.Namespace, "sandbox-namespace", "", "namespace of the warm pool and its claims (default: this pod's)")
-	fs.IntVar(&c.sandbox.Port, "sandbox-port", 8888, "the check executor's port in its pod")
-	fs.DurationVar(&c.sandbox.ReadyTimeout, "sandbox-ready-timeout", 2*time.Minute, "how long to wait for a claimed pod")
-	fs.StringVar(&c.sandbox.Kubeconfig, "kubeconfig", "", "kubeconfig file for claiming pods (default: in-cluster config)")
+	c.checks.Add(fs)
 	fs.Func("protect", "a path no hand-in may change, as a glob such as problems/**; repeatable", func(s string) error {
 		c.protect = append(c.protect, s)
 		return nil
@@ -89,25 +74,17 @@ func parse(args []string) (config, error) {
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
-	for _, p := range strings.Split(problemList, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			c.problems = append(c.problems, p)
-		}
-	}
-	u, err := url.Parse(c.repo.URL)
+	c.problems = checkflags.List(problemList)
 	switch {
 	case fs.NArg() > 0:
 		return c, fmt.Errorf("unexpected arguments %q", fs.Args())
 	case len(c.problems) == 0:
 		return c, errors.New("set -problems, the problems whose hand-ins to check")
-	case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "":
-		return c, fmt.Errorf("-repository %q: want the https address of a repository", c.repo.URL)
-	case c.runner != "sandbox" && c.runner != "local":
-		return c, fmt.Errorf(`-runner %q: want "sandbox", or "local" for local development`, c.runner)
-	case c.runner == "sandbox" && c.sandbox.WarmPool == "":
-		return c, errors.New("-runner sandbox needs -sandbox-warm-pool, the warm pool of check executor pods")
-	case c.runner == "sandbox" && (c.sandbox.Port <= 0 || c.sandbox.Port > 65535 || c.sandbox.ReadyTimeout <= 0):
-		return c, fmt.Errorf("-sandbox-port %d and -sandbox-ready-timeout %s: want a port and a positive wait", c.sandbox.Port, c.sandbox.ReadyTimeout)
+	}
+	if err := c.checks.Check(); err != nil {
+		return c, err
+	}
+	switch {
 	case c.authURL == "" && !c.trustHeader:
 		return c, errors.New("set -auth, the Auth API that gives the checker its workload token, or -trust-payload-header for local development")
 	case c.poll <= 0 || c.retry <= 0:
@@ -137,27 +114,10 @@ func checkerAuth(c config) func(*http.Request) error {
 	}
 }
 
-// runnerOf is where checks run.
-func runnerOf(c config) (checker.Runner, error) {
-	if c.runner == "local" {
-		slog.Warn("the local runner runs each hand-in's code in this process, next to the checker's credentials: use it for local development only")
-		return checker.Local{Checker: problems.Checker{}}, nil
-	}
-	claims, err := c.sandbox.Claims()
-	if errors.Is(err, sandbox.ErrNoNamespace) {
-		return nil, fmt.Errorf("set -sandbox-namespace: %w", err)
-	}
-	if err != nil {
-		return nil, err
-	}
-	slog.Info("checking in sandbox pods", "namespace", claims.Namespace, "warmPool", claims.WarmPool)
-	return &checker.Sandbox{Pods: claims}, nil
-}
-
 // worker checks hand-ins with r, and writes lock cards with it too when
 // it runs spec checks, as the local and sandbox runners do.
 func worker(c config, r checker.Runner) *checker.Worker {
-	repo := c.repo
+	repo := c.checks.Repo
 	w := &checker.Worker{
 		Data:      desk.Client{URL: c.dataURL, Auth: checkerAuth(c)},
 		Repo:      &repo,
@@ -193,7 +153,7 @@ func run(args []string, stdout io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	r, err := runnerOf(c)
+	r, err := c.checks.Runner()
 	if err != nil {
 		return err
 	}
@@ -217,8 +177,8 @@ func run(args []string, stdout io.Writer) error {
 		}
 	}()
 	go w.Run(ctx, c.poll)
-	slog.Info("checking hand-ins and writing lock cards", "addr", c.addr, "data", c.dataURL, "problems", c.problems, "repository", c.repo.URL,
-		"branch", c.repo.Branch, "poll", c.poll)
+	slog.Info("checking hand-ins and writing lock cards", "addr", c.addr, "data", c.dataURL, "problems", c.problems, "repository", c.checks.Repo.URL,
+		"branch", c.checks.Repo.Branch, "poll", c.poll)
 	select {
 	case <-ctx.Done():
 	case err := <-errc:

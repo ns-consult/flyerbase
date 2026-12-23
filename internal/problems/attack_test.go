@@ -139,6 +139,51 @@ func TestAttackRecordOpen(t *testing.T) {
 	}
 }
 
+// What a model writes in an attack is cut to what an attack takes.
+func TestAttackFit(t *testing.T) {
+	long := strings.Repeat("é", 600)
+	a := goodAttack()
+	a.Flags = []Flag{
+		{Subject: " ./calc\tTestAdd ", Why: "It checks one input,\n\nand \x1b[31mnot well\xff.", Fix: long},
+		{Subject: "./calc TestAdd", Why: "\n", Fix: "Check more."},
+		{Subject: "", Why: "It is weak.", Fix: "Check more."},
+		{Subject: "./calc TestAdd", Why: "It is weak.", Fix: "\x00"},
+		{Subject: long, Why: long, Fix: "Check more."},
+	}
+	a.Risk = &AttackRisk{Level: RiskHigh, Why: "It moves\nmoney."}
+	a.Note = "One.\nTwo." + long
+	given := *a.Risk
+	b := a.Fit()
+	if err := b.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Flags) != 2 || b.Flags[0].Subject != "./calc TestAdd" || b.Flags[0].Why != "It checks one input, and [31mnot well." ||
+		b.Flags[0].Fix != strings.Repeat("é", maxFlagFix-1)+"…" || len([]rune(b.Flags[1].Subject)) != maxFlagSubject || len([]rune(b.Flags[1].Why)) != maxFlagWhy {
+		t.Errorf("flags %+v", b.Flags)
+	}
+	if *b.Risk != (AttackRisk{Level: RiskHigh, Why: "It moves money."}) || *a.Risk != given || len(a.Flags) != 5 {
+		t.Errorf("risk %+v; the attack given is now %+v", b.Risk, a)
+	}
+	if !strings.HasPrefix(b.Note, "One. Two.é") || len([]rune(b.Note)) != maxAttackNote {
+		t.Errorf("note %q", b.Note)
+	}
+	// Text that fits exactly stays whole, and what fits already is the same.
+	exact := goodAttack()
+	exact.Note = strings.Repeat("n", maxAttackNote)
+	if got := exact.Fit(); got.Note != exact.Note || !slices.Equal(got.Flags, exact.Flags) || *got.Risk != *exact.Risk || len(got.Fakes) != len(exact.Fakes) {
+		t.Errorf("a good attack became %+v", got)
+	}
+	a.Flags = slices.Repeat(goodAttack().Flags, MaxFlags+1)
+	a.Risk.Why = " "
+	if got := a.Fit(); len(got.Flags) != MaxFlags || got.Risk != nil {
+		t.Errorf("%d flags, risk %+v", len(got.Flags), got.Risk)
+	}
+	a.Risk = nil
+	if got := a.Fit(); got.Risk != nil {
+		t.Errorf("risk %+v from none", got.Risk)
+	}
+}
+
 // An attack's fakes go through the checker after the given ones, its flags
 // go on the card each with its fix, and they make the card high risk.
 func TestSpecCheckAttack(t *testing.T) {

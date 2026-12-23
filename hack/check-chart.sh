@@ -173,6 +173,27 @@ if grep -qF 'flyerbase-checker' <<<"$OFF"; then echo "checker rendered while off
 for missing in "checker.problems=null" "checker.repository="; do
   if render "${CHK[@]}" --set "$missing" >/dev/null 2>&1; then echo "checker rendered with $missing" >&2; exit 1; fi
 done
+echo "-- lock assistant"
+LA=("${CHK[@]}" --set desk.enabled=true --set modelgw.enabled=true --set lockAssistant.enabled=true --set 'lockAssistant.tasks={t1,t2}' \
+  --set-file 'modelgw.models.lock-assistant\.yaml=examples/problems/models/lock-assistant.yaml')
+check <<<"$(render "${LA[@]}")"
+AS=$(render "${LA[@]}" -s templates/lockassistant.yaml)
+for want in 'command: ["/usr/local/bin/flyerbase-lock-assistant"]' '- -problems=roadmap,docs' '- -tasks=t1,t2' '- -model=lock-assistant' '- -spec-tokens=200000' \
+  '- -repository=https://github.com/acme/app' '- -runner=sandbox' '- -sandbox-warm-pool=demo-dev-checker' 'serviceAccountName: lock-assistant' \
+  'name: flyerbase-checker' 'audience: flyerbase-auth' 'readOnlyRootFilesystem: true' 'type: Recreate'; do
+  grep -qF -- "$want" <<<"$AS" || { echo "the lock assistant lacks: $want" >&2; exit 1; }
+done
+if grep -qE 'iam.gke.io|gcp-service-account' <<<"$AS"; then echo "the lock assistant got cloud credentials" >&2; exit 1; fi
+# All its specs together are held to lockAssistant.tokens at the gateway, beside other agents' budgets.
+grep -qF -- '"-budgets={\"lock-assistant\":600000,\"other\":5}"' <<<"$(render "${LA[@]}" --set modelgw.budgets.other=5 -s templates/modelgw.yaml)" ||
+  { echo "lockAssistant.tokens isn't the gateway's budget for it" >&2; exit 1; }
+# Only while it is on may its pods reach the checker's executor pods.
+[ "$(grep -cF 'app.kubernetes.io/name: flyerbase-lock-assistant' <<<"$(render "${LA[@]}" -s templates/checker.yaml)")" = 1 ] ||
+  { echo "the executor pods don't let the lock assistant in" >&2; exit 1; }
+if grep -qF 'lock-assistant' <<<"$(render "${CHK[@]}")"; then echo "the lock assistant rendered while off" >&2; exit 1; fi
+for bad in lockAssistant.tasks=null lockAssistant.model=other checker.enabled=false desk.enabled=false; do
+  if render "${LA[@]}" --set "$bad" >/dev/null 2>&1; then echo "the lock assistant rendered with $bad" >&2; exit 1; fi
+done
 echo "-- desk"
 DSK=(-f "$ROOT/hack/e2e/values.yaml" --set desk.enabled=true)
 check <<<"$(render "${DSK[@]}")"
