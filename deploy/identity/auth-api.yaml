@@ -14,6 +14,7 @@ spec:
         autoscaling.knative.dev/min-scale: "1"
         autoscaling.knative.dev/max-scale: "3"
     spec:
+      serviceAccountName: auth-api
       containers:
         - name: auth-api
           image: flyerbase-auth
@@ -26,6 +27,8 @@ spec:
             - -config=/config/auth-config.json
             - -replicas=3
             - -cors-origins=https://flyer-base.com,https://www.flyer-base.com
+            # Stamp the calling function's revision on its writes (#280).
+            - -function-revisions
           ports:
             - containerPort: 8080
           readinessProbe:

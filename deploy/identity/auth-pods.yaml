@@ -1,0 +1,25 @@
+# The Auth API puts the Knative revision of the calling pod in workload
+# tokens (-function-revisions, docs/auth-api.md#function-revisions), so every
+# event a function writes carries functionrevision and `flyerbase repair` can
+# find a bad revision's writes. It reads pods with its own service account.
+# The ClusterRole grants nothing by itself: each function namespace binds it
+# (deploy/demo/auth-pods.yaml for fb-demo-dev).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: auth-api
+  labels:
+    app.kubernetes.io/name: flyerbase-auth
+    app.kubernetes.io/part-of: flyerbase
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: flyerbase-auth-pods
+  labels:
+    app.kubernetes.io/name: flyerbase-auth
+    app.kubernetes.io/part-of: flyerbase
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
