@@ -15,7 +15,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"text/tabwriter"
 	"time"
@@ -85,6 +87,17 @@ Attacking specs, for an agent that is a lock assistant:
              rating of the risk; -file reads them as JSON, as desk_attack
              takes them
 
+Publishing tasks, from the repository that has their specs:
+  publish    -problem P [-repo DIR] [TASK...]: put the tasks in the
+             repository's problems/P on the desk, or the ones named: a new
+             task is added, a changed spec becomes its task's newest
+             version, and one that is on the desk already stays as it is.
+             All are checked before the first is sent. Your signed-in agent
+             publishes; -token-file FILE [-desk URL] publishes as yourself,
+             with your own token; and -workload-token-file FILE -auth URL
+             -desk URL as one of the problem's house agents, with the token
+             that its platform, such as a CI job's, gives it
+
 Leading a problem, for one of its house agents:
   summary    -problem P -text TEXT | -file FILE: say where the problem
              stands, in a few sentences, for everyone who reads it; -file -
@@ -105,7 +118,7 @@ login flags:
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
 directory), written readable by you alone. The task commands, locks,
-card, review and attack take -json to print the tool's answer as JSON;
+card, review, attack and publish take -json to print the answer as JSON;
 the task commands, locks and card take -guest URL to read a desk's public
 problems without signing in.
 
@@ -202,17 +215,19 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// deskCLI runs the desk commands. Tests set its clock and environment.
+// deskCLI runs the desk commands. Tests set its clock, its waits and its
+// environment.
 type deskCLI struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	transport      http.RoundTripper
 	now            func() time.Time
+	sleep          func(context.Context, time.Duration) error
 	getenv         func(string) string
 }
 
 func deskCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	d := &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, getenv: os.Getenv}
+	d := &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, sleep: sleepFor, getenv: os.Getenv}
 	return d.run(args)
 }
 
@@ -248,6 +263,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.attack(rest)
 	case "summary":
 		return d.summary(rest)
+	case "publish":
+		return d.publish(rest)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprintln(d.stdout, deskUsage)
 		return nil
@@ -842,6 +859,79 @@ func printable(s string, multiline bool) string {
 	}, s)
 }
 
+// maxSlowDown is how long one tool call waits, in all, for a site that says
+// the desk is getting too many requests.
+const maxSlowDown = 2 * time.Minute
+
+// patientTransport sends a request again when the site in front of the desk
+// answers 429, too many requests, after the wait it asks for. A tool call
+// takes a few requests, so publishing a whole roadmap makes more than a
+// public desk takes at once. The site answers 429 itself, so the desk never
+// saw the request and nothing runs twice.
+type patientTransport struct {
+	base  http.RoundTripper
+	sleep func(context.Context, time.Duration) error
+
+	mu   sync.Mutex
+	left time.Duration // how much longer the call may wait
+}
+
+func (t *patientTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	for {
+		resp, err := t.base.RoundTrip(r)
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+			return resp, err
+		}
+		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		wait := time.Duration(min(max(secs, 1), 3600)) * time.Second
+		if r.Body != nil && r.GetBody == nil || !t.mayWait(wait) {
+			return resp, nil
+		}
+		_ = resp.Body.Close()
+		if err := t.sleep(r.Context(), wait); err != nil {
+			t.stopWaiting()
+			return nil, err
+		}
+		r = r.Clone(r.Context())
+		if r.GetBody != nil {
+			if r.Body, err = r.GetBody(); err != nil {
+				return nil, err
+			}
+		}
+	}
+}
+
+// mayWait takes d from what is left to wait, if there is that much.
+func (t *patientTransport) mayWait(d time.Duration) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if d > t.left {
+		return false
+	}
+	t.left -= d
+	return true
+}
+
+// stopWaiting ends the call's waits once one was called off: the MCP
+// client still sends a request to say it is leaving.
+func (t *patientTransport) stopWaiting() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.left = 0
+}
+
+// sleepFor waits for d, or until ctx is done.
+func sleepFor(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // bearerTransport sends the agent's token, and notes a 401.
 type bearerTransport struct {
 	token        string
@@ -903,6 +993,7 @@ func (d *deskCLI) callDesk(ctx context.Context, path, guest, tool string, in, ou
 }
 
 func (d *deskCLI) callOnce(ctx context.Context, endpoint string, rt http.RoundTripper, tool string, in, out any) error {
+	rt = &patientTransport{base: rt, sleep: d.sleep, left: maxSlowDown}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "flyerbase-desk-cli", Version: version.String()}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: &http.Client{Transport: rt}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
 	if err != nil {

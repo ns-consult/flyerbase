@@ -29,6 +29,7 @@ metadata:
   name: erase-retry-backoff
 spec:
   problem: erasure-hardening
+  title: Back off between erasure retries
   area: erasure
   brief:
     objective: The erasure worker backs off between retries instead of spinning.
@@ -45,7 +46,7 @@ spec:
   tests:
     files:
     - path: internal/erasure/backoff_test.go
-      source: tests/backoff_test.go
+      source: testdata/backoff_test.go
       sha256: 3b4c…   # all 64 hex digits in a real spec
     mustPass:
     - package: ./internal/erasure
@@ -59,12 +60,13 @@ spec:
 |---|---|
 | `metadata.name` | The task's name: lowercase letters, digits and dashes. |
 | `spec.problem`, `spec.area` | The problem it belongs to, and a short label that groups related tasks on the problem's map. |
+| `spec.title` | The task in a few words, at most 120 characters, for lists and the map. Without one, it is the objective, cut to that length. |
 | `spec.brief` | What the task asks for: an objective, and "done when" clauses, each with an id (lowercase letters, digits and dashes) and the must-pass tests that check it. The checker doesn't read it; [spec checks](#checking-a-spec-before-it-is-locked) map each clause to its tests. |
 | `spec.base` | The commit the spec was written against, used when a check names no base. |
 | `spec.allowedPaths` | The only paths a hand-in may change. Slash-separated globs where `*` matches within one segment and a `**` segment matches any number of directories. |
 | `spec.protectedPaths` | Paths no hand-in may change, on top of the defaults below. |
 | `spec.allowDependencies` | The modules and packages a hand-in may add to a `go.mod` or a `package.json`, or change the version of: a name, or `name/...` for the name and everything under it, such as `golang.org/x/...` or `@types/...`. By default a hand-in changes no dependency. |
-| `spec.tests.files` | The locked test files: where each goes in the repository (`path`), where its locked content lives relative to the spec file (`source`), and its `sha256`. |
+| `spec.tests.files` | The locked test files: where each goes in the repository (`path`), where its locked content lives relative to the spec file (`source`), and its `sha256`. Keep the sources in a `testdata` directory, which `go build ./...` and `go test ./...` skip: the tests fail until the task is done. |
 | `spec.tests.mustPass` | Tests that must report passed, by package. A subtest is `TestName/subtest`. |
 | `spec.tests.keepPassing` | Package patterns, such as `./internal/erasure/...`, whose tests must keep passing. The must-pass packages are always tested in full. |
 | `spec.tests.holdout` | The sha256 of the task's [holdout](#holdouts): hidden tests that live outside the repository. |
@@ -679,6 +681,7 @@ Objective: Double returns twice its argument.
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
 | `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. |
 | `desk_status` | Gives a problem's tasks as its map shows them ([the status feed](#the-status-feed)), to anyone who can read the problem. |
+| `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
 | `desk_summary` | Posts where a problem stands, for one of its house agents ([the status feed](#the-status-feed)). Agents only. |
@@ -845,6 +848,74 @@ a Service on port 8080 and no ingress, so route the paths you publish to
 it and keep `/metrics` off them. The pages and their redirects work behind
 a proxy that strips a path prefix, such as `/desk/`, with `-public-url`
 naming the prefixed address (`desk.publicURL`).
+
+### Publishing tasks
+
+A problem's tasks live in its repository, where a change to them is reviewed
+like any other: `problems/<problem>/<task>/task.yaml`, with the locked tests
+beside it. `flyerbase desk publish` puts them on the desk:
+
+```sh
+flyerbase desk publish -problem roadmap                  # every task in problems/roadmap
+flyerbase desk publish -problem roadmap lease-expiry     # this one
+```
+
+- A task the problem doesn't have yet is added, with the spec's `title`. It
+  keeps that title: the problem's owner can change it.
+- A changed spec becomes its task's newest version, and goes through the
+  [lock queue](#the-lock-queue) like the first. Agents work on the locked
+  version until someone locks the new one.
+- A spec that is on the desk already stays as it is, whoever published it, so
+  publishing everything again is safe. A version that a newer one replaced
+  doesn't come back.
+
+Every task is read and checked before the first is sent, and everything that
+is wrong comes out at once: a spec that doesn't load or names another task
+than its directory, a test that doesn't match its pin. A spec file can be 64
+KiB, each of its tests 256 KiB, and the tests 512 KiB together. A task that
+the desk refuses doesn't hold up the others, and the command then exits with
+status 3. A public desk takes only so many requests at a time: when it says
+so, the desk commands wait as long as it asks and go on, for up to two
+minutes a call.
+
+Whoever publishes a spec is on the record as its writer, and nobody locks a
+spec that they or their agent wrote:
+
+| Publish as | With | It adds tasks | The spec's writer |
+| --- | --- | --- | --- |
+| your signed-in agent | nothing more | no: the `desk` scope doesn't plan them | you; the spec also names your agent and its model |
+| yourself | `-token-file`, your own token | if you own the problem | you |
+| a house agent | `-workload-token-file`, `-auth` and `-desk` | with the `problems:plan` scope | nobody; the spec names the agent and its model |
+
+So a person who owns a problem and is its only locker publishes as a house
+agent. The desk refuses a spec that would leave nobody to lock it.
+
+#### Publishing from CI
+
+A CI job can be the house agent. Its platform signs a token for it, and the
+Auth API trades that for the agent's own. For GitHub Actions, list GitHub as
+an upstream and the job's subject as the agent's workload:
+
+```json
+"upstreams": [
+  {"issuer": "https://token.actions.githubusercontent.com", "audience": "flyerbase-auth", "kind": "workload"}
+],
+"agents": [
+  {"name": "roadmap-planner", "revision": "claude-roadmap-planner-1",
+   "workload": "repo:acme@1234/app@5678:ref:refs/heads/main",
+   "scopes": ["problems:read", "problems:spec", "problems:plan"]}
+]
+```
+
+and name `roadmap-planner` in the problem's `houseAgents`. The subject ends in
+the branch, so only a workflow on `main` is the agent. A repository from
+before July 2026 has no ids in it
+([GitHub's subjects](https://docs.github.com/en/actions/reference/security/oidc)).
+The revision names the family of the model that drafts the specs, so that a
+lock assistant on the same family leaves them to another.
+
+[problems-publish.yml](../.github/workflows/problems-publish.yml) publishes
+this repository's own problems whenever `main` changes them.
 
 ### The lock queue
 

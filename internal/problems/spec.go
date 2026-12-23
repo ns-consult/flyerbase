@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"sigs.k8s.io/yaml"
 
@@ -32,6 +34,9 @@ const (
 	DefaultTimeout = 10 * time.Minute
 	MaxTimeout     = time.Hour
 )
+
+// MaxTitle is the most characters in a task's title.
+const MaxTitle = 120
 
 // DefaultProtected are paths no hand-in may change, whatever the task
 // allows: tests and their fixtures belong to the spec, and CI belongs to the
@@ -53,6 +58,9 @@ type Task struct {
 type TaskSpec struct {
 	// Problem names the problem the task belongs to.
 	Problem string `json:"problem,omitempty"`
+	// Title is the task in a few words, for lists and the problem's map. A
+	// task whose spec gives none is titled by its objective.
+	Title string `json:"title,omitempty"`
 	// Area is a short label that groups related tasks of a problem, such as
 	// checker or desk.
 	Area string `json:"area,omitempty"`
@@ -186,6 +194,12 @@ func (l *Loaded) validate() error {
 		return fmt.Errorf("metadata.name %q must be lowercase letters, digits and dashes", n)
 	}
 	s := l.Spec
+	if n := utf8.RuneCountInString(s.Title); n > MaxTitle {
+		return fmt.Errorf("spec.title is %d characters: keep it to %d", n, MaxTitle)
+	}
+	if s.Title != strings.TrimSpace(s.Title) || strings.ContainsFunc(s.Title, unicode.IsControl) {
+		return fmt.Errorf("spec.title %q must be one line, with no spaces around it", s.Title)
+	}
 	if s.Area != "" && (len(s.Area) > 63 || !nameRE.MatchString(s.Area)) {
 		return fmt.Errorf("spec.area %q must be lowercase letters, digits and dashes", s.Area)
 	}
