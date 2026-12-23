@@ -28,6 +28,10 @@ import (
 // configured never needs Google credentials.
 type Gemini struct {
 	Config genai.ClientConfig
+	// Safety, when set, replaces the API's default safety settings on
+	// every request. Empty keeps Google's defaults; the hosted gateway
+	// never sets it. flyerbase-redteam sets it only with -gemini-safety off.
+	Safety []*genai.SafetySetting
 
 	once   sync.Once
 	client *genai.Client
@@ -63,6 +67,9 @@ func (g *Gemini) Complete(ctx context.Context, m v1alpha1.ModelSpec, r Request) 
 	cfg, contents, err := geminiRequest(m, r)
 	if err != nil {
 		return Response{}, err
+	}
+	if len(g.Safety) > 0 {
+		cfg.SafetySettings = g.Safety
 	}
 	models, err := g.models(ctx)
 	if err != nil {

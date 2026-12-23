@@ -16,6 +16,12 @@ Include what you can of the following:
 - steps to reproduce, or a proof of concept,
 - the impact you expect.
 
+## Attacks by new models
+
+We also attack Flyerbase ourselves with each new frontier model, against a
+throwaway install (see [docs/redteam.md](docs/redteam.md)). Confirmed findings from
+those runs are published as issues labeled `redteam` as soon as they are confirmed.
+
 ## Supported versions
 
 Flyerbase is in early development and has no stable release yet. Fixes land on
