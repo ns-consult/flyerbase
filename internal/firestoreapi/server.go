@@ -1,6 +1,7 @@
 package firestoreapi
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -18,15 +19,17 @@ import (
 type server struct {
 	pb.UnimplementedFirestoreServer
 	fb *fbClient
+	// database is the id of the one database served.
+	database string
 
 	txns TxnStore
 }
 
-func newServer(fb *fbClient, txns TxnStore) *server {
+func newServer(fb *fbClient, database string, txns TxnStore) *server {
 	if txns == nil {
 		txns = newMemTxns()
 	}
-	return &server{fb: fb, txns: txns}
+	return &server{fb: fb, database: cmp.Or(database, DefaultDatabase), txns: txns}
 }
 
 // dbName is projects/{p}/databases/{d} from any resource name.
@@ -49,6 +52,9 @@ func (s *server) toDoc(db string, d fbDoc) *pb.Document {
 }
 
 func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb.Document, error) {
+	if err := s.check(r.GetName(), r.GetName()); err != nil {
+		return nil, err
+	}
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return nil, err
@@ -56,7 +62,7 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 	path := relPath(r.GetName())
 	d, found, err := s.fb.get(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, inTxn(t, err)
 	}
 	if t != nil {
 		t.saw(path, d.Version)
@@ -71,6 +77,9 @@ func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb
 }
 
 func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firestore_BatchGetDocumentsServer) error {
+	if err := s.check(r.GetDatabase(), r.GetDocuments()...); err != nil {
+		return err
+	}
 	ctx := st.Context()
 	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
@@ -87,7 +96,7 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 		path := relPath(name)
 		d, found, err := s.fb.get(ctx, path)
 		if err != nil {
-			return err
+			return inTxn(t, err)
 		}
 		if t != nil {
 			t.saw(path, d.Version)
@@ -111,7 +120,10 @@ func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firesto
 	return nil
 }
 
-func (s *server) BeginTransaction(ctx context.Context, _ *pb.BeginTransactionRequest) (*pb.BeginTransactionResponse, error) {
+func (s *server) BeginTransaction(ctx context.Context, r *pb.BeginTransactionRequest) (*pb.BeginTransactionResponse, error) {
+	if err := s.check(r.GetDatabase()); err != nil {
+		return nil, err
+	}
 	id, _, err := s.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -132,7 +144,7 @@ func (s *server) Commit(ctx context.Context, r *pb.CommitRequest) (*pb.CommitRes
 	defer s.end(context.WithoutCancel(ctx), r.GetTransaction())
 	results, ct, err := s.apply(ctx, r.GetDatabase(), r.GetWrites(), t)
 	if err != nil {
-		return nil, err
+		return nil, inTxn(t, err)
 	}
 	return &pb.CommitResponse{WriteResults: results, CommitTime: ct}, nil
 }
@@ -145,6 +157,9 @@ func (s *server) Write(st pb.Firestore_WriteServer) error {
 		return err
 	}
 	db := first.GetDatabase()
+	if err := s.check(db); err != nil {
+		return err
+	}
 	streamID := fmt.Sprintf("%x", time.Now().UnixNano())
 	tok := 0
 	next := func() []byte { tok++; return fmt.Appendf(nil, "%s-%d", streamID, tok) }
@@ -184,6 +199,9 @@ type docState struct {
 // a version conflict; a transaction's conflict goes back to the SDK, which
 // retries the transaction.
 func (s *server) apply(ctx context.Context, db string, writes []*pb.Write, t *txn) ([]*pb.WriteResult, *timestamppb.Timestamp, error) {
+	if err := s.checkWrites(db, writes); err != nil {
+		return nil, nil, err
+	}
 	for attempt := 0; ; attempt++ {
 		results, ct, err := s.applyOnce(ctx, db, writes, t)
 		if status.Code(err) == codes.Aborted && t == nil && attempt < 5 {

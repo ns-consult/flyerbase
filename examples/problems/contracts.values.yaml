@@ -483,7 +483,7 @@ rules:
     handins.cedar: |
       // Hand-ins: attempts at a task. Private to their author (or the house
       // agent that made one) and the checker until the checker marks them
-      // verified; then every member may read them.
+      // verified; then every member and locker may read them.
 
       @id("handin-read")
       permit (
@@ -494,7 +494,8 @@ rules:
       when {
         (resource has author && resource.author == principal) ||
         ((resource has verified && resource.verified) &&
-         (resource.problem.owner == principal || resource.problem.members.contains(principal)))
+         (resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+          resource.problem.lockers.contains(principal)))
       };
 
       @id("agent-read-handin")
@@ -790,7 +791,8 @@ rules:
         resource is Lease
       )
       when {
-        resource.problem.owner == principal || resource.problem.members.contains(principal)
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
       };
 
       @id("agent-read-lease")
@@ -855,7 +857,8 @@ rules:
         resource is Lock
       )
       when {
-        resource.problem.owner == principal || resource.problem.members.contains(principal)
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
       };
 
       @id("lock-create")
@@ -950,14 +953,19 @@ rules:
     problems.cedar: |
       // Problems, and the rules that hold on every problem document.
 
-      // Members and the owner read the problem.
+      // The owner, members and lockers read the problem. A locker needn't be a
+      // member: they read what members do, here and in every collection, so they
+      // can work the lock queue, and take no tasks.
       @id("problem-read")
       permit (
         principal is User,
         action in [Action::"get", Action::"list"],
         resource is Problem
       )
-      when { resource.owner == principal || resource.members.contains(principal) };
+      when {
+        resource.owner == principal || resource.members.contains(principal) ||
+        resource.lockers.contains(principal)
+      };
 
       // Anyone reads a public problem, signed in or not. Visibility never widens
       // who writes: everything below still needs the owner, a member, a locker
@@ -1055,7 +1063,8 @@ rules:
         resource is Release
       )
       when {
-        resource.problem.owner == principal || resource.problem.members.contains(principal)
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
       };
 
       @id("release-desk-create")
@@ -1102,7 +1111,8 @@ rules:
         resource is Spec
       )
       when {
-        resource.problem.owner == principal || resource.problem.members.contains(principal)
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
       };
 
       // A member writes a spec under their own name, for an open task of the
@@ -1195,7 +1205,10 @@ rules:
         action in [Action::"get", Action::"list"],
         resource is Summary
       )
-      when { resource.problem.owner == principal || resource.problem.members.contains(principal) };
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
 
       @id("agent-read-summary")
       permit (
@@ -1251,7 +1264,8 @@ rules:
         resource is Task
       )
       when {
-        resource.problem.owner == principal || resource.problem.members.contains(principal)
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
       };
 
       // The owner splits the problem into open tasks.
@@ -1338,7 +1352,8 @@ rules:
       when {
         (resource has author && resource.author == principal) ||
         (resource.outcome == "pass" &&
-         (resource.problem.owner == principal || resource.problem.members.contains(principal)))
+         (resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+          resource.problem.lockers.contains(principal)))
       };
 
       @id("agent-read-verdict")

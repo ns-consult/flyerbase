@@ -169,3 +169,33 @@ func TestOrIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckEntries(t *testing.T) {
+	wide := strings.Repeat("\U0001F600", 300) // 1024 bytes of key
+	doc := map[string]any{"a": wide, "b": wide, "c": wide, "n": 1.5, "l": make([]any, 1000)}
+	ix := func(group string, all bool, fields ...string) Index {
+		i := Index{Group: group, GroupScope: all}
+		for _, f := range fields {
+			i.Fields = append(i.Fields, Order{Field: f, Direction: "asc"})
+		}
+		return i
+	}
+	long := "c/" + strings.Repeat("d", 300) + "/g/" + strings.Repeat("e", 50)
+	for _, c := range []struct {
+		ix   Index
+		path string
+		ok   bool
+	}{
+		{ix("g", false, "a", "b"), "g/1", true},
+		{ix("g", false, "a", "b", "c"), "g/1", false},
+		{ix("h", false, "a", "b", "c"), "g/1", true}, // another group's index
+		{ix("g", false, "a", "n", "l", "missing"), "g/1", true},
+		{ix("g", false, "a", "b"), long, false},
+		{ix("g", true, "a", "n", "l"), long, true},
+	} {
+		err := CheckEntries([]Index{c.ix}, c.path, doc)
+		if (err == nil) != c.ok || err != nil && !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s at %.20s: %v, want ok %v", c.ix, c.path, err, c.ok)
+		}
+	}
+}

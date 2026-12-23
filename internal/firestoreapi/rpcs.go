@@ -63,6 +63,9 @@ const (
 // documents (ones with subcollections but no fields), so show_missing
 // changes nothing.
 func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) (*pb.ListDocumentsResponse, error) {
+	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
+		return nil, err
+	}
 	if r.GetCollectionId() == "" {
 		return nil, grpcstatus.Error(codes.InvalidArgument, "collection_id is required")
 	}
@@ -97,7 +100,7 @@ func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) 
 		res.Documents = append(res.Documents, project(d, r.GetMask()))
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, inTxn(t, err)
 	}
 	if err := s.keep(ctx, t); err != nil {
 		return nil, err
@@ -114,6 +117,9 @@ func (s *server) ListDocuments(ctx context.Context, r *pb.ListDocumentsRequest) 
 // privileged callers (the Admin SDKs) may use, as on Firestore. Pages are
 // cut here: the token is the last id of the page before.
 func (s *server) ListCollectionIds(ctx context.Context, r *pb.ListCollectionIdsRequest) (*pb.ListCollectionIdsResponse, error) { //nolint:revive // the gRPC method name
+	if err := s.check(r.GetParent(), r.GetParent()); err != nil {
+		return nil, err
+	}
 	ids, err := s.fb.collections(ctx, relPath(r.GetParent()))
 	if err != nil {
 		return nil, err

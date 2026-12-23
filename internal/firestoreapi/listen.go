@@ -121,6 +121,13 @@ func (s *server) Listen(st pb.Firestore_ListenServer) error {
 
 func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 	id := t.GetTargetId()
+	names := t.GetDocuments().GetDocuments()
+	if parent := t.GetQuery().GetParent(); parent != "" {
+		names = []string{parent}
+	}
+	if err := l.s.check(db, names...); err != nil {
+		return l.reject(id, err)
+	}
 	var doc string
 	var q *fbQuery
 	var p plan

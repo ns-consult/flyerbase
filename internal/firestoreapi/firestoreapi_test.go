@@ -18,6 +18,7 @@ import (
 
 	"cloud.google.com/go/firestore"
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -60,6 +61,8 @@ type stack struct {
 	calls *calls
 	// data is the Data API's URL.
 	data string
+	// pool is the projection's database.
+	pool *pgxpool.Pool
 }
 
 // calls records the Data API requests the service makes.
@@ -218,7 +221,7 @@ func startWith(t *testing.T, o options) stack {
 		cancel()
 		<-done
 	})
-	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, http2: http2, calls: cl, data: fb.URL}
+	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, http2: http2, calls: cl, data: fb.URL, pool: pool}
 }
 
 func client(t *testing.T, s stack) *firestore.Client {

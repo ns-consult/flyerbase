@@ -9,7 +9,10 @@ permit (
   action in [Action::"get", Action::"list"],
   resource is Summary
 )
-when { resource.problem.owner == principal || resource.problem.members.contains(principal) };
+when {
+  resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+  resource.problem.lockers.contains(principal)
+};
 
 @id("agent-read-summary")
 permit (

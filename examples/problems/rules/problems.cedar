@@ -1,13 +1,18 @@
 // Problems, and the rules that hold on every problem document.
 
-// Members and the owner read the problem.
+// The owner, members and lockers read the problem. A locker needn't be a
+// member: they read what members do, here and in every collection, so they
+// can work the lock queue, and take no tasks.
 @id("problem-read")
 permit (
   principal is User,
   action in [Action::"get", Action::"list"],
   resource is Problem
 )
-when { resource.owner == principal || resource.members.contains(principal) };
+when {
+  resource.owner == principal || resource.members.contains(principal) ||
+  resource.lockers.contains(principal)
+};
 
 // Anyone reads a public problem, signed in or not. Visibility never widens
 // who writes: everything below still needs the owner, a member, a locker
