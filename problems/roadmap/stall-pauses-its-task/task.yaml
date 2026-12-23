@@ -4,6 +4,7 @@ kind: ProblemTask
 metadata:
   name: stall-pauses-its-task
 spec:
+  title: A stalled goal pauses its rejected task
   problem: roadmap
   area: swarms
   brief:
@@ -13,7 +14,7 @@ spec:
     - id: rejected-task-paused
       text: The task whose rejection stalls its goal ends up paused, and so do the goal's other open tasks. One that is out of attempts stays rejected.
       tests: [TestStallPausesTheRejectedTask]
-  base: d1760d04c091d7a9a4f0c47b18f200bcdb2c8a12
+  base: 868f29a77c9a7e459bcfbef88df139eee8a9beec
   allowedPaths:
   - internal/agent/*.go
   tests:

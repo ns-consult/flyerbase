@@ -4,6 +4,7 @@ kind: ProblemTask
 metadata:
   name: null-in-lists
 spec:
+  title: Null in a filter list never matches
   problem: roadmap
   area: firestore
   brief:
@@ -16,7 +17,7 @@ spec:
     - id: database
       text: The SQL compares with the list's other values only, and a list of nulls alone still compiles.
       tests: [TestNullInListsSQL]
-  base: d1760d04c091d7a9a4f0c47b18f200bcdb2c8a12
+  base: 868f29a77c9a7e459bcfbef88df139eee8a9beec
   allowedPaths:
   - internal/query/*.go
   tests:
