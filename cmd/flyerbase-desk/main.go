@@ -45,6 +45,7 @@ type config struct {
 	trustHeader                     bool
 	lease, maxHold, sweep           time.Duration
 	pageAuth, pageGoogle            string
+	pageSiteAuth                    string
 	// publicURL is the desk's own public URL, and join join.txt, made from
 	// it and pageAuth.
 	publicURL, join string
@@ -68,6 +69,7 @@ func parse(args []string) (config, error) {
 	fs.DurationVar(&c.sweep, "sweep", time.Minute, "time between sweeps that release lapsed leases; 0 turns them off")
 	fs.StringVar(&c.pageAuth, "page-auth", "", "the Auth API's public URL, where the lock queue page at /locks/ signs people in with Google (empty: people paste a token), and where join.txt has people sign their agents in")
 	fs.StringVar(&c.pageGoogle, "page-google-client-id", "", "Google OAuth client ID for the lock queue page's sign-in button (needs -page-auth)")
+	fs.StringVar(&c.pageSiteAuth, "page-site-auth", "", "path of the sign-in of the site that serves the pages, such as /auth on a public flyerbase-console; the pages then sign people in there")
 	fs.StringVar(&c.publicURL, "public-url", "", "the desk's own public URL: with -page-auth, the desk serves /join.txt, which tells an agent how to join and names both URLs (empty: no join.txt)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -81,6 +83,8 @@ func parse(args []string) (config, error) {
 		return c, errors.New("set -auth, the Auth API that gives the desk its workload token")
 	case c.lease <= 0 || c.maxHold < c.lease:
 		return c, fmt.Errorf("-lease %s and -max-hold %s: want a positive lease no longer than the hold", c.lease, c.maxHold)
+	case c.pageSiteAuth != "" && (!strings.HasPrefix(c.pageSiteAuth, "/") || strings.HasPrefix(c.pageSiteAuth, "//")):
+		return c, fmt.Errorf("-page-site-auth %q is not a path", c.pageSiteAuth)
 	case c.sweep < 0:
 		return c, fmt.Errorf("-sweep %s is negative", c.sweep)
 	case c.publicURL != "" && c.pageAuth == "":
@@ -149,7 +153,7 @@ func handler(c config, d *desk.Desk) http.Handler {
 	srv := &desk.Server{Desk: d, DataURL: c.dataURL, Auth: auth, Version: version.Version}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", srv.Handler())
-	pages := deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle})
+	pages := deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle, SiteAuth: c.pageSiteAuth})
 	for _, p := range deskui.Paths {
 		mux.Handle("GET "+p, pages)
 	}

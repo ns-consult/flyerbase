@@ -1,5 +1,6 @@
 {
   "upstreams": [
+    {"issuer": "https://id.flyer-base.com/realms/demo-dev", "audience": "flyerbase-console", "kind": "user"},
     {"issuer": "https://id.flyer-base.com/realms/demo-dev", "audience": "flyerbase-web", "kind": "user"},
     {"issuer": "https://container.googleapis.com/v1/projects/flyer-base/locations/us-east1-b/clusters/flyerbase-dev",
      "audience": "flyerbase-auth", "kind": "workload",

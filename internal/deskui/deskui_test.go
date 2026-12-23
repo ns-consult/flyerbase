@@ -41,6 +41,14 @@ func TestPage(t *testing.T) {
 	}
 }
 
+// Behind a site with its own sign-in, the pages are told where it is.
+func TestPageSiteAuth(t *testing.T) {
+	h := Handler(Config{AuthURL: "https://auth.example.com", SiteAuth: "/auth/"})
+	if _, body := get(t, h, "/shared/config.json"); !strings.Contains(body, `"siteAuth":"/auth"`) {
+		t.Fatalf("config %s", body)
+	}
+}
+
 // With no Auth API there is no Google button: the policy loads nothing
 // from Google, and the page offers only a pasted token.
 func TestPageWithoutGoogle(t *testing.T) {

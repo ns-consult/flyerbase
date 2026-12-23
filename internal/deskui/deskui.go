@@ -31,6 +31,10 @@ type Config struct {
 	// GoogleClientID is the OAuth client the Google button signs in with.
 	// Empty hides the button.
 	GoogleClientID string
+	// SiteAuth is the path of the sign-in of the site that serves the pages,
+	// such as /auth on a public console (internal/siteauth): the pages then
+	// sign people in there instead. Empty turns it off.
+	SiteAuth string
 }
 
 // Paths are where the desk mounts Handler.
@@ -40,6 +44,7 @@ var Paths = []string{"/problems/", "/locks/", "/join/", "/shared/"}
 type clientConfig struct {
 	AuthURL        string `json:"authUrl,omitempty"`
 	GoogleClientID string `json:"googleClientId,omitempty"`
+	SiteAuth       string `json:"siteAuth,omitempty"`
 }
 
 // Handler serves the pages under Paths.
@@ -48,7 +53,7 @@ func Handler(c Config) http.Handler {
 	static := http.FileServer(http.FS(ui))
 	google := c.GoogleClientID != "" && c.AuthURL != ""
 	csp := contentPolicy(c.AuthURL, google)
-	cfg := clientConfig{AuthURL: strings.TrimRight(c.AuthURL, "/")}
+	cfg := clientConfig{AuthURL: strings.TrimRight(c.AuthURL, "/"), SiteAuth: strings.TrimRight(c.SiteAuth, "/")}
 	if google {
 		cfg.GoogleClientID = c.GoogleClientID
 	}

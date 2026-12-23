@@ -188,6 +188,9 @@ for want in '- -page-auth=https://auth.example.com' '- -public-url=https://conso
 done
 CDK=$(render "${DSK[@]}" --set console.enabled=true --set console.desk=true -s templates/console.yaml)
 grep -qF -- '- -desk=http://flyerbase-desk:8080' <<<"$CDK" || { echo "console.desk did not render -desk" >&2; exit 1; }
+if grep -qF -- '- -auth=' <<<"$CDK" || grep -qF -- '-page-site-auth' <<<"$DK"; then echo "site sign-in for the desk rendered while the console isn't public" >&2; exit 1; fi
+CDP=$(render "${DSK[@]}" --set console.enabled=true --set console.desk=true --set console.public.url=https://console.example --set console.public.issuer=https://id.example/realms/r -s templates/console.yaml -s templates/desk.yaml)
+[ "$(grep -cE -- '- -auth=http' <<<"$CDP")" = 2 ] && grep -qF -- '- -page-site-auth=/auth' <<<"$CDP" || { echo "a public console did not sign the desk's pages in" >&2; exit 1; }
 grep -qF 'prometheus.io/port: "9090"' <<<"$CDK" || { echo "the console's metrics must stay off its page port" >&2; exit 1; }
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=true --set console.desk=true >/dev/null 2>&1; then echo "console.desk rendered without desk.enabled" >&2; exit 1; fi
 if grep -qF 'flyerbase-desk' <<<"$OFF"; then echo "desk rendered while off" >&2; exit 1; fi
