@@ -39,9 +39,6 @@ import (
 	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/sandbox"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 func main() {
@@ -57,16 +54,9 @@ type config struct {
 	problems, protect               []string
 	repo                            checker.Repo
 	runner                          string
-	sandbox                         sandboxConfig
+	sandbox                         sandbox.Cluster // where -runner sandbox claims its pods
 	poll, retry                     time.Duration
 	once                            bool
-}
-
-// sandboxConfig is where -runner sandbox claims its pods.
-type sandboxConfig struct {
-	warmPool, namespace, kubecfg string
-	port                         int
-	readyTimeout                 time.Duration
 }
 
 func parse(args []string) (config, error) {
@@ -84,11 +74,11 @@ func parse(args []string) (config, error) {
 	fs.StringVar(&c.repo.Branch, "branch", "main", "the branch pull requests merge into, which hand-ins are checked against")
 	fs.StringVar(&c.repo.Dir, "mirror", filepath.Join(os.TempDir(), "flyerbase-checker", "mirror"), "directory for the repository's local mirror")
 	fs.StringVar(&c.runner, "runner", "", `where checks run: "sandbox", in fresh sandbox pods, or "local", in this process (local development only)`)
-	fs.StringVar(&c.sandbox.warmPool, "sandbox-warm-pool", "", "with -runner sandbox: the SandboxWarmPool of check executor pods to claim from")
-	fs.StringVar(&c.sandbox.namespace, "sandbox-namespace", "", "namespace of the warm pool and its claims (default: this pod's)")
-	fs.IntVar(&c.sandbox.port, "sandbox-port", 8888, "the check executor's port in its pod")
-	fs.DurationVar(&c.sandbox.readyTimeout, "sandbox-ready-timeout", 2*time.Minute, "how long to wait for a claimed pod")
-	fs.StringVar(&c.sandbox.kubecfg, "kubeconfig", "", "kubeconfig file for claiming pods (default: in-cluster config)")
+	fs.StringVar(&c.sandbox.WarmPool, "sandbox-warm-pool", "", "with -runner sandbox: the SandboxWarmPool of check executor pods to claim from")
+	fs.StringVar(&c.sandbox.Namespace, "sandbox-namespace", "", "namespace of the warm pool and its claims (default: this pod's)")
+	fs.IntVar(&c.sandbox.Port, "sandbox-port", 8888, "the check executor's port in its pod")
+	fs.DurationVar(&c.sandbox.ReadyTimeout, "sandbox-ready-timeout", 2*time.Minute, "how long to wait for a claimed pod")
+	fs.StringVar(&c.sandbox.Kubeconfig, "kubeconfig", "", "kubeconfig file for claiming pods (default: in-cluster config)")
 	fs.Func("protect", "a path no hand-in may change, as a glob such as problems/**; repeatable", func(s string) error {
 		c.protect = append(c.protect, s)
 		return nil
@@ -114,10 +104,10 @@ func parse(args []string) (config, error) {
 		return c, fmt.Errorf("-repository %q: want the https address of a repository", c.repo.URL)
 	case c.runner != "sandbox" && c.runner != "local":
 		return c, fmt.Errorf(`-runner %q: want "sandbox", or "local" for local development`, c.runner)
-	case c.runner == "sandbox" && c.sandbox.warmPool == "":
+	case c.runner == "sandbox" && c.sandbox.WarmPool == "":
 		return c, errors.New("-runner sandbox needs -sandbox-warm-pool, the warm pool of check executor pods")
-	case c.runner == "sandbox" && (c.sandbox.port <= 0 || c.sandbox.port > 65535 || c.sandbox.readyTimeout <= 0):
-		return c, fmt.Errorf("-sandbox-port %d and -sandbox-ready-timeout %s: want a port and a positive wait", c.sandbox.port, c.sandbox.readyTimeout)
+	case c.runner == "sandbox" && (c.sandbox.Port <= 0 || c.sandbox.Port > 65535 || c.sandbox.ReadyTimeout <= 0):
+		return c, fmt.Errorf("-sandbox-port %d and -sandbox-ready-timeout %s: want a port and a positive wait", c.sandbox.Port, c.sandbox.ReadyTimeout)
 	case c.authURL == "" && !c.trustHeader:
 		return c, errors.New("set -auth, the Auth API that gives the checker its workload token, or -trust-payload-header for local development")
 	case c.poll <= 0 || c.retry <= 0:
@@ -153,38 +143,15 @@ func runnerOf(c config) (checker.Runner, error) {
 		slog.Warn("the local runner runs each hand-in's code in this process, next to the checker's credentials: use it for local development only")
 		return checker.Local{Checker: problems.Checker{}}, nil
 	}
-	claims, err := c.sandbox.claims()
+	claims, err := c.sandbox.Claims()
+	if errors.Is(err, sandbox.ErrNoNamespace) {
+		return nil, fmt.Errorf("set -sandbox-namespace: %w", err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	slog.Info("checking in sandbox pods", "namespace", claims.Namespace, "warmPool", claims.WarmPool)
 	return &checker.Sandbox{Pods: claims}, nil
-}
-
-func (s sandboxConfig) claims() (*sandbox.Claims, error) {
-	var cfg *rest.Config
-	var err error
-	if s.kubecfg != "" {
-		cfg, err = clientcmd.BuildConfigFromFlags("", s.kubecfg)
-	} else {
-		cfg, err = rest.InClusterConfig()
-	}
-	if err != nil {
-		return nil, fmt.Errorf("kubernetes config: %w", err)
-	}
-	dyn, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return nil, err
-	}
-	ns := s.namespace
-	if ns == "" {
-		b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-		if err != nil {
-			return nil, errors.New("set -sandbox-namespace: not running in a pod")
-		}
-		ns = strings.TrimSpace(string(b))
-	}
-	return &sandbox.Claims{Client: dyn, Namespace: ns, WarmPool: s.warmPool, Port: s.port, ReadyTimeout: s.readyTimeout}, nil
 }
 
 // worker checks hand-ins with r, and writes lock cards with it too when

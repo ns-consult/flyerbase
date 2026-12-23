@@ -1,0 +1,174 @@
+package problems
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
+)
+
+func validProblem() Problem {
+	leases, attempts, budget := int64(MaxMaxLeases), int64(MaxMaxAttempts), int64(MaxBudget)
+	return Problem{
+		TypeMeta: v1alpha1.TypeMeta{APIVersion: APIVersion, Kind: KindProblem},
+		Metadata: v1alpha1.ObjectMeta{Name: "calc"},
+		Spec: ProblemSpec{
+			Title:       strings.Repeat("é", MaxTitle),
+			Description: strings.Repeat("é", MaxDescription),
+			Repository:  "https://git.example.com:8443/acme/calc.go",
+			Visibility:  VisibilityPublic,
+			HouseAgents: []string{"planner", "lock-assistant", "client:claude-code:bob"},
+			MaxLeases:   &leases, MaxAttempts: &attempts, Budget: &budget,
+		},
+	}
+}
+
+func problemBytes(t *testing.T, p Problem) []byte {
+	t.Helper()
+	b, err := yaml.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestParseProblem(t *testing.T) {
+	// Every limit is one a problem may reach.
+	want := validProblem()
+	if p, err := ParseProblem("problem.yaml", problemBytes(t, want)); err != nil || !reflect.DeepEqual(p, want) {
+		t.Fatalf("parsed %+v, %v", p, err)
+	}
+	one := int64(1)
+	want.Spec.MaxLeases, want.Spec.MaxAttempts, want.Spec.Budget = &one, &one, &one
+	if p, err := ParseProblem("problem.yaml", problemBytes(t, want)); err != nil || !reflect.DeepEqual(p, want) {
+		t.Fatalf("parsed %+v, %v", p, err)
+	}
+	// Only the name and the title are needed, and then members read it.
+	p, err := ParseProblem("problem.yaml", []byte("{apiVersion: flyerbase.dev/v1alpha1, kind: Problem, metadata: {name: calc}, spec: {title: Add}}"))
+	if err != nil || !reflect.DeepEqual(p.Spec, ProblemSpec{Title: "Add", Visibility: VisibilityMembers}) {
+		t.Fatalf("the least a problem says: %+v, %v", p, err)
+	}
+
+	zero, less := int64(0), int64(-1)
+	over := func(n int64) *int64 { n++; return &n }
+	for _, c := range []struct {
+		name, want string
+		edit       func(*Problem)
+	}{
+		{"a task's kind", "want apiVersion flyerbase.dev/v1alpha1 and kind Problem", func(p *Problem) { p.Kind = Kind }},
+		{"another API version", "want apiVersion", func(p *Problem) { p.APIVersion = "v1" }},
+		{"a bad name", "metadata.name", func(p *Problem) { p.Metadata.Name = "The Roadmap" }},
+		{"a long name", "metadata.name", func(p *Problem) { p.Metadata.Name = strings.Repeat("a", 64) }},
+		{"no title", "spec.title is required", func(p *Problem) { p.Spec.Title = "" }},
+		{"a long title", "spec.title is 121 characters: keep it to 120", func(p *Problem) { p.Spec.Title += "é" }},
+		{"a title of two lines", "must be one line", func(p *Problem) { p.Spec.Title = "Add\nnumbers" }},
+		{"a long description", "spec.description is 4001 characters: keep it to 4000", func(p *Problem) { p.Spec.Description += "é" }},
+		{"an http repository", "spec.repository", func(p *Problem) { p.Spec.Repository = "http://github.com/acme/app" }},
+		{"a repository with a query", "spec.repository", func(p *Problem) { p.Spec.Repository = "https://github.com/acme/app?x=1" }},
+		{"a long repository", "spec.repository", func(p *Problem) {
+			p.Spec.Repository = "https://github.com/" + strings.Repeat("a", MaxRepositoryURL-18)
+		}},
+		{"another visibility", "must be members or public", func(p *Problem) { p.Spec.Visibility = "secret" }},
+		{"no leases", "spec.maxLeases is 0: want 1 to 50, or leave it out", func(p *Problem) { p.Spec.MaxLeases = &zero }},
+		{"too many leases", "spec.maxLeases is 51", func(p *Problem) { p.Spec.MaxLeases = over(MaxMaxLeases) }},
+		{"no attempts", "spec.maxAttempts is 0: want 1 to 100", func(p *Problem) { p.Spec.MaxAttempts = &zero }},
+		{"too many attempts", "spec.maxAttempts is 101", func(p *Problem) { p.Spec.MaxAttempts = over(MaxMaxAttempts) }},
+		{"a budget of nothing", "spec.budget is 0: want 1 to 1000000000000, or leave it out", func(p *Problem) { p.Spec.Budget = &zero }},
+		{"a budget below nothing", "spec.budget is -1", func(p *Problem) { p.Spec.Budget = &less }},
+		{"too large a budget", "spec.budget is 1000000000001", func(p *Problem) { p.Spec.Budget = over(MaxBudget) }},
+		{"a house agent with a space", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{"the planner"} }},
+		{"a house agent with a long name", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{strings.Repeat("a", 129)} }},
+		{"a house agent twice", "spec.houseAgents names planner twice", func(p *Problem) { p.Spec.HouseAgents = []string{"planner", "lead", "planner"} }},
+	} {
+		p := validProblem()
+		c.edit(&p)
+		if got, err := ParseProblem("roadmap.yaml", problemBytes(t, p)); !errors.Is(err, ErrProblem) || !strings.Contains(err.Error(), "problem file roadmap.yaml: ") || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %+v, %v, want ErrProblem saying %q", c.name, got, err, c.want)
+		}
+	}
+	good := string(problemBytes(t, validProblem()))
+	for name, file := range map[string]string{
+		`unknown field "owner"`: good + "  owner: nora\n",
+		"NUL character":         good + "# \x00\n",
+		"isn't UTF-8 text":      good + "# \xff\n",
+		"it is 65537 bytes":     good + "#" + strings.Repeat("x", MaxProblemBytes-len(good)),
+	} {
+		if _, err := ParseProblem("problem.yaml", []byte(file)); !errors.Is(err, ErrProblem) || !strings.Contains(err.Error(), name) {
+			t.Errorf("want ErrProblem saying %q, got %v", name, err)
+		}
+	}
+	if _, err := ParseProblem("problem.yaml", []byte(good+"#"+strings.Repeat("x", MaxProblemBytes-len(good)-1))); err != nil {
+		t.Errorf("the largest file: %v", err)
+	}
+}
+
+func TestLoadProblem(t *testing.T) {
+	repo := t.TempDir()
+	write := func(dir string, b []byte) {
+		t.Helper()
+		d := filepath.Join(repo, "problems", dir)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, ProblemFile), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := problemBytes(t, validProblem())
+	write("calc", b)
+	write("maths", b)
+	write("bad", []byte("spec: {}\n"))
+	if p, raw, err := LoadProblem(repo, "calc"); err != nil || p.Metadata.Name != "calc" || string(raw) != string(b) {
+		t.Fatalf("loaded %+v, %q, %v", p, raw, err)
+	}
+	for problem, want := range map[string]string{
+		"maths":   `names problem "calc", but its directory says "maths"`,
+		"bad":     "want apiVersion",
+		"../calc": `"../calc" is not a problem's name`,
+		"":        `"" is not a problem's name`,
+
+		strings.Repeat("a", 64): "is not a problem's name",
+	} {
+		if _, _, err := LoadProblem(repo, problem); !errors.Is(err, ErrProblem) || !strings.Contains(err.Error(), want) {
+			t.Errorf("problem %q: %v, want ErrProblem saying %q", problem, err, want)
+		}
+	}
+	if _, _, err := LoadProblem(repo, "none"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("no file: %v", err)
+	}
+}
+
+// This repository's own problems, which problems-publish.yml puts on the
+// public desk, are ones the desk takes.
+func TestThisRepositorysProblems(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	dirs, err := os.ReadDir(filepath.Join(repo, TasksDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dirs {
+		if _, _, err := LoadProblem(repo, d.Name()); err != nil {
+			t.Error(err)
+		}
+		tasks, err := TaskDirs(repo, d.Name())
+		if err != nil {
+			t.Error(err)
+		}
+		for _, task := range tasks {
+			l, err := LoadTaskDir(repo, task)
+			if err == nil {
+				_, _, err = l.Version()
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	}
+}

@@ -846,6 +846,35 @@ func TestWriteFiles(t *testing.T) {
 	}
 }
 
+// A spec loads the same from its document as from a lock assistant's
+// review, whose files are strings.
+func TestLoadSpec(t *testing.T) {
+	body := specBody("t1", "")
+	review := map[string]string{"tests/double_test.go": lockedTest}
+	for name, files := range map[string]any{"a document": map[string]any{"tests/double_test.go": lockedTest}, "a review": review} {
+		dir := filepath.Join(t.TempDir(), "spec")
+		spec, err := LoadSpec(dir, body, files)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if spec.SHA256 != sha(body) || spec.Metadata.Name != "t1" || spec.Dir != dir {
+			t.Errorf("%s: %+v", name, spec)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "tests", "double_test.go")); err != nil || string(b) != lockedTest {
+			t.Errorf("%s: %q, %v", name, b, err)
+		}
+	}
+	if len(review) != 1 {
+		t.Errorf("the review's files are now %v", review)
+	}
+	if _, err := LoadSpec(t.TempDir(), "kind: Other\n", nil); err == nil || !strings.Contains(err.Error(), "it doesn't load: ") {
+		t.Errorf("a file that isn't a spec: %v", err)
+	}
+	if _, err := LoadSpec(t.TempDir(), body, map[string]string{"../x_test.go": "x"}); err == nil || !strings.Contains(err.Error(), "outside its directory") {
+		t.Errorf("a file outside: %v", err)
+	}
+}
+
 // A verdict too big for its document keeps what didn't pass.
 func TestCompactJSON(t *testing.T) {
 	v := &problems.Verdict{Task: "t1", Gates: []problems.Gate{{Name: "must-pass"}}}

@@ -16,13 +16,21 @@ RUN go mod download
 COPY . .
 ENV CGO_ENABLED=0 GOOS=linux
 RUN go build -trimpath -o /out/ ./cmd/flyerbase-checker ./cmd/flyerbase-check-exec
+# A test fixture in a dependency: a program built with Go 1.17, which the
+# image scan rightly calls full of holes. No check runs it.
+RUN chmod -R u+w /go/pkg/mod/github.com/in-toto && \
+    find /go/pkg/mod/github.com/in-toto -path '*/test/data/helloworld' -delete
 
-FROM golang:1.27
+# Alpine: the Debian image also carries curl, perl, python and ssh, which
+# checks don't use and whose holes would block the image. It has no C
+# compiler, so checks build with cgo off, like the services.
+FROM golang:1.27-alpine
+RUN apk add --no-cache git
 # The modules checks build with, readable by everyone and written by no one.
 COPY --from=build /go/pkg/mod /go/pkg/mod
 COPY --from=build /out/flyerbase-checker /out/flyerbase-check-exec /usr/local/bin/
-RUN useradd --uid 65532 --user-group --no-create-home --home-dir /work checker && \
-    mkdir /work && chown checker:checker /work
+RUN addgroup -g 65532 checker && adduser -D -H -u 65532 -G checker -h /work checker && \
+    mkdir -p /work && chown checker:checker /work
 # Checks never download, and use the Go they find. HOME and the build
 # cache go on the writable volume.
 ENV GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local HOME=/work GOCACHE=/work/.cache/go-build

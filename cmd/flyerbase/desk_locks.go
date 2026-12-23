@@ -295,14 +295,7 @@ func (d *deskCLI) confirm(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !*yes && d.tokenFromStdin(*tokenFile) {
-		return errors.New("your token would come from stdin, where confirm asks before it locks: give it with -token-file or $FLYERBASE_TOKEN, or pass -yes")
-	}
-	token, err := d.secret(*tokenFile, "FLYERBASE_TOKEN", "Flyerbase token")
-	if err != nil {
-		return err
-	}
-	person, err := personOf(token)
+	token, person, err := d.ownToken("confirm", *tokenFile, *yes)
 	if err != nil {
 		return err
 	}
@@ -494,9 +487,24 @@ func (d *deskCLI) ask(prompt string) (bool, error) {
 	return a == "y" || a == "yes", nil
 }
 
+// ownToken reads the person's own token for a command that acts as them,
+// and asks them on stdin first unless yes is set, and says who they are.
+func (d *deskCLI) ownToken(cmd, file string, yes bool) (token, person string, err error) {
+	if !yes && d.tokenFromStdin(file) {
+		return "", "", fmt.Errorf("your token would come from stdin, where %s asks before it acts: give it with -token-file or $FLYERBASE_TOKEN, or pass -yes", cmd)
+	}
+	if token, err = d.secret(file, "FLYERBASE_TOKEN", "Flyerbase token"); err != nil {
+		return "", "", err
+	}
+	if person, err = personOf(token); err != nil {
+		return "", "", err
+	}
+	return token, person, nil
+}
+
 // personOf reads whom a person's own token names, without checking it,
 // which the desk does. Any token but a person's is refused here, before it
-// goes anywhere: locking is a person's act.
+// goes anywhere: locking a spec and opening a problem are a person's acts.
 func personOf(token string) (string, error) {
 	var cl struct {
 		Sub  string `json:"sub"`
@@ -514,7 +522,7 @@ func personOf(token string) (string, error) {
 		return "", fmt.Errorf("your Flyerbase token: %w", err)
 	}
 	if cl.Kind != "" && cl.Kind != auth.KindUser || strings.HasPrefix(cl.Sub, auth.ClientPrefix) {
-		return "", fmt.Errorf("that is a token for %s, and only a person locks a spec: confirm takes your own Flyerbase token, not your agent's",
+		return "", fmt.Errorf("that is a token for %s, and only a person does this: it takes your own Flyerbase token, not your agent's",
 			cmpOr(printable(cl.Kind, false), "an agent"))
 	}
 	if cl.Sub == "" {
@@ -530,7 +538,7 @@ func (d *deskCLI) callAs(ctx context.Context, endpoint, token, tool string, in, 
 	switch {
 	case bt.unauthorized.Load():
 		return fmt.Errorf("the desk refused your token, which may have lapsed: get a fresh one and try again (%w)", err)
-	case tool == desk.ToolConfirm && err != nil && !errors.Is(err, errDeskRefused) && strings.Contains(err.Error(), "unknown tool"):
+	case (tool == desk.ToolConfirm || tool == desk.ToolOpen) && err != nil && !errors.Is(err, errDeskRefused) && strings.Contains(err.Error(), "unknown tool"):
 		return fmt.Errorf("the desk offers %s only to a person signed in as themselves, and took this token for someone else's (%w)", tool, err)
 	}
 	return err

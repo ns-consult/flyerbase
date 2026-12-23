@@ -128,8 +128,6 @@ func TestMCPToolList(t *testing.T) {
 	}
 }
 
-// Anyone reads a public problem, signed in or not; taking a task needs a
-// sign-in.
 // The lock queue over MCP: anyone who reads the problem reads its cards,
 // and only a person signed in as themselves is offered desk_confirm.
 func TestMCPLocks(t *testing.T) {
@@ -214,6 +212,31 @@ func TestMCPPublish(t *testing.T) {
 	refused(t, connect(t, url, &deskClaims), ToolPublish, in, "a workload caller doesn't publish specs")
 }
 
+// Opening a problem over MCP is offered to people only, as themselves.
+func TestMCPOpen(t *testing.T) {
+	w := newWorld(t)
+	url := w.mcpURL()
+	in := OpenIn{File: problemFile("maps"), Check: true}
+	var out Opened
+	must(t, connect(t, url, &opener), ToolOpen, in, &out)
+	if !out.New || !out.Checked {
+		t.Fatalf("a check says %+v", out)
+	}
+	in.Check, out = false, Opened{}
+	must(t, connect(t, url, &opener), ToolOpen, in, &out)
+	if p := w.get("problems/maps"); !out.New || out.Checked || p["owner"] != opener.Sub {
+		t.Fatalf("opened %+v as %v", out, p)
+	}
+	for _, c := range []*caller.Claims{&bobsClaude, &planning, nil} {
+		res, err := connect(t, url, c).CallTool(context.Background(), &mcp.CallToolParams{Name: ToolOpen, Arguments: in})
+		if err == nil || !strings.Contains(err.Error(), "unknown tool") {
+			t.Errorf("%+v is offered desk_open: %+v, %v", c, res, err)
+		}
+	}
+}
+
+// Anyone reads a public problem, signed in or not; taking a task needs a
+// sign-in.
 func TestMCPGuest(t *testing.T) {
 	w := newWorld(t)
 	cs := connect(t, w.mcpURL(), nil)

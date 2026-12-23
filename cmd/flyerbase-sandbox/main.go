@@ -20,13 +20,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
-
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/ns-consult/flyerbase/internal/sandbox"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -123,28 +118,13 @@ func (c config) backend() (sandbox.Backend, error) {
 		slog.Warn("programs run on an executor that is not isolated; use this for local development only", "executor", c.executor)
 		return sandbox.Executor{URL: c.executor}, nil
 	}
-	var cfg *rest.Config
-	var err error
-	if c.kubecfg != "" {
-		cfg, err = clientcmd.BuildConfigFromFlags("", c.kubecfg)
-	} else {
-		cfg, err = rest.InClusterConfig()
+	claims, err := sandbox.Cluster{Kubeconfig: c.kubecfg, Namespace: c.namespace, WarmPool: c.warmPool, ReadyTimeout: c.readyTimeout}.Claims()
+	if errors.Is(err, sandbox.ErrNoNamespace) {
+		return nil, fmt.Errorf("set -namespace: %w", err)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("kubernetes config: %w", err)
-	}
-	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	ns := c.namespace
-	if ns == "" {
-		b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-		if err != nil {
-			return nil, errors.New("set -namespace: not running in a pod")
-		}
-		ns = strings.TrimSpace(string(b))
-	}
-	slog.Info("claiming sandboxes", "namespace", ns, "warmPool", c.warmPool)
-	return &sandbox.Claims{Client: dyn, Namespace: ns, WarmPool: c.warmPool, ReadyTimeout: c.readyTimeout}, nil
+	slog.Info("claiming sandboxes", "namespace", claims.Namespace, "warmPool", claims.WarmPool)
+	return claims, nil
 }
