@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -83,7 +84,7 @@ func (a *Anthropic) Complete(ctx context.Context, m v1alpha1.ModelSpec, r Reques
 		}
 	}
 
-	res, err := a.Client.Messages.New(ctx, p)
+	res, err := a.send(ctx, p)
 	if err != nil {
 		return Response{}, err
 	}
@@ -98,4 +99,28 @@ func (a *Anthropic) Complete(ctx context.Context, m v1alpha1.ModelSpec, r Reques
 		}
 	}
 	return out, nil
+}
+
+// send streams the answer and returns it whole. The SDK refuses a call that
+// doesn't stream when its MaxTokens could take longer than 10 minutes.
+func (a *Anthropic) send(ctx context.Context, p anthropic.MessageNewParams) (*anthropic.Message, error) {
+	stream := a.Client.Messages.NewStreaming(ctx, p)
+	defer func() { _ = stream.Close() }()
+	var res anthropic.Message
+	whole := false
+	for stream.Next() {
+		ev := stream.Current()
+		if err := res.Accumulate(ev); err != nil {
+			return nil, fmt.Errorf("claude: %w", err)
+		}
+		whole = whole || ev.Type == "message_stop"
+	}
+	if err := stream.Err(); err != nil {
+		return nil, err
+	}
+	// A connection that closes early ends the stream without an error.
+	if !whole {
+		return nil, fmt.Errorf("claude: the answer broke off before its end: %w", io.ErrUnexpectedEOF)
+	}
+	return &res, nil
 }
