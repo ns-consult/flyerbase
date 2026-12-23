@@ -34,6 +34,9 @@ type Worker struct {
 	// Identity, if set, erases a user's identity: userDeleted, then the
 	// earlier identity events and provider links.
 	Identity *auth.Directory
+	// Upstreams delete the user from upstream providers (Keycloak realms)
+	// before their links are scrubbed.
+	Upstreams []*auth.KeycloakAdmin
 	// StorageWait bounds the wait for storage stream readers (default 1m).
 	StorageWait time.Duration
 	// Window is the time until completeBy (default Window).
@@ -164,11 +167,11 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 		done.Objects = n
 	}
 	if p.User != "" && w.Identity != nil {
-		r, err := w.Identity.EraseUser(ctx, p.User, origin, w.storageWait())
+		r, err := w.Identity.EraseUser(ctx, p.User, origin, w.storageWait(), w.Upstreams...)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("identity: %w", err))
 		}
-		done.Identity = r.Removed
+		done.Identity, done.UpstreamUsers = r.Removed, r.Upstream
 	}
 	if p.User != "" {
 		n, err := w.Eraser.EraseAgentSessions(ctx, p.User)
@@ -193,8 +196,8 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 	if len(p.Objects) > 0 && w.Storage == nil {
 		done.Residuals = append(done.Residuals, fmt.Sprintf("%d storage objects (#292)", len(p.Objects)))
 	}
-	if p.User != "" {
-		done.Residuals = append(done.Residuals, "the upstream identity provider's user (Keycloak, #293)")
+	if p.User != "" && len(w.Upstreams) == 0 {
+		done.Residuals = append(done.Residuals, "the upstream identity provider's user (no Keycloak admin client set)")
 	}
 	if len(p.Unmapped) > 0 {
 		// Collection names, which name no person.

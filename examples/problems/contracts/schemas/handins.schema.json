@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "specHash",
+    "patch"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "specHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "patch": {
+      "type": "string"
+    },
+    "author": {
+      "type": "string"
+    },
+    "agent": {
+      "type": "string"
+    },
+    "verified": {
+      "type": "boolean"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

@@ -231,6 +231,14 @@ archive:
   # storage).
   erasure:
     enabled: false
+    # Delete erased users from a Keycloak realm too (docs/erasure.md,
+    # "Identity"). issuer is https://{host}/realms/{realm}; clientSecret
+    # names a Secret with key client-secret for clientID, a confidential
+    # client whose service account has realm-management manage-users.
+    keycloak:
+      issuer: ""
+      clientID: flyerbase-erasure
+      clientSecret: ""
   # Each empty field falls back to storage.s3.
   s3:
     endpoint: ""

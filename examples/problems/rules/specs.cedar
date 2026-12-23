@@ -1,0 +1,68 @@
+// Specs: versions of a task's tests. Create-only, so a spec someone has
+// locked cannot be edited; a new version is a new spec and needs its own lock.
+
+@id("spec-read")
+permit (
+  principal is User,
+  action in [Action::"get", Action::"list"],
+  resource is Spec
+)
+when {
+  resource.problem.owner == principal || resource.problem.members.contains(principal)
+};
+
+// A member writes a spec under their own name, for an open task of the
+// same problem.
+@id("spec-create-member")
+permit (
+  principal is User,
+  action == Action::"create",
+  resource is Spec
+)
+when {
+  (resource.problem.owner == principal || resource.problem.members.contains(principal)) &&
+  resource has writer && resource.writer == principal &&
+  resource.task.problem == resource.problem && resource.task.status == "open"
+};
+
+// An agent drafts a spec and names itself on it. For a person, that
+// person must be the writer (spec-create-member applies to them too). A
+// house agent's spec has no writer.
+@id("agent-create-spec")
+permit (
+  principal is Agent,
+  action == Action::"create",
+  resource is Spec
+)
+when {
+  principal.scopes.contains("problems:spec") &&
+  resource has agent && resource.agent == principal &&
+  resource.task.problem == resource.problem && resource.task.status == "open" &&
+  (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+};
+
+@id("house-agent-spec-has-no-writer")
+forbid (
+  principal is Agent,
+  action == Action::"create",
+  resource is Spec
+)
+when { !(principal has onBehalfOf) && resource has writer };
+
+@id("agent-read-spec")
+permit (
+  principal is Agent,
+  action in [Action::"get", Action::"list"],
+  resource is Spec
+)
+when {
+  principal.scopes.contains("problems:read") &&
+  (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+};
+
+@id("spec-immutable")
+forbid (
+  principal,
+  action in [Action::"update", Action::"delete"],
+  resource is Spec
+);

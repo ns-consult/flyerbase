@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: locks }
+spec:
+  owner: problems
+  schema: { ref: schemas/locks.schema.json, compatibility: backward }
+  storage:
+    collection: locks
+    entityType: Lock
+    indexes:
+      - [task, createdAt desc]
+  serving: { api: true }
+  governance: { rules: ../rules/locks.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

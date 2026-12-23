@@ -824,6 +824,16 @@
           },
           "version": {
             "$ref": "#/components/schemas/Version"
+          },
+          "createTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document was created (its create event's time). Absent when not known."
+          },
+          "updateTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document last changed (its last event's time)."
           }
         }
       },
@@ -854,6 +864,11 @@
             "type": "array",
             "items": {},
             "description": "Each transform's result, in order: the field's new value, or null for arrayUnion and arrayRemove."
+          },
+          "updateTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The write's commit time, its event's time."
           }
         }
       },
@@ -1211,6 +1226,16 @@
             "minimum": 0,
             "maximum": 2,
             "description": "Cosine distance to the text: 0 is the same direction."
+          },
+          "createTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document was created (its create event's time). Absent when not known."
+          },
+          "updateTime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the document last changed (its last event's time)."
           }
         },
         "description": "A document with its distance to the search text."

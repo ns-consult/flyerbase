@@ -204,6 +204,15 @@ The web SDK calls it as `collection("events").search(text, {limit})`.
 The index follows the log on its own. `minVersion` waits for the projection
 like a query does, but a document written moments ago may not be indexed yet.
 
+## Times
+
+Documents carry `createTime` and `updateTime`, the times of the events that
+created and last changed them, in RFC 3339 with microseconds. Every write's
+result has `updateTime`, its commit time, and realtime changes carry both.
+`createTime` is absent when the projection started after the document was
+created (a projection rebuilt from a compacted log, or rows from before these
+columns existed, until their next write).
+
 ## Batches and transactions
 
 ```json
