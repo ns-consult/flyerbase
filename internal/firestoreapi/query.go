@@ -10,6 +10,8 @@ import (
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 const nameField = "__name__"
@@ -46,6 +48,9 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 		return p, status.Error(codes.InvalidArgument, "a query reads exactly one collection")
 	}
 	base := relPath(parent)
+	if id := from[0].GetCollectionId(); reservedID(id) {
+		return p, status.Errorf(codes.InvalidArgument, "collection id %q is invalid because it is reserved", id)
+	}
 	if from[0].GetAllDescendants() {
 		if base != "" {
 			return p, status.Error(codes.Unimplemented, "collection group queries under a document are not supported")
@@ -67,6 +72,9 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 		}
 		p.q.OrderBy = append(p.q.OrderBy, fbOrder{Field: f, Direction: dir})
 	}
+	if err := checkKeyUse(sq); err != nil {
+		return p, err
+	}
 	if c := sq.GetStartAt(); c != nil {
 		tok, err := cursor(c, p.orders, p.q, db)
 		if err != nil {
@@ -85,6 +93,50 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	p.offset = int(sq.GetOffset())
 	p.sel = sq.GetSelect()
 	return p, nil
+}
+
+// reservedID reports whether a collection id is one Firestore keeps for
+// itself: __anything__.
+func reservedID(id string) bool {
+	return len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
+}
+
+// checkKeyUse refuses the uses of the document ID that Firestore refuses,
+// in its words, which apps and the SDKs' tests match on: an order after the
+// document ID, and an equality on it beside inequalities on other fields.
+func checkKeyUse(sq *pb.StructuredQuery) error {
+	orders := sq.GetOrderBy()
+	for i, o := range orders {
+		if fieldPath(o.GetField().GetFieldPath()) == nameField && i != len(orders)-1 {
+			return status.Error(codes.InvalidArgument, "order by clause cannot contain more fields after the key")
+		}
+	}
+	keyEqual, keyInequality, otherInequality := false, false, false
+	var walk func(f *pb.StructuredQuery_Filter)
+	walk = func(f *pb.StructuredQuery_Filter) {
+		switch x := f.GetFilterType().(type) {
+		case *pb.StructuredQuery_Filter_CompositeFilter:
+			for _, sub := range x.CompositeFilter.GetFilters() {
+				walk(sub)
+			}
+		case *pb.StructuredQuery_Filter_FieldFilter:
+			key := fieldPath(x.FieldFilter.GetField().GetFieldPath()) == nameField
+			switch x.FieldFilter.GetOp() {
+			case pb.StructuredQuery_FieldFilter_EQUAL:
+				keyEqual = keyEqual || key
+			case pb.StructuredQuery_FieldFilter_LESS_THAN, pb.StructuredQuery_FieldFilter_LESS_THAN_OR_EQUAL,
+				pb.StructuredQuery_FieldFilter_GREATER_THAN, pb.StructuredQuery_FieldFilter_GREATER_THAN_OR_EQUAL,
+				pb.StructuredQuery_FieldFilter_NOT_EQUAL, pb.StructuredQuery_FieldFilter_NOT_IN:
+				keyInequality = keyInequality || key
+				otherInequality = otherInequality || !key
+			}
+		}
+	}
+	walk(sq.GetWhere())
+	if keyEqual && otherInequality && !keyInequality {
+		return status.Error(codes.InvalidArgument, "Equality on key is not allowed if there are other inequality fields and key does not appear in inequalities.")
+	}
+	return nil
 }
 
 func addFilter(q *fbQuery, f *pb.StructuredQuery_Filter, db string) error {
@@ -426,6 +478,9 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 	p, err := buildQuery(r.GetParent(), aq.GetStructuredQuery())
 	if err != nil {
 		return err
+	}
+	if n := len(aq.GetAggregations()); n > query.MaxAggregations {
+		return status.Errorf(codes.InvalidArgument, "the maximum number of aggregations allowed in an aggregation query is %d. Received: %d", query.MaxAggregations, n)
 	}
 	if p.end == nil && p.offset == 0 {
 		return s.aggregateInDB(st, p, aq.GetAggregations())

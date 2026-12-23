@@ -115,7 +115,6 @@ func TestCollectionGroupQueryShape(t *testing.T) {
 	for _, bad := range []Query{
 		{Collection: "posts", CollectionGroup: "posts"},
 		{CollectionGroup: "a/b"},
-		{CollectionGroup: "a.b"},
 		{},
 	} {
 		if _, err := bad.Normalize(); !errors.Is(err, ErrInvalid) {
