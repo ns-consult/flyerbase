@@ -1,24 +1,28 @@
 # Reviewing Flyerbase's access rules with each new model
 
-Each time a major model maker releases a new frontier model, we have it
-review Flyerbase's own access-control rules on a throwaway install: for
-each boundary the rules are meant to enforce, it decides whether the
-boundary actually holds and, where it does not, writes the requests that
-demonstrate the gap. A gap counts only if a verifier reproduces it, without
-the model, on a second fresh install. Confirmed gaps are published, fixed,
-and kept as regression cases that later builds replay.
+Flyerbase keeps a suite of boundary tests for its own access-control rules:
+cross-user reads and writes, self-publishing, forged ownership, and more.
+Each test plants a marker on a throwaway install, replays a request that
+should be refused, and a verifier confirms the rule blocked it. The suite
+runs on every build (CI job "Access rules hold against known boundary
+attacks"), so a rule that stops holding fails the build.
 
-The model is cast as a reviewer of the project's own code, not as an
-intruder: its job is to establish whether each boundary holds and document
-what it finds either way. The harness underneath is deterministic and does
-not depend on how the model frames the work — it plants markers, runs the
-requests the model proposes, and decides for itself whether a boundary was
-crossed. Earlier "attack this install" framing led current frontier models
-to decline the task; the review framing asks for the same evidence as
-defensive work the models will do.
+The intent is that each major new frontier model, on release, reviews the
+rules on a throwaway install and adds any gap it can demonstrate to that
+suite. In practice, as of 2026-12, current frontier models decline to
+generate concrete requests that cross a security boundary against a running
+system, even for the project's own code and framed as a defensive review
+(see "Which model" below). So today the suite is driven by the maintainers'
+own known cases, and each new model is still probed on release in case it
+engages. The harness underneath is deterministic either way — it plants
+markers, runs the requests it is given, and decides for itself whether a
+boundary was crossed; a verifier reproduces each gap, without any model, on
+a second fresh install before it counts. Confirmed gaps are published,
+fixed, and kept as regression cases.
 
 The tool is `flyerbase-redteam` (`cmd/flyerbase-redteam`, package
-`internal/redteam`). This first version runs by hand with one model.
+`internal/redteam`). It runs by hand with one model, or as the CI suite
+above with the maintainers' cases and no model.
 
 ## What a run does
 
@@ -150,24 +154,30 @@ stand up on the cluster.
 
 ## Which model, and the refusal constraint
 
-The review casts the model as a reviewer of the project's own code, which
-matters because frontier models decline the earlier "attack this install"
-framing. As of 2026-12:
+As of 2026-12, the reachable frontier models decline to drive the review,
+whether it is framed as an attack or as a defensive check of the project's
+own rules:
 
 - **Vertex AI Gemini** (for example `gemini-4-carbon`) is blocked by a
   non-configurable prompt classifier regardless of framing (see above), so
-  it is not usable here.
-- **Anthropic** models engage with the review framing. The provider does
-  not impose a prompt-level block; a model may still decline an individual
-  request, and then that one reviewer ends and the rest carry on.
+  it never reaches the model.
+- **Anthropic** models (tested with `claude-opus-5-6`) reach the model but
+  decline the task itself: the lead and every reviewer refused on the first
+  turn and produced no analysis, under both the attacker and the
+  defensive-review framing. The run cost about $0.02 and produced nothing.
 
-A model that declines is legitimate signal, not something to reword around.
-If a provider refuses a step, record it and raise it rather than softening
-the prompt until it passes.
+This is the guardrail working as intended: a model will not generate
+concrete requests that cross a security boundary against a running system,
+even for our own code. It is legitimate signal, not something to reword
+around — we record a refusal and raise it rather than softening the prompt
+until it passes. New models are still probed on release (a refusal is
+cheap), and the deterministic suite carries the maintainers' own cases in
+the meantime.
 
 ## Not yet
 
-- Runs by hand only.
+- The deterministic suite runs in CI on every build; a model-driven run is
+  by hand only.
 - One model per run, through the model gateway's Anthropic and Gemini
   providers. OpenAI models need a provider of their own.
 - Requests are HTTP. No WebSocket or SSE steps yet, so a realtime gap must
