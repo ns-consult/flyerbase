@@ -1,0 +1,820 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"text/tabwriter"
+	"time"
+	"unicode"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/term"
+
+	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/version"
+)
+
+const deskUsage = `usage: flyerbase desk <command> [flags]
+
+Sign your own agent in to a shared problems desk, connect Claude Code to
+it, and work its tasks from a terminal. See docs/problems.md.
+
+Signing in:
+  login      sign your agent in, and keep its tokens on this machine
+  status     say which agent is signed in, to which desk, and until when
+  headers    print the agent's Authorization header as JSON, for Claude
+             Code's headersHelper; the token is renewed first when it
+             lapses within a minute
+  token      print the agent's access token alone, renewed the same way
+  mcp-json   print the desk's MCP server entry for Claude Code
+  logout     forget the agent's tokens
+
+Working tasks, through the desk's MCP tools:
+  problems   list the problems you can see
+  brief      -problem P -task T: print a task's brief
+  next       -problem P: take a task, and print its lease and its brief
+  heartbeat  -task T [-note TEXT]: keep your lease, saying what you're doing
+  handin     -task T -pr URL [-note TEXT]: hand the task in
+  release    -task T -why REASON [-note TEXT]: give the task back; REASON is
+             spec_seems_wrong, needs_other_task, too_big, out_of_time or other
+
+login flags:
+  -desk URL                 the desk, as its base URL or its /mcp endpoint (required)
+  -auth URL                 the Auth API (required)
+  -client NAME              the client you run (default claude-code)
+  -model NAME               the model your agent runs, recorded as its revision
+  -scope LIST               the scopes to ask for (default: the client's grant)
+  -token-file FILE          read your own Flyerbase token from FILE, - for
+                            stdin (default: $FLYERBASE_TOKEN, else stdin,
+                            asked for without echo on a terminal)
+  -refresh-token-file FILE  sign in with an agent refresh token that an app
+                            gave you, instead of your own token
+
+Every command takes -config FILE, where the tokens are kept (default
+$FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
+directory), written readable by you alone. The task commands take -json to
+print the tool's answer as JSON, and -guest URL to read a desk's public
+problems without signing in.
+
+Connect Claude Code with:
+  claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"
+
+Claude Code then runs "flyerbase desk headers" for each connection, and
+again when the desk answers 401, so the agent's short tokens renew
+themselves. headers gives the token to no server but the desk the agent
+signed in to.
+
+Exit status 0 means done, 3 that the desk refused (no task is ready, say,
+or the lease lapsed), and 1 anything else.`
+
+// errDeskRefused is returned when a desk tool refuses; main exits 3.
+var errDeskRefused = errors.New("the desk refused")
+
+// errDeskSignedOut is returned when no agent is signed in.
+var errDeskSignedOut = errors.New("no agent is signed in")
+
+// deskRefreshMargin is how close to its expiry a saved token is renewed.
+// Claude Code runs the headers helper again after a 401, by when the token
+// has lapsed on this machine's clock too, unless the clocks are further
+// apart than this.
+const deskRefreshMargin = time.Minute
+
+// deskConfig is a signed-in agent, as kept on its person's machine.
+type deskConfig struct {
+	// Desk is the desk's MCP endpoint, Auth the Auth API.
+	Desk string `json:"desk"`
+	Auth string `json:"auth"`
+	// Agent is the agent, client:{client}:{uid}, and Person whom it acts
+	// for. Model is the revision the person declared.
+	Agent  string `json:"agent"`
+	Person string `json:"person"`
+	Model  string `json:"model,omitempty"`
+	Scope  string `json:"scope,omitempty"`
+
+	AccessToken  string    `json:"accessToken"`
+	ExpiresAt    time.Time `json:"expiresAt"`
+	RefreshToken string    `json:"refreshToken"`
+}
+
+// take keeps a token the Auth API gave, after checking that it is a client
+// agent's: a person's own refresh token would get a user token back, which
+// has all of the person's authority and isn't for agents.
+func (c *deskConfig) take(t *auth.Token, now time.Time) error {
+	var cl struct {
+		Sub   string       `json:"sub"`
+		Kind  string       `json:"kind"`
+		OBO   string       `json:"obo"`
+		Rev   string       `json:"agent_revision"`
+		Scope string       `json:"scope"`
+		Exp   *json.Number `json:"exp"`
+	}
+	parts := strings.Split(t.AccessToken, ".")
+	if len(parts) != 3 {
+		return errors.New("the Auth API's token isn't a JWT")
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err == nil {
+		err = json.Unmarshal(b, &cl)
+	}
+	if err != nil {
+		return fmt.Errorf("the Auth API's token: %w", err)
+	}
+	if cl.Kind != auth.KindAgent || !strings.HasPrefix(cl.Sub, auth.ClientPrefix) || cl.OBO == "" {
+		return errors.New("the Auth API gave a token that isn't a client agent's: sign in with your own token, or with an agent refresh token")
+	}
+	if t.RefreshToken == "" {
+		return errors.New("the Auth API gave no refresh token")
+	}
+	c.Agent, c.Person, c.Model, c.Scope = cl.Sub, cl.OBO, cl.Rev, cmpOr(t.Scope, cl.Scope)
+	c.AccessToken, c.RefreshToken = t.AccessToken, t.RefreshToken
+	switch {
+	case t.ExpiresIn > 0:
+		c.ExpiresAt = now.Add(time.Duration(t.ExpiresIn) * time.Second)
+	case cl.Exp != nil:
+		s, err := cl.Exp.Int64()
+		if err != nil {
+			return fmt.Errorf("the Auth API's token: exp %s", *cl.Exp)
+		}
+		c.ExpiresAt = time.Unix(s, 0)
+	default:
+		return errors.New("the Auth API's token has no expiry")
+	}
+	return nil
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// deskCLI runs the desk commands. Tests set its clock and environment.
+type deskCLI struct {
+	stdin          io.Reader
+	stdout, stderr io.Writer
+	transport      http.RoundTripper
+	now            func() time.Time
+	getenv         func(string) string
+}
+
+func deskCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	d := &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, getenv: os.Getenv}
+	return d.run(args)
+}
+
+func (d *deskCLI) run(args []string) error {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(d.stderr, deskUsage)
+		return errors.New("want a command, such as login")
+	}
+	switch cmd, rest := args[0], args[1:]; cmd {
+	case "login":
+		return d.login(rest)
+	case "status":
+		return d.status(rest)
+	case "headers", "token":
+		return d.token(cmd, rest)
+	case "mcp-json":
+		return d.mcpJSON(rest)
+	case "logout":
+		return d.logout(rest)
+	case "problems", "brief", "next", "heartbeat", "handin", "release":
+		return d.tool(cmd, rest)
+	case "help", "-h", "-help", "--help":
+		_, _ = fmt.Fprintln(d.stdout, deskUsage)
+		return nil
+	default:
+		_, _ = fmt.Fprintln(d.stderr, deskUsage)
+		return fmt.Errorf("unknown command %q", cmd)
+	}
+}
+
+// flags starts a command's flag set, with -config.
+func (d *deskCLI) flags(name string) (*flag.FlagSet, *string) {
+	fs := flag.NewFlagSet("desk "+name, flag.ContinueOnError)
+	fs.SetOutput(d.stderr)
+	fs.Usage = func() { _, _ = fmt.Fprintln(d.stderr, deskUsage) }
+	return fs, fs.String("config", "", "where the agent's tokens are kept")
+}
+
+func parseNoArgs(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	return nil
+}
+
+// configPath is where the agent's tokens are kept, and whether that is the
+// default place.
+func (d *deskCLI) configPath(flagged string) (string, bool, error) {
+	if p := cmpOr(flagged, d.getenv("FLYERBASE_DESK_CONFIG")); p != "" {
+		abs, err := filepath.Abs(p)
+		return abs, false, err
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", false, fmt.Errorf("no user config directory (%w): name a file with -config", err)
+	}
+	return filepath.Join(dir, "flyerbase", "desk.json"), true, nil
+}
+
+func loadDeskConfig(path string) (*deskConfig, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w here (%s): run flyerbase desk login", errDeskSignedOut, path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var c deskConfig
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if c.Desk == "" || c.Auth == "" || c.RefreshToken == "" {
+		return nil, fmt.Errorf("%w: %s is missing the desk, the Auth API or the refresh token; sign in again", errDeskSignedOut, path)
+	}
+	return &c, nil
+}
+
+// saveDeskConfig writes the config readable by its owner alone. It writes
+// a new file and renames it into place, so a reader never sees half of
+// one, and two commands renewing the token at once each leave a whole
+// file whose tokens work.
+func saveDeskConfig(path string, c *deskConfig) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".desk-*.json")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// secureURL parses a URL that tokens go to: https, or http to this machine.
+func secureURL(name, raw string) (*url.URL, error) {
+	if raw == "" {
+		return nil, fmt.Errorf("%s is required", name)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("%s %q: want an absolute URL", name, raw)
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("%s %q: want a URL with no user, query or fragment", name, raw)
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
+		return nil, fmt.Errorf("%s %q: want https, since tokens go there (http only to this machine)", name, raw)
+	}
+	return u, nil
+}
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
+}
+
+// deskEndpoint is the desk's MCP endpoint, from its base URL or the
+// endpoint itself.
+func deskEndpoint(raw string) (string, error) {
+	u, err := secureURL("-desk", raw)
+	if err != nil {
+		return "", err
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/")
+	if !strings.HasSuffix(u.Path, "/mcp") {
+		u.Path += "/mcp"
+	}
+	u.RawPath = ""
+	return u.String(), nil
+}
+
+func origin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func (d *deskCLI) login(args []string) error {
+	fs, cfgFlag := d.flags("login")
+	deskURL := fs.String("desk", "", "the desk")
+	authURL := fs.String("auth", "", "the Auth API")
+	client := fs.String("client", "claude-code", "the client you run")
+	model := fs.String("model", "", "the model your agent runs")
+	scope := fs.String("scope", "", "the scopes to ask for")
+	tokenFile := fs.String("token-file", "", "your Flyerbase token, - for stdin")
+	refreshFile := fs.String("refresh-token-file", "", "an agent refresh token, - for stdin")
+	if err := parseNoArgs(fs, args); err != nil {
+		return err
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	endpoint, err := deskEndpoint(*deskURL)
+	if err != nil {
+		return err
+	}
+	au, err := secureURL("-auth", *authURL)
+	if err != nil {
+		return err
+	}
+	authBase := strings.TrimSuffix(au.String(), "/")
+
+	var form url.Values
+	if *refreshFile != "" {
+		set := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+		for _, f := range []string{"client", "model", "scope", "token-file"} {
+			if set[f] {
+				return fmt.Errorf("-refresh-token-file carries its own client, model and scope: leave out -%s", f)
+			}
+		}
+		rt, err := d.secret(*refreshFile, "", "agent refresh token")
+		if err != nil {
+			return err
+		}
+		form = url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {rt}}
+	} else {
+		ut, err := d.secret(*tokenFile, "FLYERBASE_TOKEN", "Flyerbase token")
+		if err != nil {
+			return err
+		}
+		form = url.Values{
+			"grant_type": {auth.GrantTokenExchange}, "subject_token": {ut}, "subject_token_type": {auth.TokenTypeJWT},
+			"requested_token_type": {auth.TokenTypeClientAgent}, "client_id": {*client},
+		}
+		if *model != "" {
+			form.Set("model", *model)
+		}
+		if *scope != "" {
+			form.Set("scope", *scope)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	t, err := d.exchange(ctx, authBase, form)
+	if err != nil {
+		return fmt.Errorf("sign in: %w", err)
+	}
+	c := &deskConfig{Desk: endpoint, Auth: authBase}
+	if err := c.take(t, d.now()); err != nil {
+		return err
+	}
+	if err := saveDeskConfig(path, c); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(d.stdout, "Signed in %s for %s, with scope %s, to %s.\nConnect Claude Code with: claude mcp add-json flyerbase-desk \"$(flyerbase desk mcp-json)\"\n",
+		c.Agent, c.Person, c.Scope, c.Desk)
+	return err
+}
+
+// secret reads a token from a file, - for stdin; else from the variable
+// env; else from stdin, asking for it without echo on a terminal.
+func (d *deskCLI) secret(file, env, what string) (string, error) {
+	var (
+		b   []byte
+		err error
+	)
+	switch {
+	case file == "-":
+		b, err = io.ReadAll(io.LimitReader(d.stdin, 64<<10))
+	case file != "":
+		b, err = os.ReadFile(file)
+	case env != "" && d.getenv(env) != "":
+		b = []byte(d.getenv(env))
+	default:
+		if f, ok := d.stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+			_, _ = fmt.Fprintf(d.stderr, "Paste your %s (it won't show), then press Enter: ", what)
+			b, err = term.ReadPassword(int(f.Fd()))
+			_, _ = fmt.Fprintln(d.stderr)
+		} else {
+			b, err = io.ReadAll(io.LimitReader(d.stdin, 64<<10))
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", what, err)
+	}
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return "", fmt.Errorf("got no %s to sign in with", what)
+	}
+	return s, nil
+}
+
+// exchange posts a form to the Auth API's token endpoint.
+func (d *deskCLI) exchange(ctx context.Context, authBase string, form url.Values) (*auth.Token, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, authBase+"/v1/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := (&http.Client{Transport: d.transport, CheckRedirect: noRedirects}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error       string `json:"error"`
+			Description string `json:"error_description"`
+		}
+		if json.Unmarshal(body, &e) == nil && e.Error != "" {
+			return nil, fmt.Errorf("the Auth API refused (%s): %s", e.Error, printable(e.Description, false))
+		}
+		return nil, fmt.Errorf("the Auth API answered %s", resp.Status)
+	}
+	var t auth.Token
+	if err := json.Unmarshal(body, &t); err != nil || t.AccessToken == "" {
+		return nil, errors.New("the Auth API's answer has no token")
+	}
+	return &t, nil
+}
+
+// noRedirects keeps a token request where it was sent.
+func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// fresh renews the agent's token when it lapses within the margin, or
+// when force is set, and saves the new tokens.
+func (d *deskCLI) fresh(ctx context.Context, path string, c *deskConfig, force bool) error {
+	if !force && d.now().Add(deskRefreshMargin).Before(c.ExpiresAt) {
+		return nil
+	}
+	t, err := d.exchange(ctx, c.Auth, url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {c.RefreshToken}})
+	if err != nil {
+		return fmt.Errorf("renew the agent's token: %w; sign in again with flyerbase desk login", err)
+	}
+	agent := c.Agent
+	if err := c.take(t, d.now()); err != nil {
+		return err
+	}
+	if c.Agent != agent {
+		return fmt.Errorf("the renewed token is for %s, not %s", c.Agent, agent)
+	}
+	return saveDeskConfig(path, c)
+}
+
+func (d *deskCLI) status(args []string) error {
+	fs, cfgFlag := d.flags("status")
+	if err := parseNoArgs(fs, args); err != nil {
+		return err
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	c, err := loadDeskConfig(path)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := d.fresh(ctx, path, c, false); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(d.stdout, "%s is signed in for %s, with scope %s and model %s.\nDesk: %s\nAuth API: %s\nIts token is good until %s, and renews itself.\nTokens: %s\n",
+		c.Agent, c.Person, c.Scope, cmpOr(c.Model, "none"), c.Desk, c.Auth, c.ExpiresAt.Local().Format(time.RFC3339), path)
+	return err
+}
+
+// token prints the agent's token, or for headers the JSON object of
+// headers that Claude Code's headersHelper wants. Claude Code says which
+// server it is connecting to in CLAUDE_CODE_MCP_SERVER_URL, and the token
+// goes to the agent's own desk only, whatever an .mcp.json says.
+func (d *deskCLI) token(name string, args []string) error {
+	fs, cfgFlag := d.flags(name)
+	if err := parseNoArgs(fs, args); err != nil {
+		return err
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	c, err := loadDeskConfig(path)
+	if err != nil {
+		return err
+	}
+	if to := d.getenv("CLAUDE_CODE_MCP_SERVER_URL"); to != "" && origin(to) != origin(c.Desk) {
+		return fmt.Errorf("the agent is signed in to %s, not %s: its token goes to its own desk only", origin(c.Desk), origin(to))
+	}
+	// Claude Code gives a headers helper 10 seconds.
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := d.fresh(ctx, path, c, false); err != nil {
+		return err
+	}
+	if name == "token" {
+		_, err = fmt.Fprintln(d.stdout, c.AccessToken)
+		return err
+	}
+	return json.NewEncoder(d.stdout).Encode(map[string]string{"Authorization": "Bearer " + c.AccessToken})
+}
+
+func (d *deskCLI) mcpJSON(args []string) error {
+	fs, cfgFlag := d.flags("mcp-json")
+	deskURL := fs.String("desk", "", "the desk, when no agent is signed in yet")
+	if err := parseNoArgs(fs, args); err != nil {
+		return err
+	}
+	path, def, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	var endpoint string
+	if *deskURL != "" {
+		endpoint, err = deskEndpoint(*deskURL)
+	} else {
+		var c *deskConfig
+		if c, err = loadDeskConfig(path); err == nil {
+			endpoint = c.Desk
+		}
+	}
+	if err != nil {
+		return err
+	}
+	helper := "flyerbase desk headers"
+	if !def {
+		helper += " -config '" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+	}
+	enc := json.NewEncoder(d.stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(struct {
+		Type          string `json:"type"`
+		URL           string `json:"url"`
+		HeadersHelper string `json:"headersHelper"`
+	}{"http", endpoint, helper})
+}
+
+func (d *deskCLI) logout(args []string) error {
+	set, cfgFlag := d.flags("logout")
+	if err := parseNoArgs(set, args); err != nil {
+		return err
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	switch err := os.Remove(path); {
+	case errors.Is(err, fs.ErrNotExist):
+		_, err = fmt.Fprintln(d.stdout, "No agent was signed in here.")
+		return err
+	case err != nil:
+		return err
+	}
+	_, err = fmt.Fprintf(d.stdout, "Forgot the agent's tokens (%s). A copy of its refresh token kept elsewhere works until it lapses, unless the Auth API's operator removes the client or disables you.\n", path)
+	return err
+}
+
+// tool runs one of the desk's tools.
+func (d *deskCLI) tool(name string, args []string) error {
+	fs, cfgFlag := d.flags(name)
+	guest := fs.String("guest", "", "read the desk at this URL as a guest, sending no token")
+	asJSON := fs.Bool("json", false, "print the tool's answer as JSON")
+	str := func(flagName, usage string) *string { return fs.String(flagName, "", usage) }
+	var problem, task, note, pr, why *string
+	switch name {
+	case "brief":
+		problem, task = str("problem", "the problem"), str("task", "the task")
+	case "next":
+		problem = str("problem", "the problem")
+	case "heartbeat":
+		task, note = str("task", "the task"), str("note", "what you are doing now")
+	case "handin":
+		task, pr, note = str("task", "the task"), str("pr", "the pull request"), str("note", "a note for the checker")
+	case "release":
+		task, why, note = str("task", "the task"), str("why", "why"), str("note", "a note for whoever takes it next")
+	}
+	if err := parseNoArgs(fs, args); err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		name string
+		v    *string
+	}{{"problem", problem}, {"task", task}, {"pr", pr}, {"why", why}} {
+		if f.v != nil && *f.v == "" {
+			return fmt.Errorf("-%s is required", f.name)
+		}
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	call := func(tool string, in, out any) error { return d.callDesk(ctx, path, *guest, tool, in, out) }
+	var out any
+	switch name {
+	case "problems":
+		var o desk.ProblemsOut
+		if err = call(desk.ToolProblems, struct{}{}, &o); err == nil && !*asJSON {
+			return d.printProblems(o)
+		}
+		out = o
+	case "brief":
+		var o desk.BriefOut
+		if err = call(desk.ToolBrief, desk.TaskIn{Problem: *problem, Task: *task}, &o); err == nil && !*asJSON {
+			_, err = fmt.Fprintln(d.stdout, printable(o.Brief, true))
+			return err
+		}
+		out = o
+	case "next":
+		var o desk.NextOut
+		if err = call(desk.ToolNext, desk.ProblemIn{Problem: *problem}, &o); err == nil && !*asJSON {
+			_, err = fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n",
+				printable(o.Lease.Task, false), printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt),
+				printable(o.Brief, true), printable(o.Then, true))
+			return err
+		}
+		out = o
+	case "heartbeat":
+		var o desk.Lease
+		if err = call(desk.ToolHeartbeat, desk.HeartbeatIn{Task: *task, Note: *note}, &o); err == nil && !*asJSON {
+			_, err = fmt.Fprintf(d.stdout, "Kept your lease on task %s until %s.\n", printable(o.Task, false), localTime(o.ExpiresAt))
+			return err
+		}
+		out = o
+	case "handin":
+		var o desk.HandinOut
+		if err = call(desk.ToolHandin, desk.HandinIn{Task: *task, PullRequest: *pr, Note: *note}, &o); err == nil && !*asJSON {
+			_, err = fmt.Fprintf(d.stdout, "Handed in as %s. Your lease has ended, and the checker decides.\n", printable(o.Handin, false))
+			return err
+		}
+		out = o
+	case "release":
+		var o desk.ReleaseOut
+		if err = call(desk.ToolRelease, desk.ReleaseIn{Task: *task, Why: *why, Note: *note}, &o); err == nil && !*asJSON {
+			_, err = fmt.Fprintf(d.stdout, "Gave task %s back.\n", *task)
+			return err
+		}
+		out = o
+	}
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(d.stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
+func (d *deskCLI) printProblems(o desk.ProblemsOut) error {
+	if len(o.Problems) == 0 {
+		_, err := fmt.Fprintln(d.stdout, "No problems you can see.")
+		return err
+	}
+	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "PROBLEM\tVISIBILITY\tYOU\tTITLE")
+	for _, p := range o.Problems {
+		you := "read"
+		if p.Works {
+			you = "take tasks"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", printable(p.ID, false), printable(p.Visibility, false), you, printable(p.Title, false))
+	}
+	return tw.Flush()
+}
+
+func localTime(t time.Time) string { return t.Local().Format(time.RFC3339) }
+
+// printable makes text from the desk, which people and agents wrote, safe
+// to print to a terminal: control characters, which could move the cursor
+// or rewrite the screen, become U+FFFD. Multiline text keeps its line
+// breaks and tabs.
+func printable(s string, multiline bool) string {
+	return strings.Map(func(r rune) rune {
+		if multiline && (r == '\n' || r == '\t') {
+			return r
+		}
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return unicode.ReplacementChar
+		}
+		return r
+	}, s)
+}
+
+// bearerTransport sends the agent's token, and notes a 401.
+type bearerTransport struct {
+	token        string
+	base         http.RoundTripper
+	unauthorized atomic.Bool
+}
+
+func (t *bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.token != "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("Authorization", "Bearer "+t.token)
+	}
+	resp, err := t.base.RoundTrip(r)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+		t.unauthorized.Store(true)
+	}
+	return resp, err
+}
+
+// callDesk calls a desk tool as the signed-in agent, or as a guest of the
+// desk at guest. When the desk answers 401 to a token that hadn't lapsed
+// here, the token is renewed and the call made once more: the desk checks
+// the token before any tool runs, so nothing ran the first time.
+func (d *deskCLI) callDesk(ctx context.Context, path, guest, tool string, in, out any) error {
+	var (
+		c        *deskConfig
+		endpoint string
+		err      error
+	)
+	if guest != "" {
+		if endpoint, err = deskEndpoint(guest); err != nil {
+			return err
+		}
+	} else {
+		if c, err = loadDeskConfig(path); err != nil {
+			return err
+		}
+		endpoint = c.Desk
+		if err := d.fresh(ctx, path, c, false); err != nil {
+			return err
+		}
+	}
+	for retried := false; ; retried = true {
+		bt := &bearerTransport{base: d.transport}
+		if c != nil {
+			bt.token = c.AccessToken
+		}
+		err := d.callOnce(ctx, endpoint, bt, tool, in, out)
+		if !bt.unauthorized.Load() {
+			return err
+		}
+		if c == nil || retried {
+			return fmt.Errorf("the desk refused the agent's token: sign in again with flyerbase desk login (%w)", err)
+		}
+		if err := d.fresh(ctx, path, c, true); err != nil {
+			return err
+		}
+	}
+}
+
+func (d *deskCLI) callOnce(ctx context.Context, endpoint string, rt http.RoundTripper, tool string, in, out any) error {
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "flyerbase-desk-cli", Version: version.String()}, nil).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: &http.Client{Transport: rt}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	if err != nil {
+		return fmt.Errorf("connect to the desk at %s: %w", endpoint, err)
+	}
+	defer func() { _ = cs.Close() }()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: in})
+	if err != nil {
+		return fmt.Errorf("%s: %w", tool, err)
+	}
+	if res.IsError {
+		var text []string
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				text = append(text, tc.Text)
+			}
+		}
+		return fmt.Errorf("%w: %s", errDeskRefused, printable(strings.Join(text, " "), false))
+	}
+	b, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, out)
+}
