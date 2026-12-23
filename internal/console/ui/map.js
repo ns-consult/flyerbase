@@ -211,7 +211,8 @@ class TaskMap {
       const holder = st === "working" && t.claim && wpos.get(t.claim.agent);
       if (holder) edge(up(holder.x + NW / 2, holder.y, p.x + NW / 2, p.y + NH), "work", true);
       if (st === "checking" && verifier) edge(curve(p.x + NW, p.y + NH / 2, ver.x, ver.y), "check", true);
-      const sentBack = verifier && t.verification && t.verification.verdict === "rejected" && (t.status === "open" || t.status === "claimed");
+      // Public views drop the verdict but keep the attempts count.
+      const sentBack = verifier && (t.attempts > 0 || (t.verification && t.verification.verdict === "rejected")) && (t.status === "open" || t.status === "claimed");
       if (sentBack) {
         edge(`M${ver.x} ${ver.y + 40} C${ver.x - 60} ${ver.y + 120}, ${p.x + NW + 80} ${p.y + NH + 40}, ${p.x + NW} ${p.y + NH - 8}`, "back", true);
         const l = el("div", { class: "glabel", text: `sent back, try ${(t.attempts || 1) + 1}` });
