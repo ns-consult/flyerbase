@@ -66,6 +66,7 @@ spec:
             {{- with .Values.realtime.wsOrigins }}
             - -ws-origins={{ join "," . }}
             {{- end }}
+            {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- include "fb.authArgs" . | trim | nindent 12 }}
           env:
             - name: PG_URI
@@ -84,6 +85,12 @@ spec:
           resources:
             {{- toYaml (.Values.realtime.resources | default .Values.resources) | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
+          {{- if .Values.shares }}
+          volumeMounts:
+            {{- include "fb.sharesMount" . | trim | nindent 12 }}
+      volumes:
+        {{- include "fb.sharesVolume" . | trim | nindent 8 }}
+          {{- end }}
 {{- with .Values.realtime.autoscaling }}
 {{- if .enabled }}
 ---

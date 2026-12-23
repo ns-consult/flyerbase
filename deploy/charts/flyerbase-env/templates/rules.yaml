@@ -63,6 +63,7 @@ spec:
             - -rollouts-bucket={{ . }}
             {{- end }}
             - -ruleset-name={{ .Values.rules.rulesetName }}
+            {{- include "fb.sharesArg" . | trim | nindent 12 }}
             {{- with .Values.data.types }}
             # Rules read related documents (an approval's event) from the projection.
             - -pg=$(PG_URI)
@@ -91,7 +92,9 @@ spec:
             - name: rules
               mountPath: /etc/flyerbase/rules
               readOnly: true
+            {{- include "fb.sharesMount" . | trim | nindent 12 }}
       volumes:
         - name: rules
           configMap:
             name: {{ $cm }}
+        {{- include "fb.sharesVolume" . | trim | nindent 8 }}

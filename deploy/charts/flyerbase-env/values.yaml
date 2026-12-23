@@ -118,6 +118,22 @@ data:
   # document's tree.
   shards: 1
 
+# Collections this environment shares read-only with other project
+# environments (ADR-0019, docs/sharing.md). Rendered to one file that the
+# Data API, realtime gateway and rules engine reload in place: removing a
+# share here revokes it. type defaults to the collection's data.types entry.
+shares: []
+#  - name: catalog-for-storefront
+#    collection: products
+#    to:
+#      - project: storefront
+#        env: prod
+#        issuer: https://auth.flyer-base.com   # their Auth API's issuer
+#        # audience: fb-storefront-prod         # default fb-{project}-{env}
+#    principals: [user, workload]             # default [user]
+#    when: 'resource.published == true'       # optional Cedar condition
+#    expires: "2027-06-30T00:00:00Z"          # optional
+
 storage:
   enabled: true
   replicas: 2
