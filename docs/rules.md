@@ -184,6 +184,49 @@ translate rejects the query, since leaving it out would widen the results. See
 Partial evaluation is experimental in cedar-go (`x/exp`). Plans only build
 filters. They never replace a decision: the Data API still checks each result.
 
+## Shared collections
+
+A project environment can share a top-level collection read-only with other
+project environments ([ADR-0019](adr/0019-cross-project-sharing.md)). Start
+`flyerbase-rules` with `-shares FILE`, the same file the Data API reads, and
+two things are added to the ruleset when it loads:
+
+- **The `SharedPrincipal` entity type**, with `project`, `env` and `kind`
+  attributes. It is added as a principal of the `get` and `list` actions. A
+  grantee's caller reaches the rules as this type, with the id
+  `{project}/{env}/{kind}/{sub}` and no roles.
+- **One permit per share**, with the id `share:{name}`:
+
+  ```cedar
+  @id("share:posts-for-shop")
+  permit (
+    principal is SharedPrincipal,
+    action in [Action::"get", Action::"list"],
+    resource is Post in Collection::"posts"
+  )
+  when {
+    ((principal.project == "shop" && principal.env == "prod")) &&
+    ["user"].contains(principal.kind) &&
+    (resource.published == true)
+  };
+  ```
+
+  The last line is the share's `when`. A share with `when` needs the
+  collection's entity type in `type`. A share with `expires` also tests
+  `context.now`.
+
+How these combine with your ruleset:
+
+- **Validation.** The generated permits are validated in strict mode with
+  your policies. A `when` that names a field that can't exist fails the load,
+  and the live ruleset keeps serving.
+- **Forbids.** Your forbids apply to shared callers as they do to everyone.
+- **Unconstrained permits.** A permit whose `principal` is unconstrained,
+  such as a public read, admits shared callers just as it admits guests.
+- **Revisions.** The shares are part of the revision. Removing a share, or
+  deleting the file, is a new revision, and the realtime gateway resyncs its
+  views when the revision changes.
+
 ## Decision log
 
 When it is connected to NATS, every decision is published as a
