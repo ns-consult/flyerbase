@@ -7,6 +7,8 @@ import type { Data } from "./index.js";
 export interface CachedDoc {
   path: string;
   data?: Data;
+  /** The type map of data (ADR-0016), when it has values that are not plain JSON. */
+  types?: Record<string, string>;
   /** The log sequence of the change this state came from. */
   version: number;
 }
@@ -24,6 +26,8 @@ export interface PendingWrite {
   op: "create" | "set" | "update" | "delete";
   path: string;
   data?: Data;
+  /** The type map of data (ADR-0016), when it has values that are not plain JSON. */
+  types?: Record<string, string>;
   /**
    * The If-Match precondition: the version the write was based on (0: the
    * document must not exist), or "previous" for the version the previous
