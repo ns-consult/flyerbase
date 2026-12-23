@@ -43,6 +43,7 @@ type fbWrite struct {
 	Path       string         `json:"path"`
 	Data       map[string]any `json:"data,omitempty"`
 	UpdateMask []string       `json:"updateMask,omitempty"`
+	Transforms []fbTransform  `json:"transforms,omitempty"`
 	IfVersion  *uint64        `json:"ifVersion,omitempty"`
 }
 
@@ -54,8 +55,9 @@ type fbRead struct {
 type fbCommitResult struct {
 	TransactionID string `json:"transactionId"`
 	Writes        []struct {
-		Path    string `json:"path"`
-		Version uint64 `json:"version"`
+		Path             string `json:"path"`
+		Version          uint64 `json:"version"`
+		TransformResults []any  `json:"transformResults"`
 	} `json:"writes"`
 }
 
@@ -112,6 +114,18 @@ func (c *fbClient) token(ctx context.Context) string {
 	return mapToken(auth, c.emulator)
 }
 
+// appCheckHeader carries a Firebase App Check token, which the Data API and
+// realtime gateway check when -firebase-app-check is set.
+const appCheckHeader = "x-firebase-appcheck"
+
+func appCheck(ctx context.Context) string {
+	md, _ := metadata.FromIncomingContext(ctx)
+	if v := md.Get(appCheckHeader); len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
 func mapToken(auth string, emulator bool) string {
 	tok, ok := strings.CutPrefix(auth, "Bearer ")
 	if !ok || tok == "" {
@@ -138,6 +152,9 @@ func (c *fbClient) do(ctx context.Context, method, path string, body any, out an
 	}
 	if t := c.token(ctx); t != "" {
 		req.Header.Set("Authorization", "Bearer "+t)
+	}
+	if a := appCheck(ctx); a != "" {
+		req.Header.Set("X-Firebase-AppCheck", a)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := c.http.Do(req)
@@ -246,6 +263,9 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, fn f
 	}
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	if a := appCheck(ctx); a != "" {
+		req.Header.Set("X-Firebase-AppCheck", a)
 	}
 	res, err := c.http.Do(req)
 	if err != nil {

@@ -1,0 +1,89 @@
+name: upgrade
+
+# Upgrade test (#332, hack/upgrade.sh): install the older version on kind,
+# write known data, helm upgrade in place to the commit under test, and check
+# every write survived. Pull requests upgrade from their base; the nightly
+# run upgrades from the latest release tag, or from main a week ago until
+# there are tags, to catch changes that only break across several commits.
+on:
+  pull_request:
+    paths:
+      - deploy/charts/**
+      - cmd/flyerbase-auth/**
+      - cmd/flyerbase-data/**
+      - cmd/flyerbase-realtime/**
+      - cmd/flyerbase-rules/**
+      - cmd/flyerbase-storage/**
+      - internal/auth/**
+      - internal/commitlog/**
+      - internal/dataapi/**
+      - internal/projection/**
+      - internal/query/**
+      - internal/storage/**
+      - internal/archive/**
+      - hack/upgrade.sh
+      - hack/dev-up.sh
+      - deploy/dev/versions.env
+      - .github/workflows/upgrade.yml
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Git ref to upgrade from (tag, branch or SHA)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the older version is checked out from history
+      - name: Pick the version to upgrade from
+        id: from
+        env:
+          INPUT: ${{ inputs.from }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$INPUT" ]; then from=$INPUT
+          elif [ -n "$BASE" ]; then from=$BASE
+          elif tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null); then from=$tag
+          else from=$(git rev-list -1 --before='7 days ago' HEAD)
+          fi
+          echo "ref=$from" >> "$GITHUB_OUTPUT"
+          echo "Upgrading from \`$from\` ($(git rev-parse --short "$from^{commit}")) to \`$(git rev-parse --short HEAD)\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Free disk space for the cluster and two sets of images
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Raise inotify limits for a four-node cluster
+        run: sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+      - run: make dev-up
+      - run: make upgrade
+        env:
+          FROM: ${{ steps.from.outputs.ref }}
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
+          kubectl -n fb-demo-dev get pods,cluster.postgresql.cnpg.io -o wide || true
+          helm -n fb-demo-dev history demo-dev || true
+          for d in flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-archiver flyerbase-rules flyerbase-storage flyerbase-dispatcher; do
+            echo "--- $d"; kubectl -n fb-demo-dev logs deploy/$d --tail=80 || true
+            echo "--- $d (previous)"; kubectl -n fb-demo-dev logs deploy/$d --previous --tail=40 2>/dev/null || true
+          done
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+      - run: make dev-down
+        if: always()

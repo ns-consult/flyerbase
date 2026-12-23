@@ -133,7 +133,7 @@ func TranslateFile(f *File, opts Options) (*Result, error) {
 		matches: map[string]Template{}, issues: map[string]Issue{},
 		report: &Report{Source: opts.Source},
 	}
-	if f.Version != "2" {
+	if f.Version != "2" && strings.Contains(fmtFile(f), "=**") {
 		t.issue(1, SevApprox, "rules_version is not '2': recursive wildcards are read with version 2 semantics (zero or more segments)")
 	}
 	for _, s := range f.Services {
@@ -569,6 +569,9 @@ type val struct {
 	parts  []LookupPart
 	ns     string
 	durLit string
+	// keySet marks a keys() result: keys are unique and sorted, so set
+	// equality is list equality.
+	keySet bool
 }
 
 func (v *val) describe() string {
@@ -894,7 +897,7 @@ func (t *translator) compare(x, y *val, op string) *val {
 		fail("comparing %s with %s", x.describe(), y.describe())
 	}
 	t.unifyPair(x, y)
-	if x.t.Kind == "Set" || x.t.Kind == "Record" {
+	if (x.t.Kind == "Set" && (!x.keySet || !y.keySet)) || x.t.Kind == "Record" {
 		fail("comparing whole lists or maps")
 	}
 	return expr("("+x.cedar+" "+op+" "+y.cedar+")", tBool(), x.guards, y.guards)
@@ -1214,7 +1217,9 @@ func (t *translator) call(c *Call, en *env) *val {
 		}
 	case "keys":
 		if recv.keys != "" {
-			return expr(recv.keys, tSet(tString()), recv.guards, recv.keysGuards)
+			v := expr(recv.keys, tSet(tString()), recv.guards, recv.keysGuards)
+			v.keySet = true
+			return v
 		}
 		fail("keys() of a nested map")
 	case "diff":
@@ -1246,11 +1251,15 @@ func (t *translator) call(c *Call, en *env) *val {
 		fail("map.get() with a computed key")
 	case "matches":
 		if len(args) == 1 && args[0].str != nil && recv.k == kExpr && unify(recv.t, tString(), t.infer) {
-			pat, ok := regexToLike(*args[0].str)
+			pats, ok := regexToLike(*args[0].str)
 			if !ok {
 				fail("regular expression %q is beyond Cedar's like patterns", *args[0].str)
 			}
-			return expr(recv.cedar+" like "+pat, tBool(), recv.guards)
+			alts := make([]string, len(pats))
+			for i, p := range pats {
+				alts[i] = recv.cedar + " like " + p
+			}
+			return expr(paren(strings.Join(alts, " || ")), tBool(), recv.guards)
 		}
 	}
 	fail("method %s() is not translated", m.Name)
@@ -1316,30 +1325,65 @@ func (t *translator) nsCall(name string, c *Call) *val {
 	return nil
 }
 
-var likeSafe = regexp.MustCompile(`^(?:[A-Za-z0-9 _@:/,=#&'"!-]|\\[.\-+@]|\[[.\-+@]\]|\.\*)*$`)
+var likeSafe = regexp.MustCompile(`^(?:[A-Za-z0-9 _@:/,=#&'"!-]\??|\\[.\-+@]|\[[.\-+@]\]|\.\*)*$`)
 
 // regexToLike converts the regular expressions Cedar's like can express:
-// literal text and .* runs. Firestore matches the whole string, as like does.
-func regexToLike(re string) (string, bool) {
+// literal text, .* runs and up to three optional characters (s?), which
+// become alternative patterns. Firestore matches the whole string, as like
+// does.
+func regexToLike(re string) ([]string, bool) {
 	re = strings.TrimSuffix(strings.TrimPrefix(re, "^"), "$")
-	if !likeSafe.MatchString(re) {
-		return "", false
+	if !likeSafe.MatchString(re) || strings.Count(re, "?") > 3 {
+		return nil, false
 	}
-	var b strings.Builder
+	pats := []string{""}
+	add := func(c byte, optional bool) {
+		n := len(pats)
+		for i := 0; i < n; i++ {
+			if optional {
+				pats = append(pats, pats[i])
+			}
+			pats[i] += string(c)
+		}
+	}
 	for i := 0; i < len(re); i++ {
 		switch {
 		case strings.HasPrefix(re[i:], ".*"):
-			b.WriteByte('*')
+			add('*', false)
 			i++
 		case re[i] == '\\':
 			i++
-			b.WriteByte(re[i])
+			add(re[i], false)
 		case re[i] == '[':
-			b.WriteByte(re[i+1])
+			add(re[i+1], false)
 			i += 2
 		default:
-			b.WriteByte(re[i])
+			opt := i+1 < len(re) && re[i+1] == '?'
+			add(re[i], opt)
+			if opt {
+				i++
+			}
 		}
 	}
-	return cedarString(b.String()), true
+	out := make([]string, len(pats))
+	for i, p := range pats {
+		out[i] = cedarString(p)
+	}
+	return out, true
+}
+
+// fmtFile renders the match paths of f, to look for recursive wildcards.
+func fmtFile(f *File) string {
+	var b strings.Builder
+	var walk func(*Block)
+	walk = func(bl *Block) {
+		for _, m := range bl.Matches {
+			b.WriteString(Template(m.Path).String() + "\n")
+			walk(m.Body)
+		}
+	}
+	for _, s := range f.Services {
+		walk(s.Body)
+	}
+	return b.String()
 }

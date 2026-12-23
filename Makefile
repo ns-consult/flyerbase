@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: help build test lint fmt tidy clean generate envtest dev-up dev-down e2e demo preview site site-serve
+.PHONY: help build test lint fmt tidy clean generate envtest dev-up dev-down e2e upgrade demo preview site site-serve
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -45,6 +45,9 @@ dev-down: ## Delete the local kind cluster
 
 e2e: ## Install the walking skeleton on the dev cluster and test it end to end (after dev-up)
 	hack/e2e.sh
+
+upgrade: ## Install FROM (a git ref), write data, upgrade to this checkout and check it survived (after dev-up; FROM=origin/main)
+	hack/upgrade.sh
 
 preview: ## Preview the functions a change touches and replay the demo's events against them (after demo; BASE=origin/main PR=N)
 	hack/preview.sh

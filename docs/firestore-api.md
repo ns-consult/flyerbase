@@ -23,24 +23,44 @@ settings instead.
 
 ## Credentials
 
-The service forwards the caller's `Authorization` header to Flyerbase as it
-is. The Data API and realtime gateway verify Flyerbase tokens, and Firebase ID tokens once
-issue #323 lands. `-emulator` adds the Firebase emulators'
+The service forwards the caller's `Authorization` and `X-Firebase-AppCheck`
+headers to Flyerbase as they are (gRPC metadata, REST headers, or
+WebChannel's `$httpHeaders`). The Data API and realtime gateway verify
+Flyerbase tokens and Firebase ID tokens (`-firebase-project`), and App Check
+tokens with `-firebase-app-check`. `-emulator` adds the Firebase emulators'
 convention: `Bearer owner`, which the Admin SDKs send to an emulator,
 becomes an admin. Use it only locally, behind `flyerbase-emulator`.
 
 ## How it maps
 
-Writes read the documents they touch, apply Firestore's semantics (masks,
-field transforms, preconditions), then commit whole documents with
-`ifVersion`, so a concurrent change aborts and the SDK retries. Firestore's
-types that JSON can't carry are kept in a `_fstypes` field until ADR-0016's
-`types` map is built (#317). Update times come from the commit log sequence.
-Queries map to `/v1/query`, listeners to `/v1/listen`.
+A Firestore commit is one Data API call (`/v1/batch`, or
+`/v1/transactions/commit` with a transaction's reads) that carries the
+writes' update masks, field transforms and preconditions, so the Data API
+applies Firestore's semantics at commit: rules see an `update` with its
+mask, and server timestamps are the commit time. Two writes to the same
+document in one commit, a delete with an exists precondition, and array
+transforms with timestamps, bytes or references in them fall back to
+reading the documents and writing them whole with `ifVersion`.
+
+Firestore's types that JSON can't carry are kept in a `_fstypes` field
+that mirrors the document's shape (`{"a": {"b": "timestamp"}}`), so a mask
+path `p` carries its types as `_fstypes.p`. ADR-0016's `types` map will
+replace it (#317). Timestamps are stored with six fraction digits so they
+order as strings. Field paths use Firestore's syntax, backticks included.
+Update times come from the commit log sequence. Queries map to
+`/v1/query`, listeners to `/v1/listen`.
+
+## RPCs
+
+`GetDocument`, `BatchGetDocuments`, `Commit`, `BeginTransaction`,
+`Rollback`, `RunQuery`, `RunAggregationQuery`, `Listen` and `Write`, plus
+`UpdateDocument` and `DeleteDocument` (one-write commits), `BatchWrite`
+(each write on its own, as BulkWriter and `recursiveDelete` use it) and
+`ListDocuments` (existing documents in name order; Flyerbase has no
+"missing" documents, so `showMissing` changes nothing).
 
 ## Not yet
 
-OR filters and document ID filters (#319), quoted field paths (#320),
-server-side aggregations (#321), more than one replica (#324),
-`listCollections`, `listDocuments` and `BatchWrite`. The conformance suite
-(#325) tracks what passes.
+`ListCollectionIds`, OR filters and document ID filters through the service
+(#319), server-side aggregations (#321), more than one replica (#324). The
+conformance suite (#325) tracks what passes.
