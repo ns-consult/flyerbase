@@ -14,6 +14,11 @@ tests found.
 - **Compare-and-set never loses an update.** An append that expects version
   `v` lands only if the document is at `v`. A conflict means the append did
   not land.
+- **The Data API keeps those promises for apps.** `If-Match` (and
+  transactions) never lose an update; `If-Match` with the version a client's
+  own write returned is not refused unless someone else wrote; a write
+  without `If-Match` never fails with a conflict; a read-only transaction
+  never commits a read that was already overwritten.
 - **The projection never claims more than it shows.** When the projection
   says it has applied sequence `n` (what `WaitFor` and read-your-writes rely
   on), every event up to `n` is visible, and an atomic batch is visible whole
@@ -60,13 +65,24 @@ stream leader. An observer takes repeatable-read snapshots of the projection
 every 20 ms and checks the promises above; after healing, every document must
 match its last event in the log.
 
+`TestWritesUnderFailures` (`internal/dataapi`) runs five clients against the
+Data API, with the commit log's cluster failing as in the commit log test.
+They increment a shared counter by read and `If-Match` (and then check that a
+read-only transaction claiming the version they overwrote is refused), write
+a document only they write with `If-Match` on their own last version, and
+write without `If-Match`. The counter must end between the acknowledged
+increments and those plus the ones whose outcome was unknown.
+
 ## Running it longer
 
 The default run is 8 seconds, part of `go test ./...`. To soak:
 
 ```sh
-FLYERBASE_FAULTS_DURATION=10m go test -run UnderFailures -timeout 30m ./internal/commitlog ./internal/projection
+FLYERBASE_FAULTS_DURATION=10m go test -run UnderFailures -timeout 30m ./internal/commitlog ./internal/projection ./internal/dataapi
 ```
+
+The `faults-soak` workflow does this nightly for five minutes per test (any
+duration when run by hand), and keeps the failure files as an artifact.
 
 Each run logs `FLYERBASE_FAULTS_SEED`; set it to replay the same fault
 choices. When the history is not linearizable, the test writes Porcupine's
@@ -100,6 +116,18 @@ the temp directory.
   Postgres advisory lock on the connection it applies with; each turn resets
   the consumer to just after the applied sequence, checks that delivery
   sequences have no gaps, and ends at the first failure.
+
+- **Spurious conflicts and stale confirmations in the Data API.** The Data
+  API read the document from any replica before a write, and used that
+  version as the append's precondition. A write without `If-Match` failed
+  with 409 whenever another write landed in between (over a thousand in an
+  eight-second run with five clients); a write with `If-Match` got 409
+  when a lagging replica had not yet seen the client's own previous write;
+  and a read-only transaction could commit against a replica that had not
+  seen a write the client had already been told about. Writes without a
+  precondition are now rebuilt and retried (reading from the leader), a
+  mismatch with `If-Match` is checked against the leader before it is
+  refused, and read-only transactions check against the leader.
 
 ## Limits
 
