@@ -148,6 +148,12 @@ async function loadConfig() {
   if (config.siteAuth && !sessionStorage.getItem(TOKEN)) await siteToken();
 }
 
+// withoutIds drops the spec ids from the desk's words: a task has one newest
+// spec, and a fake fix goes by its short name.
+function withoutIds(s) {
+  return String(s || "").replace(/[\w-]+-[0-9a-f]{16}\//g, "").replace(/,? [\w-]+-[0-9a-f]{16}\b,?/g, "");
+}
+
 // safeLink is an https link from the desk, or nothing.
 function safeLink(u, text) {
   try { const x = new URL(u); if (x.protocol === "https:") return el("a", { href: x.href, rel: "noopener noreferrer", target: "_blank", text }); } catch { /* not a URL */ }
