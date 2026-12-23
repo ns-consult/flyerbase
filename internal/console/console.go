@@ -344,6 +344,8 @@ type Task struct {
 	Attempts int `json:"attempts,omitempty"`
 	// Release is why a worker handed the task back.
 	Release map[string]any `json:"release,omitempty"`
+	// Attempts counts earlier tries the verifier rejected.
+	Attempts int `json:"attempts,omitempty"`
 }
 
 // board reads the latest version of every document in the swarm's board
