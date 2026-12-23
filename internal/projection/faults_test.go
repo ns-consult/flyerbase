@@ -38,8 +38,13 @@ func TestMaterializerUnderFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fault test")
 	}
-	dur := faults.Duration(t, 8*time.Second)
-	rng := faults.Rand(t)
+	faults.EachSeed(t, materializerSeeds, 4*time.Second, materializerUnderFailures)
+}
+
+// No seed has found a bug here yet.
+var materializerSeeds = []uint64{1, 2, 3}
+
+func materializerUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 	direct := testenv.Postgres(t)
 	ctx := context.Background()
 	st := &Store{Pool: direct}

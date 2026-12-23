@@ -40,8 +40,18 @@ func TestWritesUnderFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fault test")
 	}
-	dur := faults.Duration(t, 8*time.Second)
-	rng := faults.Rand(t)
+	faults.EachSeed(t, writesSeeds, 4*time.Second, writesUnderFailures)
+}
+
+// Seeds that found a bug (docs/consistency.md), and one more.
+var writesSeeds = []uint64{
+	1798003321340682534, // an unknown outcome reported as a conflict
+	1798004458537291388, // half a transaction visible after a slow delivery
+	1798016772322577024, // reads that waited out their deadline after a lost reply
+	1,
+}
+
+func writesUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 	pool := testenv.Postgres(t)
 	ctx := context.Background()
 	c := faults.NewCluster(t, 3)

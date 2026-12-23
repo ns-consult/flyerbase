@@ -38,8 +38,13 @@ func TestAppendUnderFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fault test")
 	}
-	dur := faults.Duration(t, 8*time.Second)
-	rng := faults.Rand(t)
+	faults.EachSeed(t, appendSeeds, 4*time.Second, appendUnderFailures)
+}
+
+// No seed has found a bug here yet.
+var appendSeeds = []uint64{1, 2, 3}
+
+func appendUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 	c := faults.NewCluster(t, 3)
 	_, admin := c.Connect(t)
 	ctx := context.Background()
