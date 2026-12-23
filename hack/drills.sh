@@ -93,12 +93,24 @@ UID_=$(jq -r .uid <<<"$SIGNIN")
 # A new anonymous user, so their events are exactly the drill's writes.
 if ! ack warmup; then fail "the first write failed; is the env healthy?"; fi
 
+# nats_uid N: the uid of pod nats-N, or nothing while there is none.
+nats_uid() { kubectl -n nats get pod "nats-$1" -o jsonpath='{.metadata.uid}' 2>/dev/null || true; }
+
 log "1. a lost NATS node"
 for i in 0 1 2; do
+  old=$(nats_uid "$i")
   kubectl -n nats delete pod "nats-$i" --wait=false >/dev/null
   failed=0
   for j in $(seq 1 15); do ack "nats$i-$j" || failed=$((failed + 1)); sleep 1; done
   echo "nats-$i deleted: $failed of 15 writes during the restart were not acknowledged"
+  # The old pod can still be stopping, or be gone with no new one yet, which
+  # kubectl wait takes for an error.
+  for _ in $(seq 1 150); do
+    new=$(nats_uid "$i")
+    [ -n "$new" ] && [ "$new" != "$old" ] && break
+    sleep 2
+  done
+  [ -n "$new" ] && [ "$new" != "$old" ] || fail "nats-$i was not replaced within 5 minutes"
   kubectl -n nats wait --for=condition=Ready "pod/nats-$i" --timeout=5m >/dev/null
 done
 ack after-nats || fail "writes fail with every NATS pod back"
