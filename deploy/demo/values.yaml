@@ -9,6 +9,7 @@ env: dev
 images:
   # .github/workflows/images.yml pins each service's digest here on main.
   digests:
+    flyerbase-console: "sha256:fc985ea788d1dfd4eab33f88f814e0dba2db4ce4da3323b604ff9d642db5abba"
     flyerbase-data: "sha256:9bcd4e90935cde3d1232aeae738cd756cff8d13adb538f05ffda3f7244965d41"
     flyerbase-dispatcher: "sha256:bb8caf7d99227fdce2dbaa40797525265631e094dc0c901a5540efc6a79b3ad7"
     flyerbase-modelgw: "sha256:4ff32cd5a1ce46bf16ffbfe949f99e83038380e85a516b957e7077ebde2f042b"
@@ -78,8 +79,7 @@ modelgw:
 # (deploy/demo/console.yaml): anyone may view a stripped, read-only page;
 # only owners signed in through Keycloak may change things. The owners'
 # emails live in the Secret flyerbase-console-access, never in this repo.
-# Its image runs from the :main tag (images.yml builds it but pins no digest
-# here, so this block's digest lines don't conflict with every pin).
+# images.yml pins its digest under images.digests like the other services.
 console:
   enabled: true
   public:
