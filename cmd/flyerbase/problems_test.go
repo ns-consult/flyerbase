@@ -51,8 +51,15 @@ func problemsFixture(t *testing.T) (string, string) {
 		}
 	}
 	write(specDir, "tests/double_test.go", cliLockedTest)
+	write(specDir, "task.yaml", cliSpec())
+	return repo, filepath.Join(specDir, "task.yaml")
+}
+
+// cliSpec is the fixture's spec file, which locks cliLockedTest as
+// tests/double_test.go.
+func cliSpec() string {
 	h := sha256.Sum256([]byte(cliLockedTest))
-	write(specDir, "task.yaml", fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
+	return fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
 kind: ProblemTask
 metadata:
   name: fix-double
@@ -66,8 +73,7 @@ spec:
     mustPass:
     - package: ./calc
       tests: [TestDouble]
-`, hex.EncodeToString(h[:])))
-	return repo, filepath.Join(specDir, "task.yaml")
+`, hex.EncodeToString(h[:]))
 }
 
 func diffFor(body string) string {

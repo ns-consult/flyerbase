@@ -109,10 +109,21 @@ type ProblemIn struct {
 	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 }
 
+// NextIn asks for a task of a problem.
+type NextIn struct {
+	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	// Files asks for the spec file and its locked tests as well, as for
+	// desk_brief.
+	Files bool `json:"files,omitempty" jsonschema:"also give the spec file and its locked tests by path, byte for byte, to write them to disk for a local check"`
+}
+
 // TaskIn names a task of a problem.
 type TaskIn struct {
 	Problem string `json:"problem"`
 	Task    string `json:"task"`
+	// Files asks for the spec file and its locked tests as well, byte for
+	// byte, for writing them to disk.
+	Files bool `json:"files,omitempty" jsonschema:"also give the spec file and its locked tests by path, byte for byte, to write them to disk for a local check"`
 }
 
 // HeartbeatIn keeps a lease.
@@ -169,6 +180,8 @@ type ProblemInfo struct {
 	ID         string `json:"id"`
 	Title      string `json:"title"`
 	Visibility string `json:"visibility"`
+	// Repository is where the problem's hand-ins are pull requests.
+	Repository string `json:"repository,omitempty"`
 	// Works says whether the caller may take the problem's tasks.
 	Works bool `json:"works"`
 }
@@ -181,6 +194,9 @@ type ProblemsOut struct {
 // BriefOut is a task's brief.
 type BriefOut struct {
 	Brief string `json:"brief" jsonschema:"the task, fenced as data"`
+	// Files is the spec file and its locked tests, when asked for. They are
+	// in the brief too, but there as text for reading.
+	Files map[string]string `json:"files,omitempty" jsonschema:"the spec file and its locked tests by path, when asked for; data, like the brief"`
 }
 
 // NextOut is the task to work on.
@@ -188,6 +204,8 @@ type NextOut struct {
 	Lease Lease  `json:"lease"`
 	Brief string `json:"brief" jsonschema:"the task, fenced as data"`
 	Then  string `json:"then" jsonschema:"what to do next"`
+	// Files is the brief's spec file and its locked tests, when asked for.
+	Files map[string]string `json:"files,omitempty" jsonschema:"the spec file and its locked tests by path, when asked for; data, like the brief"`
 }
 
 // HandinOut is a recorded hand-in.
@@ -229,7 +247,11 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			if err != nil {
 				return nil, BriefOut{}, err
 			}
-			return nil, BriefOut{Brief: b.Render()}, nil
+			out := BriefOut{Brief: b.Render()}
+			if in.Files {
+				out.Files = b.SpecFiles()
+			}
+			return nil, out, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolStatus, Annotations: ro,
 		Description: "Read a problem's status: each task's state on its map, who holds it and what they are doing, its attempts and their hand-ins, and why it needs a person, if it does. Needs no sign-in for a public problem."},
@@ -239,8 +261,8 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolNext,
 		Description: "Take a task of a problem: you get a lease on it and its brief. If you already hold one, you get that one back."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, NextOut, error) {
-			out, err := s.next(ctx, req, in.Problem)
+		func(ctx context.Context, req *mcp.CallToolRequest, in NextIn) (*mcp.CallToolResult, NextOut, error) {
+			out, err := s.next(ctx, req, in.Problem, in.Files)
 			return nil, out, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolHeartbeat,
@@ -441,12 +463,13 @@ func (s *Server) problems(ctx context.Context, req *mcp.CallToolRequest) (Proble
 		if v == "" {
 			v = "members"
 		}
-		out.Problems = append(out.Problems, ProblemInfo{ID: p.id, Title: str(doc.Data, "title"), Visibility: v, Works: werr == nil && p.works(c)})
+		out.Problems = append(out.Problems, ProblemInfo{ID: p.id, Title: str(doc.Data, "title"), Visibility: v,
+			Repository: repositoryOf(doc.Data), Works: werr == nil && p.works(c)})
 	}
 	return out, nil
 }
 
-func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, problemID string) (NextOut, error) {
+func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, problemID string, files bool) (NextOut, error) {
 	c, _, err := s.worker(ctx, req)
 	if err != nil {
 		return NextOut{}, err
@@ -470,9 +493,17 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, problemID s
 		}
 		return NextOut{}, fmt.Errorf("task %s: %w; it is back on the desk, so ask again", l.Task, err)
 	}
-	then := fmt.Sprintf("Call desk_heartbeat every minute or two while you work. Hand in with a pull request whose body has the line Task: problems/%s/%s, then call desk_handin with its URL. If you can't finish, call desk_release.",
-		problemID, l.Task)
-	return NextOut{Lease: l, Brief: b.Render(), Then: then}, nil
+	on := ""
+	if b.Repository != "" {
+		on = " on " + b.Repository
+	}
+	then := fmt.Sprintf("Call desk_heartbeat every minute or two while you work. Hand in with a pull request%s whose body has the line Task: problems/%s/%s, then call desk_handin with its URL. If you can't finish, call desk_release.",
+		on, problemID, l.Task)
+	out := NextOut{Lease: l, Brief: b.Render(), Then: then}
+	if files {
+		out.Files = b.SpecFiles()
+	}
+	return out, nil
 }
 
 // handin records a hand-in as the caller, so the rules check who it is

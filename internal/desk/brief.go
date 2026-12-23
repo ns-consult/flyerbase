@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -27,8 +28,11 @@ var ErrBadSpec = errors.New("the locked spec can't be handed out")
 type Brief struct {
 	Problem      string `json:"problem"`
 	ProblemTitle string `json:"problemTitle,omitempty"`
-	Task         string `json:"task"`
-	Title        string `json:"title"`
+	// Repository is the repository the problem's hand-ins are pull
+	// requests on, when the problem names one.
+	Repository string `json:"repository,omitempty"`
+	Task       string `json:"task"`
+	Title      string `json:"title"`
 	// Spec is the locked spec's document id, SpecHash its hash and
 	// LockedBy the person who locked it.
 	Spec     string `json:"spec"`
@@ -62,7 +66,7 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	}
 	b := Brief{Problem: problemID, Task: task, Title: str(t.Data, "title")}
 	if p, err := as.Get(ctx, "problems/"+problemID); err == nil {
-		b.ProblemTitle = str(p.Data, "title")
+		b.ProblemTitle, b.Repository = str(p.Data, "title"), repositoryOf(p.Data)
 	}
 	locks, err := d.Data.Query(ctx, query.Query{Collection: "locks", Where: []query.Filter{{Field: "task", Op: "==", Value: task}}})
 	if err != nil {
@@ -135,6 +139,7 @@ func (b Brief) text() string {
 	}
 	line("Problem", strings.TrimSpace(b.ProblemTitle+" ("+b.Problem+")"))
 	line("Task", strings.TrimSpace(b.Title+" ("+b.Task+")"))
+	line("Repository", b.Repository)
 	line("Spec", fmt.Sprintf("%s, locked by %s", short(b.SpecHash), b.LockedBy))
 	s := b.spec.Spec
 	line("Objective", s.Brief.Objective)
@@ -181,6 +186,30 @@ func (b Brief) text() string {
 		}
 	}
 	return w.String()
+}
+
+// repoURL is what a problem's repository may look like: an https address
+// with nothing in it that could read as anything but a repository, since
+// the desk names it in its own instructions to an agent.
+var repoURL = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)+$`)
+
+// repositoryOf is the problem's repository, or "" when it names none or
+// names something that isn't a repository's address.
+func repositoryOf(problem map[string]any) string {
+	if r := str(problem, "repository"); repoURL.MatchString(r) {
+		return r
+	}
+	return ""
+}
+
+// SpecFiles is the spec file and its locked tests by their path relative
+// to it, as a spec's directory holds them.
+func (b Brief) SpecFiles() map[string]string {
+	out := map[string]string{SpecFile: b.Body}
+	for k, v := range b.Files {
+		out[k] = v
+	}
+	return out
 }
 
 // Sources lists the files that make up the spec as a directory would hold

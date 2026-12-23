@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -660,12 +661,14 @@ func (d *deskCLI) tool(name string, args []string) error {
 	guest := fs.String("guest", "", "read the desk at this URL as a guest, sending no token")
 	asJSON := fs.Bool("json", false, "print the tool's answer as JSON")
 	str := func(flagName, usage string) *string { return fs.String(flagName, "", usage) }
-	var problem, task, note, pr, why *string
+	var problem, task, note, pr, why, dir *string
 	switch name {
 	case "brief":
 		problem, task = str("problem", "the problem"), str("task", "the task")
+		dir = str("dir", "write the spec file and its locked tests to this new directory, for a local check")
 	case "next":
 		problem = str("problem", "the problem")
+		dir = str("dir", "write the task's spec file and its locked tests to this new directory, for a local check")
 	case "heartbeat":
 		task, note = str("task", "the task"), str("note", "what you are doing now")
 	case "handin":
@@ -682,6 +685,13 @@ func (d *deskCLI) tool(name string, args []string) error {
 	}{{"problem", problem}, {"task", task}, {"pr", pr}, {"why", why}} {
 		if f.v != nil && *f.v == "" {
 			return fmt.Errorf("-%s is required", f.name)
+		}
+	}
+	// Before the desk is asked anything, so a lease isn't taken for a
+	// directory that can't be written.
+	if dir != nil && *dir != "" {
+		if err := emptyDir(*dir); err != nil {
+			return err
 		}
 	}
 	path, _, err := d.configPath(*cfgFlag)
@@ -701,18 +711,30 @@ func (d *deskCLI) tool(name string, args []string) error {
 		out = o
 	case "brief":
 		var o desk.BriefOut
-		if err = call(desk.ToolBrief, desk.TaskIn{Problem: *problem, Task: *task}, &o); err == nil && !*asJSON {
-			_, err = fmt.Fprintln(d.stdout, printable(o.Brief, true))
+		if err = call(desk.ToolBrief, desk.TaskIn{Problem: *problem, Task: *task, Files: *dir != ""}, &o); err != nil {
 			return err
+		}
+		if err := d.writeSpec(*dir, o.Files); err != nil {
+			return err
+		}
+		if !*asJSON {
+			_, err = fmt.Fprintln(d.stdout, printable(o.Brief, true))
+			return d.wroteSpec(*dir, err)
 		}
 		out = o
 	case "next":
 		var o desk.NextOut
-		if err = call(desk.ToolNext, desk.ProblemIn{Problem: *problem}, &o); err == nil && !*asJSON {
+		if err = call(desk.ToolNext, desk.NextIn{Problem: *problem, Files: *dir != ""}, &o); err != nil {
+			return err
+		}
+		if err := d.writeSpec(*dir, o.Files); err != nil {
+			return fmt.Errorf("you hold task %s, but %w", printable(o.Lease.Task, false), err)
+		}
+		if !*asJSON {
 			_, err = fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n",
 				printable(o.Lease.Task, false), printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt),
 				printable(o.Brief, true), printable(o.Then, true))
-			return err
+			return d.wroteSpec(*dir, err)
 		}
 		out = o
 	case "heartbeat":
@@ -743,19 +765,44 @@ func (d *deskCLI) tool(name string, args []string) error {
 	return d.printJSON(out)
 }
 
+// writeSpec writes a brief's spec file and locked tests into dir, when
+// there is a dir. The desk's answer must have them.
+func (d *deskCLI) writeSpec(dir string, files map[string]string) error {
+	if dir == "" {
+		return nil
+	}
+	if files[desk.SpecFile] == "" {
+		return errors.New("the desk sent no spec file to write")
+	}
+	_, err := writeSpecDir(dir, files[desk.SpecFile], files)
+	return err
+}
+
+// wroteSpec says where the spec went and how to check a hand-in with it,
+// after err, the brief's own printing, came out fine.
+func (d *deskCLI) wroteSpec(dir string, err error) error {
+	if err != nil || dir == "" {
+		return err
+	}
+	_, err = fmt.Fprintf(d.stdout, "\nWrote the spec file and its locked tests to %s. Check your hand-in with:\n  flyerbase problems check -spec %s -base origin/main -head HEAD\n",
+		dir, filepath.Join(dir, desk.SpecFile))
+	return err
+}
+
 func (d *deskCLI) printProblems(o desk.ProblemsOut) error {
 	if len(o.Problems) == 0 {
 		_, err := fmt.Fprintln(d.stdout, "No problems you can see.")
 		return err
 	}
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "PROBLEM\tVISIBILITY\tYOU\tTITLE")
+	_, _ = fmt.Fprintln(tw, "PROBLEM\tVISIBILITY\tYOU\tREPOSITORY\tTITLE")
 	for _, p := range o.Problems {
 		you := "read"
 		if p.Works {
 			you = "take tasks"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", printable(p.ID, false), printable(p.Visibility, false), you, printable(p.Title, false))
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", printable(p.ID, false), printable(p.Visibility, false), you,
+			printable(cmp.Or(p.Repository, "-"), false), printable(p.Title, false))
 	}
 	return tw.Flush()
 }
