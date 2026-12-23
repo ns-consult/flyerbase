@@ -417,6 +417,68 @@ func TestMCPAgents(t *testing.T) {
 	}
 }
 
+// When a hand-in fails its check, the task's next brief says why to whoever
+// made it: the pull request, the checks it failed and what its failing tests
+// printed. Nobody else reads that.
+func TestMCPBriefSaysWhatFailed(t *testing.T) {
+	w := newWorld(t)
+	url := w.mcpURL()
+	cc := connect(t, url, &ccForAlice)
+	brief := func(claims caller.Claims, task string) string {
+		t.Helper()
+		var b BriefOut
+		must(t, connect(t, url, &claims), ToolBrief, TaskIn{Problem: "p1", Task: task}, &b)
+		return b.Brief
+	}
+	const refused = "  You handed in https://github.com/o/r/pull/4, and it didn't pass the check:\n" +
+		"  - must-pass: ./calc TestDouble failed\n" +
+		"  - ./calc TestDouble printed:\n    double_test.go:9: Double(2) = 5, want 4\n    --- FAIL: TestDouble\n"
+	var n NextOut
+	must(t, cc, ToolNext, ProblemIn{Problem: "p1"}, &n)
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	var h HandinOut
+	must(t, cc, ToolHandin, HandinIn{Task: "t1", PullRequest: "https://github.com/o/r/pull/4", Note: "first try"}, &h)
+	w.waitFor(w.desk.Data, "releases", "task", "t1", 1)
+	if text := brief(ccForAlice, "t1"); strings.Contains(text, "pull/4") || !strings.Contains(text, h.Handin+": first try\n") {
+		t.Fatalf("while the checker looks at it:\n%s", text)
+	}
+	w.verdict(n.Lease, lastSegment(h.Handin), "fail")
+	for _, c := range []caller.Claims{{Sub: "bob"}, bobsClaude, house, olivia} {
+		if text := brief(c, "t1"); strings.Contains(text, "pull/4") || strings.Contains(text, "want 4") || !strings.Contains(text, h.Handin+": first try\n") {
+			t.Fatalf("%s reads why alice's hand-in failed:\n%s", c.Sub, text)
+		}
+	}
+	for _, c := range []caller.Claims{{Sub: "alice"}, alicesDesk, readOnlyCC} {
+		if text := brief(c, "t1"); !strings.Contains(text, h.Handin+": first try\n"+refused) {
+			t.Fatalf("%s doesn't read why alice's hand-in failed:\n%s", c.Sub, text)
+		}
+	}
+	// Nobody has tried t3 yet, so that comes first; then t1 again, for
+	// another of alice's agents.
+	var t3, again NextOut
+	must(t, cc, ToolNext, ProblemIn{Problem: "p1"}, &t3)
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	must(t, connect(t, url, &alicesDesk), ToolNext, ProblemIn{Problem: "p1"}, &again)
+	if t3.Lease.Task != "t3" || again.Lease.Task != "t1" || !strings.Contains(again.Brief, refused) {
+		t.Fatalf("after %s, %s with the brief:\n%s", t3.Lease.Task, again.Lease.Task, again.Brief)
+	}
+	// A hand-in that passed says nothing of the kind.
+	must(t, cc, ToolHandin, HandinIn{Task: "t3", PullRequest: "https://github.com/o/r/pull/5"}, &h)
+	w.waitFor(w.desk.Data, "releases", "task", "t3", 1)
+	w.verdict(t3.Lease, lastSegment(h.Handin), "pass")
+	if text := brief(ccForAlice, "t3"); strings.Contains(text, "pull/5") || !strings.Contains(text, h.Handin+"\n") {
+		t.Fatalf("after a hand-in that passed:\n%s", text)
+	}
+
+	// On a newer spec, how the last one's attempts failed is history.
+	changed := specBody("p1", "t1") + "# and for negative numbers\n"
+	w.spec("p1", "t1", "s-t1-2", changed)
+	w.lock("p1", "t1", "s-t1-2", changed, 1)
+	if text := brief(ccForAlice, "t1"); strings.Contains(text, "pull/4") || strings.Contains(text, "Earlier attempts") {
+		t.Fatalf("on a newer spec:\n%s", text)
+	}
+}
+
 func (w *world) handin(path string) map[string]any {
 	w.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

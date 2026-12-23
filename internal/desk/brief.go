@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
@@ -46,6 +48,53 @@ type Brief struct {
 	Attempts []Release `json:"attempts,omitempty"`
 
 	spec problems.Loaded
+	// refused are the hand-ins on this spec that failed their check, for a
+	// caller who made them, by their attempt's id.
+	refused map[string]refusal
+}
+
+// refusal is what the checker said of a hand-in that failed: its pull
+// request, the checks it failed and what its failing tests printed.
+type refusal struct {
+	pull   string
+	failed []FailedCheck
+	tests  []problems.TestResult
+}
+
+// maxTests bounds the failing tests whose output a brief quotes.
+const maxTests = 5
+
+// refusalOf is what a failing verdict on a hand-in says.
+func refusalOf(handin, v dataapi.Doc) refusal {
+	r := refusal{pull: str(handin.Data, "patch"), failed: verdictOf(v).failed}
+	// One that the checker refused before it ran a test has no body.
+	var body problems.Verdict
+	_ = json.Unmarshal([]byte(str(v.Data, "body")), &body)
+	for _, t := range body.Tests {
+		if t.Result != "pass" && t.Output != "" && len(r.tests) < maxTests {
+			r.tests = append(r.tests, t)
+		}
+	}
+	return r
+}
+
+// refusals reads what the checker said of the hand-ins that earlier
+// attempts on the brief's spec ended in and that failed. It reads with the
+// caller's own credentials, so the rules decide: they show a failing
+// verdict to whoever made the hand-in, and to nobody else. A brief is as
+// good without them, so what can't be read is left out.
+func (b Brief) refusals(ctx context.Context, as Client) map[string]refusal {
+	out := map[string]refusal{}
+	for _, a := range b.onSpec() {
+		v, err := as.Get(ctx, "verdicts/"+a.id)
+		if err != nil || str(v.Data, "outcome") != "fail" {
+			continue
+		}
+		if h, err := as.Get(ctx, "handins/"+a.id); err == nil {
+			out[a.id] = refusalOf(h, v)
+		}
+	}
+	return out
 }
 
 // Brief reads a task's brief for the caller whose credentials as carries.
@@ -113,7 +162,19 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	if b.Attempts, err = d.graveyard(ctx, task); err != nil {
 		return Brief{}, err
 	}
+	b.refused = b.refusals(ctx, as)
 	return b, nil
+}
+
+// onSpec are the earlier attempts at the task on the spec it has now.
+func (b Brief) onSpec() []Release {
+	var out []Release
+	for _, a := range b.Attempts {
+		if a.SpecHash == b.SpecHash {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // Render writes the brief for an agent, fenced by tags that carry a fresh
@@ -155,15 +216,9 @@ func (b Brief) text() string {
 	}
 	line("Keep passing", strings.Join(s.Tests.KeepPassing, ", "))
 	line("Timeout", s.Timeout)
-	var mine []Release
-	for _, a := range b.Attempts {
-		if a.SpecHash == b.SpecHash {
-			mine = append(mine, a)
-		}
-	}
-	if len(mine) > 0 {
-		fmt.Fprintf(&w, "Earlier attempts on this spec: %d\n", len(mine))
-		for _, a := range mine {
+	if earlier := b.onSpec(); len(earlier) > 0 {
+		fmt.Fprintf(&w, "Earlier attempts on this spec: %d\n", len(earlier))
+		for _, a := range earlier {
 			why := a.Reason
 			if a.Why != "" {
 				why += ", " + a.Why
@@ -173,6 +228,9 @@ func (b Brief) text() string {
 				fmt.Fprintf(&w, ": %s", a.Note)
 			}
 			w.WriteString("\n")
+			if r, ok := b.refused[a.id]; ok {
+				w.WriteString(r.text())
+			}
 		}
 	}
 	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", SpecFile, b.Body)
@@ -187,6 +245,22 @@ func (b Brief) text() string {
 	}
 	return w.String()
 }
+
+// text says how the hand-in failed, for whoever made it.
+func (r refusal) text() string {
+	var w strings.Builder
+	fmt.Fprintf(&w, "  You handed in %s, and it didn't pass the check:\n", r.pull)
+	for _, f := range r.failed {
+		fmt.Fprintf(&w, "  - %s\n", indent(f.String()))
+	}
+	for _, t := range r.tests {
+		fmt.Fprintf(&w, "  - %s %s printed:\n    %s\n", t.Package, t.Test, indent(tail(strings.TrimSpace(t.Output), maxDetail)))
+	}
+	return w.String()
+}
+
+// indent puts the lines after the first under it, in a list's item.
+func indent(s string) string { return strings.ReplaceAll(s, "\n", "\n    ") }
 
 // repoURL is what a problem's repository may look like: an https address
 // with nothing in it that could read as anything but a repository, since

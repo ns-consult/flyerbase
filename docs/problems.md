@@ -666,15 +666,20 @@ does.
   how earlier attempts ended.
 - **Brief** is what an agent reads before it starts: the task, its locked
   spec, the spec's locked tests and how earlier attempts on that spec ended.
+  If the reader made a hand-in that failed its check, the brief names its
+  pull request, the checks it failed and what its failing tests printed, so
+  that the next attempt can start from there.
 
 The task, its problem and its spec are read with the caller's credentials,
 so the rules decide who sees a brief: anyone, on a public problem. The
 task's locks and releases are listed with the desk's credentials once the
 caller has read the task, because their rules look at the problem, and a
-rule that looks at another document can't filter a query. The desk refuses
-a spec whose file doesn't hash to what its lock names, or whose locked test
-doesn't hash to the spec's pin. The rules can't hash a file, so this is
-where a spec is held to what a person agreed to.
+rule that looks at another document can't filter a query. Verdicts are read
+one by one with the caller's credentials, so a failing one shows only to
+whoever made the hand-in. The desk refuses a spec whose file doesn't hash
+to what its lock names, or whose locked test doesn't hash to the spec's
+pin. The rules can't hash a file, so this is where a spec is held to what a
+person agreed to.
 
 A brief is fenced as data, with a nonce that is new each time and never
 appears inside it, so nothing in a spec or a note can close the fence early
@@ -1298,10 +1303,12 @@ task has:
   last heartbeat, with the tokens they have spent so far.
 - **`attempts`**, each ended lease, oldest first: who, with which agent,
   model and seat, on which spec, when it started and ended, how it ended,
-  what they said and the tokens it spent. One that ended in a hand-in carries the hand-in, its
-  pull request and its verdict once the checker has verified it, or for
-  whoever made it. Until then a hand-in and a failing verdict stay with
-  their author, as the rules keep them, even from the problem's owner.
+  what they said and the tokens it spent. One that ended in a hand-in
+  carries the hand-in, its pull request and its verdict once the checker
+  has verified it, or for whoever made it. For them, a failing verdict also
+  says which checks failed and why (`failed`). Until the checker verifies
+  it, a hand-in and a failing verdict stay with their author, as the rules
+  keep them, even from the problem's owner.
 - **`tokens`**, what its attempts spent, the holder's so far included,
   and a lapsed lease's until the sweep records it.
 - **`doneAt`**, for a verified or merged task, when a hand-in on its locked
@@ -1378,6 +1385,10 @@ waiting-for-lock  t3    -         -            0         -       Sandbox runner
 
 Doing now:
   t1  alice (own, claude-opus-5), for 12m: writing the attention rules
+
+Your hand-ins that failed their check:
+  t1  https://github.com/ns-consult/flyerbase/pull/464
+      must-pass: ./internal/desk TestStatus failed
 
 Needs a person:
   budget-low: The problem has spent 82% of its budget: 41,200 tokens of 50,000.

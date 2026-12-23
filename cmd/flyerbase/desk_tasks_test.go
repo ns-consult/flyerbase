@@ -30,6 +30,20 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		case "planning":
 			st.Summary = &desk.Summary{Text: "Planning the first tasks.", Agent: "house", At: at.Add(-10 * time.Second)}
 			return nil, st, nil
+		case "tried":
+			at := func(verdict, spec, pr string, failed ...desk.FailedCheck) desk.Attempt {
+				return desk.Attempt{Holder: "alice", Seat: desk.SeatOwn, Outcome: desk.ReasonDone, SpecHash: spec, Verdict: verdict,
+					Patch: "https://github.com/o/r/pull/" + pr, Failed: failed}
+			}
+			why := desk.FailedCheck{Check: "keep-passing", Detail: "./calc didn't build:\n\x1b[2Jdouble.go:3: no"}
+			st.Counts[desk.StateOpen], st.Counts[desk.StateChecking], st.Counts[desk.StateVerified] = 1, 1, 1
+			st.Tasks = []desk.TaskStatus{
+				{Task: "r1", Title: "One", State: desk.StateOpen, SpecHash: "new", Attempts: []desk.Attempt{at("fail", "old", "1", why),
+					at("fail", "new", "2", why), {Outcome: desk.ReasonDone, SpecHash: "new"}, at("fail", "new", "3")}},
+				{Task: "r2", Title: "Two", State: desk.StateChecking, SpecHash: "new", Attempts: []desk.Attempt{at("", "new", "4")}},
+				{Task: "r3", Title: "Three", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{at("fail", "new", "5", why), at("pass", "new", "6")}},
+			}
+			return nil, st, nil
 		default:
 			return nil, st, nil
 		}
@@ -97,6 +111,11 @@ func TestDeskTasks(t *testing.T) {
 	if out := w.must("tasks", "-problem", "budgeted"); !strings.HasPrefix(out, "Problem budgeted (Flyerbase \uFFFD[2Jroadmap): 1 open. 1 needs a person. 0 of 50,000 tokens spent.\n\n") ||
 		!strings.HasSuffix(out, "\n\nNeeds a person:\n  b1  lock-waiting: Its spec is ready to lock.\n") {
 		t.Fatalf("a budget with nothing spent, and a need with no fix:\n%s", out)
+	}
+	if out := w.must("tasks", "-problem", "tried"); !strings.HasSuffix(out, "  Three\n\nYour hand-ins that failed their check:\n"+
+		"  r1  https://github.com/o/r/pull/2\n      keep-passing: ./calc didn't build:\n        \uFFFD[2Jdouble.go:3: no\n"+
+		"  r1  https://github.com/o/r/pull/3\n") {
+		t.Fatalf("hand-ins that failed:\n%s", out)
 	}
 	if out := w.must("tasks", "-problem", "quiet"); out != "Problem quiet has no tasks yet.\n" {
 		t.Fatalf("no tasks: %q", out)

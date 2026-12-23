@@ -2,6 +2,7 @@ package desk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -108,13 +109,30 @@ func (w *world) handInSpent(claims caller.Claims, c Caller, l Lease, pr string, 
 	return id
 }
 
-// verdict has the checker judge a hand-in; a pass also marks it verified.
+// verdict has the checker judge a hand-in: a pass also marks it verified,
+// and a fail says that its must-pass test failed.
 func (w *world) verdict(l Lease, id, outcome string) {
 	w.t.Helper()
-	writes := []dataapi.BatchWrite{create("verdicts/"+id, map[string]any{"problem": l.Problem, "task": l.Task, "handin": id,
-		"specHash": l.SpecHash, "outcome": outcome, "createdAt": stamp(w.now())})}
+	v := map[string]any{"problem": l.Problem, "task": l.Task, "handin": id, "specHash": l.SpecHash, "outcome": outcome, "createdAt": stamp(w.now())}
+	h := w.handin("handins/" + id)
+	for _, k := range []string{"author", "agent"} {
+		if s := str(h, k); s != "" {
+			v[k] = s
+		}
+	}
+	writes := []dataapi.BatchWrite{create("verdicts/"+id, v)}
 	if outcome == "pass" {
 		writes = append(writes, update("handins/"+id, map[string]any{"verified": true}))
+	} else {
+		v["checks"] = []any{map[string]any{"name": "apply", "passed": true},
+			map[string]any{"name": "must-pass", "passed": false, "detail": "./calc TestDouble failed"}}
+		body, err := json.Marshal(problems.Verdict{Task: l.Task, Tests: []problems.TestResult{
+			{Package: "./calc", Test: "TestZero", Result: "pass", Output: "all good\n"},
+			{Package: "./calc", Test: "TestDouble", Result: "fail", Output: "double_test.go:9: Double(2) = 5, want 4\n--- FAIL: TestDouble\n"}}})
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		v["body"] = string(body)
 	}
 	w.write(checkerClaims, writes...)
 }
@@ -188,10 +206,11 @@ func TestStatus(t *testing.T) {
 	// A failing verdict puts it back on the desk, and stays with alice.
 	w.verdict(l, id, "fail")
 	t1 = taskIn(t, owner(nil), "t1")
-	if t1.State != StateOpen || t1.Attempts[0].Verdict != "" {
+	if t1.State != StateOpen || t1.Attempts[0].Verdict != "" || len(t1.Attempts[0].Failed) != 0 {
 		t.Fatalf("after a fail: %+v", t1)
 	}
-	if a := taskIn(t, w.feed(&caller.Claims{Sub: "alice"}, Caller{Person: "alice"}, "p1", nil), "t1").Attempts[0]; a.Verdict != "fail" || a.Verified {
+	if a := taskIn(t, w.feed(&caller.Claims{Sub: "alice"}, Caller{Person: "alice"}, "p1", nil), "t1").Attempts[0]; a.Verdict != "fail" || a.Verified ||
+		!slices.Equal(a.Failed, []FailedCheck{{Check: "must-pass", Detail: "./calc TestDouble failed"}}) {
 		t.Fatalf("alice sees %+v", a)
 	}
 
@@ -441,16 +460,17 @@ func TestDoneAt(t *testing.T) {
 		return dataapi.Doc{Path: "handins/" + id, Data: map[string]any{"specHash": spec}}
 	}
 	hs := []dataapi.Doc{h("t1-1", "old"), h("t1-2", "new"), h("t1-3", "new"), h("t1-4", "new")}
-	passed := map[string]time.Time{"t1-1": at, "t1-2": at.Add(2 * time.Hour), "t1-3": at.Add(time.Hour)}
+	verdicts := map[string]verdict{"t1-1": {outcome: "pass", at: at}, "t1-2": {outcome: "pass", at: at.Add(2 * time.Hour)},
+		"t1-3": {outcome: "pass", at: at.Add(time.Hour)}, "t1-4": {outcome: "fail", at: at}}
 	for _, c := range []struct {
 		state string
 		want  time.Time
 	}{{StateVerified, at.Add(time.Hour)}, {StateMerged, at.Add(time.Hour)}, {StateOpen, time.Time{}}, {StateChecking, time.Time{}}} {
-		if got := doneAt(TaskStatus{State: c.state, SpecHash: "new"}, hs, passed); !got.Equal(c.want) {
+		if got := doneAt(TaskStatus{State: c.state, SpecHash: "new"}, hs, verdicts); !got.Equal(c.want) {
 			t.Errorf("%s: %v, want %v", c.state, got, c.want)
 		}
 	}
-	if got := doneAt(TaskStatus{State: StateMerged, SpecHash: "other"}, hs, passed); !got.IsZero() {
+	if got := doneAt(TaskStatus{State: StateMerged, SpecHash: "other"}, hs, verdicts); !got.IsZero() {
 		t.Errorf("done by hand: %v", got)
 	}
 }
@@ -681,13 +701,14 @@ func TestAttempts(t *testing.T) {
 		h("t1-y", map[string]any{"author": "carol", "createdAt": stamp(at.Add(3 * time.Hour))}),
 	}
 	// carol's passed, and the checker hasn't marked it verified yet.
-	verdicts := map[string]string{bobs: "fail", "t1-y": "pass"}
+	verdicts := map[string]verdict{bobs: {outcome: "fail", failed: []FailedCheck{{Check: "apply", Detail: "it changes nothing"}}},
+		"t1-y": {outcome: "pass"}}
 	for _, c := range []struct {
 		who  Caller
 		want string
 	}{
 		{Caller{Person: "alice"}, "bob alice:t1-a alice:t1-b dave carol:t1-y:pass+"},
-		{Caller{Person: "bob", Agent: "cc"}, "bob:" + bobs + ":fail dave carol:t1-y:pass+"},
+		{Caller{Person: "bob", Agent: "cc"}, "bob:" + bobs + ":fail:apply dave carol:t1-y:pass+"},
 		{Caller{Agent: "house"}, "agent:house:" + houses + " bob dave carol:t1-y:pass+"},
 		{Caller{Person: "olivia", Agent: "house"}, "bob dave carol:t1-y:pass+"},
 		{Caller{}, "bob dave carol:t1-y:pass+"},
@@ -695,6 +716,9 @@ func TestAttempts(t *testing.T) {
 		var got []string
 		for _, a := range attempts(rs, hs, verdicts, c.who) {
 			s := strings.Join(nonEmpty(a.Holder, a.Handin, a.Verdict), ":")
+			for _, f := range a.Failed {
+				s += ":" + f.Check
+			}
 			if a.Verified {
 				s += "+"
 			}
@@ -725,7 +749,7 @@ func TestTaskState(t *testing.T) {
 		name     string
 		ts       TaskStatus
 		hs       []dataapi.Doc
-		verdicts map[string]string
+		verdicts map[string]verdict
 		want     string
 	}{
 		{"closed", TaskStatus{Status: "closed", SpecHash: "s"}, nil, nil, StateClosed},
@@ -734,9 +758,9 @@ func TestTaskState(t *testing.T) {
 		{"open", TaskStatus{Status: "open", SpecHash: "s"}, nil, nil, StateOpen},
 		{"leased", TaskStatus{Status: "open", SpecHash: "s", Holder: held}, nil, nil, StateLeased},
 		{"checking", TaskStatus{Status: "open", SpecHash: "s", Holder: held}, []dataapi.Doc{h("a", "s", false)}, nil, StateChecking},
-		{"failed", TaskStatus{Status: "open", SpecHash: "s"}, []dataapi.Doc{h("a", "s", false)}, map[string]string{"a": "fail"}, StateOpen},
+		{"failed", TaskStatus{Status: "open", SpecHash: "s"}, []dataapi.Doc{h("a", "s", false)}, map[string]verdict{"a": {outcome: "fail"}}, StateOpen},
 		{"verified", TaskStatus{Status: "open", SpecHash: "s"}, []dataapi.Doc{h("a", "s", false), h("b", "s", true)}, nil, StateVerified},
-		{"passed", TaskStatus{Status: "open", SpecHash: "s"}, []dataapi.Doc{h("a", "s", false)}, map[string]string{"a": "pass"}, StateVerified},
+		{"passed", TaskStatus{Status: "open", SpecHash: "s"}, []dataapi.Doc{h("a", "s", false)}, map[string]verdict{"a": {outcome: "pass"}}, StateVerified},
 		{"replaced", TaskStatus{Status: "open", SpecHash: "s2"}, []dataapi.Doc{h("a", "s", true), h("b", "s", false)}, nil, StateOpen},
 	} {
 		if got := c.ts.state(c.hs, c.verdicts); got != c.want {

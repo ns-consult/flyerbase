@@ -444,7 +444,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 	if err != nil {
 		return nil, err
 	}
-	handins, verdicts, _, err := d.handins(ctx, p.id)
+	handins, verdicts, err := d.handins(ctx, p.id)
 	if err != nil {
 		return nil, err
 	}

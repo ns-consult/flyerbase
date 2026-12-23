@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -510,6 +511,39 @@ func TestBrief(t *testing.T) {
 	w.lock("p1", "t3", "s-t3-test", agreed, 120)
 	if _, err := w.desk.Brief(ctx, member, "p1", "t3"); err == nil || !strings.Contains(err.Error(), "pinned hash") {
 		t.Fatalf("a locked test that doesn't match its pin: %v", err)
+	}
+}
+
+// What a brief quotes of a failed check is bounded: the start of a check's
+// detail, the end of what a test printed, and only so many tests.
+func TestRefusalText(t *testing.T) {
+	long := strings.Repeat("é", maxDetail)
+	ran := []problems.TestResult{{Package: "./calc", Test: "TestZero", Result: "pass", Output: "fine"},
+		{Package: "./calc", Test: "TestGone", Result: "missing"},
+		{Package: "./calc", Test: "TestDouble", Result: "fail", Output: "start" + long + "\nlast\n"}}
+	for i := range maxTests {
+		ran = append(ran, problems.TestResult{Package: "./calc", Test: "TestMore" + strconv.Itoa(i), Result: "timeout", Output: "stuck\n"})
+	}
+	body, err := json.Marshal(problems.Verdict{Tests: ran})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handin := dataapi.Doc{Data: map[string]any{"patch": "https://github.com/o/r/pull/9"}}
+	checks := []any{map[string]any{"name": "apply", "passed": true, "detail": "fine"}, "not a check",
+		map[string]any{"name": "keep-passing", "passed": false, "detail": "a\n" + long}, map[string]any{"name": "holdout"}}
+	want := "  You handed in https://github.com/o/r/pull/9, and it didn't pass the check:\n" +
+		"  - keep-passing: a\n    " + strings.Repeat("é", maxDetail-len("a\n")) + "…\n  - holdout\n" +
+		"  - ./calc TestDouble printed:\n    …" + strings.Repeat("é", maxDetail-len("\nlast")) + "\n    last\n"
+	for i := range maxTests - 1 {
+		want += "  - ./calc TestMore" + strconv.Itoa(i) + " printed:\n    stuck\n"
+	}
+	if got := refusalOf(handin, dataapi.Doc{Data: map[string]any{"checks": checks, "body": string(body)}}).text(); got != want {
+		t.Fatalf("text %q\nwant %q", got, want)
+	}
+	// One refused before any test ran has no body.
+	if got := refusalOf(handin, dataapi.Doc{Data: map[string]any{"checks": checks[3:]}}).text(); got !=
+		"  You handed in https://github.com/o/r/pull/9, and it didn't pass the check:\n  - holdout\n" {
+		t.Fatalf("text %q", got)
 	}
 }
 
