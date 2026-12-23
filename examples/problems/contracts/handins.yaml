@@ -1,0 +1,15 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: handins }
+spec:
+  owner: problems
+  schema: { ref: schemas/handins.schema.json, compatibility: backward }
+  storage:
+    collection: handins
+    entityType: Handin
+    indexes:
+      - [task, createdAt desc]
+      - [author, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/handins.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

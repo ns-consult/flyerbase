@@ -326,6 +326,17 @@ type Task struct {
 	// Correlation is the causal chain of the task's latest write: a
 	// swarm run's tasks carry the run's (ADR-0015).
 	Correlation string `json:"correlation,omitempty"`
+	// A lead's plan: the goal a task belongs to, the tasks it waits for
+	// and its brief; on a goal, how many times the lead planned.
+	Parent    string         `json:"parent,omitempty"`
+	DependsOn []string       `json:"dependsOn,omitempty"`
+	Brief     map[string]any `json:"brief,omitempty"`
+	Rounds    int            `json:"rounds,omitempty"`
+	// Verification is the verifier's verdict; Findings its reason.
+	Verification map[string]any `json:"verification,omitempty"`
+	Findings     string         `json:"findings,omitempty"`
+	// Release is why a worker handed the task back.
+	Release map[string]any `json:"release,omitempty"`
 }
 
 // board reads the latest version of every document in the swarm's board
@@ -382,6 +393,21 @@ func boardTask(raw []byte) (Task, bool) {
 	t.Author, _ = d.New["author"].(string)
 	t.PostedAt, _ = d.New["postedAt"].(string)
 	t.Claim, _ = d.New["claim"].(map[string]any)
+	t.Parent, _ = d.New["parent"].(string)
+	t.Brief, _ = d.New["brief"].(map[string]any)
+	if r, ok := d.New["rounds"].(float64); ok {
+		t.Rounds = int(r)
+	}
+	if l, ok := d.New["dependsOn"].([]any); ok {
+		for _, x := range l {
+			if s, ok := x.(string); ok {
+				t.DependsOn = append(t.DependsOn, s)
+			}
+		}
+	}
+	t.Verification, _ = d.New["verification"].(map[string]any)
+	t.Findings, _ = t.Verification["findings"].(string)
+	t.Release, _ = d.New["release"].(map[string]any)
 	if t.Status == "" {
 		t.Status = "note" // a post without a role is shared state, not a task
 	}

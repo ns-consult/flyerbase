@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Proposed |
-| Date | 2026-12-22 |
+| Date | 2026-12-22, lead and verifier 2026-12-23 |
 | Deciders | Nick (asked for a UI to spin up and monitor swarms), console thread (draft) |
 | Issue | none yet; follows the console ([docs/console.md](../console.md)) |
 
@@ -83,8 +83,8 @@ ends as out of budget, which every agent already handles), and a run with
 lines. Its count is the run's token use in status.
 
 **Phases.** Pending until the goal is posted; Running while it is open or
-claimed; Succeeded when the goal task is `done` (or `verified`, once the
-swarm has a verifier); Failed when it is `rejected` or the swarm does not
+claimed; Succeeded when the goal task is `done`, or `verified` when the
+swarm requires its verifier to check the goal; Failed when it is `rejected` or the swarm does not
 exist; BudgetExhausted when the run's or the swarm's budget runs out;
 Stopped when `spec.stop` is set. The last four are final.
 
@@ -94,14 +94,41 @@ the agents stream and the budget bucket, and it avoids another binary
 (adoption write-up: a full install already runs too many services). The
 console's Role gains `swarmruns` and `swarmruns/status`.
 
-**Lead and verifier** (next PRs, fields reserved now). The Swarm gains
-`lead` (agent, `maxTasks`, `maxRounds`) and `verify` (agent, `per: task |
-goal`). Validation refuses a verifier that is also the lead or a worker.
-With a lead, the goal goes to the lead, which posts typed tasks with a new
-`swarm.plan` tool; with a verifier, `swarm.verify` sets a task `verified`
-or `rejected` with findings, and only a verified goal succeeds. The lead is
-an ordinary Agent triggered by board changes, so the board and the log are
-its plan and its checkpoint.
+### Lead and verifier
+
+Both are optional fields on the Swarm, and both are ordinary members
+triggered by board changes. The board and the log are the lead's plan and
+its checkpoint, and the console and the rules see everything it does.
+
+- `lead: {agent, maxTasks, maxRounds}`. A run's goal goes to the lead
+  (reserved role `lead`), whatever role the run names. `swarm.plan` posts
+  typed briefs: role, one objective, an output JSON Schema, boundaries and
+  `dependsOn`. It reserves the round on the goal with a conditional write,
+  so two lead sessions can't plan past the caps. The caps always apply
+  (defaults 20 tasks, 3 rounds). Uncapped group chats loop forever. A task
+  whose dependencies are not finished can't be claimed. The lead completes
+  the goal once every planned task is finished, rejected or released. Its
+  plan ledger (facts, bet, ruled out, dated decisions) stays on the goal.
+- `verify: {agent, per: goal | task, required, maxAttempts}`. Validation
+  refuses a verifier that is the lead or takes any role, and the tool
+  refuses a verdict on the verifier's own claim. Executable checks decide,
+  and a judge may only add a rejection: `verified` is refused while any
+  reported check failed, because LLM judges overturn failing checks about
+  one call in ten and are rarely right to. A verdict records the version it
+  judged and is final. A rejected planned task goes back to `open` with the
+  attempt kept on it, until `maxAttempts` (default 3) run out. With
+  `required`, unverified work does not count: per goal, the run succeeds
+  only on a verified goal; per task, dependents and the goal wait for
+  verified tasks.
+- `swarm.release` lets a worker hand a task back with a reason
+  (`spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time`,
+  `other`) instead of faking a result. Offering a flag cut test cheating
+  sharply in published benchmarks.
+
+Not yet built: checks that the platform runs itself (re-deriving a result
+from the Data API, or tests in the sandbox), independence by the person an
+agent acts for and not just by member, a stall count that forces a
+re-plan, lease heartbeats with a maximum hold, and per-task token caps.
 
 ## Alternatives considered
 

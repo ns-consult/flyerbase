@@ -1,0 +1,284 @@
+package firestoreapi
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+// fbClient calls the Flyerbase Data API and realtime gateway over HTTP.
+type fbClient struct {
+	base string
+	http *http.Client
+	// written is the highest version this proxy has committed. Reads wait
+	// for the projection to reach it, so a client reads its own writes as
+	// Firestore promises (Flyerbase's projection is asynchronous).
+	written atomic.Uint64
+	// emulator maps the Firebase emulators' credentials: "Bearer owner"
+	// from Admin SDKs becomes an admin. Off, a token passes through as is.
+	emulator bool
+}
+
+type fbDoc struct {
+	Path    string         `json:"path"`
+	Data    map[string]any `json:"data"`
+	Version uint64         `json:"version"`
+}
+
+type fbWrite struct {
+	Op         string         `json:"op"`
+	Path       string         `json:"path"`
+	Data       map[string]any `json:"data,omitempty"`
+	UpdateMask []string       `json:"updateMask,omitempty"`
+	IfVersion  *uint64        `json:"ifVersion,omitempty"`
+}
+
+type fbRead struct {
+	Path    string `json:"path"`
+	Version uint64 `json:"version"`
+}
+
+type fbCommitResult struct {
+	TransactionID string `json:"transactionId"`
+	Writes        []struct {
+		Path    string `json:"path"`
+		Version uint64 `json:"version"`
+	} `json:"writes"`
+}
+
+type fbFilter struct {
+	Field string `json:"field"`
+	Op    string `json:"op"`
+	Value any    `json:"value"`
+}
+
+type fbOrder struct {
+	Field     string `json:"field"`
+	Direction string `json:"direction,omitempty"`
+}
+
+type fbQuery struct {
+	Collection      string     `json:"collection,omitempty"`
+	CollectionGroup string     `json:"collectionGroup,omitempty"`
+	Where           []fbFilter `json:"where,omitempty"`
+	OrderBy         []fbOrder  `json:"orderBy,omitempty"`
+	Limit           int        `json:"limit,omitempty"`
+	StartAt         string     `json:"startAt,omitempty"`
+	StartAfter      string     `json:"startAfter,omitempty"`
+	MinVersion      uint64     `json:"minVersion,omitempty"`
+}
+
+type fbQueryResult struct {
+	Documents  []fbDoc `json:"documents"`
+	ReadAt     uint64  `json:"readAt"`
+	NextCursor string  `json:"nextCursor"`
+}
+
+// fbCursor is Flyerbase's query cursor, built here from Firestore cursor values.
+type fbCursor struct {
+	Values []json.RawMessage `json:"v"`
+	Path   string            `json:"p"`
+}
+
+func (c fbCursor) encode() string {
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// token is the caller's bearer token, forwarded to Flyerbase as it is: the
+// Data API and realtime gateway verify Flyerbase and Firebase ID tokens
+// (#323). With emulator set, the Firebase emulators' convention applies:
+// "Bearer owner" (Admin SDKs) becomes an admin, and an unsigned JWT (client
+// SDKs' mockUserToken) passes through for Flyerbase's emulator to trust.
+func (c *fbClient) token(ctx context.Context) string {
+	md, _ := metadata.FromIncomingContext(ctx)
+	var auth string
+	if v := md.Get("authorization"); len(v) > 0 {
+		auth = v[0]
+	}
+	return mapToken(auth, c.emulator)
+}
+
+func mapToken(auth string, emulator bool) string {
+	tok, ok := strings.CutPrefix(auth, "Bearer ")
+	if !ok || tok == "" {
+		return ""
+	}
+	if emulator && tok == "owner" {
+		return base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"firebase-admin","roles":["admin"]}`))
+	}
+	return tok
+}
+
+func (c *fbClient) do(ctx context.Context, method, path string, body any, out any) error {
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return status.Error(codes.InvalidArgument, err.Error())
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, r)
+	if err != nil {
+		return status.Error(codes.Internal, err.Error())
+	}
+	if t := c.token(ctx); t != "" {
+		req.Header.Set("Authorization", "Bearer "+t)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return status.Error(codes.Unavailable, err.Error())
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode >= 300 {
+		return fbStatus(res.StatusCode, string(b))
+	}
+	if out == nil {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	return dec.Decode(out)
+}
+
+// fbStatus maps a Data API status to the gRPC code Firestore returns.
+func fbStatus(code int, msg string) error {
+	c := codes.Unknown
+	switch code {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		c = codes.InvalidArgument
+	case http.StatusUnauthorized:
+		c = codes.Unauthenticated
+	case http.StatusForbidden:
+		c = codes.PermissionDenied
+	case http.StatusNotFound:
+		c = codes.NotFound
+	case http.StatusConflict, http.StatusPreconditionFailed:
+		c = codes.Aborted
+	case http.StatusTooManyRequests:
+		c = codes.ResourceExhausted
+	case http.StatusServiceUnavailable:
+		c = codes.Unavailable
+	case http.StatusInternalServerError:
+		c = codes.Internal
+	}
+	return status.Error(c, strings.TrimSpace(msg))
+}
+
+// get reads a document; found is false when it does not exist.
+func (c *fbClient) get(ctx context.Context, path string) (d fbDoc, found bool, err error) {
+	q := ""
+	if w := c.written.Load(); w > 0 {
+		q = "?minVersion=" + strconv.FormatUint(w, 10)
+	}
+	err = c.do(ctx, http.MethodGet, "/v1/documents/"+path+q, nil, &d)
+	if status.Code(err) == codes.NotFound {
+		return fbDoc{Path: path}, false, nil
+	}
+	return d, err == nil, err
+}
+
+func (c *fbClient) commit(ctx context.Context, reads []fbRead, writes []fbWrite) (fbCommitResult, error) {
+	var res fbCommitResult
+	path := "/v1/batch"
+	body := map[string]any{"writes": writes}
+	if len(reads) > 0 {
+		path = "/v1/transactions/commit"
+		body["reads"] = reads
+	}
+	err := c.do(ctx, http.MethodPost, path, body, &res)
+	if err == nil {
+		for _, w := range res.Writes {
+			for {
+				cur := c.written.Load()
+				if w.Version <= cur || c.written.CompareAndSwap(cur, w.Version) {
+					break
+				}
+			}
+		}
+	}
+	return res, err
+}
+
+func (c *fbClient) query(ctx context.Context, q fbQuery) (fbQueryResult, error) {
+	q.MinVersion = c.written.Load()
+	var res fbQueryResult
+	err := c.do(ctx, http.MethodPost, "/v1/query", q, &res)
+	return res, err
+}
+
+// sseEvent is one server-sent event from the realtime gateway.
+type sseEvent struct {
+	ID    string
+	Event string
+	Data  []byte
+}
+
+// listen opens a realtime listener (doc or query) and sends its events to
+// fn until ctx ends or the stream closes.
+func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, fn func(sseEvent) error) error {
+	v := url.Values{}
+	if doc != "" {
+		v.Set("doc", doc)
+	} else {
+		b, _ := json.Marshal(q)
+		v.Set("query", string(b))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/listen?"+v.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return status.Error(codes.Unavailable, err.Error())
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode >= 300 {
+		b, _ := io.ReadAll(res.Body)
+		return fbStatus(res.StatusCode, string(b))
+	}
+	sc := bufio.NewScanner(res.Body)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	var ev sseEvent
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case line == "":
+			if ev.Event != "" {
+				if err := fn(ev); err != nil {
+					return err
+				}
+			}
+			ev = sseEvent{}
+		case strings.HasPrefix(line, "id: "):
+			ev.ID = line[4:]
+		case strings.HasPrefix(line, "event: "):
+			ev.Event = line[7:]
+		case strings.HasPrefix(line, "data: "):
+			ev.Data = append(ev.Data, line[6:]...)
+		}
+	}
+	if err := sc.Err(); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	return nil
+}

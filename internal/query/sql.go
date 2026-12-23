@@ -361,7 +361,7 @@ func Compile(q Query, table string, extra Pred) (Compiled, error) {
 		desc bool
 	}
 	var keys []key
-	cols := []string{"path", "data", "seq"}
+	cols := []string{"path", "data", "seq", "create_time", "update_time"}
 	for _, o := range q.OrderBy {
 		x, _ := fieldExpr(o.Field)
 		where = append(where, x+" IS NOT NULL") // ordering leaves out missing fields

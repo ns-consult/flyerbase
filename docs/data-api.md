@@ -209,6 +209,15 @@ The web SDK calls it as `collection("events").search(text, {limit})`.
 The index follows the log on its own. `minVersion` waits for the projection
 like a query does, but a document written moments ago may not be indexed yet.
 
+## Times
+
+Documents carry `createTime` and `updateTime`, the times of the events that
+created and last changed them, in RFC 3339 with microseconds. Every write's
+result has `updateTime`, its commit time, and realtime changes carry both.
+`createTime` is absent when the projection started after the document was
+created (a projection rebuilt from a compacted log, or rows from before these
+columns existed, until their next write).
+
 ## Batches and transactions
 
 ```json
@@ -222,7 +231,11 @@ like a query does, but a document written moments ago may not be indexed yet.
 }
 ```
 
-`op` is `create`, `set`, `update` (with optional `updateMask`) or `delete`.
+`op` is `create`, `set`, `update` (with optional `updateMask`), `merge` or
+`delete`. `merge` writes the fields in `updateMask` (by default every leaf of
+`data`) and creates the document if it does not exist, as Firestore's set with
+merge. Mask entries are dotted paths, so `profile.name` changes one nested field
+and keeps the rest of `profile`.
 `ifVersion` is the per-write precondition, as `If-Match` is for single writes.
 Version 0 means the document does not exist, which a deleted document satisfies
 too, in `ifVersion` and in transaction `reads`. A document may appear once per
@@ -230,6 +243,25 @@ batch. The reply is
 `{transactionId, writes: [{path, version, eventId, rulesetRevision}]}` in request
 order.
 
+- **Field transforms.** `create`, `set`, `update` and `merge` take
+  `transforms`, applied after `data` and the mask, to the document as it is at
+  commit, so concurrent writers need no transaction:
+
+  ```json
+  {"op": "update", "path": "posts/p1", "transforms": [
+    {"field": "stats.views", "op": "increment", "value": 1},
+    {"field": "tags", "op": "arrayUnion", "value": ["new"]},
+    {"field": "editedAt", "op": "serverTimestamp"}
+  ]}
+  ```
+
+  `op` is `serverTimestamp` (the event's time, RFC 3339 with nanoseconds),
+  `increment`, `maximum`, `minimum` (a field that is not a number counts as
+  absent), `arrayUnion` or `arrayRemove`. A field can't be both written and
+  transformed. Each write's result carries `transformResults`: the new value,
+  or `null` for the array transforms. The rules see the transformed document,
+  and the update mask they and the event get is the set of top-level fields
+  touched, as Firestore's `affectedKeys()`.
 - **All or nothing.** Every write is authorized as it would be alone. If any is
   denied, invalid or out of date, nothing is written. The events are appended
   with JetStream atomic batch publish (NATS 2.12+), so the log holds all of them,
