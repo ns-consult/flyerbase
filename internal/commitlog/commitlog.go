@@ -295,6 +295,53 @@ func (l *Log) lastFromLeader(ctx context.Context, subj string) (*jetstream.RawSt
 	return l.msgFromLeader(ctx, map[string]any{"last_by_subj": subj})
 }
 
+// lastFromAny reads the last message on subj with a direct get, which any
+// replica may answer, one that is behind too.
+func (l *Log) lastFromAny(ctx context.Context, subj string) (*jetstream.RawStreamMsg, error) {
+	var m *jetstream.RawStreamMsg
+	err := l.read(ctx, func(ctx context.Context) error {
+		s, err := l.JS.Stream(ctx, l.names().Stream())
+		if err != nil {
+			return err
+		}
+		m, err = s.GetLastMsgForSubject(ctx, subj)
+		return err
+	})
+	return m, err
+}
+
+// read runs one read request with the log's per-attempt timeout, and tries
+// again when an attempt times out: a lost reply (a cut connection, a dying
+// server) would otherwise hold the caller until its own deadline. Reads
+// change nothing, so repeating them is safe.
+func (l *Log) read(ctx context.Context, f func(context.Context) error) error {
+	timeout, retries := l.Timeout, l.Retries
+	if timeout == 0 {
+		timeout = 2 * time.Second
+	}
+	if retries == 0 {
+		retries = 8
+	}
+	var err error
+	for attempt := range retries {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(time.Duration(min(50*attempt, 500)) * time.Millisecond):
+			}
+		}
+		actx, cancel := context.WithTimeout(ctx, timeout)
+		err = f(actx)
+		cancel()
+		timedOut := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders)
+		if !timedOut || ctx.Err() != nil {
+			return err
+		}
+	}
+	return err
+}
+
 // msgFromLeader asks the stream leader for one message (a STREAM.MSG.GET
 // request; direct gets may be answered by a replica that is behind).
 func (l *Log) msgFromLeader(ctx context.Context, q map[string]any) (*jetstream.RawStreamMsg, error) {
@@ -302,18 +349,18 @@ func (l *Log) msgFromLeader(ctx context.Context, q map[string]any) (*jetstream.R
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-	}
 	prefix := l.JS.Options().APIPrefix
 	if prefix == "" {
 		prefix = jetstream.DefaultAPIPrefix
 	} else if !strings.HasSuffix(prefix, ".") {
 		prefix += "."
 	}
-	res, err := l.JS.Conn().RequestWithContext(ctx, prefix+"STREAM.MSG.GET."+l.names().Stream(), req)
+	var res *nats.Msg
+	err = l.read(ctx, func(ctx context.Context) error {
+		var err error
+		res, err = l.JS.Conn().RequestWithContext(ctx, prefix+"STREAM.MSG.GET."+l.names().Stream(), req)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -355,11 +402,7 @@ func (l *Log) Version(ctx context.Context, path string) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	s, err := l.JS.Stream(ctx, l.names().Stream())
-	if err != nil {
-		return 0, err
-	}
-	m, err := s.GetLastMsgForSubject(ctx, subj)
+	m, err := l.lastFromAny(ctx, subj)
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
 		return 0, nil
 	}
@@ -410,11 +453,7 @@ func (l *Log) current(ctx context.Context, path string, leader bool) (ev *event.
 	if leader {
 		m, err = l.lastFromLeader(ctx, subj)
 	} else {
-		var s jetstream.Stream
-		if s, err = l.JS.Stream(ctx, l.names().Stream()); err != nil {
-			return nil, 0, false, err
-		}
-		m, err = s.GetLastMsgForSubject(ctx, subj)
+		m, err = l.lastFromAny(ctx, subj)
 	}
 	if errors.Is(err, jetstream.ErrMsgNotFound) {
 		return nil, 0, false, nil
