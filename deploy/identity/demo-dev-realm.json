@@ -27,6 +27,25 @@
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "https://flyer-base.com/demo/*##https://www.flyer-base.com/demo/*"
       }
+    },
+    {
+      "clientId": "flyerbase-console",
+      "name": "Flyerbase console",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "https://console.flyer-base.com/auth/callback"
+      ],
+      "webOrigins": [
+        "https://console.flyer-base.com"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
     }
   ],
   "identityProviders": [

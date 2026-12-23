@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
@@ -75,6 +76,18 @@ func (c *calls) get() []string {
 // way the Firebase emulators are reached.
 func start(t *testing.T) stack {
 	t.Helper()
+	return startWith(t, options{verifier: unsignedTokens{}, emulator: true})
+}
+
+type options struct {
+	verifier        caller.TokenVerifier
+	appCheck        caller.AppCheckVerifier
+	requireAppCheck bool
+	emulator        bool
+}
+
+func startWith(t *testing.T, o options) stack {
+	t.Helper()
 	pool := testenv.Postgres(t)
 	_, js := testenv.NATS(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -99,7 +112,7 @@ func start(t *testing.T) stack {
 	types := map[string]string{"cities": "Doc", "counters": "Doc", "notes": "Doc"}
 	eng.Loader = projection.RulesLoader{Store: st, Collections: map[string]string{"Doc": "cities"}}
 	api := &dataapi.API{Log: l, Store: st, Rules: eng, Types: types, Source: "//flyerbase/test",
-		Verifier: unsignedTokens{}, AllowUnindexed: true}
+		Verifier: o.verifier, AppCheck: o.appCheck, RequireAppCheck: o.requireAppCheck, AllowUnindexed: true}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope, Heartbeat: time.Hour}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/listen", gw.Handler())
@@ -113,7 +126,7 @@ func start(t *testing.T) stack {
 		mux.ServeHTTP(w, r)
 	}))
 
-	srv := New(Config{Flyerbase: fb.URL, Emulator: true})
+	srv := New(Config{Flyerbase: fb.URL, Emulator: o.emulator})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")

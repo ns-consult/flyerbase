@@ -33,6 +33,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/agent"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/siteauth"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
@@ -58,6 +59,11 @@ type Server struct {
 	// Launch lets people start and stop swarm runs from the page
 	// (ADR-0015). The run controller (Runs) must be running too.
 	Launch bool
+	// Site is sign-in for a console on the internet (docs/console.md, "On
+	// the internet"). With it, only a signed-in owner may change things and
+	// everyone else gets a stripped, read-only view (access.go). Nil means
+	// the console is only reachable inside the cluster.
+	Site *siteauth.Site
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
 }
@@ -78,6 +84,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/swarms/{name}/runs", s.launch)
 	mux.HandleFunc("POST /api/runs/{run}/stop", s.stopRun)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	if s.Site != nil {
+		s.Site.Handle(mux)
+	}
 	return securityHeaders(mux)
 }
 
@@ -110,8 +119,10 @@ func (s *Server) findSwarm(name string) *v1alpha1.Swarm {
 type Overview struct {
 	Project string `json:"project"`
 	Env     string `json:"env"`
-	// Launch says whether people may start and stop runs here.
-	Launch    bool           `json:"launch"`
+	// Launch says whether this viewer may start and stop runs here.
+	Launch bool `json:"launch"`
+	// Viewer is who is looking and whether they may change things.
+	Viewer    Viewer         `json:"viewer"`
 	Namespace string         `json:"namespace"`
 	Services  []Service      `json:"services"`
 	Swarms    []SwarmSummary `json:"swarms"`
@@ -156,7 +167,8 @@ type SwarmSummary struct {
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
+	v := s.viewer(r)
+	o := Overview{Project: s.Project, Env: s.Env, Launch: s.Launch && v.CanWrite, Viewer: v, Namespace: s.Namespace, Services: []Service{}, Swarms: []SwarmSummary{}}
 	svcs, err := s.services(ctx)
 	if err != nil {
 		o.Errors = append(o.Errors, err.Error())
@@ -198,6 +210,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		o.Swarms = append(o.Swarms, sum)
+	}
+	if s.public(r) {
+		o = publicOverview(o)
 	}
 	writeJSON(w, o)
 }
@@ -587,6 +602,9 @@ func (s *Server) swarm(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Members = append(d.Members, mb)
 	}
+	if s.public(r) {
+		d = publicSwarm(d, sw)
+	}
 	writeJSON(w, d)
 }
 
@@ -715,6 +733,16 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "live feed unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	public := s.public(r)
+	if public {
+		if publicLive.Add(1) > maxPublicLive {
+			publicLive.Add(-1)
+			http.Error(w, "too many people watching right now, try again soon", http.StatusServiceUnavailable)
+			return
+		}
+		defer publicLive.Add(-1)
+	}
+	agents := members(sw)
 	ctx := r.Context()
 	out := make(chan Activity, 64)
 	var cancels []func()
@@ -743,6 +771,10 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 	if err := watch(subject.EnvStream(s.Project, s.Env, "AGENTS"), s.memberFilters(sw), s.agentActivity); err != nil && !errors.Is(err, jetstream.ErrStreamNotFound) {
+		if public {
+			http.Error(w, "live feed unavailable", http.StatusBadGateway)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -771,6 +803,9 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, ": ping\n\n")
 			fl.Flush()
 		case a := <-out:
+			if public {
+				a = publicActivity(a, agents)
+			}
 			raw, _ := json.Marshal(a)
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
 			fl.Flush()
