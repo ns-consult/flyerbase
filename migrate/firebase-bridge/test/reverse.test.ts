@@ -1,10 +1,11 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
-import { Flyerbase, type Data } from "@flyerbase/web";
+import { Bytes, Flyerbase, GeoPoint, Timestamp, type Data } from "@flyerbase/web";
 import {
   FirestoreMirror,
   Mirror,
+  RefPath,
   ReverseBridge,
   changeFromDocumentEvent,
   eventFromHTTP,
@@ -85,16 +86,38 @@ describe("FirestoreMirror", () => {
     assert.equal((fs.data(ledgerPath("items/a")) as unknown as LedgerEntry).deleted, true);
   });
 
-  test("toFirestore converts on the way out and the hash still matches", async () => {
+  test("value types go back as Firestore types and the hash still matches", async () => {
     const fs = new FakeFirestore();
     const m = new FirestoreMirror({
       firestore: fs,
-      toFirestore: (_, d) => ({ ...d, when: ts(d.when as string) }),
+      values: {
+        timestamp: (s, n) => ({ seconds: s, nanoseconds: n, toDate: () => new Date(s * 1000 + n / 1e6) }),
+        geoPoint: (latitude, longitude) => ({ latitude, longitude, isEqual: () => false }),
+      },
     });
-    const when = "2026-12-20T09:00:00.123456789Z";
-    assert.equal((await m.apply({ path: "items/t", data: { when }, time: at(1), origin: "user:u" })).outcome, "applied");
-    assert.equal(typeof (fs.data("items/t") as { when: unknown }).when, "object");
-    assert.equal((await m.apply({ path: "items/t", data: { when }, time: at(1), origin: "user:u" })).outcome, "duplicate");
+    // A FakeFirestore ref is its path, so a reference reads back as a string
+    // here; firebase-admin's is a DocumentReference, which toFlyerbase knows.
+    const data = { when: new Timestamp(1766221200, 123456000), at: new GeoPoint(1, 2), blob: Bytes.fromBase64String("AAE="), list: [new Timestamp(5, 0)] };
+    assert.equal((await m.apply({ path: "items/t", data, time: at(1), origin: "user:u" })).outcome, "applied");
+    const stored = fs.data("items/t") as { when: TimestampLike; at: { latitude: number }; blob: unknown; list: TimestampLike[] };
+    assert.equal(stored.when.nanoseconds, 123456000);
+    assert.equal(stored.at.latitude, 1);
+    assert.ok(Buffer.isBuffer(stored.blob));
+    assert.equal(stored.list[0].seconds, 5);
+    assert.equal((await m.apply({ path: "items/t", data, time: at(1), origin: "user:u" })).outcome, "duplicate");
+  });
+
+  test("a document event's type map makes value types", () => {
+    const c = changeFromDocumentEvent({
+      type: "dev.flyerbase.document.v1.created",
+      subject: "documents/items/a",
+      time: at(1),
+      data: { new: { when: "2026-12-20T09:00:00.123456Z", owner: "users/u1", n: 1 }, types: { when: "timestamp", owner: "reference" } },
+    });
+    const d = c.data as { when: Timestamp; owner: RefPath; n: number };
+    assert.ok(d.when instanceof Timestamp && d.when.nanoseconds === 123456000);
+    assert.ok(d.owner instanceof RefPath && d.owner.path === "users/u1");
+    assert.equal(d.n, 1);
   });
 });
 
