@@ -148,11 +148,15 @@ func TestShardedDocListener(t *testing.T) {
 
 	// Missed a write: resuming from the first change sends a new snapshot.
 	// If the projection has not applied it yet, the snapshot is no newer
-	// than the token and the write follows as a change.
+	// than the token, so the resume needs none: a sync comes at once and
+	// the write follows as a change.
 	m := f.listen(t, "alice", "doc="+path, ev.id)
 	switch got := m.next(t); {
 	case got.kind == "snapshot" && got.data["documents"].([]any)[0].(map[string]any)["version"].(float64) == float64(v2):
-	case got.kind == "change" && got.id == strconv.FormatUint(v2, 10):
+	case got.kind == "sync":
+		if c := m.next(t); c.kind != "change" || c.id != strconv.FormatUint(v2, 10) {
+			t.Fatalf("after sync: %+v, want the change at %d", c, v2)
+		}
 	default:
 		t.Fatalf("%+v", got)
 	}
