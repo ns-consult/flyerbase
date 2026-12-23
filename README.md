@@ -87,6 +87,23 @@ migration tooling are done, and phase 5 and Firestore compatibility are in progr
 | F. Firestore compatibility | Unchanged Firebase SDKs talk to Flyerbase, with only the SDK's host setting changed ([epic #327](https://github.com/ns-consult/flyerbase/issues/327)) |
 | 6. Scale | Sharding, multi-cluster, WebAssembly runtime |
 
+## Security: attacked by every major new model
+
+Each new AI model is better at finding security holes than the last, and attackers
+get it the same day everyone else does. Our commitment: when a major model is
+released, we turn it on Flyerbase ourselves.
+
+1. **A review with the new model.** It reads the code the way an attacker would.
+2. **A swarm attacks our own system.** Agents running on that model try to break
+   into a test deployment: get past the rules, read another user's data, widen
+   their own authority.
+3. **Fixed, and on the record.** Fixes land on `main`, and each review goes in a
+   public log with the model, the date and how many findings were fixed.
+
+This is a commitment, not yet a track record. The attack swarm is being built now
+and no review has run under it yet. The log starts with the first one. To report a
+problem yourself, see [SECURITY.md](SECURITY.md).
+
 ## Repository layout
 
 | Path | What lives there |

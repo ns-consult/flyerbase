@@ -326,6 +326,39 @@
   </div>
 </section>
 
+{{/* Security review with each new model. A commitment until the attack swarm
+     has run; add the review log here once it has real entries. */}}
+<section class="fb-section" id="security">
+  <div class="container">
+    <h2 class="fb-section__title">Attacked by every major new model</h2>
+    <p class="fb-section__lead">Each new AI model is better at finding security holes than the last, and attackers get it the same day you do. Our commitment: when a major model is released, we turn it on Flyerbase ourselves, so what it can find is found and fixed by us first.</p>
+    <div class="row g-4">
+      <div class="col-md-4">
+        <div class="fb-card h-100">
+          <div class="fb-card__icon"><i class="fa-solid fa-magnifying-glass"></i></div>
+          <h3>1. A review with the new model</h3>
+          <p>The new model reads the code the way an attacker would: the rules engine, tokens and delegation, the APIs and the charts.</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="fb-card h-100">
+          <div class="fb-card__icon"><i class="fa-solid fa-users-rays"></i></div>
+          <h3>2. A swarm attacks our own system</h3>
+          <p>Agents running on that model try to break into a test deployment: get past the rules, read another user's data, widen their own authority.</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="fb-card h-100">
+          <div class="fb-card__icon"><i class="fa-solid fa-clipboard-check"></i></div>
+          <h3>3. Fixed, and on the record</h3>
+          <p>Fixes land on <code>main</code>, and each review goes in a public log: the model, the date and how many findings were fixed.</p>
+        </div>
+      </div>
+    </div>
+    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> This is a commitment, not yet a track record. The attack swarm is being built now, and no review has run under it yet. The log starts with the first one. Found a problem yourself? <a href="{{ site.Params.github_repo }}/security/policy">Report it privately</a>.</p>
+  </div>
+</section>
+
 {{/* 10. CNCF constellation */}}
 <section class="fb-section fb-section--dark">
   <div class="container">
