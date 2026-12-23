@@ -79,6 +79,17 @@ permit (principal is Agent, action == Action::"callTool", resource is Tool)
 when { principal.scopes.contains("crm:read") && resource.readOnly };
 ```
 
+`readOnly` is what the MCP server says about its own tool (`readOnlyHint`),
+read once from its `tools/list`. The proxy doesn't check it. Base a permit on it
+only for servers you trust to label their tools honestly, and name tools for
+any other server:
+
+```cedar
+permit (principal is Agent, action == Action::"callTool", resource is Tool)
+when { principal.scopes.contains("crm:read") &&
+       resource.server == "crm" && ["search", "get_contact"].contains(resource.name) };
+```
+
 Start `flyerbase-agent` with `-tools-url http://flyerbase-tools` to send MCP
 traffic through the proxy. It lists tools with the agent's own token and makes
 each call with the session's token, so the rules see the agent and the person it
