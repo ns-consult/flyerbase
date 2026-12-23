@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -23,6 +24,10 @@ func TestStartRetrying(t *testing.T) {
 			err := startRetrying(func() error { calls++; return tc.errs[calls-1] }, 0)
 			if calls != tc.calls || (err == nil) != tc.ok {
 				t.Fatalf("calls %d err %v, want %d calls ok=%v", calls, err, tc.calls, tc.ok)
+			}
+			// The library's own words blame the version, so say who refused.
+			if err != nil && strings.Contains(err.Error(), "Maven Central") != errors.Is(err, download) {
+				t.Errorf("err %q: want it to name Maven Central only when the download failed", err)
 			}
 		})
 	}
