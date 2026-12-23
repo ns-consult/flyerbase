@@ -49,6 +49,15 @@ func (w watch) until(ok func(*pb.ListenResponse) bool) []*pb.ListenResponse {
 	}
 }
 
+func mustSeq(t *testing.T, tok []byte) uint64 {
+	t.Helper()
+	n, ok := eventSeq(string(tok))
+	if !ok {
+		t.Fatalf("token %q is not a position", tok)
+	}
+	return n
+}
+
 func isCurrent(r *pb.ListenResponse) bool {
 	return r.GetTargetChange().GetTargetChangeType() == pb.TargetChange_CURRENT
 }
@@ -132,11 +141,23 @@ func TestListenResumeTokens(t *testing.T) {
 	}
 	third, cancelThird := context.WithCancel(owner)
 	w = listenTo(third, t, g, "notes/r", tok2)
-	rs = w.until(func(r *pb.ListenResponse) bool {
-		return r.GetDocumentChange().GetDocument().GetFields()["n"].GetIntegerValue() == 3
+	// If the projection has not applied it yet, the gateway resumes with
+	// nothing to replay: the target is current at once, at the token, and
+	// the write follows as a change. Otherwise it comes in a snapshot,
+	// before CURRENT. Either way both arrive.
+	gotDoc, current = false, false
+	w.until(func(r *pb.ListenResponse) bool {
+		if r.GetDocumentChange().GetDocument().GetFields()["n"].GetIntegerValue() == 3 {
+			gotDoc = true
+		}
+		if isCurrent(r) {
+			current = true
+			if rt := r.GetTargetChange().GetReadTime(); rt != nil && timeVersion(rt) < timeVersion(versionTime(mustSeq(t, tok2))) {
+				t.Fatalf("CURRENT at %v, before the token %s", rt.AsTime(), tok2)
+			}
+		}
+		return gotDoc && current
 	})
-	_ = rs
-	w.until(isCurrent)
 	cancelThird()
 
 	// A token from elsewhere: a fresh view, after a reset.
