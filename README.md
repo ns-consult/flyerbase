@@ -87,12 +87,12 @@ migration tooling are done, and phase 5 and Firestore compatibility are in progr
 | F. Firestore compatibility | Unchanged Firebase SDKs talk to Flyerbase, with only the SDK's host setting changed ([epic #327](https://github.com/ns-consult/flyerbase/issues/327)) |
 | 6. Scale | Sharding, multi-cluster, WebAssembly runtime |
 
-## Security: tested on every build, reviewed by every new model
+## Security: tested on every build
 
-Flyerbase is open source, and its maintainers test its access rules in two ways:
-known boundary attacks replayed on every build, and a review by each major new AI
-model as it is released. Both run only on our own code, against an install we
-create for the test. What they find, we fix, so everyone who runs Flyerbase gets a
+Flyerbase is open source, and every build replays known boundary attacks against
+its access rules. Next, we want each major new AI model to review those rules as
+it is released. Both run only on our own code, against an install we create for
+the test. What they find, we fix, so everyone who runs Flyerbase gets a
 safer framework.
 
 1. **Every build re-tests the rules.** Each build stands up a throwaway install,
