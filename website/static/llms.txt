@@ -13,6 +13,7 @@ Every write is a CloudEvent committed to NATS JetStream after a Cedar rules deci
 
 ## Guides
 
+- [Quickstart](https://flyer-base.com/docs/guides/quickstart/): the emulator with only Go installed, then curl, the Go SDK, the web SDK and an unchanged Firebase app
 - [Getting started](https://flyer-base.com/docs/getting-started/): run the platform on a local kind cluster
 - [Data API](https://flyer-base.com/docs/guides/data-api/): documents, queries, semantic search, transactions
 - [Rules](https://flyer-base.com/docs/guides/rules/): Cedar policies, how agents and people are evaluated
