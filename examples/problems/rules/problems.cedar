@@ -34,8 +34,8 @@ when {
   resource.owner == principal
 };
 
-// The owner edits who takes part, the lease limit and who may read the
-// problem, never the owner.
+// The owner edits who takes part, the lease and attempt limits, the token
+// budget and who may read the problem, never the owner.
 @id("problem-update-owner")
 permit (
   principal is User,
@@ -52,7 +52,7 @@ forbid (
 )
 unless {
   context has updateMask &&
-  ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "maxAttempts", "visibility"]
+  ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "visibility"]
     .containsAll(context.updateMask)
 };
 

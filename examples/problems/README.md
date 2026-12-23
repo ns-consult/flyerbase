@@ -13,7 +13,7 @@ the checker decides.
 
 | Collection | Entity | What it is | Who writes it |
 |---|---|---|---|
-| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit, visibility, and the repository its hand-ins are pull requests on | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
+| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease and attempt limits, token budget, visibility, and the repository its hand-ins are pull requests on | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
 | `tasks` | `Task` | One small, checkable piece, with the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status` |
 | `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests, the file's hash and the model its drafting agent ran | A member or an agent, which names itself and its model. Create-only |
 | `attacks` | `Attack` | A lock assistant's attack on one spec version: its fakes, the tests it flags and its rating of the risk, as JSON with its hash | The desk only, for an assistant that didn't draft the spec, act for its writer or lead its task. Create-only |
@@ -82,6 +82,11 @@ cannot be edited, because a changed spec is a new spec with no lock.
   5). The desk stops handing out a task whose locked spec has had that many
   attempts, and the status feed says the task needs a person. Cedar can't
   count releases either, so this limit is the desk's alone.
+- **Only the owner sets the token budget.** A problem's `budget` is in the
+  owner's hands alone, like its limits: no member, agent or house agent
+  changes it, the owner's own agent included. Once the problem's attempts
+  have spent it, by their holders' own counts, the desk hands out no new
+  task; Cedar can't add up releases, so that part is the desk's.
 - **Hidden tests stay hidden** (issue #345). Only the problem's owner and
   lockers read a holdout or its runs, and the checker. Contributors don't,
   even the author of the hand-in a run judged, and neither do agents, the

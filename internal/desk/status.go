@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +54,21 @@ const (
 	NeedsOverAttempts = "over-attempts"
 )
 
+// Why a whole problem needs a person.
+const (
+	// NeedsBudgetLow: the problem's attempts have spent LowBudget percent
+	// of its budget, or the forecast says the tasks left take more than
+	// is left of it.
+	NeedsBudgetLow = "budget-low"
+	// NeedsBudgetSpent: they have spent all of it, so the desk hands out
+	// no new tasks.
+	NeedsBudgetSpent = "budget-spent"
+)
+
+// LowBudget is the share of its budget, in percent, that a problem has
+// spent when the feed says its budget runs low.
+const LowBudget = 80
+
 // Status is a problem's status feed.
 type Status struct {
 	Problem    string `json:"problem"`
@@ -66,8 +82,15 @@ type Status struct {
 	Counts  map[string]int `json:"counts"`
 	NeedYou int            `json:"needYou"`
 	// Tokens is what every attempt at the problem's tasks spent, by their
-	// holders' own counts.
+	// holders' own counts, and Budget what its owner lets them spend, if
+	// they set a limit: once Tokens reaches it, the desk hands out no new
+	// tasks.
 	Tokens int64 `json:"tokens"`
+	Budget int64 `json:"budget,omitempty"`
+	// Attention says why the problem as a whole needs a person, when it
+	// does: its budget, while it has tasks left. NeedYou counts tasks
+	// only.
+	Attention []Attention `json:"attention,omitempty"`
 	// Forecast is when the tasks left might be done, and what they might
 	// take.
 	Forecast Forecast `json:"forecast"`
@@ -180,10 +203,12 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		}
 	}
 	now := d.now()
-	held := map[string]Lease{}
+	held, leases := map[string]Lease{}, map[string][]Lease{}
 	for _, doc := range docs[0] {
+		l := d.leaseOf(doc)
+		leases[l.Task] = append(leases[l.Task], l)
 		// A lapsed lease's task is free: Next would hand it out.
-		if l := d.leaseOf(doc); !lapsedAt(l, now, d.lease()) {
+		if !lapsedAt(l, now, d.lease()) {
 			held[l.Task] = l
 		}
 	}
@@ -207,7 +232,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	}
 
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, Counts: map[string]int{}, Tasks: []TaskStatus{}, At: now}
+		MaxAttempts: p.maxAttempts, Budget: p.budget, Counts: map[string]int{}, Tasks: []TaskStatus{}, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -225,12 +250,12 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		if l, ok := held[id]; ok {
 			ts.Holder = &Holder{Holder: l.Holder, Agent: l.Agent, Model: l.Model, Seat: seatOf(l.Holder, l.Agent),
 				Since: l.ClaimedAt, ExpiresAt: l.ExpiresAt, HoldEndsAt: l.HoldEndsAt, Doing: l.Note, Tokens: l.Tokens}
-			ts.Tokens += l.Tokens
 		}
 		ts.Attempts = attempts(releases[id], handins[id], verdicts, c)
-		for _, r := range releases[id] {
-			ts.Tokens += r.Tokens
-		}
+		// The same count as Next's, so the feed says the budget is spent
+		// when the desk does: a lapsed lease's tokens count until its
+		// release shows, and then only the release's.
+		ts.Tokens = spent(leases[id], releases[id])
 		ts.State = ts.state(handins[id], verdicts)
 		ts.DoneAt = doneAt(ts, handins[id], passed)
 		st.Tokens += ts.Tokens
@@ -247,7 +272,55 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return cmp.Or(x.created.Compare(y.created), strings.Compare(x.Task, y.Task))
 	})
 	st.Forecast = forecast(st.Tasks, now)
+	st.Attention = budgetAttention(st.Tokens, p.budget, st.Forecast)
 	return st, nil
+}
+
+// budgetAttention is what a problem's budget needs, if it has one and
+// tasks left: a raise, once its attempts have spent it all, and a look,
+// once they have spent LowBudget percent of it or the forecast says the
+// tasks left take more than is left. Where the forecast has a range for
+// tokens, the fix says what budget covers its high end.
+func budgetAttention(spent, budget int64, f Forecast) []Attention {
+	if budget <= 0 || f.Left == 0 {
+		return nil
+	}
+	var forecast, cover string
+	if f.TokensHigh > 0 {
+		forecast = fmt.Sprintf(" The forecast says %s %s to %s more.", tasksLeft(f.Left), grouped(f.TokensLow), grouped(f.TokensHigh))
+		if spent+f.TokensHigh > budget {
+			cover = fmt.Sprintf(" A budget of %s tokens covers the forecast's high end.", grouped(spent+f.TokensHigh))
+		}
+	}
+	of := fmt.Sprintf("%s tokens of %s.", grouped(spent), grouped(budget))
+	switch {
+	case spent >= budget:
+		return []Attention{{Reason: NeedsBudgetSpent,
+			Detail: "The problem has spent its budget: " + of + " The desk hands out no new tasks; leases already held run on." + forecast,
+			Fix:    "Raise the problem's budget to hand out tasks again." + cover}}
+	case spent*100 >= budget*LowBudget || f.TokensLow > budget-spent:
+		return []Attention{{Reason: NeedsBudgetLow,
+			Detail: fmt.Sprintf("The problem has spent %d%% of its budget: %s", spent*100/budget, of) + forecast,
+			Fix:    "Raise the problem's budget if the tasks left need more: once it is spent, the desk hands out no new tasks." + cover}}
+	}
+	return nil
+}
+
+// tasksLeft says how many tasks are left, as the subject of "take".
+func tasksLeft(n int) string {
+	if n == 1 {
+		return "the task left takes"
+	}
+	return fmt.Sprintf("the %d tasks left take", n)
+}
+
+// grouped writes a count with a comma between each three digits.
+func grouped(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // MinForecast is how many tasks have to be done before a problem has a

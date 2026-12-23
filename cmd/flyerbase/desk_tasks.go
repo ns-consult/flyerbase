@@ -74,7 +74,10 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		need = fmt.Sprintf(" %d need a person.", st.NeedYou)
 	}
 	spent := ""
-	if st.Tokens > 0 {
+	switch {
+	case st.Budget > 0:
+		spent = fmt.Sprintf(" %s of %s tokens spent.", count(st.Tokens), count(st.Budget))
+	case st.Tokens > 0:
 		spent = fmt.Sprintf(" %s tokens spent.", count(st.Tokens))
 	}
 	_, _ = fmt.Fprintf(d.stdout, "Problem %s (%s): %s.%s%s\n", problem, printable(st.Title, false), strings.Join(counts, ", "), need, spent)
@@ -85,6 +88,9 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
 	var doing, needs []string
+	for _, a := range st.Attention {
+		needs = append(needs, needLines("", a)...)
+	}
 	for _, ts := range st.Tasks {
 		task, holder := printable(ts.Task, false), "-"
 		if h := ts.Holder; h != nil {
@@ -100,10 +106,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", printable(ts.State, false), task, cmpOr(printable(ts.Area, false), "-"),
 			holder, len(ts.Attempts), tokens, printable(ts.Title, false))
 		for _, a := range ts.Attention {
-			needs = append(needs, fmt.Sprintf("  %s  %s: %s", task, printable(a.Reason, false), printable(a.Detail, false)))
-			if a.Fix != "" {
-				needs = append(needs, "      "+printable(a.Fix, false))
-			}
+			needs = append(needs, needLines(task, a)...)
 		}
 	}
 	if err := tw.Flush(); err != nil {
@@ -117,6 +120,20 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	}
 	_, err := fmt.Fprintf(d.stdout, "\nNeeds a person:\n%s\n", strings.Join(needs, "\n"))
 	return err
+}
+
+// needLines say why a task needs a person, or the whole problem when task
+// is empty, and what would fix it.
+func needLines(task string, a desk.Attention) []string {
+	why := printable(a.Reason, false) + ": " + printable(a.Detail, false)
+	if task != "" {
+		why = task + "  " + why
+	}
+	out := []string{"  " + why}
+	if a.Fix != "" {
+		out = append(out, "      "+printable(a.Fix, false))
+	}
+	return out
 }
 
 // forecastLine says what the forecast says, if there are tasks left.
