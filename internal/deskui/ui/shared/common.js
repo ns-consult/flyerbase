@@ -135,6 +135,14 @@ async function problemList() {
   return { problems: ps, problem: (ps.find((p) => p.id === want) || ps[0] || {}).id || want || "" };
 }
 
+// noProblem says why a page has nothing to show yet. A guest sees only
+// public problems, so signing in can bring up more.
+function noProblem(what) {
+  const guest = !sessionStorage.getItem(TOKEN);
+  return el("div", { class: "banner info", role: "status" }, el("b", { text: guest ? "No public problem is open yet." : "No problem is open to you yet." }),
+    ` ${what} as soon as one is; this page keeps looking.` + (guest ? " If you belong to a private one, sign in to see it." : ""));
+}
+
 async function loadConfig() {
   try { config = await (await fetch("../shared/config.json")).json(); } catch { config = {}; }
   if (config.siteAuth && !sessionStorage.getItem(TOKEN)) await siteToken();

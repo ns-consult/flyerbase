@@ -230,6 +230,7 @@ function render() {
     el("div", { class: "row0" }, s ? el("span", { class: "chip", text: s.visibility === "public" ? "Public" : "Members only" }) : null, " ", pick),
     el("h1", { text: s ? s.title || s.problem : "Shared problem" }),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
+    !problem && !error ? noProblem("Its live map shows here") : null,
     s ? el("p", { class: "intro", text: summary(s) }) : null,
     s ? bar(s) : null,
     s ? said(s) : null,
@@ -241,15 +242,18 @@ function render() {
 }
 
 async function load() {
-  if (!problem) return;
-  try { status = await call("desk_status", { problem }); error = ""; }
+  try {
+    // None yet: one may have opened since.
+    if (!problem) ({ problems, problem } = await problemList());
+    if (!problem) { error = ""; return; }
+    status = await call("desk_status", { problem }); error = "";
+  }
   catch (e) { error = e.message; }
 }
 
 async function start() {
-  error = "";
-  try { ({ problems, problem } = await problemList()); } catch (e) { error = e.message; problems = []; }
-  status = null; seen.clear();
+  // Who is signed in decides which problems there are.
+  error = ""; problems = []; problem = ""; status = null; seen.clear();
   await load();
   render();
 }

@@ -1134,8 +1134,9 @@ included on a public one:
   with why it ended, its verdict and the tokens it spent. Unpicked, the
   panel lists who is helping.
 
-The page reads the feed again every 8 seconds. Hand-ins follow the feed's
-rules: one shows only once verified, or to whoever made it.
+The page reads the feed again every 8 seconds. While no problem is open to
+the viewer, it says so and shows the first one that opens. Hand-ins follow
+the feed's rules: one shows only once verified, or to whoever made it.
 
 ![The problem page](assets/problem-map.png)
 
