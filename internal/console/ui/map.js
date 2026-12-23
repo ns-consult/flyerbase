@@ -84,7 +84,10 @@ function summaryLine(counts, total, paceText) {
 // once, and the picked tile stays picked across refreshes.
 class TaskMap {
   constructor(spec) {
+    this.realSpec = spec;
     this.spec = spec;
+    this.real = [];
+    this.sample = null; // a SampleRun while the sample replays
     this.seen = new Map(); // task id -> state shown last
     this.picked = null;
     // The graph is for swarms with a lead or a verifier; tiles otherwise.
@@ -92,7 +95,14 @@ class TaskMap {
     this.root = el("section", { class: "taskmap" });
   }
 
+  // update draws the board; while the sample replays and the board has no
+  // tasks of its own, it draws the sample instead.
   update(board) {
+    this.real = board;
+    const own = board.some((t) => t.status !== "note" && !isGoal(t));
+    if (this.sample && own) this.stopSample();
+    if (this.sample) { this.spec = SAMPLE.spec; board = this.sample.board(); }
+    else this.spec = this.realSpec;
     const now = Date.now();
     const all = board.filter((t) => t.status !== "note");
     const goals = new Map(all.filter(isGoal).map((t) => [t.id, t]));
@@ -139,7 +149,7 @@ class TaskMap {
           const b = el("button", { type: "button", class: `tile s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
             "aria-pressed": this.picked === t.id ? "true" : "false", title: `${t.topic || t.id}: ${mapStates[st]}` },
             el("b", { text: t.topic || t.id }), el("span", { text: who }));
-          b.addEventListener("click", () => { this.picked = t.id; this.update(board); });
+          b.addEventListener("click", () => { this.picked = t.id; this.update(this.real); });
           return b;
         })));
     }));
@@ -148,16 +158,52 @@ class TaskMap {
     const sel = tasks.find((t) => t.id === this.picked);
     const toggle = el("div", { class: "seg", role: "group", "aria-label": "View" }, [["graph", "Graph"], ["tiles", "Tiles"]].map(([k, label]) => {
       const b = el("button", { type: "button", "aria-pressed": this.view === k ? "true" : "false", text: label });
-      b.addEventListener("click", () => { this.view = k; this.update(board); });
+      b.addEventListener("click", () => { this.view = k; this.update(this.real); });
       return b;
     }));
-    const body = !total ? el("div", { class: "empty", text: "Nothing to show yet." }) :
+    const body = !total ? this.emptyBox() :
       this.view === "graph" ? this.graph(tasks, goals, fresh, board) : grid;
-    this.root.replaceChildren(
+    this.root.replaceChildren(...[
+      this.sample ? this.sampleBanner() : null,
       el("p", { class: "mapsum", text: summaryLine(counts, total, pace(tasks, this.spec, now)) }),
       total ? bar : null,
       total ? el("div", { class: "row maphead" }, toggle, legend) : null,
-      el("div", { class: "mapwrap" + (this.view === "graph" ? " wide" : "") }, body, sel ? this.detail(sel) : null));
+      el("div", { class: "mapwrap" + (this.view === "graph" ? " wide" : "") }, body, sel ? this.detail(sel) : null),
+    ].filter((x) => x != null));
+  }
+
+  emptyBox() {
+    const b = el("button", { type: "button", class: "btn ghost", text: "Watch a sample run" });
+    b.addEventListener("click", () => this.startSample());
+    return el("div", { class: "empty sample-offer" },
+      el("span", { text: "Nothing to show yet: no task is on this swarm's board." }),
+      el("span", { text: "See what a run looks like: a recorded orchestrator and verifier working eight tasks, replayed here. It calls nothing and spends no tokens." }), b);
+  }
+
+  sampleBanner() {
+    const again = el("button", { type: "button", class: "btn ghost", text: "Start over" });
+    again.addEventListener("click", () => this.sample.restart());
+    const stop = el("button", { type: "button", class: "btn ghost", text: "Stop the sample" });
+    stop.addEventListener("click", () => { this.stopSample(); this.update(this.real); });
+    return el("div", { class: "sample-banner", role: "status" },
+      el("b", { text: "Sample data, not a live run." }),
+      el("span", { text: "A recorded run replayed in your browser. Nothing here is this swarm's work, and it spends no tokens." }), again, stop);
+  }
+
+  startSample() {
+    this.sample = new SampleRun(() => this.update(this.real));
+    this.view = "graph";
+    this.picked = null;
+    this.seen.clear();
+    this.update(this.real);
+  }
+
+  stopSample() {
+    if (this.sample) this.sample.stop();
+    this.sample = null;
+    this.picked = null;
+    this.seen.clear();
+    this.view = this.realSpec.lead || this.realSpec.verify ? "graph" : "tiles";
   }
 
   // graph draws the run as the backend runs it: the lead (orchestrator)
@@ -191,7 +237,8 @@ class TaskMap {
     const W = left + colsW + (verifier ? 200 : 20);
     const rows = Math.max(...cols.map((c) => c.length));
     const workers = [...new Set(tasks.filter((t) => t.status === "claimed" && t.claim && t.claim.agent).map((t) => t.claim.agent))].slice(0, 8);
-    const top = 20, H = top + rows * (NH + GAP) + (workers.length ? 110 : 20);
+    // Room above the middle for the goal card over the orchestrator's.
+    const top = Math.max(20, 150 - (rows * (NH + GAP)) / 2), H = top + rows * (NH + GAP) + (workers.length ? 110 : 20);
     const pos = new Map();
     cols.forEach((c, ci) => {
       const y0 = top + ((rows - c.length) * (NH + GAP)) / 2;
@@ -238,7 +285,7 @@ class TaskMap {
       const b = el("button", { type: "button", class: `gnode s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
         title: `${t.topic || t.id}: ${mapStates[st]}`, "aria-pressed": this.picked === t.id ? "true" : "false", text: t.topic || t.id });
       b.style.left = p.x + "px"; b.style.top = p.y + "px"; b.style.width = NW + "px"; b.style.height = NH + "px";
-      b.addEventListener("click", () => { this.picked = t.id; this.update(board); });
+      b.addEventListener("click", () => { this.picked = t.id; this.update(this.real); });
       return b;
     });
     const card = (cls, kicker, name, lines, x, y, w) => {
