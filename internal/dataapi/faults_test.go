@@ -146,6 +146,7 @@ func writesUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 
 	runCtx, stop := context.WithTimeout(ctx, dur)
 	defer stop()
+	running := untilEnough(runCtx, 30*time.Second)
 	var wg sync.WaitGroup
 	for w := range workers {
 		seed := rng.Uint64()
@@ -156,7 +157,7 @@ func writesUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 			own := fmt.Sprintf("posts/own%d", w)
 			var ownVersion uint64 // 0: unknown, look it up
 			var seen uint64       // highest counter version this worker saw
-			for runCtx.Err() == nil {
+			for running(func() bool { return acked.Load() >= 20 }) {
 				opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				switch r.IntN(3) {
 				case 0: // increment the shared counter: read, then If-Match
@@ -189,6 +190,9 @@ func writesUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 						}
 					case errors.Is(err, ErrConflict):
 						retries.Add(1)
+						if vc := (*VersionConflict)(nil); errors.As(err, &vc) {
+							seen = max(seen, vc.Version) // as the SDKs' transactions do
+						}
 					default:
 						unknown.Add(1)
 					}
@@ -282,6 +286,19 @@ func writesUnderFailures(t *testing.T, rng *rand.Rand, dur time.Duration) {
 			}
 			wl.mu.Unlock()
 		}
+	}
+}
+
+// untilEnough returns a loop condition for workers: true while faults run
+// (until runCtx ends), and after that until enough says so, for at most
+// grace. Reads come from the projection, so a run whose faults kept it
+// behind the log the whole time commits little until they stop. Once they
+// stop, writes must get through again.
+func untilEnough(runCtx context.Context, grace time.Duration) func(enough func() bool) bool {
+	end, _ := runCtx.Deadline()
+	end = end.Add(grace)
+	return func(enough func() bool) bool {
+		return runCtx.Err() == nil || (!enough() && time.Now().Before(end))
 	}
 }
 

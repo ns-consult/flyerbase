@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ns-consult/flyerbase/sdk/go/flyerbase"
 )
@@ -162,5 +167,80 @@ func TestRunTransaction(t *testing.T) {
 	}
 	if s, _ := ref.Get(ctx); s.Data["body"] != float64(workers) {
 		t.Fatalf("changed: %+v", s.Data)
+	}
+}
+
+// behindTransport answers 503 for the first n reads of path that name a
+// version, as the server does while its projection is behind the log.
+type behindTransport struct {
+	path string
+	n    atomic.Int64
+}
+
+func (b *behindTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, b.path) && r.URL.Query().Has("minVersion") && b.n.Add(-1) >= 0 {
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable",
+			Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{}, Request: r,
+			Body: io.NopCloser(strings.NewReader(`{"error":"projection has not caught up"}`)),
+		}, nil
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// A retry reads at the version it lost to. When the projection does not
+// catch up in time, that costs an attempt rather than the transaction.
+func TestRunTransactionProjectionBehind(t *testing.T) {
+	url := emulator(t)
+	ctx := context.Background()
+	other := flyerbase.New(url, token("behind"))
+	ref := other.Doc("posts/behind")
+	c, err := ref.Create(ctx, post("behind"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ref.Get(ctx, flyerbase.MinVersion(c.Version)); err != nil {
+		t.Fatal(err)
+	}
+	tr := &behindTransport{path: "/posts/behind"}
+	db := flyerbase.New(url, token("behind"), flyerbase.WithHTTPClient(&http.Client{Transport: tr}))
+	appendTitle := func(attempts int) (runs int, err error) {
+		_, err = db.RunTransaction(ctx, func(ctx context.Context, tx *flyerbase.Tx) error {
+			runs++
+			s, err := tx.Get(ctx, db.Doc("posts/behind"))
+			if err != nil {
+				return fmt.Errorf("reading: %w", err)
+			}
+			if runs == 1 { // lose to a write made after the read
+				if _, err := ref.Update(ctx, flyerbase.Data{"title": "other"}); err != nil {
+					return err
+				}
+			}
+			tx.Update(db.Doc("posts/behind"), flyerbase.Data{"title": s.Data["title"].(string) + "+1"})
+			return nil
+		}, flyerbase.MaxAttempts(attempts))
+		return runs, err
+	}
+
+	tr.n.Store(2)
+	if runs, err := appendTitle(5); err != nil || runs != 4 {
+		t.Fatalf("%d runs, %v; want 4 runs and a commit", runs, err)
+	}
+	var s *flyerbase.Snapshot
+	for range 100 {
+		if s, err = ref.Get(ctx); err == nil && s.Data["title"] == "other+1" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil || s.Data["title"] != "other+1" {
+		t.Fatalf("title = %v, %v", s.Data["title"], err)
+	}
+
+	// It still ends after its attempts, with the read's error.
+	tr.n.Store(100)
+	var fe *flyerbase.Error
+	if runs, err := appendTitle(3); runs != 3 || !errors.As(err, &fe) || fe.Status != http.StatusServiceUnavailable {
+		t.Fatalf("%d runs, %v; want 3 runs and the read's 503", runs, err)
 	}
 }

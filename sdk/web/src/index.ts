@@ -653,12 +653,17 @@ export class Flyerbase {
     const floors = new Map<string, number>();
     for (let i = 1; ; i++) {
       const tx = new Transaction(this, floors);
-      const out = await fn(tx);
+      let ran = false;
       try {
+        const out = await fn(tx);
+        ran = true;
         await tx.commit();
         return out;
       } catch (e) {
-        if (!(e instanceof FlyerbaseError) || !e.conflict || i >= attempts) throw e;
+        // An error from fn ends the transaction, unless it is a retry's read
+        // that the projection had not caught up for: nothing was written.
+        const again = ran ? e instanceof FlyerbaseError && e.conflict : tx.behind !== undefined && e === tx.behind;
+        if (!(e instanceof FlyerbaseError) || !again || i >= attempts) throw e;
         if (e.conflictAt) floors.set(e.conflictAt.path, Math.max(floors.get(e.conflictAt.path) ?? 0, e.conflictAt.version));
         await sleep(Math.min(50 * 2 ** i, 1000) * Math.random());
       }
@@ -1173,6 +1178,8 @@ export class WriteBatch {
  */
 export class Transaction extends WriteBatch {
   private readonly reads = new Map<string, number>();
+  /** @internal The error of a read at a floor that the projection had not caught up with in time. */
+  behind?: FlyerbaseError;
 
   /** @internal floors: per path, a version an earlier attempt's conflict reported. */
   constructor(
@@ -1187,7 +1194,13 @@ export class Transaction extends WriteBatch {
     if (this.writes.length > 0) throw new Error("read every document before the first write");
     const floor = this.floors.get(ref.path);
     const minVersion = floor === undefined ? opts.minVersion : Math.max(floor, opts.minVersion ?? 0);
-    const snap = await ref.get({ minVersion, source: "server" });
+    let snap: DocumentSnapshot;
+    try {
+      snap = await ref.get({ minVersion, source: "server" });
+    } catch (e) {
+      if (floor !== undefined && e instanceof FlyerbaseError && e.status === 503) this.behind = e;
+      throw e;
+    }
     this.reads.set(ref.path, snap.version);
     return snap;
   }
