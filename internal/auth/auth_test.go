@@ -118,6 +118,10 @@ func setup(t *testing.T) *env {
 			{Name: "publisher", Workload: sa3, Roles: []string{"publisher"}},
 			{Name: "admin", Workload: sa4, Roles: []string{auth.AdminRole}},
 		},
+		Clients: []auth.Client{
+			{Name: "claude-code", Roles: []string{"contributor"}},
+			{Name: "pinned", Scopes: []string{"desk", "desk:lock"}, Models: []string{"claude-opus-5-5"}},
+		},
 		MaxHops: 2,
 	}
 	dir := &auth.Directory{JS: js, Project: "acme", Env: "dev", Source: "//auth/acme/dev"}

@@ -38,10 +38,13 @@ type Workload struct {
 
 // Config is the Auth API's JSON config file.
 type Config struct {
-	Upstreams []Upstream        `json:"upstreams"`
-	Agents    []Agent           `json:"agents,omitempty"`
-	Workloads []Workload        `json:"workloads,omitempty"`
-	Hooks     map[string]string `json:"hooks,omitempty"`
+	Upstreams []Upstream `json:"upstreams"`
+	Agents    []Agent    `json:"agents,omitempty"`
+	Workloads []Workload `json:"workloads,omitempty"`
+	// Clients are the agents people may sign in to act for themselves,
+	// on their own machines and subscriptions.
+	Clients []Client          `json:"clients,omitempty"`
+	Hooks   map[string]string `json:"hooks,omitempty"`
 	// MaxHops limits how deep a delegation chain may go. Default 4.
 	MaxHops int `json:"maxHops,omitempty"`
 	// EventStreams are the streams event delegation may look events up
@@ -79,6 +82,13 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: workload %q needs a name and a unique workload", path, w.Name)
 		}
 		seen[w.Workload] = true
+	}
+	names := map[string]bool{}
+	for _, cl := range c.Clients {
+		if !clientName.MatchString(cl.Name) || names[cl.Name] {
+			return nil, fmt.Errorf("%s: client %q needs a unique name of lowercase letters, digits and -", path, cl.Name)
+		}
+		names[cl.Name] = true
 	}
 	return &c, nil
 }

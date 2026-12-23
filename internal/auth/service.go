@@ -185,7 +185,16 @@ func (s *Service) signedIn(ctx context.Context, u *User, link *ProviderLink) (*T
 
 // Refresh mints a new ID token from a refresh token. The user record is read
 // again, so deleted or disabled users and changed roles take effect here.
+//
+// A client agent's refresh token gets the client agent's next token.
 func (s *Service) Refresh(ctx context.Context, refresh string) (*Token, error) {
+	var rc clientRefreshClaims
+	if err := s.Issuer.verify(refresh, s.Issuer.refreshAudience(), &rc, &rc.Claims); err != nil {
+		return nil, err
+	}
+	if rc.Typ == typClientRefresh && rc.Subject != "" {
+		return s.refreshClient(ctx, &rc)
+	}
 	uid, err := s.Issuer.VerifyRefresh(refresh)
 	if err != nil {
 		return nil, err

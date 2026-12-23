@@ -92,6 +92,7 @@ their token's claims. Memory is one small entry per user in the environment.
 | `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` = provider ID token, `subject_token_type` = `urn:ietf:params:oauth:token-type:id_token` | Sign-in. Creates the user on first sign-in. |
 | token exchange | `subject_token` = Kubernetes service account token, `subject_token_type` = `urn:ietf:params:oauth:token-type:jwt` | The workload's token, or the agent's own token (its full grant, acting for no one). |
 | token exchange | `subject_token` = user token or on-behalf-of token, `actor_token` = the agent's service account token, optional `scope` | An on-behalf-of token for the agent. |
+| token exchange | `subject_token` = the person's user token, `subject_token_type` = `urn:ietf:params:oauth:token-type:jwt`, `requested_token_type` = `urn:flyerbase:params:oauth:token-type:client-agent`, `client_id`, optional `model` and `scope` | A token for the person's own agent, and a refresh token it keeps. See [Client agents](#client-agents). |
 | token exchange | `subject_token` = `{sequence}:{event id}`, `subject_token_type` = `urn:flyerbase:params:oauth:token-type:event`, `actor_token` = the agent's service account token | An on-behalf-of token for whoever caused that event. See [Event delegation](#event-delegation). |
 
 Every response has the RFC 6749 shape: `access_token`, `token_type`, `expires_in`,
@@ -134,6 +135,59 @@ anyone's authority.
 
 The agent runtime does this exchange for agents with
 `delegation.mode: onBehalfOf`; see [agents](agents.md).
+
+## Client agents
+
+A client agent is an agent a person runs themselves, on their own machine
+and their own model subscription: Claude Code, Codex, Gemini CLI. It has no
+service account, so the person signs it in once with their own token, and
+from then on it acts for them:
+
+```sh
+curl -s "$AUTH/v1/token" \
+  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  -d subject_token="$MY_FLYERBASE_TOKEN" \
+  -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+  -d requested_token_type=urn:flyerbase:params:oauth:token-type:client-agent \
+  -d client_id=claude-code -d model=claude-opus-5-5
+```
+
+The answer is a 15 minute token and a refresh token for the agent. The token has:
+
+- `sub` = `client:{client_id}:{uid}`, `kind` = `agent`: one agent per person
+  and client, so two people's Claude Code are never the same agent;
+- `obo` = the person, `obo_roles` their roles, `hops` 1. Rules evaluate the
+  agent and then the person, as for any on-behalf-of token
+  ([rules](rules.md#agents));
+- `scope` = the requested scope within the client's grant, `desk` by default;
+- `agent_revision` = the `model` the person declared. Flyerbase cannot check
+  it, since the model runs on the person's own subscription: treat it as a
+  label, not evidence.
+
+The refresh token (`grant_type=refresh_token`) gives the agent its next token
+and never a user token. Each refresh reads the person again, so a disabled
+or deleted person stops their agents at the next refresh, and services that
+follow the identity stream refuse the agent's unexpired token within seconds.
+
+Anonymous users can't connect agents, and only a person's own token signs one
+in, never an agent's. Independence checks go by person: a person, and
+every agent acting for them, count as one (`caller.Principal.Person`), so
+nobody verifies or locks their own work or their own agent's. Anyone can make
+another anonymous user, which would defeat that.
+
+Clients are listed in the config:
+
+```json
+"clients": [
+  {"name": "claude-code", "roles": ["contributor"]},
+  {"name": "codex", "scopes": ["desk"]},
+  {"name": "pinned-claude", "models": ["claude-opus-5-5", "claude-sonnet-5-6"]}
+]
+```
+
+`name` is lowercase letters, digits and `-`. `scopes` defaults to `["desk"]`.
+`models`, if set, limits what a person may declare. Removing a client or
+narrowing its scopes takes effect at its agents' next refresh.
 
 ## Blocking hooks
 
@@ -188,6 +242,7 @@ concurrent first sign-ins, without a lock or a table.
   "workloads": [
     {"name": "publisher", "workload": "system:serviceaccount:flyers:publisher", "roles": ["publisher"]}
   ],
+  "clients": [{"name": "claude-code"}],
   "hooks": {"beforeUserCreated": "http://before-created.acme-dev.svc"},
   "maxHops": 4
 }

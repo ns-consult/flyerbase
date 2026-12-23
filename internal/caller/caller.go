@@ -68,6 +68,26 @@ func (p Principal) Delegated() bool {
 	return p.AuthType == event.AuthAgent && p.OnBehalfOf != ""
 }
 
+// Person is who is ultimately answerable for the call: a signed-in user,
+// or the user an agent acts for. Empty for anonymous users, workloads,
+// the system and agents acting for no one. Independence checks (nobody
+// verifies or locks their own work, or their own agent's) compare it.
+func (p Principal) Person() string {
+	switch {
+	case p.AuthType == event.AuthUser:
+		return p.ID
+	case p.Delegated():
+		return p.OnBehalfOf
+	}
+	return ""
+}
+
+// SamePerson reports whether a and b answer to one person. Two principals
+// with no person are not the same person: compare agents for those.
+func SamePerson(a, b Principal) bool {
+	return a.Person() != "" && a.Person() == b.Person()
+}
+
 // User is the principal the agent acts for, as a rules engine entity. It is
 // only meaningful when Delegated is true.
 func (p Principal) User() rules.Ref {
