@@ -71,6 +71,8 @@ type LaunchRequest struct {
 // answered.
 func (s *Server) writable(w http.ResponseWriter, r *http.Request) bool {
 	switch {
+	case s.public(r):
+		http.Error(w, "only the console's owner can change things here: sign in at /auth/login", http.StatusForbidden)
 	case !s.Launch || s.Kube == nil:
 		http.Error(w, "launching is off in this console (console.runs.enabled)", http.StatusForbidden)
 	case r.Header.Get(ConsoleHeader) != "1":

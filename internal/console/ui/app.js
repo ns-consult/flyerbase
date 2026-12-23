@@ -78,10 +78,32 @@ function renderNav() {
     [el("div", { class: "empty", text: "None configured" })]));
 }
 
+// renderViewer says who is looking: a visitor gets the public view and a
+// sign-in link, the owner their email and a sign-out button. The server
+// refuses changes from anyone but the owner either way.
+function renderViewer(v) {
+  const box = document.getElementById("viewer");
+  if (!box) return;
+  if (v.canWrite && v.signOutUrl) {
+    const out = el("button", { type: "button", class: "link", text: "Sign out" });
+    out.addEventListener("click", async () => {
+      await fetch(v.signOutUrl, { method: "POST", headers: { "X-Flyerbase-Console": "1" } });
+      location.reload();
+    });
+    box.replaceChildren(el("span", { class: "muted", text: "Signed in as " + v.email }), " ", out);
+  } else if (!v.canWrite && v.signInUrl) {
+    box.replaceChildren(el("span", { class: "muted", text: "Public view. Only the owner can change things." }), " ",
+      el("a", { href: v.signInUrl, text: "Sign in" }));
+  } else {
+    box.replaceChildren();
+  }
+}
+
 async function loadOverview() {
   overview = await get("api/overview");
   const foot = document.querySelector(".nav-foot");
   if (foot && overview.launch) foot.textContent = "Swarm runs launch and stop here. Everything else goes through manifests and Argo CD.";
+  renderViewer(overview.viewer || {});
   renderNav();
   return overview;
 }
