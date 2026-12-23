@@ -147,6 +147,35 @@ polling. CI also runs them through three replicas behind Envoy, set up as
 the gateway routes them, and kills one replica mid-run
 ([`replicas.sh`](../test/firebase-sdks/replicas.sh)).
 
+## Compatibility
+
+The Firebase JS SDK's own Firestore integration tests run weekly against
+`flyerbase-firestore`
+([`firestore-conformance.yml`](../.github/workflows/firestore-conformance.yml),
+[test/firestore-conformance](../test/firestore-conformance/README.md)). Each
+run's summary gives the pass rate and every failing test. The last numbers,
+for `firebase@13.5.1` (2026-12-23):
+
+| Suite | Protocol | Passed | Failed | Pass rate |
+|---|---|---|---|---|
+| `firestore/lite` | REST | 192 | 6 | 97.0% |
+| `firestore` in Node | gRPC | 471 | 82 | 85.2% |
+
+Tests the suite itself skips against an emulator (pipelines, and features
+the Firestore emulator lacks) aren't counted. What fails, by issue:
+
+| Doesn't work yet | Issue |
+|---|---|
+| Commits with no writes, deleting a document that doesn't exist, transform-only writes, creates with transforms | #488 |
+| NaN, Infinity and extreme doubles | #489 |
+| Queries with cursors (`startAt`, `endAt`, `limitToLast` with cursors) | #490 |
+| Some error codes and validation messages | #491 |
+
+Everything else the suites cover works: documents, every value type,
+batches, transactions, queries with filters, ordering, limits, OR and
+document ID filters, collection groups, aggregations, listeners and
+metadata changes, offline persistence in memory, and field transforms.
+
 ## Not yet
 
 The conformance suite (#325) tracks what passes.

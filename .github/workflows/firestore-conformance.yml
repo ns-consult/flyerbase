@@ -1,0 +1,92 @@
+# The Firebase JS SDK's own Firestore integration tests against
+# flyerbase-firestore, weekly (#325). The summary shows each suite's pass
+# rate and the failing tests; docs/firestore-compat.md has the last numbers.
+name: Firestore conformance
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays, 05:17 UTC
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: firebase-js-sdk tag or commit
+        default: firebase@13.5.1
+
+permissions:
+  contents: read
+
+jobs:
+  js-sdk:
+    name: Firebase JS SDK tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      JS_SDK_REF: ${{ inputs.ref || 'firebase@13.5.1' }}
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg16
+        env:
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: fb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: firebase/firebase-js-sdk
+          ref: ${{ env.JS_SDK_REF }}
+          path: js-sdk
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build the SDK
+        working-directory: js-sdk
+        run: |
+          yarn install --frozen-lockfile --ignore-engines --network-timeout 600000
+          npx lerna run build --scope @firebase/firestore --include-dependencies
+          cp config/ci.config.json config/project.json
+      - name: Start flyerbase-emulator with the Firestore endpoint
+        run: |
+          go build -o bin/flyerbase-emulator ./cmd/flyerbase-emulator
+          nohup bin/flyerbase-emulator -pg 'postgres://postgres:pg@localhost:5432/fb?sslmode=disable' \
+            -rules test/firestore-conformance/rules -types '*=Doc' -project test-emulator \
+            -firestore 127.0.0.1:8091 -firestore-http 127.0.0.1:8092 > /tmp/emulator.log 2>&1 &
+          for _ in $(seq 60); do nc -z 127.0.0.1 8091 && nc -z 127.0.0.1 8092 && exit 0; sleep 1; done
+          cat /tmp/emulator.log; exit 1
+      # The SDK's emulator settings: lite speaks REST (port 8092), the full
+      # SDK in Node gRPC (8091). Failing tests don't fail the job; the
+      # summary counts them.
+      - name: firestore/lite
+        working-directory: js-sdk/packages/firestore
+        env:
+          FIRESTORE_TARGET_BACKEND: emulator
+          FIRESTORE_EMULATOR_PORT: "8092"
+          FIRESTORE_EMULATOR_PROJECT_ID: test-emulator
+          TEST_PLATFORM: node_lite
+        run: npx vitest run --project=node test/lite --reporter=json --outputFile="$RUNNER_TEMP/lite.json" || true
+      - name: firestore in Node
+        working-directory: js-sdk/packages/firestore
+        env:
+          FIRESTORE_TARGET_BACKEND: emulator
+          FIRESTORE_EMULATOR_PORT: "8091"
+          FIRESTORE_EMULATOR_PROJECT_ID: test-emulator
+        run: npx vitest run --project=node test/integration --reporter=json --outputFile="$RUNNER_TEMP/node.json" || true
+      - name: Summary
+        run: |
+          node test/firestore-conformance/summarize.mjs lite="$RUNNER_TEMP/lite.json" node="$RUNNER_TEMP/node.json" > "$RUNNER_TEMP/summary.md"
+          { echo "## Firebase JS SDK ($JS_SDK_REF) against flyerbase-firestore"; echo; cat "$RUNNER_TEMP/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firestore-conformance
+          path: |
+            ${{ runner.temp }}/*.json
+            ${{ runner.temp }}/summary.md
+      - name: Emulator log
+        if: failure()
+        run: tail -n 200 /tmp/emulator.log
