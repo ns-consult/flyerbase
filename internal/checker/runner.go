@@ -2,6 +2,7 @@ package checker
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
@@ -55,6 +56,14 @@ type SpecRunner interface {
 	SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error)
 }
 
+// FakeRunner tries fakes on a spec somewhere, as its spec check will: a
+// lock assistant's program sees what the tests catch before it records its
+// attack. It returns each fake's verdict, in the order SpecInput.FakesToRun
+// gives the fakes, and an error if one couldn't be checked.
+type FakeRunner interface {
+	TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict, error)
+}
+
 // Local runs each check in this process, with the host's git and go. The
 // hand-in's code then runs here too, next to the checker's credentials,
 // so Local is for development and tests: a deployed checker runs each
@@ -77,4 +86,19 @@ func (l Local) Run(ctx context.Context, j Job) (Result, error) {
 func (l Local) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error) {
 	return l.Checker.SpecCheck(ctx, problems.SpecInput{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Fakes: j.Fakes,
 		Attacks: j.Attacks, Runs: j.Runs, Runner: "local"})
+}
+
+// TryFakes implements FakeRunner.
+func (l Local) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict, error) {
+	fakes, err := problems.SpecInput{Spec: j.Spec, Fakes: j.Fakes, Attacks: j.Attacks}.FakesToRun()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*problems.Verdict, len(fakes))
+	for i, fk := range fakes {
+		if out[i], err = l.Checker.Check(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Patch: fk.Patch, Runner: "local"}); err != nil {
+			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
+		}
+	}
+	return out, nil
 }

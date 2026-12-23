@@ -71,8 +71,8 @@ func TestNotIndependent(t *testing.T) {
 	}
 }
 
-func (w *world) review(a Assistant) (Review, error) {
-	return w.desk.ReviewNext(context.Background(), as(w.url, deskClaims), a, "p1")
+func (w *world) review(a Assistant, skip ...string) (Review, error) {
+	return w.desk.ReviewNext(context.Background(), as(w.url, deskClaims), a, "p1", skip...)
 }
 
 func (w *world) attack(a Assistant, spec string, atk problems.Attack) (problems.AttackRecord, error) {
@@ -131,6 +131,39 @@ func TestReviewNext(t *testing.T) {
 	}
 	if _, err := w.review(Assistant{Agent: "cc", Person: "eve", Model: "gpt-5"}); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("an outsider's agent: %v", err)
+	}
+}
+
+// An assistant that couldn't attack a spec asks for the ones behind it.
+// What it skips still waits.
+func TestReviewNextSkips(t *testing.T) {
+	w := attackWorld(t)
+	for _, c := range []struct {
+		skip []string
+		want string
+	}{
+		{[]string{"s-t2"}, "s-t4"},
+		{[]string{"s-t4"}, "s-t2"},
+		{[]string{"s-t5", "s-t2", "s-t4", "s-t2"}, "s-t6"},
+		{[]string{"s-t9", "t2", ""}, "s-t2"},
+	} {
+		if r, err := w.review(bobsAssistant, c.skip...); err != nil || r.Spec != c.want || r.Waiting != 5 {
+			t.Errorf("skipping %q: %s of %d, %v; want %s of 5", c.skip, r.Spec, r.Waiting, err, c.want)
+		}
+	}
+	for _, c := range []struct {
+		a    Assistant
+		skip []string
+		want string
+	}{
+		{bobsAssistant, []string{"s-t2", "s-t4", "s-t5", "s-t6", "s-t7"}, "no spec waits for a lock assistant on problem p1 but the 5 you skipped"},
+		{houseAssistant, []string{"s-t6"}, "no spec waits for a lock assistant on problem p1 that you may attack but the 1 you skipped: 4 wait, but you drafted them"},
+		// Its own specs aren't its to skip.
+		{houseAssistant, []string{"s-t2", "s-t6"}, "but the 1 you skipped: 4 wait, but you drafted them"},
+	} {
+		if r, err := w.review(c.a, c.skip...); !errors.Is(err, ErrNoReview) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s skipping %q: %+v, %v; want %q", c.a.Agent, c.skip, r, err, c.want)
+		}
 	}
 }
 
@@ -259,9 +292,14 @@ func TestMCPLockAssistant(t *testing.T) {
 	url := w.mcpURL()
 	agent := connect(t, url, &bobsClaude)
 	var out ReviewOut
-	must(t, agent, ToolReviewNext, ProblemIn{Problem: "p1"}, &out)
+	must(t, agent, ToolReviewNext, ReviewIn{Problem: "p1"}, &out)
 	if out.Review.Spec != "s-t2" || !strings.HasPrefix(out.Brief, "<spec-review nonce=") || !strings.Contains(out.Then, "desk_attack") {
 		t.Fatalf("review %+v", out)
+	}
+	var next ReviewOut
+	must(t, agent, ToolReviewNext, ReviewIn{Problem: "p1", Skip: []string{"s-t2"}}, &next)
+	if next.Review.Spec != "s-t4" {
+		t.Fatalf("skipping s-t2: %+v", next.Review)
 	}
 	atk := sampleAttack()
 	var rec problems.AttackRecord
@@ -270,11 +308,11 @@ func TestMCPLockAssistant(t *testing.T) {
 		t.Fatalf("record %+v", rec)
 	}
 	reviewer := caller.Claims{Sub: "lock-assistant", Kind: "agent", AgentRev: "gpt-5.1", ActOnBehalf: "alice", Scope: "problems:read problems:review"}
-	must(t, connect(t, url, &reviewer), ToolReviewNext, ProblemIn{Problem: "p1"}, &out)
+	must(t, connect(t, url, &reviewer), ToolReviewNext, ReviewIn{Problem: "p1"}, &out)
 	if out.Review.Spec != "s-t4" || out.Review.Family != "openai" {
 		t.Fatalf("a reviewer with problems:review: %+v", out.Review)
 	}
-	refused(t, connect(t, url, &ccForAlice), ToolReviewNext, ProblemIn{Problem: "p1"}, "problems:read and problems:review")
+	refused(t, connect(t, url, &ccForAlice), ToolReviewNext, ReviewIn{Problem: "p1"}, "problems:read and problems:review")
 	refused(t, connect(t, url, nil), ToolAttack, AttackIn{Problem: "p1", Spec: "s-t4", Fakes: atk.Fakes}, "sign in")
 	refused(t, agent, ToolAttack, AttackIn{Problem: "p1", Spec: "s-t4"}, "0 fakes")
 

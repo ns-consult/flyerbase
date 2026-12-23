@@ -192,36 +192,73 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 	if err != nil {
 		return nil, err
 	}
-	c := problems.Checker{Git: s.Git}
-	r, err := c.Resolve(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base})
+	b, err := s.specBase(ctx, j)
 	if err != nil {
 		return nil, err
 	}
-	pack, err := packCommit(ctx, firstOf(s.Git, "git"), j.Repo, r.Base)
+	res, err := s.call(ctx, time.Duration(runs)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files)
 	if err != nil {
 		return nil, err
 	}
-	files, specFile, err := filesOf(dirSpec, j.Spec.File, j.Spec.Dir, lockedSources(j.Spec.Spec.Tests.Files))
-	if err != nil {
-		return nil, fmt.Errorf("spec: %w", err)
-	}
-	res, err := s.call(ctx, time.Duration(runs)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: r.Base, Spec: specFile, Runs: runs}, pack, nil, files)
+	verdicts, err := s.tryFakes(ctx, j.Spec, b, fakes)
 	if err != nil {
 		return nil, err
 	}
-	base := res.Card
+	return problems.Checker{Git: s.Git}.FinishCard(ctx, in, res.Card, verdicts)
+}
+
+// TryFakes implements FakeRunner: each fake goes through the gates in a
+// pod of its own, as in SpecCheck.
+func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict, error) {
+	fakes, err := problems.SpecInput{Spec: j.Spec, Fakes: j.Fakes, Attacks: j.Attacks}.FakesToRun()
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.specBase(ctx, j)
+	if err != nil {
+		return nil, err
+	}
+	return s.tryFakes(ctx, j.Spec, b, fakes)
+}
+
+// specBase is what every pod of a spec check gets: the base commit, packed,
+// and the spec with its locked tests, with the name of the spec's file
+// among them.
+type specBase struct {
+	commit string
+	pack   []byte
+	files  map[string][]byte
+	spec   string
+}
+
+func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
+	r, err := problems.Checker{Git: s.Git}.Resolve(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base})
+	if err != nil {
+		return specBase{}, err
+	}
+	b := specBase{commit: r.Base}
+	if b.pack, err = packCommit(ctx, firstOf(s.Git, "git"), j.Repo, r.Base); err != nil {
+		return specBase{}, err
+	}
+	if b.files, b.spec, err = filesOf(dirSpec, j.Spec.File, j.Spec.Dir, lockedSources(j.Spec.Spec.Tests.Files)); err != nil {
+		return specBase{}, fmt.Errorf("spec: %w", err)
+	}
+	return b, nil
+}
+
+func (s *Sandbox) tryFakes(ctx context.Context, spec problems.Loaded, b specBase, fakes []problems.Fake) ([]*problems.Verdict, error) {
 	verdicts := make([]*problems.Verdict, len(fakes))
 	for i, fk := range fakes {
-		res, err := s.call(ctx, j.Spec.Timeout, request{Phase: PhaseGates, Base: r.Base, Spec: specFile}, pack, fk.Patch, files)
+		res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseGates, Base: b.commit, Spec: b.spec}, b.pack, fk.Patch, b.files)
 		if err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}
-		if err := matches(res.Verdict, j.Spec, problems.Resolved{Base: r.Base, Patch: fk.Patch}); err != nil {
+		if err := matches(res.Verdict, spec, problems.Resolved{Base: b.commit, Patch: fk.Patch}); err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}
 		verdicts[i] = res.Verdict
 	}
-	return c.FinishCard(ctx, in, base, verdicts)
+	return verdicts, nil
 }
 
 // call claims a pod, sends it one phase of the check and returns its

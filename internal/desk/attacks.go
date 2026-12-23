@@ -73,7 +73,9 @@ type Review struct {
 // yet, that the assistant may attack. The spec is read with the caller's
 // credentials, as carries them, so the rules decide who may read it; the
 // problem's tasks, specs, locks and attacks are listed with the desk's.
-func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID string) (Review, error) {
+// Specs named in skip are passed over, so that one the assistant can't
+// attack doesn't hold up the ones behind it.
+func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID string, skip ...string) (Review, error) {
 	if a.Agent == "" {
 		return Review{}, fmt.Errorf("%w: the lock assistant is an agent; people lock specs with desk_confirm", ErrNotAllowed)
 	}
@@ -85,7 +87,7 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		return Review{}, err
 	}
 	var waiting []dataapi.Doc
-	mine := 0
+	mine, skipped := 0, 0
 	for task, spec := range b.newest {
 		id := lastSegment(spec.Path)
 		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[id]) > 0 || len(b.attacks[id]) > 0 {
@@ -93,6 +95,10 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		}
 		if why := notIndependent(a, spec.Data, b.tasks[task].Data); why != "" {
 			mine++
+			continue
+		}
+		if slices.Contains(skip, id) {
+			skipped++
 			continue
 		}
 		waiting = append(waiting, spec)
@@ -108,13 +114,17 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		if err != nil {
 			return Review{}, err
 		}
-		r.Waiting = len(waiting)
+		r.Waiting = len(waiting) + skipped
 		return r, nil
 	}
-	if mine > 0 {
-		return Review{}, fmt.Errorf("%w on problem %s that you may attack: %d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", ErrNoReview, problemID, mine)
+	but := ""
+	if skipped > 0 {
+		but = fmt.Sprintf(" but the %d you skipped", skipped)
 	}
-	return Review{}, fmt.Errorf("%w on problem %s", ErrNoReview, problemID)
+	if mine > 0 {
+		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", ErrNoReview, problemID, but, mine)
+	}
+	return Review{}, fmt.Errorf("%w on problem %s%s", ErrNoReview, problemID, but)
 }
 
 // review reads a spec for the assistant and checks it holds together: its

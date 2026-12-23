@@ -527,6 +527,82 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 	}
 }
 
+// Trying fakes gives each its verdict, as its spec check will: the spec's
+// own fakes first, then each attack's. In the sandbox each has a pod of its
+// own, and nothing runs on the base.
+func TestTryFakes(t *testing.T) {
+	ctx := context.Background()
+	j := specJob(t)
+	p := &pods{t: t}
+	got := map[string][]*problems.Verdict{}
+	for name, r := range map[string]FakeRunner{"local": Local{Checker: problems.Checker{TempDir: t.TempDir()}}, "sandbox": &Sandbox{Pods: p}} {
+		vs, err := r.TryFakes(ctx, j)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(vs) != 2 || !vs[0].Passed || vs[1].Passed || vs[0].Runner.Kind != name || vs[1].Runner.Kind != name ||
+			vs[0].Patch.SHA256 != sha(string(j.Fakes[0].Patch)) || vs[1].Patch.SHA256 == vs[0].Patch.SHA256 {
+			t.Fatalf("%s: %+v", name, vs)
+		}
+		got[name] = vs
+	}
+	for i := range got["local"] {
+		if !same(t, got["local"][i], got["sandbox"][i]) {
+			t.Errorf("fake %d: the sandbox says otherwise", i)
+		}
+	}
+	claimed := p.claimed()
+	if len(claimed) != 2 {
+		t.Fatalf("%d pods, want 2", len(claimed))
+	}
+	for i, pd := range claimed {
+		if pd.phase != PhaseGates || pd.lifetime != 2*time.Minute+checkAllowance || !pd.released {
+			t.Errorf("pod %d: %+v", i, pd)
+		}
+	}
+}
+
+func TestTryFakesRefuses(t *testing.T) {
+	ctx := context.Background()
+	j := specJob(t)
+	other := j
+	other.Attacks = slices.Clone(j.Attacks)
+	other.Attacks[0].SpecHash = sha("another version")
+	noBase := j
+	noBase.Base = "no-such-commit"
+	edited := j
+	edited.Spec.Spec.Tests.Files = slices.Clone(j.Spec.Spec.Tests.Files)
+	edited.Spec.Spec.Tests.Files[0].SHA256 = sha("another test")
+	p := &pods{t: t}
+	for name, c := range map[string]struct {
+		job  SpecJob
+		want string
+	}{
+		"an attack on another version": {other, "s1-0123456789abcdef"},
+		"a base that isn't there":      {noBase, "no-such-commit"},
+	} {
+		for runner, r := range map[string]FakeRunner{"local": Local{Checker: problems.Checker{TempDir: t.TempDir()}}, "sandbox": &Sandbox{Pods: p}} {
+			if vs, err := r.TryFakes(ctx, c.job); err == nil || !strings.Contains(err.Error(), c.want) || vs != nil {
+				t.Errorf("%s, %s: %+v, %v; want %q", name, runner, vs, err, c.want)
+			}
+		}
+	}
+	if n := len(p.claimed()); n != 0 {
+		t.Errorf("%d pods claimed for checks that can't run", n)
+	}
+	// A pod that breaks, or answers for another fake, gives no verdicts.
+	for want, answer := range map[string]func(string, *int, *response){
+		"fake hard-coded: the check executor: 500 Internal Server Error: out of memory": func(_ string, status *int, res *response) {
+			*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
+		},
+		"fake hard-coded: the check executor's verdict is for base": gates(func(v *problems.Verdict) { v.Patch.SHA256 = sha("other") }),
+	} {
+		if vs, err := (&Sandbox{Pods: &pods{t: t, answer: answer}}).TryFakes(ctx, j); err == nil || !strings.Contains(err.Error(), want) || vs != nil {
+			t.Errorf("%+v, %v; want %q", vs, err, want)
+		}
+	}
+}
+
 // The card is only as good as what the checker can check outside the
 // pods: a base card or a fake's verdict that isn't for this check is
 // refused, and what a pod says of the risk, the fakes or the assistants

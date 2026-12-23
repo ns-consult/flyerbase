@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -201,14 +202,10 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 		return false, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	file, err := writeFiles(filepath.Join(tmp, "spec"), desk.SpecFile, str(m, "body"), m["files"])
-	if err != nil {
-		return false, fmt.Errorf("spec %s: %w", id, err)
-	}
-	spec, err := problems.Load(file)
+	spec, err := LoadSpec(filepath.Join(tmp, "spec"), str(m, "body"), m["files"])
 	switch {
 	case err != nil:
-		return false, fmt.Errorf("spec %s doesn't load: %w", id, err)
+		return false, fmt.Errorf("spec %s: %w", id, err)
 	case spec.SHA256 != hash:
 		return false, fmt.Errorf("spec %s's file has sha256 %.12s, not the %.12s it says", id, spec.SHA256, hash)
 	case spec.Spec.Problem != problem || spec.Metadata.Name != task:
@@ -442,12 +439,8 @@ func (c *handinCheck) loadSpec(ctx context.Context) error {
 	if !locked {
 		return refuse(CheckSpec, "nobody has locked spec %.12s of task %s, so there is nothing agreed to check against", c.specHash, c.task)
 	}
-	file, err := writeFiles(filepath.Join(c.tmp, "spec"), desk.SpecFile, str(spec.Data, "body"), spec.Data["files"])
-	if err != nil {
+	if c.spec, err = LoadSpec(filepath.Join(c.tmp, "spec"), str(spec.Data, "body"), spec.Data["files"]); err != nil {
 		return refuse(CheckSpec, "spec %.12s: %v", c.specHash, err)
-	}
-	if c.spec, err = problems.Load(file); err != nil {
-		return refuse(CheckSpec, "spec %.12s doesn't load: %v", c.specHash, err)
 	}
 	if c.spec.SHA256 != c.specHash {
 		return refuse(CheckSpec, "spec %.12s's file has sha256 %.12s", c.specHash, c.spec.SHA256)
@@ -685,17 +678,32 @@ func compactJSON(v any, limit int) (string, error) {
 	return "", fmt.Errorf("%T is %d bytes of JSON without its tests, over %d", v, len(b), limit)
 }
 
+// LoadSpec writes a spec and its locked tests into a new directory dir, as
+// they sit beside each other, and loads it. files are the tests' sources
+// by name, as a spec's document or desk_review_next gives them.
+func LoadSpec(dir, body string, files any) (problems.Loaded, error) {
+	file, err := writeFiles(dir, desk.SpecFile, body, files)
+	if err != nil {
+		return problems.Loaded{}, err
+	}
+	spec, err := problems.Load(file)
+	if err != nil {
+		return problems.Loaded{}, fmt.Errorf("it doesn't load: %w", err)
+	}
+	return spec, nil
+}
+
 // writeFiles writes a spec's or holdout's file and its sources into a new
 // directory dir, as they sit beside each other, and returns the file's
 // path. A source whose name would land outside dir, or on the file
 // itself, is refused.
 func writeFiles(dir, name, body string, sources any) (string, error) {
 	files := map[string]string{}
-	if sources != nil {
-		m, ok := sources.(map[string]any)
-		if !ok {
-			return "", errors.New("its files aren't a map of names to sources")
-		}
+	switch m := sources.(type) {
+	case nil:
+	case map[string]string:
+		maps.Copy(files, m)
+	case map[string]any:
 		for k, v := range m {
 			s, ok := v.(string)
 			if !ok {
@@ -703,6 +711,8 @@ func writeFiles(dir, name, body string, sources any) (string, error) {
 			}
 			files[k] = s
 		}
+	default:
+		return "", errors.New("its files aren't a map of names to sources")
 	}
 	for k := range files {
 		if !filepath.IsLocal(filepath.FromSlash(k)) || path.Clean(k) == name {
