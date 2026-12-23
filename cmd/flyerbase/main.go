@@ -21,6 +21,7 @@ const usage = `usage: flyerbase <command>
   config      publish, inspect and roll back flag sets (flyerbase config -h)
   hosting     deploy static sites and move or roll back channels (flyerbase hosting -h)
   users       import users from a Firebase Auth export (flyerbase users -h)
+  desk        sign your own agent in to a shared problems desk, and work its tasks (flyerbase desk -h)
   bench       measure a database's write throughput over the Data API (flyerbase bench writes -h)
   storage     register objects copied into the store (flyerbase storage -h)
   schema      check event schema changes against a base (flyerbase schema diff -h)
@@ -117,6 +118,14 @@ func main() {
 		if err := problemsCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase problems:", err)
 			if errors.Is(err, errHandInFailed) || errors.Is(err, errNotLockable) {
+				os.Exit(3)
+			}
+			os.Exit(1)
+		}
+	case "desk":
+		if err := deskCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "flyerbase desk:", err)
+			if errors.Is(err, errDeskRefused) {
 				os.Exit(3)
 			}
 			os.Exit(1)

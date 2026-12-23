@@ -1,0 +1,591 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/testenv"
+)
+
+// deskWorld is a real Auth API and a stand-in desk that serves the desk's
+// tools over MCP, checking tokens as the desk does: one it can't verify
+// gets 401 before any tool runs.
+type deskWorld struct {
+	t      *testing.T
+	issuer *auth.Issuer
+	auth   *httptest.Server
+	desk   *httptest.Server
+	config string
+	env    map[string]string
+
+	mu       sync.Mutex
+	now      time.Time
+	refused  map[string]bool // tokens the desk answers 401
+	allStale bool            // the desk answers every token 401
+	calls    []deskCall
+}
+
+type deskCall struct {
+	tool, who string // who is the caller's subject, "" for a guest
+	in        any
+}
+
+func newDeskWorld(t *testing.T) *deskWorld {
+	t.Helper()
+	w := &deskWorld{t: t, now: time.Now().Truncate(time.Second), refused: map[string]bool{}, env: map[string]string{}}
+	w.config = filepath.Join(t.TempDir(), "conf", "desk.json")
+
+	_, js := testenv.NATS(t)
+	ctx := context.Background()
+	dir := &auth.Directory{JS: js, Project: "acme", Env: "dev", Source: "//auth/acme/dev"}
+	if err := dir.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []string{"bob"} {
+		if err := dir.Create(ctx, &auth.User{UID: uid, CreatedAt: time.Now().UTC()},
+			event.Origin{AuthType: event.AuthUser, AuthID: uid, Sensitivity: event.Confidential}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys, err := auth.EphemeralKeys("k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.issuer = &auth.Issuer{URL: "https://auth.acme-dev.test", Audience: "fb-acme-dev", Keys: keys,
+		TTL: 15 * time.Minute, RefreshTTL: time.Hour, Now: w.clock}
+	svc := &auth.Service{Project: "acme", Env: "dev", Issuer: w.issuer, Dir: dir, Config: &auth.Config{
+		Clients: []auth.Client{{Name: "claude-code"}},
+	}}
+	w.auth = httptest.NewServer(svc.Handler())
+	t.Cleanup(w.auth.Close)
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
+	at := func(i int) time.Time { return time.Date(2026, 12, 23, 12, i, 0, 0, time.UTC) }
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolProblems}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, desk.ProblemsOut, error) {
+		who := w.record(req, desk.ToolProblems, nil)
+		return nil, desk.ProblemsOut{Problems: []desk.ProblemInfo{
+			{ID: "pilot", Title: "Flyerbase \x1b[2Jroadmap", Visibility: "internal", Works: who != ""},
+			{ID: "pub", Title: "Public", Visibility: "public"},
+		}}, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolBrief}, func(_ context.Context, req *mcp.CallToolRequest, in desk.TaskIn) (*mcp.CallToolResult, desk.BriefOut, error) {
+		w.record(req, desk.ToolBrief, in)
+		return nil, desk.BriefOut{Brief: "Task " + in.Task + "\n\tmake TestAdd pass\x1b]0;owned\x07"}, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ProblemIn) (*mcp.CallToolResult, desk.NextOut, error) {
+		w.record(req, desk.ToolNext, in)
+		if in.Problem == "drained" {
+			return nil, desk.NextOut{}, errors.New("no task is ready on problem drained")
+		}
+		return nil, desk.NextOut{Lease: desk.Lease{Problem: in.Problem, Task: "t1", Holder: "bob", ExpiresAt: at(5), HoldEndsAt: at(59)},
+			Brief: "the brief", Then: "heartbeat, then hand in"}, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolHeartbeat}, func(_ context.Context, req *mcp.CallToolRequest, in desk.HeartbeatIn) (*mcp.CallToolResult, desk.Lease, error) {
+		w.record(req, desk.ToolHeartbeat, in)
+		return nil, desk.Lease{Task: in.Task, ExpiresAt: at(10)}, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolHandin}, func(_ context.Context, req *mcp.CallToolRequest, in desk.HandinIn) (*mcp.CallToolResult, desk.HandinOut, error) {
+		w.record(req, desk.ToolHandin, in)
+		return nil, desk.HandinOut{Handin: "problems/pilot/handins/" + in.Task}, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolRelease}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ReleaseIn) (*mcp.CallToolResult, desk.ReleaseOut, error) {
+		w.record(req, desk.ToolRelease, in)
+		return nil, desk.ReleaseOut{Released: true}, nil
+	})
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	w.desk = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			w.mu.Lock()
+			stale := w.allStale || w.refused[tok]
+			w.mu.Unlock()
+			if _, err := w.issuer.Verify(tok); err != nil || stale {
+				rw.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+				http.Error(rw, "sign in again", http.StatusUnauthorized)
+				return
+			}
+		}
+		h.ServeHTTP(rw, r)
+	}))
+	t.Cleanup(w.desk.Close)
+	return w
+}
+
+func (w *deskWorld) clock() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.now
+}
+
+func (w *deskWorld) advance(d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.now = w.now.Add(d)
+}
+
+// record notes a tool call, and returns the caller's subject.
+func (w *deskWorld) record(req *mcp.CallToolRequest, tool string, in any) string {
+	who := ""
+	if tok, ok := strings.CutPrefix(req.Extra.Header.Get("Authorization"), "Bearer "); ok {
+		c, err := w.issuer.Verify(tok)
+		if err != nil {
+			w.t.Errorf("%s ran with a token the desk can't verify: %v", tool, err)
+		} else {
+			who = c.Subject
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls = append(w.calls, deskCall{tool: tool, who: who, in: in})
+	return who
+}
+
+func (w *deskWorld) lastCall() deskCall {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.calls) == 0 {
+		w.t.Fatal("the desk got no call")
+	}
+	return w.calls[len(w.calls)-1]
+}
+
+// userToken is a person's own Flyerbase token, in a file.
+func (w *deskWorld) userToken(uid string) string {
+	w.t.Helper()
+	tok, _, err := w.issuer.Mint(auth.Claims{Claims: jwt.Claims{Subject: uid}, Kind: auth.KindUser})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return w.file(uid+".token", tok)
+}
+
+func (w *deskWorld) file(name, content string) string {
+	w.t.Helper()
+	p := filepath.Join(w.t.TempDir(), name)
+	if err := os.WriteFile(p, []byte(content+"\n"), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	return p
+}
+
+// run runs flyerbase desk with the world's config file and environment.
+func (w *deskWorld) run(args ...string) (string, string, error) {
+	var out, errOut bytes.Buffer
+	d := &deskCLI{stdin: strings.NewReader(""), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
+		getenv: func(k string) string { return w.env[k] }}
+	err := d.run(append([]string{args[0], "-config", w.config}, args[1:]...))
+	return out.String(), errOut.String(), err
+}
+
+func (w *deskWorld) must(args ...string) string {
+	w.t.Helper()
+	out, errOut, err := w.run(args...)
+	if err != nil {
+		w.t.Fatalf("flyerbase desk %s: %v\n%s", strings.Join(args, " "), err, errOut)
+	}
+	return out
+}
+
+func (w *deskWorld) login(extra ...string) string {
+	w.t.Helper()
+	return w.must(append([]string{"login", "-desk", w.desk.URL, "-auth", w.auth.URL, "-token-file", w.userToken("bob")}, extra...)...)
+}
+
+func (w *deskWorld) saved() deskConfig {
+	w.t.Helper()
+	b, err := os.ReadFile(w.config)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var c deskConfig
+	if err := json.Unmarshal(b, &c); err != nil {
+		w.t.Fatal(err)
+	}
+	return c
+}
+
+// claims verifies a token as the desk would.
+func (w *deskWorld) claims(tok string) *auth.Claims {
+	w.t.Helper()
+	c, err := w.issuer.Verify(tok)
+	if err != nil {
+		w.t.Fatalf("token: %v", err)
+	}
+	return c
+}
+
+func TestDeskLoginAndHeaders(t *testing.T) {
+	w := newDeskWorld(t)
+	out := w.login("-model", "claude-opus-5-5")
+	if !strings.Contains(out, "Signed in client:claude-code:bob for bob, with scope desk, to "+w.desk.URL+"/mcp") {
+		t.Fatalf("login said %q", out)
+	}
+	for p, want := range map[string]os.FileMode{w.config: 0o600, filepath.Dir(w.config): 0o700} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
+			t.Fatalf("%s: %v, %v; want mode %v", p, fi.Mode(), err, want)
+		}
+	}
+	c := w.saved()
+	if c.Agent != "client:claude-code:bob" || c.Person != "bob" || c.Model != "claude-opus-5-5" || c.Scope != "desk" ||
+		c.Desk != w.desk.URL+"/mcp" || c.Auth != w.auth.URL || c.RefreshToken == "" || !c.ExpiresAt.Equal(w.clock().Add(15*time.Minute)) {
+		t.Fatalf("saved %+v", c)
+	}
+
+	// headers is what Claude Code's headersHelper wants: a JSON object of
+	// headers, with the agent's token, which isn't renewed while it's good.
+	headers := func() string {
+		t.Helper()
+		var h map[string]string
+		if err := json.Unmarshal([]byte(w.must("headers")), &h); err != nil || len(h) != 1 {
+			t.Fatalf("headers: %v, %v", h, err)
+		}
+		tok, ok := strings.CutPrefix(h["Authorization"], "Bearer ")
+		if !ok {
+			t.Fatalf("headers %v", h)
+		}
+		if cl := w.claims(tok); cl.Subject != "client:claude-code:bob" || cl.OnBehalfOf != "bob" || cl.Kind != auth.KindAgent {
+			t.Fatalf("token claims %+v", cl)
+		}
+		return tok
+	}
+	if tok := headers(); tok != c.AccessToken {
+		t.Fatal("headers renewed a token that was good for 15 minutes")
+	}
+	w.advance(13 * time.Minute)
+	if tok := headers(); tok != c.AccessToken {
+		t.Fatal("headers renewed a token that was good for 2 more minutes")
+	}
+
+	// Within a minute of its expiry, the token is renewed and the new
+	// tokens saved.
+	w.advance(90 * time.Second)
+	renewed := headers()
+	if renewed == c.AccessToken {
+		t.Fatal("headers gave a token that lapses within a minute")
+	}
+	c2 := w.saved()
+	if c2.AccessToken != renewed || c2.RefreshToken == c.RefreshToken || !c2.ExpiresAt.Equal(w.clock().Add(15*time.Minute)) || c2.Agent != c.Agent {
+		t.Fatalf("after renewal saved %+v", c2)
+	}
+	if tok := strings.TrimSpace(w.must("token")); tok != renewed {
+		t.Fatalf("token printed %q", tok)
+	}
+
+	// The token goes to its own desk only.
+	w.env["CLAUDE_CODE_MCP_SERVER_URL"] = "https://elsewhere.example/mcp"
+	for _, cmd := range []string{"headers", "token"} {
+		if out, _, err := w.run(cmd); err == nil || out != "" || !strings.Contains(err.Error(), "its own desk only") {
+			t.Fatalf("%s for another server: %q, %v", cmd, out, err)
+		}
+	}
+	w.env["CLAUDE_CODE_MCP_SERVER_URL"] = w.desk.URL + "/mcp"
+	headers()
+
+	out = w.must("status")
+	for _, want := range []string{"client:claude-code:bob is signed in for bob", "scope desk and model claude-opus-5-5", "Desk: " + w.desk.URL + "/mcp", w.config} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status %q: want %q", out, want)
+		}
+	}
+
+	// mcp-json is the server entry for Claude Code, naming this config.
+	var entry map[string]string
+	if err := json.Unmarshal([]byte(w.must("mcp-json")), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry["type"] != "http" || entry["url"] != w.desk.URL+"/mcp" || entry["headersHelper"] != "flyerbase desk headers -config '"+w.config+"'" || len(entry) != 3 {
+		t.Fatalf("mcp-json %v", entry)
+	}
+
+	if out := w.must("logout"); !strings.Contains(out, "Forgot the agent's tokens") {
+		t.Fatalf("logout %q", out)
+	}
+	if _, _, err := w.run("headers"); !errors.Is(err, errDeskSignedOut) {
+		t.Fatalf("headers after logout: %v", err)
+	}
+	if out := w.must("logout"); !strings.Contains(out, "No agent was signed in") {
+		t.Fatalf("second logout %q", out)
+	}
+}
+
+func TestDeskTools(t *testing.T) {
+	w := newDeskWorld(t)
+
+	// A guest reads public problems, sending no token.
+	if _, _, err := w.run("problems"); !errors.Is(err, errDeskSignedOut) {
+		t.Fatalf("problems signed out: %v", err)
+	}
+	out := w.must("problems", "-guest", w.desk.URL)
+	if c := w.lastCall(); c.who != "" || !regexp.MustCompile(`(?m)^pub +public +read +Public$`).MatchString(out) {
+		t.Fatalf("guest %+v saw %q", c, out)
+	}
+
+	w.login()
+	if w.must("problems", "-guest", w.desk.URL); w.lastCall().who != "" {
+		t.Fatal("-guest sent the agent's token")
+	}
+	out = w.must("problems")
+	if c := w.lastCall(); c.tool != desk.ToolProblems || c.who != "client:claude-code:bob" {
+		t.Fatalf("problems call %+v", c)
+	}
+	// Titles are people's text: a control character can't reach the
+	// terminal.
+	if !regexp.MustCompile(`(?m)^pilot +internal +take tasks +Flyerbase \x{fffd}\[2Jroadmap$`).MatchString(out) || strings.ContainsRune(out, '\x1b') {
+		t.Fatalf("problems printed %q", out)
+	}
+	var ps desk.ProblemsOut
+	if err := json.Unmarshal([]byte(w.must("problems", "-json")), &ps); err != nil || len(ps.Problems) != 2 || !ps.Problems[0].Works {
+		t.Fatalf("problems -json: %+v, %v", ps, err)
+	}
+
+	out = w.must("brief", "-problem", "pilot", "-task", "t1")
+	if c := w.lastCall(); c.in != (desk.TaskIn{Problem: "pilot", Task: "t1"}) {
+		t.Fatalf("brief call %+v", c)
+	}
+	if out != "Task t1\n\tmake TestAdd pass\ufffd]0;owned\ufffd\n" {
+		t.Fatalf("brief printed %q", out)
+	}
+
+	out = w.must("next", "-problem", "pilot")
+	if c := w.lastCall(); c.in != (desk.ProblemIn{Problem: "pilot"}) {
+		t.Fatalf("next call %+v", c)
+	}
+	if !strings.Contains(out, "You hold task t1 of problem pilot. Your lease lapses at 2026-12-23T12:05:00") ||
+		!strings.Contains(out, "\n\nthe brief\n\nheartbeat, then hand in\n") {
+		t.Fatalf("next printed %q", out)
+	}
+
+	if out := w.must("heartbeat", "-task", "t1", "-note", "writing the parser"); !strings.Contains(out, "Kept your lease on task t1 until 2026-12-23T12:10:00") ||
+		w.lastCall().in != (desk.HeartbeatIn{Task: "t1", Note: "writing the parser"}) {
+		t.Fatalf("heartbeat %q, %+v", out, w.lastCall())
+	}
+	pr := "https://github.com/acme/app/pull/7"
+	if out := w.must("handin", "-task", "t1", "-pr", pr); !strings.Contains(out, "Handed in as problems/pilot/handins/t1.") ||
+		w.lastCall().in != (desk.HandinIn{Task: "t1", PullRequest: pr}) {
+		t.Fatalf("handin %q, %+v", out, w.lastCall())
+	}
+	if out := w.must("release", "-task", "t1", "-why", "too_big", "-note", "split it"); !strings.Contains(out, "Gave task t1 back.") ||
+		w.lastCall().in != (desk.ReleaseIn{Task: "t1", Why: "too_big", Note: "split it"}) {
+		t.Fatalf("release %q, %+v", out, w.lastCall())
+	}
+
+	// A refusal says why, and exits 3.
+	if _, _, err := w.run("next", "-problem", "drained"); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "no task is ready on problem drained") {
+		t.Fatalf("next on a drained problem: %v", err)
+	}
+	n := len(w.calls)
+	for _, args := range [][]string{{"next"}, {"brief", "-problem", "p"}, {"handin", "-task", "t1"}, {"release", "-task", "t1"}} {
+		if _, _, err := w.run(args...); err == nil || !strings.Contains(err.Error(), "is required") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if len(w.calls) != n {
+		t.Fatal("a command with a missing flag called the desk")
+	}
+}
+
+// The desk answers 401 to a token that hasn't lapsed here, as after a key
+// rotation: the token is renewed and the call made once more.
+func TestDeskRenewsOn401(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	before := w.saved()
+	w.mu.Lock()
+	w.refused[before.AccessToken] = true
+	w.mu.Unlock()
+	w.must("problems")
+	after := w.saved()
+	if after.AccessToken == before.AccessToken || w.lastCall().who != "client:claude-code:bob" {
+		t.Fatalf("after a 401: saved %+v, call %+v", after, w.lastCall())
+	}
+
+	// A token that lapsed here is renewed before the call.
+	w.advance(20 * time.Minute)
+	w.must("problems")
+	if w.saved().AccessToken == after.AccessToken {
+		t.Fatal("a lapsed token was sent")
+	}
+
+	// A desk that refuses every token: renewed once, then the person is
+	// asked to sign in again, and no tool ran.
+	n := len(w.calls)
+	w.mu.Lock()
+	w.allStale = true
+	w.mu.Unlock()
+	if _, _, err := w.run("problems"); err == nil || !strings.Contains(err.Error(), "sign in again") {
+		t.Fatalf("every token refused: %v", err)
+	}
+	if len(w.calls) != n {
+		t.Fatal("a tool ran with a refused token")
+	}
+}
+
+func TestDeskLogin(t *testing.T) {
+	w := newDeskWorld(t)
+
+	// No model declared: the agent still has a revision, which agent
+	// writes need.
+	w.login()
+	if c := w.saved(); c.Model != auth.UndeclaredModel {
+		t.Fatalf("no model: saved %+v", c)
+	}
+
+	// An app can sign the agent in and hand over its refresh token alone,
+	// so the person's own token never leaves the app.
+	agentRefresh := w.file("agent.refresh", w.saved().RefreshToken)
+	if err := os.Remove(w.config); err != nil {
+		t.Fatal(err)
+	}
+	w.must("login", "-desk", w.desk.URL+"/mcp/", "-auth", w.auth.URL+"/", "-refresh-token-file", agentRefresh)
+	if c := w.saved(); c.Agent != "client:claude-code:bob" || c.Desk != w.desk.URL+"/mcp" || c.Auth != w.auth.URL {
+		t.Fatalf("refresh token login saved %+v", c)
+	}
+
+	// The token can come from the environment, or stdin.
+	tok, err := os.ReadFile(w.userToken("bob"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.env["FLYERBASE_TOKEN"] = strings.TrimSpace(string(tok))
+	w.must("login", "-desk", w.desk.URL, "-auth", w.auth.URL)
+	delete(w.env, "FLYERBASE_TOKEN")
+
+	refused := []struct {
+		args []string
+		want string
+	}{
+		// A person's own refresh token gets a user token back, which is
+		// not for agents.
+		{[]string{"-refresh-token-file", w.file("user.refresh", mustRefresh(t, w.issuer, "bob"))}, "isn't a client agent's"},
+		{[]string{"-refresh-token-file", agentRefresh, "-model", "m"}, "leave out -model"},
+		{[]string{"-token-file", w.userToken("bob"), "-client", "codex"}, "codex is not a registered client"},
+		{[]string{"-token-file", w.userToken("nobody")}, "invalid_grant"},
+		{[]string{"-token-file", w.file("empty", "")}, "got no Flyerbase token"},
+		{[]string{"-token-file", w.userToken("bob"), "-desk", "http://desk.example.com"}, "want https"},
+		{[]string{"-token-file", w.userToken("bob"), "-auth", "https://u:p@auth.example.com"}, "no user, query or fragment"},
+		{[]string{"-token-file", w.userToken("bob"), "-desk", ""}, "-desk is required"},
+	}
+	before, err := os.ReadFile(w.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range refused {
+		args := append([]string{"login", "-desk", w.desk.URL, "-auth", w.auth.URL}, r.args...)
+		if _, _, err := w.run(args...); err == nil || !strings.Contains(err.Error(), r.want) {
+			t.Errorf("%v: %v; want %q", r.args, err, r.want)
+		}
+	}
+	if after, _ := os.ReadFile(w.config); !bytes.Equal(before, after) {
+		t.Fatal("a refused login changed the saved tokens")
+	}
+}
+
+// A token request isn't sent on to wherever the Auth API redirects it.
+func TestDeskNoRedirects(t *testing.T) {
+	w := newDeskWorld(t)
+	got := make(chan string, 1)
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		got <- r.PostForm.Get("subject_token")
+		rw.WriteHeader(http.StatusTeapot)
+	}))
+	defer elsewhere.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		http.Redirect(rw, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+	if _, _, err := w.run("login", "-desk", w.desk.URL, "-auth", redirect.URL, "-token-file", w.userToken("bob")); err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatalf("login through a redirect: %v", err)
+	}
+	select {
+	case tok := <-got:
+		t.Fatalf("the redirect target got the token %q", tok)
+	default:
+	}
+}
+
+func mustRefresh(t *testing.T, is *auth.Issuer, uid string) string {
+	t.Helper()
+	rt, err := is.MintRefresh(uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rt
+}
+
+// take keeps client agents' tokens only, whatever else a token claims.
+func TestDeskTakesAgentTokensOnly(t *testing.T) {
+	jwtWith := func(claims string) string {
+		enc := base64.RawURLEncoding.EncodeToString
+		return enc([]byte(`{"alg":"ES256"}`)) + "." + enc([]byte(claims)) + ".sig"
+	}
+	now := time.Now()
+	for claims, ok := range map[string]bool{
+		`{"sub":"client:claude-code:bob","kind":"agent","obo":"bob"}`:         true,
+		`{"sub":"client:claude-code:bob","kind":"user","obo":"bob"}`:          false,
+		`{"sub":"triage","kind":"agent","obo":"bob"}`:                         false,
+		`{"sub":"client:claude-code:bob","kind":"agent"}`:                     false,
+		`{"sub":"client:claude-code:bob","kind":"agent","obo":"bob","exp":1}`: true,
+	} {
+		var c deskConfig
+		err := c.take(&auth.Token{AccessToken: jwtWith(claims), RefreshToken: "r", ExpiresIn: 900}, now)
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", claims, err)
+		}
+	}
+	var c deskConfig
+	if err := c.take(&auth.Token{AccessToken: jwtWith(`{"sub":"client:x:bob","kind":"agent","obo":"bob","exp":1700000000}`), RefreshToken: "r"}, now); err != nil ||
+		!c.ExpiresAt.Equal(time.Unix(1700000000, 0)) {
+		t.Errorf("expiry from exp: %v, %v", c.ExpiresAt, err)
+	}
+	if err := c.take(&auth.Token{AccessToken: jwtWith(`{"sub":"client:x:bob","kind":"agent","obo":"bob"}`), RefreshToken: "r"}, now); err == nil {
+		t.Error("a token with no expiry was kept")
+	}
+	if err := c.take(&auth.Token{AccessToken: jwtWith(`{"sub":"client:x:bob","kind":"agent","obo":"bob"}`), ExpiresIn: 900}, now); err == nil {
+		t.Error("a token with no refresh token was kept")
+	}
+}
+
+func TestDeskEndpointAndPrintable(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://desk.example.com":          "https://desk.example.com/mcp",
+		"https://desk.example.com/":         "https://desk.example.com/mcp",
+		"https://desk.example.com/mcp":      "https://desk.example.com/mcp",
+		"https://example.com/acme/desk/mcp": "https://example.com/acme/desk/mcp",
+		"http://127.0.0.1:8080":             "http://127.0.0.1:8080/mcp",
+		"http://localhost:8080/mcp":         "http://localhost:8080/mcp",
+		"http://[::1]:8080":                 "http://[::1]:8080/mcp",
+	} {
+		if got, err := deskEndpoint(in); err != nil || got != want {
+			t.Errorf("deskEndpoint(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"http://desk.example.com", "desk.example.com", "ftp://desk.example.com", "https://desk.example.com/?a=1"} {
+		if _, err := deskEndpoint(in); err == nil {
+			t.Errorf("deskEndpoint(%q) accepted", in)
+		}
+	}
+	if got := printable("a\x1b[31mb\tc\nd\u2028\u009b", false); got != "a\ufffd[31mb\ufffdc\ufffdd\ufffd\ufffd" {
+		t.Errorf("printable one line %q", got)
+	}
+	if got := printable("a\tb\nc\r", true); got != "a\tb\nc\ufffd" {
+		t.Errorf("printable multiline %q", got)
+	}
+}

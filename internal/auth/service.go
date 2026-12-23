@@ -234,7 +234,7 @@ func (s *Service) userToken(u *User) (*Token, error) {
 func (s *Service) response(tok string, exp time.Time, refresh, scope, uid string) *Token {
 	return &Token{
 		AccessToken: tok, IssuedTokenType: tokenTypeJWT, TokenType: "Bearer",
-		ExpiresIn: int(time.Until(exp).Round(time.Second).Seconds()), RefreshToken: refresh, Scope: scope, UID: uid,
+		ExpiresIn: int(exp.Sub(s.Issuer.now()).Round(time.Second).Seconds()), RefreshToken: refresh, Scope: scope, UID: uid,
 	}
 }
 

@@ -38,3 +38,4 @@ our minds. Spikes and production data are checked against it.
 | [0016](0016-firestore-value-types.md) | Firestore value types as a type map beside plain JSON | Accepted |
 | [0017](0017-shared-problems.md) | Shared problems: locked task specs, and a checker that decides | Proposed |
 | [0018](0018-wasm-functions-spinkube.md) | WebAssembly functions run as SpinKube SpinApps, outside Knative | Proposed (parked) |
+| [0019](0019-cross-project-sharing.md) | Cross-project sharing as read-only grants held by the owning project | Proposed |

@@ -6,6 +6,7 @@
 package share
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -201,4 +203,67 @@ func (s *Set) Covering(project, env, kind, collection string, now time.Time) (Sh
 		}
 	}
 	return Share{}, false
+}
+
+// Live holds the current Set of a running service, so a reloaded file
+// takes effect on the next request (revoking a share, ADR-0019 section 4).
+type Live struct {
+	p atomic.Pointer[Set]
+}
+
+// NewLive starts with s.
+func NewLive(s *Set) *Live {
+	l := &Live{}
+	l.Store(s)
+	return l
+}
+
+// Load returns the current Set. A nil Live shares nothing.
+func (l *Live) Load() *Set {
+	if l == nil {
+		return &Set{}
+	}
+	if s := l.p.Load(); s != nil {
+		return s
+	}
+	return &Set{}
+}
+
+// Store replaces the current Set.
+func (l *Live) Store(s *Set) { l.p.Store(s) }
+
+// Watch reloads path every interval until ctx ends. A file that fails to
+// parse is reported to logf and the current Set keeps serving, as the rules
+// engine does with a bad ruleset; a missing file shares nothing.
+func (l *Live) Watch(ctx context.Context, path string, every time.Duration, logf func(string, ...any)) {
+	var last []byte
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			b, err = []byte(`[]`), nil
+		}
+		if err != nil {
+			logf("shares: read %s: %v", path, err)
+			continue
+		}
+		if string(b) == string(last) {
+			continue
+		}
+		s, err := Parse(b)
+		if err != nil {
+			logf("shares: %s: %v; keeping the current shares", path, err)
+			last = b
+			continue
+		}
+		last = b
+		l.Store(s)
+		logf("shares: loaded %d from %s", len(s.Shares), path)
+	}
 }
