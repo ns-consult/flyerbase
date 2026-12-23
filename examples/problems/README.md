@@ -13,7 +13,7 @@ the checker decides.
 
 | Collection | Entity | What it is | Who writes it |
 |---|---|---|---|
-| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit, visibility | Its owner, opened by someone with the `problem-owner` role |
+| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit, visibility, and the repository its hand-ins are pull requests on | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
 | `tasks` | `Task` | One small, checkable piece, with the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status` |
 | `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests, the file's hash and the model its drafting agent ran | A member or an agent, which names itself and its model. Create-only |
 | `attacks` | `Attack` | A lock assistant's attack on one spec version: its fakes, the tests it flags and its rating of the risk, as JSON with its hash | The desk only, for an assistant that didn't draft the spec, act for its writer or lead its task. Create-only |

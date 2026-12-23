@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,6 +32,9 @@ func TestParse(t *testing.T) {
 		{[]string{"-trust-payload-header", "-lease", "3h"}, "no longer than the hold"},
 		{[]string{"-trust-payload-header", "-sweep", "-1s"}, "negative"},
 		{[]string{"-trust-payload-header", "extra"}, "unexpected arguments"},
+		{[]string{"-trust-payload-header", "-public-url", "https://desk.example.com"}, "needs -page-auth too"},
+		{[]string{"-trust-payload-header", "-public-url", "http://desk.example.com", "-page-auth", "https://auth.example.com"}, "want https, or http to this machine"},
+		{[]string{"-trust-payload-header", "-public-url", "https://desk.example.com", "-page-auth", "https://auth.example.com/?next=x"}, "no query"},
 	} {
 		if _, err := parse(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%q: %v, want %q", tc.args, err, tc.want)
@@ -117,6 +121,52 @@ func TestHandler(t *testing.T) {
 		if got[name] != want {
 			t.Errorf("%s offered: %v, want %v (tools %v)", name, got[name], want, got)
 		}
+	}
+}
+
+// With its public URL and the Auth API's, the desk serves join.txt with
+// both filled in from its flags, whatever Host a request names; without
+// them, a 404 that says what's missing.
+func TestJoinTxt(t *testing.T) {
+	get := func(args ...string) (*http.Response, string) {
+		t.Helper()
+		c, err := parse(append([]string{"-trust-payload-header", "-lease", "3m", "-max-hold", "90m"}, args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(handler(c, &desk.Desk{Data: desk.Client{URL: "http://127.0.0.1:1"}}))
+		t.Cleanup(srv.Close)
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/join.txt", nil)
+		req.Host = "evil.example"
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res, string(b)
+	}
+
+	res, body := get("-public-url", "https://desk.example.com/", "-page-auth", "https://auth.example.com")
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/plain; charset=utf-8" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("join.txt: %d %v", res.StatusCode, res.Header)
+	}
+	for _, want := range []string{"Join the shared problems at https://desk.example.com\n",
+		"  flyerbase desk login -desk https://desk.example.com -auth https://auth.example.com -client claude-code -model <your model>\n",
+		"the lease lapses after 3 minutes, and it ends after\n90 minutes whatever happens."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("join.txt lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "evil.example") {
+		t.Fatalf("join.txt names the request's Host:\n%s", body)
+	}
+
+	if res, body := get(); res.StatusCode != http.StatusNotFound || !strings.Contains(body, "-public-url and -page-auth") {
+		t.Fatalf("join.txt without its URLs: %d %q", res.StatusCode, body)
+	}
+	if res, _ := get("-page-auth", "https://auth.example.com"); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("join.txt without the desk's own URL: %d", res.StatusCode)
 	}
 }
 
