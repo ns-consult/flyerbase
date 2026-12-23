@@ -1,0 +1,55 @@
+package deskui
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func get(t *testing.T, h http.Handler, path string) (*http.Response, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	b, _ := io.ReadAll(rec.Result().Body)
+	return rec.Result(), string(b)
+}
+
+// The page, its script and its style are served under /locks/ with a
+// policy that lets the page call only the desk and the Auth API.
+func TestPage(t *testing.T) {
+	h := Handler(Config{AuthURL: "https://auth.example.com/", GoogleClientID: "g-123"})
+	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "desk_confirm", "/locks/locks.css": ".card"} {
+		res, body := get(t, h, path)
+		if res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
+			t.Fatalf("%s: %d, %q not in it", path, res.StatusCode, want)
+		}
+		csp := res.Header.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "connect-src 'self' https://auth.example.com https://accounts.google.com/gsi/") ||
+			!strings.Contains(csp, "script-src 'self' https://accounts.google.com/gsi/client;") || !strings.Contains(csp, "frame-ancestors 'none'") {
+			t.Fatalf("%s: policy %q", path, csp)
+		}
+	}
+	_, body := get(t, h, "/locks/config.json")
+	var c clientConfig
+	if err := json.Unmarshal([]byte(body), &c); err != nil || c.AuthURL != "https://auth.example.com" || c.GoogleClientID != "g-123" {
+		t.Fatalf("config %s", body)
+	}
+}
+
+// With no Auth API there is no Google button: the policy loads nothing
+// from Google, and the page offers only a pasted token.
+func TestPageWithoutGoogle(t *testing.T) {
+	for _, c := range []Config{{}, {GoogleClientID: "g-123"}} {
+		h := Handler(c)
+		res, _ := get(t, h, "/locks/")
+		if csp := res.Header.Get("Content-Security-Policy"); strings.Contains(csp, "google") || !strings.Contains(csp, "connect-src 'self';") {
+			t.Fatalf("%+v: policy %q", c, csp)
+		}
+		if _, body := get(t, h, "/locks/config.json"); strings.TrimSpace(body) != "{}" {
+			t.Fatalf("%+v: config %s", c, body)
+		}
+	}
+}

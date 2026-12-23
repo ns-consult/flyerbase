@@ -113,7 +113,7 @@ func TestMCPToolList(t *testing.T) {
 		got[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 	}
 	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false,
-		"desk_locks": true, "desk_card": true}
+		"desk_locks": true, "desk_card": true, "desk_review_next": true, "desk_attack": false}
 	if len(got) != len(want) {
 		t.Fatalf("tools %v", got)
 	}

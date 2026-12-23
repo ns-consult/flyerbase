@@ -232,6 +232,15 @@ The reply is `{"result": {"n": 2, "people": 4770000, "mean": 2385000}, "readAt":
   also refuses an unlimited count. No document comes back to check one by one, so
   an API whose rules service cannot plan refuses aggregations with 403.
 
+### Collections
+
+`GET /v1/collections?parent={document path}` lists the ids of the
+collections directly under a document, or at the top level without
+`parent`, that hold at least one document: `{"collectionIds": [...]}`, in
+byte order, read strongly. As with Firestore's `ListCollectionIds`, rules
+can't grant it: only operators, workloads and callers with the `admin` role
+may list collections, and anyone else gets 403.
+
 ## Search
 
 `POST /v1/search {collection, text, limit, minVersion}` returns the documents

@@ -3,7 +3,8 @@
 The board for a shared problem (epic #337, issue #341): what a problem's
 desk and checker store, declared as [Contracts](../../docs/contracts.md),
 and who may write each document, as Cedar rules. The desk (#342), the
-checker (#338, #345) and the lock queue (#344) build on it.
+checker (#338, #345), the lock queue and the lock assistant (#344) build on
+it.
 
 The rule of the design: people agree on the tests, agents make the attempts,
 the checker decides.
@@ -13,8 +14,9 @@ the checker decides.
 | Collection | Entity | What it is | Who writes it |
 |---|---|---|---|
 | `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit, visibility | Its owner, opened by someone with the `problem-owner` role |
-| `tasks` | `Task` | One small, checkable piece, with the hash of its statement | The owner or a lead agent; desk and checker set `status` |
-| `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests and the file's hash | A member or an agent. Create-only |
+| `tasks` | `Task` | One small, checkable piece, with the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status` |
+| `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests, the file's hash and the model its drafting agent ran | A member or an agent, which names itself and its model. Create-only |
+| `attacks` | `Attack` | A lock assistant's attack on one spec version: its fakes, the tests it flags and its rating of the risk, as JSON with its hash | The desk only, for an assistant that didn't draft the spec, act for its writer or lead its task. Create-only |
 | `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk and the locked test files, with the card's JSON and its hash | The checker only. Create-only |
 | `locks` | `Lock` | A person's yes to one exact spec version, naming the card they saw | A locker who did not write the spec. Create-only |
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
@@ -61,6 +63,13 @@ cannot be edited, because a changed spec is a new spec with no lock.
   `opened` names each of the card's test files, as `path@sha256`, which the
   locker's client records once it has shown them. Only the checker writes a
   card, and nobody changes one, so a lock says which card its locker saw.
+- **Nobody attacks their own side's spec** (issue #344). Only the desk records
+  a lock assistant's attack, on the spec it names at that spec's hash, and
+  never one by the agent that drafted the spec, by an agent acting for the
+  spec's writer, or by the agent the task names as its `lead`. A lead agent
+  names itself when it plans a task, and a drafting agent names the model it
+  ran, as its token's revision says: the desk checks the assistant runs
+  another model family, which Cedar can't compare.
 - **At most N leases per person** (the problem's `maxLeases`, or 5). Only the
   desk writes leases, and it bumps the person's `holders` count by one in the
   same transaction. `holder-cap` refuses a new claim while `claimed -
@@ -76,9 +85,10 @@ Principals: a signed-out visitor is a `Guest`, people are `User`, a person's own
 is an `Agent` with `onBehalfOf`, a house agent is an `Agent` listed in the
 problem's `houseAgents`, and the desk and checker are `Workload`s with roles
 `desk` and `checker`. Agent scopes are `problems:read`, `problems:spec`,
-`problems:handin` and `problems:plan`. The `desk` scope, which a person's own
-agent gets by default from the Auth API, counts as the first three: it reads,
-drafts specs and hands in, and never plans.
+`problems:handin`, `problems:plan` and `problems:review`, which the desk asks
+of a lock assistant. The `desk` scope, which a person's own agent gets by
+default from the Auth API, counts as the first three and the last: it reads,
+drafts specs, hands in and attacks specs, and never plans.
 
 ## Files
 

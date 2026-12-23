@@ -43,6 +43,10 @@
         "maxLength": 262144
       }
     },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
     "createdAt": {
       "type": "string",
       "format": "date-time"

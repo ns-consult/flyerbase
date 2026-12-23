@@ -19,7 +19,9 @@ permit (
 )
 when { resource.problem.owner == principal && resource.status == "open" };
 
-// A lead agent plans tasks: for the owner, or as a house agent.
+// A lead agent plans tasks: for the owner, or as a house agent. It names
+// itself as the task's lead, so it can't be the lock assistant that
+// attacks the task's specs.
 @id("agent-plan-task")
 permit (
   principal is Agent,
@@ -28,6 +30,7 @@ permit (
 )
 when {
   principal.scopes.contains("problems:plan") && resource.status == "open" &&
+  resource has lead && resource.lead == principal &&
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
 };
 

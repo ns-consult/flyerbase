@@ -258,6 +258,15 @@ func (c *fbClient) commit(ctx context.Context, reads []fbRead, writes []fbWrite)
 	return res, err
 }
 
+// collections lists the collection ids under parent (GET /v1/collections).
+func (c *fbClient) collections(ctx context.Context, parent string) ([]string, error) {
+	var res struct {
+		CollectionIDs []string `json:"collectionIds"`
+	}
+	err := c.do(ctx, http.MethodGet, "/v1/collections?parent="+url.QueryEscape(parent), nil, &res)
+	return res.CollectionIDs, err
+}
+
 // aggregate computes aggregations in the Data API (POST /v1/aggregate).
 func (c *fbClient) aggregate(ctx context.Context, q fbQuery, aggs []fbAggregation) (fbAggregateResult, error) {
 	q.Consistency = "strong"

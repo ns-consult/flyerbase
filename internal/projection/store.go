@@ -371,6 +371,31 @@ func (s *Store) Get(ctx context.Context, docPath string) (Doc, bool, error) {
 	return d, true, nil
 }
 
+// CollectionIDs lists, in order, the ids of the collections directly
+// under parent (a document path, or "" for the top level) that hold a
+// live document.
+func (s *Store) CollectionIDs(ctx context.Context, parent string) ([]string, error) {
+	prefix := ""
+	if parent != "" {
+		prefix = parent + "/"
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM (SELECT DISTINCT split_part(substr(path, length($1) + 1), '/', 1) AS id
+		FROM documents WHERE starts_with(path, $1) AND NOT deleted) c ORDER BY id COLLATE "C"`, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // WaitFor blocks until the live generation has applied seq, which gives a
 // caller that just wrote at seq read-your-writes.
 func (s *Store) WaitFor(ctx context.Context, seq uint64, timeout time.Duration) error {

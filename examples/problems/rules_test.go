@@ -63,10 +63,11 @@ func engine(t *testing.T) *rules.Engine {
 	}
 	e := rules.New(rs)
 	e.Loader = rules.MapLoader{
-		// p1: olivia's problem. larry and alice may lock; "house" works it as itself.
+		// p1: olivia's problem. larry, alice and lena may lock; "house" works
+		// it as itself.
 		uid("Problem", "p1"): {Attrs: map[string]any{
 			"owner": "olivia", "title": "Roadmap epic",
-			"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice"},
+			"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice", "lena"},
 			"houseAgents": []any{"house"},
 		}, Parents: coll("problems")},
 		// p2: a problem with a lease limit of 2.
@@ -86,6 +87,10 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Task", "t1"):     {Attrs: map[string]any{"problem": "p1", "title": "Add index", "contentHash": "c1", "status": "open"}, Parents: coll("tasks")},
 		uid("Task", "t2"):     {Attrs: map[string]any{"problem": "p1", "title": "Old", "contentHash": "c2", "status": "done"}, Parents: coll("tasks")},
 		uid("Task", "x1"):     {Attrs: map[string]any{"problem": "p2", "title": "Other", "contentHash": "c3", "status": "open"}, Parents: coll("tasks")},
+		// tl: a task the lead agent "planner" planned; its spec sl was
+		// drafted by the agent "drafter" for bob.
+		uid("Task", "tl"): {Attrs: map[string]any{"problem": "p1", "title": "Planned", "contentHash": "c5", "status": "open", "lead": "planner"}, Parents: coll("tasks")},
+		uid("Spec", "sl"): {Attrs: map[string]any{"problem": "p1", "task": "tl", "hash": "hl", "writer": "bob", "agent": "drafter", "model": "claude-x"}, Parents: coll("specs")},
 		// Specs: alice wrote s1; bob's agent wrote s3; the house agent drafted s2.
 		uid("Spec", "s1"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h1", "writer": "alice"}, Parents: coll("specs")},
 		uid("Spec", "s2"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h2", "agent": "house"}, Parents: coll("specs")},
@@ -126,6 +131,7 @@ var (
 	alice  = user("alice")      // member and locker
 	bob    = user("bob")        // member
 	larry  = user("larry")      // member and locker
+	lena   = user("lena")       // locker, not a member
 	eve    = user("eve")        // not on the problem
 	guest  = caller.Principal{} // signed out
 
@@ -152,7 +158,7 @@ func houseAgent(id string, hops int) caller.Principal {
 
 func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
-		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Holder": "holders",
+		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
@@ -251,6 +257,12 @@ func task(problem, status string) rules.Ref {
 	return doc("Task", "tn", map[string]any{"problem": problem, "title": "New", "contentHash": "c9", "status": status})
 }
 
+// led is a task that names the lead agent that planned it.
+func led(r rules.Ref, lead string) rules.Ref {
+	r.Properties["lead"] = lead
+	return r
+}
+
 func TestTasks(t *testing.T) {
 	run(t, []check{
 		{"a member reads a task", bob, get(task("p1", "open")), true},
@@ -258,9 +270,12 @@ func TestTasks(t *testing.T) {
 		{"the owner adds an open task", olivia, create(task("p1", "open")), true},
 		{"the owner cannot add a task already done", olivia, create(task("p1", "done")), false},
 		{"a member cannot add tasks", bob, create(task("p1", "open")), false},
-		{"a house lead agent plans a task", houseAgent("house", 1), create(task("p1", "open")), true},
-		{"the owner's agent plans a task", agentFor("lead", "olivia", "problems:plan"), create(task("p1", "open")), true},
-		{"a member's agent cannot plan: the member cannot", agentFor("lead", "bob", "problems:plan"), create(task("p1", "open")), false},
+		{"a house lead agent plans a task", houseAgent("house", 1), create(led(task("p1", "open"), "house")), true},
+		{"the owner's agent plans a task", agentFor("lead", "olivia", "problems:plan"), create(led(task("p1", "open"), "lead")), true},
+		{"a lead agent names itself as the task's lead", houseAgent("house", 1), create(task("p1", "open")), false},
+		{"a lead agent cannot name another agent as the lead", houseAgent("house", 1), create(led(task("p1", "open"), "planner")), false},
+		{"the owner names the agent whose plan she adds", olivia, create(led(task("p1", "open"), "planner")), true},
+		{"a member's agent cannot plan: the member cannot", agentFor("lead", "bob", "problems:plan"), create(led(task("p1", "open"), "lead")), false},
 		{"the owner renames a task", olivia, update(task("p1", "open"), "title"), true},
 		{"the checker marks a task done", checker, update(task("p1", "open"), "status"), true},
 		{"nobody rewrites a task's statement", olivia, update(task("p1", "open"), "contentHash"), false},
@@ -293,14 +308,20 @@ func TestSpecs(t *testing.T) {
 		{"no spec for another problem's task", alice, create(spec("x1", map[string]any{"writer": "alice"})), false},
 		{"an outsider cannot write a spec", eve, create(spec("t1", map[string]any{"writer": "eve"})), false},
 		{"a member's agent drafts a spec in their name", agentFor("cc", "bob", "problems:spec"),
-			create(spec("t1", map[string]any{"writer": "bob", "agent": "cc"})), true},
+			create(spec("t1", map[string]any{"writer": "bob", "agent": "cc", "model": "cc-1"})), true},
 		{"a member's agent must name itself", agentFor("cc", "bob", "problems:spec"),
-			create(spec("t1", map[string]any{"writer": "bob"})), false},
+			create(spec("t1", map[string]any{"writer": "bob", "model": "cc-1"})), false},
 		{"a member's agent cannot leave its person off", agentFor("cc", "bob", "problems:spec"),
-			create(spec("t1", map[string]any{"agent": "cc"})), false},
-		{"a house agent drafts a spec", houseAgent("house", 1), create(spec("t1", map[string]any{"agent": "house"})), true},
+			create(spec("t1", map[string]any{"agent": "cc", "model": "cc-1"})), false},
+		{"an agent names the model it ran", agentFor("cc", "bob", "problems:spec"),
+			create(spec("t1", map[string]any{"writer": "bob", "agent": "cc"})), false},
+		{"an agent cannot name a model its token doesn't", agentFor("cc", "bob", "problems:spec"),
+			create(spec("t1", map[string]any{"writer": "bob", "agent": "cc", "model": "gpt-5"})), false},
+		{"a person cannot name a model for a spec no agent drafted", bob,
+			create(spec("t1", map[string]any{"writer": "bob", "model": "gpt-5"})), false},
+		{"a house agent drafts a spec", houseAgent("house", 1), create(spec("t1", map[string]any{"agent": "house", "model": "house-1"})), true},
 		{"a house agent cannot pin a spec on a person", houseAgent("house", 1),
-			create(spec("t1", map[string]any{"agent": "house", "writer": "bob"})), false},
+			create(spec("t1", map[string]any{"agent": "house", "model": "house-1", "writer": "bob"})), false},
 		{"nobody edits a spec", olivia, update(spec("t1", map[string]any{"writer": "bob"}), "hash"), false},
 		{"not even the desk edits a spec", desk, update(spec("t1", map[string]any{"writer": "bob"}), "hash"), false},
 		{"nobody deletes a spec", bob, del(spec("t1", map[string]any{"writer": "bob"})), false},
@@ -310,8 +331,8 @@ func TestSpecs(t *testing.T) {
 		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(spec("t1", map[string]any{"writer": "bob"})), false},
 		{"a visitor reads a public problem's specs", guest, get(pubSpec(map[string]any{"agent": "house"})), true},
 		{"a stranger cannot write a spec on a public problem", eve, create(pubSpec(map[string]any{"writer": "eve"})), false},
-		{"a stranger's agent cannot either", agentFor("cc", "eve", "problems:spec"), create(pubSpec(map[string]any{"writer": "eve", "agent": "cc"})), false},
-		{"the house agent drafts specs on it", houseAgent("house", 1), create(pubSpec(map[string]any{"agent": "house"})), true},
+		{"a stranger's agent cannot either", agentFor("cc", "eve", "problems:spec"), create(pubSpec(map[string]any{"writer": "eve", "agent": "cc", "model": "cc-1"})), false},
+		{"the house agent drafts specs on it", houseAgent("house", 1), create(pubSpec(map[string]any{"agent": "house", "model": "house-1"})), true},
 	})
 }
 
@@ -418,6 +439,7 @@ func TestCards(t *testing.T) {
 		{"nobody changes a card", checker, update(c1, "lockable"), false},
 		{"nobody deletes one", checker, del(c1), false},
 		{"a member reads cards", bob, get(c1), true},
+		{"a locker who isn't a member reads them", lena, get(c1), true},
 		{"an outsider cannot", eve, get(c1), false},
 		{"a signed-out visitor cannot read a members' problem's cards", guest, get(c1), false},
 		{"a member's agent reads cards", agentFor("cc", "bob", "desk"), get(c1), true},
@@ -425,6 +447,49 @@ func TestCards(t *testing.T) {
 		{"a house agent reads its problem's cards", houseAgent("house", 1), get(c1), true},
 		{"the desk reads cards", desk, get(c1), true},
 		{"a visitor reads a public problem's cards", guest, get(pub), true},
+	})
+}
+
+// attack is the desk's record of an assistant's attack on a spec of
+// task t1, or of tl for spec sl, acting for person if one is named.
+func attack(spec, hash, assistant, person string) rules.Ref {
+	task := map[string]string{"sl": "tl"}[spec]
+	if task == "" {
+		task = "t1"
+	}
+	p := map[string]any{"problem": "p1", "task": task, "spec": spec, "specHash": hash, "assistant": assistant, "hash": "ha"}
+	if person != "" {
+		p["person"] = person
+	}
+	return doc("Attack", "an", p)
+}
+
+func TestAttacks(t *testing.T) {
+	pub := doc("Attack", "pan", map[string]any{"problem": "pub", "task": "pt1", "spec": "ps1", "specHash": "hp1", "assistant": "cc", "person": "eve", "hash": "ha"})
+	run(t, []check{
+		{"the desk records a member's agent's attack", desk, create(attack("s1", "h1", "cc", "bob")), true},
+		{"the desk records a house agent's attack", desk, create(attack("s3", "h3", "house", "")), true},
+		{"an attack names its spec's hash", desk, create(attack("s1", "h2", "cc", "bob")), false},
+		{"an attack names its spec's problem", desk, create(doc("Attack", "an", map[string]any{"problem": "p2", "task": "t1", "spec": "s1", "specHash": "h1", "assistant": "cc", "person": "bob", "hash": "ha"})), false},
+		{"an attack names its spec's task", desk, create(doc("Attack", "an", map[string]any{"problem": "p1", "task": "t2", "spec": "s1", "specHash": "h1", "assistant": "cc", "hash": "ha"})), false},
+		{"the agent that drafted a spec doesn't attack it", desk, create(attack("s2", "h2", "house", "")), false},
+		{"a person's other agent doesn't attack their spec", desk, create(attack("s1", "h1", "cc", "alice")), false},
+		{"the writer's own drafting agent doesn't either", desk, create(attack("s3", "h3", "helper", "bob")), false},
+		{"the task's lead doesn't attack its specs", desk, create(attack("sl", "hl", "planner", "")), false},
+		{"another agent attacks the lead's task", desk, create(attack("sl", "hl", "cc", "alice")), true},
+		{"an agent doesn't record its own attack", agentFor("cc", "bob", "desk"), create(attack("s1", "h1", "cc", "bob")), false},
+		{"nor does the checker", checker, create(attack("s1", "h1", "cc", "bob")), false},
+		{"nor a person", olivia, create(attack("s1", "h1", "cc", "bob")), false},
+		{"nobody edits an attack", desk, update(attack("s1", "h1", "cc", "bob"), "hash"), false},
+		{"nobody deletes one", olivia, del(attack("s1", "h1", "cc", "bob")), false},
+		{"the owner reads attacks", olivia, get(attack("s1", "h1", "cc", "bob")), true},
+		{"a locker reads them", larry, get(attack("s1", "h1", "cc", "bob")), true},
+		{"a locker who isn't a member reads them", lena, get(attack("s1", "h1", "cc", "bob")), true},
+		{"an outsider cannot", eve, get(attack("s1", "h1", "cc", "bob")), false},
+		{"a member's agent reads them", agentFor("cc", "bob", "desk"), get(attack("s1", "h1", "cc", "bob")), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(attack("s1", "h1", "cc", "bob")), false},
+		{"a visitor reads a public problem's attacks", guest, get(pub), true},
+		{"a visitor cannot read a members-only problem's", guest, get(attack("s1", "h1", "cc", "bob")), false},
 	})
 }
 
@@ -504,11 +569,12 @@ func handin(props map[string]any) rules.Ref {
 // never plans.
 func TestDeskScope(t *testing.T) {
 	cc := agentFor("client:claude-code:bob", "bob", "desk")
+	cc.AgentRev = "claude-opus-5" // the model its person's client declared
 	run(t, []check{
 		{"it reads its person's problem", cc, get(problem("olivia")), true},
 		{"and its tasks", cc, get(task("p1", "open")), true},
 		{"it drafts a spec in its person's name", cc,
-			create(spec("t1", map[string]any{"writer": "bob", "agent": "client:claude-code:bob"})), true},
+			create(spec("t1", map[string]any{"writer": "bob", "agent": "client:claude-code:bob", "model": "claude-opus-5"})), true},
 		{"it hands in for its person", cc,
 			create(handin(map[string]any{"author": "bob", "agent": "client:claude-code:bob"})), true},
 		{"it doesn't plan", agentFor("client:claude-code:olivia", "olivia", "desk"), create(task("p1", "open")), false},

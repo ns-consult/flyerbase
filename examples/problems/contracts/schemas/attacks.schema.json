@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "spec",
+    "specHash",
+    "assistant",
+    "model",
+    "hash",
+    "body",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "spec": {
+      "type": "string"
+    },
+    "specHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "assistant": {
+      "type": "string"
+    },
+    "person": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "family": {
+      "type": "string"
+    },
+    "writerModel": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "writerFamily": {
+      "type": "string"
+    },
+    "fakes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "flags": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "body": {
+      "type": "string",
+      "maxLength": 262144
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
