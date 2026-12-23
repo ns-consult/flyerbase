@@ -48,7 +48,13 @@ storage:
 config:
   enabled: false
 realtime:
-  enabled: false
+  # The data pods serve the listeners, so the live map can follow a problem's
+  # feed (docs/problems.md) without a pod of its own.
+  enabled: true
+  embedded: true
+  # Kept small for the data pods' memory (256Mi); a resume from further back
+  # reads the log.
+  buffer: 2000
 
 modelgw:
   enabled: true
