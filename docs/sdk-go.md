@@ -3,7 +3,7 @@
 `github.com/ns-consult/flyerbase/sdk/go/flyerbase` is the Go client for the
 [Data API](data-api.md), for servers, functions, agent tools and scripts. It
 uses only the standard library, and nothing from the rest of the repository.
-Listeners, storage and search are still to come (#391).
+It covers documents, queries, batches, transactions, listeners, search and storage.
 
 ```go
 import "github.com/ns-consult/flyerbase/sdk/go/flyerbase"
@@ -96,6 +96,65 @@ A transaction that only reads commits nothing. To act on a decision made
 from reads alone, call `tx.Check(ctx)`: it asks the log whether every read
 is still current, and returning its conflict from `fn` runs `fn` again.
 
+## Listeners
+
+```go
+l := db.Collection("posts").Where(flyerbase.Where("owner", "==", uid)).Limit(50).Listen(ctx)
+defer l.Close()
+for {
+    v, err := l.Next(ctx)
+    if err != nil {
+        return err // a refused listener's *Error, ErrListenerClosed, or ctx's error
+    }
+    for _, c := range v.Changes {
+        fmt.Println(c.Type, c.Doc.Path, c.NewIndex)
+    }
+    // v.Docs is the whole view, in query order.
+}
+```
+
+`Query.Listen` follows a query's first page and `DocumentRef.Listen` one
+document, over the realtime gateway's server-sent events
+([realtime](realtime.md)). The first `View` holds the current documents, all
+`Added`; each later one holds the changes of one write (all the changes of a
+batch or transaction together) and the view after them. The listener
+reconnects by itself, with the last event id, so the gateway resumes without
+a new snapshot when nothing was missed; when something was, a new snapshot
+replaces the view, again with every document `Added`. A refused listener (a query the rules don't allow) ends: `Next`
+returns its `*Error`. `WithRealtimeURL` points listeners at a gateway on
+another address than the Data API.
+
+## Search
+
+```go
+res, err := db.Collection("posts").Search(ctx, "jazz night", flyerbase.SearchLimit(5))
+for _, h := range res.Hits {
+    fmt.Println(h.Path, h.Distance, h.Data["title"])
+}
+```
+
+`Search` finds the documents nearest to the text over the collection's
+vector index (`POST /v1/search`, [Data API](data-api.md#search)), nearest first, with
+their cosine distance. The rules decide which documents come back, as for a
+query. The index follows the projection, so a document just written may
+take a moment to appear even with `SearchMinVersion`.
+
+## Storage
+
+```go
+obj := db.Bucket("uploads").Object("users/" + uid + "/flyer.png")
+info, err := obj.Upload(ctx, f, size, "image/png")
+url, expires, err := obj.URL(ctx)   // a signed URL, no token needed, 15 minutes
+r, err := obj.Download(ctx)         // the content, through that URL
+_, err = obj.Delete(ctx)
+```
+
+These call the [Storage API](storage.md) at `/v1/buckets/`, which the edge
+gateway routes on the same address as the Data API; `WithStorageURL` points
+them elsewhere. The rules decide with the object's path, size and content
+type, and every upload and delete emits an event on the log
+(`ObjectInfo.EventID`, `Sequence`).
+
 ## Errors
 
 A refused request is an `*flyerbase.Error` with the status and message. On
@@ -109,4 +168,5 @@ The SDK's tests run against `flyerbase-emulator` with `-check-openapi`, so
 every request and answer is checked against
 [the OpenAPI document](schemas/openapi/data-api.openapi.json). They need
 `FLYERBASE_TEST_PG`; set `FLYERBASE_EMULATOR` to a built emulator to skip
-the build.
+the build. The storage test runs the Storage API in process over SeaweedFS
+and needs `FLYERBASE_TEST_S3`.

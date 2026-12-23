@@ -30,10 +30,12 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"google.golang.org/grpc"
 
 	"github.com/ns-consult/flyerbase/docs/schemas"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/firestoreapi"
 	"github.com/ns-consult/flyerbase/internal/openapi"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/realtime"
@@ -60,6 +62,8 @@ func run() error {
 	db := flag.String("database", "default", "database")
 	vectorsFile := flag.String("vectors", "", "vector index specs (JSON list of {collection, fields, model, dimensions}) to index and serve at POST /v1/search, embedded in process with the hash provider")
 	shards := flag.Int("shards", 1, "commit log shards of the database, a power of two (ADR-0013); above 1 realtime serves document listeners only")
+	fsGRPC := flag.String("firestore", "", "also serve the Firestore-compatible endpoint (gRPC) at this address, e.g. 127.0.0.1:8080, in emulator mode (docs/firestore-api.md)")
+	fsHTTP := flag.String("firestore-http", "", "with -firestore, also serve its REST and WebChannel side at this address, for the web SDK")
 	checkOpenAPI := flag.Bool("check-openapi", false, "check every Data API exchange against docs/schemas/openapi/data-api.openapi.json and list mismatches at GET "+mismatchesPath+" (SDK tests)")
 	flag.Parse()
 	if *pgURL == "" || *rulesDir == "" {
@@ -208,6 +212,13 @@ func run() error {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
+	if *fsGRPC != "" {
+		if err := serveFirestore(ctx, "http://"+ln.Addr().String(), *fsGRPC, *fsHTTP); err != nil {
+			return err
+		}
+	} else if *fsHTTP != "" {
+		return errors.New("-firestore-http needs -firestore")
+	}
 	// The first line on stdout is the URL, for test harnesses.
 	fmt.Printf("http://%s\n", ln.Addr())
 	slog.Info("flyerbase emulator", "url", "http://"+ln.Addr().String(), "stream", scope.Stream(), "shards", *shards, "log", dir)
@@ -275,4 +286,41 @@ func checked(mux *http.ServeMux, h http.Handler) (http.Handler, error) {
 		found = append(found, err.Error())
 		mu.Unlock()
 	}), nil
+}
+
+// serveFirestore runs the Firestore-compatible endpoint in front of the
+// emulator's own Data API and realtime gateway, with the Firebase
+// emulators' credentials ("Bearer owner" is an admin). It stops with ctx.
+func serveFirestore(ctx context.Context, base, grpcAddr, httpAddr string) error {
+	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: base, Emulator: true})
+	g := grpc.NewServer()
+	srv.Register(g)
+	lis, err := net.Listen("tcp", grpcAddr)
+	if err != nil {
+		return fmt.Errorf("firestore: %w", err)
+	}
+	go func() { _ = g.Serve(lis) }()
+	var hs *http.Server
+	if httpAddr != "" {
+		hl, err := net.Listen("tcp", httpAddr)
+		if err != nil {
+			g.Stop()
+			return fmt.Errorf("firestore-http: %w", err)
+		}
+		hs = &http.Server{Handler: srv.HTTPHandler(), ReadHeaderTimeout: 5 * time.Second}
+		go func() { _ = hs.Serve(hl) }()
+		httpAddr = hl.Addr().String()
+	}
+	go func() {
+		<-ctx.Done()
+		g.Stop()
+		if hs != nil {
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = hs.Shutdown(sctx)
+		}
+	}()
+	slog.Info("firestore endpoint", "grpc", lis.Addr().String(), "http", httpAddr,
+		"hint", "FIRESTORE_EMULATOR_HOST="+lis.Addr().String())
+	return nil
 }
