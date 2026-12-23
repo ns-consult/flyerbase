@@ -48,6 +48,29 @@ func attackWorld(t *testing.T) *world {
 	return w
 }
 
+func TestNotIndependent(t *testing.T) {
+	houseSpec := map[string]any{"agent": "house", "model": "house-1"} // a house agent's spec has no writer
+	alicesSpec := map[string]any{"agent": alicesClaude.Sub, "writer": "alice", "model": alicesClaude.AgentRev}
+	for _, c := range []struct {
+		name       string
+		a          Assistant
+		spec, task map[string]any
+		want       string
+	}{
+		{"another house agent, on a house agent's spec", Assistant{Agent: "house2", Model: "extractor-r1"}, houseSpec, nil, ""},
+		{"the drafting agent", houseAssistant, houseSpec, nil, "you drafted it"},
+		{"an agent for the writer", alicesAssistant, alicesSpec, nil, "you act for its writer"},
+		{"the task's lead", planner, houseSpec, map[string]any{"lead": "planner"}, "you planned its task as the lead"},
+		{"the writer's model family", bobsAssistant, alicesSpec, nil, "you run a model of its writer's family (anthropic)"},
+		{"another family", Assistant{Agent: "bobs-codex", Person: "bob", Model: "gpt-5.1"}, alicesSpec, map[string]any{"lead": "planner"}, ""},
+		{"families not known", Assistant{Agent: "house2", Model: "house-1"}, houseSpec, nil, ""},
+	} {
+		if got := notIndependent(c.a, c.spec, c.task); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func (w *world) review(a Assistant) (Review, error) {
 	return w.desk.ReviewNext(context.Background(), as(w.url, deskClaims), a, "p1")
 }
@@ -121,6 +144,9 @@ func TestReviewSkipsBadSpecs(t *testing.T) {
 	r, err := w.review(bobsAssistant)
 	if err != nil || r.Spec != "s-t4" || r.Waiting != 2 {
 		t.Fatalf("%+v, %v", r, err)
+	}
+	if _, err := w.attack(bobsAssistant, "s-t2b", sampleAttack()); !errors.Is(err, ErrBadSpec) {
+		t.Fatalf("an attack on a spec that doesn't match its hash: %v", err)
 	}
 }
 

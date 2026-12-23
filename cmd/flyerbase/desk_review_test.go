@@ -141,6 +141,8 @@ func TestDeskAttack(t *testing.T) {
 		{[]string{"-problem", "pilot", "-fake", "stub=" + stub}, "-spec is required"},
 		{[]string{"-problem", "pilot", "-spec", "s-t2"}, "0 fakes"},
 		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", stub}, "want [KIND:]NAME=FILE"},
+		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "stub="}, "want [KIND:]NAME=FILE"},
+		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "=" + stub}, "want [KIND:]NAME=FILE"},
 		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "stub=" + stub + ".missing"}, "no such file"},
 		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "clever:x=" + stub}, `of kind "clever"`},
 		{[]string{"-problem", "pilot", "-spec", "s-t2", "-fake", "stub=" + stub, "-flag", "TestSquare | weak"}, "want SUBJECT | WHY | FIX"},

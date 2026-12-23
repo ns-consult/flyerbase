@@ -63,10 +63,11 @@ func engine(t *testing.T) *rules.Engine {
 	}
 	e := rules.New(rs)
 	e.Loader = rules.MapLoader{
-		// p1: olivia's problem. larry and alice may lock; "house" works it as itself.
+		// p1: olivia's problem. larry, alice and lena may lock; "house" works
+		// it as itself.
 		uid("Problem", "p1"): {Attrs: map[string]any{
 			"owner": "olivia", "title": "Roadmap epic",
-			"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice"},
+			"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice", "lena"},
 			"houseAgents": []any{"house"},
 		}, Parents: coll("problems")},
 		// p2: a problem with a lease limit of 2.
@@ -130,6 +131,7 @@ var (
 	alice  = user("alice")      // member and locker
 	bob    = user("bob")        // member
 	larry  = user("larry")      // member and locker
+	lena   = user("lena")       // locker, not a member
 	eve    = user("eve")        // not on the problem
 	guest  = caller.Principal{} // signed out
 
@@ -437,6 +439,7 @@ func TestCards(t *testing.T) {
 		{"nobody changes a card", checker, update(c1, "lockable"), false},
 		{"nobody deletes one", checker, del(c1), false},
 		{"a member reads cards", bob, get(c1), true},
+		{"a locker who isn't a member reads them", lena, get(c1), true},
 		{"an outsider cannot", eve, get(c1), false},
 		{"a signed-out visitor cannot read a members' problem's cards", guest, get(c1), false},
 		{"a member's agent reads cards", agentFor("cc", "bob", "desk"), get(c1), true},
@@ -467,6 +470,7 @@ func TestAttacks(t *testing.T) {
 		{"the desk records a member's agent's attack", desk, create(attack("s1", "h1", "cc", "bob")), true},
 		{"the desk records a house agent's attack", desk, create(attack("s3", "h3", "house", "")), true},
 		{"an attack names its spec's hash", desk, create(attack("s1", "h2", "cc", "bob")), false},
+		{"an attack names its spec's problem", desk, create(doc("Attack", "an", map[string]any{"problem": "p2", "task": "t1", "spec": "s1", "specHash": "h1", "assistant": "cc", "person": "bob", "hash": "ha"})), false},
 		{"an attack names its spec's task", desk, create(doc("Attack", "an", map[string]any{"problem": "p1", "task": "t2", "spec": "s1", "specHash": "h1", "assistant": "cc", "hash": "ha"})), false},
 		{"the agent that drafted a spec doesn't attack it", desk, create(attack("s2", "h2", "house", "")), false},
 		{"a person's other agent doesn't attack their spec", desk, create(attack("s1", "h1", "cc", "alice")), false},
@@ -480,6 +484,7 @@ func TestAttacks(t *testing.T) {
 		{"nobody deletes one", olivia, del(attack("s1", "h1", "cc", "bob")), false},
 		{"the owner reads attacks", olivia, get(attack("s1", "h1", "cc", "bob")), true},
 		{"a locker reads them", larry, get(attack("s1", "h1", "cc", "bob")), true},
+		{"a locker who isn't a member reads them", lena, get(attack("s1", "h1", "cc", "bob")), true},
 		{"an outsider cannot", eve, get(attack("s1", "h1", "cc", "bob")), false},
 		{"a member's agent reads them", agentFor("cc", "bob", "desk"), get(attack("s1", "h1", "cc", "bob")), true},
 		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(attack("s1", "h1", "cc", "bob")), false},
