@@ -145,6 +145,9 @@ type Doc struct {
 	// not known (a projection started after the document was created).
 	CreateTime *time.Time `json:"createTime,omitempty"`
 	UpdateTime *time.Time `json:"updateTime,omitempty"`
+	// Types names the Firestore types of values in Data that are not
+	// plain JSON (ADR-0016), by field path; absent when there are none.
+	Types map[string]string `json:"types,omitempty"`
 }
 
 // WriteResult is returned by every write.
@@ -183,7 +186,7 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 	if err := a.authorize(ctx, p, "get", docPath, d.Data, nil); err != nil {
 		return Doc{}, err
 	}
-	return Doc{Path: docPath, Data: d.Data, Version: a.apiVersion(docPath, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime}, nil
+	return Doc{Path: docPath, Data: d.Data, Version: a.apiVersion(docPath, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types}, nil
 }
 
 // Create writes a new document; it fails if one exists.
@@ -228,11 +231,13 @@ func (a *API) Erase(ctx context.Context, p Principal, docPath string, ifVersion 
 type writeOp struct {
 	// latest reads the document from the log's leader (Log.Latest) rather
 	// than any replica, for a retry after a conflict.
-	latest      bool
-	kind        string
-	data        map[string]any
-	mask        []string
-	transforms  []Transform
+	latest     bool
+	kind       string
+	data       map[string]any
+	mask       []string
+	transforms []Transform
+	// types is the write's type map (ADR-0016).
+	types       map[string]string
 	expect      uint64
 	traceparent string
 }
@@ -328,10 +333,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		return prepared{}, versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)
 	}
 	var old map[string]any
+	var oldTypes map[string]string
 	if exists {
 		var dd event.DocumentData
 		_ = json.Unmarshal(cur.Data, &dd)
-		old = dd.New
+		old, oldTypes = dd.New, dd.Types
 	}
 
 	if err := checkTransforms(op.transforms, op.mask); err != nil {
@@ -391,9 +397,30 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 		}
 		results = applyTransforms(next, op.transforms, now)
 	}
+	var types map[string]string
+	if next != nil {
+		tk := "update"
+		if op.kind == "set" || op.kind == event.DocumentCreated {
+			tk = "create"
+		}
+		if types, err = nextTypes(tk, oldTypes, op.types, op.mask, op.transforms); err != nil {
+			return prepared{}, err
+		}
+		if err := checkTypes(next, types); err != nil {
+			return prepared{}, err
+		}
+	} else if len(op.types) > 0 {
+		return prepared{}, fmt.Errorf("%w: a %s takes no types", ErrBadInput, action)
+	}
 	switch {
 	case op.kind == "set" && action == "update":
 		mask = changedFields(old, next)
+		// A set that only changes a value's type changes the document.
+		for _, f := range typeChanges(oldTypes, types) {
+			if !slices.Contains(mask, f) {
+				mask = append(mask, f)
+			}
+		}
 	case action == "update":
 		mask = topLevel(mask, op.transforms)
 	}
@@ -440,7 +467,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	ev, err := event.New(typ, "documents/"+docPath, event.Origin{
 		Source: a.Source, AuthType: p.AuthType, AuthID: p.ID, TraceParent: op.traceparent,
 		OnBehalfOf: p.OnBehalfOf, AgentRevision: p.AgentRev, FunctionRevision: p.FunctionRev, Sensitivity: event.Internal,
-	}, event.DocumentData{Old: old, New: next, UpdateMask: mask})
+	}, event.DocumentData{Old: old, New: next, UpdateMask: mask, Types: types})
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
@@ -637,7 +664,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	rctx := map[string]any{"limit": q.Limit}
 	for _, d := range res.Docs {
 		if filtered && a.TrustQueryFilters {
-			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime})
+			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types})
 			continue
 		}
 		if err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx); err != nil {
@@ -652,7 +679,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			slog.WarnContext(ctx, "query: rules filter returned a denied document", "path", d.Path)
 			continue
 		}
-		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime})
+		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime, Types: d.Types})
 	}
 	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(res.ReadAt)))
 	return out, nil

@@ -32,6 +32,9 @@ type Doc struct {
 	// and last changed the document (issue #316). CreateTime is nil when
 	// the projection started after the document was created.
 	CreateTime, UpdateTime *time.Time
+	// Types names the Firestore types of values in Data that are not
+	// plain JSON (ADR-0016); nil when there are none.
+	Types map[string]string
 }
 
 // Store reads and writes projection tables in one Postgres schema.
@@ -88,7 +91,46 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.migrateGroupColumn(ctx); err != nil {
 		return err
 	}
-	return s.migrateTimeColumns(ctx)
+	if err := s.migrateTimeColumns(ctx); err != nil {
+		return err
+	}
+	return s.migrateTypesColumn(ctx)
+}
+
+// migrateTypesColumn adds the types column (ADR-0016) to generations made
+// before it, then repoints the documents view. Nullable, so adding it does
+// not rewrite the table.
+func (s *Store) migrateTypesColumn(ctx context.Context) error {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT g.gen, g.live FROM projection_generations g
+		WHERE g.state <> 'dropping' AND to_regclass('docs_g' || g.gen) IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
+		    WHERE c.table_schema = current_schema() AND c.table_name = 'docs_g' || g.gen AND c.column_name = 'types')`)
+	if err != nil {
+		return err
+	}
+	type genLive struct {
+		gen  int
+		live bool
+	}
+	old, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (genLive, error) {
+		var g genLive
+		return g, r.Scan(&g.gen, &g.live)
+	})
+	if err != nil {
+		return err
+	}
+	for _, g := range old {
+		if _, err := s.Pool.Exec(ctx, fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS types jsonb`, Table(g.gen))); err != nil {
+			return fmt.Errorf("generation %d: %w", g.gen, err)
+		}
+		if g.live {
+			if err := s.Switch(ctx, g.gen); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // migrateTimeColumns adds the create and update time columns to
@@ -187,6 +229,7 @@ func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
 			updated_at timestamptz NOT NULL DEFAULT now(),
 			create_time timestamptz,
 			update_time timestamptz,
+			types      jsonb,
 			%[2]s
 		);
 		CREATE INDEX IF NOT EXISTS %[1]s_collection ON %[1]s (collection) WHERE NOT deleted;
@@ -308,8 +351,8 @@ func (s *Store) Get(ctx context.Context, docPath string) (Doc, bool, error) {
 	var d Doc
 	var raw []byte
 	var seq int64
-	err := s.Pool.QueryRow(ctx, `SELECT path, data, seq, deleted, create_time, update_time FROM documents WHERE path = $1`, docPath).
-		Scan(&d.Path, &raw, &seq, &d.Deleted, &d.CreateTime, &d.UpdateTime)
+	err := s.Pool.QueryRow(ctx, `SELECT path, data, seq, deleted, create_time, update_time, types FROM documents WHERE path = $1`, docPath).
+		Scan(&d.Path, &raw, &seq, &d.Deleted, &d.CreateTime, &d.UpdateTime, &d.Types)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Doc{}, false, nil
 	}

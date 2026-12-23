@@ -35,6 +35,23 @@ reach it sees board contents and session activity.
 
 ![Launching runs from a swarm's page](assets/console-runs.png)
 
+**Start a run** on a swarm page walks through three steps, and redraws as
+you type:
+
+1. **Goal and done when.** It tells you whether the "done when" is
+   something the verifier can run (a test name or a command) or a sentence
+   someone has to judge.
+2. **What happens**, from the Swarm's own limits: who plans and into how
+   many tasks, who works, who checks and how many tries rejected work gets,
+   and when it stops or pauses.
+3. **Token cap**, with odds from this swarm's finished runs: how many spent
+   that much or less, a typical run, a suggested cap that 8 in 10 runs fit
+   (one click to use it), earlier runs that ran out with a cap that size, the
+   worst case from `budget.taskTokens`, and whether the swarm's own window
+   has enough left.
+
+![Start a run, with the plan and the odds](assets/console-start-run.png)
+
 A run gives one goal to one swarm ([ADR-0015](adr/0015-swarm-runs.md)). It
 is a `SwarmRun` resource, so the console and `kubectl` launch it the same way:
 
