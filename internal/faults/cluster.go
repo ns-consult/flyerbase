@@ -8,6 +8,7 @@ package faults
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -62,14 +63,22 @@ func NewCluster(t testing.TB, n int) *Cluster {
 	return c
 }
 
+// freePort finds a free port below the usual ephemeral range (Linux starts
+// it at 32768). A node keeps its ports while it is down, and a port the
+// kernel can hand out as the local end of some other connection could be
+// taken in the meantime, so the node could not listen on it again.
 func freePort(t testing.TB) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 200 {
+		port := 20000 + rand.IntN(12000)
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			_ = l.Close()
+			return port
+		}
 	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port")
+	return 0
 }
 
 func (c *Cluster) options(n *node) *server.Options {
@@ -157,28 +166,30 @@ func (c *Cluster) Restart(i int) {
 		return
 	}
 	c.mu.Unlock()
-	var s *server.Server
-	var err error
-	// The client port of a node that just shut down can take a moment to
-	// free up.
-	for range 50 {
-		s, err = server.NewServer(c.options(n))
-		if err == nil {
-			break
+	// A server that cannot listen (its port briefly taken) never becomes
+	// ready, and a loaded machine can take a while to recover the store:
+	// try again with a fresh server until the deadline.
+	deadline := time.Now().Add(60 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		s, err := server.NewServer(c.options(n))
+		if err != nil {
+			lastErr = err
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
-		time.Sleep(100 * time.Millisecond)
+		go s.Start()
+		if s.ReadyForConnections(10 * time.Second) {
+			c.mu.Lock()
+			n.srv = s
+			c.mu.Unlock()
+			return
+		}
+		lastErr = errors.New("not ready")
+		s.Shutdown()
+		s.WaitForShutdown()
 	}
-	if err != nil {
-		c.t.Errorf("restart %s: %v", n.name, err)
-		return
-	}
-	go s.Start()
-	if !s.ReadyForConnections(20 * time.Second) {
-		c.t.Errorf("restart %s: not ready", n.name)
-	}
-	c.mu.Lock()
-	n.srv = s
-	c.mu.Unlock()
+	c.t.Errorf("restart %s: %v", n.name, lastErr)
 }
 
 // RestartAll starts every node that is down.

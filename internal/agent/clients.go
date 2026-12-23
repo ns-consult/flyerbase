@@ -43,6 +43,9 @@ func (b Bearer) Apply(r *http.Request) { r.Header.Set("Authorization", "Bearer "
 type APIError struct {
 	Status int
 	Msg    string
+	// Scope is the model gateway's: "task" when a swarm task's cap, not
+	// the session's budget, refused the call.
+	Scope string
 }
 
 func (e *APIError) Error() string { return fmt.Sprintf("%d: %s", e.Status, e.Msg) }
@@ -54,6 +57,15 @@ func StatusOf(err error) int {
 		return ae.Status
 	}
 	return 0
+}
+
+// ScopeOf returns the scope of an APIError, or "".
+func ScopeOf(err error) string {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return ae.Scope
+	}
+	return ""
 }
 
 type httpClient struct {
@@ -101,12 +113,12 @@ func (c httpClient) do(ctx context.Context, method, path string, in, out any) er
 	defer func() { _ = res.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 32<<20))
 	if res.StatusCode >= 300 {
-		var e struct{ Error string }
+		var e struct{ Error, Scope string }
 		_ = json.Unmarshal(raw, &e)
 		if e.Error == "" {
 			e.Error = http.StatusText(res.StatusCode)
 		}
-		return &APIError{Status: res.StatusCode, Msg: e.Error}
+		return &APIError{Status: res.StatusCode, Msg: e.Error, Scope: e.Scope}
 	}
 	if out != nil {
 		return json.Unmarshal(raw, out)

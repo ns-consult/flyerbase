@@ -53,6 +53,19 @@ fi
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=false | grep -qF 'name: flyerbase-console'; then
   echo "console rendered while off" >&2; exit 1
 fi
+echo "-- firestore"
+FS=$(render -f "$ROOT/hack/e2e/values.yaml" --set firestore.enabled=true)
+check <<<"$FS"
+for want in '- -flyerbase=http://flyerbase-data:8080' '- -realtime=http://flyerbase-realtime:8080' 'appProtocol: kubernetes.io/h2c'; do
+  grep -qF -- "$want" <<<"$FS" || { echo "firestore lacks: $want" >&2; exit 1; }
+done
+if grep -qF -- '-emulator' <<<"$FS"; then echo "firestore rendered -emulator" >&2; exit 1; fi
+if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF 'name: flyerbase-firestore'; then
+  echo "firestore rendered while off" >&2; exit 1
+fi
+if render -f "$ROOT/hack/e2e/values.yaml" --set firestore.enabled=true --set firestore.replicas=2 >/dev/null 2>&1; then
+  echo "firestore rendered with 2 replicas before #324" >&2; exit 1
+fi
 echo "-- postgres backups"
 BK="$(render -f "$ROOT/hack/e2e/values.yaml" --set postgres.backup.enabled=true --set postgres.backup.destinationPath=gs://fb-backups/demo-dev)"
 check <<<"$BK"

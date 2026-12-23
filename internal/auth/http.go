@@ -189,6 +189,8 @@ func (s *Service) setDisabled(w http.ResponseWriter, r *http.Request) {
 //   - token exchange, subject_token_type=jwt, no actor: service account token
 //     for the workload's or agent's own token
 //   - token exchange with actor_token: on-behalf-of token for an agent
+//   - token exchange, requested_token_type=client-agent, client_id, model:
+//     a person signs their own agent in (see SignInClient)
 func (s *Service) token(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
@@ -209,6 +211,12 @@ func (s *Service) token(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case st == "":
 			err = ErrBadRequest
+		case f.Get("requested_token_type") == TokenTypeClientAgent:
+			if f.Get("actor_token") != "" || f.Get("subject_token_type") != TokenTypeJWT {
+				err = ErrBadRequest
+				break
+			}
+			t, err = s.SignInClient(ctx, st, f.Get("client_id"), f.Get("model"), strings.Fields(f.Get("scope")))
 		case f.Get("actor_token") != "" && f.Get("subject_token_type") == TokenTypeEvent:
 			t, err = s.DelegateForEvent(ctx, st, f.Get("actor_token"))
 		case f.Get("actor_token") != "":

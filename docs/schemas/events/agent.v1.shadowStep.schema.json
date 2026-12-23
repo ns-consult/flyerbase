@@ -145,6 +145,30 @@
           "minimum": 0
         }
       }
+    },
+    "task": {
+      "description": "The swarm board task the turn's model call was counted on (issue #351), and what that attempt at it had spent with this call.",
+      "type": "object",
+      "required": [
+        "id",
+        "attempt",
+        "tokens"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   }
 }

@@ -12,8 +12,12 @@ moves to Flyerbase by changing the SDK's host setting, not its code
 - **WebChannel**, used by the browser SDK for its Listen and Write streams.
 
 ```sh
-flyerbase-firestore -flyerbase http://flyerbase-data:8090 -grpc :8091 -http :8092
+flyerbase-firestore -flyerbase http://flyerbase-data:8080 -realtime http://flyerbase-realtime:8080 \
+  -grpc :8091 -http :8092
 ```
+
+`-realtime` defaults to the `-flyerbase` URL, which suits `flyerbase-emulator`.
+In the env chart, set `firestore.enabled` (one replica until #324).
 
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,
@@ -48,7 +52,10 @@ path `p` carries its types as `_fstypes.p`. ADR-0016's `types` map will
 replace it (#317). Timestamps are stored with six fraction digits so they
 order as strings. Field paths use Firestore's syntax, backticks included.
 Update times come from the commit log sequence. Queries map to
-`/v1/query`, listeners to `/v1/listen`.
+`/v1/query`, listeners to `/v1/listen`. OR and nested AND filters become
+the Data API's `{"or": [...]}` and `{"and": [...]}` filters, and filters
+and orders on `__name__` (the SDKs' document ID) compare document paths,
+so Firestore's limits on disjunctions are checked there.
 
 ## RPCs
 
@@ -61,6 +68,5 @@ Update times come from the commit log sequence. Queries map to
 
 ## Not yet
 
-`ListCollectionIds`, OR filters and document ID filters through the service
-(#319), server-side aggregations (#321), more than one replica (#324). The
+`ListCollectionIds`, server-side aggregations (#321), more than one replica (#324). The
 conformance suite (#325) tracks what passes.

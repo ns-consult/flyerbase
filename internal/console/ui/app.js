@@ -160,12 +160,18 @@ function taskCard(t) {
     t.rounds && `${t.rounds} plan${t.rounds > 1 ? "s" : ""}`, t.stalls && `${t.stalls} setback${t.stalls > 1 ? "s" : ""} in a row`,
     t.stalled && "stalled: waiting for a replan", t.attempts && `${t.attempts} earlier attempt${t.attempts > 1 ? "s" : ""}`].filter(Boolean).join(" · ");
   const v = t.verification;
+  const cap = t.brief && t.brief.maxTokens;
+  const earlier = (t.attemptTokens || []).filter((n) => n > 0);
+  const spend = [t.tokens && `${t.tokens.toLocaleString()} tokens` + (cap ? ` of ${cap.toLocaleString()}` : ""),
+    !t.tokens && cap && `cap ${cap.toLocaleString()} tokens`,
+    earlier.length && `earlier attempts ${earlier.map((n) => n.toLocaleString()).join(", ")}`].filter(Boolean).join(" · ");
   return el("div", { class: "task" },
     el("b", { text: t.topic || t.id }),
     el("div", { class: "meta" }, [t.role && `role ${t.role}`, t.author && `by ${t.author}`, ago(t.updated)].filter(Boolean).join(" · ")),
     plan && el("div", { class: "meta", text: plan }),
     t.brief && t.brief.boundaries && el("div", { class: "meta", text: `boundaries: ${t.brief.boundaries}` }),
     claim && el("div", { class: "meta", text: claim }),
+    spend && el("div", { class: "meta", text: spend }),
     t.result != null && el("div", { class: "meta mono", text: JSON.stringify(t.result).slice(0, 160) }),
     v && el("div", { class: "meta", text: `${v.verdict} by ${v.agent}: ${String(v.findings || "").slice(0, 200)}` }),
     t.release && el("div", { class: "meta", text: `released by ${t.release.agent}: ${t.release.reason}, ${String(t.release.details || "").slice(0, 200)}` }));

@@ -16,9 +16,12 @@ import (
 
 // Config configures a Server.
 type Config struct {
-	// Flyerbase is the base URL of the Data API and realtime gateway
-	// (/v1/documents, /v1/query, /v1/batch, /v1/listen).
+	// Flyerbase is the base URL of the Data API (/v1/documents, /v1/query,
+	// /v1/batch).
 	Flyerbase string
+	// Realtime is the base URL of the realtime gateway (/v1/listen); empty
+	// means Flyerbase, as in flyerbase-emulator.
+	Realtime string
 	// HTTP is the client for those calls; nil means http.DefaultClient.
 	HTTP *http.Client
 	// Emulator accepts the Firebase emulators' credentials. Never set it
@@ -35,7 +38,11 @@ func New(cfg Config) *Server {
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, http: hc, emulator: cfg.Emulator})}
+	rt := cfg.Realtime
+	if rt == "" {
+		rt = cfg.Flyerbase
+	}
+	return &Server{s: newServer(&fbClient{base: cfg.Flyerbase, rt: rt, http: hc, emulator: cfg.Emulator})}
 }
 
 // Register adds the Firestore service to a gRPC server.

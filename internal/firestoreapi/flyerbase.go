@@ -22,6 +22,8 @@ import (
 // fbClient calls the Flyerbase Data API and realtime gateway over HTTP.
 type fbClient struct {
 	base string
+	// rt is the realtime gateway's base URL (/v1/listen).
+	rt   string
 	http *http.Client
 	// written is the highest version this proxy has committed. Reads wait
 	// for the projection to reach it, so a client reads its own writes as
@@ -61,10 +63,17 @@ type fbCommitResult struct {
 	} `json:"writes"`
 }
 
+// fbFilter is a field filter. A composite filter is fbComposite.
 type fbFilter struct {
 	Field string `json:"field"`
 	Op    string `json:"op"`
 	Value any    `json:"value"`
+}
+
+// fbComposite ORs or ANDs filters; exactly one of its fields is set.
+type fbComposite struct {
+	Or  []any `json:"or,omitempty"`
+	And []any `json:"and,omitempty"`
 }
 
 type fbOrder struct {
@@ -73,14 +82,14 @@ type fbOrder struct {
 }
 
 type fbQuery struct {
-	Collection      string     `json:"collection,omitempty"`
-	CollectionGroup string     `json:"collectionGroup,omitempty"`
-	Where           []fbFilter `json:"where,omitempty"`
-	OrderBy         []fbOrder  `json:"orderBy,omitempty"`
-	Limit           int        `json:"limit,omitempty"`
-	StartAt         string     `json:"startAt,omitempty"`
-	StartAfter      string     `json:"startAfter,omitempty"`
-	MinVersion      uint64     `json:"minVersion,omitempty"`
+	Collection      string    `json:"collection,omitempty"`
+	CollectionGroup string    `json:"collectionGroup,omitempty"`
+	Where           []any     `json:"where,omitempty"`
+	OrderBy         []fbOrder `json:"orderBy,omitempty"`
+	Limit           int       `json:"limit,omitempty"`
+	StartAt         string    `json:"startAt,omitempty"`
+	StartAfter      string    `json:"startAfter,omitempty"`
+	MinVersion      uint64    `json:"minVersion,omitempty"`
 }
 
 type fbQueryResult struct {
@@ -257,7 +266,7 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, fn f
 		b, _ := json.Marshal(q)
 		v.Set("query", string(b))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/listen?"+v.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rt+"/v1/listen?"+v.Encode(), nil)
 	if err != nil {
 		return err
 	}

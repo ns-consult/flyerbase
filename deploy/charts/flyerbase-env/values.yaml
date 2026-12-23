@@ -224,6 +224,17 @@ realtime:
     cpu: 70
     memory: 70
 
+firestore:
+  # The Firestore-compatible endpoint (docs/firestore-api.md, epic #327),
+  # so apps on the Firebase SDKs change only their host setting. Needs the
+  # Data API and the realtime gateway.
+  enabled: false
+  # One replica until #324: it keeps transactions and WebChannel sessions
+  # in memory.
+  replicas: 1
+  # Defaults to the top-level resources.
+  resources: {}
+
 archive:
   # Copy the commit log to object storage as Parquet (docs/archive.md), in a
   # single flyerbase-archiver pod.
