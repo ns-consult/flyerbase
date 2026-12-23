@@ -122,6 +122,12 @@ void db.doc("posts/p1").update({ title: "Edited on a train" }); // resolves once
   `onWriteError` is called, and the document is read again. Later queued
   writes based on it fail with 409 too. An explicit `ifVersion` is kept as
   given; `create` relies on the document not existing.
+- Each queued write sends the same `Idempotency-Key` on every attempt, so a
+  write whose answer was lost is not applied again, and a 504 ("may have
+  committed") is retried like a lost connection. The server remembers a
+  key for two minutes; a write repeated later, after its answer was lost
+  and the device stayed offline, can come back as a 409 although it landed
+  (the document read afterwards shows it).
 - Batches and transactions are not queued: offline they fail as before.
 
 ### Your own writes in listeners

@@ -174,3 +174,20 @@ the temp directory.
   stops writes; it must not lose acknowledged ones, which is not yet tested.
 - The harness runs in one process; network faults are modelled at the
   client connections, not between the nodes.
+- Idempotency keys last two minutes (`commitlog.DedupeWindow`). A repeat
+  after that is a new write. For the web SDK's offline queue that cannot
+  apply a change twice: it queues only document writes with whole values
+  (create, set, update with values, delete), no increments or other
+  transforms, so writing one again leaves the same document. What a late
+  repeat can do: a write that did land but whose answer was lost comes
+  back as a 409 (its `If-Match` no longer holds) or, for `create`, "already
+  exists", and the SDK reports it as failed and reads the document again,
+  which shows the write. A queued `set` or `update` of a document the
+  client had not cached carries no `If-Match`, so a late repeat can put
+  back its value over someone else's later change. Transforms such as
+  `increment` that are queued and repeated past the window would be
+  applied twice; the web SDK has none, and clients that queue them (the
+  Firestore SDKs' offline persistence, through the Firestore service) must
+  settle within the window or treat the outcome as unknown. Keeping keys
+  longer, next to the document in the projection, would close that, at the
+  cost of a write per key and a sweep; not done while nothing needs it.
