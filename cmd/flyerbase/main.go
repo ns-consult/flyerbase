@@ -27,7 +27,7 @@ const usage = `usage: flyerbase <command>
   functions   check an event function against the dispatcher's protocol (flyerbase functions conformance -h)
   contract    compile data product contracts into chart values (flyerbase contract -h)
   rules       import Firestore Security Rules as a Cedar ruleset, check rulesets (flyerbase rules -h)
-  problems    check a hand-in to a shared problem's task against its locked tests (flyerbase problems check -h)`
+  problems    check a hand-in to a shared problem's task, or a task's spec before it is locked (flyerbase problems check -h)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -116,7 +116,7 @@ func main() {
 	case "problems":
 		if err := problemsCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase problems:", err)
-			if errors.Is(err, errHandInFailed) {
+			if errors.Is(err, errHandInFailed) || errors.Is(err, errNotLockable) {
 				os.Exit(3)
 			}
 			os.Exit(1)
