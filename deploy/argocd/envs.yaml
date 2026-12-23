@@ -32,15 +32,12 @@ spec:
           helm:
             releaseName: "{{ .project }}-{{ .env }}"
             valueFiles:
-              - "$repo/{{ .path.path }}/values.yaml"
+              - "../../../{{ .path.path }}/values.yaml" # relative to the chart; see demo.yaml
             parameters:
               - name: project
                 value: "{{ .project }}"
               - name: env
                 value: "{{ .env }}"
-        - repoURL: git@github.com:ns-consult/flyerbase.git
-          targetRevision: main
-          ref: repo
       destination:
         server: https://kubernetes.default.svc
         namespace: "fb-{{ .project }}-{{ .env }}"
