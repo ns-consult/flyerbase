@@ -71,6 +71,16 @@ type QueryIn struct {
 	Limit      int      `json:"limit,omitempty"`
 }
 
+// strongQuery is the Data API query body for QueryIn. The data tools read
+// strongly: an agent is usually handed a document by an event or by another
+// agent's write a moment ago, and an eventual read could miss it while the
+// projection catches up. A strong read costs one stream info call per
+// shard plus the wait (see docs/consistency.md).
+type strongQuery struct {
+	QueryIn
+	Consistency string `json:"consistency"`
+}
+
 // Order sorts query results.
 type Order struct {
 	Field     string `json:"field"`
@@ -100,20 +110,20 @@ type UpdateIn struct {
 func (s *Server) mcpServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "flyerbase-data", Version: s.Version}, nil)
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
-	mcp.AddTool(srv, &mcp.Tool{Name: "data_get", Description: "Read one document by path, such as events/abc.", Annotations: ro},
+	mcp.AddTool(srv, &mcp.Tool{Name: "data_get", Description: "Read one document by path, such as events/abc. Sees every write committed before the call.", Annotations: ro},
 		func(ctx context.Context, req *mcp.CallToolRequest, in GetIn) (*mcp.CallToolResult, Doc, error) {
 			if err := docPath(in.Path); err != nil {
 				return nil, nil, err
 			}
-			out, err := s.call(ctx, req, http.MethodGet, "/v1/documents/"+in.Path, nil)
+			out, err := s.call(ctx, req, http.MethodGet, "/v1/documents/"+in.Path+"?consistency=strong", nil)
 			return nil, out, err
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "data_query", Description: "Query one collection. Returns the matching documents.", Annotations: ro},
+	mcp.AddTool(srv, &mcp.Tool{Name: "data_query", Description: "Query one collection. Returns the matching documents, including every write committed before the call.", Annotations: ro},
 		func(ctx context.Context, req *mcp.CallToolRequest, in QueryIn) (*mcp.CallToolResult, Doc, error) {
 			if in.Collection == "" {
 				return nil, nil, fmt.Errorf("collection is required")
 			}
-			out, err := s.call(ctx, req, http.MethodPost, "/v1/query", in)
+			out, err := s.call(ctx, req, http.MethodPost, "/v1/query", strongQuery{in, dataapi.ConsistencyStrong})
 			return nil, out, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "data_search", Description: "Find the documents of a collection closest in meaning to a text, closest first, each with its distance. Needs a vector index for the collection.", Annotations: ro},

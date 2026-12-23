@@ -128,9 +128,9 @@ func TestTools(t *testing.T) {
 		body       map[string]any
 		structured string
 	}{
-		{"data_get", map[string]any{"path": "events/e1"}, "GET", "/v1/documents/events/e1", nil, "events/e1"},
+		{"data_get", map[string]any{"path": "events/e1"}, "GET", "/v1/documents/events/e1?consistency=strong", nil, "events/e1"},
 		{"data_query", map[string]any{"collection": "events", "where": []any{map[string]any{"field": "owner", "op": "==", "value": "alice"}}, "limit": 5},
-			"POST", "/v1/query", map[string]any{"collection": "events", "where": []any{map[string]any{"field": "owner", "op": "==", "value": "alice"}}, "limit": float64(5)}, ""},
+			"POST", "/v1/query", map[string]any{"collection": "events", "where": []any{map[string]any{"field": "owner", "op": "==", "value": "alice"}}, "limit": float64(5), "consistency": "strong"}, ""},
 		{"data_search", map[string]any{"collection": "events", "text": "jazz by the river", "limit": 3},
 			"POST", "/v1/search", map[string]any{"collection": "events", "text": "jazz by the river", "limit": float64(3)}, "events/e1"},
 		{"data_create", map[string]any{"collection": "events", "id": "e2", "data": map[string]any{"title": "Jazz"}},
