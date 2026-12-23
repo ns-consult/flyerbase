@@ -277,6 +277,8 @@ func TestMergeFieldsWithServerTimestamp(t *testing.T) {
 			map[string]string{"title": "old", "keep": "me", "when": "time"}},
 		{"on a new document", "b", map[string]string{"title": "new"}, []string{"title", "when"}, []string{"when"},
 			map[string]string{"title": "new", "when": "time"}},
+		{"among several written fields", "a", map[string]string{"title": "new", "extra": "more", "keep": "ignored"}, []string{"extra", "when", "title", "seen"}, []string{"seen", "when"},
+			map[string]string{"title": "new", "extra": "more", "keep": "me", "when": "time", "seen": "time"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cl, ctx, n := maskClient(t)
@@ -331,6 +333,15 @@ func TestMergeWithAnEmptyMask(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := maskFields(t, ctx, cl, n, "a"); !maps.Equal(got, n.fields(map[string]string{"title": "old", "keep": "me", "when": "time"})) {
+			t.Errorf("document %v (names %v)", got, n)
+		}
+	})
+	t.Run("stamps a missing one", func(t *testing.T) {
+		cl, ctx, n := maskClient(t)
+		if _, err := cl.Commit(ctx, maskMerge(n, "b", data, nil, "when", "title")); err != nil {
+			t.Fatal(err)
+		}
+		if got := maskFields(t, ctx, cl, n, "b"); !maps.Equal(got, n.fields(map[string]string{"title": "time", "when": "time"})) {
 			t.Errorf("document %v (names %v)", got, n)
 		}
 	})
