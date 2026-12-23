@@ -173,6 +173,22 @@ type Attempt struct {
 	Patch    string `json:"patch,omitempty"`
 	Verdict  string `json:"verdict,omitempty"`
 	Verified bool   `json:"verified,omitempty"`
+	// Failed are the checks it didn't pass.
+	Failed []FailedCheck `json:"failed,omitempty"`
+}
+
+// FailedCheck is a check that a hand-in didn't pass, and why, as the
+// checker put it.
+type FailedCheck struct {
+	Check  string `json:"check"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func (f FailedCheck) String() string {
+	if f.Detail == "" {
+		return f.Check
+	}
+	return f.Check + ": " + f.Detail
 }
 
 // Attention is why a task needs a person, and what would fix it.
@@ -206,7 +222,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 			return Status{}, err
 		}
 	}
-	handins, verdicts, passed, err := d.handins(ctx, problemID)
+	handins, verdicts, err := d.handins(ctx, problemID)
 	if err != nil {
 		return Status{}, err
 	}
@@ -252,7 +268,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		// release shows, and then only the release's.
 		ts.Tokens = spent(leases[id], releases[id])
 		ts.State = ts.state(handins[id], verdicts)
-		ts.DoneAt = doneAt(ts, handins[id], passed)
+		ts.DoneAt = doneAt(ts, handins[id], verdicts)
 		st.Tokens += ts.Tokens
 		if ts.State == StateOpen || ts.State == StateNoLock {
 			ts.Attention = b.attention(ts, releases[id], p.maxAttempts)
@@ -274,30 +290,66 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	return st, nil
 }
 
-// handins reads a problem's hand-ins, by task, and what the checker said of
-// each, by the hand-in's id: verdicts has its outcome once it has one, and
-// passed when it passed.
-func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string][]dataapi.Doc, verdicts map[string]string, passed map[string]time.Time, err error) {
+// verdict is what the checker said of a hand-in: pass or fail, when, and
+// the checks it failed. A hand-in that waits for its verdict has the zero
+// verdict.
+type verdict struct {
+	outcome string
+	at      time.Time
+	failed  []FailedCheck
+}
+
+func verdictOf(doc dataapi.Doc) verdict {
+	v := verdict{outcome: str(doc.Data, "outcome"), at: bornAt(doc)}
+	checks, _ := doc.Data["checks"].([]any)
+	for _, c := range checks {
+		m, _ := c.(map[string]any)
+		if passed, _ := m["passed"].(bool); m != nil && !passed {
+			v.failed = append(v.failed, FailedCheck{Check: str(m, "name"), Detail: head(str(m, "detail"), maxDetail)})
+		}
+	}
+	return v
+}
+
+// maxDetail bounds what the feed and a brief quote of a check, in
+// characters: enough for a build error, not a whole log.
+const maxDetail = 2000
+
+// head is the first n characters of s, and tail the last n, with an
+// ellipsis for what they leave out.
+func head(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+func tail(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return "…" + string(r[len(r)-n:])
+	}
+	return s
+}
+
+// handins reads a problem's hand-ins, by task, and the checker's verdict
+// on each that has one, by the hand-in's id.
+func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string][]dataapi.Doc, verdicts map[string]verdict, err error) {
 	docs, err := d.byProblem(ctx, "handins", problemID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	verdictDocs, err := d.byProblem(ctx, "verdicts", problemID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
-	byTask, verdicts, passed = map[string][]dataapi.Doc{}, map[string]string{}, map[string]time.Time{}
+	byTask, verdicts = map[string][]dataapi.Doc{}, map[string]verdict{}
 	for _, doc := range docs {
 		byTask[str(doc.Data, "task")] = append(byTask[str(doc.Data, "task")], doc)
 	}
 	for _, doc := range verdictDocs {
-		h, outcome := str(doc.Data, "handin"), str(doc.Data, "outcome")
-		verdicts[h] = outcome
-		if outcome == "pass" {
-			passed[h] = bornAt(doc)
-		}
+		verdicts[str(doc.Data, "handin")] = verdictOf(doc)
 	}
-	return byTask, verdicts, passed, nil
+	return byTask, verdicts, nil
 }
 
 // Unmerged is a hand-in that passed on its task's locked spec, with the
@@ -424,15 +476,15 @@ type Forecast struct {
 // doneAt is when a verified or merged task was done: when a hand-in on its
 // locked spec first passed the checker, or the zero time if none did, as
 // for a task someone marked done by hand.
-func doneAt(ts TaskStatus, hs []dataapi.Doc, passed map[string]time.Time) time.Time {
+func doneAt(ts TaskStatus, hs []dataapi.Doc, verdicts map[string]verdict) time.Time {
 	if ts.State != StateVerified && ts.State != StateMerged {
 		return time.Time{}
 	}
 	var at time.Time
 	for _, h := range hs {
-		t, ok := passed[lastSegment(h.Path)]
-		if ok && str(h.Data, "specHash") == ts.SpecHash && (at.IsZero() || t.Before(at)) {
-			at = t
+		v := verdicts[lastSegment(h.Path)]
+		if v.outcome == "pass" && str(h.Data, "specHash") == ts.SpecHash && (at.IsZero() || v.at.Before(at)) {
+			at = v.at
 		}
 	}
 	return at
@@ -532,7 +584,7 @@ func (c Caller) made(h dataapi.Doc) bool {
 // it does the release that ends it. A hand-in with no release, whose lease
 // didn't end or that someone made without the desk, is an attempt of its
 // own, which shows only with its hand-in.
-func attempts(rs []Release, hs []dataapi.Doc, verdicts map[string]string, c Caller) []Attempt {
+func attempts(rs []Release, hs []dataapi.Doc, verdicts map[string]verdict, c Caller) []Attempt {
 	byID := map[string]dataapi.Doc{}
 	for _, h := range hs {
 		byID[lastSegment(h.Path)] = h
@@ -568,13 +620,13 @@ func attempts(rs []Release, hs []dataapi.Doc, verdicts map[string]string, c Call
 
 // handIn adds a hand-in to its attempt if c may see it: once the checker
 // verified it, or if c made it. It says whether it did.
-func (a *Attempt) handIn(id string, h dataapi.Doc, verdict string, c Caller) bool {
+func (a *Attempt) handIn(id string, h dataapi.Doc, v verdict, c Caller) bool {
 	verified, _ := h.Data["verified"].(bool)
-	verified = verified || verdict == "pass"
+	verified = verified || v.outcome == "pass"
 	if !verified && !c.made(h) {
 		return false
 	}
-	a.Handin, a.Patch, a.Verdict, a.Verified = id, str(h.Data, "patch"), verdict, verified
+	a.Handin, a.Patch, a.Verdict, a.Verified, a.Failed = id, str(h.Data, "patch"), v.outcome, verified, v.failed
 	return true
 }
 
@@ -582,13 +634,13 @@ func (a *Attempt) handIn(id string, h dataapi.Doc, verdict string, c Caller) boo
 // once the checker passed one, checking while one waits for its verdict,
 // and nowhere otherwise. One on a spec that a newer lock replaced doesn't
 // count.
-func judged(specHash string, hs []dataapi.Doc, verdicts map[string]string) string {
+func judged(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) string {
 	state := ""
 	for _, h := range hs {
 		if str(h.Data, "specHash") != specHash {
 			continue
 		}
-		v := verdicts[lastSegment(h.Path)]
+		v := verdicts[lastSegment(h.Path)].outcome
 		if verified, _ := h.Data["verified"].(bool); verified || v == "pass" {
 			return StateVerified
 		}
@@ -600,7 +652,7 @@ func judged(specHash string, hs []dataapi.Doc, verdicts map[string]string) strin
 }
 
 // state is where the task stands on the map.
-func (ts TaskStatus) state(hs []dataapi.Doc, verdicts map[string]string) string {
+func (ts TaskStatus) state(hs []dataapi.Doc, verdicts map[string]verdict) string {
 	switch ts.Status {
 	case "closed":
 		return StateClosed

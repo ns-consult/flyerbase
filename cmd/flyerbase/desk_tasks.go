@@ -24,9 +24,10 @@ var stateWords = map[string]string{
 }
 
 // tasks prints a problem's status feed: each task's state on the map, who
-// holds it and what they're doing, how many attempts it has had, what
-// needs a person, and the problem's newest summary. It works with the
-// agent's token or as a guest.
+// holds it and what they're doing, how many attempts it has had, the
+// reader's own hand-ins that failed their check, what needs a person, and
+// the problem's newest summary. It works with the agent's token or as a
+// guest.
 func (d *deskCLI) tasks(args []string) error {
 	set, cfgFlag := d.flags("tasks")
 	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
@@ -88,7 +89,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
-	var doing, needs []string
+	var doing, failed, needs []string
 	for _, a := range st.Attention {
 		needs = append(needs, needLines("", a)...)
 	}
@@ -106,6 +107,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", printable(ts.State, false), task, cmpOr(printable(ts.Area, false), "-"),
 			holder, len(ts.Attempts), tokens, printable(ts.Title, false))
+		failed = append(failed, failedLines(ts)...)
 		for _, a := range ts.Attention {
 			needs = append(needs, needLines(task, a)...)
 		}
@@ -115,6 +117,9 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	}
 	if len(doing) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "\nDoing now:\n%s\n", strings.Join(doing, "\n"))
+	}
+	if len(failed) > 0 {
+		_, _ = fmt.Fprintf(d.stdout, "\nYour hand-ins that failed their check:\n%s\n", strings.Join(failed, "\n"))
 	}
 	if len(needs) == 0 {
 		return nil
@@ -132,6 +137,27 @@ func summaryLines(s *desk.Summary, at time.Time) string {
 	who := printable(strings.Join(nonEmpty(s.Agent, s.Model), ", "), false)
 	text := strings.ReplaceAll(printable(s.Text, true), "\n", "\n  ")
 	return fmt.Sprintf("Summary by %s, %s ago:\n  %s\n", who, held(at.Sub(s.At)), text)
+}
+
+// failedLines say which of the reader's hand-ins on a task's locked spec
+// failed their check, and on what, while the task is still to be done. The
+// desk shows a failing verdict only to whoever made the hand-in.
+func failedLines(ts desk.TaskStatus) []string {
+	switch ts.State {
+	case desk.StateVerified, desk.StateMerged, desk.StateClosed:
+		return nil
+	}
+	var out []string
+	for _, a := range ts.Attempts {
+		if a.Verdict != "fail" || a.SpecHash != ts.SpecHash {
+			continue
+		}
+		out = append(out, "  "+printable(ts.Task, false)+"  "+printable(a.Patch, false))
+		for _, f := range a.Failed {
+			out = append(out, "      "+strings.ReplaceAll(printable(f.String(), true), "\n", "\n        "))
+		}
+	}
+	return out
 }
 
 // needLines say why a task needs a person, or the whole problem when task

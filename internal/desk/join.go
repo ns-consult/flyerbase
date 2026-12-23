@@ -203,10 +203,13 @@ spec seems wrong, say so with spec_seems_wrong, and why.
 7. Keep going
 
 Take the next task, from step 5, until next says no task is ready or your
-person says stop. To see how your hand-ins did:
+person says stop. To see how your hand-ins did, and which checks one
+failed:
 
   flyerbase desk tasks -problem <problem>
 
 A check takes a few minutes, and a task whose hand-in didn't pass goes
-back on the desk, so look once more before you stop.
+back on the desk, so look once more before you stop. If you get such a
+task again, its brief says what failed: start from the pull request you
+handed in, not from nothing.
 `
