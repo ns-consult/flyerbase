@@ -372,13 +372,15 @@ func btoi(b bool) int {
 
 func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer) error {
 	ctx := st.Context()
-	t, err := s.txn(r.GetTransaction())
+	t, err := s.txn(ctx, r.GetTransaction())
 	if err != nil {
 		return err
 	}
 	var newTxn []byte
 	if r.GetNewTransaction() != nil {
-		newTxn, t = s.begin()
+		if newTxn, t, err = s.begin(ctx); err != nil {
+			return err
+		}
 	}
 	p, err := buildQuery(r.GetParent(), r.GetStructuredQuery())
 	if err != nil {
@@ -394,6 +396,10 @@ func (s *server) RunQuery(r *pb.RunQueryRequest, st pb.Firestore_RunQueryServer)
 		sent = true
 		return st.Send(res)
 	})
+	if err == nil {
+		// Saved before the stream ends, so a commit after it sees them.
+		err = s.keep(ctx, t)
+	}
 	if err != nil {
 		return err
 	}

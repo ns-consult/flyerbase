@@ -19,6 +19,11 @@ flyerbase-firestore -flyerbase http://flyerbase-data:8080 -realtime http://flyer
 `-realtime` defaults to the `-flyerbase` URL, which suits `flyerbase-emulator`.
 In the env chart, set `firestore.enabled` (one replica until #324).
 
+Open transactions live in memory unless `-nats` is set: then they are kept
+in a NATS key-value bucket (`-txn-bucket`, default `FIRESTORE_TXNS`) for 270
+seconds, as Firestore expires them, so a transaction may read on one replica
+and commit on another. WebChannel sessions are still per replica (#324).
+
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,
 `connectFirestoreEmulator(db, host, 8092)` on the web, and `useEmulator` on

@@ -261,3 +261,67 @@ func TestMoreRPCs(t *testing.T) {
 		t.Errorf("get after DeleteDocument: %v, want NotFound", err)
 	}
 }
+
+// A transaction read on one replica and committed on another (#324): with
+// NATSTxns both replicas see its reads, so a write that lands between the
+// read and the commit aborts the commit. Without a shared store the second
+// replica doesn't know the transaction.
+func TestTransactionsAcrossReplicas(t *testing.T) {
+	for _, shared := range []bool{true, false} {
+		t.Run(fmt.Sprintf("shared=%v", shared), func(t *testing.T) {
+			s := startWith(t, options{verifier: unsignedTokens{}, emulator: true, replica2: true, natsTxns: shared})
+			a, b := grpcClient(t, s), grpcClient(t, stack{grpcAddr: s.grpcAddr2})
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer owner"))
+			db := "projects/" + testProject + "/databases/(default)"
+			name := root + "/counters/c"
+			set := func(n int64, txn []byte) error {
+				_, err := a.Commit(ctx, &pb.CommitRequest{Database: db, Transaction: txn, Writes: []*pb.Write{{Operation: &pb.Write_Update{Update: &pb.Document{
+					Name: name, Fields: map[string]*pb.Value{"n": {ValueType: &pb.Value_IntegerValue{IntegerValue: n}}},
+				}}}}})
+				return err
+			}
+			if err := set(1, nil); err != nil {
+				t.Fatal(err)
+			}
+			bt, err := a.BeginTransaction(ctx, &pb.BeginTransactionRequest{Database: db})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := bt.GetTransaction()
+			_, err = b.GetDocument(ctx, &pb.GetDocumentRequest{Name: name, ConsistencySelector: &pb.GetDocumentRequest_Transaction{Transaction: id}})
+			if !shared {
+				if status.Code(err) != codes.InvalidArgument {
+					t.Fatalf("read on the other replica without a shared store: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := set(2, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := set(3, id); status.Code(err) != codes.Aborted {
+				t.Fatalf("commit after a conflicting write: %v, want Aborted", err)
+			}
+			// The commit ended the transaction on every replica.
+			if _, err := b.GetDocument(ctx, &pb.GetDocumentRequest{Name: name, ConsistencySelector: &pb.GetDocumentRequest_Transaction{Transaction: id}}); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("read in an ended transaction: %v", err)
+			}
+			// Without a conflict a transaction begun on one replica commits
+			// on the other.
+			bt, err = b.BeginTransaction(ctx, &pb.BeginTransactionRequest{Database: db})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.GetDocument(ctx, &pb.GetDocumentRequest{Name: name, ConsistencySelector: &pb.GetDocumentRequest_Transaction{Transaction: bt.GetTransaction()}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := set(4, bt.GetTransaction()); err != nil {
+				t.Fatalf("commit on the other replica: %v", err)
+			}
+		})
+	}
+}

@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/grpc"
 
 	"github.com/ns-consult/flyerbase/internal/firestoreapi"
@@ -33,12 +35,29 @@ func run() error {
 	httpAddr := flag.String("http", ":8092", "REST and WebChannel listen address (empty: off)")
 	fb := flag.String("flyerbase", "http://127.0.0.1:8090", "base URL of the Data API")
 	rt := flag.String("realtime", "", "base URL of the realtime gateway (empty: the -flyerbase URL)")
+	natsURL := flag.String("nats", "", "NATS URL for open transactions shared by every replica (empty: in memory, one replica only)")
+	txnBucket := flag.String("txn-bucket", "FIRESTORE_TXNS", "NATS key-value bucket for open transactions")
 	emulator := flag.Bool("emulator", false, "accept the Firebase emulators' credentials (\"Bearer owner\" is an admin); local use only")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: *fb, Realtime: *rt, Emulator: *emulator})
+	var txns firestoreapi.TxnStore
+	if *natsURL != "" {
+		nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
+		if err != nil {
+			return err
+		}
+		defer nc.Close()
+		js, err := jetstream.New(nc)
+		if err != nil {
+			return err
+		}
+		if txns, err = firestoreapi.NewNATSTxns(ctx, js, *txnBucket); err != nil {
+			return err
+		}
+	}
+	srv := firestoreapi.New(firestoreapi.Config{Flyerbase: *fb, Realtime: *rt, Emulator: *emulator, Txns: txns})
 	g := grpc.NewServer()
 	srv.Register(g)
 	lis, err := net.Listen("tcp", *grpcAddr)
@@ -52,7 +71,7 @@ func run() error {
 		hs = &http.Server{Addr: *httpAddr, Handler: srv.HTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() { errs <- hs.ListenAndServe() }()
 	}
-	slog.Info("flyerbase-firestore", "grpc", *grpcAddr, "http", *httpAddr, "flyerbase", *fb, "realtime", *rt, "emulator", *emulator)
+	slog.Info("flyerbase-firestore", "grpc", *grpcAddr, "http", *httpAddr, "flyerbase", *fb, "realtime", *rt, "emulator", *emulator, "shared transactions", *natsURL != "")
 	select {
 	case err = <-errs:
 	case <-ctx.Done():
