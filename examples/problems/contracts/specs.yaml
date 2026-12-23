@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: specs }
+spec:
+  owner: problems
+  schema: { ref: schemas/specs.schema.json, compatibility: backward }
+  storage:
+    collection: specs
+    entityType: Spec
+    indexes:
+      - [task, createdAt desc]
+  serving: { api: true }
+  governance: { rules: ../rules/specs.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }
