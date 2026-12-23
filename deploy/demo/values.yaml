@@ -9,11 +9,11 @@ env: dev
 images:
   # .github/workflows/images.yml pins each service's digest here on main.
   digests:
-    flyerbase-data: "sha256:96914df1077dd4318293c8512acc9b43e8e62edbeb14a60de902cfc424092a01"
-    flyerbase-dispatcher: "sha256:5b19eca8fad8570d16829ce89548931ccdc4b5b2d92764c6695789c64f1ae227"
-    flyerbase-modelgw: "sha256:6e8058819f39ba3e9fc4e1b3162a26d48f2edf9144190a25692dfa594470bcdf"
-    flyerbase-rules: "sha256:d4c93877c6558a985e7b5001772008c7ff3e4ed838608e5280ea524c4d950d2c"
-    flyerbase-storage: "sha256:c9942816c2767393797a6da641a107eab244a11a3f4b5ffb539d429764faf96c"
+    flyerbase-data: "sha256:541ec64d5887ad8265a82930e62c7650a59ffd0303bf4c9b7c710d37cdbf721b"
+    flyerbase-dispatcher: "sha256:5ebb5e0e5126cf1f365ce010a676e6a4a1fbcc3e4e68def70e7373825b5170b2"
+    flyerbase-modelgw: "sha256:f9b6a31e25388e41b1de27d6bd2866b53b9998b6bd58cf150ea6115c1bb69565"
+    flyerbase-rules: "sha256:b26a7511a46008a0c620d0e787f1fbed1f9c6c5cdc76646b8034ec59ce371de5"
+    flyerbase-storage: "sha256:1f5dd50ec4fbc2bd09cb3bf3d8af7b3018e6fe0c07ff63402a34b2fd8d634b7a"
 
 auth:
   # Agents exchange tokens in cluster; tokens still carry the public issuer.
@@ -74,12 +74,17 @@ modelgw:
         budget: { tokens: 200000, window: 24h }
         maxHops: 4
 
-# The console (docs/console.md), reached with
-#   kubectl -n fb-demo-dev port-forward svc/flyerbase-console 8080
+# The console (docs/console.md) at https://console.flyer-base.com
+# (deploy/demo/console.yaml): anyone may view a stripped, read-only page;
+# only owners signed in through Keycloak may change things. The owners'
+# emails live in the Secret flyerbase-console-access, never in this repo.
 # Its image runs from the :main tag (images.yml builds it but pins no digest
 # here, so this block's digest lines don't conflict with every pin).
 console:
   enabled: true
+  public:
+    url: https://console.flyer-base.com
+    issuer: https://id.flyer-base.com/realms/demo-dev
 
 dispatcher:
   replicas: 1
@@ -87,7 +92,7 @@ dispatcher:
 agents:
   # demo-images.yml pins both images to the flyer-triage digest on main.
   - name: flyer-extractor
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:b9424d6cd3f6bf18dd0b3efbb9d0a32e4ae7d3fd43632423882d516402a98fdb
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:71a5abc29ea692030455f3fdbb341f2aadacfecdbeaea87c8d0004fb4f6413e1
     program: /flyerbase-agent
     manifest: /flyer-triage/agents/extractor/agent.yaml
     scaling: { minScale: 1 }
@@ -95,7 +100,7 @@ agents:
       storage: { bucket: uploads, prefix: flyers/ }
     delivery: { timeout: 2m }
   - name: flyer-checker
-    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:b9424d6cd3f6bf18dd0b3efbb9d0a32e4ae7d3fd43632423882d516402a98fdb
+    image: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyer-triage@sha256:71a5abc29ea692030455f3fdbb341f2aadacfecdbeaea87c8d0004fb4f6413e1
     program: /flyer-checker
     manifest: /flyer-triage/agents/checker/agent.yaml
     scaling: { minScale: 1 }

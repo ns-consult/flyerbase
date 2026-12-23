@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -44,10 +45,12 @@ func TestRegexToLike(t *testing.T) {
 		".*@example[.]com": `"*@example.com"`,
 		`^admin-.*$`:       `"admin-*"`,
 		`.*@example\.com`:  `"*@example.com"`,
+		"https?://.*":      `"https://*" "http://*"`,
 		"[a-z]+":           "",
 		"a|b":              "",
 	} {
-		got, ok := regexToLike(re)
+		pats, ok := regexToLike(re)
+		got := strings.Join(pats, " ")
 		if want == "" {
 			if ok {
 				t.Errorf("%q: got %s, want untranslatable", re, got)
@@ -179,6 +182,46 @@ service cloud.firestore {
 		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: user(who, nil), Action: "get", Resource: r, Context: rctx})
 		if err != nil || d.Allow != want {
 			t.Errorf("%s: allow %v, want %v (%v)", who, d.Allow, want, err)
+		}
+	}
+}
+
+func TestKeysEqualAndOptionalRegex(t *testing.T) {
+	res, err := Translate(`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /r/{id} {
+      allow update: if request.resource.data.keys() == resource.data.keys()
+        && request.resource.data.url.matches('https?://.*');
+    }
+  }
+}`, DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := res.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := rules.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err, res.Policies)
+	}
+	eng := rules.New(rs)
+	old := map[string]any{"url": "http://a"}
+	for i, c := range []struct {
+		next map[string]any
+		want bool
+	}{
+		{map[string]any{"url": "https://b"}, true},
+		{map[string]any{"url": "http://b"}, true},
+		{map[string]any{"url": "ftp://b"}, false},
+		{map[string]any{"url": "https://b", "extra": 1}, false},
+	} {
+		r, rctx, _ := res.Manifest.Request(Op{Path: "r/1", Old: old, Next: c.next})
+		d, err := eng.Evaluate(t.Context(), rules.Request{Subject: guest, Action: "update", Resource: r, Context: rctx})
+		if err != nil || d.Allow != c.want {
+			t.Errorf("case %d: allow %v, want %v (%v)", i, d.Allow, c.want, err)
 		}
 	}
 }
