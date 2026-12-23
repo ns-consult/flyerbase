@@ -62,8 +62,10 @@ session and resumes its listens.
 Point the SDKs at it as you would at the Firestore emulator:
 `FIRESTORE_EMULATOR_HOST=host:8091` for Admin and server SDKs,
 `connectFirestoreEmulator(db, host, 8092)` on the web, and `useEmulator` on
-Android and Apple platforms. Production hosts use the SDKs' host and TLS
-settings instead.
+Android. On Apple platforms, set `settings.host` to `host:8091` and
+`settings.isSSLEnabled` to `false`: with `useEmulator` followed by other
+settings, our test's SDK still tried TLS and never connected. Production hosts
+use the SDKs' host and TLS settings instead.
 
 ## Credentials
 
