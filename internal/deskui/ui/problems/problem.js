@@ -15,14 +15,19 @@ const states = [
 const stateName = Object.fromEntries(states);
 const seatName = { house: "house agent", own: "own agent", person: "person" };
 const reasonText = {
-  "no-spec": "No spec yet", "lock-waiting": "Tests wait for a lock",
+  "no-spec": "The planner drafts its tests next", "lock-waiting": "Tests wait for a lock",
   "spec-seems-wrong": "The spec seems wrong", "over-attempts": "Out of tries",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
 };
 
 page.signedIn = () => "Signed in.";
 
-function stateOf(t) { return (t.attention || []).length ? "attention" : t.state; }
+// Drafting a task's spec, or a better one than its card blocked, is the
+// planner's turn. Everything else in a task's attention is a person's.
+function forPerson(t) { return (t.attention || []).filter((a) => a.reason !== "no-spec"); }
+function forPlanner(t) { return (t.attention || []).filter((a) => a.reason === "no-spec"); }
+function stateOf(t) { return forPerson(t).length ? "attention" : forPlanner(t).length ? "to-draft" : t.state; }
+const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests" };
 function who(h) { return h.agent ? `${h.agent} for ${h.holder}` : h.holder; }
 
 function summary(s) {
@@ -34,7 +39,9 @@ function summary(s) {
   if (c.open) parts.push(`${c.open} open.`);
   if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for their tests to be locked.`);
   if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new task is handed out.");
-  if (s.needYou) parts.push(`${s.needYou} need${s.needYou === 1 ? "s" : ""} a person.`);
+  const draft = s.tasks.filter((t) => stateOf(t) === "to-draft").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
+  if (draft) parts.push(`For ${draft === total ? "all of them" : draft + " of them"}, the planner writes better tests first.`);
+  if (need) parts.push(`${need} need${need === 1 ? "s" : ""} a person.`);
   return parts.join(" ");
 }
 
@@ -112,18 +119,18 @@ function budgetBar(s) {
 }
 
 function bar(s) {
-  const c = s.counts || {}, total = Math.max(1, s.tasks.length), need = s.tasks.filter((t) => (t.attention || []).length).length;
-  const segs = states.map(([k]) => [k, (c[k] || 0) - s.tasks.filter((t) => t.state === k && (t.attention || []).length).length]).concat([["attention", need]]);
+  const total = Math.max(1, s.tasks.length);
+  const segs = [...states.map(([k]) => k), "to-draft", "attention"].map((k) => [k, s.tasks.filter((t) => stateOf(t) === k).length]);
   return el("div", {},
     el("div", { class: "bar", role: "img", "aria-label": summary(s) }, segs.filter(([, n]) => n > 0).map(([k, n]) => {
       const x = el("span", { class: "s-" + k }); x.style.width = (100 * n) / total + "%"; return x;
     })),
     el("div", { class: "legend" }, segs.filter(([, n]) => n > 0).map(([k, n]) =>
-      el("span", {}, el("span", { class: "dot s-" + k }), `${k === "attention" ? "Needs a person" : stateName[k]} ${n}`))));
+      el("span", {}, el("span", { class: "dot s-" + k }), `${drawnName[k]} ${n}`))));
 }
 
 function needsBox(s) {
-  const list = s.tasks.flatMap((t) => (t.attention || []).map((a) => ({ t, a })));
+  const list = s.tasks.flatMap((t) => forPerson(t).map((a) => ({ t, a })));
   const whole = (s.attention || []).map((a) => el("div", { class: "need whole" },
     el("span", { class: "glyph", "aria-hidden": "true", text: "$" }),
     el("div", {}, el("b", { text: `The whole problem: ${reasonText[a.reason] || a.reason}` }), el("div", { text: a.detail }),
@@ -135,7 +142,7 @@ function needsBox(s) {
     whole,
     list.map(({ t, a }) => el("div", { class: "need" },
       el("span", { class: "glyph", "aria-hidden": "true", text: "!" }),
-      el("div", {}, el("b", { text: `${t.title || t.task}: ${reasonText[a.reason] || a.reason}` }), el("div", { text: a.detail }),
+      el("div", {}, el("b", { text: `${t.title || t.task}: ${reasonText[a.reason] || a.reason}` }), el("div", { text: withoutIds(a.detail) }),
         a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
       a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
         : el("button", { class: "btn", type: "button", text: "Open", onclick: () => { picked = t.task; render(); } }))));
@@ -161,7 +168,7 @@ function mapBox(s) {
       return el("button", { type: "button", class: `tile s-${st}${fresh.has(t.task) ? " pop" : ""}${picked === t.task ? " on" : ""}`,
         "aria-pressed": picked === t.task ? "true" : "false", onclick: () => { picked = picked === t.task ? "" : t.task; render(); } },
         el("span", { text: t.title || t.task }),
-        el("span", { class: "who2", text: t.holder ? who(t.holder) : st === "attention" ? "needs a person" : stateName[t.state] || t.state }));
+        el("span", { class: "who2", text: t.holder ? who(t.holder) : (drawnName[st] || st).toLowerCase() }));
     })))));
 }
 
@@ -201,7 +208,7 @@ function panel(s) {
       (t.attempts || []).length ? el("span", { class: "chip", text: `${t.attempts.length} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
-    (t.attention || []).map((a) => el("div", { class: "banner err" }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), a.detail, a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),
+    (t.attention || []).map((a) => el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),
       el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : "", h.tokens ? ` · ${tok(h.tokens)} tokens so far` : ""),
       h.doing ? el("div", { text: `"${h.doing}"` }) : null,

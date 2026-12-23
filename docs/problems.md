@@ -1242,7 +1242,9 @@ included on a public one:
 - **Where it stands** is the newest summary from one of the problem's house
   agents, in its own words, with who wrote it and when.
 - **Needs a person** lists each task's attention entry with its fix, and
-  sends lock waits to the lock queue page.
+  sends lock waits to the lock queue page. A `no-spec` entry isn't listed
+  there, since drafting tests is the planner's turn: its tile says "needs
+  better tests", and picking it shows what the card found.
 - **The map** shows every task as a tile, grouped by area and coloured by
   its state. A tile that changes state pops, and a held task glows.
 - Pick a tile to see who holds it (person, own agent or house agent, the
