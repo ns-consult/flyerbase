@@ -2,7 +2,6 @@ package firestoreapi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -230,11 +229,16 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 
 	for i, w := range writes {
 		var name string
+		verify := false
 		switch op := w.GetOperation().(type) {
 		case *pb.Write_Update:
 			name = op.Update.GetName()
 		case *pb.Write_Delete:
 			name = op.Delete
+		case nil:
+			if name, verify = verifyName(w); !verify {
+				return nil, nil, status.Error(codes.InvalidArgument, "a write with no operation")
+			}
 		default:
 			return nil, nil, status.Errorf(codes.Unimplemented, "write %T", op)
 		}
@@ -257,6 +261,11 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 					return nil, nil, status.Errorf(codes.FailedPrecondition, "%s was updated since %v", name, c.UpdateTime.AsTime())
 				}
 			}
+		}
+		if verify {
+			// Checked: its precondition above, its read version in state,
+			// and the transaction's reads go with the commit.
+			continue
 		}
 		st.touched = true
 		switch op := w.GetOperation().(type) {
@@ -329,10 +338,8 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 				maxVer = w.Version
 			}
 		}
-	} else if len(reads) > 0 {
-		if _, err := s.fb.commit(ctx, reads, nil); err != nil && !errors.Is(err, context.Canceled) {
-			return nil, nil, err
-		}
+	} else if err := s.checkReads(ctx, reads); err != nil {
+		return nil, nil, err
 	}
 	if maxVer == 0 {
 		maxVer = s.fb.written.Load()
@@ -351,6 +358,21 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		results[i] = &pb.WriteResult{UpdateTime: ut, TransformResults: transformResults[i]}
 	}
 	return results, ct, nil
+}
+
+// checkReads is a commit with nothing to write: the transaction's reads
+// must still be the documents' versions, as a batch would check them.
+func (s *server) checkReads(ctx context.Context, reads []fbRead) error {
+	for _, r := range reads {
+		d, _, err := s.fb.get(ctx, r.Path)
+		if err != nil {
+			return err
+		}
+		if d.Version != r.Version {
+			return status.Errorf(codes.Aborted, "%s changed since the transaction read it", r.Path)
+		}
+	}
+	return nil
 }
 
 func lookup(fields map[string]*pb.Value, segs []string) (*pb.Value, bool) {

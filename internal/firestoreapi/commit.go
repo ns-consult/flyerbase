@@ -10,6 +10,7 @@ import (
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ns-consult/flyerbase/internal/query"
@@ -34,6 +35,9 @@ func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *t
 	// "number" or "array".
 	kinds := make([][]string, len(writes))
 	seen := map[string]bool{}
+	if len(writes) == 0 {
+		return nil, nil, false, nil // nothing to send; apply checks the reads
+	}
 	for i, w := range writes {
 		fw, k, ok, err := directWrite(w, db)
 		if err != nil {
@@ -57,6 +61,11 @@ func (s *server) direct(ctx context.Context, db string, writes []*pb.Write, t *t
 		t.mu.Unlock()
 	}
 	res, err := s.fb.commit(ctx, reads, fbw)
+	if status.Code(err) == codes.NotFound && slices.ContainsFunc(writes, isPlainDelete) {
+		// Firestore deletes a missing document without complaint; the
+		// Data API refuses, and nothing was written: work it out in apply.
+		return nil, nil, false, nil
+	}
 	if err != nil {
 		return nil, nil, true, preconditionStatus(err, writes)
 	}
@@ -101,6 +110,8 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 		ifVersion = &v
 	}
 	switch op := w.GetOperation().(type) {
+	case nil:
+		return fw, nil, false, nil // a verify: apply checks it
 	case *pb.Write_Delete:
 		if exists != 0 || len(w.GetUpdateTransforms()) > 0 {
 			return fw, nil, false, nil
@@ -306,4 +317,36 @@ func preconditionStatus(err error, writes []*pb.Write) error {
 		}
 	}
 	return err
+}
+
+// isPlainDelete reports whether w deletes a document with no precondition.
+func isPlainDelete(w *pb.Write) bool {
+	return w.GetDelete() != "" && w.GetCurrentDocument() == nil
+}
+
+// verifyName is the document a verify write names (Write.verify, field 5),
+// which the Go protos don't have: the JS SDK sends one for each document a
+// transaction read and did not write, with the precondition it read under.
+func verifyName(w *pb.Write) (string, bool) {
+	b := w.ProtoReflect().GetUnknown()
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return "", false
+		}
+		b = b[n:]
+		if num == 5 && typ == protowire.BytesType {
+			v, n := protowire.ConsumeBytes(b)
+			if n < 0 {
+				return "", false
+			}
+			return string(v), true
+		}
+		n = protowire.ConsumeFieldValue(num, typ, b)
+		if n < 0 {
+			return "", false
+		}
+		b = b[n:]
+	}
+	return "", false
 }

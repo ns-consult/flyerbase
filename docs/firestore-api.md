@@ -169,7 +169,6 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 
 | Doesn't work yet | Issue |
 |---|---|
-| Commits with no writes, deleting a document that doesn't exist, transform-only writes, creates with transforms | #488 |
 | NaN, Infinity and extreme doubles | #489 |
 | Queries with cursors (`startAt`, `endAt`, `limitToLast` with cursors) | #490 |
 | Some error codes and validation messages | #491 |
