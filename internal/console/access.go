@@ -83,6 +83,10 @@ func publicTask(t Task, agents map[string]bool) Task {
 	if a, ok := t.Claim["agent"].(string); ok {
 		out.Claim = map[string]any{"agent": publicName(a, agents)}
 	}
+	// The brief's area is a short label the map groups tiles by.
+	if v, ok := t.Brief["area"].(string); ok {
+		out.Brief = map[string]any{"area": v}
+	}
 	if v, ok := t.Verification["verdict"].(string); ok {
 		out.Verification = map[string]any{"verdict": v}
 	}

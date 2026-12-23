@@ -114,7 +114,7 @@ func TestVisitorsView(t *testing.T) {
 	f, iss, url := publicFixture(t)
 	f.post(t, "flyer-1", 0, map[string]any{"topic": "Extract jazz night", "role": "extract", "status": "claimed", "author": "user-7f3a",
 		"claim": map[string]any{"agent": "extractor", "session": "s1"}, "data": map[string]any{"phone": "555-0100"},
-		"brief": map[string]any{"text": "secret brief"}})
+		"brief": map[string]any{"text": "secret brief", "area": "intake"}})
 	f.post(t, "flyer-2", 0, map[string]any{"topic": "Check overlap", "role": "check", "status": "done", "author": "extractor",
 		"result": map[string]any{"conflict": true}, "verification": map[string]any{"verdict": "verified", "findings": "the venue's private notes"},
 		"release": map[string]any{"reason": "too_big", "note": "said something"}})
@@ -153,7 +153,7 @@ func TestVisitorsView(t *testing.T) {
 	for _, task := range d.Board {
 		byID[task.ID] = task
 	}
-	if t1 := byID["flyer-1"]; t1.Topic != "Extract jazz night" || t1.Status != "claimed" || t1.Author != aPerson || t1.Claim["agent"] != "extractor" {
+	if t1 := byID["flyer-1"]; t1.Topic != "Extract jazz night" || t1.Status != "claimed" || t1.Author != aPerson || t1.Claim["agent"] != "extractor" || t1.Brief["area"] != "intake" || len(t1.Brief) != 1 {
 		t.Fatalf("flyer-1 = %+v", t1)
 	}
 	if t2 := byID["flyer-2"]; t2.Author != "extractor" || t2.Verification["verdict"] != "verified" || t2.Release["reason"] != "too_big" {
