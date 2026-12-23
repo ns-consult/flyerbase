@@ -53,6 +53,9 @@ type Input struct {
 	// Runner is recorded in the verdict: local (the default), ci or
 	// sandbox.
 	Runner string
+	// Protected are more globs no hand-in may change, on top of the spec's
+	// own: in CI, the directory that holds every task spec.
+	Protected []string
 }
 
 // Check runs the gates in order and returns the verdict. An error means
@@ -75,6 +78,11 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		Runner:  Runner{Kind: firstOf(in.Runner, "local"), Image: in.Spec.Spec.Tests.Image},
 	}
 	defer func() { v.Finished = now().UTC() }()
+	for _, p := range in.Protected {
+		if err := checkPattern(p); err != nil {
+			return nil, fmt.Errorf("protected path: %w", err)
+		}
+	}
 	locked, digests, err := in.Spec.lockedFiles()
 	if err != nil {
 		return nil, err
@@ -152,7 +160,7 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 
 	// Gate 2: only allowed paths change, and no protected one. Nothing the
 	// hand-in brought has run yet.
-	if bad := in.Spec.outOfScope(changes); len(bad) > 0 {
+	if bad := in.Spec.outOfScope(changes, in.Protected); len(bad) > 0 {
 		v.add(Gate{Name: GateScope, Detail: strings.Join(bad, "; ")})
 		return v, nil
 	}
@@ -393,7 +401,7 @@ func (o outcome) describe(result string) string {
 }
 
 // outOfScope lists why each change the task doesn't allow is refused.
-func (l Loaded) outOfScope(changes []Change) []string {
+func (l Loaded) outOfScope(changes []Change, extra []string) []string {
 	var bad []string
 	for _, ch := range changes {
 		switch {
@@ -401,13 +409,22 @@ func (l Loaded) outOfScope(changes []Change) []string {
 			bad = append(bad, ch.Path+" is a symlink, and hand-ins may not add one")
 		case ch.Mode == "160000" || ch.oldMode == "160000":
 			bad = append(bad, ch.Path+" is a submodule, and hand-ins may not change one")
-		case l.Protected(ch.Path):
+		case l.Protected(ch.Path) || matchAny(extra, ch.Path):
 			bad = append(bad, ch.Path+" is protected")
 		case !l.Allowed(ch.Path):
 			bad = append(bad, ch.Path+" is outside the allowed paths")
 		}
 	}
 	return bad
+}
+
+func matchAny(patterns []string, name string) bool {
+	for _, p := range patterns {
+		if Match(p, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseRaw reads `git diff --raw -z --no-renames` output.

@@ -1,0 +1,62 @@
+name: problems-guard
+
+# A hand-in's own pull request could change the problems workflow, or the
+# specs and locked tests it checks against. GitHub runs a pull_request_target
+# workflow as the default branch has it, whatever the pull request's base,
+# so the pull request can't change this one. It never checks out or runs the
+# pull request's code: it only reads the list of files the pull request
+# changes (docs/problems.md#hand-ins-as-pull-requests).
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: problems-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  guard:
+    name: problems guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refuse hand-ins that change CI or the task specs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.pull_request.body }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          # The same test flyerbase problems task makes: a line that starts,
+          # after spaces and tabs, with "task:" in any case. Not a pipe: with
+          # pipefail, grep -q stopping early could fail the pipe and skip the
+          # guard.
+          if ! LC_ALL=C grep -qi '^[[:blank:]]*task:' <<< "$BODY"; then
+            echo "No line starts with Task:, so this pull request isn't a hand-in."
+            exit 0
+          fi
+          want=$(gh api "repos/$REPO/pulls/$PR" --jq .changed_files)
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | [.filename, .previous_filename // empty] | @json' > "$RUNNER_TEMP/files"
+          got=$(wc -l < "$RUNNER_TEMP/files")
+          if [ "$got" -ne "$want" ]; then
+            echo "::error title=problems guard::GitHub listed $got of the $want files this pull request changes, so it can't be checked."
+            exit 1
+          fi
+          # Printed as JSON strings, so no file name can start a line of the log.
+          bad=$(jq -c '.[] | select(startswith(".github/") or startswith("problems/"))' "$RUNNER_TEMP/files" | sort -u)
+          if [ -n "$bad" ]; then
+            echo "::error title=problems guard::A hand-in may not change .github or problems/. This one changes the files listed below."
+            echo "$bad"
+            exit 1
+          fi
+          echo "This hand-in changes $got files, none in .github or problems/."
