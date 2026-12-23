@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,6 +68,9 @@ var (
 	ErrLapsed = errors.New("the lease has lapsed")
 	// ErrAtLimit means the caller holds as many leases as the problem allows.
 	ErrAtLimit = errors.New("at the lease limit")
+	// ErrOverBudget means the problem's attempts have spent its token
+	// budget, so the desk hands out no new tasks until its owner raises it.
+	ErrOverBudget = errors.New("over budget")
 )
 
 // Caller is who asks the desk for work, as its endpoint verified them.
@@ -175,6 +179,12 @@ func (d *Desk) leaseOf(doc dataapi.Doc) Lease {
 
 func (l Lease) heldBy(c Caller) bool { return l.Holder == c.holder() && l.Agent == c.Agent }
 
+// attemptID is the document id of the lease's release and hand-in:
+// task-nanos, from when the lease began.
+func (l Lease) attemptID() string {
+	return l.Task + "-" + strconv.FormatInt(l.ClaimedAt.UnixNano(), 10)
+}
+
 // lapsed says whether a lease has run out at now, and why.
 func (l Lease) lapsed(now time.Time, lease time.Duration) (bool, string) {
 	switch {
@@ -217,6 +227,26 @@ func releaseOf(doc dataapi.Doc) Release {
 	return r
 }
 
+// spent is what a problem's attempts have spent, by their holders' own
+// counts: each release's tokens, and the tokens of each lease, lapsed or
+// not, that hasn't ended in one of the releases. The projection can show
+// a release before it drops the lease the same write deleted, so a lease
+// counts only until its release shows.
+func spent(leases []Lease, releases []Release) int64 {
+	var n int64
+	ended := map[string]bool{}
+	for _, r := range releases {
+		n += r.Tokens
+		ended[r.id] = true
+	}
+	for _, l := range leases {
+		if !ended[l.attemptID()] {
+			n += l.Tokens
+		}
+	}
+	return n
+}
+
 // claimedAt is when the lease began whose release or hand-in has the
 // document id task-nanos, or the zero time.
 func claimedAt(id string) time.Time {
@@ -235,6 +265,9 @@ type problem struct {
 	id, owner              string
 	members, houseAgents   []string
 	maxLeases, maxAttempts int
+	// budget is the tokens the problem's attempts may spend, or 0 for no
+	// limit.
+	budget int64
 }
 
 func (d *Desk) problem(ctx context.Context, id string) (problem, error) {
@@ -261,6 +294,9 @@ func problemOf(id string, m map[string]any) problem {
 	}
 	if n, ok := m["maxAttempts"].(float64); ok && n >= 1 {
 		p.maxAttempts = int(n)
+	}
+	if n, ok := m["budget"].(float64); ok && n >= 1 {
+		p.budget = int64(n)
 	}
 	return p
 }
@@ -296,7 +332,8 @@ func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]d
 // a wrong spec until a new spec is locked, one the caller already gave up
 // on, and one whose locked spec has had the problem's maxAttempts, which
 // needs a person. A lapsed lease is released first, and the attempt is
-// kept.
+// kept. Once the problem's attempts have spent its budget, it hands out no
+// new task, though a lease already held runs on.
 func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, error) {
 	p, err := d.member(ctx, c, problemID)
 	if err != nil {
@@ -332,7 +369,18 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 		}
 		held[l.Task] = l
 	}
-	cands, err := d.candidates(ctx, c, p, held, now)
+	docs, err := d.byProblem(ctx, "releases", problemID)
+	if err != nil {
+		return Lease{}, err
+	}
+	releases := make([]Release, len(docs))
+	for i, doc := range docs {
+		releases[i] = releaseOf(doc)
+	}
+	if n := spent(slices.Collect(maps.Values(held)), releases); p.budget > 0 && n >= p.budget {
+		return Lease{}, fmt.Errorf("%w: problem %s has spent %d of its %d tokens; its owner can raise its budget", ErrOverBudget, problemID, n, p.budget)
+	}
+	cands, err := d.candidates(ctx, c, p, held, releases, now)
 	if err != nil {
 		return Lease{}, err
 	}
@@ -370,17 +418,13 @@ type candidate struct {
 	created        time.Time
 }
 
-func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[string]Lease, now time.Time) ([]candidate, error) {
+func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[string]Lease, releases []Release, now time.Time) ([]candidate, error) {
 	tasks, err := d.Data.Query(ctx, query.Query{Collection: "tasks", Where: []query.Filter{
 		{Field: "problem", Op: "==", Value: p.id}, {Field: "status", Op: "==", Value: "open"}}})
 	if err != nil {
 		return nil, err
 	}
 	locks, err := d.byProblem(ctx, "locks", p.id)
-	if err != nil {
-		return nil, err
-	}
-	releases, err := d.byProblem(ctx, "releases", p.id)
 	if err != nil {
 		return nil, err
 	}
@@ -399,8 +443,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 		}
 		cd := candidate{task: id, specHash: hash, created: taskCreated(t)}
 		skip := false
-		for _, doc := range releases {
-			r := releaseOf(doc)
+		for _, r := range releases {
 			if r.Task != id || r.SpecHash != hash {
 				continue
 			}
@@ -670,7 +713,7 @@ func (d *Desk) end(ctx context.Context, l Lease, reason, why, note string, token
 	}
 	_, err := d.Data.Commit(ctx,
 		dataapi.BatchWrite{Op: "delete", Path: "leases/" + l.Task, IfVersion: ptr(l.version)},
-		dataapi.BatchWrite{Op: "create", Path: fmt.Sprintf("releases/%s-%d", l.Task, l.ClaimedAt.UnixNano()), Data: r},
+		dataapi.BatchWrite{Op: "create", Path: "releases/" + l.attemptID(), Data: r},
 		dataapi.BatchWrite{Op: "update", Path: holderPath(l.Problem, l.Holder),
 			Transforms: []dataapi.Transform{{Field: "released", Op: "increment", Value: 1}}})
 	return err
