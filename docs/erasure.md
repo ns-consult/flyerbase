@@ -267,8 +267,17 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" https://auth.example.com/v1/use
 The Auth API records a user request in the ledger, made by
 `user:{uid}`, and answers 202 with its id; the worker then carries it out
 like `flyerbase erase user`. Only the user's own token counts: workload
-tokens and agents acting for the user get 403. The request can't be
-withdrawn, so the app should ask the user to confirm first.
+tokens and agents acting for the user get 403, and so does a disabled user.
+The request can't be withdrawn, so the app should ask the user to confirm
+first.
+
+Like Firebase's `requires-recent-login`, the user must have signed in in
+the last five minutes (Auth API flag `-recent-sign-in`). ID tokens carry
+`auth_time`, the time of the sign-in, and a refresh keeps it, so a token
+from a refresh doesn't count as a new sign-in. A stale sign-in gets 401
+`{"error": "login_required"}`: have the user sign in again, then repeat
+the request. A stolen token, ID or refresh, then can't erase an account
+on its own.
 
 Relationship tuples are written only by tests today; they get an erasure
 step when a service writes them.

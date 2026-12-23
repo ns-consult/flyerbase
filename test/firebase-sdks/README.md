@@ -23,3 +23,18 @@ cd test/firebase-sdks && npm ci && npx playwright install chromium && npm test
 
 `FIRESTORE_EMULATOR_HOST` and `FIRESTORE_REST_HOST` move the endpoint for the
 Node suites; the browser suite uses 127.0.0.1:8092.
+
+## Three replicas, one killed
+
+`replicas.sh` (CI job `firebase-sdks-replicas`) runs the same suites through
+three `flyerbase-firestore` replicas on 127.0.0.2-4, sharing transactions in
+NATS and forwarding each other's WebChannel sessions, behind Envoy on
+127.0.0.1:8091 and :8092. [`envoy.yaml`](envoy.yaml) balances each request
+the way the gateway's routes do (`deploy/gateway/env`). A few seconds into
+the run it kills one replica with `SIGKILL`; the log says when
+(`KILL_AFTER` sets it).
+
+```sh
+npm ci
+ENVOY=$(which envoy) ./replicas.sh "$FLYERBASE_TEST_PG"   # or Envoy in Docker
+```

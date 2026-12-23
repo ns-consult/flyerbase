@@ -7,12 +7,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/checker"
+	"github.com/ns-consult/flyerbase/internal/sandbox"
 )
 
 var base = []string{"-problems", "p1", "-repository", "https://github.com/acme/calc", "-runner", "local", "-trust-payload-header"}
@@ -32,7 +35,11 @@ func TestParse(t *testing.T) {
 		{[]string{"-problems", "p1", "-repository", "https://github.com/acme/calc#x"}, "want the https address"},
 		{[]string{"-problems", "p1", "-repository", "https://github.com/%zz"}, "want the https address"},
 		{[]string{"-problems", "p1", "-repository", "https://github.com/acme/calc"}, `-runner ""`},
-		{[]string{"-problems", "p1", "-repository", "https://github.com/acme/calc", "-runner", "sandbox"}, `-runner "sandbox"`},
+		{[]string{"-problems", "p1", "-repository", "https://github.com/acme/calc", "-runner", "remote"}, `-runner "remote"`},
+		{[]string{"-problems", "p1", "-repository", "https://github.com/acme/calc", "-runner", "sandbox"}, "-sandbox-warm-pool"},
+		{append(base[:4:4], "-runner", "sandbox", "-sandbox-warm-pool", "checks", "-sandbox-port", "0"), "-sandbox-port 0"},
+		{append(base[:4:4], "-runner", "sandbox", "-sandbox-warm-pool", "checks", "-sandbox-port", "70000"), "-sandbox-port 70000"},
+		{append(base[:4:4], "-runner", "sandbox", "-sandbox-warm-pool", "checks", "-sandbox-ready-timeout", "0s"), "positive wait"},
 		{[]string{"-problems", "p1", "-repository", "https://github.com/acme/calc", "-runner", "local"}, "set -auth"},
 		{append([]string{"-poll", "0s"}, base...), "must be positive"},
 		{append([]string{"-retry", "-1s"}, base...), "must be positive"},
@@ -47,7 +54,7 @@ func TestParse(t *testing.T) {
 		c.poll != 30*time.Second || c.retry != time.Minute || c.dataURL != "http://flyerbase-data:8080" || c.repo.Dir == "" {
 		t.Fatalf("defaults %+v, %v", c, err)
 	}
-	w := worker(c)
+	w := worker(c, checker.Local{})
 	if w.Repo.URL != "https://github.com/acme/calc" || len(w.Problems) != 2 || len(w.Protected) != 2 || w.Retry != time.Minute {
 		t.Fatalf("worker %+v", w)
 	}
@@ -120,5 +127,56 @@ func TestRunOnce(t *testing.T) {
 	}
 	if err := run(append([]string{"-once", "-data", data.URL + "/nope", "-mirror", t.TempDir()}, base...), &out); err == nil {
 		t.Fatal("a Data API that refuses, no error")
+	}
+}
+
+func TestSandboxRunner(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+clusters: [{name: c, cluster: {server: "https://127.0.0.1:6443"}}]
+users: [{name: u, user: {token: t}}]
+contexts: [{name: x, context: {cluster: c, user: u}}]
+current-context: x
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := slices.Concat(base[:4], []string{"-trust-payload-header", "-runner", "sandbox", "-sandbox-warm-pool", "checks", "-kubeconfig", kubeconfig})
+	c, err := parse(append(args, "-sandbox-namespace", "sandboxes", "-sandbox-port", "9000", "-sandbox-ready-timeout", "30s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := runnerOf(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := r.(*checker.Sandbox)
+	if !ok {
+		t.Fatalf("runner %T", r)
+	}
+	if p, ok := s.Pods.(*sandbox.Claims); !ok || p.Namespace != "sandboxes" || p.WarmPool != "checks" || p.Port != 9000 ||
+		p.ReadyTimeout != 30*time.Second || p.Client == nil {
+		t.Fatalf("pods %+v", s.Pods)
+	}
+	// Outside a pod, the namespace has to be named.
+	if c, err = parse(args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runnerOf(c); err == nil || !strings.Contains(err.Error(), "-sandbox-namespace") {
+		t.Errorf("no namespace: %v", err)
+	}
+	// And so does the cluster.
+	c.sandbox.kubecfg = ""
+	if _, err := runnerOf(c); err == nil || !strings.Contains(err.Error(), "kubernetes config") {
+		t.Errorf("no cluster: %v", err)
+	}
+	// The local runner is the local runner.
+	if c, err = parse(base); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := runnerOf(c); err != nil {
+		t.Fatal(err)
+	} else if _, ok := r.(checker.Local); !ok {
+		t.Errorf("local runner %T", r)
 	}
 }

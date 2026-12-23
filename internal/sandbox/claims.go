@@ -48,14 +48,31 @@ var ErrNotReady = errors.New("no sandbox became ready")
 
 // Run implements Backend.
 func (c *Claims) Run(ctx context.Context, p Program) (Result, error) {
-	ns := c.Client.Resource(ClaimResource).Namespace(c.Namespace)
-	claim := c.claim(p)
-	created, err := ns.Create(ctx, claim, metav1.CreateOptions{})
+	url, release, err := c.claim(ctx, p.Timeout, map[string]any{"flyerbase.dev/sandbox-language": string(p.Language)})
 	if err != nil {
-		return Result{}, fmt.Errorf("claim a sandbox from %s/%s: %w", c.Namespace, c.WarmPool, err)
+		return Result{}, err
+	}
+	defer release()
+	return Executor{URL: url, HTTP: c.httpClient()}.Run(ctx, p)
+}
+
+// Claim claims a fresh pod from the warm pool for a caller that talks to
+// the pod's executor itself, as the checker does with its own: it waits
+// for the pod and returns the executor's base URL, and release, which
+// deletes the claim and with it the pod. If release never runs, the claim
+// goes at lifetime plus two minutes.
+func (c *Claims) Claim(ctx context.Context, lifetime time.Duration) (url string, release func(), err error) {
+	return c.claim(ctx, lifetime, nil)
+}
+
+func (c *Claims) claim(ctx context.Context, lifetime time.Duration, labels map[string]any) (string, func(), error) {
+	ns := c.Client.Resource(ClaimResource).Namespace(c.Namespace)
+	created, err := ns.Create(ctx, c.claimFor(lifetime, labels), metav1.CreateOptions{})
+	if err != nil {
+		return "", nil, fmt.Errorf("claim a sandbox from %s/%s: %w", c.Namespace, c.WarmPool, err)
 	}
 	name := created.GetName()
-	defer func() {
+	release := func() {
 		// Delete even when the caller gave up, and wait for nobody: the
 		// controller removes the pod.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -65,33 +82,43 @@ func (c *Claims) Run(ctx context.Context, p Program) (Result, error) {
 			// The claim's shutdownTime still removes it.
 			slog.WarnContext(ctx, "delete sandbox claim", "claim", name, "err", err)
 		}
-	}()
+	}
 	ip, err := c.waitReady(ctx, name)
 	if err != nil {
-		return Result{}, err
+		release()
+		return "", nil, err
 	}
 	port := c.Port
 	if port == 0 {
 		port = 8888
 	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Transport: &http.Transport{Proxy: nil}}
-	}
-	return Executor{URL: "http://" + net.JoinHostPort(ip, strconv.Itoa(port)), HTTP: hc}.Run(ctx, p)
+	return "http://" + net.JoinHostPort(ip, strconv.Itoa(port)), release, nil
 }
 
-func (c *Claims) claim(p Program) *unstructured.Unstructured {
+// httpClient calls the pods' executors: Claims.HTTP, or a client that
+// ignores any proxy, since the pods are on the cluster's own network.
+func (c *Claims) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Transport: &http.Transport{Proxy: nil}}
+}
+
+func (c *Claims) claimFor(lifetime time.Duration, labels map[string]any) *unstructured.Unstructured {
 	// A safety net if the broker dies mid-run: the controller deletes the
 	// claim and its pod at shutdownTime.
-	shutdown := time.Now().Add(p.Timeout + 2*time.Minute).UTC().Format(time.RFC3339)
+	shutdown := time.Now().Add(lifetime + 2*time.Minute).UTC().Format(time.RFC3339)
+	all := map[string]any{LabelRun: "true"}
+	for k, v := range labels {
+		all[k] = v
+	}
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": ClaimResource.GroupVersion().String(),
 		"kind":       "SandboxClaim",
 		"metadata": map[string]any{
 			"name":      "run-" + newRunID(),
 			"namespace": c.Namespace,
-			"labels":    map[string]any{LabelRun: "true", "flyerbase.dev/sandbox-language": string(p.Language)},
+			"labels":    all,
 		},
 		"spec": map[string]any{
 			"warmPoolRef": map[string]any{"name": c.WarmPool},

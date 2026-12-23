@@ -3,6 +3,7 @@ package firestoreapi
 import (
 	"context"
 	"encoding/hex"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -71,6 +72,7 @@ func (wc *webChannel) forward(w http.ResponseWriter, r *http.Request, sid string
 	if err != nil || !slices.Contains(peers, owner) {
 		return false
 	}
+	own := w.Header().Clone()
 	p := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", owner
@@ -79,6 +81,15 @@ func (wc *webChannel) forward(w http.ResponseWriter, r *http.Request, sid string
 		},
 		// Back channel chunks go out as they come.
 		FlushInterval: -1,
+		// An owner that is gone (killed, rescheduled) took the session with
+		// it: say so as for any session this replica doesn't know, and the
+		// SDK opens a new one, here or on another replica.
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			// The browser reads the answer only with this replica's CORS
+			// headers, which were set aside for the owner's.
+			maps.Copy(w.Header(), own)
+			http.Error(w, "Unknown SID", http.StatusBadRequest)
+		},
 	}
 	// The owner sets the CORS headers; two of each would be refused.
 	for k := range w.Header() {
