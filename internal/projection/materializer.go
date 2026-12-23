@@ -185,7 +185,17 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		case in <- msg:
 		case <-done:
 		}
-	}, jetstream.PullMaxMessages(m.MaxBatch))
+	},
+		jetstream.PullMaxMessages(m.MaxBatch),
+		// A pull request lost with its consumer leader (a step-down, a
+		// killed server) is noticed only after two missed heartbeats, and
+		// the client then asks again. The default heartbeat is 15 seconds,
+		// which left the projection stalled for 30; ask for one a second.
+		jetstream.PullExpiry(5*time.Second),
+		jetstream.PullHeartbeat(time.Second),
+		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
+			log.Warn("projection: consumer", "generation", m.Gen, "err", err)
+		}))
 	if err != nil {
 		return fmt.Errorf("consume: %w", err)
 	}

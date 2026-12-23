@@ -174,6 +174,13 @@ Data API tests print what each worker was doing and its last errors.
   the runners do, settling unknown commits by repeating them with the key,
   and checks that both counters equal the increments that committed; with
   a new key on each repeat, as without this, it fails.
+- **A projection stalled for 30 seconds after a lost pull.** The
+  materializer consumes with pull requests, which live on the consumer
+  leader. One lost with its leader (a step-down, a killed server) was
+  noticed only after two missed heartbeats, 15 seconds each by default,
+  so a CI run applied nothing for a whole seed (seed 1, "projection
+  applied 0 of log head 592"). The materializer now asks for a heartbeat
+  every second.
 - **A committed transaction reported as a conflict.** When a repeat with
   the key failed its precondition just as the caller's deadline ran out,
   the check for an earlier committed attempt was skipped and the conflict
