@@ -89,3 +89,50 @@ func TestKeyedRepeat(t *testing.T) {
 		t.Fatalf("event at %d: %+v %v", one, e, err)
 	}
 }
+
+// A read whose reply is lost is asked again after the log's per-attempt
+// timeout, instead of holding the caller until its own deadline. Under
+// faults, readers that waited out their deadline once per lost reply made
+// almost no progress.
+func TestReadRetriesLostReply(t *testing.T) {
+	c := faults.NewCluster(t, 1)
+	_, admin := c.Connect(t)
+	ctx := context.Background()
+	ps := faults.Proxies(t, c)
+	_, js := faults.ConnectVia(t, ps)
+	l := &Log{JS: js, Scope: scope, Timeout: 200 * time.Millisecond, Retries: 8}
+	al := &Log{JS: admin, Scope: scope}
+	if err := al.Ensure(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	seq, err := al.Append(ctx, "posts/a", Any, ev(t, event.DocumentCreated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := map[string]func(context.Context) (uint64, error){
+		"Version": func(ctx context.Context) (uint64, error) { return l.Version(ctx, "posts/a") },
+		"Latest": func(ctx context.Context) (uint64, error) {
+			_, v, _, err := l.Latest(ctx, "posts/a")
+			return v, err
+		},
+		"Current": func(ctx context.Context) (uint64, error) {
+			_, v, _, err := l.Current(ctx, "posts/a")
+			return v, err
+		},
+	}
+	for name, read := range reads {
+		ps[0].DropReplies(true)
+		time.AfterFunc(500*time.Millisecond, func() { ps[0].DropReplies(false) })
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		start := time.Now()
+		v, err := read(rctx)
+		cancel()
+		if err != nil || v != seq {
+			t.Fatalf("%s: %d, %v; want %d", name, v, err, seq)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s took %s after a lost reply; want it asked again within about 200ms", name, d)
+		}
+		time.Sleep(600 * time.Millisecond)
+	}
+}

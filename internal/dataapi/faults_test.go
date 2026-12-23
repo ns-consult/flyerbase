@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -53,11 +54,12 @@ func TestWritesUnderFailures(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
+	matLog := &lastLines{n: 20}
 	mctx, stopMat := context.WithCancel(ctx)
 	matDone := make(chan struct{})
 	go func() {
 		defer close(matDone)
-		_ = (&projection.Materializer{JS: admin, Scope: scope, Store: st, Gen: 1, Logger: slog.New(slog.DiscardHandler)}).Run(mctx)
+		_ = (&projection.Materializer{JS: admin, Scope: scope, Store: st, Gen: 1, Logger: slog.New(matLog)}).Run(mctx)
 	}()
 	t.Cleanup(func() { stopMat(); <-matDone })
 
@@ -99,6 +101,38 @@ func TestWritesUnderFailures(t *testing.T) {
 		}
 	}
 
+	// What each worker did, for a run that makes too little progress.
+	type workerLog struct {
+		mu    sync.Mutex
+		ops   map[string]int    // step: how often it was done
+		fails map[string]int    // step: how often it failed
+		last  map[string]string // step: its last error
+		now   string            // the step under way, and since when
+	}
+	logs := make([]*workerLog, workers)
+	for i := range logs {
+		logs[i] = &workerLog{ops: map[string]int{}, fails: map[string]int{}, last: map[string]string{}}
+	}
+	step := func(w int, name string) func(error) {
+		wl := logs[w]
+		wl.mu.Lock()
+		wl.now = name + " since " + time.Now().Format("15:04:05.000")
+		wl.mu.Unlock()
+		return func(err error) {
+			wl.mu.Lock()
+			defer wl.mu.Unlock()
+			wl.ops[name]++
+			wl.now = ""
+			if err != nil {
+				wl.fails[name]++
+				wl.last[name] = time.Now().Format("15:04:05.000 ") + err.Error()
+			}
+		}
+	}
+
+	var gapMu sync.Mutex
+	lastAck, maxGap, gapFrom := time.Now(), time.Duration(0), time.Time{}
+
 	runCtx, stop := context.WithTimeout(ctx, dur)
 	defer stop()
 	var wg sync.WaitGroup
@@ -115,16 +149,26 @@ func TestWritesUnderFailures(t *testing.T) {
 				opCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				switch r.IntN(3) {
 				case 0: // increment the shared counter: read, then If-Match
+					done := step(w, "get counter")
 					d, err := api.Get(opCtx, alice, "posts/counter", seen)
+					done(err)
 					if err != nil {
 						break
 					}
 					n, _ := strconv.Atoi(d.Data["title"].(string))
+					done = step(w, "increment")
 					res, err := api.Update(opCtx, alice, "posts/counter", map[string]any{"title": strconv.Itoa(n + 1)}, nil, d.Version, "")
+					done(err)
 					switch {
 					case err == nil:
 						acked.Add(1)
 						seen = res.Version
+						gapMu.Lock()
+						if now := time.Now(); now.Sub(lastAck) > maxGap {
+							maxGap, gapFrom = now.Sub(lastAck), lastAck
+						}
+						lastAck = time.Now()
+						gapMu.Unlock()
 						// The version read is now overwritten, by this very
 						// write: a transaction that relied on it must fail.
 						_, err := api.Commit(opCtx, alice, CommitRequest{Reads: []ReadVersion{{Path: "posts/counter", Version: d.Version}}})
@@ -145,7 +189,9 @@ func TestWritesUnderFailures(t *testing.T) {
 						}
 						ownVersion = v
 					}
+					done := step(w, "own write")
 					res, err := api.Update(opCtx, alice, own, map[string]any{"title": event.NewID()}, nil, ownVersion, "")
+					done(err)
 					switch {
 					case err == nil:
 						ownVersion = res.Version
@@ -157,7 +203,9 @@ func TestWritesUnderFailures(t *testing.T) {
 						ownVersion = 0 // it may have landed
 					}
 				case 2: // a write without If-Match
+					done := step(w, "blind write")
 					_, err := api.Update(opCtx, alice, "posts/blind", map[string]any{"title": event.NewID()}, nil, commitlog.Any, "")
+					done(err)
 					if errors.Is(err, ErrConflict) {
 						blindConflicts.Add(1)
 						report("write without If-Match: %v", err)
@@ -199,8 +247,30 @@ func TestWritesUnderFailures(t *testing.T) {
 	if lo, hi := acked.Load(), acked.Load()+unknown.Load(); int64(n) < lo || int64(n) > hi {
 		t.Errorf("counter is %d; with %d acknowledged and %d unknown increments it must be in [%d, %d]: increments were lost or doubled", n, lo, unknown.Load(), lo, hi)
 	}
-	if acked.Load() < 20 {
-		t.Errorf("only %d increments were acknowledged; too little to prove anything", acked.Load())
+	gapMu.Lock()
+	if d := time.Since(lastAck); d > maxGap {
+		maxGap, gapFrom = d, lastAck
+	}
+	t.Logf("longest stretch without an acknowledged increment: %s, from %s", maxGap.Round(time.Millisecond), gapFrom.Format("15:04:05.000"))
+	gapMu.Unlock()
+	if acked.Load() < 20 || os.Getenv("FLYERBASE_FAULTS_VERBOSE") != "" {
+		if acked.Load() < 20 {
+			t.Errorf("only %d increments were acknowledged; too little to prove anything", acked.Load())
+		}
+		applied, _ := st.Applied(ctx, 1)
+		head, _ := (&commitlog.Log{JS: admin, Scope: scope}).Head(ctx)
+		t.Logf("projection applied %d of log head %d", applied, head)
+		for _, line := range matLog.lines() {
+			t.Logf("materializer: %s", line)
+		}
+		for i, wl := range logs {
+			wl.mu.Lock()
+			t.Logf("worker %d: done %v, failed %v, now %q", i, wl.ops, wl.fails, wl.now)
+			for name, e := range wl.last {
+				t.Logf("worker %d: last %s error: %s", i, name, e)
+			}
+			wl.mu.Unlock()
+		}
 	}
 }
 
@@ -218,26 +288,58 @@ func apiNemesis(ctx context.Context, t *testing.T, r *rand.Rand, c *faults.Clust
 		switch r.IntN(4) {
 		case 0:
 			if l := c.StreamLeader(ctx, admin, stream); l >= 0 {
-				t.Logf("fault: kill leader %s", c.Name(l))
+				t.Logf("%s fault: kill leader %s", time.Now().Format("15:04:05.000"), c.Name(l))
 				c.Kill(l)
 				pause(300, 1500)
 				c.Restart(l)
+				t.Logf("%s restarted %s", time.Now().Format("15:04:05.000"), c.Name(l))
 			}
 		case 1:
-			t.Log("fault: leader step-down")
+			t.Logf("%s fault: leader step-down", time.Now().Format("15:04:05.000"))
 			_ = faults.StepDown(admin.Conn(), stream)
 		case 2:
 			p := ps[r.IntN(len(ps))]
-			t.Logf("fault: drop replies via %s", p.Addr())
+			t.Logf("%s fault: drop replies via %s", time.Now().Format("15:04:05.000"), p.Addr())
 			p.DropReplies(true)
 			pause(200, 1000)
 			p.Cut()
 			p.DropReplies(false)
 		case 3:
-			t.Log("fault: cut all connections")
+			t.Logf("%s fault: cut all connections", time.Now().Format("15:04:05.000"))
 			for _, p := range ps {
 				p.Cut()
 			}
 		}
 	}
+}
+
+// lastLines is a slog handler that keeps the last n records, to show what
+// the materializer said when a run goes wrong.
+type lastLines struct {
+	mu  sync.Mutex
+	n   int
+	buf []string
+}
+
+func (h *lastLines) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *lastLines) Handle(_ context.Context, r slog.Record) error {
+	line := r.Time.Format("15:04:05.000 ") + r.Level.String() + " " + r.Message
+	r.Attrs(func(a slog.Attr) bool { line += " " + a.String(); return true })
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.buf = append(h.buf, line)
+	if len(h.buf) > h.n {
+		h.buf = h.buf[len(h.buf)-h.n:]
+	}
+	return nil
+}
+
+func (h *lastLines) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *lastLines) WithGroup(string) slog.Handler      { return h }
+
+func (h *lastLines) lines() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.buf...)
 }
