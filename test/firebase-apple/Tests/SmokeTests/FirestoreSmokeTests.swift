@@ -18,9 +18,11 @@ final class FirestoreSmokeTests: XCTestCase {
     app = try XCTUnwrap(FirebaseApp.app(name: name))
     db = Firestore.firestore(app: app)
     let host = ProcessInfo.processInfo.environment["FIRESTORE_EMULATOR_HOST"] ?? "127.0.0.1:8091"
-    let parts = host.split(separator: ":")
-    db.useEmulator(withHost: String(parts[0]), port: try XCTUnwrap(Int(parts[1])))
+    // Not useEmulator, which leaves TLS on: the emulator speaks plaintext, and
+    // the SDK would retry the handshake forever.
     let settings = db.settings
+    settings.host = host
+    settings.isSSLEnabled = false
     settings.cacheSettings = MemoryCacheSettings()
     settings.dispatchQueue = DispatchQueue(label: "smoke")
     db.settings = settings
