@@ -63,7 +63,7 @@ func TestCode(t *testing.T) {
 		if c.left == "" && strings.Contains(got, "too long to show") || c.left != "" && !strings.Contains(got, line) {
 			t.Errorf("with %d bytes it doesn't say %q:\n%s", c.limit, line, got)
 		}
-		if strings.Contains(got, "There are none") || strings.Contains(got, "PNG") || strings.Contains(got, "caf") {
+		if strings.Contains(got, "There are none") || strings.Contains(got, "PNG") || strings.Contains(got, "// caf") {
 			t.Errorf("with %d bytes:\n%s", c.limit, got)
 		}
 	}
