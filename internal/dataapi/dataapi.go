@@ -28,6 +28,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -65,6 +66,11 @@ type API struct {
 	// rules that do not mention the resource's attributes, which in practice
 	// means they are closed.
 	Types map[string]string
+	// Firestore, if set, is the manifest of a ruleset imported from
+	// Firestore Security Rules (docs/rules-firestore.md). It replaces Types:
+	// each document path maps to the entity type of its match statement,
+	// and requests carry both the stored and the proposed document.
+	Firestore *firestore.Manifest
 	// Source is the CloudEvents source of events this API writes.
 	Source string
 	// Domain gives creates in a collection a domain event type instead of
@@ -355,10 +361,15 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	}
 
 	// Create authorizes the proposed document; update and delete authorize
-	// the current one, with the update mask in context.
+	// the current one, with the update mask in context. Firestore rulesets
+	// see both.
 	subjectDoc := old
 	if action == "create" {
 		subjectDoc = next
+	}
+	fsOld, fsNext := old, next
+	if action == "delete" || action == "erase" {
+		fsNext = nil
 	}
 	var rctx map[string]any
 	if action == "update" {
@@ -383,7 +394,7 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	}
 	var dec rules.Decision
 	if action != "erase" { // Erase checked the caller; the rules have no say
-		if dec, err = a.decide(ctx, p, action, docPath, subjectDoc, rctx); err != nil {
+		if dec, err = a.decideDoc(ctx, p, action, docPath, subjectDoc, fsOld, fsNext, rctx); err != nil {
 			return prepared{}, err
 		}
 	}
@@ -414,6 +425,15 @@ func (a *API) authorize(ctx context.Context, p Principal, action, docPath string
 }
 
 func (a *API) decide(ctx context.Context, p Principal, action, docPath string, doc map[string]any, rctx map[string]any) (rules.Decision, error) {
+	return a.decideDoc(ctx, p, action, docPath, doc, doc, nil, rctx)
+}
+
+// decideDoc decides with doc as the resource, or, for a Firestore ruleset,
+// with the stored document old and the proposed document next.
+func (a *API) decideDoc(ctx context.Context, p Principal, action, docPath string, doc, old, next map[string]any, rctx map[string]any) (rules.Decision, error) {
+	if a.Firestore != nil {
+		return a.decideFirestore(ctx, p, action, docPath, old, next, rctx)
+	}
 	coll := strings.SplitN(docPath, "/", 2)[0]
 	typ, ok := a.Types[coll]
 	if !ok {
