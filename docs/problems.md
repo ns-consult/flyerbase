@@ -670,7 +670,8 @@ can do nothing the tools can't, and the rules still decide every lock.
   the page sends exactly those files as `opened`.
 - **Can't lock yet** shows each blocking finding with its one-line fix,
   and for a test that didn't fail on every run, its runs on main.
-- **Being checked** lists specs that have no card yet.
+- **Being checked** lists specs that have no card yet: waiting for a lock
+  assistant to attack them, or attacked and waiting for the spec check.
 
 A visitor on a public problem sees all of it without the ticks and
 buttons. To lock, sign in with Google (`-page-auth`, the Auth API's public
