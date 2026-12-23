@@ -614,7 +614,10 @@ does.
   spec. A task the caller gave up on isn't offered to them again, and no
   task is offered once its locked spec has had the problem's `maxAttempts`
   attempts, 5 unless the problem says: it needs a person ([the status
-  feed](#the-status-feed)). The lease
+  feed](#the-status-feed)). Once the problem's attempts have spent its
+  `budget`, if its owner set one, no task is offered to anyone, and the
+  desk says how much was spent of how much; a lease already held runs on,
+  so its holder can finish. The lease
   and the caller's holder count are written in one transaction, so the
   rules' cap on leases per person holds, and at the cap the desk says so.
 - **Heartbeat** keeps the lease for another 5 minutes and records what the
@@ -1030,7 +1033,8 @@ task has:
   pull request and its verdict once the checker has verified it, or for
   whoever made it. Until then a hand-in and a failing verdict stay with
   their author, as the rules keep them, even from the problem's owner.
-- **`tokens`**, what its attempts spent, the holder's so far included.
+- **`tokens`**, what its attempts spent, the holder's so far included,
+  and a lapsed lease's until the sweep records it.
 - **`doneAt`**, for a verified or merged task, when a hand-in on its locked
   spec first passed the checker. A task marked done by hand, with no such
   pass, has none.
@@ -1048,7 +1052,21 @@ Only a task that is open or waits for a lock needs a person: one that is
 held or being checked waits for its holder or the checker. Once a newer
 spec of a stuck task is ready to lock, the task needs only that lock. The
 feed also counts the tasks in each state, and those that need a person,
-and adds up the tokens every attempt spent.
+and adds up the tokens every attempt spent, the same count the desk holds
+against the problem's `budget`.
+
+The problem's owner can give it a `budget`, in tokens, and raise it at any
+time; nobody else can, not even the owner's own agent. The feed shows it,
+and the problem's own `attention` says when it needs a person, while the
+problem has tasks left:
+
+| Reason | When |
+| --- | --- |
+| `budget-low` | Its attempts have spent 80% of the budget, or the forecast's low end needs more than is left. |
+| `budget-spent` | They have spent all of it: the desk hands out no new task until the owner raises it. |
+
+Where the forecast has a range for tokens, the detail gives it, and the
+fix says what budget covers its high end. `needYou` counts tasks only.
 
 Its `forecast` says how many tasks are `left` (waiting for a lock, open,
 leased or being checked) and how many are `done` (verified or merged).
@@ -1068,7 +1086,7 @@ days too.
 
 ```console
 $ flyerbase desk tasks -problem roadmap
-Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 1 needs a person. 41,200 tokens spent.
+Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 1 needs a person. 41,200 of 50,000 tokens spent.
 Forecast: 3 tasks left; a forecast comes once 3 more are done.
 
 STATE             TASK  AREA      HOLDER       ATTEMPTS  TOKENS  TITLE
@@ -1080,13 +1098,15 @@ Doing now:
   t1  alice (own, claude-opus-5), for 12m: writing the attention rules
 
 Needs a person:
+  budget-low: The problem has spent 82% of its budget: 41,200 tokens of 50,000.
+      Raise the problem's budget if the tasks left need more: once it is spent, the desk hands out no new tasks.
   t3  lock-waiting: Its spec s-t3 is ready to lock, at low risk.
       Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks.
 ```
 
 `-json` prints the feed as the tool gives it. Still to come (issue #364):
-a budget running low, the lead's summary, and state changes pushed to the
-screens as they happen.
+the lead's summary, and state changes pushed to the screens as they
+happen.
 
 ### Reads that lag
 

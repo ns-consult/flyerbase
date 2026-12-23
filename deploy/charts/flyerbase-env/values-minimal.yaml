@@ -43,7 +43,8 @@ data:
   replicas: 1
 
 realtime:
-  replicas: 1
+  # Listeners are served by the data pod (flyerbase-data -realtime).
+  embedded: true
 
 storage:
   enabled: false

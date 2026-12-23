@@ -81,7 +81,10 @@ func valueToJSON(v *pb.Value, at string, types map[string]string, db string) (an
 	case *pb.Value_DoubleValue:
 		f := x.DoubleValue
 		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, fmt.Errorf("%s: NaN and Infinity do not fit in JSON", at)
+			// JSON has no NaN or Infinity: they are stored as the strings
+			// "NaN", "Infinity" and "-Infinity", typed double (ADR-0016).
+			types[at] = "double"
+			return nonFinite(f), nil
 		}
 		if f == math.Trunc(f) {
 			types[at] = "double"
@@ -163,6 +166,9 @@ func jsonToValue(v any, at string, types map[string]string, db string) *pb.Value
 		}
 	case "double":
 		if f, ok := num(v); ok {
+			return &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: f}}
+		}
+		if f, ok := parseNonFinite(v); ok {
 			return &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: f}}
 		}
 	}
@@ -265,4 +271,28 @@ func fieldSegs(p string) []string {
 		return strings.Split(p, ".")
 	}
 	return segs
+}
+
+// nonFinite spells NaN or an infinity as the Data API stores it.
+func nonFinite(f float64) string {
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case f > 0:
+		return "Infinity"
+	}
+	return "-Infinity"
+}
+
+// parseNonFinite reads nonFinite's spellings back.
+func parseNonFinite(v any) (float64, bool) {
+	switch v {
+	case "NaN":
+		return math.NaN(), true
+	case "Infinity":
+		return math.Inf(1), true
+	case "-Infinity":
+		return math.Inf(-1), true
+	}
+	return 0, false
 }

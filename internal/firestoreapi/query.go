@@ -157,8 +157,13 @@ func filter(f *pb.StructuredQuery_Filter, db string) (any, error) {
 			return fbFilter{Field: field, Op: "==", Value: nil}, nil
 		case pb.StructuredQuery_UnaryFilter_IS_NOT_NULL:
 			return fbFilter{Field: field, Op: "!=", Value: nil}, nil
+		case pb.StructuredQuery_UnaryFilter_IS_NAN:
+			// NaN is stored as the string "NaN" (see valueToJSON).
+			return fbFilter{Field: field, Op: "==", Value: "NaN"}, nil
+		case pb.StructuredQuery_UnaryFilter_IS_NOT_NAN:
+			return fbFilter{Field: field, Op: "!=", Value: "NaN"}, nil
 		}
-		return nil, status.Error(codes.Unimplemented, "NaN filters are not supported (JSON has no NaN)")
+		return nil, status.Errorf(codes.InvalidArgument, "unary operator %v", uf.GetOp())
 	}
 	return nil, status.Errorf(codes.InvalidArgument, "filter %T", f.GetFilterType())
 }

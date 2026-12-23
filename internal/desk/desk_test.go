@@ -799,6 +799,27 @@ func TestNextAfterRelease(t *testing.T) {
 	}
 }
 
+// Attempts count per task, even when two tasks lock the same spec file:
+// an attempt at one is no attempt at the other.
+func TestNextCountsAttemptsPerTask(t *testing.T) {
+	w := newWorld(t)
+	copied := specBody("p1", "t1")
+	w.spec("p1", "t3", "s-t3-copy", copied)
+	w.lock("p1", "t3", "s-t3-copy", copied, 1)
+	l := w.next(alice)
+	if l.Task != "t1" || l.SpecHash != sum(copied) {
+		t.Fatalf("alice got %+v", l)
+	}
+	if err := w.desk.Release(context.Background(), alice, "t1", WhyTooBig, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(w.desk.Data, "releases", "problem", "p1", 1)
+	w.advance(time.Second)
+	if l := w.next(bob); l.Task != "t3" || l.SpecHash != sum(copied) {
+		t.Fatalf("bob got %s on %s, want t3, which has had no attempt", l.Task, l.SpecHash)
+	}
+}
+
 func keys(m map[string][]byte) []string {
 	var out []string
 	for k := range m {

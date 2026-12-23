@@ -147,9 +147,17 @@ func TestTypeMap(t *testing.T) {
 		"unknown type":      {"op": "set", "path": "posts/ty2", "data": post("alice", "private", false), "types": map[string]any{"title": "decimal"}},
 		"bad geopoint":      {"op": "update", "path": "posts/ty", "data": map[string]any{"title": map[string]any{"latitude": 100.0, "longitude": 0.0}}, "types": map[string]any{"title": "geopoint"}},
 		"types on a delete": {"op": "delete", "path": "posts/ty", "types": map[string]any{"title": "double"}},
+		"a string double":   {"op": "update", "path": "posts/ty", "data": map[string]any{"title": "nan"}, "types": map[string]any{"title": "double"}},
 	} {
 		if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{bad}}); st != 400 {
 			t.Errorf("%s: %d %v, want 400", name, st, out)
+		}
+	}
+	// JSON has no NaN or infinities: a double spells them as strings.
+	for _, v := range []string{"NaN", "Infinity", "-Infinity"} {
+		w := map[string]any{"op": "update", "path": "posts/ty", "data": map[string]any{"title": v}, "types": map[string]any{"title": "double"}}
+		if st, out := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w}}); st != 200 {
+			t.Errorf("double %s: %d %v", v, st, out)
 		}
 	}
 }

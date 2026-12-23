@@ -20,7 +20,14 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		at := time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC)
 		st := desk.Status{Problem: in.Problem, Title: "Flyerbase \x1b[2Jroadmap", Visibility: "public", MaxAttempts: 5,
 			Counts: map[string]int{}, Tasks: []desk.TaskStatus{}, At: at}
-		if in.Problem != "pilot" {
+		switch in.Problem {
+		case "pilot":
+		case "budgeted":
+			st.Budget, st.Counts[desk.StateOpen], st.NeedYou = 50000, 1, 1
+			st.Tasks = []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen,
+				Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
+			return nil, st, nil
+		default:
 			return nil, st, nil
 		}
 		st.Tasks = []desk.TaskStatus{
@@ -40,7 +47,9 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 				st.NeedYou++
 			}
 		}
-		st.Tokens, st.Forecast = 12345, desk.Forecast{Left: 3, Done: 1, Need: 2}
+		st.Tokens, st.Budget, st.Forecast = 12345, 15000, desk.Forecast{Left: 3, Done: 1, Need: 2}
+		st.Attention = []desk.Attention{{Reason: desk.NeedsBudgetLow, Detail: "The problem has spent 82% of its \x1b[0mbudget.",
+			Fix: "Raise the problem's budget."}}
 		return nil, st, nil
 	})
 }
@@ -55,7 +64,7 @@ func TestDeskTasks(t *testing.T) {
 		t.Fatalf("call %+v", c)
 	}
 	for _, re := range []string{
-		`(?m)^Problem pilot \(Flyerbase \x{FFFD}\[2Jroadmap\): 1 waiting for a lock, 2 leased, 1 merged\. 1 needs a person\. 12,345 tokens spent\.\n` +
+		`(?m)^Problem pilot \(Flyerbase \x{FFFD}\[2Jroadmap\): 1 waiting for a lock, 2 leased, 1 merged\. 1 needs a person\. 12,345 of 15,000 tokens spent\.\n` +
 			`Forecast: 3 tasks left; a forecast comes once 2 more are done\.$`,
 		`(?m)^STATE +TASK +AREA +HOLDER +ATTEMPTS +TOKENS +TITLE$`,
 		`(?m)^leased +t1 +calc +alice \(own\) +1 +12,345 +Add \x{FFFD}\[31mdouble$`,
@@ -64,7 +73,8 @@ func TestDeskTasks(t *testing.T) {
 		`(?m)^merged +t4 +calc +- +0 +- +Square$`,
 		`(?m)^Doing now:\n  t1  alice \(own, claude-opus-5\), for 1h12m: writing \x{FFFD}\]0;owned\x{FFFD}Double\n` +
 			`  t3  agent:house \(house\), for under a minute: no word yet$`,
-		`(?m)^Needs a person:\n  t2  no-spec: Nobody has drafted a spec for it yet\.\n      Draft its spec\.$`,
+		`(?m)^Needs a person:\n  budget-low: The problem has spent 82% of its \x{FFFD}\[0mbudget\.\n      Raise the problem's budget\.\n` +
+			`  t2  no-spec: Nobody has drafted a spec for it yet\.\n      Draft its spec\.$`,
 	} {
 		if !regexp.MustCompile(re).MatchString(out) {
 			t.Fatalf("tasks don't match %s:\n%s", re, out)
@@ -78,6 +88,10 @@ func TestDeskTasks(t *testing.T) {
 	}
 	if out := w.must("tasks", "-problem", "pilot", "-guest", w.desk.URL); !strings.Contains(out, "Halve") || w.lastCall().who != "" {
 		t.Fatalf("a guest's tasks (by %q):\n%s", w.lastCall().who, out)
+	}
+	if out := w.must("tasks", "-problem", "budgeted"); !strings.HasPrefix(out, "Problem budgeted (Flyerbase \uFFFD[2Jroadmap): 1 open. 1 needs a person. 0 of 50,000 tokens spent.\n\n") ||
+		!strings.HasSuffix(out, "\n\nNeeds a person:\n  b1  lock-waiting: Its spec is ready to lock.\n") {
+		t.Fatalf("a budget with nothing spent, and a need with no fix:\n%s", out)
 	}
 	if out := w.must("tasks", "-problem", "quiet"); out != "Problem quiet has no tasks yet.\n" {
 		t.Fatalf("no tasks: %q", out)

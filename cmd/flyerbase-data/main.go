@@ -31,6 +31,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/messaging"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
+	"github.com/ns-consult/flyerbase/internal/realtime"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/storage"
@@ -92,6 +93,12 @@ func run() error {
 	sharesFile := flag.String("shares", "", "JSON file of the collections this environment shares read-only with other project environments (ADR-0019, docs/adr/0019-cross-project-sharing.md); reloaded every -shares-interval, so removing a share revokes it")
 	sharesEvery := flag.Duration("shares-interval", 10*time.Second, "how often -shares is reloaded")
 	trustHeader := flag.Bool("trust-payload-header", false, "read claims from X-Jwt-Payload without verifying them (tests and local development only)")
+	embedRealtime := flag.Bool("realtime", false, "also serve realtime listeners (GET /v1/listen, /v1/connect) from this process, as flyerbase-realtime does; for small installs (docs/install-minimal.md)")
+	rtHeartbeat := flag.Duration("heartbeat", 15*time.Second, "with -realtime: sync event interval on idle listeners")
+	rtMaxDuration := flag.Duration("max-duration", time.Hour, "with -realtime: close SSE listeners after this long so clients reconnect with a fresh token")
+	rtOrigins := flag.String("ws-origins", "", "with -realtime: comma-separated page origins (host patterns) allowed to open a WebSocket; empty allows any")
+	rtMaxTargets := flag.Int("ws-max-listeners", 100, "with -realtime: listeners per WebSocket connection")
+	rtBuffer := flag.Int("buffer", 10000, "with -realtime: recent document events kept in memory for listeners")
 	flag.Parse()
 
 	if *issuer == "" && !*trustHeader {
@@ -324,8 +331,10 @@ func run() error {
 			return fmt.Errorf("-shares: %w", err)
 		}
 	}
+	var users *liveauth.Watcher
 	if *liveRoles {
-		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
+		users = liveauth.Start(ctx, js, *project, *env, 10*time.Second)
+		api.Live = users
 	}
 	if *hibernateOn {
 		kv, err := hibernate.Ensure(ctx, js, *project, *env, *replicas)
@@ -389,10 +398,13 @@ func run() error {
 	}
 	enqueue := &tasks.API{Env: queues, Rules: api.Rules, Verifier: api.Verifier, TrustPayloadHeader: *trustHeader, Live: api.Live,
 		Source: fmt.Sprintf("//flyerbase/projects/%s/envs/%s/tasks", *project, *env)}
-	mux := http.NewServeMux()
-	enqueue.Register(mux)
-	mux.Handle("/", api.Handler())
-	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	var gw *realtime.Gateway
+	if *embedRealtime {
+		gw = realtimeGateway(api, js, scope, users, realtimeOptions{heartbeat: *rtHeartbeat, maxDuration: *rtMaxDuration,
+			origins: *rtOrigins, maxTargets: *rtMaxTargets, buffer: *rtBuffer})
+		defer gw.Close()
+	}
+	mux := dataMux(api, enqueue, gw)
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()

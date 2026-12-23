@@ -173,7 +173,7 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 
 | Doesn't work yet | Issue |
 |---|---|
-| NaN, Infinity and extreme doubles | #489 |
+| Ordering NaN and infinities among numbers, and aggregations that overflow | #489 |
 | Some error codes and validation messages | #491 |
 
 Everything else the suites cover works: documents, every value type,

@@ -174,3 +174,32 @@ func TestRulesLoader(t *testing.T) {
 		t.Fatal("unmapped types are not in the projection")
 	}
 }
+
+// A projection database lost and replaced by an empty one is rebuilt
+// from the start of the log, though the generation's durable consumer
+// already acknowledged everything.
+func TestRebuildIntoEmptyDatabase(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var last uint64
+	for i := range 20 {
+		last = write(t, e.log, event.DocumentCreated, fmt.Sprintf("posts/p%d", i), 0, map[string]any{"n": i})
+	}
+	if err := e.store.WaitFor(ctx, last, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.stop()
+	fresh := &Store{Pool: testenv.Postgres(t)}
+	if err := fresh.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run(t, &Materializer{JS: e.log.JS, Scope: scope, Store: fresh, Gen: 1})
+	if err := fresh.WaitFor(ctx, last, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = fresh.Pool.QueryRow(ctx, `SELECT count(*) FROM documents`).Scan(&n)
+	if n != 20 {
+		t.Fatalf("%d rows", n)
+	}
+}

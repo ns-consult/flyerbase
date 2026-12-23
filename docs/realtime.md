@@ -176,6 +176,14 @@ open listeners. The edge route (`deploy/gateway/env`) sends `/v1/listen` and
 the 15 s `sync` heartbeat. Scaling down closes listeners, which reconnect to
 another replica and resume, so the autoscaler scales down slowly.
 
+For small installs, `realtime.embedded: true` serves the listeners from the
+`flyerbase-data` pods instead (`flyerbase-data -realtime`, which takes this
+gateway's flags) and points the `flyerbase-realtime` Service at them, so the
+edge route and the [Firestore endpoint](firestore-api.md) need no change. The
+[minimal profile](install-minimal.md) does this. Listeners then share the data
+pods' memory and scaling: keep the separate Deployment where listeners need to
+scale on their own.
+
 ## Limits of this version
 
 - SSE listeners check the token when they open and end when it expires; a

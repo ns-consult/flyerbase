@@ -20,7 +20,8 @@ TAG=${TAG:-minimal}
 NS=fb-mini-dev
 RELEASE=mini-dev
 OUT=$ROOT/.dev/minimal
-SERVICES=(flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-rules)
+# flyerbase-data serves realtime listeners too (realtime.embedded).
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-rules)
 log() { printf '\n== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; kubectl -n $NS get pods,cluster.postgresql.cnpg.io -o wide >&2 || true; exit 1; }
 mkdir -p "$OUT"
@@ -57,8 +58,8 @@ echo "ready in $(($(date +%s) - START)) s"
 log "only the core runs"
 DEPLOYS=$(kubectl -n $NS get deploy -o jsonpath='{range .items[*]}{.metadata.name}={.spec.replicas}{"\n"}{end}' | sort | paste -sd' ')
 echo "deployments: $DEPLOYS"
-[ "$DEPLOYS" = "flyerbase-auth=1 flyerbase-data=1 flyerbase-realtime=1 flyerbase-rules=1" ] ||
-  fail "want auth, data, realtime and rules with one replica each, got: $DEPLOYS"
+[ "$DEPLOYS" = "flyerbase-auth=1 flyerbase-data=1 flyerbase-rules=1" ] ||
+  fail "want auth, data (with realtime) and rules with one replica each, got: $DEPLOYS"
 PG=$(kubectl -n $NS get cluster.postgresql.cnpg.io -o jsonpath='{.items[*].spec.instances}')
 [ "$PG" = 1 ] || fail "want one Postgres instance, got: $PG"
 PODS=$(kubectl -n $NS get pods --field-selector=status.phase=Running --no-headers | wc -l | tr -d ' ')

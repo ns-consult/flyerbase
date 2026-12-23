@@ -242,6 +242,10 @@ func TestProblems(t *testing.T) {
 		{"a member cannot change who reads it", bob, update(problem("olivia"), "visibility"), false},
 		{"the owner sets how many attempts a task gets", olivia, update(problem("olivia"), "maxAttempts"), true},
 		{"a member cannot", bob, update(problem("olivia"), "maxAttempts"), false},
+		{"the owner sets the problem's token budget", olivia, update(problem("olivia"), "budget"), true},
+		{"a member cannot raise it", bob, update(problem("olivia"), "budget"), false},
+		{"the owner's own agent cannot: only the owner spends their tokens", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "budget"), false},
+		{"nor can a house agent raise its own budget", houseAgent("house", 1), update(problem("olivia"), "budget"), false},
 
 		// Public problems: anyone reads, the same people write.
 		{"a signed-out visitor reads a public problem", guest, get(publicProblem()), true},

@@ -52,6 +52,11 @@ spec:
       serviceAccountName: {{ .Values.vectors.serviceAccount }}
       {{- end }}
       {{- include "fb.podSecurity" . | nindent 6 }}
+      {{- if and .Values.realtime.enabled .Values.realtime.embedded }}
+      # Realtime listeners are served here too: give open streams time to
+      # drain, as the realtime pods do.
+      terminationGracePeriodSeconds: 30
+      {{- end }}
       containers:
         - name: data
           image: {{ include "fb.image" $ctx }}
@@ -86,6 +91,16 @@ spec:
             - -indexes=/etc/flyerbase/indexes/indexes.json
             {{- end }}
             {{- include "fb.sharesArg" . | trim | nindent 12 }}
+            {{- if and .Values.realtime.enabled .Values.realtime.embedded }}
+            - -realtime
+            - -heartbeat={{ .Values.realtime.heartbeat }}
+            - -max-duration={{ .Values.realtime.maxDuration }}
+            - -buffer={{ .Values.realtime.buffer }}
+            - -ws-max-listeners={{ .Values.realtime.wsMaxListeners }}
+            {{- with .Values.realtime.wsOrigins }}
+            - -ws-origins={{ join "," . }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.vectors.enabled }}
             - -vectors=/etc/flyerbase/vectors/vectors.json
             - -modelgw=http://flyerbase-modelgw:8080

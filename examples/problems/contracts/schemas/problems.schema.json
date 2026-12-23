@@ -55,6 +55,12 @@
       "minimum": 1,
       "maximum": 100
     },
+    "budget": {
+      "type": "integer",
+      "description": "The tokens the problem's attempts may spend, by their holders' own counts. Once they have, the desk hands out no new tasks; leases already held run on. Unset, there is no limit.",
+      "minimum": 1,
+      "maximum": 1000000000000
+    },
     "visibility": {
       "type": "string",
       "enum": [
