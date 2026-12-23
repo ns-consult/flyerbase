@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/archive"
+	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
@@ -317,6 +318,7 @@ func run() error {
 			Eraser:    &erasure.Eraser{API: api, JS: js, Scope: scope, Shards: *shards, Archive: archStore, Prefix: *archivePrefix},
 			Map:       &erasure.Map{Store: api.Store, Governance: governance},
 			Messaging: &messaging.Env{JS: js, Project: *project, Env: *env},
+			Identity:  &auth.Directory{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure"},
 		}
 		if *erasureBucket != "" {
 			w.Storage = &storage.API{JS: js, Project: *project, Env: *env, Source: "//flyerbase/erasure",

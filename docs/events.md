@@ -57,7 +57,7 @@ of each event type by a JSON Schema in [`schemas/events/`](schemas/events/index.
   (`agent.v1.step`, `.shadowStep`, `.sessionEnded`), tool, model usage,
   budget, swarm and rollout (`rollout.v1.progressed`, `revision.v1.promoted`,
   `.rolledBack`) families have schemas: every event Flyerbase writes to a log.
-  `auth.v1.userDeleted` has none yet because nothing emits it. `function.v1.dryrun` is a function's answer to the
+  `function.v1.dryrun` is a function's answer to the
   dispatcher, not a log event: its data schema is in
   [`schemas/answers/`](schemas/answers/function.v1.dryrun.schema.json) and the
   [function conformance kit](functions.md#conformance) checks it.
