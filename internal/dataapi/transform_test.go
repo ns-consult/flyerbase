@@ -2,6 +2,7 @@ package dataapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -155,5 +156,26 @@ func TestBatchTransforms(t *testing.T) {
 	}
 	if after, _ := f.log.Head(t.Context()); after != before {
 		t.Fatal("a rejected write reached the log")
+	}
+}
+
+func TestDocumentTimes(t *testing.T) {
+	f := setup(t)
+	st, created := f.do(t, call{who: "alice", method: "PUT", path: "posts/tt", body: post("alice", "private", false)})
+	if st != 200 {
+		t.Fatalf("%d %v", st, created)
+	}
+	ev, _ := current(t, f, "posts/tt")
+	if created["updateTime"] != ev.Time.Format(time.RFC3339Nano) {
+		t.Fatalf("write result updateTime %v, event time %v", created["updateTime"], ev.Time)
+	}
+	st, updated := f.post(t, "alice", "/v1/batch", map[string]any{"writes": []any{w("update", "posts/tt", map[string]any{"title": "u"})}})
+	if st != 200 {
+		t.Fatalf("%d %v", st, updated)
+	}
+	res := updated["writes"].([]any)[0].(map[string]any)
+	st, doc := f.do(t, call{who: "alice", method: "GET", path: fmt.Sprintf("posts/tt?minVersion=%v", res["version"])})
+	if st != 200 || doc["createTime"] != created["updateTime"] || doc["updateTime"] != res["updateTime"] || doc["createTime"] == doc["updateTime"] {
+		t.Fatalf("%d %v; created %v, updated %v", st, doc, created["updateTime"], res["updateTime"])
 	}
 }

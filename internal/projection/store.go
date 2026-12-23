@@ -28,6 +28,10 @@ type Doc struct {
 	Data    map[string]any
 	Seq     uint64
 	Deleted bool
+	// CreateTime and UpdateTime are the times of the events that created
+	// and last changed the document (issue #316). CreateTime is nil when
+	// the projection started after the document was created.
+	CreateTime, UpdateTime *time.Time
 }
 
 // Store reads and writes projection tables in one Postgres schema.
@@ -81,7 +85,47 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 		return s.Switch(ctx, 1)
 	}
-	return s.migrateGroupColumn(ctx)
+	if err := s.migrateGroupColumn(ctx); err != nil {
+		return err
+	}
+	return s.migrateTimeColumns(ctx)
+}
+
+// migrateTimeColumns adds the create and update time columns to
+// generations made before them, then repoints the documents view. The
+// columns are nullable, so adding them does not rewrite the table; rows
+// get times as they are next written.
+func (s *Store) migrateTimeColumns(ctx context.Context) error {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT g.gen, g.live FROM projection_generations g
+		WHERE g.state <> 'dropping' AND to_regclass('docs_g' || g.gen) IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
+		    WHERE c.table_schema = current_schema() AND c.table_name = 'docs_g' || g.gen AND c.column_name = 'update_time')`)
+	if err != nil {
+		return err
+	}
+	type genLive struct {
+		gen  int
+		live bool
+	}
+	old, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (genLive, error) {
+		var g genLive
+		return g, r.Scan(&g.gen, &g.live)
+	})
+	if err != nil {
+		return err
+	}
+	for _, g := range old {
+		if _, err := s.Pool.Exec(ctx, fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS create_time timestamptz, ADD COLUMN IF NOT EXISTS update_time timestamptz`, Table(g.gen))); err != nil {
+			return fmt.Errorf("generation %d: %w", g.gen, err)
+		}
+		if g.live {
+			if err := s.Switch(ctx, g.gen); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // migrateGroupColumn adds the collection group column to generations made
@@ -141,6 +185,8 @@ func (s *Store) CreateGeneration(ctx context.Context, gen int) error {
 			seq        bigint NOT NULL,
 			deleted    boolean NOT NULL DEFAULT false,
 			updated_at timestamptz NOT NULL DEFAULT now(),
+			create_time timestamptz,
+			update_time timestamptz,
 			%[2]s
 		);
 		CREATE INDEX IF NOT EXISTS %[1]s_collection ON %[1]s (collection) WHERE NOT deleted;
@@ -262,8 +308,8 @@ func (s *Store) Get(ctx context.Context, docPath string) (Doc, bool, error) {
 	var d Doc
 	var raw []byte
 	var seq int64
-	err := s.Pool.QueryRow(ctx, `SELECT path, data, seq, deleted FROM documents WHERE path = $1`, docPath).
-		Scan(&d.Path, &raw, &seq, &d.Deleted)
+	err := s.Pool.QueryRow(ctx, `SELECT path, data, seq, deleted, create_time, update_time FROM documents WHERE path = $1`, docPath).
+		Scan(&d.Path, &raw, &seq, &d.Deleted, &d.CreateTime, &d.UpdateTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Doc{}, false, nil
 	}

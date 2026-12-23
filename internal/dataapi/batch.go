@@ -164,7 +164,7 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	}
 	out := CommitResult{TransactionID: txID, Writes: make([]WriteResult, len(writes))}
 	for i, w := range writes {
-		out.Writes[i] = WriteResult{Path: w.Path, Version: seqs[i], EventID: w.Event.ID, Revision: revs[i], TransformResults: results[i]}
+		out.Writes[i] = WriteResult{Path: w.Path, Version: seqs[i], EventID: w.Event.ID, Revision: revs[i], UpdateTime: w.Event.Time, TransformResults: results[i]}
 	}
 	span.SetAttributes(attribute.String("flyerbase.transaction_id", txID), attribute.Int("flyerbase.writes", len(writes)))
 	return out, nil

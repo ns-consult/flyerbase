@@ -130,6 +130,11 @@ type Doc struct {
 	Path    string         `json:"path"`
 	Data    map[string]any `json:"data"`
 	Version uint64         `json:"version"`
+	// CreateTime and UpdateTime are when the document was created and last
+	// changed: the times of those events. CreateTime is absent when it is
+	// not known (a projection started after the document was created).
+	CreateTime *time.Time `json:"createTime,omitempty"`
+	UpdateTime *time.Time `json:"updateTime,omitempty"`
 }
 
 // WriteResult is returned by every write.
@@ -138,6 +143,8 @@ type WriteResult struct {
 	Version  uint64 `json:"version"`
 	EventID  string `json:"eventId"`
 	Revision string `json:"rulesetRevision"`
+	// UpdateTime is the write's commit time, the event's time.
+	UpdateTime time.Time `json:"updateTime,omitzero"`
 	// TransformResults has each transform's result, in order: the field's
 	// new value, or null for arrayUnion and arrayRemove.
 	TransformResults []any `json:"transformResults,omitempty"`
@@ -166,7 +173,7 @@ func (a *API) Get(ctx context.Context, p Principal, docPath string, minVersion u
 	if err := a.authorize(ctx, p, "get", docPath, d.Data, nil); err != nil {
 		return Doc{}, err
 	}
-	return Doc{Path: docPath, Data: d.Data, Version: a.apiVersion(docPath, d.Seq)}, nil
+	return Doc{Path: docPath, Data: d.Data, Version: a.apiVersion(docPath, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime}, nil
 }
 
 // Create writes a new document; it fails if one exists.
@@ -239,7 +246,7 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	}
 	seq = a.apiVersion(docPath, seq)
 	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))
-	return WriteResult{Path: docPath, Version: seq, EventID: w.ev.ID, Revision: w.revision, TransformResults: w.results}, nil
+	return WriteResult{Path: docPath, Version: seq, EventID: w.ev.ID, Revision: w.revision, UpdateTime: w.ev.Time, TransformResults: w.results}, nil
 }
 
 // prepared is an authorized write, ready to append.
@@ -327,7 +334,9 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	}
 
 	// Transforms apply last, at the event's time, to the proposed document.
-	now := time.Now().UTC()
+	// Microseconds, as Postgres keeps times and Firestore reports them, so
+	// a write's result, its document and its server timestamps agree.
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	var results []any
 	if len(op.transforms) > 0 {
 		if next == nil {
@@ -559,7 +568,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	rctx := map[string]any{"limit": q.Limit}
 	for _, d := range res.Docs {
 		if filtered && a.TrustQueryFilters {
-			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq)})
+			out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime})
 			continue
 		}
 		if err := a.authorize(ctx, p, "list", d.Path, d.Data, rctx); err != nil {
@@ -574,7 +583,7 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 			slog.WarnContext(ctx, "query: rules filter returned a denied document", "path", d.Path)
 			continue
 		}
-		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq)})
+		out.Documents = append(out.Documents, Doc{Path: d.Path, Data: d.Data, Version: a.apiVersion(d.Path, d.Seq), CreateTime: d.CreateTime, UpdateTime: d.UpdateTime})
 	}
 	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(res.ReadAt)))
 	return out, nil
