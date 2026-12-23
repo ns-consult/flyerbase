@@ -91,6 +91,10 @@ jobs:
           export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
           kubectl -n fb-demo-dev get pods,cluster.postgresql.cnpg.io -o wide || true
           helm -n fb-demo-dev history demo-dev || true
+          # Did an operator restart, and why?
+          kubectl -n cnpg-system get pods -o wide || true
+          kubectl -n envoy-gateway-system get pods -o wide || true
+          kubectl -n cnpg-system logs -l app.kubernetes.io/name=cloudnative-pg --previous --tail=30 || true
           kubectl -n fb-mini-dev get pods,cluster.postgresql.cnpg.io -o wide || true
           for d in flyerbase-auth flyerbase-data flyerbase-realtime flyerbase-archiver flyerbase-rules flyerbase-storage flyerbase-dispatcher; do
             echo "--- $d"; kubectl -n fb-demo-dev logs deploy/$d --tail=80 || true
