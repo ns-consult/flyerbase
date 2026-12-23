@@ -12,7 +12,9 @@ spec:
     - type: dev.flyerbase.document.v1.updated
       subject: documents/boards/*
   delegation: { mode: self, maxHops: 10 }
-  budget: { turns: 4, toolCallsPerSession: 6, tokensPerSession: 15000 }
+  # The intro reads itself and three blurbs, claims and completes: four
+  # turns were too few when a live model read them one at a time.
+  budget: { turns: 8, toolCallsPerSession: 8, tokensPerSession: 25000 }
   tools:
     - platform: data.get
       collections: [boards]

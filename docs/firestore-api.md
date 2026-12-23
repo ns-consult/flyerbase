@@ -177,7 +177,7 @@ for `firebase@13.5.1` (2026-12-23):
 | Suite | Protocol | Passed | Failed | Pass rate |
 |---|---|---|---|---|
 | `firestore/lite` | REST | 198 | 0 | 100% |
-| `firestore` in Node | gRPC | 540 | 13 | 97.6% |
+| `firestore` in Node | gRPC | 544 | 9 | 98.4% |
 
 Tests the suite itself skips against an emulator (pipelines, and features
 the Firestore emulator lacks) aren't counted. What fails, by issue:

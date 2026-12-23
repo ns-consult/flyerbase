@@ -26,7 +26,7 @@ spec:
             - -keys=/keys
             - -config=/config/auth-config.json
             - -replicas=3
-            - -cors-origins=https://flyer-base.com,https://www.flyer-base.com
+            - -cors-origins=https://flyer-base.com,https://www.flyer-base.com,https://console.flyer-base.com
             # Stamp the calling function's revision on its writes (#280).
             - -function-revisions
           ports:

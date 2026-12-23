@@ -18,16 +18,17 @@ spec:
       path: deploy/charts/flyerbase-env
       helm:
         releaseName: demo-dev
+        # Relative to the chart, not through a `ref` source: when main moves
+        # while a sync starts, Argo CD can pin the chart and the ref to two
+        # commits, refuses to build that, and retries it for half an hour.
         valueFiles:
-          - $repo/deploy/demo/values.yaml
-          - $repo/deploy/demo/values-generated.yaml
-          - $repo/deploy/demo/values-console.yaml
+          - ../../demo/values.yaml
+          - ../../demo/values-generated.yaml
+          - ../../demo/values-console.yaml
+          - ../../demo/values-desk.yaml
     - repoURL: git@github.com:ns-consult/flyerbase.git
       targetRevision: main
       path: deploy/demo
-    - repoURL: git@github.com:ns-consult/flyerbase.git
-      targetRevision: main
-      ref: repo
   destination:
     server: https://kubernetes.default.svc
     namespace: fb-demo-dev

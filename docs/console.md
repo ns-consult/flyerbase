@@ -137,7 +137,11 @@ on the left, with lines to the tasks it planned; tasks sit in columns by
 Workers holding a task sit below it. Moving lines are work happening now:
 orange from a worker to its task, blue from a handed-in task to the
 verifier, and red from the verifier back to a task it rejected, marked
-"sent back, try 2" (the count comes from the task's `attempts`). A red
+"sent back, try 2" (the count comes from the task's `attempts`). A try that
+ended because its worker's claim lapsed never reached the verifier, so it
+says "ran out of time, try 2" and has no red line. When a run ends, by
+running out of tokens or being stopped, the tasks it left turn grey and
+striped ("Stopped"), nothing moves, and the summary says why it ended. A red
 dashed line from the orchestrator marks a task that needs you.
 
 ![The graph: orchestrator, tasks in dependency order, verifier, and a task sent back](assets/console-graph.png)
@@ -284,7 +288,16 @@ the console also passes on the shared problems desk
 ([problems.md](problems.md), "The desk") at `{url}/desk/`: its pages,
 `join.txt` and the MCP endpoint `/desk/mcp`, nothing else. Set
 `desk.publicURL` to `{url}/desk`. The desk still decides everything from the
-caller's own token; the console's session cookie is never passed on. `/desk/mcp`
+caller's own token; the console's session cookie is never passed on.
+
+The desk's pages use the console's sign-in. When an owner signs in, the console
+also swaps their ID token at the Auth API for Flyerbase tokens. It keeps the
+refresh token in an HttpOnly cookie that only `/auth/` gets, and `POST
+/auth/token` gives the pages 15-minute access tokens. For that, list the issuer
+in the Auth API's `upstreams` with the console's client id as its audience. An
+issuer may be listed once for each client.
+
+`/desk/mcp`
 takes 2 requests a second from one address (bursts of 20) and 50 a second in
 total (bursts of 200), then answers 429. The address is the last one in
 `X-Forwarded-For`, which the ingress adds. If the ingress only sees its own
@@ -296,7 +309,7 @@ later stays hidden until it is listed in `internal/console/access.go`:
 | Shown | Hidden |
 |---|---|
 | Swarms, members, budgets and spend | Task data, results, briefs, findings, check output, release notes |
-| Task topic, role, status, times, plan links, verdict, release reason | People's ids: anyone who isn't one of the swarm's agents is "a person" |
+| Task topic, role, status, times, plan links, tries, verdict, release reason | People's ids: anyone who isn't one of the swarm's agents is "a person" |
 | Sessions: agent, turns, tokens, tool counts, outcome | Session end reasons |
 | Runs: phase, task counts, tokens, budget | Run goal text and status messages |
 | Services: name, kind, ready count, state | Namespace, service messages and URLs, read errors |

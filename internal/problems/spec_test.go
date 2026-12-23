@@ -101,9 +101,10 @@ func TestLoadValid(t *testing.T) {
 
 	task := validTask()
 	task.Spec.Timeout = ""
+	task.Spec.Title = strings.Repeat("é", MaxTitle)
 	l, err = Load(writeSpec(t, task, nil))
 	if err != nil || l.Timeout != DefaultTimeout {
-		t.Fatalf("default timeout: %v, %v", l.Timeout, err)
+		t.Fatalf("default timeout and the longest title: %v, %v", l.Timeout, err)
 	}
 }
 
@@ -111,6 +112,9 @@ func TestLoadRefuses(t *testing.T) {
 	cases := map[string]func(*Task){
 		"wrong kind":              func(x *Task) { x.Kind = "Task" },
 		"bad name":                func(x *Task) { x.Metadata.Name = "Fix_Add" },
+		"title too long":          func(x *Task) { x.Spec.Title = strings.Repeat("é", MaxTitle+1) },
+		"title of two lines":      func(x *Task) { x.Spec.Title = "Add\ntwo numbers" },
+		"title with a space last": func(x *Task) { x.Spec.Title = "Add two numbers " },
 		"bad area":                func(x *Task) { x.Spec.Area = "Math Things" },
 		"no allowed paths":        func(x *Task) { x.Spec.AllowedPaths = nil },
 		"absolute allowed path":   func(x *Task) { x.Spec.AllowedPaths = []string{"/etc/**"} },

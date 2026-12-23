@@ -81,6 +81,9 @@ spec:
             {{- with .Values.desk.googleClientID }}
             - -page-google-client-id={{ . }}
             {{- end }}
+            {{- if and .Values.console.enabled .Values.console.desk .Values.console.public.url }}
+            - -page-site-auth=/auth
+            {{- end }}
             {{- with .Values.desk.publicURL }}
             - -public-url={{ . }}
             {{- end }}

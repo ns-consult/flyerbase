@@ -1,0 +1,81 @@
+name: problems publish
+
+# Puts this repository's shared problems on the public desk: every task in
+# problems/ that is new there, and every spec that changed
+# (docs/problems.md#publishing-from-ci). The desk knows this job as the
+# house agent roadmap-planner, by the token GitHub signs for a workflow on
+# main. It can add tasks and draft specs, and never locks one.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - problems/**
+      - .github/workflows/problems-publish.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: problems-publish
+
+env:
+  DESK: https://console.flyer-base.com/desk
+  AUTH: https://auth.flyer-base.com
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  desk:
+    name: is the desk up
+    if: github.repository == 'ns-consult/flyerbase' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      up: ${{ steps.desk.outputs.up }}
+    steps:
+      # While the desk is down, publishing is skipped, not failed: run this
+      # workflow again once it is back.
+      - name: Ask the desk
+        id: desk
+        run: |
+          if curl -fsS -o /dev/null --retry 3 --retry-all-errors --max-time 20 "$DESK/problems/"; then
+            echo "up=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Nothing published::The desk at $DESK doesn't answer. Run this workflow again once it does."
+          fi
+
+  publish:
+    needs: desk
+    if: needs.desk.outputs.up == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # to sign in at the Auth API
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go build -o "$RUNNER_TEMP/flyerbase" ./cmd/flyerbase
+      - name: Publish every problem's tasks
+        run: |
+          shopt -s nullglob
+          failed=0
+          for dir in problems/*/; do
+            tasks=("$dir"*/)
+            [ "${#tasks[@]}" -gt 0 ] || continue
+            problem=$(basename "$dir")
+            echo "## $problem"
+            # GitHub's token lasts a few minutes, so each problem gets its own.
+            token=$(curl -fsS --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=flyerbase-auth" | jq -er .value)
+            "$RUNNER_TEMP/flyerbase" desk publish -problem "$problem" -workload-token-file - -auth "$AUTH" -desk "$DESK" <<< "$token" || failed=1
+          done
+          exit "$failed"

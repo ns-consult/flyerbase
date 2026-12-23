@@ -108,6 +108,7 @@ func setup(t *testing.T) *env {
 	cfg := &auth.Config{
 		Upstreams: []auth.Upstream{
 			{Issuer: e.idp.srv.URL, Audience: "flyerbase-app", Kind: auth.KindUser},
+			{Issuer: e.idp.srv.URL, Audience: "flyerbase-console", Kind: auth.KindUser}, // a second client of the same issuer
 			{Issuer: e.fb.srv.URL, Audience: "acme-firebase", Kind: auth.KindUser, PreserveSubject: true},
 			{Issuer: e.cluster.srv.URL, Audience: "flyerbase-auth", Kind: auth.KindWorkload},
 		},
@@ -397,6 +398,17 @@ func TestRejectsUntrustedUpstreams(t *testing.T) {
 		"grant_type": {auth.GrantTokenExchange}, "subject_token": {user.AccessToken}, "subject_token_type": {auth.TokenTypeJWT},
 		"actor_token": {e.idp.token(t, sa1, "flyerbase-auth", nil)},
 	}, "", "")
+}
+
+// One issuer's clients share its users: the same person signs in as the
+// same Flyerbase user through either.
+func TestTwoClientsOfOneIssuer(t *testing.T) {
+	e := setup(t)
+	app := e.signIn(200, e.idp.token(t, "u1", "flyerbase-app", nil))
+	console := e.signIn(200, e.idp.token(t, "u1", "flyerbase-console", nil))
+	if a, c := principal(t, app.AccessToken), principal(t, console.AccessToken); a.ID == "" || a.ID != c.ID {
+		t.Fatalf("app user %q, console user %q", a.ID, c.ID)
+	}
 }
 
 func TestWorkloadAndAgentOwnTokens(t *testing.T) {

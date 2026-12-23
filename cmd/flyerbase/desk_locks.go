@@ -530,7 +530,7 @@ func (d *deskCLI) callAs(ctx context.Context, endpoint, token, tool string, in, 
 	switch {
 	case bt.unauthorized.Load():
 		return fmt.Errorf("the desk refused your token, which may have lapsed: get a fresh one and try again (%w)", err)
-	case err != nil && !errors.Is(err, errDeskRefused) && strings.Contains(err.Error(), "unknown tool"):
+	case tool == desk.ToolConfirm && err != nil && !errors.Is(err, errDeskRefused) && strings.Contains(err.Error(), "unknown tool"):
 		return fmt.Errorf("the desk offers %s only to a person signed in as themselves, and took this token for someone else's (%w)", tool, err)
 	}
 	return err

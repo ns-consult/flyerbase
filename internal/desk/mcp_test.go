@@ -114,7 +114,7 @@ func TestMCPToolList(t *testing.T) {
 		got[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 	}
 	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false,
-		"desk_locks": true, "desk_card": true, "desk_review_next": true, "desk_attack": false, "desk_status": true, "desk_summary": false}
+		"desk_locks": true, "desk_card": true, "desk_review_next": true, "desk_attack": false, "desk_status": true, "desk_summary": false, "desk_publish": false}
 	if len(got) != len(want) {
 		t.Fatalf("tools %v", got)
 	}
@@ -178,6 +178,40 @@ func TestMCPLocks(t *testing.T) {
 		t.Fatalf("confirmed %+v", got)
 	}
 	refused(t, connect(t, url, nil), ToolLocks, ProblemIn{Problem: "p1"}, "403")
+}
+
+// Publishing over MCP: a house agent and a person's own agent put specs on
+// the problem as themselves, a person is offered the tool too, and an
+// agent needs the scopes to read problems and draft specs.
+func TestMCPPublish(t *testing.T) {
+	w := newWorld(t)
+	url := w.mcpURL()
+	send := func(claims *caller.Claims, body string) (Published, map[string]any) {
+		t.Helper()
+		var p Published
+		must(t, connect(t, url, claims), ToolPublish, PublishIn{Problem: "p1", Spec: body, Files: testFiles()}, &p)
+		if !p.New || p.SpecHash != sum(body) {
+			t.Fatalf("published %+v", p)
+		}
+		return p, w.get("specs/" + p.Spec)
+	}
+	if p, s := send(&planning, specBody("p1", "new")); !p.NewTask || s["agent"] != "house" || s["writer"] != nil {
+		t.Fatalf("the house agent published %+v as %v", p, s)
+	}
+	if p, s := send(&bobsClaude, specBody("p1", "t2")+"# v2\n"); p.NewTask || s["writer"] != "bob" || s["agent"] != bobsClaude.Sub || s["model"] != bobsClaude.AgentRev {
+		t.Fatalf("bob's agent published %+v as %v", p, s)
+	}
+	if p, s := send(&asAlice, specBody("p1", "t2")+"# v3\n"); p.NewTask || s["writer"] != "alice" || s["agent"] != nil {
+		t.Fatalf("alice published %+v as %v", p, s)
+	}
+
+	in := PublishIn{Problem: "p1", Spec: specBody("p1", "t2") + "# v4\n", Files: testFiles()}
+	noSpec, noRead := agentClaims("house", "problems:read", "problems:plan"), agentClaims("house", "problems:spec", "problems:plan")
+	for _, c := range []*caller.Claims{&noSpec, &noRead} {
+		refused(t, connect(t, url, c), ToolPublish, in, "agent house needs the desk scope, or problems:read and problems:spec, to publish a spec")
+	}
+	refused(t, connect(t, url, nil), ToolPublish, in, "sign in")
+	refused(t, connect(t, url, &deskClaims), ToolPublish, in, "a workload caller doesn't publish specs")
 }
 
 func TestMCPGuest(t *testing.T) {

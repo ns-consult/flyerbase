@@ -218,7 +218,14 @@ function phaseState(p) {
   return "progressing";
 }
 
-function runsTable(runs, onStop) {
+// goalText is a run's goal. Visitors don't get the run's own text, so they
+// see the goal's title on the board, which the map shows them too.
+function goalText(r, board) {
+  const g = r.spec.goal.text ? null : (board || []).find((t) => t.id === "run-" + r.name);
+  return r.spec.goal.text || (g && g.topic) || "";
+}
+
+function runsTable(runs, onStop, board) {
   if (!runs.length) return el("p", { class: "empty", text: overview.launch ? "No runs yet. Launch one with a goal above, or apply a SwarmRun." : "No runs yet." });
   return el("table", { class: "runs" }, el("thead", {}, el("tr", {}, ["Run", "Goal", "Phase", "Tasks", "Sessions", "Tokens", "Started", ""].map((h) => el("th", { text: h })))),
     el("tbody", {}, runs.map((r) => {
@@ -231,7 +238,7 @@ function runsTable(runs, onStop) {
       if (stop) stop.addEventListener("click", () => onStop(r.name, stop));
       return el("tr", {},
         el("td", { class: "mono", text: r.name }),
-        el("td", {}, el("div", { text: r.spec.goal.text }), r.spec.goal.doneWhen ? el("div", { class: "muted", text: "Done when: " + r.spec.goal.doneWhen }) : null),
+        el("td", {}, el("div", { text: goalText(r, board) }), r.spec.goal.doneWhen ? el("div", { class: "muted", text: "Done when: " + r.spec.goal.doneWhen }) : null),
         el("td", {}, el("span", { class: "row" }, state(phaseState(phase)), phase + (r.spec.stop && !finalPhases.includes(phase) ? " (stopping)" : "")),
           st.reason ? el("div", { class: "muted", text: st.reason }) : null,
           st.stalls && !finalPhases.includes(phase) ? el("div", { class: "muted", text: `${st.stalls} setback${st.stalls > 1 ? "s" : ""} in a row` }) : null),
@@ -267,7 +274,7 @@ async function pageSwarm(name, taskId) {
   const spec = d.spec;
   const tmap = new TaskMap(spec);
   if (taskId) tmap.picked = taskId;
-  tmap.update(d.board);
+  tmap.update(d.board, d.runs);
   let adder = null;
   if (overview.addTasks) {
     const box = el("details", { class: "adder" }, el("summary", { class: "btn", text: "Add a task" }));
@@ -278,14 +285,14 @@ async function pageSwarm(name, taskId) {
   }
   const refreshRuns = async () => {
     const x = await get("api/swarms/" + encodeURIComponent(name));
-    main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs));
+    main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs, x.board));
   };
   const onStop = overview.launch ? async (run, btn) => {
     btn.disabled = true;
     try { await send("api/runs/" + encodeURIComponent(run) + "/stop"); await refreshRuns(); }
     catch (err) { btn.disabled = false; btn.title = err.message; }
   } : null;
-  const runsView = (runs) => { const t = runsTable(runs, onStop); if (t.tagName !== "TABLE") t.classList.add("runs-empty"); return t; };
+  const runsView = (runs, board) => { const t = runsTable(runs, onStop, board); if (t.tagName !== "TABLE") t.classList.add("runs-empty"); return t; };
   show(
     el("div", { class: "row" }, el("h1", { text: d.name }), live),
     el("p", { class: "sub", text: `${d.members.length} agents sharing board "${spec.board.collection}"` +
@@ -297,7 +304,7 @@ async function pageSwarm(name, taskId) {
     overview.launch ? el("details", { class: "starter", open: d.runs.length ? false : "open" },
       el("summary", { text: "Start a run" }), launchForm(d, refreshRuns)) : el("p", { class: "muted", text: overview.viewer && overview.viewer.canWrite === false
       ? "Only the owner can start and stop runs. You are seeing the public view." : "Launching is off in this console (console.runs.enabled)." }),
-    runsView(d.runs),
+    runsView(d.runs, d.board),
     el("div", { class: "row maptitle" }, el("h2", { text: "Map" }), adder), tmap.root,
     el("h2", { text: "Members" }), members,
     el("details", { class: "columns" }, el("summary", { text: "Board as columns, with shared notes" }), boardView(d.board)),
@@ -323,9 +330,9 @@ async function pageSwarm(name, taskId) {
   const tick = async () => {
     try {
       const x = await get("api/swarms/" + encodeURIComponent(name));
-      tmap.update(x.board);
+      tmap.update(x.board, x.runs);
       main.querySelector(".board").replaceWith(boardView(x.board));
-      main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs));
+      main.querySelector(".runs, .runs-empty")?.replaceWith(runsView(x.runs, x.board));
       main.querySelector(".split table, .split .empty")?.replaceWith(sessionsTable(x.sessions));
       const meter = main.querySelector(".meter")?.parentElement;
       if (meter) meter.replaceWith(budget(x.budget));

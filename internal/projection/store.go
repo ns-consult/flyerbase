@@ -50,7 +50,43 @@ var ErrNotCaughtUp = errors.New("projection has not caught up")
 func Table(gen int) string { return fmt.Sprintf("docs_g%d", gen) }
 
 // Migrate creates the bookkeeping tables and generation 1 if they are missing.
+//
+// Every service that uses the projection calls it when it starts, so on a new
+// or re-created database several do at once. One goes at a time: Postgres does
+// not make CREATE ... IF NOT EXISTS or CREATE OR REPLACE safe against another
+// session doing the same.
 func (s *Store) Migrate(ctx context.Context) error {
+	// A connection of its own, as migrate needs the pool's. Closing it
+	// releases the lock.
+	conn, err := pgx.ConnectConfig(ctx, s.Pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		_ = conn.Close(cctx)
+		cancel()
+	}()
+	// Asked for again and again rather than waited for in Postgres: a
+	// waiting statement holds a snapshot, which an index being built
+	// concurrently would in turn wait for.
+	for {
+		var locked bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended(current_schema() || ':projection.migrate', 0))`).Scan(&locked); err != nil {
+			return fmt.Errorf("migrate lock: %w", err)
+		}
+		if locked {
+			return s.migrate(ctx)
+		}
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (s *Store) migrate(ctx context.Context) error {
 	_, err := s.Pool.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS projection_generations (
 			gen        int PRIMARY KEY,

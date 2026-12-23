@@ -44,6 +44,7 @@ func main() {
 func run() error {
 	addr := flag.String("addr", ":8080", "listen address for the page and /healthz")
 	metricsAddr := flag.String("metrics-addr", ":9090", "listen address for /metrics, apart from the page so a public host never serves it")
+	authURL := flag.String("auth", "", "the Auth API's URL; signing in then also gives the owner's browser a short-lived Flyerbase token, for the desk's pages (with -public-url)")
 	deskURL := flag.String("desk", "", "flyerbase-desk's URL; the console then serves its pages, join.txt and MCP endpoint under /desk/")
 	natsURL := flag.String("nats", nats.DefaultURL, "NATS URL")
 	project := flag.String("project", "demo", "project")
@@ -93,7 +94,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("-session-key-file: %w", err)
 		}
-		if s.Site, err = siteauth.New(siteauth.Config{Issuer: *oidcIssuer, ClientID: *oidcClient, PublicURL: *publicURL, Owners: owners, Key: bytes.TrimSpace(key)}); err != nil {
+		if s.Site, err = siteauth.New(siteauth.Config{Issuer: *oidcIssuer, ClientID: *oidcClient, PublicURL: *publicURL, AuthURL: *authURL, Owners: owners, Key: bytes.TrimSpace(key)}); err != nil {
 			return err
 		}
 		slog.Info("sign-in on", "url", *publicURL, "issuer", *oidcIssuer, "owners", len(owners))

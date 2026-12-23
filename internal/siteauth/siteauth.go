@@ -41,8 +41,11 @@ import (
 const (
 	// SessionCookie holds a signed-in owner's session.
 	SessionCookie = "fb_site"
-	flowCookie    = "fb_site_flow"
-	flowTTL       = 10 * time.Minute
+	// tokenCookie holds the owner's Flyerbase refresh token (Config.AuthURL).
+	// It goes only to /auth/, and no page script can read it.
+	tokenCookie = "fb_site_refresh"
+	flowCookie  = "fb_site_flow"
+	flowTTL     = 10 * time.Minute
 )
 
 // Config is one page's sign-in.
@@ -59,6 +62,12 @@ type Config struct {
 	Owners []string
 	// Key signs session cookies; at least 32 bytes.
 	Key []byte
+	// AuthURL is the Auth API as the page's server reaches it. With it,
+	// signing in also signs the owner in to Flyerbase, and POST /auth/token
+	// gives the page's own scripts a short-lived token to call services
+	// with. The Auth API must list Issuer with audience ClientID as an
+	// upstream. Empty turns this off.
+	AuthURL string
 	// SessionTTL is how long a sign-in lasts. Zero means 12 hours.
 	SessionTTL time.Duration
 	// Client is for the issuer's endpoints (nil: 10 s timeout).
@@ -264,10 +273,12 @@ func (s *Site) discover(ctx context.Context) (*discovery, error) {
 	return &d, nil
 }
 
-// Handle adds /auth/login, /auth/callback and /auth/logout to mux.
+// Handle adds /auth/login, /auth/callback, /auth/token and /auth/logout to
+// mux.
 func (s *Site) Handle(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/login", s.login)
 	mux.HandleFunc("GET /auth/callback", s.callback)
+	mux.HandleFunc("POST /auth/token", s.token)
 	mux.HandleFunc("POST /auth/logout", s.logout)
 }
 
@@ -275,7 +286,18 @@ type flow struct {
 	State    string `json:"s"`
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
+	Return   string `json:"r,omitempty"`
 	Exp      int64  `json:"x"`
+}
+
+// localPath is p if it is a path on this site, and "/" for anything else,
+// so a sign-in link can't send the owner to another site.
+func localPath(p string) string {
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.Contains(p, "\\") {
+		return "/"
+	}
+	return p
 }
 
 func random() string {
@@ -293,7 +315,7 @@ func (s *Site) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sign-in is unavailable right now", http.StatusBadGateway)
 		return
 	}
-	f := flow{State: random(), Nonce: random(), Verifier: random(), Exp: s.now().Add(flowTTL).Unix()}
+	f := flow{State: random(), Nonce: random(), Verifier: random(), Return: localPath(r.URL.Query().Get("return")), Exp: s.now().Add(flowTTL).Unix()}
 	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: s.seal("flow", f), Path: "/auth/", MaxAge: int(flowTTL / time.Second),
 		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
 	sum := sha256.Sum256([]byte(f.Verifier))
@@ -328,7 +350,7 @@ func (s *Site) callback(w http.ResponseWriter, r *http.Request) {
 		s.page(w, http.StatusBadRequest, "That sign-in did not match. Try again.")
 		return
 	}
-	email, err := s.exchange(r.Context(), q.Get("code"), f)
+	email, idToken, err := s.exchange(r.Context(), q.Get("code"), f)
 	if err != nil {
 		slog.Warn("siteauth: sign-in refused", "err", err) // never the email
 		s.page(w, http.StatusUnauthorized, "Sign-in failed. Try again.")
@@ -342,14 +364,97 @@ func (s *Site) callback(w http.ResponseWriter, r *http.Request) {
 	se := session{Email: strings.ToLower(email), Exp: s.now().Add(s.cfg.SessionTTL).Unix()}
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: s.seal("session", se), Path: "/", MaxAge: int(s.cfg.SessionTTL / time.Second),
 		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, "/", http.StatusFound)
+	if s.cfg.AuthURL != "" {
+		tok, err := s.authToken(r.Context(), url.Values{"grant_type": {auth.GrantTokenExchange},
+			"subject_token": {idToken}, "subject_token_type": {auth.TokenTypeIDToken}})
+		if err != nil { // the console still works; the token endpoint says to sign in again
+			slog.Warn("siteauth: no Flyerbase token for the owner", "err", err)
+		} else {
+			s.setToken(w, tok.RefreshToken)
+		}
+	}
+	http.Redirect(w, r, localPath(f.Return), http.StatusFound)
 }
 
-// exchange trades the code for an ID token and returns its verified email.
-func (s *Site) exchange(ctx context.Context, code string, f flow) (string, error) {
+// setToken keeps the owner's refresh token, or drops it if rt is empty.
+func (s *Site) setToken(w http.ResponseWriter, rt string) {
+	age := int(s.cfg.SessionTTL / time.Second)
+	if rt == "" {
+		age = -1
+	}
+	http.SetCookie(w, &http.Cookie{Name: tokenCookie, Value: rt, Path: "/auth/", MaxAge: age,
+		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode})
+}
+
+type flyerbaseToken struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+}
+
+var errRefused = errors.New("the Auth API refused")
+
+// authToken asks the Auth API's token endpoint.
+func (s *Site) authToken(ctx context.Context, form url.Values) (*flyerbaseToken, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(s.cfg.AuthURL, "/")+"/v1/token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := s.cfg.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		return nil, fmt.Errorf("%w: %s", errRefused, resp.Status)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the Auth API: %s", resp.Status)
+	}
+	var t flyerbaseToken
+	if err := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1<<20)).Decode(&t); err != nil || t.AccessToken == "" || t.RefreshToken == "" {
+		return nil, errors.New("the Auth API: no token")
+	}
+	return &t, nil
+}
+
+// token gives the page's scripts a fresh access token for the signed-in
+// owner, never the refresh token. 204 means nobody is signed in. The
+// header, which another site's page can't send without this one's leave,
+// keeps other sites out.
+func (s *Site) token(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Header.Get("X-Flyerbase-Console") != "1" {
+		http.Error(w, "missing X-Flyerbase-Console header", http.StatusForbidden)
+		return
+	}
+	c, err := r.Cookie(tokenCookie)
+	if err != nil || s.cfg.AuthURL == "" || !s.Owner(r) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	t, err := s.authToken(r.Context(), url.Values{"grant_type": {auth.GrantRefresh}, "refresh_token": {c.Value}})
+	if errors.Is(err, errRefused) {
+		s.setToken(w, "")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err != nil {
+		slog.Warn("siteauth: refresh the owner's token", "err", err)
+		http.Error(w, "sign-in is unavailable right now", http.StatusBadGateway)
+		return
+	}
+	s.setToken(w, t.RefreshToken)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"access_token": t.AccessToken})
+}
+
+// exchange trades the code for an ID token and returns its verified email
+// and the token.
+func (s *Site) exchange(ctx context.Context, code string, f flow) (email, idToken string, err error) {
 	d, err := s.discover(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
@@ -360,42 +465,42 @@ func (s *Site) exchange(ctx context.Context, code string, f flow) (string, error
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.Token, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := s.cfg.Client.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("token endpoint: %s", resp.Status)
+		return "", "", fmt.Errorf("token endpoint: %s", resp.Status)
 	}
 	var tok struct {
 		IDToken string `json:"id_token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1<<20)).Decode(&tok); err != nil || tok.IDToken == "" {
-		return "", errors.New("token endpoint: no id_token")
+		return "", "", errors.New("token endpoint: no id_token")
 	}
 	_, claims, err := s.verifier.Verify(ctx, tok.IDToken, "user")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	// The signature is checked; read the nonce from the same token.
 	parsed, err := jwt.ParseSigned(tok.IDToken, []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256, jose.EdDSA})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var extra struct {
 		Nonce string `json:"nonce"`
 	}
 	if err := parsed.UnsafeClaimsWithoutVerification(&extra); err != nil || !hmac.Equal([]byte(extra.Nonce), []byte(f.Nonce)) {
-		return "", errors.New("nonce mismatch")
+		return "", "", errors.New("nonce mismatch")
 	}
 	if !claims.EmailVerified || claims.Email == "" {
-		return "", errors.New("email not verified")
+		return "", "", errors.New("email not verified")
 	}
-	return claims.Email, nil
+	return claims.Email, tok.IDToken, nil
 }
 
 func (s *Site) logout(w http.ResponseWriter, r *http.Request) {
@@ -403,6 +508,7 @@ func (s *Site) logout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing X-Flyerbase-Console header", http.StatusForbidden)
 		return
 	}
+	s.setToken(w, "")
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode})
 	w.WriteHeader(http.StatusNoContent)
 }
