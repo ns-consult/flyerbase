@@ -11,10 +11,11 @@ const mapStates = {
   working: "Being worked",
   checking: "Being checked",
   open: "Open",
+  halted: "Stopped",
   done: "Done",
   verified: "Verified",
 };
-const mapOrder = ["verified", "done", "checking", "working", "open", "attention"];
+const mapOrder = ["verified", "done", "checking", "working", "open", "halted", "attention"];
 
 // needsWho is who a task that needs a person is waiting on: "you" for the
 // owner, "the owner" in the public view, where nobody looking can fix it.
@@ -68,12 +69,20 @@ function pace(tasks, spec, now) {
   return mins < 90 ? `At this pace, about ${mins} min left.` : `At this pace, about ${Math.round(mins / 60)} h left.`;
 }
 
+// endedLine says which runs ended with work left on the map, and why.
+const endedWhy = { BudgetExhausted: "ran out of tokens", Stopped: "was stopped", Failed: "failed", Succeeded: "is over" };
+function endedLine(runs) {
+  if (!runs.length) return "";
+  if (runs.length > 1) return `${runs.length} runs ended with work left.`;
+  return `The run ${runs[0].name} ${endedWhy[runs[0].status.phase] || "ended"} before the rest was done.`;
+}
+
 function summaryLine(counts, total, paceText) {
   if (!total) return "No tasks on the board yet. A run's goal shows up here as soon as the lead plans it.";
   const done = counts.verified + counts.done;
   const parts = [`${done} of ${total} ${counts.verified ? "verified" : "done"}.`];
   const busy = [counts.working && `${counts.working} being worked`, counts.checking && `${counts.checking} being checked`,
-    counts.open && `${counts.open} open`].filter(Boolean);
+    counts.open && `${counts.open} open`, counts.halted && `${counts.halted} stopped`].filter(Boolean);
   if (busy.length) parts.push(busy.join(", ") + ".");
   if (counts.attention) parts.push(`${counts.attention} ${needsLine(counts.attention)}.`);
   if (paceText) parts.push(paceText);
@@ -87,6 +96,7 @@ class TaskMap {
     this.realSpec = spec;
     this.spec = spec;
     this.real = [];
+    this.runs = [];
     this.sample = null; // a SampleRun while the sample replays
     this.seen = new Map(); // task id -> state shown last
     this.picked = null;
@@ -97,12 +107,18 @@ class TaskMap {
 
   // update draws the board; while the sample replays and the board has no
   // tasks of its own, it draws the sample instead.
-  update(board) {
+  update(board, runs = this.runs) {
     this.real = board;
+    this.runs = runs || [];
     const own = board.some((t) => t.status !== "note" && !isGoal(t));
     if (this.sample && own) this.stopSample();
     if (this.sample) { this.spec = SAMPLE.spec; board = this.sample.board(); }
     else this.spec = this.realSpec;
+    // A run that ended gets no more model calls, so what it left unfinished
+    // is stopped, whatever the board still says. Its tasks carry its
+    // correlation; one added by hand later has its own and stays live.
+    this.ended = new Map(this.sample ? [] : this.runs.filter((r) => r.status && r.status.correlation && finalPhases.includes(r.status.phase))
+      .map((r) => [r.status.correlation, r]));
     const now = Date.now();
     const all = board.filter((t) => t.status !== "note");
     const goals = new Map(all.filter(isGoal).map((t) => [t.id, t]));
@@ -110,7 +126,7 @@ class TaskMap {
     const counts = Object.fromEntries(Object.keys(mapStates).map((k) => [k, 0]));
     const groups = new Map();
     for (const t of tasks) {
-      const st = mapState(t, this.spec);
+      const st = this.stateOf(t);
       counts[st]++;
       const a = areaOf(t, goals);
       if (!groups.has(a)) groups.set(a, []);
@@ -118,7 +134,7 @@ class TaskMap {
     }
     if (this.picked && !tasks.some((t) => t.id === this.picked)) this.picked = null;
     if (!this.picked) {
-      const first = tasks.find((t) => mapState(t, this.spec) === "attention") || tasks.find((t) => t.status === "claimed");
+      const first = tasks.find((t) => this.stateOf(t) === "attention") || tasks.find((t) => t.status === "claimed");
       this.picked = first ? first.id : null;
     }
 
@@ -129,9 +145,10 @@ class TaskMap {
       this.seen.set(t.id, st);
     }
 
-    const legend = el("div", { class: "legend" }, mapOrder.filter((k) => counts[k] || k !== "done").map((k) =>
+    const legend = el("div", { class: "legend" }, mapOrder.filter((k) => counts[k] || (k !== "done" && k !== "halted")).map((k) =>
       el("span", {}, el("i", { class: "sw s-" + k, "aria-hidden": "true" }), `${mapStates[k]} ${counts[k]}`)));
     const total = tasks.length;
+    const left = [...new Set(tasks.filter((t) => this.stateOf(t) === "halted").map((t) => this.ended.get(t.correlation)))];
     const finished = counts.verified + counts.done;
     const bar = el("div", { class: "mapbar", role: "img", "aria-label": `${finished} of ${total} finished` },
       mapOrder.filter((k) => counts[k]).map((k) => { const s = el("span", { class: "s-" + k }); s.style.width = (100 * counts[k] / total) + "%"; return s; }));
@@ -165,11 +182,16 @@ class TaskMap {
       this.view === "graph" ? this.graph(tasks, goals, fresh, board) : grid;
     this.root.replaceChildren(...[
       this.sample ? this.sampleBanner() : null,
-      el("p", { class: "mapsum", text: summaryLine(counts, total, pace(tasks, this.spec, now)) }),
+      el("p", { class: "mapsum", text: [summaryLine(counts, total, pace(tasks.filter((t) => !this.ended.has(t.correlation)), this.spec, now)), endedLine(left)].filter(Boolean).join(" ") }),
       total ? bar : null,
       total ? el("div", { class: "row maphead" }, toggle, legend) : null,
       el("div", { class: "mapwrap" + (this.view === "graph" ? " wide" : "") }, body, sel ? this.detail(sel) : null),
     ].filter((x) => x != null));
+  }
+
+  stateOf(t) {
+    const st = mapState(t, this.spec);
+    return ["open", "working", "checking"].includes(st) && this.ended.has(t.correlation) ? "halted" : st;
   }
 
   emptyBox() {
@@ -236,15 +258,18 @@ class TaskMap {
     const lead = this.spec.lead && this.spec.lead.agent, verifier = this.spec.verify && this.spec.verify.agent;
     const W = left + colsW + (verifier ? 200 : 20);
     const rows = Math.max(...cols.map((c) => c.length));
-    const workers = [...new Set(tasks.filter((t) => t.status === "claimed" && t.claim && t.claim.agent).map((t) => t.claim.agent))].slice(0, 8);
+    const workers = [...new Set(tasks.filter((t) => this.stateOf(t) === "working" && t.claim && t.claim.agent).map((t) => t.claim.agent))].slice(0, 8);
     // Room above the middle for the goal card over the orchestrator's.
-    const top = Math.max(20, 150 - (rows * (NH + GAP)) / 2), H = top + rows * (NH + GAP) + (workers.length ? 110 : 20);
+    const top = Math.max(20, 150 - (rows * (NH + GAP)) / 2), midY = top + (rows * (NH + GAP)) / 2;
+    // Below the tasks and the verifier's card: the lane for work sent back,
+    // then the workers.
+    const bottom = Math.max(top + rows * (NH + GAP), midY + (verifier ? 50 : 60)), H = bottom + (workers.length ? 118 : 36);
+    let lanes = 0;
     const pos = new Map();
     cols.forEach((c, ci) => {
       const y0 = top + ((rows - c.length) * (NH + GAP)) / 2;
       c.forEach((t, i) => pos.set(t.id, { x: left + ci * COLW, y: y0 + i * (NH + GAP) }));
     });
-    const midY = top + (rows * (NH + GAP)) / 2;
     const leadOut = { x: 190, y: midY };
     const ver = { x: left + colsW + 18, y: midY };
     const wpos = new Map(workers.map((w, i) => [w, { x: left + i * (COLW - 5), y: H - 70 }]));
@@ -260,28 +285,34 @@ class TaskMap {
         svg.append(c);
       }
     };
-    const box = el("div", { class: "graph" });
+    const box = el("div", { class: "graph" + (tasks.every((t) => ["verified", "done", "halted"].includes(this.stateOf(t))) ? " over" : "") });
     box.style.width = W + "px"; box.style.height = H + "px";
     const labels = [];
     for (const t of tasks) {
-      const p = pos.get(t.id), st = mapState(t, this.spec);
+      const p = pos.get(t.id), st = this.stateOf(t);
       if (!deps(t).length && lead) edge(curve(leadOut.x, leadOut.y, p.x, p.y + NH / 2), "plan");
       for (const d of deps(t)) { const q = pos.get(d); edge(curve(q.x + NW, q.y + NH / 2, p.x, p.y + NH / 2), "dep"); }
       const holder = st === "working" && t.claim && wpos.get(t.claim.agent);
       if (holder) edge(up(holder.x + NW / 2, holder.y, p.x + NW / 2, p.y + NH), "work", true);
       if (st === "checking" && verifier) edge(curve(p.x + NW, p.y + NH / 2, ver.x, ver.y), "check", true);
-      // Public views drop the verdict but keep the attempts count.
-      const sentBack = verifier && (t.attempts > 0 || (t.verification && t.verification.verdict === "rejected")) && (t.status === "open" || t.status === "claimed");
-      if (sentBack) {
-        edge(`M${ver.x} ${ver.y + 40} C${ver.x - 60} ${ver.y + 120}, ${p.x + NW + 80} ${p.y + NH + 40}, ${p.x + NW} ${p.y + NH - 8}`, "back", true);
-        const l = el("div", { class: "glabel", text: `sent back, try ${(t.attempts || 1) + 1}` });
-        l.style.left = (p.x + NW - 30) + "px"; l.style.top = (p.y + NH + 2) + "px";
+      // A task on another try: the verifier sent it back only if it rejected
+      // the last one; a try can also end because its worker ran out of time.
+      if (t.attempts > 0 && (st === "open" || st === "working")) {
+        const back = verifier && t.lastTry !== "lapsed";
+        if (back) {
+          // Down from the verifier, along a lane under the tasks, and up the
+          // gap beside the task, so it crosses no card.
+          const lane = bottom + 12 + (lanes++ % 3) * 7, gx = p.x + NW + 11, ny = p.y + NH / 2, vx = ver.x + 40, r = 8;
+          edge(`M${vx} ${ver.y} V${lane - r} Q${vx} ${lane} ${vx - r} ${lane} H${gx + r} Q${gx} ${lane} ${gx} ${lane - r} V${ny + r} Q${gx} ${ny} ${p.x + NW} ${ny}`, "back", true);
+        }
+        const l = el("div", { class: "glabel" + (back ? "" : " late"), text: back ? `sent back, try ${t.attempts + 1}` : `ran out of time, try ${t.attempts + 1}` });
+        l.style.left = p.x + 6 + "px"; l.style.top = p.y - 12 + "px";
         labels.push(l);
       }
       if (st === "attention" && lead) edge(curve(leadOut.x, leadOut.y + 50, p.x, p.y + NH / 2), "attn");
     }
     const nodes = tasks.map((t) => {
-      const p = pos.get(t.id), st = mapState(t, this.spec);
+      const p = pos.get(t.id), st = this.stateOf(t);
       const b = el("button", { type: "button", class: `gnode s-${st}${fresh.has(t.id) ? " pop" : ""}${this.picked === t.id ? " on" : ""}`,
         title: `${t.topic || t.id}: ${mapStates[st]}`, "aria-pressed": this.picked === t.id ? "true" : "false", text: t.topic || t.id });
       b.style.left = p.x + "px"; b.style.top = p.y + "px"; b.style.width = NW + "px"; b.style.height = NH + "px";
@@ -293,18 +324,20 @@ class TaskMap {
       c.style.left = x + "px"; c.style.top = y + "px"; c.style.width = w + "px";
       return c;
     };
-    // Several runs can share a board: show the newest one's goal.
-    const goal = [...goals.values()].sort((a, b) => String(b.postedAt || "").localeCompare(String(a.postedAt || "")))[0];
+    // Several runs can share a board: show the newest goal that has tasks here.
+    const newest = [...goals.values()].sort((a, b) => String(b.postedAt || "").localeCompare(String(a.postedAt || "")));
+    const goal = newest.find((g) => tasks.some((t) => t.parent === g.id)) || newest[0];
     const verified = tasks.filter((t) => t.status === "verified").length;
-    const back = tasks.filter((t) => t.attempts > 0 || (t.verification && t.verification.verdict === "rejected")).length;
-    const checking = tasks.filter((t) => mapState(t, this.spec) === "checking").length;
+    const back = tasks.filter((t) => t.rejected > 0 || (t.verification && t.verification.verdict === "rejected")).length;
+    const over = tasks.every((t) => ["verified", "done", "halted"].includes(this.stateOf(t)));
+    const checking = tasks.filter((t) => this.stateOf(t) === "checking").length;
     const cards = [
       goal && card("goal", "GOAL", goal.topic || goal.id, [], 0, Math.max(0, midY - 150), 190),
       lead && card("lead", "ORCHESTRATOR", lead, [goal && goal.rounds ? `Planned ${tasks.length} tasks in ${goal.rounds} round${goal.rounds > 1 ? "s" : ""}` : `${tasks.length} tasks on the board`,
-        "Replans when work is rejected or released"], 0, midY - 50, 190),
-      verifier && card("ver", "VERIFIER", verifier, [checking ? `Checking ${checking} hand-in${checking > 1 ? "s" : ""}` : "Waiting for hand-ins",
+        over ? "Nothing left to plan" : "Replans when work is rejected or released"], 0, midY - 50, 190),
+      verifier && card("ver", "VERIFIER", verifier, [checking ? `Checking ${checking} hand-in${checking > 1 ? "s" : ""}` : over ? "Nothing left to check" : "Waiting for hand-ins",
         `${verified} passed, ${back} sent back`], ver.x, midY - 60, 170),
-      ...workers.map((w) => { const p = wpos.get(w); const on = tasks.find((t) => t.status === "claimed" && t.claim && t.claim.agent === w);
+      ...workers.map((w) => { const p = wpos.get(w); const on = tasks.find((t) => this.stateOf(t) === "working" && t.claim && t.claim.agent === w);
         return card("worker", "WORKER", w, [on ? "on " + (on.topic || on.id) : ""], p.x, p.y, NW); }),
     ].filter(Boolean);
     box.append(svg, ...cards, ...nodes, ...labels);
@@ -325,17 +358,24 @@ class TaskMap {
   }
 
   detail(t) {
-    const st = mapState(t, this.spec);
+    const st = this.stateOf(t);
     const why = attentionOf(t);
+    const run = st === "halted" && this.ended.get(t.correlation);
+    const rejected = t.rejected || 0, lapsed = (t.attempts || 0) - rejected;
+    const tries = (k) => `${k} earlier ${k > 1 ? "tries" : "try"}`;
     const fix = t.attention && t.attention.suggestedFix;
     const v = t.verification;
     const lines = [
-      t.claim && t.status === "claimed" && `${t.claim.agent} has it; lease ends ${ago(t.claim.expiresAt)}`,
-      t.attempts && `${t.attempts} earlier ${t.attempts > 1 ? "tries" : "try"} sent back by the verifier`,
+      run && `Not finished: the run ${run.name} ${endedWhy[run.status.phase] || "ended"}`,
+      // Visitors don't get the lease's end or who wrote a verdict.
+      t.claim && t.claim.agent && t.status === "claimed" && (run ? `${t.claim.agent} had it last`
+        : `${t.claim.agent} has it` + (t.claim.expiresAt ? `; lease ends ${ago(t.claim.expiresAt)}` : "")),
+      rejected > 0 && `${tries(rejected)} sent back by the verifier`,
+      lapsed > 0 && `${tries(lapsed)} ran out of time before a hand-in`,
       t.dependsOn && t.dependsOn.length && `Waits for ${t.dependsOn.map((d) => this.names.get(d) || d).join(", ")}`,
       t.brief && t.brief.boundaries && `Boundaries: ${t.brief.boundaries}`,
-      v && `${v.verdict} by ${v.agent}${v.findings ? ": " + String(v.findings).slice(0, 300) : ""}`,
-      t.release && `Released by ${t.release.agent}: ${t.release.reason}${t.release.details ? ", " + String(t.release.details).slice(0, 300) : ""}`,
+      v && v.verdict && `${v.verdict[0].toUpperCase()}${v.verdict.slice(1)}${v.agent ? " by " + v.agent : ""}${v.findings ? ": " + String(v.findings).slice(0, 300) : ""}`,
+      t.release && `Released${t.release.agent ? " by " + t.release.agent : ""}: ${t.release.reason}${t.release.details ? ", " + String(t.release.details).slice(0, 300) : ""}`,
       `Last change ${ago(t.updated)}${t.author ? ", posted by " + t.author : ""}`,
     ].filter(Boolean);
     const brief = t.brief && (t.brief.objective || t.brief.goal);

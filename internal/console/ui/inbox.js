@@ -24,7 +24,7 @@ function needsOf(d) {
     const st = r.status || {};
     if (st.phase !== "BudgetExhausted" && st.phase !== "Failed") continue;
     out.push({ kind: "run", rank: 2, title: `Run ${r.name} ${st.phase === "Failed" ? "failed" : "ran out of tokens"}`,
-      body: st.reason || r.spec.goal.text, meta: `${d.name} · started ${ago(st.startedAt || r.created)}`, href: link(), action: "See what it got done" });
+      body: st.reason || goalText(r, d.board), meta: `${d.name} · started ${ago(st.startedAt || r.created)}`, href: link(), action: "See what it got done" });
   }
   return out;
 }

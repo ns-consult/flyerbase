@@ -376,6 +376,10 @@ type Task struct {
 	// Attempts is how many earlier tries the task has had: rejected, or
 	// whose claim lapsed.
 	Attempts int `json:"attempts,omitempty"`
+	// Rejected is how many of them the verifier sent back; the others'
+	// claims lapsed. LastTry says which ended the latest one.
+	Rejected int    `json:"rejected,omitempty"`
+	LastTry  string `json:"lastTry,omitempty"`
 	// Release is why a worker handed the task back.
 	Release map[string]any `json:"release,omitempty"`
 	// Tokens is what the latest attempt spent on model calls, recorded
@@ -466,6 +470,12 @@ func boardTask(raw []byte) (Task, bool) {
 		for _, a := range l {
 			m, _ := a.(map[string]any)
 			n, _ := m["tokens"].(float64)
+			if m["lapsed"] != nil {
+				t.LastTry = "lapsed"
+			} else {
+				t.LastTry = agent.BoardRejected
+				t.Rejected++
+			}
 			t.AttemptTokens = append(t.AttemptTokens, int(n))
 		}
 	}

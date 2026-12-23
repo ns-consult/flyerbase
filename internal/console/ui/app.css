@@ -109,6 +109,7 @@ tr:last-child td { border-bottom: 0; }
 .s-checking { background: var(--accent); color: #fff; }
 .s-working { background: #f79009; color: #1d2330; }
 .s-open { background: var(--panel); color: var(--ink); border-color: var(--line); }
+.s-halted { background: repeating-linear-gradient(135deg, #d0d5dd 0 6px, #e4e7ec 6px 12px); color: #1d2330; border-color: #98a2b3; }
 .s-attention { background: var(--bad); color: #fff; }
 .legend .sw.s-open { border: 1px solid #98a2b3; }
 .tile.s-working { animation: glow 1.4s ease-out infinite; }
@@ -161,7 +162,9 @@ tr:last-child td { border-bottom: 0; }
 .gcard.worker { padding: 6px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gcard.worker div { overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 @keyframes think { from { box-shadow: 0 0 0 0 #6172f340; } to { box-shadow: 0 0 0 8px #6172f300; } }
-.glabel { position: absolute; font-size: 11px; font-weight: 600; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--panel)); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+.glabel { position: absolute; font-size: 10px; line-height: 14px; pointer-events: none; font-weight: 600; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--panel)); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+.glabel.late { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--panel)); }
+.graph.over .gcard { animation: none; }
 @media (max-width: 900px) { .mapwrap { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) {
   .tile, .mapbar span { transition: none; }

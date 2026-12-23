@@ -137,7 +137,11 @@ on the left, with lines to the tasks it planned; tasks sit in columns by
 Workers holding a task sit below it. Moving lines are work happening now:
 orange from a worker to its task, blue from a handed-in task to the
 verifier, and red from the verifier back to a task it rejected, marked
-"sent back, try 2" (the count comes from the task's `attempts`). A red
+"sent back, try 2" (the count comes from the task's `attempts`). A try that
+ended because its worker's claim lapsed never reached the verifier, so it
+says "ran out of time, try 2" and has no red line. When a run ends, by
+running out of tokens or being stopped, the tasks it left turn grey and
+striped ("Stopped"), nothing moves, and the summary says why it ended. A red
 dashed line from the orchestrator marks a task that needs you.
 
 ![The graph: orchestrator, tasks in dependency order, verifier, and a task sent back](assets/console-graph.png)
@@ -296,7 +300,7 @@ later stays hidden until it is listed in `internal/console/access.go`:
 | Shown | Hidden |
 |---|---|
 | Swarms, members, budgets and spend | Task data, results, briefs, findings, check output, release notes |
-| Task topic, role, status, times, plan links, verdict, release reason | People's ids: anyone who isn't one of the swarm's agents is "a person" |
+| Task topic, role, status, times, plan links, tries, verdict, release reason | People's ids: anyone who isn't one of the swarm's agents is "a person" |
 | Sessions: agent, turns, tokens, tool counts, outcome | Session end reasons |
 | Runs: phase, task counts, tokens, budget | Run goal text and status messages |
 | Services: name, kind, ready count, state | Namespace, service messages and URLs, read errors |
