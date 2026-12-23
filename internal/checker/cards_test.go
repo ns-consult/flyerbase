@@ -6,8 +6,10 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -459,4 +461,49 @@ func TestRepoHead(t *testing.T) {
 	if _, err := r.Head(context.Background()); err == nil {
 		t.Fatal("the head of a branch the remote doesn't have")
 	}
+}
+
+// Once a fetch returns, git does nothing more in the mirror: its
+// housekeeping, which newer versions of git run in the background, is
+// done, so nothing writes to the mirror behind a check.
+func TestRepoLeavesNoGitRunning(t *testing.T) {
+	if _, err := os.Stat("/proc/self/cwd"); err != nil {
+		t.Skip("needs /proc")
+	}
+	remote := newRemote(t, nil)
+	r := &Repo{URL: repoURL, Remote: remote, Dir: filepath.Join(t.TempDir(), "mirror")}
+	for i := range 10 {
+		writeFile(t, remote, "n.txt", strconv.Itoa(i)+"\n")
+		git(t, remote, "add", "-A")
+		git(t, remote, "commit", "-q", "-m", "n")
+		if _, err := r.Head(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if cmds := runningIn(t, r.Dir); len(cmds) > 0 {
+			t.Fatalf("still running in the mirror after fetch %d: %q", i, cmds)
+		}
+	}
+}
+
+// runningIn lists the command lines of the processes working in dir.
+func runningIn(t *testing.T, dir string) []string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwds, err := filepath.Glob("/proc/[0-9]*/cwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmds []string
+	for _, link := range cwds {
+		// A process that has ended, or another user's, has no cwd to read.
+		if cwd, err := os.Readlink(link); err != nil || cwd != dir {
+			continue
+		}
+		b, _ := os.ReadFile(filepath.Join(filepath.Dir(link), "cmdline"))
+		cmds = append(cmds, strings.TrimRight(strings.ReplaceAll(string(b), "\x00", " "), " "))
+	}
+	return cmds
 }
