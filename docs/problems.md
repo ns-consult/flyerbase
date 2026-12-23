@@ -164,6 +164,10 @@ What CI doesn't do yet:
   or the base branch changed since, run the check again before merging.
 - **A hand-in can't add a dependency.** Only the base branch's modules are
   downloaded, and the tests run with downloads off.
+- **A change to the checker is checked by the old one.** The checker is
+  built from the base branch, so a pull request that changes it, or these
+  workflows, doesn't run its own version. The pull request that added this
+  check couldn't run it at all.
 
 ## The gates
 
