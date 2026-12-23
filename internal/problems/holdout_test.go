@@ -126,11 +126,11 @@ func TestParseHoldout(t *testing.T) {
 		h := validHoldout()
 		c.edit(&h)
 		b, _ := yaml.Marshal(h)
-		if _, err := ParseHoldout("holdout.yaml", b); !errors.Is(err, ErrSpec) || !strings.Contains(err.Error(), c.want) {
+		if _, err := ParseHoldout("holdout.yaml", b); !isHoldoutError(err) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := ParseHoldout("holdout.yaml", []byte("apiVersion: x\nextra: 1\n")); !errors.Is(err, ErrSpec) {
+	if _, err := ParseHoldout("holdout.yaml", []byte("apiVersion: x\nextra: 1\n")); !isHoldoutError(err) {
 		t.Errorf("an unknown field: %v", err)
 	}
 	b, _ := yaml.Marshal(validHoldout())
@@ -250,15 +250,39 @@ func TestCheckHoldoutRefused(t *testing.T) {
 	} {
 		task := fixtureTask()
 		task.Spec.Tests.Holdout = c.pin
-		if _, err := f.tryCheck(Input{Patch: patch, Holdout: &c.h, Spec: loadTask(t, task, map[string]string{"tests/add_test.go": lockedAdd})}); !errors.Is(err, ErrSpec) || !strings.Contains(err.Error(), c.want) {
+		spec := loadTask(t, task, map[string]string{"tests/add_test.go": lockedAdd})
+		if err := spec.CheckHoldout(c.h); !isHoldoutError(err) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: CheckHoldout: %v", name, err)
+		}
+		if _, err := f.tryCheck(Input{Patch: patch, Holdout: &c.h, Spec: spec}); !isHoldoutError(err) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	if err := f.spec.CheckHoldout(h); err != nil {
+		t.Fatalf("the fixture's holdout: %v", err)
 	}
 	// A hidden test that doesn't match its pinned hash.
 	if err := os.WriteFile(filepath.Join(h.Dir, "hidden", "add_test.go"), []byte(hiddenAdd+"// changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.tryCheck(Input{Patch: patch, Holdout: &h}); !errors.Is(err, ErrSpec) || !strings.Contains(err.Error(), "but the holdout pins") {
+	if err := f.spec.CheckHoldout(h); !isHoldoutError(err) || !strings.Contains(err.Error(), "but the holdout pins") {
+		t.Errorf("a changed hidden test: CheckHoldout: %v", err)
+	}
+	if _, err := f.tryCheck(Input{Patch: patch, Holdout: &h}); !isHoldoutError(err) || !strings.Contains(err.Error(), "but the holdout pins") {
 		t.Errorf("a changed hidden test: %v", err)
 	}
+	// One that's missing.
+	if err := os.Remove(filepath.Join(h.Dir, "hidden", "add_test.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.spec.CheckHoldout(h); !isHoldoutError(err) || !strings.Contains(err.Error(), "hidden test") {
+		t.Errorf("a missing hidden test: %v", err)
+	}
+}
+
+// isHoldoutError reports whether err is a HoldoutError and so an ErrSpec,
+// whose text a contributor mustn't see.
+func isHoldoutError(err error) bool {
+	var he *HoldoutError
+	return errors.As(err, &he) && errors.Is(err, ErrSpec)
 }

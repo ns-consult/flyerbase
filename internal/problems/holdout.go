@@ -44,6 +44,19 @@ type HoldoutSpec struct {
 	Tests []PackageTests `json:"tests"`
 }
 
+// HoldoutError is a holdout that can't be used: its file doesn't load, it
+// doesn't fit the spec, or a hidden test isn't what it pins. It is an
+// ErrSpec too. What it says can name the hidden tests, so it is for the
+// holdout's writers, never for a contributor whose hand-in it was to judge.
+type HoldoutError struct{ Err error }
+
+func (e *HoldoutError) Error() string { return e.Err.Error() }
+func (e *HoldoutError) Unwrap() error { return e.Err }
+
+func holdoutError(format string, args ...any) error {
+	return &HoldoutError{Err: fmt.Errorf(format, args...)}
+}
+
 // LoadedHoldout is a holdout read from a file and validated.
 type LoadedHoldout struct {
 	Holdout
@@ -100,12 +113,12 @@ func LoadHoldout(file string) (LoadedHoldout, error) {
 func ParseHoldout(file string, b []byte) (LoadedHoldout, error) {
 	var h Holdout
 	if err := yaml.UnmarshalStrict(b, &h); err != nil {
-		return LoadedHoldout{}, fmt.Errorf("%w %s: %w", ErrSpec, file, err)
+		return LoadedHoldout{}, holdoutError("%w %s: %w", ErrSpec, file, err)
 	}
 	sum := sha256.Sum256(b)
 	l := LoadedHoldout{Holdout: h, File: file, Dir: filepath.Dir(file), SHA256: hex.EncodeToString(sum[:])}
 	if err := l.validate(); err != nil {
-		return LoadedHoldout{}, fmt.Errorf("%w %s: %w", ErrSpec, file, err)
+		return LoadedHoldout{}, holdoutError("%w %s: %w", ErrSpec, file, err)
 	}
 	return l, nil
 }
@@ -155,16 +168,28 @@ func (h *LoadedHoldout) validate() error {
 	return nil
 }
 
+// CheckHoldout checks what a check does before it runs anything with the
+// holdout: that the spec pins it, that it is for the spec's task and puts
+// its files only where no hand-in may write, and that its hidden tests are
+// the ones it pins. Its errors are HoldoutErrors.
+func (l Loaded) CheckHoldout(h LoadedHoldout) error {
+	if err := l.holds(h); err != nil {
+		return err
+	}
+	_, err := h.files()
+	return err
+}
+
 // holds checks that the spec pins this holdout, which is for its task and
 // puts its files only where no hand-in may write.
 func (l Loaded) holds(h LoadedHoldout) error {
 	switch pin := l.Spec.Tests.Holdout; {
 	case pin == "":
-		return fmt.Errorf("%w %s: the spec pins no holdout, so it can't be checked with %s", ErrSpec, l.File, h.File)
+		return holdoutError("%w %s: the spec pins no holdout, so it can't be checked with %s", ErrSpec, l.File, h.File)
 	case pin != h.SHA256:
-		return fmt.Errorf("%w %s: the spec pins holdout %.12s, not %s (%.12s)", ErrSpec, l.File, pin, h.File, h.SHA256)
+		return holdoutError("%w %s: the spec pins holdout %.12s, not %s (%.12s)", ErrSpec, l.File, pin, h.File, h.SHA256)
 	case h.Metadata.Name != l.Metadata.Name:
-		return fmt.Errorf("%w %s: holdout %s is for task %s, not %s", ErrSpec, l.File, h.File, h.Metadata.Name, l.Metadata.Name)
+		return holdoutError("%w %s: holdout %s is for task %s, not %s", ErrSpec, l.File, h.File, h.Metadata.Name, l.Metadata.Name)
 	}
 	locked := map[string]bool{}
 	for _, f := range l.Spec.Tests.Files {
@@ -172,10 +197,10 @@ func (l Loaded) holds(h LoadedHoldout) error {
 	}
 	for _, f := range h.Spec.Files {
 		if locked[f.Path] {
-			return fmt.Errorf("%w %s: holdout file %s is a locked test's path too", ErrSpec, h.File, f.Path)
+			return holdoutError("%w %s: holdout file %s is a locked test's path too", ErrSpec, h.File, f.Path)
 		}
 		if !l.Protected(f.Path) {
-			return fmt.Errorf("%w %s: holdout file %s is a path a hand-in may change: make it a _test.go file or test data", ErrSpec, h.File, f.Path)
+			return holdoutError("%w %s: holdout file %s is a path a hand-in may change: make it a _test.go file or test data", ErrSpec, h.File, f.Path)
 		}
 	}
 	return nil
@@ -187,11 +212,11 @@ func (h LoadedHoldout) files() ([][]byte, error) {
 	for _, f := range h.Spec.Files {
 		b, err := os.ReadFile(filepath.Join(h.Dir, filepath.FromSlash(f.Source)))
 		if err != nil {
-			return nil, fmt.Errorf("%w %s: hidden test: %w", ErrSpec, h.File, err)
+			return nil, holdoutError("%w %s: hidden test: %w", ErrSpec, h.File, err)
 		}
 		sum := sha256.Sum256(b)
 		if got := hex.EncodeToString(sum[:]); got != f.SHA256 {
-			return nil, fmt.Errorf("%w %s: hidden test %s has sha256 %s, but the holdout pins %s", ErrSpec, h.File, f.Source, got, f.SHA256)
+			return nil, holdoutError("%w %s: hidden test %s has sha256 %s, but the holdout pins %s", ErrSpec, h.File, f.Source, got, f.SHA256)
 		}
 		bodies = append(bodies, b)
 	}
