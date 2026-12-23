@@ -17,7 +17,7 @@ spec:
     - id: database
       text: The SQL compares with the list's other values only, and a list of nulls alone still compiles.
       tests: [TestNullInListsSQL]
-  base: 3f46b8ef76df444e87982f7c2962438f1768353e
+  base: d9cfe451dcc2db79d4875d4caba23052b7307e7a
   allowedPaths:
   - internal/query/*.go
   tests:
