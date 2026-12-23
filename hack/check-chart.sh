@@ -135,6 +135,26 @@ grep -qF 'runtimeClassName: gvisor' <<<"$SBX" || { echo "sandbox pods lack runti
 if render -f "$ROOT/hack/e2e/values.yaml" --set sandbox.enabled=true --set tools.enabled=false >/dev/null 2>&1; then
   echo "sandbox rendered without the tool proxy" >&2; exit 1
 fi
+echo "-- checker"
+CHK=(-f "$ROOT/hack/e2e/values.yaml" --set checker.enabled=true --set 'checker.problems={roadmap,docs}' --set checker.repository=https://github.com/acme/app)
+check <<<"$(render "${CHK[@]}")"
+# The e2e values turn the agents' sandbox on too, so look at the checker's own manifests.
+CK=$(render "${CHK[@]}" -s templates/checker.yaml)
+for want in '- -runner=sandbox' '- -sandbox-warm-pool=demo-dev-checker' '- -problems=roadmap,docs' '- -repository=https://github.com/acme/app' \
+  'runtimeClassName: gvisor' 'automountServiceAccountToken: false' 'egress: []' 'audience: flyerbase-auth'; do
+  grep -qF -- "$want" <<<"$CK" || { echo "checker lacks: $want" >&2; exit 1; }
+done
+[ "$(grep -cF 'readOnlyRootFilesystem: true' <<<"$CK")" = 2 ] || { echo "the checker and its executor pods need read-only roots" >&2; exit 1; }
+# Turning the checker on keeps no executor pod waiting unless warmPool says.
+pool() { awk 'BEGIN { RS = "\n---\n" } /kind: SandboxWarmPool/ && /name: demo-dev-checker\n/'; }
+grep -qF 'replicas: 0' <<<"$(pool <<<"$CK")" || { echo "the checker's warm pool isn't empty by default" >&2; exit 1; }
+grep -qF 'replicas: 2' <<<"$(render "${CHK[@]}" --set checker.warmPool=2 | pool)" || { echo "checker.warmPool not rendered" >&2; exit 1; }
+if grep -qE 'iam.gke.io|gcp-service-account' <<<"$CK"; then echo "the checker got cloud credentials" >&2; exit 1; fi
+OFF=$(render -f "$ROOT/hack/e2e/values.yaml")
+if grep -qF 'flyerbase-checker' <<<"$OFF"; then echo "checker rendered while off" >&2; exit 1; fi
+for missing in "checker.problems=null" "checker.repository="; do
+  if render "${CHK[@]}" --set "$missing" >/dev/null 2>&1; then echo "checker rendered with $missing" >&2; exit 1; fi
+done
 echo "-- shards"
 SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.shards=4 --set realtime.enabled=true --set archive.enabled=true --set archive.iceberg.enabled=true --set vectors.enabled=true \
   --set modelgw.enabled=true --set postgres.imageName=ghcr.io/cloudnative-pg/postgresql:16-standard-bookworm \

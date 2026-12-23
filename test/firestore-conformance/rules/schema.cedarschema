@@ -1,0 +1,23 @@
+// Schema for the Firebase JS SDK conformance run: every collection maps to
+// Doc (-types '*=Doc'), and open.cedar lets anyone do anything.
+entity User = { roles: Set<String> };
+entity Guest;
+entity Collection;
+entity Doc in [Collection];
+
+type RequestContext = {
+  now: datetime,
+  updateMask?: Set<String>,
+  limit?: Long,
+};
+
+action get, list appliesTo {
+  principal: [User, Guest],
+  resource: [Doc],
+  context: RequestContext,
+};
+action create, update, delete appliesTo {
+  principal: [User, Guest],
+  resource: [Doc],
+  context: RequestContext,
+};

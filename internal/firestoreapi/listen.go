@@ -37,6 +37,8 @@ type listenStream struct {
 	mu      sync.Mutex
 	readAt  uint64
 	targets map[int32]context.CancelFunc
+	// at is how far each current target is consistent with the log.
+	at map[int32]uint64
 }
 
 func (l *listenStream) send(r *pb.ListenResponse) error {
@@ -45,14 +47,30 @@ func (l *listenStream) send(r *pb.ListenResponse) error {
 	return l.st.Send(r)
 }
 
-// consistent tells the SDK that every current target is consistent at seq.
-// Read times only move forward on a stream, as the SDKs require.
-func (l *listenStream) consistent(seq uint64) error {
+// consistent records that target id is consistent with the log at seq and,
+// once every current target is at or past the stream's read time, tells
+// the SDK that they are all consistent at the lowest of their positions:
+// a snapshot across targets is then one point in the log. Read times only
+// move forward on a stream, as the SDKs require; a target behind them
+// (just added, at an older snapshot) holds them until it catches up, which
+// its progress syncs make prompt.
+func (l *listenStream) consistent(id int32, seq uint64) error {
 	l.mu.Lock()
-	if seq > l.readAt {
-		l.readAt = seq
+	if _, ok := l.targets[id]; !ok {
+		l.mu.Unlock()
+		return nil // removed while its event was on the way
 	}
-	rt := versionTime(l.readAt)
+	l.at[id] = seq
+	low := seq
+	for _, p := range l.at {
+		low = min(low, p)
+	}
+	if low < l.readAt {
+		l.mu.Unlock()
+		return nil
+	}
+	l.readAt = low
+	rt := versionTime(low)
 	l.mu.Unlock()
 	return l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
 		TargetChangeType: pb.TargetChange_NO_CHANGE, ReadTime: rt,
@@ -67,7 +85,7 @@ func targetChange(kind pb.TargetChange_TargetChangeType, id int32) *pb.ListenRes
 
 func (s *server) Listen(st pb.Firestore_ListenServer) error {
 	ctx := st.Context()
-	l := &listenStream{s: s, st: st, tok: s.fb.token(ctx), targets: map[int32]context.CancelFunc{}}
+	l := &listenStream{s: s, st: st, tok: s.fb.token(ctx), targets: map[int32]context.CancelFunc{}, at: map[int32]uint64{}}
 	defer func() {
 		l.mu.Lock()
 		for _, c := range l.targets {
@@ -92,6 +110,7 @@ func (s *server) Listen(st pb.Firestore_ListenServer) error {
 				c()
 				delete(l.targets, x.RemoveTarget)
 			}
+			delete(l.at, x.RemoveTarget)
 			l.mu.Unlock()
 			if err := l.send(targetChange(pb.TargetChange_REMOVE, x.RemoveTarget)); err != nil {
 				return err
@@ -201,7 +220,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				}}}); err != nil {
 					return err
 				}
-				return l.consistent(snap.ReadAt)
+				return l.consistent(id, snap.ReadAt)
 			case "change":
 				var c rtChange
 				if err := json.Unmarshal(ev.Data, &c); err != nil {
@@ -223,7 +242,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 						return err
 					}
 				}
-				return l.consistent(seq)
+				return l.consistent(id, seq)
 			case "sync":
 				seq, ok := eventSeq(ev.ID)
 				if !ok || seq == 0 {
@@ -243,7 +262,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				} else if err := l.tokenFor(id, token); err != nil {
 					return err
 				}
-				return l.consistent(seq)
+				return l.consistent(id, seq)
 			case "reset":
 				token = ""
 				return errReconnect
@@ -262,6 +281,9 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 		if ctx.Err() != nil {
 			return
 		}
+		l.mu.Lock()
+		delete(l.at, id)
+		l.mu.Unlock()
 		_ = l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_TargetChange{TargetChange: &pb.TargetChange{
 			TargetChangeType: pb.TargetChange_REMOVE, TargetIds: []int32{id}, Cause: status.Convert(err).Proto(),
 		}}})

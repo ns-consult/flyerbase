@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
@@ -48,7 +49,7 @@ func startPostgres(dataDir string) (url string, stop func(), err error) {
 		StartTimeout(60 * time.Second).
 		Logger(io.Discard)
 	pg := embeddedpostgres.NewDatabase(cfg)
-	if err := pg.Start(); err != nil {
+	if err := startRetrying(pg.Start, 2*time.Second); err != nil {
 		_ = os.RemoveAll(run)
 		return "", nil, fmt.Errorf("embedded postgres: %w (pass -pg to use your own Postgres)", err)
 	}
@@ -56,4 +57,29 @@ func startPostgres(dataDir string) (url string, stop func(), err error) {
 		_ = pg.Stop()
 		_ = os.RemoveAll(run)
 	}, nil
+}
+
+// startRetrying runs start, trying again up to twice when the binaries
+// download failed: Maven Central sometimes answers with an error status,
+// which the library reports as "no version found", or not at all. Other
+// failures (initdb, the port) are returned at once, so a half-written data
+// directory is never initialized twice.
+func startRetrying(start func() error, wait time.Duration) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(wait << (attempt - 1))
+		}
+		if err = start(); err == nil || !downloadFailed(err) {
+			return err
+		}
+	}
+	return err
+}
+
+func downloadFailed(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "no version found matching") ||
+		strings.Contains(msg, "unable to connect to") ||
+		strings.Contains(msg, "error fetching postgres")
 }
