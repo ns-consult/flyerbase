@@ -155,6 +155,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 		_ = conn.Close(cctx)
 		cancel()
 	}()
+	log.Debug("projection: waiting for the generation's lock", "generation", m.Gen)
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended(current_schema() || ':' || $1, 0))`, m.lockKey()); err != nil {
 		return fmt.Errorf("lock: %w", err)
 	}
@@ -169,6 +170,7 @@ func (m *Materializer) turn(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("reset consumer: %w", err)
 	}
+	log.Debug("projection: turn started", "generation", m.Gen, "delivered", delivered)
 
 	applied, _ := meter.Int64Gauge("flyerbase.projection.applied_sequence",
 		metric.WithDescription("Highest commit log sequence applied to the projection"))

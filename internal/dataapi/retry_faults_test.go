@@ -64,11 +64,12 @@ func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Dur
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
+	matLog := &lastLines{n: 20}
 	mctx, stopMat := context.WithCancel(ctx)
 	matDone := make(chan struct{})
 	go func() {
 		defer close(matDone)
-		_ = (&projection.Materializer{JS: admin, Scope: scope, Store: st, Gen: 1, Logger: slog.New(slog.DiscardHandler)}).Run(mctx)
+		_ = (&projection.Materializer{JS: admin, Scope: scope, Store: st, Gen: 1, Logger: slog.New(matLog)}).Run(mctx)
 	}()
 	t.Cleanup(func() { stopMat(); <-matDone })
 	rs, err := rules.LoadDir("../rules/testdata/ruleset")
@@ -92,6 +93,7 @@ func retriedTransactionsUnderFailures(t *testing.T, rng *rand.Rand, dur time.Dur
 			t.Fatal(err)
 		}
 	}
+	waitProjection(t, st, admin, matLog)
 
 	var txnDone, blindDone, unsettled, reruns, repeats atomic.Int64
 	// settle repeats req with its key until the outcome is known: done,

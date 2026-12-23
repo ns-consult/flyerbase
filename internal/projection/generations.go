@@ -60,12 +60,10 @@ func (s *Store) NewGeneration(ctx context.Context, state string, startSeq uint64
 	if err := s.Pool.QueryRow(ctx, `SELECT coalesce(max(gen), 0) + 1 FROM projection_generations`).Scan(&gen); err != nil {
 		return 0, err
 	}
-	if err := s.CreateGeneration(ctx, gen); err != nil {
+	if err := s.createGeneration(ctx, gen, state, startSeq, startTime); err != nil {
 		return 0, err
 	}
-	_, err := s.Pool.Exec(ctx, `UPDATE projection_generations SET state = $2, start_seq = $3, start_time = $4 WHERE gen = $1`,
-		gen, state, int64(startSeq), startTime)
-	return gen, err
+	return gen, nil
 }
 
 // MarkDropping asks the Supervisor to stop and remove a generation.
