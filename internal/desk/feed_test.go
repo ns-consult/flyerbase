@@ -166,7 +166,8 @@ func TestTrack(t *testing.T) {
 		"author": "alice", "patch": pubRepo + "/pull/1", "createdAt": stamp(w.now())}))
 	stays("alice's hand-ins that don't count")
 	w.verdict(l, h, "pass")
-	moved("the checker passes it", "t1", FeedTask{State: StateVerified, From: StateChecking, By: byChecker, At: w.logged("verdicts/" + h)})
+	moved("the checker passes it", "t1", FeedTask{State: StateVerified, From: StateChecking, By: byChecker, At: w.logged("verdicts/" + h),
+		Attention: []string{NeedsMerge}})
 	w.write(olivia, update("tasks/t1", map[string]any{"status": "done"}))
 	moved("it merges", "t1", FeedTask{State: StateMerged, From: StateVerified, At: *w.written("tasks/t1").UpdateTime})
 	w.write(olivia, update("tasks/t1", map[string]any{"title": "Double it"}))

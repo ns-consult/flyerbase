@@ -1361,13 +1361,13 @@ task has:
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
+| `merge-waiting` | A hand-in passed the checker, and its pull request hasn't merged yet. |
 
-Only a task that is open or waits for a lock needs a person: one that is
-held or being checked waits for its holder or the checker. Once a newer
-spec of a stuck task is ready to lock, the task needs only that lock. The
-feed also counts the tasks in each state, and those that need a person,
-and adds up the tokens every attempt spent, the same count the desk holds
-against the problem's `budget`.
+A task that is held or being checked needs nobody: it waits for its holder
+or the checker. Once a newer spec of a stuck task is ready to lock, the task
+needs only that lock. The feed also counts the tasks in each state, and those
+that need a person, and adds up the tokens every attempt spent, the same count
+the desk holds against the problem's `budget`.
 
 The problem's owner can give it a `budget`, in tokens, and raise it at any
 time; nobody else can, not even the owner's own agent. The feed shows it,

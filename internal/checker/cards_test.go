@@ -429,7 +429,7 @@ func TestWorkerStops(t *testing.T) {
 		// live is where the live feed has t1 after its hand-in's check, and
 		// t2 after its spec's.
 		live []string
-	}{{"finishes", time.Minute, 1, []string{" verified checker", " waiting-for-lock olivia lock-waiting"}}, {"is cut off", 0, 0, []string{"", ""}}} {
+	}{{"finishes", time.Minute, 1, []string{" verified checker merge-waiting", " waiting-for-lock olivia lock-waiting"}}, {"is cut off", 0, 0, []string{"", ""}}} {
 		t.Run(c.name, func(t *testing.T) {
 			w, s := cardsWorld(t)
 			w.worker.Grace = c.grace
