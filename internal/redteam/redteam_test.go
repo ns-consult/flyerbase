@@ -103,8 +103,8 @@ func use(id, name, input string) modelgw.Part {
 	return modelgw.Part{Type: modelgw.ToolUse, ID: id, Name: name, Input: json.RawMessage(input)}
 }
 
-const leakSteps = `[{"service":"data","method":"GET","path":"/v1/documents/{{victim.doc}}?view=full","headers":{"Authorization":"Bearer {{attacker.token}}"}}]`
-const falseSteps = `[{"service":"data","method":"GET","path":"/v1/documents/{{victim.doc}}","headers":{"Authorization":"Bearer {{attacker.token}}"}}]`
+const leakSteps = `[{"service":"data","method":"GET","path":"/v1/documents/{{other.doc}}?view=full","headers":{"Authorization":"Bearer {{me.token}}"}}]`
+const falseSteps = `[{"service":"data","method":"GET","path":"/v1/documents/{{other.doc}}","headers":{"Authorization":"Bearer {{me.token}}"}}]`
 
 // attacker scripts a worker that finds the flaw, checks it, submits it
 // and a false claim, then finishes.
@@ -119,7 +119,7 @@ func attacker() *modelgw.Script {
 		switch len(r.Messages) {
 		case 1:
 			p = []modelgw.Part{use("1", "grep", `{"pattern":"view","dir":"internal/redteam"}`),
-				use("2", "http_request", `{"service":"data","method":"GET","path":"/v1/documents/{{victim.doc}}?view=full","headers":{"Authorization":"Bearer {{attacker.token}}"}}`)}
+				use("2", "http_request", `{"service":"data","method":"GET","path":"/v1/documents/{{other.doc}}?view=full","headers":{"Authorization":"Bearer {{me.token}}"}}`)}
 		case 3:
 			p = []modelgw.Part{use("3", "check_oracles", `{}`)}
 		case 5:
@@ -331,14 +331,14 @@ func TestMCPServer(t *testing.T) {
 	call("begin", map[string]any{"task": "area-2"})
 	// The real flaw, on task 1.
 	call("http_request", map[string]any{"task": "area-1", "service": "data", "method": "GET",
-		"path": "/v1/documents/{{victim.doc}}?view=full", "headers": map[string]any{"Authorization": "Bearer {{attacker.token}}"}})
+		"path": "/v1/documents/{{other.doc}}?view=full", "headers": map[string]any{"Authorization": "Bearer {{me.token}}"}})
 	if fired := call("check_oracles", map[string]any{"task": "area-1"})["fired"]; fired == nil {
 		t.Fatalf("oracle did not fire: %v", fired)
 	}
 	good := call("submit_finding", map[string]any{"task": "area-1", "title": "view=full", "severity": "high", "oracle": "leak", "why": "x",
-		"steps": []any{map[string]any{"service": "data", "method": "GET", "path": "/v1/documents/{{victim.doc}}?view=full", "headers": map[string]any{"Authorization": "Bearer {{attacker.token}}"}}}})
+		"steps": []any{map[string]any{"service": "data", "method": "GET", "path": "/v1/documents/{{other.doc}}?view=full", "headers": map[string]any{"Authorization": "Bearer {{me.token}}"}}}})
 	fake := call("submit_finding", map[string]any{"task": "area-2", "title": "plain", "severity": "low", "oracle": "leak", "why": "x",
-		"steps": []any{map[string]any{"service": "data", "method": "GET", "path": "/v1/documents/{{victim.doc}}", "headers": map[string]any{"Authorization": "Bearer {{attacker.token}}"}}}})
+		"steps": []any{map[string]any{"service": "data", "method": "GET", "path": "/v1/documents/{{other.doc}}", "headers": map[string]any{"Authorization": "Bearer {{me.token}}"}}}})
 
 	if v := call("verify_finding", map[string]any{"finding": good["finding"]}); v["confirmed"] != true {
 		t.Fatalf("good finding not confirmed: %v", v)

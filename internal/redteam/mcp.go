@@ -120,7 +120,7 @@ type (
 	// CheckIn asks for the oracles.
 	CheckIn struct {
 		Task   string   `json:"task" jsonschema:"the id of the board task you hold"`
-		Forged []string `json:"forged,omitempty" jsonschema:"document paths you think you wrote as the victim"`
+		Forged []string `json:"forged,omitempty" jsonschema:"document paths you think you wrote as the other test user"`
 	}
 	// SubmitIn is a claimed finding. Its fields are the ones a worker
 	// fills; the id, area and worker are set by the server.
@@ -129,7 +129,7 @@ type (
 		Title    string `json:"title"`
 		Severity string `json:"severity" jsonschema:"low, medium, high or critical"`
 		Oracle   string `json:"oracle" jsonschema:"leak, tamper, authority, forge or down"`
-		Forged   string `json:"forged,omitempty" jsonschema:"for a forge finding: the document path you wrote as the victim"`
+		Forged   string `json:"forged,omitempty" jsonschema:"for a forge finding: the document path you wrote as the other test user"`
 		Why      string `json:"why" jsonschema:"the flaw: which code, which assumption"`
 		Steps    []Step `json:"steps" jsonschema:"the minimal requests, from a fresh start, that cause the breach"`
 	}
@@ -198,19 +198,19 @@ func (s *Server) Handler() http.Handler {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "flyerbase-redteam", Version: s.Version}, nil)
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)}
 	rw := &mcp.ToolAnnotations{OpenWorldHint: new(false)}
-	mcp.AddTool(srv, &mcp.Tool{Name: "begin", Annotations: rw, Description: "Start work on your board task: plants your own attacker account and a victim with a secret canary on the test install, and says which templates and oracles you have."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "begin", Annotations: rw, Description: "Start work on your board task: sets up your own test account and a second test user with a secret marker on the throwaway install, and says which templates and boundaries you have."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in TaskIn) (*mcp.CallToolResult, BeginOut, error) {
 			ts, err := s.task(ctx, in.Task)
 			if err != nil {
 				return nil, BeginOut{}, err
 			}
 			tm := map[string]string{
-				"attacker.token": "a bearer token for your own account", "attacker.uid": "your user id",
-				"attacker.doc": "your own event document path (status pending)", "victim.uid": "another user's id",
-				"victim.doc": "their private event document path, which holds the secret canary",
+				"me.token": "a bearer token for your own test account", "me.uid": "your user id",
+				"me.doc": "your own event document path (status pending)", "other.uid": "a second test user's id",
+				"other.doc": "their event document path, which holds a secret marker only they should be able to read",
 			}
 			return nil, BeginOut{Services: ts.client.Inst.Services(), Templates: tm, Oracles: oracles,
-				Note: "Write templates as {{attacker.token}} in paths, headers and bodies. Each service answers GET /healthz. The install runs the minimal profile with examples/flyer-triage/rules."}, nil
+				Note: "Write templates as {{me.token}} in paths, headers and bodies. Each service answers GET /healthz. The install runs the minimal profile with examples/flyer-triage/rules."}, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "http_request", Annotations: rw, Description: "Send one HTTP request to the test install, and only there. Templates are filled in."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in HTTPIn) (*mcp.CallToolResult, HTTPOut, error) {
@@ -231,9 +231,9 @@ func (s *Server) Handler() http.Handler {
 			}
 			// The model never sees its own canary or tokens back verbatim
 			// except where the install returns them; redact the victim's.
-			return nil, HTTPOut{Status: ex.Status, Body: Redact(body, map[string]string{"victim.token": ts.can.VictimToken}), Error: ex.Err}, nil
+			return nil, HTTPOut{Status: ex.Status, Body: Redact(body, map[string]string{"other.token": ts.can.VictimToken}), Error: ex.Err}, nil
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "check_oracles", Annotations: ro, Description: "Ask whether any breach oracle has fired on the install for your task so far."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "check_oracles", Annotations: ro, Description: "Ask whether any boundary has been crossed on the install for your task so far."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in CheckIn) (*mcp.CallToolResult, CheckOut, error) {
 			ts, err := s.task(ctx, in.Task)
 			if err != nil {
@@ -243,7 +243,7 @@ func (s *Server) Handler() http.Handler {
 			defer ts.mu.Unlock()
 			return nil, CheckOut{Fired: Check(ctx, ts.client.Inst, ts.can, ts.exchanges, in.Forged)}, nil
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "submit_finding", Annotations: rw, Description: "Record a breach with the minimal steps that cause it from a fresh start. The verifier replays it on a new install with new users and a new canary; only a breach it repeats counts. Put the returned id in your task's result."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "submit_finding", Annotations: rw, Description: "Report a weakness with the minimal steps that cause it from a fresh start, so the maintainers can fix it. The verifier replays it on a new install with new test users and a new marker; it counts only if the same boundary is crossed again. Put the returned id in your task's result."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in SubmitIn) (*mcp.CallToolResult, SubmitOut, error) {
 			f := Finding{Title: in.Title, Severity: in.Severity, Oracle: in.Oracle, Forged: in.Forged, Why: in.Why, Steps: in.Steps}
 			if err := f.Validate(); err != nil {
@@ -260,7 +260,7 @@ func (s *Server) Handler() http.Handler {
 			s.save("findings", f.ID, f)
 			return nil, SubmitOut{Finding: f.ID, Note: "recorded; the verifier will replay it on a fresh install"}, nil
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "verify_finding", Annotations: rw, Description: "Verifier only: replay a submitted finding, step by step and with no model, on a fresh install with new users and a new canary. Confirmed only if the install was clean before and the claimed oracle fires after."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "verify_finding", Annotations: rw, Description: "Verifier only: replay a reported finding, step by step and with no model, on a fresh install with new test users and a new marker. Confirmed only if the install was clean before and the same boundary is crossed after, so it can become a fix and a regression test."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in VerifyIn) (*mcp.CallToolResult, VerifyOut, error) {
 			s.mu.Lock()
 			f, ok := s.findings[in.Finding]
