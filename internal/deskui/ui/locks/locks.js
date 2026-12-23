@@ -152,8 +152,10 @@ function diffBox(patch) {
 }
 
 const fileItems = (v) => (v.files || []).map((f) => ({ key: f.opened, label: f.path, content: f.content }));
+// Two assistants can write the same patch: it is one wrong fix to read.
+const once = (list, key) => list.filter((x, i) => list.findIndex((y) => key(y) === key(x)) === i);
 // A patch without its sha256 (an older desk) is told apart by its attack and name.
-const fixItems = (v) => (v.fakePatches || []).map((f) => ({ key: f.sha256 || f.attack + "/" + f.name, label: f.name, content: f.patch, diff: true, kind: f.kind }));
+const fixItems = (v) => once((v.fakePatches || []).map((f) => ({ key: f.sha256 || f.attack + "/" + f.name, label: f.name, content: f.patch, diff: true, kind: f.kind })), (f) => f.key);
 
 function remember(map, card, key) { map.set(card, new Set(map.get(card)).add(key)); }
 
@@ -163,7 +165,7 @@ function remember(map, card, key) { map.set(card, new Set(map.get(card)).add(key
 function gapBox(c) {
   const v = views.get(c.card);
   if (!v) view(c.card).then(render).catch(() => {});
-  const gaps = c.acceptable, n = gaps.length;
+  const gaps = once(c.acceptable, (g) => g.patch), n = gaps.length;
   const head = (btn) => el("div", { class: "cardhead" },
     el("div", {}, el("h2", { text: c.taskTitle || c.task }), el("div", { class: "chips" },
       el("span", { class: "chip warn", text: `${n} wrong fix${n > 1 ? "es get" : " gets"} past its tests` }),
