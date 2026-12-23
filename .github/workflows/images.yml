@@ -57,7 +57,7 @@ jobs:
           # Pinned like the others (on :main the node kept its cached image),
           # in a file of its own so its pin can't conflict with theirs.
           - name: flyerbase-console
-            values: deploy/demo/values.yaml
+            values: deploy/demo/values-console.yaml
           - name: flyerbase-firestore
             values: deploy/charts/flyerbase-env/values.yaml
     steps:
