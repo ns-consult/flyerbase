@@ -31,6 +31,7 @@ const (
 	FindFakePasses     = "fake-passes"
 	FindSameFamily     = "same-family"
 	FindSkipsOnBase    = "skips-on-base"
+	FindNoBuildOnBase  = "no-build-on-base"
 	FindUnlistedTest   = "unlisted-test"
 	FindFakeUntested   = "fake-untested"
 	FindFakeMustPass   = "fake-passes-must-pass"
@@ -422,6 +423,7 @@ func (b baseRuns) declared(ip, name string) bool {
 func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
 	var tests []BaseTest
 	var out []Finding
+	unbuilt := map[string]bool{}
 	for _, m := range b.spec.Spec.Tests.MustPass {
 		ip := importPath(b.mod(), m.Package)
 		for _, name := range m.Tests {
@@ -439,6 +441,11 @@ func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
 				out = append(out, Finding{Kind: FindPassesOnBase, Blocks: true, Subject: subject,
 					Detail: fmt.Sprintf("%s passes on the base, so it asks for nothing new.", subject),
 					Fix:    fmt.Sprintf("Make %s check the behavior the task adds, or take it out of mustPass.", name)})
+			case rs[0] == "build-failed" && !unbuilt[ip]:
+				unbuilt[ip] = true
+				out = append(out, Finding{Kind: FindNoBuildOnBase, Subject: m.Package,
+					Detail: fmt.Sprintf("The tests of %s don't build on the base%s. That is right if the task has to add what they lack, and else no hand-in can pass.", m.Package, b.buildError(ip)),
+					Fix:    "If the task adds it, name it in the brief, so that every hand-in calls it what the tests do. If not, fix the test file."})
 			case rs[0] == "skip":
 				out = append(out, Finding{Kind: FindSkipsOnBase, Subject: subject,
 					Detail: fmt.Sprintf("%s skips on the base. A skip never counts as passing, so a hand-in can't pass it if it skips in the checker too.", subject),
@@ -447,6 +454,20 @@ func (b baseRuns) mustPass() ([]BaseTest, []Finding) {
 		}
 	}
 	return tests, out
+}
+
+// buildError is the first error of the build of ip's tests in the first
+// run, after a colon, or empty if go gave none.
+func (b baseRuns) buildError(ip string) string {
+	run := b.runs[0].run
+	if p := run.pkgs[ip]; p != nil && run.builds[p.failedBuild] != nil {
+		for line := range strings.Lines(run.builds[p.failedBuild].String()) {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+				return ": " + oneLine(line)
+			}
+		}
+	}
+	return ""
 }
 
 // others finds the tests, other than must-pass ones, that flake or fail on

@@ -303,6 +303,36 @@ func TestSpecCheckSkip(t *testing.T) {
 	}
 }
 
+// Tests that don't build on the base are pointed out once for their
+// package, with what the compiler said: they may need what the task adds,
+// or be broken.
+func TestSpecCheckNoBuild(t *testing.T) {
+	t.Parallel()
+	locked := lockedAdd + `
+func TestSum(t *testing.T) {
+	if Sum(1, 2, 3) != 6 {
+		t.Fatal("Sum(1, 2, 3) != 6")
+	}
+}
+`
+	task := mappedTask()
+	task.Spec.Tests.Files[0].SHA256 = sum(locked)
+	task.Spec.Tests.MustPass[0].Tests = []string{"TestAdd", "TestSum"}
+	task.Spec.Brief.DoneWhen[0].Tests = []string{"TestAdd", "TestSum"}
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": locked})
+	stub := f.patch(edits(map[string]string{"calc/calc.go": stubAdd + "\nfunc Sum(ns ...int) int { return 0 }\n"}))
+	card := f.specCheck(SpecInput{Runs: 2, Fakes: []Fake{{Name: "stub", Patch: stub}}})
+	if !card.Lockable || !slices.Equal(kinds(card), []string{"no-build-on-base ./calc"}) {
+		t.Fatalf("lockable %v, findings %v", card.Lockable, kinds(card))
+	}
+	if d := card.Findings[0].Detail; !strings.Contains(d, "add_test.go:") || !strings.Contains(d, ": undefined: Sum. That is right if") {
+		t.Errorf("the finding doesn't give the compiler's error: %s", d)
+	}
+	if !card.Fakes[0].Caught {
+		t.Errorf("fakes %+v", card.Fakes)
+	}
+}
+
 // A test whose result changes from run to run blocks the lock, and a
 // locked test that fails on the base but isn't must-pass is pointed out.
 func TestSpecCheckFlakyAndUnlisted(t *testing.T) {
