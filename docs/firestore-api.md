@@ -185,18 +185,25 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 | Doesn't work yet | Issue |
 |---|---|
 | A write that changes nothing still makes a new version of the document | #524 |
-| Edge cases in merges, vector ranges, and `null` in `in` lists | #530 |
+| Edge cases in merges, and `null` in the list of `in`, `not-in` and `array-contains-any` | #530 |
 
 One difference is here to stay: a string can't hold a NUL character (`\u0000`),
 which Postgres can't store. Such a write or query gets `invalid-argument`. One
 of the suite's tests writes random characters and fails when it draws a NUL.
 
-Two more differences stay, and the suite's tests for them fail:
+More differences stay, and the suite's tests for the first three fail:
 
 - An endpoint has one database (above), so documents can't be kept apart
   across two.
 - Numeric document ids from Datastore (`__id7__`) order as the strings they
   are, not as numbers before every other id.
+- `<`, `<=`, `>` and `>=` don't take a vector, an array or a map: the query
+  gets `invalid-argument`. An index holds only the start of such a value, so it
+  couldn't answer the range. `==`, `in` and `orderBy` work on them, and vectors
+  order as in Firestore.
+- Arrays order by length and then by their values, where Firestore compares the
+  values first: `[2]` comes before `[1, 2]`. Maps order by their number of
+  fields first.
 
 Everything else the suites cover works: documents, every value type,
 batches, transactions, queries with filters, ordering, limits, cursors, OR and
