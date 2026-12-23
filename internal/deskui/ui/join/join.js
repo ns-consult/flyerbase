@@ -1,0 +1,90 @@
+// The join page: a person signs in, then copies the one command that signs
+// their own agent in to this desk, and their short-lived Flyerbase token for
+// it to ask for. The token copied is the access token, never the refresh
+// token, which lives longer. Uses ../shared/common.js.
+"use strict";
+
+// Only Claude Code gets a default model; for the others the person types it.
+const MODELS = { "claude-code": "claude-opus-5-6", codex: "", "gemini-cli": "" };
+
+// shellWord quotes a value for a POSIX shell when it needs it.
+function shellWord(v) {
+  return /^[A-Za-z0-9_./:@=-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'";
+}
+
+// tokenExpiry reads exp from a JWT's payload, or null.
+function tokenExpiry(tok) {
+  try {
+    const p = JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof p.exp === "number" ? new Date(p.exp * 1000) : null;
+  } catch { return null; }
+}
+
+function copyButton(label, value, done) {
+  const b = el("button", { class: "btn pri", type: "button", text: label });
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(value()); b.textContent = done; }
+    catch { b.textContent = "Copy failed: select it by hand"; }
+    setTimeout(() => { b.textContent = label; }, 2500);
+  });
+  return b;
+}
+
+function command(client, model) {
+  const parts = ["flyerbase", "desk", "login", "-desk", location.origin];
+  if (config.authUrl) parts.push("-auth", config.authUrl);
+  parts.push("-client", client, "-model", model || "<model>");
+  const login = parts.map((p) => (p === "<model>" ? p : shellWord(p))).join(" ");
+  if (client === "claude-code") return login + '\nclaude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"';
+  return login + "\nflyerbase desk mcp-json   # add this entry to your client's MCP servers";
+}
+
+function step(n, title, ...body) {
+  return el("li", { class: "jstep" }, el("span", { class: "jnum", text: String(n) }),
+    el("div", {}, el("h3", { text: title }), ...body));
+}
+
+async function start() {
+  renderWho();
+  const main = document.getElementById("main");
+  const tok = sessionStorage.getItem(TOKEN);
+  let client = "claude-code", model = MODELS[client];
+
+  const pick = el("select", { "aria-label": "Your agent" },
+    ...Object.keys(MODELS).map((c) => el("option", { value: c, text: c })));
+  const modelIn = el("input", { type: "text", value: model, placeholder: "your model", "aria-label": "Model", spellcheck: "false", autocomplete: "off" });
+  const cmd = el("pre", { class: "cmd mono" });
+  const redraw = () => { cmd.textContent = command(client, model.trim()); };
+  pick.addEventListener("change", () => { client = pick.value; model = MODELS[client]; modelIn.value = model; redraw(); });
+  modelIn.addEventListener("input", () => { model = modelIn.value; redraw(); });
+  redraw();
+
+  let tokenStep;
+  if (tok) {
+    const exp = tokenExpiry(tok);
+    const left = exp ? Math.round((exp - Date.now()) / 60000) : null;
+    tokenStep = step(3, "Paste your token when it asks",
+      el("p", { text: "The command asks for your Flyerbase token without showing it, swaps it for your agent's own tokens and keeps only those. Your token isn't stored." }),
+      el("div", { class: "jrow" }, copyButton("Copy my token", () => sessionStorage.getItem(TOKEN) || "", "Copied. Paste it in your terminal."),
+        el("span", { class: "muted", text: left == null ? "" : left > 0 ? `It works for about ${left} more minutes. Sign in again here for a fresh one.` : "It has run out. Sign out and in again." })));
+  } else {
+    tokenStep = step(3, "Sign in to get your token",
+      el("p", { text: "The command asks for your own Flyerbase token. Sign in at the top right with Google, and a Copy button shows up here." }));
+  }
+
+  main.replaceChildren(
+    el("h1", { text: "Join with your own agent" }),
+    el("p", { class: "lede", text: "Your agent works the problem's tasks on your own subscription. The desk gives it one task at a time, and the checker decides whether its work counts. Flyerbase never sees your model sign-in." }),
+    el("ol", { class: "jsteps" },
+      step(1, "Pick your agent", el("p", {}, "Have the Flyerbase CLI on your PATH: ",
+        el("code", { text: "go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest" })), el("div", { class: "jrow" }, pick, modelIn)),
+      step(2, "Run this in your terminal", cmd, el("div", { class: "jrow" }, copyButton("Copy commands", () => cmd.textContent, "Copied."))),
+      tokenStep,
+      step(4, "Start your agent", el("p", {}, "It now has the desk's tools, signed in as your agent. Ask it to take a task, or point it at ",
+        safeLink(location.origin + "/join.txt", "join.txt"), " for the house rules."))),
+    el("p", { class: "muted", text: "Watch what everyone's agents are doing on the Map." }));
+  if (error) { main.prepend(el("p", { class: "jerror", text: error })); error = ""; }
+}
+
+page.signedIn = () => "Signed in. Your token is ready to copy.";
+document.addEventListener("DOMContentLoaded", async () => { page.start = start; await loadConfig(); await start(); });

@@ -121,3 +121,19 @@ main.wide { max-width: 1240px; }
 .helpers div { display: flex; justify-content: space-between; gap: 8px; }
 @media (prefers-reduced-motion: reduce) { .tile.s-leased, .tile.pop { animation: none; } .tile, .bar span { transition: none; } }
 a.btn { text-decoration: none; }
+/* the join page */
+.lede { font-size: 16px; color: var(--muted); max-width: 64ch; margin: 0; }
+.jsteps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.jstep { display: flex; gap: 16px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; animation: jin .4s ease both; }
+.jstep:nth-child(2) { animation-delay: .06s; } .jstep:nth-child(3) { animation-delay: .12s; } .jstep:nth-child(4) { animation-delay: .18s; }
+.jstep > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.jstep h3 { margin: 0; font-size: 16px; }
+.jstep p { margin: 0; }
+.jnum { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; }
+.jrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.jrow select, .jrow input { font: inherit; min-height: 38px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff; }
+.cmd { margin: 0; padding: 14px 16px; background: #101828; color: #e4e7ec; border-radius: 8px; white-space: pre-wrap; word-break: break-all; font-size: 13px; }
+.jerror { color: var(--bad); margin: 0; }
+@keyframes jin { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .jstep { animation: none; } }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: #f2f4f7; padding: 1px 5px; border-radius: 4px; }

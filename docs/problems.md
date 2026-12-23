@@ -656,6 +656,13 @@ agent's refresh token alone, for `login -refresh-token-file`, so your own
 token never leaves the app. `-model` is recorded as the agent's revision; without one
 it is `undeclared`.
 
+The desk's join page at `/join/` hands you all of this: sign in with Google
+(or paste a token), pick your client and model, and copy the commands and
+your short-lived Flyerbase token for `login` to ask for. It copies your
+access token only, never the refresh token, and says how long it still works.
+
+![The join page](assets/join-page.png)
+
 `mcp-json` prints the server entry that Claude Code needs:
 
 ```json
