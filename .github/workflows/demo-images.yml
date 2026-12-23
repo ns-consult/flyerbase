@@ -15,6 +15,7 @@ on:
       - "go.mod"
       - "go.sum"
       - "deploy/demo/Dockerfile"
+      - "hack/image-changed.sh"
       - ".github/workflows/demo-images.yml"
       - ".github/actions/sign-and-scan/**"
   workflow_dispatch:
@@ -43,9 +44,12 @@ jobs:
           - name: flyer-triage
             dockerfile: deploy/demo/Dockerfile
             context: .
+            commands: flyerbase-agent examples/flyer-triage/cmd/flyer-checker examples/flyer-triage/cmd/flyer-demo
+            paths: deploy/demo/Dockerfile examples/flyer-triage/agents
           - name: flyer-publisher
             dockerfile: examples/flyer-triage/functions/publisher/Dockerfile
             context: examples/flyer-triage/functions/publisher
+            paths: examples/flyer-triage/functions/publisher
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,8 +60,30 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_IMAGE_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v3
+      - uses: actions/setup-go@v7
+        if: github.event_name == 'push' && matrix.commands
+        with:
+          go-version-file: go.mod
+      # As in images.yml: a push builds only the images whose code it changed.
+      # Each new digest is a new revision of every function that runs it.
+      - name: Check that its code changed
+        id: code
+        env:
+          IMAGE: ${{ vars.GCP_IMAGE_REPOSITORY }}/${{ matrix.name }}
+          COMMANDS: ${{ matrix.commands }}
+          PATHS: ${{ matrix.paths }}
+          NAME: ${{ matrix.name }}
+        run: |
+          state=changed
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            read -ra paths <<<"$PATHS"
+            state=$(hack/image-changed.sh "$IMAGE" deploy/demo/kustomization.yaml "$COMMANDS" "${paths[@]}")
+          fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "$NAME: $state" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and push
         id: image
+        if: steps.code.outputs.state == 'changed'
         env:
           REPO: ${{ vars.GCP_IMAGE_REPOSITORY }}
           REGION: ${{ vars.GCP_REGION }}
@@ -73,6 +99,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Pushed \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Pin the digest
+        if: steps.code.outputs.state == 'changed'
         env:
           IMAGE: ${{ steps.image.outputs.image }}
           DIGEST: ${{ steps.image.outputs.digest }}
@@ -99,6 +126,7 @@ jobs:
       # After the pin, so a signing or scan problem never holds back a rollout.
       - name: Sign, attach the SBOM and scan
         id: supply
+        if: steps.code.outputs.state == 'changed'
         uses: ./.github/actions/sign-and-scan
         with:
           image: ${{ steps.image.outputs.image }}

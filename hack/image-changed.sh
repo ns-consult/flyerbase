@@ -7,8 +7,8 @@
 #   hack/image-changed.sh <image> <files> <commands> [<more paths>...]
 #
 # <image> is the repository of the image, without a tag, <files> the files
-# that pin its digest (spaces between them), and <commands> the commands
-# under cmd/ that it holds.
+# that pin its digest (spaces between them), and <commands> the Go
+# commands it holds: names under cmd/, or paths. It may be empty.
 # Anything it can't find out counts as a change.
 set -uo pipefail
 
@@ -40,10 +40,16 @@ age=$((($(date +%s) - $(git show -s --format=%ct "$built")) / 86400))
 
 root=$(git rev-parse --show-toplevel)
 targets=()
-for c in $commands; do targets+=("./cmd/$c"); done
-dirs=$(go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.Dir}}{{end}}{{end}}' "${targets[@]}") && [ -n "$dirs" ] || changed "can't list its packages"
-paths=(go.mod go.sum "$@")
-while read -r d; do paths+=("${d#"$root"/}"); done <<<"$dirs"
+for c in $commands; do
+  case $c in */*) targets+=("./$c") ;; *) targets+=("./cmd/$c") ;; esac
+done
+paths=("$@")
+if [ ${#targets[@]} -gt 0 ]; then
+  dirs=$(go list -deps -f '{{if .Module}}{{if .Module.Main}}{{.Dir}}{{end}}{{end}}' "${targets[@]}") && [ -n "$dirs" ] || changed "can't list its packages"
+  paths+=(go.mod go.sum)
+  while read -r d; do paths+=("${d#"$root"/}"); done <<<"$dirs"
+fi
+[ ${#paths[@]} -gt 0 ] || changed "it names nothing to compare"
 diff=$(git diff --name-only "$built" HEAD -- "${paths[@]}" ':(exclude)*_test.go') || changed "can't compare with $built"
 [ -z "$diff" ] || changed "since $built: $(echo "$diff" | head -5 | tr '\n' ' ')"
 echo "$name: nothing changed since $built" >&2
