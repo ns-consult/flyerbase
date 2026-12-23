@@ -24,6 +24,13 @@ rather than only on the heartbeat. A client that combines several listeners
 into one point in the log, as `flyerbase-firestore` does for a Listen
 stream's targets, needs that; most clients don't.
 
+Add `&consistency=strong` to start from a snapshot that holds every write
+committed before the listen, as a Firestore listen does, at the cost of
+waiting for the projection to apply them. Without it (`eventual`, the
+default) the snapshot is the projection as it is, and writes it had not
+applied yet arrive as changes right after it. `flyerbase-firestore` asks for
+it, so a `getDoc` through the Listen stream right after a commit sees it.
+
 Every event's `id` is a log sequence. The events are:
 
 | Event | Data |
@@ -32,7 +39,7 @@ Every event's `id` is a log sequence. The events are:
 | `change` | `{type, path, data, types, version, eventId, transactionId, newIndex, more}`. `type` is `added`, `modified` or `removed`; `data` is absent for `removed`, and `types` names the values that are not plain JSON, as on reads ([data-api.md](data-api.md#batches-and-transactions)). `newIndex` is the document's position in the view afterwards (-1 when removed). One log event can cause several changes, which share an id; all but the last carry `more: true`. Apply them together: take every changed document out of the view, then insert the others at `newIndex`, in ascending order. |
 | `sync` | `{position}`: the listener is consistent with the log up to `position`, writes it doesn't follow included. Sent on the heartbeat when the listener is idle (and with `sync=progress`, each time the log moves past it), so the client's resume token keeps up with the log. |
 | `reset` | The gateway could not keep the view (for example the projection did not catch up in time). Reconnect without a resume token to get a fresh snapshot. |
-| `expired` | The listener reached its maximum duration (`-max-duration`, one hour by default). Reconnect with a fresh token and resume. |
+| `expired` | The listener's token expired, or the listener reached its maximum duration (`-max-duration`, one hour by default), whichever came first. Reconnect with a fresh token and resume. |
 
 **Resuming.** Reconnect with `Last-Event-ID: <id>` (or `?resumeAfter=<id>`). If
 nothing the listener follows was written after that sequence, the gateway sends
@@ -66,6 +73,7 @@ error}`, for one target or the connection; the connection stays open) and
 `closed` (a target the gateway ended).
 
 If the token expires and no fresh one arrived, the gateway closes the connection
+(also for a token sent in the `Authorization` header when it connected)
 with code 4001. Anything other than JSON text closes it with 4002. A user who is
 disabled or deleted while connected is closed with 4003, and a change to their
 roles re-authorizes their listeners as a fresh token would (see
@@ -168,11 +176,20 @@ open listeners. The edge route (`deploy/gateway/env`) sends `/v1/listen` and
 the 15 s `sync` heartbeat. Scaling down closes listeners, which reconnect to
 another replica and resume, so the autoscaler scales down slowly.
 
+For small installs, `realtime.embedded: true` serves the listeners from the
+`flyerbase-data` pods instead (`flyerbase-data -realtime`, which takes this
+gateway's flags) and points the `flyerbase-realtime` Service at them, so the
+edge route and the [Firestore endpoint](firestore-api.md) need no change. The
+[minimal profile](install-minimal.md) does this. Listeners then share the data
+pods' memory and scaling: keep the separate Deployment where listeners need to
+scale on their own.
+
 ## Limits of this version
 
-- SSE listeners check the token when they open; `-max-duration` bounds how long a
-  revoked or expired token keeps a stream open. Use the WebSocket for in-band
-  refresh.
+- SSE listeners check the token when they open and end when it expires; a
+  token revoked before then keeps the stream open until it expires or
+  `-max-duration` passes, unless the user is disabled. Use the WebSocket for
+  in-band refresh.
 - A ruleset change is noticed at the next event that the listener's subjects
   carry, not at the moment of release.
 - The view lives in the gateway replica that serves the listener; a reconnect to

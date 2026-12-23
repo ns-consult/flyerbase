@@ -9,10 +9,10 @@ runs only the core:
 
 | | Defaults | Minimal profile |
 |---|---|---|
-| Services | data, rules, realtime, storage, config, dispatcher | auth, data, rules, realtime |
-| Pods | 12, plus 2 Postgres | 4, plus 1 Postgres |
-| CPU requests | 700m | 100m |
-| Memory requests | 896 Mi | 192 Mi |
+| Services | data, rules, realtime, storage, config, dispatcher | auth, data (with realtime), rules |
+| Pods | 12, plus 2 Postgres | 3, plus 1 Postgres |
+| CPU requests | 700m | 75m |
+| Memory requests | 896 Mi | 144 Mi |
 | Needs in the cluster | NATS, CloudNativePG, an S3 bucket, Knative and the Function controller (for functions), the identity stack, the rollouts service | NATS and CloudNativePG |
 
 The numbers are the chart's own requests, without Postgres. The defaults
@@ -55,7 +55,11 @@ helm upgrade --install demo-dev deploy/charts/flyerbase-env -n fb-demo-dev \
 
 `flyerbase-data`, `flyerbase-auth` and `flyerbase-realtime` serve the [Data
 API](data-api.md), the [Auth API](auth-api.md) and [realtime
-listeners](realtime.md) on port 8080. Put them behind your ingress, or
+listeners](realtime.md) on port 8080. In this profile the data pod serves the
+listeners too (`realtime.embedded`, which runs `flyerbase-data -realtime`), and
+the `flyerbase-realtime` Service points at it, so routes keep working. Open
+listeners then use the data pod's memory: about 8 KB each plus the shared
+event buffer (`realtime.buffer`). Put them behind your ingress, or
 `kubectl port-forward` them to try it. The Auth API's issuer defaults to its
 in-cluster URL: set `auth.issuer` to its public URL once clients reach it
 from outside, and sign-in providers in `auth.config`
@@ -72,14 +76,16 @@ README](../deploy/charts/flyerbase-env/README.md) for all of them.
 - Functions and triggers: `dispatcher.enabled=true`, with Knative and the
   Function controller installed ([functions](functions.md)).
 - History and erasure: `archive.enabled=true` ([archive](archive.md)).
-- High availability: raise `data.replicas`, `rules.replicas`,
-  `realtime.replicas` and `postgres.instances` to 2 or more, and use
-  `nats.replicas: 3` with a 3-server NATS.
+- Listeners in their own pods, to scale them apart from the Data API:
+  `realtime.embedded=false` ([scaling](realtime.md#scaling)).
+- High availability: raise `data.replicas`, `rules.replicas` and
+  `postgres.instances` to 2 or more (and `realtime.replicas` when listeners
+  are not embedded), and use `nats.replicas: 3` with a 3-server NATS.
 
 ## How it is tested
 
 `make dev-up && make minimal` ([`hack/minimal.sh`](../hack/minimal.sh))
-installs the profile on the kind dev cluster, checks that only those four
+installs the profile on the kind dev cluster, checks that only those three
 services run with one replica each, then signs in, writes, reads back and
 sees the write on a listener. CI runs it after the upgrade test, and
 `hack/check-chart.sh` checks what the profile renders on every chart change.

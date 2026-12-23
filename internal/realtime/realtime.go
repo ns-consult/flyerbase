@@ -180,7 +180,7 @@ func (g *Gateway) Handler() http.Handler {
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	p, err := g.API.Authenticate(r)
+	p, exp, err := g.API.AuthenticateExpires(r)
 	if err != nil {
 		dataapi.WriteError(w, err)
 		return
@@ -198,6 +198,20 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.progressSync = qs.Get("sync") == "progress"
+	switch qs.Get("consistency") {
+	case "", "eventual":
+	case dataapi.ConsistencyStrong:
+		// The snapshot includes every write committed before the listen,
+		// as a Firestore listen does: a client that commits and then
+		// reads through a listener sees its own write.
+		if err := g.API.WaitStrong(ctx, l.docPath); err != nil {
+			dataapi.WriteError(w, err)
+			return
+		}
+	default:
+		dataapi.WriteError(w, fmt.Errorf("%w: consistency must be \"eventual\" or \"strong\"", dataapi.ErrBadInput))
+		return
+	}
 	s, start, fresh, err := g.open(ctx, l, resume)
 	if err != nil {
 		dataapi.WriteError(w, err)
@@ -224,6 +238,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	maxDur := g.MaxDuration
 	if maxDur == 0 {
 		maxDur = time.Hour
+	}
+	// The listener ends when its token does, so the client reconnects
+	// with a fresh one, as a WebSocket does.
+	if !exp.IsZero() {
+		maxDur = min(maxDur, max(time.Until(exp), time.Millisecond))
 	}
 	updates := make(chan reauth, 1)
 	defer g.watchUser(func() dataapi.Principal { return p }, func(np dataapi.Principal, err error) {

@@ -36,6 +36,40 @@ function summary(s) {
   return parts.join(" ");
 }
 
+// tok writes a token count the short way: 940, 12k, 3.4M.
+function tok(n) {
+  if (!n) return "0";
+  if (n < 1000) return String(n);
+  if (n < 1e6) return (n < 1e4 ? (n / 1e3).toFixed(1) : Math.round(n / 1e3)) + "k";
+  return (n < 1e7 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)) + "M";
+}
+
+// when is a finish time as a day, with the hour when it's within a day.
+function when(t) {
+  const d = new Date(t), hrs = (d - Date.now()) / 3.6e6;
+  if (hrs < 1) return "within the hour";
+  if (hrs < 24) return "in " + Math.round(hrs) + "h";
+  return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+function range(lo, hi, f) { return f(lo) === f(hi) ? f(lo) : `${f(lo)} to ${f(hi)}`; }
+
+// outlook is the forecast strip: tokens spent, tasks left, and when the
+// rest might be done and what it might cost, once 3 tasks are done.
+function outlook(s) {
+  const f = s.forecast || {};
+  const stat = (label, value, sub) => el("div", { class: "stat" }, el("span", { class: "muted", text: label }), el("b", { text: value }), sub ? el("span", { class: "muted", text: sub }) : null);
+  const left = f.left != null ? f.left : s.tasks.length - ((s.counts || {}).verified || 0) - ((s.counts || {}).merged || 0);
+  const kids = [stat("Tokens spent", tok(s.tokens || 0), "by every try so far"), stat("Tasks left", String(left), `${f.done || 0} done`)];
+  if (left === 0) kids.push(stat("Forecast", "Done", "every task is verified or merged"));
+  else if (f.need) kids.push(stat("Forecast", "Not yet", `after ${f.need} more task${f.need === 1 ? " is" : "s are"} done`));
+  else {
+    kids.push(f.finishLow ? stat("Likely done", range(f.finishLow, f.finishHigh, when), "from how fast tasks finish") : stat("Likely done", "Not yet", "needs 3 finish times"));
+    kids.push(f.tokensLow ? stat("Tokens to finish", range(f.tokensLow, f.tokensHigh, tok), "from what done tasks took") : stat("Tokens to finish", "Not yet", "needs 3 token counts"));
+  }
+  return el("section", { class: "outlook", "aria-label": "Forecast" }, kids);
+}
+
 function bar(s) {
   const c = s.counts || {}, total = Math.max(1, s.tasks.length), need = s.tasks.filter((t) => (t.attention || []).length).length;
   const segs = states.map(([k]) => [k, (c[k] || 0) - s.tasks.filter((t) => t.state === k && (t.attention || []).length).length]).concat([["attention", need]]);
@@ -85,10 +119,10 @@ function mapBox(s) {
 }
 
 function attemptRow(a, n) {
-  const when = a.ended ? "ended " + ago(a.ended) : a.started ? "started " + ago(a.started) : "";
+  const at = a.ended ? "ended " + ago(a.ended) : a.started ? "started " + ago(a.started) : "";
   return el("div", { class: "attempt o-" + (a.verified ? "verified" : a.outcome) },
     el("div", {}, el("b", { text: `Try ${n}: ${a.verified ? "verified" : a.outcome}` }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
-    el("span", { class: "muted", text: [who(a), a.model, when].filter(Boolean).join(" · ") }),
+    el("span", { class: "muted", text: [who(a), a.model, a.tokens ? tok(a.tokens) + " tokens" : "", at].filter(Boolean).join(" · ") }),
     a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
     a.verdict ? el("span", { text: "Verdict: " + a.verdict }) : null,
     a.handin ? el("span", {}, "Hand-in: ", safeLink(a.handin, a.handin)) : null);
@@ -117,10 +151,12 @@ function panel(s) {
   return el("aside", { class: "card panel" },
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
     el("div", { class: "chips" }, el("span", { class: "chip", text: stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
-      (t.attempts || []).length ? el("span", { class: "chip", text: `${t.attempts.length} of ${s.maxAttempts || "?"} tries` }) : null),
+      (t.attempts || []).length ? el("span", { class: "chip", text: `${t.attempts.length} of ${s.maxAttempts || "?"} tries` }) : null,
+      t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
+      t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     (t.attention || []).map((a) => el("div", { class: "banner err" }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), a.detail, a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),
-      el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : ""),
+      el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : "", h.tokens ? ` · ${tok(h.tokens)} tokens so far` : ""),
       h.doing ? el("div", { text: `"${h.doing}"` }) : null,
       el("div", { class: "muted", text: `since ${ago(h.since)} · lease ends ${until(h.expiresAt)} unless it checks in · must finish ${until(h.holdEndsAt)}` })) : null,
     el("h3", { text: "Tries" }),
@@ -149,6 +185,7 @@ function render() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     s ? el("p", { class: "intro", text: summary(s) }) : null,
     s ? bar(s) : null,
+    s ? outlook(s) : null,
     s ? needsBox(s) : null,
     s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
     s ? el("p", { class: "muted", text: `Updated ${ago(s.at)}. A hand-in shows here once it is verified, or to whoever made it.` }) : null,

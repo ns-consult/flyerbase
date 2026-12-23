@@ -41,7 +41,10 @@ services:
     gotcha: >-
       Firestore triggers arrive twice and out of order. The bridge applies a
       change only if it was committed later than the value the target holds.
-    state: Runs today. The bridge (Firestore and Storage), backfill and parity job are built.
+    state: >-
+      Runs today. The bridge (Firestore and Storage), backfill and parity job
+      are built, and the Firestore-compatible endpoint lets an app keep the
+      Firebase SDKs and change only their host.
     anchor: 3-mirror
   - id: functions
     fb: Cloud Functions

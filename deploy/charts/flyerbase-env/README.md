@@ -26,8 +26,8 @@ one release per project env, into namespace `fb-{project}-{env}`.
 | RoleBinding | Lets the [rollouts service](../../../docs/rollouts.md) shift traffic between function revisions | `rollouts.bindRole` |
 
 For a small install, [`values-minimal.yaml`](values-minimal.yaml) runs only
-the core: data, rules, realtime and the Auth API, one replica each, with
-every optional component off ([minimal install](../../../docs/install-minimal.md)).
+the core: data (serving realtime listeners too, `realtime.embedded`), rules
+and the Auth API, one replica each, with every optional component off ([minimal install](../../../docs/install-minimal.md)).
 
 Cluster-wide pieces are installed once, outside this chart, by the Argo CD
 app of apps in [`deploy/argocd`](../../argocd): NATS, CloudNativePG, Knative

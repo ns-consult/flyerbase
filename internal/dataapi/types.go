@@ -185,8 +185,13 @@ func checkShape(t string, v any) error {
 			return fmt.Errorf("a geopoint is {latitude, longitude} in range")
 		}
 	case TypeDouble:
+		switch v {
+		case "NaN", "Infinity", "-Infinity":
+			// JSON has no NaN or infinities: a double spells them.
+			return nil
+		}
 		if _, ok := v.(float64); !ok {
-			return fmt.Errorf("a double is a number")
+			return fmt.Errorf("a double is a number, \"NaN\", \"Infinity\" or \"-Infinity\"")
 		}
 	default:
 		return fmt.Errorf("unknown type %q", t)

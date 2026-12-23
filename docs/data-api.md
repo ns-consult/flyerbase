@@ -330,7 +330,9 @@ order.
   "geopoint", "price": "double", "log.1": "timestamp"}` (array positions are
   bare numbers). Values keep canonical encodings: a timestamp is UTC RFC 3339
   with six fraction digits, bytes are standard base64, a reference is a
-  document path, a geopoint is `{"latitude", "longitude"}`. A `create` or `set`
+  document path, a geopoint is `{"latitude", "longitude"}`, and a `double`
+  may be one of the strings `"NaN"`, `"Infinity"` and `"-Infinity"`, which JSON
+  has no number for. A `create` or `set`
   replaces the document's map; an `update` or `merge` keeps the entries its
   mask doesn't touch and takes the write's for what it does (an entry outside
   the mask is a 400). A `serverTimestamp` types its field. An entry that names

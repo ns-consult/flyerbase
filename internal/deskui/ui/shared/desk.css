@@ -138,3 +138,9 @@ a.btn { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .jstep { animation: none; } }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: #f2f4f7; padding: 1px 5px; border-radius: 4px; }
 .jnote { margin: 0; padding: 10px 14px; border-radius: 8px; background: #eff4ff; color: var(--ink); max-width: 72ch; }
+/* the problem page's forecast strip */
+.outlook { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; }
+.stat b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.stat .muted { font-size: 12px; }
+.chip.ok { background: #ecfdf3; color: var(--ok); }

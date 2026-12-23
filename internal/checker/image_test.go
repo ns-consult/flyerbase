@@ -22,7 +22,8 @@ func (p imagePods) Claim(context.Context, time.Duration) (string, func(), error)
 // TestCheckerImage checks hand-ins in the checker image (deploy/checker),
 // with the image's Go and git, a read-only root and no network:
 // hack/checker-image-smoke.sh starts the image and runs this test against
-// it. The gates and the hidden tests come out as the local runner's do.
+// it. The gates, the hidden tests and a spec check come out as the local
+// runner's do.
 func TestCheckerImage(t *testing.T) {
 	url := os.Getenv("FLYERBASE_CHECK_EXEC_URL")
 	if url == "" {
@@ -44,6 +45,22 @@ func TestCheckerImage(t *testing.T) {
 		if !slices.Equal(got, want) || res.Verdict.Runner.Kind != "sandbox" {
 			t.Errorf("in the image %v, locally %v", got, want)
 		}
+	}
+	j := specJob(t)
+	local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.SpecCheck(ctx, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := (&Sandbox{Pods: imagePods{url}}).SpecCheck(ctx, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(card.Summary())
+	// The image's Go can be another release than this test's.
+	t.Logf("go: %s in the image, %s here", card.Runner.Go, local.Runner.Go)
+	card.Runner.Go = local.Runner.Go
+	if card.Runner.Kind != "sandbox" || !sameCard(t, card, local) {
+		t.Errorf("the spec check in the image:\n%s\nlocally:\n%s", card.Summary(), local.Summary())
 	}
 }
 

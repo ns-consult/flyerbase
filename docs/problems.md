@@ -408,6 +408,17 @@ own token, which needs the `checker` role in the Auth API's config.
   pod is the hand-in's, so the checker refuses a verdict for another task,
   spec, base or patch, or one that says the hidden tests ran already. It
   also refuses a hidden run's report for another hand-in.
+- **A spec check gives each fake a pod of its own.** In the sandbox, the
+  [spec check](#checking-a-spec-before-it-is-locked) runs the spec's tests
+  on the base in one pod, with no hand-in, and sends each fake through the
+  gates in another. So a fake's code can change only its own verdict, and
+  one lock assistant's fakes can't hide how another's did. The checker
+  finishes the card outside the pods: it refuses runs on the base for
+  another spec, base, number of runs or runner, or that come back with
+  fakes or lock assistants on them, and a fake's verdict for another spec,
+  base or patch. The risk, each fake's check and the lock assistants it
+  works out itself, since none of them needs code to run. No spec check's
+  pod gets the holdout.
 - **The test binary still reports its own results.** As in a local check,
   a deliberate fake can forge a test's result
   ([what a local check doesn't isolate](#what-a-local-check-doesnt-isolate)).
@@ -505,7 +516,9 @@ spec, since a card checked with only some of them would hide what the
 others found. A flag, or an assistant rating the spec high risk, makes the
 card high risk, so its tests are read before it is locked. An attack on
 another version of the spec, one whose body doesn't match its hash, and one
-given twice stop the check.
+given twice stop the check. `spec-check` runs everything on your machine;
+in the sandbox, the runs on the base and each fake get
+[pods of their own](#the-platforms-checker).
 
 The card maps each done-when clause to its tests, and rates the allowed
 paths' risk: high when a hand-in could change auth, rules, erasure, billing,
@@ -918,14 +931,17 @@ included on a public one:
 
 - A line and a bar of where the work stands: verified, being checked,
   being worked, open, waiting for a lock, and what needs a person.
+- A forecast strip: tokens spent so far, tasks left, and once three tasks
+  are done, when the rest are likely done and the tokens they'd likely take,
+  each as a range from the feed's `forecast`.
 - **Needs a person** lists each task's attention entry with its fix, and
   sends lock waits to the lock queue page.
 - **The map** shows every task as a tile, grouped by area and coloured by
   its state. A tile that changes state pops, and a held task glows.
 - Pick a tile to see who holds it (person, own agent or house agent, the
   model, what it is doing and when its lease ends) and every try so far,
-  with why it ended and its verdict. Unpicked, the panel lists who is
-  helping.
+  with why it ended, its verdict and the tokens it spent. Unpicked, the
+  panel lists who is helping.
 
 The page reads the feed again every 8 seconds. Hand-ins follow the feed's
 rules: one shows only once verified, or to whoever made it.

@@ -136,8 +136,8 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 		if err != nil {
 			return err
 		}
-		if p.offset > 0 || p.end != nil {
-			return status.Error(codes.Unimplemented, "listening to a query with an offset or end cursor is not supported")
+		if p.offset > 0 {
+			return status.Error(codes.Unimplemented, "listening to a query with an offset is not supported")
 		}
 		qq := p.q
 		if p.limit > 0 {
@@ -154,7 +154,11 @@ func (l *listenStream) add(ctx context.Context, db string, t *pb.Target) error {
 	if err := l.send(targetChange(pb.TargetChange_ADD, id)); err != nil {
 		return err
 	}
-	go l.follow(tctx, db, id, doc, q, string(t.GetResumeToken()))
+	var end *endCut
+	if p.end != nil {
+		end = &endCut{end: p.end, orders: p.orders, in: map[string]bool{}}
+	}
+	go l.follow(tctx, db, id, doc, q, end, string(t.GetResumeToken()))
 	return nil
 }
 
@@ -190,7 +194,7 @@ func (l *listenStream) tokenFor(id int32, token string) error {
 // resumes from it, so the gateway sends a snapshot only when the target
 // missed changes it cannot replay. A token the gateway refuses (from
 // another server, say) starts over with a snapshot, as Firestore does.
-func (l *listenStream) follow(ctx context.Context, db string, id int32, doc string, q *fbQuery, token string) {
+func (l *listenStream) follow(ctx context.Context, db string, id int32, doc string, q *fbQuery, end *endCut, token string) {
 	reset := token != "" // the SDK holds documents: a snapshot replaces them
 	current := false
 	for ctx.Err() == nil {
@@ -209,8 +213,13 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 					}
 				}
 				reset, current, token = true, true, ev.ID
+				end.clear()
 				for _, d := range snap.Documents {
-					if err := l.send(docChange(l.s.toDoc(db, d), id)); err != nil {
+					pd := l.s.toDoc(db, d)
+					if !end.keep(pd) {
+						continue
+					}
+					if err := l.send(docChange(pd, id)); err != nil {
 						return err
 					}
 				}
@@ -226,7 +235,7 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 				if err := json.Unmarshal(ev.Data, &c); err != nil {
 					return err
 				}
-				if err := l.sendChange(db, id, doc != "", c); err != nil {
+				if err := l.sendChange(db, id, doc != "", end, c); err != nil {
 					return err
 				}
 				if c.More {
@@ -303,12 +312,57 @@ func docChange(d *pb.Document, id int32) *pb.ListenResponse {
 	}}}
 }
 
-func (l *listenStream) sendChange(db string, id int32, docTarget bool, c rtChange) error {
+// endCut keeps a query target's documents before its end cursor: the
+// realtime listener follows the query without it, and the documents past
+// the cursor are the end of its order, so with a limit too the first ones
+// before the cursor are still all there. in is what the SDK holds.
+type endCut struct {
+	end    *pb.Cursor
+	orders []*pb.StructuredQuery_Order
+	in     map[string]bool
+}
+
+// keep reports whether d belongs in the target, and records it.
+func (e *endCut) keep(d *pb.Document) bool {
+	if e == nil {
+		return true
+	}
+	if pastEnd(d, e.end, e.orders) {
+		return false
+	}
+	e.in[d.GetName()] = true
+	return true
+}
+
+func (e *endCut) clear() {
+	if e != nil {
+		clear(e.in)
+	}
+}
+
+func (l *listenStream) sendChange(db string, id int32, docTarget bool, end *endCut, c rtChange) error {
 	name := db + "/documents/" + c.Path
 	switch c.Type {
 	case "added", "modified":
-		return l.send(docChange(l.s.toDoc(db, fbDoc{Path: c.Path, Data: c.Data, Types: c.Types, Version: c.Version}), id))
+		d := l.s.toDoc(db, fbDoc{Path: c.Path, Data: c.Data, Types: c.Types, Version: c.Version})
+		if !end.keep(d) {
+			if !end.in[name] {
+				return nil
+			}
+			// Moved past the end cursor: out of the target.
+			delete(end.in, name)
+			return l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_DocumentRemove{DocumentRemove: &pb.DocumentRemove{
+				Document: name, RemovedTargetIds: []int32{id}, ReadTime: versionTime(c.Version),
+			}}})
+		}
+		return l.send(docChange(d, id))
 	case "removed":
+		if end != nil {
+			if !end.in[name] {
+				return nil
+			}
+			delete(end.in, name)
+		}
 		if docTarget {
 			return l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_DocumentDelete{DocumentDelete: &pb.DocumentDelete{
 				Document: name, RemovedTargetIds: []int32{id}, ReadTime: versionTime(c.Version),
