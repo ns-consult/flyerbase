@@ -1,0 +1,11 @@
+{{- /* One card on /roadmap/: an entry of data/roadmap.yaml. */ -}}
+{{ $i := .item }}{{ $repo := .repo }}
+<div class="fb-card fb-item h-100">
+  {{ with $i.area }}<span class="fb-news__area">{{ . }}</span>{{ end }}
+  <h3>{{ $i.title }}</h3>
+  <p>{{ $i.text }}</p>
+  <p class="fb-item__refs">
+    {{ range $i.issues }}<a class="fb-item__issue" href="{{ $repo }}/issues/{{ . }}">#{{ . }}</a>{{ end }}
+    {{ with $i.link }}<a class="fb-link" href="{{ if hasPrefix . "https://" }}{{ . }}{{ else }}{{ . | relURL }}{{ end }}">{{ $i.link_text | default "Read more" }} <i class="fa-solid fa-arrow-right"></i></a>{{ end }}
+  </p>
+</div>

@@ -652,3 +652,57 @@ a.fb-pill:hover { background: rgba(0, 194, 255, 0.16); border-color: rgba(0, 194
 
 @import "migrate";
 @import "compare";
+
+// ---------------------------------------------------------------------------
+// Roadmap page (layouts/roadmap/list.html) and the phase strip on the home page.
+.fb-badge--planned { background: #f1f4fb; color: #6a7896; }
+.fb-phase--partial .fb-phase__num { background: #fff3dc; color: #9a5b00; }
+.fb-phase h3 .fb-badge { margin-left: .25rem; }
+.fb-news h3 { font-size: 1.02rem; font-weight: 700; margin: .1rem 0 .2rem; a { color: $fb-navy; text-decoration: none; } a:hover { color: #1a66d6; } }
+.fb-phases {
+  list-style: none; padding: 0; margin: 0 auto; max-width: 980px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .6rem;
+  &__item {
+    display: flex; align-items: center; gap: .6rem; background: #fff;
+    border: 1px solid #e3e8f4; border-radius: .9rem; padding: .55rem .8rem;
+  }
+  &__num {
+    flex: 0 0 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center;
+    font-weight: 800; font-size: .9rem; color: #6a7896; background: #eef1f8;
+  }
+  &__item--done &__num { background: #13794a; color: #fff; }
+  &__item--now &__num { background: $fb-grad; color: #fff; }
+  &__item--partial &__num, &__item--started &__num { background: #fff3dc; color: #9a5b00; }
+  &__name { flex: 1 1 auto; min-width: 0; font-weight: 700; color: $fb-navy; font-size: .95rem; line-height: 1.2; }
+  &__status { flex: 0 0 auto; display: flex; white-space: nowrap; }
+}
+.fb-tally {
+  list-style: none; padding: 0; margin: 0 auto 1.5rem; max-width: 980px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem;
+  li {
+    background: #f5f7fc; border: 1px solid #e3e8f4; border-radius: .9rem; padding: .9rem 1rem;
+    color: #4a5875; font-size: .92rem; text-align: center;
+  }
+  strong { display: block; font-size: 1.9rem; font-weight: 800; color: $fb-navy; line-height: 1.1; }
+}
+.fb-jump {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem;
+  a {
+    font-size: .88rem; font-weight: 600; color: $fb-navy; text-decoration: none;
+    border: 1px solid #d5dcec; border-radius: 999px; padding: .3rem .85rem; background: #fff;
+  }
+  a:hover { border-color: #1a66d6; color: #1a66d6; }
+}
+.fb-item {
+  h3 { font-size: 1.08rem; }
+  p { font-size: .93rem; }
+  &__refs { margin: auto 0 0; padding-top: .5rem; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; }
+  &__issue {
+    font-size: .8rem; font-weight: 700; color: #1f5fc4; background: #e6f0ff; border-radius: 999px;
+    padding: .1rem .55rem; text-decoration: none;
+  }
+  &__issue:hover { background: #d4e4ff; }
+}
+#now, #backlog, #parked, #phases, #latest { scroll-margin-top: 4.5rem; }
+.fb-item { display: flex; flex-direction: column; .fb-news__area { margin-bottom: .2rem; } }
+.fb-card h3 a { color: inherit; text-decoration: none; &:hover { color: #1a66d6; } }

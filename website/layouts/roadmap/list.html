@@ -1,0 +1,116 @@
+{{ define "main" }}
+{{/* Phases come from data/home.yaml, open work from data/roadmap.yaml and the
+     latest progress from data/progress.yaml. */}}
+{{ $p := hugo.Data.progress }}
+{{ $r := hugo.Data.roadmap }}
+{{ $phases := hugo.Data.home.roadmap }}
+{{ $repo := site.Params.github_repo }}
+<section class="fb-hero fb-hero--short">
+  <div class="fb-hero__grid" aria-hidden="true"></div>
+  <div class="container position-relative">
+    <h1 class="fb-hero__title">Roadmap and progress</h1>
+    <p class="fb-hero__lead">What is built, what is being built now, what waits in the backlog and what is parked. Flyerbase is pre-alpha. Checked against the repository's issues and merged pull requests on {{ (time $r.checked).Format "2 January 2006" }}.</p>
+  </div>
+</section>
+
+<section class="fb-section">
+  <div class="container">
+    <ul class="fb-tally">
+      <li><strong>{{ len (where $phases "status" "done") }}</strong> phases done</li>
+      <li><strong>{{ len (where $phases "status" "now") }}</strong> in progress</li>
+      <li><strong>{{ len $r.now }}</strong> things being built now</li>
+      <li><strong>{{ len $r.backlog }}</strong> in the backlog</li>
+      <li><strong>{{ len $r.parked }}</strong> parked or decided against</li>
+    </ul>
+    <nav class="fb-jump" aria-label="On this page">
+      <a href="#now">Being built now</a>
+      <a href="#backlog">Backlog</a>
+      <a href="#parked">Parked</a>
+      <a href="#phases">Phases</a>
+      <a href="#latest">Latest progress</a>
+    </nav>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt" id="now">
+  <div class="container">
+    <h2 class="fb-section__title">Being built now</h2>
+    <p class="fb-section__lead">Work with an open issue that someone, or some agent, is on.</p>
+    <div class="row g-4">
+      {{ range $r.now }}
+      <div class="col-md-6">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="fb-section" id="backlog">
+  <div class="container">
+    <h2 class="fb-section__title">Backlog</h2>
+    <p class="fb-section__lead">Known work that nobody is building yet, or that waits on a decision.</p>
+    <div class="row g-4">
+      {{ range $r.backlog }}
+      <div class="col-md-6 col-lg-4">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
+      {{ end }}
+    </div>
+    <p class="fb-note"><i class="fa-solid fa-circle-info"></i> Every open issue is on <a href="{{ $repo }}/issues">GitHub</a>. If you need something that is not here, <a href="{{ $repo }}/issues/new">open an issue</a>.</p>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt" id="parked">
+  <div class="container">
+    <h2 class="fb-section__title">Parked or decided against</h2>
+    <p class="fb-section__lead">Things we looked at and are not building now, and why.</p>
+    <div class="row g-4">
+      {{ range $r.parked }}
+      <div class="col-md-6 col-lg-3">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="fb-section" id="phases">
+  <div class="container">
+    <h2 class="fb-section__title">Phases</h2>
+    <p class="fb-section__lead">Green is built and running on a live GKE cluster or in CI. Grey is not done.</p>
+    <div class="fb-roadmap">
+      {{ range $phases }}
+      <div class="fb-phase fb-phase--{{ .status }}">
+        <div class="fb-phase__num">{{ .phase }}</div>
+        <div>
+          <h3>{{ .name }} {{ partial "phase-status.html" .status }}</h3>
+          <p>{{ .text }}</p>
+          {{ with .shipped }}<ul class="fb-shipped">{{ range . }}<li><i class="fa-solid fa-check"></i> {{ . }}</li>{{ end }}</ul>{{ end }}
+          {{ with .left }}<ul class="fb-left">{{ range . }}<li><i class="fa-regular fa-circle"></i> {{ . }}</li>{{ end }}</ul>{{ end }}
+        </div>
+      </div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="fb-section fb-section--alt" id="latest">
+  <div class="container">
+    <h2 class="fb-section__title">Latest progress</h2>
+    <p class="fb-section__lead">What landed most recently, newest first. Updated {{ (time $p.updated).Format "2 January 2006" }}.</p>
+    <div class="fb-roadmap">
+      <ol class="fb-news">
+        {{ range $p.items }}
+        <li>
+          <span class="fb-news__area">{{ .area }} · {{ (time .date).Format "2 January" }}</span>
+          <h3>{{ with .link }}<a href="{{ . | relURL }}">{{ end }}{{ .title }}{{ with .link }}</a>{{ end }}</h3>
+          <p>{{ .text }}</p>
+        </li>
+        {{ end }}
+      </ol>
+      {{ with $p.demo }}
+      <div class="fb-demo-meter">
+        <div class="fb-demo-meter__head"><strong>{{ .title }}</strong><span>{{ .done }} of {{ .total }} steps</span></div>
+        <div class="fb-demo-meter__bar"><span style="width: {{ div (mul .done 100) .total }}%"></span></div>
+        <p>{{ .note }}</p>
+      </div>
+      {{ end }}
+    </div>
+  </div>
+</section>
+{{ end }}

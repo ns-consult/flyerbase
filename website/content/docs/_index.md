@@ -10,7 +10,7 @@ on Kubernetes, and is assembled from CNCF and other open source projects.
 
 {{% alert title="Early development" color="warning" %}}
 Flyerbase is pre-alpha and APIs will change. Current status is on the
-[home page](/#progress), and the work is tracked on
+[roadmap page](/roadmap/), and the work is tracked on
 [GitHub](https://github.com/ns-consult/flyerbase/issues).
 {{% /alert %}}
 

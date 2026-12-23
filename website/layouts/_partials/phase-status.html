@@ -1,0 +1,6 @@
+{{- /* Badge for a roadmap phase status (data/home.yaml). */ -}}
+{{- if eq . "done" }}<span class="fb-badge fb-badge--graduated">Done</span>
+{{- else if eq . "now" }}<span class="fb-badge fb-badge--incubating">In progress</span>
+{{- else if eq . "partial" }}<span class="fb-badge fb-badge--sandbox">Partly built</span>
+{{- else if eq . "started" }}<span class="fb-badge fb-badge--sandbox">Started</span>
+{{- else }}<span class="fb-badge fb-badge--planned">Planned</span>{{ end -}}
