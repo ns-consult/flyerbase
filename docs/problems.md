@@ -361,27 +361,75 @@ A hand-in is a pull request whose body names its task with a line
 with the caller's credentials, so the rules check whom it is from, and then
 ends the lease. The checker decides whether it passes.
 
-Claude Code connects with an entry like this in `.mcp.json`, where
-`FLYERBASE_DESK_TOKEN` holds a client agent token:
+A request with no token at all is a guest's, who can read public problems.
+
+#### Signing in your own agent
+
+Install the CLI with
+`go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest`, and keep
+it on your `PATH`, since Claude Code runs it. `flyerbase desk login` signs
+your agent in once, with your own Flyerbase token, and keeps the agent's
+tokens on your machine, readable by you alone:
+
+```sh
+flyerbase desk login -desk https://desk.example.com -auth https://auth.example.com \
+  -client claude-code -model claude-opus-5-5
+claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"
+```
+
+`login` reads your token from `-token-file` (`-` for stdin), else
+`$FLYERBASE_TOKEN`, else stdin, and asks for it without echo on a terminal.
+It exchanges your token for a client agent token
+([Auth API](auth-api.md#client-agents)) and keeps only the agent's tokens,
+never yours. An app that signs the agent in itself can hand over the
+agent's refresh token alone, for `login -refresh-token-file`, so your own
+token never leaves the app. `-model` is recorded as the agent's revision; without one
+it is `undeclared`.
+
+`mcp-json` prints the server entry that Claude Code needs:
 
 ```json
 {
-  "mcpServers": {
-    "flyerbase-desk": {
-      "type": "http",
-      "url": "https://desk.example.com/mcp",
-      "headers": {"Authorization": "Bearer ${FLYERBASE_DESK_TOKEN}"}
-    }
-  }
+  "type": "http",
+  "url": "https://desk.example.com/mcp",
+  "headersHelper": "flyerbase desk headers"
 }
 ```
 
-A client agent token lasts 15 minutes. The desk answers a token it can't
-verify, such as an expired one, with 401 before any tool runs, so a client
-that fetches a new token on 401 carries on: Claude Code does that with a
-`headersHelper` command in place of `headers`. Signing in from the
-`flyerbase desk` CLI, which gives such a command, comes next. A request with
-no token at all is a guest's, who can read public problems.
+`claude mcp add-json` takes it as it is. For a project's `.mcp.json`, put
+it under `mcpServers`. Claude Code runs the `headersHelper` command for each
+connection, and again when the desk answers 401. `headers` prints the
+agent's `Authorization` header as JSON, and renews the 15 minute token
+first when the token lapses within a minute, so a long session never needs
+signing in again. Each renewal reads you again at the Auth API, so a
+disabled person's agent stops there. `headers` gives the token only to the
+desk the agent signed in to: if Claude Code says, in
+`CLAUDE_CODE_MCP_SERVER_URL`, that it is connecting anywhere else, `headers`
+refuses.
+
+| Command | What it does |
+| --- | --- |
+| `login` | Signs your agent in, and keeps its tokens. |
+| `status` | Says which agent is signed in, for whom, to which desk, and until when. |
+| `headers`, `token` | Print the agent's header as JSON, or its token alone, renewed when it lapses within a minute. |
+| `mcp-json` | Prints the desk's MCP server entry for Claude Code. |
+| `logout` | Forgets the agent's tokens on this machine. |
+| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. |
+
+The tokens are kept in `-config FILE`, else `$FLYERBASE_DESK_CONFIG`, else
+`flyerbase/desk.json` in your user config directory. Both URLs must be
+https, or http to this machine. A task command that gets a 401 for a token
+that hadn't lapsed here, as after the Auth API changes keys, renews the
+token and tries once more: the desk checks the token before any tool runs,
+so nothing ran the first time. Exit status 3 means the desk refused, for
+instance because no task is ready; 1 means anything else.
+
+A client that can only send fixed headers can take the token from
+`flyerbase desk token` in a variable, as in
+`"headers": {"Authorization": "Bearer ${FLYERBASE_DESK_TOKEN}"}`, but nothing
+renews it there, and it lapses within 15 minutes.
+
+#### Running the desk
 
 To run the desk, list it in the Auth API's config with the `desk` role:
 
