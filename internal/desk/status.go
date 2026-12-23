@@ -199,11 +199,15 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	if err != nil {
 		return Status{}, err
 	}
-	var docs [4][]dataapi.Doc
-	for i, collection := range []string{"leases", "releases", "handins", "verdicts"} {
+	var docs [2][]dataapi.Doc
+	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, problemID); err != nil {
 			return Status{}, err
 		}
+	}
+	handins, verdicts, passed, err := d.handins(ctx, problemID)
+	if err != nil {
+		return Status{}, err
 	}
 	now := d.now()
 	held, leases := map[string]Lease{}, map[string][]Lease{}
@@ -219,19 +223,6 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	for _, doc := range docs[1] {
 		r := releaseOf(doc)
 		releases[r.Task] = append(releases[r.Task], r)
-	}
-	handins := map[string][]dataapi.Doc{}
-	for _, doc := range docs[2] {
-		handins[str(doc.Data, "task")] = append(handins[str(doc.Data, "task")], doc)
-	}
-	verdicts := map[string]string{}  // hand-in id -> outcome
-	passed := map[string]time.Time{} // hand-in id -> when it passed
-	for _, doc := range docs[3] {
-		h, outcome := str(doc.Data, "handin"), str(doc.Data, "outcome")
-		verdicts[h] = outcome
-		if outcome == "pass" {
-			passed[h] = bornAt(doc)
-		}
 	}
 
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
@@ -280,6 +271,32 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	return st, nil
+}
+
+// handins reads a problem's hand-ins, by task, and what the checker said of
+// each, by the hand-in's id: verdicts has its outcome once it has one, and
+// passed when it passed.
+func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string][]dataapi.Doc, verdicts map[string]string, passed map[string]time.Time, err error) {
+	docs, err := d.byProblem(ctx, "handins", problemID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	verdictDocs, err := d.byProblem(ctx, "verdicts", problemID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	byTask, verdicts, passed = map[string][]dataapi.Doc{}, map[string]string{}, map[string]time.Time{}
+	for _, doc := range docs {
+		byTask[str(doc.Data, "task")] = append(byTask[str(doc.Data, "task")], doc)
+	}
+	for _, doc := range verdictDocs {
+		h, outcome := str(doc.Data, "handin"), str(doc.Data, "outcome")
+		verdicts[h] = outcome
+		if outcome == "pass" {
+			passed[h] = bornAt(doc)
+		}
+	}
+	return byTask, verdicts, passed, nil
 }
 
 // budgetAttention is what a problem's budget needs, if it has one and
@@ -511,8 +528,28 @@ func (a *Attempt) handIn(id string, h dataapi.Doc, verdict string, c Caller) boo
 	return true
 }
 
-// state is where the task stands on the map. Hand-ins count only on its
-// locked spec: one on a spec that a newer lock replaced doesn't.
+// judged is where a task's hand-ins on its locked spec leave it: verified
+// once the checker passed one, checking while one waits for its verdict,
+// and nowhere otherwise. One on a spec that a newer lock replaced doesn't
+// count.
+func judged(specHash string, hs []dataapi.Doc, verdicts map[string]string) string {
+	state := ""
+	for _, h := range hs {
+		if str(h.Data, "specHash") != specHash {
+			continue
+		}
+		v := verdicts[lastSegment(h.Path)]
+		if verified, _ := h.Data["verified"].(bool); verified || v == "pass" {
+			return StateVerified
+		}
+		if v == "" {
+			state = StateChecking
+		}
+	}
+	return state
+}
+
+// state is where the task stands on the map.
 func (ts TaskStatus) state(hs []dataapi.Doc, verdicts map[string]string) string {
 	switch ts.Status {
 	case "closed":
@@ -523,21 +560,10 @@ func (ts TaskStatus) state(hs []dataapi.Doc, verdicts map[string]string) string 
 	if ts.SpecHash == "" {
 		return StateNoLock
 	}
-	checking := false
-	for _, h := range hs {
-		if str(h.Data, "specHash") != ts.SpecHash {
-			continue
-		}
-		v := verdicts[lastSegment(h.Path)]
-		if verified, _ := h.Data["verified"].(bool); verified || v == "pass" {
-			return StateVerified
-		}
-		checking = checking || v == ""
+	if s := judged(ts.SpecHash, hs, verdicts); s != "" {
+		return s
 	}
-	switch {
-	case checking:
-		return StateChecking
-	case ts.Holder != nil:
+	if ts.Holder != nil {
 		return StateLeased
 	}
 	return StateOpen
