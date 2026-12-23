@@ -113,7 +113,7 @@ func TestMCPToolList(t *testing.T) {
 		got[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 	}
 	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false,
-		"desk_locks": true, "desk_card": true, "desk_review_next": true, "desk_attack": false}
+		"desk_locks": true, "desk_card": true, "desk_review_next": true, "desk_attack": false, "desk_status": true}
 	if len(got) != len(want) {
 		t.Fatalf("tools %v", got)
 	}
@@ -238,6 +238,50 @@ func TestMCPMember(t *testing.T) {
 		t.Fatalf("release %+v", r)
 	}
 	refused(t, cs, "desk_handin", HandinIn{Task: "t1", PullRequest: pr}, "nobody holds task t1")
+}
+
+// desk_status reads as its caller: a guest reads a public problem's feed
+// and not a members-only one's, and a person's agent sees the hand-ins it
+// made for its person, which other members don't until they are verified.
+func TestMCPStatus(t *testing.T) {
+	w := newWorld(t)
+	url := w.mcpURL()
+	guest := connect(t, url, nil)
+	var st Status
+	must(t, guest, ToolStatus, ProblemIn{Problem: "pub"}, &st)
+	if st.Problem != "pub" || len(st.Tasks) != 1 || st.Tasks[0].State != StateOpen {
+		t.Fatalf("a guest reads %+v", st)
+	}
+	refused(t, guest, ToolStatus, ProblemIn{Problem: "p1"}, "403")
+
+	cc := connect(t, url, &ccForAlice)
+	var n NextOut
+	must(t, cc, ToolNext, ProblemIn{Problem: "p1"}, &n)
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	var h HandinOut
+	must(t, cc, ToolHandin, HandinIn{Task: n.Lease.Task, PullRequest: "https://github.com/o/r/pull/4"}, &h)
+	w.waitFor(w.desk.Data, "releases", "task", n.Lease.Task, 1)
+	attempt := func(cs *mcp.ClientSession) Attempt {
+		t.Helper()
+		var st Status
+		must(t, cs, ToolStatus, ProblemIn{Problem: "p1"}, &st)
+		for _, ts := range st.Tasks {
+			if ts.Task == n.Lease.Task && len(ts.Attempts) == 1 {
+				return ts.Attempts[0]
+			}
+		}
+		t.Fatalf("no attempt at %s in %+v", n.Lease.Task, st)
+		return Attempt{}
+	}
+	if a := attempt(cc); a.Handin != lastSegment(h.Handin) || a.Agent != "cc" || a.Model != "cc-1" || a.Seat != SeatOwn {
+		t.Fatalf("alice's agent sees %+v", a)
+	}
+	if a := attempt(connect(t, url, &caller.Claims{Sub: "alice"})); a.Handin != lastSegment(h.Handin) {
+		t.Fatalf("alice sees %+v", a)
+	}
+	if a := attempt(connect(t, url, &caller.Claims{Sub: "bob"})); a.Handin != "" || a.Holder != "alice" {
+		t.Fatalf("bob sees %+v", a)
+	}
 }
 
 // A person's agent works as that person, and needs the scopes to; a house

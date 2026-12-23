@@ -231,6 +231,8 @@ func TestProblems(t *testing.T) {
 		{"the owner cannot hand the problem away", olivia, update(problem("olivia"), "owner"), false},
 		{"the owner makes the problem public", olivia, update(problem("olivia"), "visibility"), true},
 		{"a member cannot change who reads it", bob, update(problem("olivia"), "visibility"), false},
+		{"the owner sets how many attempts a task gets", olivia, update(problem("olivia"), "maxAttempts"), true},
+		{"a member cannot", bob, update(problem("olivia"), "maxAttempts"), false},
 
 		// Public problems: anyone reads, the same people write.
 		{"a signed-out visitor reads a public problem", guest, get(publicProblem()), true},

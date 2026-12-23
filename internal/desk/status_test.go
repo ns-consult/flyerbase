@@ -1,0 +1,601 @@
+package desk
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// feed reads a problem's status feed as c, with claims' credentials (none
+// for a guest), until ok says it shows what the test waits for: the desk's
+// own writes reach the projection a moment after they commit.
+func (w *world) feed(claims *caller.Claims, c Caller, problem string, ok func(Status) bool) Status {
+	w.t.Helper()
+	cl := Client{URL: w.url}
+	if claims != nil {
+		cl = as(w.url, *claims)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st, err := w.desk.Status(context.Background(), cl, c, problem)
+		if err == nil && (ok == nil || ok(st)) {
+			return st
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("status of %s for %+v: %+v, %v", problem, c, st, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func taskIn(t *testing.T, st Status, id string) TaskStatus {
+	t.Helper()
+	for _, ts := range st.Tasks {
+		if ts.Task == id {
+			return ts
+		}
+	}
+	t.Fatalf("no task %s in %+v", id, st)
+	return TaskStatus{}
+}
+
+// stateIs waits for a task's state.
+func stateIs(id, state string) func(Status) bool {
+	return func(st Status) bool {
+		for _, ts := range st.Tasks {
+			if ts.Task == id {
+				return ts.State == state
+			}
+		}
+		return false
+	}
+}
+
+func states(st Status) string {
+	var out []string
+	for _, ts := range st.Tasks {
+		out = append(out, ts.Task+"="+ts.State)
+	}
+	return strings.Join(out, " ")
+}
+
+func reasons(ts TaskStatus) string {
+	var out []string
+	for _, a := range ts.Attention {
+		out = append(out, a.Reason)
+	}
+	return strings.Join(out, " ")
+}
+
+func update(path string, data map[string]any) dataapi.BatchWrite {
+	var mask []string
+	for k := range data {
+		mask = append(mask, k)
+	}
+	return dataapi.BatchWrite{Op: "update", Path: path, Data: data, UpdateMask: mask}
+}
+
+// handIn records a hand-in for l, named after it as the desk names one,
+// and ends l as handed in.
+func (w *world) handIn(claims caller.Claims, c Caller, l Lease, pr string) string {
+	w.t.Helper()
+	id := l.Task + "-" + strconv.FormatInt(l.ClaimedAt.UnixNano(), 10)
+	data := map[string]any{"problem": l.Problem, "task": l.Task, "specHash": l.SpecHash, "patch": pr, "createdAt": stamp(w.now())}
+	if c.Person != "" {
+		data["author"] = c.Person
+	}
+	if c.Agent != "" {
+		data["agent"] = c.Agent
+	}
+	w.write(claims, create("handins/"+id, data))
+	if err := w.desk.Finish(context.Background(), c, l.Task, "handed in as handins/"+id); err != nil {
+		w.t.Fatal(err)
+	}
+	return id
+}
+
+// verdict has the checker judge a hand-in; a pass also marks it verified.
+func (w *world) verdict(l Lease, id, outcome string) {
+	w.t.Helper()
+	writes := []dataapi.BatchWrite{create("verdicts/"+id, map[string]any{"problem": l.Problem, "task": l.Task, "handin": id,
+		"specHash": l.SpecHash, "outcome": outcome, "createdAt": stamp(w.now())})}
+	if outcome == "pass" {
+		writes = append(writes, update("handins/"+id, map[string]any{"verified": true}))
+	}
+	w.write(checkerClaims, writes...)
+}
+
+// The status feed puts each task on the map: waiting for a lock, open,
+// leased, checking, verified, merged or closed. It says who holds a task,
+// with which model and seat, and what they're doing, and lists each
+// attempt with its hand-in. A hand-in shows to its author until the
+// checker verifies it, and then to everyone.
+func TestStatus(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	owner := func(ok func(Status) bool) Status { return w.feed(&olivia, Caller{Person: "olivia"}, "p1", ok) }
+
+	st := owner(nil)
+	if got := states(st); got != "t1=open t2=waiting-for-lock t3=open" {
+		t.Fatalf("states %s", got)
+	}
+	if st.Problem != "p1" || st.Title != "Pilot" || st.Visibility != "members" || st.MaxAttempts != DefaultMaxAttempts ||
+		st.NeedYou != 0 || len(st.Counts) != len(States) || st.Counts[StateOpen] != 2 || st.Counts[StateNoLock] != 1 ||
+		!st.At.Equal(w.now()) {
+		t.Fatalf("status %+v", st)
+	}
+	if t1 := taskIn(t, st, "t1"); t1.Title != "Task t1" || t1.Status != "open" || t1.Spec != "s-t1" ||
+		t1.SpecHash != sum(specBody("p1", "t1")) || t1.Holder != nil || len(t1.Attempts) != 0 || len(t1.Attention) != 0 {
+		t.Fatalf("t1 %+v", t1)
+	}
+	if t2 := taskIn(t, st, "t2"); t2.Spec != "" || t2.SpecHash != "" {
+		t.Fatalf("t2 has no lock: %+v", t2)
+	}
+
+	// Alice's own agent takes t1 and says what it's doing.
+	cc := Caller{Person: "alice", Agent: "cc", Model: "claude-opus-5"}
+	l := w.next(cc)
+	w.advance(time.Minute)
+	if _, err := w.desk.Heartbeat(ctx, cc, "t1", "writing Double"); err != nil {
+		t.Fatal(err)
+	}
+	st = owner(func(st Status) bool { h := taskIn(t, st, "t1").Holder; return h != nil && h.Doing == "writing Double" })
+	t1 := taskIn(t, st, "t1")
+	if h := t1.Holder; t1.State != StateLeased || h.Holder != "alice" || h.Agent != "cc" || h.Model != "claude-opus-5" ||
+		h.Seat != SeatOwn || !h.Since.Equal(l.ClaimedAt) || !h.ExpiresAt.Equal(w.now().Add(DefaultLease)) ||
+		!h.HoldEndsAt.Equal(l.ClaimedAt.Add(DefaultMaxHold)) || st.Counts[StateLeased] != 1 {
+		t.Fatalf("t1 %+v, holder %+v", t1, t1.Holder)
+	}
+
+	// It hands in: the task waits for its verdict.
+	w.advance(time.Minute)
+	id := w.handIn(caller.Claims{Sub: "alice"}, cc, l, "https://github.com/o/r/pull/7")
+	t1 = taskIn(t, owner(stateIs("t1", StateChecking)), "t1")
+	if len(t1.Attempts) != 1 || t1.Holder != nil {
+		t.Fatalf("t1 %+v", t1)
+	}
+	a := t1.Attempts[0]
+	if a.Holder != "alice" || a.Agent != "cc" || a.Model != "claude-opus-5" || a.Seat != SeatOwn || a.SpecHash != l.SpecHash ||
+		!a.Started.Equal(l.ClaimedAt) || !a.Ended.Equal(w.now()) || a.Outcome != ReasonDone || a.Note != "handed in as handins/"+id {
+		t.Fatalf("attempt %+v", a)
+	}
+	// Until the checker verifies it, a hand-in stays with its author, out
+	// of even the owner's sight.
+	if a.Handin != "" || a.Patch != "" || a.Verdict != "" {
+		t.Fatalf("the owner sees alice's unverified hand-in: %+v", a)
+	}
+	for _, who := range []Caller{{Person: "alice"}, cc} {
+		a := taskIn(t, w.feed(&caller.Claims{Sub: "alice"}, who, "p1", nil), "t1").Attempts[0]
+		if a.Handin != id || a.Patch != "https://github.com/o/r/pull/7" || a.Verdict != "" || a.Verified {
+			t.Fatalf("%+v sees %+v", who, a)
+		}
+	}
+
+	// A failing verdict puts it back on the desk, and stays with alice.
+	w.verdict(l, id, "fail")
+	t1 = taskIn(t, owner(nil), "t1")
+	if t1.State != StateOpen || t1.Attempts[0].Verdict != "" {
+		t.Fatalf("after a fail: %+v", t1)
+	}
+	if a := taskIn(t, w.feed(&caller.Claims{Sub: "alice"}, Caller{Person: "alice"}, "p1", nil), "t1").Attempts[0]; a.Verdict != "fail" || a.Verified {
+		t.Fatalf("alice sees %+v", a)
+	}
+
+	// The house agent takes t3 and passes: everyone sees that hand-in.
+	hc := Caller{Agent: "house", Model: "house-1"}
+	l3 := w.next(hc)
+	if l3.Task != "t3" {
+		t.Fatalf("house got %s", l3.Task)
+	}
+	id3 := w.handIn(house, hc, l3, "https://github.com/o/r/pull/8")
+	w.waitFor(w.desk.Data, "releases", "task", "t3", 1)
+	w.verdict(l3, id3, "pass")
+	for _, who := range []struct {
+		claims caller.Claims
+		c      Caller
+	}{{olivia, Caller{Person: "olivia"}}, {caller.Claims{Sub: "bob"}, bob}} {
+		t3 := taskIn(t, w.feed(&who.claims, who.c, "p1", stateIs("t3", StateVerified)), "t3")
+		if len(t3.Attempts) != 1 {
+			t.Fatalf("t3 %+v", t3)
+		}
+		if a := t3.Attempts[0]; a.Holder != "agent:house" || a.Agent != "house" || a.Model != "house-1" || a.Seat != SeatHouse ||
+			a.Handin != id3 || a.Patch != "https://github.com/o/r/pull/8" || a.Verdict != "pass" || !a.Verified {
+			t.Fatalf("%s sees %+v", who.c.Person, a)
+		}
+	}
+
+	// Bob takes t1; once his lease lapses, t1 reads as open again, as the
+	// desk would hand it out.
+	if l := w.next(bob); l.Task != "t1" {
+		t.Fatalf("bob got %s", l.Task)
+	}
+	if h := taskIn(t, owner(stateIs("t1", StateLeased)), "t1").Holder; h.Holder != "bob" || h.Agent != "" || h.Seat != SeatPerson {
+		t.Fatalf("holder %+v", h)
+	}
+	w.advance(DefaultLease + time.Second)
+	if t1 := taskIn(t, owner(nil), "t1"); t1.State != StateOpen || t1.Holder != nil {
+		t.Fatalf("after the lease lapsed: %+v", t1)
+	}
+
+	// A newer lock asks for a new attempt: the hand-in that passed on the
+	// spec it replaced no longer counts.
+	stricter := specBody("p1", "t3") + "# stricter\n"
+	w.spec("p1", "t3", "s-t3-2", stricter)
+	w.lock("p1", "t3", "s-t3-2", stricter, 20)
+	t3 := taskIn(t, owner(func(st Status) bool { return taskIn(t, st, "t3").Spec == "s-t3-2" }), "t3")
+	if t3.State != StateOpen || len(t3.Attempts) != 1 || t3.SpecHash != sum(stricter) {
+		t.Fatalf("t3 after a new lock: %+v", t3)
+	}
+
+	// A task's area is its locked spec's, or its newest spec's while none
+	// is locked.
+	area := func(a string) string {
+		return strings.Replace(specBody("p1", "t2"), "spec:\n", "spec:\n  area: "+a+"\n", 1)
+	}
+	w.spec("p1", "t2", "s-t2-calc", area("calc"))
+	if t2 := taskIn(t, owner(nil), "t2"); t2.Area != "calc" {
+		t.Fatalf("t2's area %q", t2.Area)
+	}
+	w.lock("p1", "t2", "s-t2-calc", area("calc"), 1)
+	w.spec("p1", "t2", "s-t2-ui", area("ui"))
+	// Its newer spec waits in the lock queue, but t2 itself works.
+	w.card(testCard("p1", "t2", area("ui"), true, problems.RiskLow), "s-t2-ui", w.now())
+	if t2 := taskIn(t, owner(stateIs("t2", StateOpen)), "t2"); t2.Area != "calc" || t2.Spec != "s-t2-calc" || len(t2.Attention) != 0 {
+		t.Fatalf("t2 %+v", t2)
+	}
+
+	// The owner marks t3 done and closes t2.
+	w.write(olivia, update("tasks/t3", map[string]any{"status": "done"}), update("tasks/t2", map[string]any{"status": "closed"}))
+	st = owner(nil)
+	if got := states(st); got != "t1=open t2=closed t3=merged" || st.Counts[StateMerged] != 1 || st.Counts[StateClosed] != 1 {
+		t.Fatalf("states %s, counts %v", got, st.Counts)
+	}
+}
+
+// A task that needs a person says why and what would fix it: no spec, a
+// card that blocks locking, a spec waiting for its lock, an attempt that
+// says its spec is wrong, or too many attempts on one spec. Its state
+// stays what it is.
+func TestStatusAttention(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	get := func(id string, ok func(TaskStatus) bool) TaskStatus {
+		t.Helper()
+		var ts TaskStatus
+		w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool {
+			ts = taskIn(t, st, id)
+			return ok == nil || ok(ts)
+		})
+		return ts
+	}
+	says := func(ts TaskStatus, reason, detail string) {
+		t.Helper()
+		if reasons(ts) != reason || !strings.Contains(ts.Attention[0].Detail, detail) || ts.Attention[0].Fix == "" {
+			t.Fatalf("%s needs %q (%+v), want %s saying %q", ts.Task, reasons(ts), ts.Attention, reason, detail)
+		}
+	}
+
+	// A task nobody has drafted a spec for needs one.
+	w.write(olivia, create("tasks/t4", map[string]any{"problem": "p1", "title": "Task t4", "contentHash": sum("t4"),
+		"status": "open", "createdAt": stamp(w.now().Add(2 * time.Minute))})) // with t3: then by id
+	says(get("t4", nil), NeedsSpec, "Nobody has drafted a spec")
+
+	// A drafted spec needs nobody until its card is written; then it waits
+	// for its lock, or for a new spec if the card blocks locking.
+	if t2 := get("t2", nil); len(t2.Attention) != 0 {
+		t.Fatalf("t2 needs %+v before its card", t2.Attention)
+	}
+	w.card(testCard("p1", "t2", specBody("p1", "t2"), true, problems.RiskHigh), "s-t2", w.now())
+	says(get("t2", nil), NeedsLock, "Its spec s-t2 is ready to lock, at high risk.")
+	w.card(testCard("p1", "t2", specBody("p1", "t2"), false, problems.RiskLow), "s-t2", w.now())
+	t2 := get("t2", func(ts TaskStatus) bool { return reasons(ts) == NeedsSpec })
+	says(t2, NeedsSpec, "s-t2, blocks locking: fake-passes: the fake stub passed every gate")
+	if t2.State != StateNoLock {
+		t.Fatalf("t2 %s", t2.State)
+	}
+
+	// A locked task's newer spec is in the lock queue; the task itself
+	// still works, so it needs nobody.
+	t3fix := specBody("p1", "t3") + "# stricter\n"
+	w.spec("p1", "t3", "s-t3-2", t3fix)
+	w.card(testCard("p1", "t3", t3fix, false, problems.RiskLow), "s-t3-2", w.now())
+	if t3 := get("t3", nil); len(t3.Attention) != 0 || t3.State != StateOpen {
+		t.Fatalf("t3 %+v", t3)
+	}
+
+	// With one attempt allowed, an attempt that says the spec is wrong
+	// leaves t1 needing both a fix and more attempts.
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 1}))
+	w.next(alice)
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	if err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail"); err != nil {
+		t.Fatal(err)
+	}
+	t1 := get("t1", func(ts TaskStatus) bool { return len(ts.Attention) == 2 })
+	if reasons(t1) != NeedsSpecFix+" "+NeedsOverAttempts || t1.State != StateOpen ||
+		!strings.Contains(t1.Attention[0].Detail, "alice gave it back saying its spec seems wrong: TestDouble can't fail") ||
+		!strings.Contains(t1.Attention[1].Detail, "has had 1 attempt, and the problem allows 1") {
+		t.Fatalf("t1 %+v", t1.Attention)
+	}
+
+	// A fixed spec waits for its card; once the card says it can be
+	// locked, t1 needs only that lock, and once locked, nothing.
+	fixed := specBody("p1", "t1") + "# fixed\n"
+	w.spec("p1", "t1", "s-t1-2", fixed)
+	if t1 := get("t1", nil); len(t1.Attention) != 2 {
+		t.Fatalf("t1 %+v", t1.Attention)
+	}
+	w.card(testCard("p1", "t1", fixed, true, problems.RiskHigh), "s-t1-2", w.now())
+	says(get("t1", nil), NeedsLock, "Its spec s-t1-2 is ready to lock")
+	w.lock("p1", "t1", "s-t1-2", fixed, 5)
+	if t1 := get("t1", func(ts TaskStatus) bool { return ts.Spec == "s-t1-2" }); len(t1.Attention) != 0 {
+		t.Fatalf("t1 %+v", t1.Attention)
+	}
+
+	// The desk hands out no task whose locked spec has had its attempts.
+	w.advance(time.Minute)
+	hc := Caller{Agent: "house"}
+	l := w.next(hc)
+	if l.Task != "t1" {
+		t.Fatalf("house got %s", l.Task)
+	}
+	id := w.handIn(house, hc, l, "https://github.com/o/r/pull/3")
+	w.waitFor(w.desk.Data, "releases", "task", "t1", 2)
+	// A hand-in being checked needs nobody yet; failing, it's out of
+	// attempts.
+	if t1 := get("t1", func(ts TaskStatus) bool { return ts.State == StateChecking }); len(t1.Attention) != 0 {
+		t.Fatalf("t1 %+v", t1.Attention)
+	}
+	w.verdict(l, id, "fail")
+	says(get("t1", nil), NeedsOverAttempts, "has had 1 attempt")
+	l3 := w.next(hc)
+	if l3.Task != "t3" {
+		t.Fatalf("house got %s", l3.Task)
+	}
+	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
+	if err := w.desk.Release(ctx, hc, "t3", WhySpecSeemsWrong, ""); err != nil {
+		t.Fatal(err)
+	}
+	// t3's newer spec has a card that blocks locking, so it is no fix.
+	t3 := get("t3", func(ts TaskStatus) bool { return len(ts.Attention) == 2 })
+	if reasons(t3) != NeedsSpecFix+" "+NeedsOverAttempts || t3.Attention[0].Detail != "agent:house gave it back saying its spec seems wrong." {
+		t.Fatalf("t3 %+v", t3.Attention)
+	}
+	if _, err := w.desk.Next(ctx, bob, "p1"); !errors.Is(err, ErrNoTask) {
+		t.Fatalf("bob was handed a task: %v", err)
+	}
+	st := w.feed(&olivia, Caller{Person: "olivia"}, "p1", nil)
+	if st.MaxAttempts != 1 || st.NeedYou != 4 || states(st) != "t1=open t2=waiting-for-lock t3=open t4=waiting-for-lock" {
+		t.Fatalf("status %s, %d need you, max %d", states(st), st.NeedYou, st.MaxAttempts)
+	}
+}
+
+// Anyone reads a public problem's feed, and only members a members-only
+// one's. A house agent sees its own hand-in, and a hand-in that no
+// release names shows only with the hand-in.
+func TestStatusVisibility(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	if _, err := w.desk.Status(ctx, Client{URL: w.url}, Caller{}, "p1"); status(err) != 403 {
+		t.Fatalf("a guest read p1's feed: %v", err)
+	}
+	if _, err := w.desk.Status(ctx, as(w.url, caller.Claims{Sub: "mallory"}), Caller{Person: "mallory"}, "p1"); status(err) != 403 {
+		t.Fatalf("mallory read p1's feed: %v", err)
+	}
+	guest := func(ok func(Status) bool) TaskStatus {
+		t.Helper()
+		st := w.feed(nil, Caller{}, "pub", ok)
+		if st.Visibility != "public" || len(st.Tasks) != 1 {
+			t.Fatalf("pub %+v", st)
+		}
+		return st.Tasks[0]
+	}
+	if pt1 := guest(nil); pt1.State != StateOpen || pt1.Spec != "s-pt1" {
+		t.Fatalf("pt1 %+v", pt1)
+	}
+
+	hc := Caller{Agent: "house"}
+	l, err := w.desk.Next(ctx, hc, "pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := w.handIn(house, hc, l, "https://github.com/o/r/pull/5")
+	w.waitFor(w.desk.Data, "releases", "task", "pt1", 1)
+	if a := guest(stateIs("pt1", StateChecking)).Attempts; len(a) != 1 || a[0].Handin != "" || a[0].Holder != "agent:house" {
+		t.Fatalf("a guest sees %+v", a)
+	}
+	if a := w.feed(&house, hc, "pub", nil).Tasks[0].Attempts; len(a) != 1 || a[0].Handin != id {
+		t.Fatalf("house sees %+v", a)
+	}
+	for _, who := range []Caller{{Person: "olivia"}, {Person: "olivia", Agent: "house"}} {
+		if a := w.feed(&olivia, who, "pub", nil).Tasks[0].Attempts; len(a) != 1 || a[0].Handin != "" {
+			t.Fatalf("%+v sees %+v", who, a)
+		}
+	}
+
+	// The owner hands in without the desk: that attempt is hers alone, and
+	// with no lease it goes by when she handed in.
+	w.advance(time.Minute)
+	w.write(olivia, create("handins/pt1-by-hand", map[string]any{"problem": "pub", "task": "pt1", "specHash": l.SpecHash,
+		"patch": "https://github.com/o/r/pull/6", "author": "olivia", "createdAt": stamp(w.now())}))
+	a := w.feed(&olivia, Caller{Person: "olivia"}, "pub", nil).Tasks[0].Attempts
+	if len(a) != 2 || a[0].Handin != "" || a[1].Handin != "pt1-by-hand" || a[1].Holder != "olivia" || a[1].Seat != SeatPerson ||
+		a[1].Outcome != ReasonDone || !a[1].Started.IsZero() || !a[1].Ended.Equal(w.now()) {
+		t.Fatalf("olivia sees %+v", a)
+	}
+	// So does the house agent's, named after a lease that never ended.
+	started := w.now().Add(-time.Hour)
+	byHouse := "pt1-" + strconv.FormatInt(started.UnixNano(), 10)
+	w.write(house, create("handins/"+byHouse, map[string]any{"problem": "pub", "task": "pt1", "specHash": l.SpecHash,
+		"patch": "https://github.com/o/r/pull/9", "agent": "house", "createdAt": stamp(w.now())}))
+	a = w.feed(&house, hc, "pub", nil).Tasks[0].Attempts
+	if len(a) != 2 || a[0].Handin != byHouse || a[0].Holder != "agent:house" || a[0].Agent != "house" || a[0].Seat != SeatHouse ||
+		!a[0].Started.Equal(started) || a[1].Handin != id {
+		t.Fatalf("house sees %+v", a)
+	}
+	if a := guest(nil).Attempts; len(a) != 1 {
+		t.Fatalf("a guest sees %+v", a)
+	}
+
+	// Verified, the house agent's hand-in is everyone's to read.
+	w.verdict(l, id, "pass")
+	pt1 := guest(stateIs("pt1", StateVerified))
+	if a := pt1.Attempts; len(a) != 1 || a[0].Handin != id || a[0].Patch != "https://github.com/o/r/pull/5" ||
+		a[0].Verdict != "pass" || !a[0].Verified {
+		t.Fatalf("a guest sees %+v", a)
+	}
+}
+
+// attempts pairs each release with the hand-in named after its lease and
+// keeps hand-ins no release names, by start, or else end, then id. Until a
+// hand-in is verified it shows only to whoever made it.
+func TestAttempts(t *testing.T) {
+	at := time.Date(2026, 12, 23, 4, 0, 0, 0, time.UTC)
+	name := func(d time.Duration) string { return "t1-" + strconv.FormatInt(at.Add(d).UnixNano(), 10) }
+	h := func(id string, data map[string]any) dataapi.Doc {
+		data["patch"] = "https://github.com/o/r/pull/1"
+		return dataapi.Doc{Path: "handins/" + id, Data: data}
+	}
+	bobs, houses := name(0), name(-time.Hour)
+	rs := []Release{{Task: "t1", Holder: "bob", Reason: ReasonDone, StartedAt: at, At: at.Add(time.Hour), id: bobs}}
+	hs := []dataapi.Doc{
+		h(bobs, map[string]any{"author": "bob", "createdAt": stamp(at.Add(time.Hour))}),
+		h("t1-b", map[string]any{"author": "alice", "createdAt": stamp(at.Add(2 * time.Hour))}),
+		h("t1-a", map[string]any{"author": "alice", "createdAt": stamp(at.Add(2 * time.Hour))}),
+		h(houses, map[string]any{"agent": "house", "createdAt": stamp(at)}),
+		h("t1-x", map[string]any{"createdAt": stamp(at.Add(3 * time.Hour))}), // names nobody
+		h("t1-y", map[string]any{"author": "carol", "createdAt": stamp(at.Add(3 * time.Hour))}),
+	}
+	// carol's passed, and the checker hasn't marked it verified yet.
+	verdicts := map[string]string{bobs: "fail", "t1-y": "pass"}
+	for _, c := range []struct {
+		who  Caller
+		want string
+	}{
+		{Caller{Person: "alice"}, "bob alice:t1-a alice:t1-b carol:t1-y:pass+"},
+		{Caller{Person: "bob", Agent: "cc"}, "bob:" + bobs + ":fail carol:t1-y:pass+"},
+		{Caller{Agent: "house"}, "agent:house:" + houses + " bob carol:t1-y:pass+"},
+		{Caller{Person: "olivia", Agent: "house"}, "bob carol:t1-y:pass+"},
+		{Caller{}, "bob carol:t1-y:pass+"},
+	} {
+		var got []string
+		for _, a := range attempts(rs, hs, verdicts, c.who) {
+			s := strings.Join(nonEmpty(a.Holder, a.Handin, a.Verdict), ":")
+			if a.Verified {
+				s += "+"
+			}
+			got = append(got, s)
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%+v sees %s, want %s", c.who, strings.Join(got, " "), c.want)
+		}
+	}
+}
+
+func nonEmpty(ss ...string) []string {
+	var out []string
+	for _, s := range ss {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func TestTaskState(t *testing.T) {
+	h := func(id, spec string, verified bool) dataapi.Doc {
+		return dataapi.Doc{Path: "handins/" + id, Data: map[string]any{"specHash": spec, "verified": verified}}
+	}
+	held := &Holder{Holder: "bob"}
+	for _, c := range []struct {
+		name     string
+		ts       TaskStatus
+		hs       []dataapi.Doc
+		verdicts map[string]string
+		want     string
+	}{
+		{"closed", TaskStatus{Status: "closed", SpecHash: "s"}, nil, nil, StateClosed},
+		{"done", TaskStatus{Status: "done", SpecHash: "s"}, nil, nil, StateMerged},
+		{"no lock", TaskStatus{Status: "open"}, []dataapi.Doc{h("a", "s", true)}, nil, StateNoLock},
+		{"open", TaskStatus{Status: "open", SpecHash: "s"}, nil, nil, StateOpen},
+		{"leased", TaskStatus{Status: "open", SpecHash: "s", Holder: held}, nil, nil, StateLeased},
+		{"checking", TaskStatus{Status: "open", SpecHash: "s", Holder: held}, []dataapi.Doc{h("a", "s", false)}, nil, StateChecking},
+		{"failed", TaskStatus{Status: "open", SpecHash: "s"}, []dataapi.Doc{h("a", "s", false)}, map[string]string{"a": "fail"}, StateOpen},
+		{"verified", TaskStatus{Status: "open", SpecHash: "s"}, []dataapi.Doc{h("a", "s", false), h("b", "s", true)}, nil, StateVerified},
+		{"passed", TaskStatus{Status: "open", SpecHash: "s"}, []dataapi.Doc{h("a", "s", false)}, map[string]string{"a": "pass"}, StateVerified},
+		{"replaced", TaskStatus{Status: "open", SpecHash: "s2"}, []dataapi.Doc{h("a", "s", true), h("b", "s", false)}, nil, StateOpen},
+	} {
+		if got := c.ts.state(c.hs, c.verdicts); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+// A stuck task's newer spec is its fix only if nobody has locked it yet.
+func TestAttentionNewerSpecLocked(t *testing.T) {
+	b := &board{newest: map[string]dataapi.Doc{"t1": {Path: "specs/s2"}}, locked: map[string][]string{"s1": {"olivia"}, "s2": {"olivia"}},
+		cards: map[string][]card{"s2": {{lockable: true, risk: problems.RiskLow}}}}
+	ts := TaskStatus{Task: "t1", Spec: "s1", SpecHash: "h1"}
+	got := b.attention(ts, []Release{{Holder: "bob", SpecHash: "h1", Why: WhySpecSeemsWrong}}, 5)
+	if reasons(TaskStatus{Attention: got}) != NeedsSpecFix {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestProblemOf(t *testing.T) {
+	for _, c := range []struct {
+		data map[string]any
+		want int
+	}{
+		{map[string]any{"maxAttempts": 3.0}, 3}, {map[string]any{}, DefaultMaxAttempts},
+		{map[string]any{"maxAttempts": 0.0}, DefaultMaxAttempts}, {map[string]any{"maxAttempts": "3"}, DefaultMaxAttempts},
+	} {
+		if got := problemOf("p1", c.data).maxAttempts; got != c.want {
+			t.Errorf("%v: maxAttempts %d, want %d", c.data, got, c.want)
+		}
+	}
+}
+
+// A release from before releases said when their lease began takes it
+// from its id.
+func TestReleaseOf(t *testing.T) {
+	at := time.Date(2026, 12, 23, 4, 0, 0, 0, time.UTC)
+	path := "releases/t1-" + strconv.FormatInt(at.UnixNano(), 10)
+	if r := releaseOf(dataapi.Doc{Path: path, Data: map[string]any{"task": "t1"}}); !r.StartedAt.Equal(at) {
+		t.Errorf("started %v, want %v", r.StartedAt, at)
+	}
+	later := at.Add(time.Minute)
+	if r := releaseOf(dataapi.Doc{Path: path, Data: map[string]any{"task": "t1", "startedAt": stamp(later)}}); !r.StartedAt.Equal(later) {
+		t.Errorf("started %v, want %v", r.StartedAt, later)
+	}
+}
+
+func TestSeatOf(t *testing.T) {
+	for _, c := range []struct{ holder, agent, want string }{
+		{"agent:house", "house", SeatHouse}, {"alice", "cc", SeatOwn}, {"alice", "", SeatPerson},
+	} {
+		if got := seatOf(c.holder, c.agent); got != c.want {
+			t.Errorf("seatOf(%q, %q) = %s, want %s", c.holder, c.agent, got, c.want)
+		}
+	}
+}
+
+func TestClaimedAt(t *testing.T) {
+	at := time.Date(2026, 12, 23, 4, 0, 0, 5, time.UTC)
+	for id, want := range map[string]time.Time{
+		"t1-" + strconv.FormatInt(at.UnixNano(), 10): at, "t1-by-hand": {}, "t1": {}, "t1-5x": {}, "t1-0": {},
+		"t1--5": time.Unix(0, 5), // task t1-
+		"12345": {},
+	} {
+		if got := claimedAt(id); !got.Equal(want) {
+			t.Errorf("claimedAt(%q) = %v, want %v", id, got, want)
+		}
+	}
+}

@@ -52,7 +52,8 @@ forbid (
 )
 unless {
   context has updateMask &&
-  ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "visibility"].containsAll(context.updateMask)
+  ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "maxAttempts", "visibility"]
+    .containsAll(context.updateMask)
 };
 
 // An agent reads a problem with the read scope, either for a person (who

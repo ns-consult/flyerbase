@@ -78,6 +78,10 @@ cannot be edited, because a changed spec is a new spec with no lock.
   released` is at the limit. Cedar cannot count documents, so the count is the
   desk's job and the cap on it is the rules'. A heartbeat moves only a
   lease's expiry and note: the holder, task and spec it holds stay.
+- **At most N attempts per locked spec** (the problem's `maxAttempts`, or
+  5). The desk stops handing out a task whose locked spec has had that many
+  attempts, and the status feed says the task needs a person. Cedar can't
+  count releases either, so this limit is the desk's alone.
 - **Hidden tests stay hidden** (issue #345). Only the problem's owner and
   lockers read a holdout or its runs, and the checker. Contributors don't,
   even the author of the hand-in a run judged, and neither do agents, the

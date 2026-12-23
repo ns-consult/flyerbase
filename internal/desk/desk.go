@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -75,6 +76,9 @@ type Caller struct {
 	Person string
 	// Agent is the agent making the call, if an agent makes it.
 	Agent string
+	// Model is the agent's revision as its token names it, such as the
+	// model it runs. Its leases and their releases keep it.
+	Model string
 }
 
 // holder is who a lease counts against: the person, or a house agent by
@@ -131,6 +135,8 @@ type Lease struct {
 	HoldEndsAt time.Time `json:"holdEndsAt"`
 	// Note is what the holder said it was doing at its last heartbeat.
 	Note string `json:"note,omitempty"`
+	// Model is the agent's revision, when an agent holds the lease.
+	Model string `json:"model,omitempty"`
 
 	version uint64
 }
@@ -139,7 +145,7 @@ func (d *Desk) leaseOf(doc dataapi.Doc) Lease {
 	m := doc.Data
 	l := Lease{Problem: str(m, "problem"), Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"),
 		SpecHash: str(m, "specHash"), ClaimedAt: timeOf(m, "createdAt"), ExpiresAt: timeOf(m, "expiresAt"),
-		Note: str(m, "note"), version: doc.Version}
+		Note: str(m, "note"), Model: str(m, "model"), version: doc.Version}
 	l.HoldEndsAt = l.ClaimedAt.Add(d.maxHold())
 	return l
 }
@@ -159,26 +165,50 @@ func (l Lease) lapsed(now time.Time, lease time.Duration) (bool, string) {
 
 // Release is how a lease ended: one attempt at a task.
 type Release struct {
-	Task     string    `json:"task"`
-	Holder   string    `json:"holder"`
-	Agent    string    `json:"agent,omitempty"`
-	SpecHash string    `json:"specHash,omitempty"`
-	Reason   string    `json:"reason"`
-	Why      string    `json:"why,omitempty"`
-	Note     string    `json:"note,omitempty"`
-	At       time.Time `json:"at"`
+	Task     string `json:"task"`
+	Holder   string `json:"holder"`
+	Agent    string `json:"agent,omitempty"`
+	Model    string `json:"model,omitempty"`
+	SpecHash string `json:"specHash,omitempty"`
+	Reason   string `json:"reason"`
+	Why      string `json:"why,omitempty"`
+	Note     string `json:"note,omitempty"`
+	// StartedAt is when the lease began, and At when it ended.
+	StartedAt time.Time `json:"startedAt,omitzero"`
+	At        time.Time `json:"at"`
+
+	id string // the release's document id, which is its lease's: task-nanos
 }
 
 func releaseOf(doc dataapi.Doc) Release {
 	m := doc.Data
-	return Release{Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"), SpecHash: str(m, "specHash"),
-		Reason: str(m, "reason"), Why: str(m, "why"), Note: str(m, "note"), At: timeOf(m, "createdAt")}
+	r := Release{Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"), Model: str(m, "model"),
+		SpecHash: str(m, "specHash"), Reason: str(m, "reason"), Why: str(m, "why"), Note: str(m, "note"),
+		StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path)}
+	if r.StartedAt.IsZero() {
+		r.StartedAt = claimedAt(r.id) // released before releases said when they began
+	}
+	return r
+}
+
+// claimedAt is when the lease began whose release or hand-in has the
+// document id task-nanos, or the zero time.
+func claimedAt(id string) time.Time {
+	i := strings.LastIndex(id, "-")
+	if i < 0 {
+		return time.Time{}
+	}
+	n, err := strconv.ParseInt(id[i+1:], 10, 64)
+	if err != nil || n <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n).UTC()
 }
 
 type problem struct {
-	id, owner            string
-	members, houseAgents []string
-	maxLeases            int
+	id, owner              string
+	members, houseAgents   []string
+	maxLeases, maxAttempts int
 }
 
 func (d *Desk) problem(ctx context.Context, id string) (problem, error) {
@@ -192,10 +222,19 @@ func (d *Desk) problem(ctx context.Context, id string) (problem, error) {
 	return problemOf(id, doc.Data), nil
 }
 
+// DefaultMaxAttempts is how many attempts a task's locked spec gets when
+// its problem doesn't say: then the desk stops handing the task out, and
+// the status feed says it needs a person.
+const DefaultMaxAttempts = 5
+
 func problemOf(id string, m map[string]any) problem {
-	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), houseAgents: strs(m, "houseAgents"), maxLeases: 5}
+	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), houseAgents: strs(m, "houseAgents"),
+		maxLeases: 5, maxAttempts: DefaultMaxAttempts}
 	if n, ok := m["maxLeases"].(float64); ok && n >= 1 {
 		p.maxLeases = int(n)
+	}
+	if n, ok := m["maxAttempts"].(float64); ok && n >= 1 {
+		p.maxAttempts = int(n)
 	}
 	return p
 }
@@ -228,8 +267,10 @@ func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]d
 // before taking another. Otherwise the desk picks, from the open tasks
 // that have a locked spec and that nobody holds, the one with the fewest
 // attempts on that spec, then the oldest. It skips a task someone said has
-// a wrong spec until a new spec is locked, and one the caller already gave
-// up on. A lapsed lease is released first, and the attempt is kept.
+// a wrong spec until a new spec is locked, one the caller already gave up
+// on, and one whose locked spec has had the problem's maxAttempts, which
+// needs a person. A lapsed lease is released first, and the attempt is
+// kept.
 func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, error) {
 	p, err := d.member(ctx, c, problemID)
 	if err != nil {
@@ -265,7 +306,7 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 		}
 		held[l.Task] = l
 	}
-	cands, err := d.candidates(ctx, c, problemID, held, now)
+	cands, err := d.candidates(ctx, c, p, held, now)
 	if err != nil {
 		return Lease{}, err
 	}
@@ -303,17 +344,17 @@ type candidate struct {
 	created        time.Time
 }
 
-func (d *Desk) candidates(ctx context.Context, c Caller, problemID string, held map[string]Lease, now time.Time) ([]candidate, error) {
+func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[string]Lease, now time.Time) ([]candidate, error) {
 	tasks, err := d.Data.Query(ctx, query.Query{Collection: "tasks", Where: []query.Filter{
-		{Field: "problem", Op: "==", Value: problemID}, {Field: "status", Op: "==", Value: "open"}}})
+		{Field: "problem", Op: "==", Value: p.id}, {Field: "status", Op: "==", Value: "open"}}})
 	if err != nil {
 		return nil, err
 	}
-	locks, err := d.byProblem(ctx, "locks", problemID)
+	locks, err := d.byProblem(ctx, "locks", p.id)
 	if err != nil {
 		return nil, err
 	}
-	releases, err := d.byProblem(ctx, "releases", problemID)
+	releases, err := d.byProblem(ctx, "releases", p.id)
 	if err != nil {
 		return nil, err
 	}
@@ -330,10 +371,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, problemID string, held 
 				continue
 			}
 		}
-		cd := candidate{task: id, specHash: hash, created: timeOf(t.Data, "createdAt")}
-		if cd.created.IsZero() && t.CreateTime != nil {
-			cd.created = *t.CreateTime
-		}
+		cd := candidate{task: id, specHash: hash, created: taskCreated(t)}
 		skip := false
 		for _, doc := range releases {
 			r := releaseOf(doc)
@@ -345,7 +383,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, problemID string, held 
 				skip = true
 			}
 		}
-		if !skip {
+		if !skip && cd.attempts < p.maxAttempts {
 			cands = append(cands, cd)
 		}
 	}
@@ -355,27 +393,40 @@ func (d *Desk) candidates(ctx context.Context, c Caller, problemID string, held 
 	return cands, nil
 }
 
+// taskCreated is when a task was created, as its document says, or else as
+// the Data API recorded it.
+func taskCreated(t dataapi.Doc) time.Time {
+	if at := timeOf(t.Data, "createdAt"); !at.IsZero() {
+		return at
+	}
+	if t.CreateTime != nil {
+		return *t.CreateTime
+	}
+	return time.Time{}
+}
+
 // latestLocks maps each task to the spec hash of its newest lock.
 func latestLocks(locks []dataapi.Doc) map[string]string {
-	type lock struct {
-		hash string
-		at   time.Time
-	}
-	newest := map[string]lock{}
-	for _, doc := range locks {
-		task, l := str(doc.Data, "task"), lock{hash: str(doc.Data, "specHash"), at: timeOf(doc.Data, "createdAt")}
-		if l.at.IsZero() && doc.CreateTime != nil {
-			l.at = *doc.CreateTime
-		}
-		if cur, ok := newest[task]; !ok || l.at.After(cur.at) {
-			newest[task] = l
-		}
-	}
 	out := map[string]string{}
-	for task, l := range newest {
-		out[task] = l.hash
+	for task, l := range newestLocks(locks) {
+		out[task] = str(l.Data, "specHash")
 	}
 	return out
+}
+
+// newestLocks maps each task to its newest lock.
+func newestLocks(locks []dataapi.Doc) map[string]dataapi.Doc {
+	newest, at := map[string]dataapi.Doc{}, map[string]time.Time{}
+	for _, doc := range locks {
+		task, t := str(doc.Data, "task"), timeOf(doc.Data, "createdAt")
+		if t.IsZero() && doc.CreateTime != nil {
+			t = *doc.CreateTime
+		}
+		if cur, ok := at[task]; !ok || t.After(cur) {
+			newest[task], at[task] = doc, t
+		}
+	}
+	return newest
 }
 
 // claim creates the lease and counts it against the holder in one batch,
@@ -401,6 +452,10 @@ func (d *Desk) claim(ctx context.Context, p problem, c Caller, cd candidate, now
 		"expiresAt": stamp(l.ExpiresAt), "heartbeatAt": stamp(now), "createdAt": stamp(now)}
 	if c.Agent != "" {
 		data["agent"] = c.Agent
+	}
+	if c.Agent != "" && c.Model != "" {
+		data["model"] = c.Model
+		l.Model = c.Model
 	}
 	res, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: "leases/" + cd.task, Data: data}, hw)
 	if err != nil {
@@ -555,8 +610,9 @@ func (d *Desk) lapse(ctx context.Context, l Lease, now time.Time) error {
 // end deletes a lease and records its release in one batch, so the
 // holder's count of released leases moves with it.
 func (d *Desk) end(ctx context.Context, l Lease, reason, why, note string, now time.Time) error {
-	r := map[string]any{"problem": l.Problem, "task": l.Task, "holder": l.Holder, "reason": reason, "createdAt": stamp(now)}
-	for k, v := range map[string]string{"agent": l.Agent, "specHash": l.SpecHash, "why": why, "note": note} {
+	r := map[string]any{"problem": l.Problem, "task": l.Task, "holder": l.Holder, "reason": reason,
+		"startedAt": stamp(l.ClaimedAt), "createdAt": stamp(now)}
+	for k, v := range map[string]string{"agent": l.Agent, "model": l.Model, "specHash": l.SpecHash, "why": why, "note": note} {
 		if v != "" {
 			r[k] = v
 		}
