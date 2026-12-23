@@ -92,6 +92,14 @@ the Data API can't express, is aggregated in the service from the documents.
 A sum is an integer whenever it is a whole number, since JSON doesn't say
 whether the summed values were doubles.
 
+## SDK suites
+
+CI runs four suites of the Firebase SDKs, unchanged, against
+`flyerbase-emulator -firestore` ([test/firebase-sdks](../test/firebase-sdks/README.md)):
+`firebase-admin` and the Node client over gRPC, `firestore/lite` over REST,
+and the browser SDK in Chromium over WebChannel, both streaming and long
+polling.
+
 ## Not yet
 
 `ListCollectionIds`; routes in the shared gateway and the SDK suites against

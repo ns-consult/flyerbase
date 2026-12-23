@@ -1,0 +1,15 @@
+{
+  "name": "firebase-sdks",
+  "private": true,
+  "description": "Unchanged Firebase SDKs against flyerbase-firestore (docs/firestore-api.md)",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 admin.test.mjs client.test.mjs lite.test.mjs browser.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "firebase": "13.5.1",
+    "firebase-admin": "14.7.0",
+    "playwright": "1.63.0"
+  }
+}
