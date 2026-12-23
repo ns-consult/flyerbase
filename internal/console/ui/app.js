@@ -80,6 +80,8 @@ function renderNav() {
 
 async function loadOverview() {
   overview = await get("api/overview");
+  const foot = document.querySelector(".nav-foot");
+  if (foot && overview.launch) foot.textContent = "Swarm runs launch and stop here. Everything else goes through manifests and Argo CD.";
   renderNav();
   return overview;
 }
@@ -122,19 +124,34 @@ async function pageServices() {
     errors(o.errors), serviceTable(o.services));
 }
 
+// teamLine says who plans and who checks, when the swarm has a lead or a verifier.
+function teamLine(spec) {
+  const parts = [];
+  if (spec.lead) parts.push(`${spec.lead.agent} leads: plans each goal into at most ${spec.lead.maxTasks || 20} tasks over ${spec.lead.maxRounds || 3} rounds`);
+  if (spec.verify) parts.push(`${spec.verify.agent} verifies each ${spec.verify.per || "goal"}` + (spec.verify.required ? "; only verified work counts" : ""));
+  return parts.length ? el("p", { class: "sub", text: parts.join(". ") + "." }) : null;
+}
+
 function taskCard(t) {
   const claim = t.claim && t.status === "claimed" ? `claimed by ${t.claim.agent}, lease ends ${ago(t.claim.expiresAt)}` : null;
+  const plan = [t.parent && `part of ${t.parent}`, t.dependsOn && t.dependsOn.length && `waits for ${t.dependsOn.join(", ")}`,
+    t.rounds && `${t.rounds} plan${t.rounds > 1 ? "s" : ""}`].filter(Boolean).join(" · ");
+  const v = t.verification;
   return el("div", { class: "task" },
     el("b", { text: t.topic || t.id }),
     el("div", { class: "meta" }, [t.role && `role ${t.role}`, t.author && `by ${t.author}`, ago(t.updated)].filter(Boolean).join(" · ")),
+    plan && el("div", { class: "meta", text: plan }),
+    t.brief && t.brief.boundaries && el("div", { class: "meta", text: `boundaries: ${t.brief.boundaries}` }),
     claim && el("div", { class: "meta", text: claim }),
-    t.result != null && el("div", { class: "meta mono", text: JSON.stringify(t.result).slice(0, 160) }));
+    t.result != null && el("div", { class: "meta mono", text: JSON.stringify(t.result).slice(0, 160) }),
+    v && el("div", { class: "meta", text: `${v.verdict} by ${v.agent}: ${String(v.findings || "").slice(0, 200)}` }),
+    t.release && el("div", { class: "meta", text: `released by ${t.release.agent}: ${t.release.reason}, ${String(t.release.details || "").slice(0, 200)}` }));
 }
 
-// Columns follow the task lifecycle. Verified and rejected appear once a
-// swarm has a verifier that uses them; anything else is shared notes.
+// Columns follow the task lifecycle. Verified, rejected and released
+// appear once tasks reach them; anything else is shared notes.
 function boardView(tasks) {
-  const label = { open: "Open", claimed: "Claimed", done: "Done", verified: "Verified", rejected: "Rejected", note: "Notes" };
+  const label = { open: "Open", claimed: "Claimed", done: "Done", verified: "Verified", rejected: "Rejected", released: "Released", note: "Notes" };
   const cols = { open: [], claimed: [], done: [] };
   for (const t of tasks) {
     const k = label[t.status] ? t.status : "note";
@@ -145,7 +162,7 @@ function boardView(tasks) {
   const board = el("div", { class: "board" }, order.map((k) => el("div", { class: "col" },
     el("h4", {}, label[k], el("span", { text: cols[k].length })),
     cols[k].length ? cols[k].slice(0, 25).map(taskCard) : el("div", { class: "empty", text: "Nothing here" }))));
-  board.style.gridTemplateColumns = `repeat(${order.length}, 1fr)`;
+  board.style.gridTemplateColumns = `repeat(${order.length}, minmax(190px, 1fr))`;
   return board;
 }
 
@@ -200,7 +217,8 @@ function launchForm(d, onDone) {
     el("label", { for: "goal", text: "Goal" }), goal,
     el("div", { class: "launch-row" },
       el("div", {}, el("label", { for: "done", text: "Done when" }), done),
-      el("div", {}, el("label", { for: "role", text: "Goes to role" }), role),
+      d.spec.lead ? el("div", {}, el("label", { text: "Goes to" }), el("div", { class: "mono", text: `${d.spec.lead.agent} (lead)` }))
+        : el("div", {}, el("label", { for: "role", text: "Goes to role" }), role),
       el("div", {}, el("label", { for: "tokens", text: "Token cap" }), tokens)),
     el("div", { class: "row" }, btn, msg));
   form.addEventListener("submit", async (e) => {
@@ -208,7 +226,7 @@ function launchForm(d, onDone) {
     btn.disabled = true; msg.textContent = "Launching…";
     try {
       const r = await send("api/swarms/" + encodeURIComponent(d.name) + "/runs",
-        { goal: goal.value, doneWhen: done.value, role: role.value, tokens: Number(tokens.value || 0) });
+        { goal: goal.value, doneWhen: done.value, role: d.spec.lead ? "" : role.value, tokens: Number(tokens.value || 0) });
       msg.textContent = `Launched ${r.name}. The goal is posted on the board within a few seconds.`;
       goal.value = ""; done.value = "";
       onDone();
@@ -232,8 +250,9 @@ async function pageSwarm(name) {
   const feedBox = el("div", { class: "feed", "aria-live": "polite" }, el("div", { class: "empty", text: "Waiting for activity…" }));
   const members = el("div", { class: "grid" }, d.members.map((m) => {
     const st = m.function ? m.function.state : "down";
+    const job = d.spec.lead && d.spec.lead.agent === m.agent ? "lead" : d.spec.verify && d.spec.verify.agent === m.agent ? "verifier" : null;
     return el("div", { class: "card" },
-      el("h3", {}, state(st), el("span", { class: "mono", text: m.agent })),
+      el("h3", {}, state(st), el("span", { class: "mono", text: m.agent }), job && el("span", { class: "pill", text: job })),
       el("dl", { class: "kv" },
         el("dt", { text: "Roles" }), el("dd", { text: (m.roles || []).join(", ") || "none" }),
         el("dt", { text: "Function" }), el("dd", { text: m.function ? (m.function.detail || st) : "not deployed" }),
@@ -256,6 +275,7 @@ async function pageSwarm(name) {
     el("div", { class: "row" }, el("h1", { text: d.name }), live),
     el("p", { class: "sub", text: `${d.members.length} agents sharing board "${spec.board.collection}"` +
       (spec.maxHops ? `, chains stop ${spec.maxHops} agents deep` : "") }),
+    teamLine(spec),
     errors(d.errors),
     budget(d.budget),
     el("h2", { text: "Runs" }),

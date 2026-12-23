@@ -85,7 +85,7 @@ func newOptions(name string) *options {
 		toolsURL:   fs.String("tools-url", "", "tool proxy (flyerbase-tools) base URL; MCP tools go through it, with a rules decision per call. Empty: connect to MCP servers directly"),
 		approvals:  fs.String("approvals", DefaultApprovals, "collection holding approvals of risk: high tool calls"),
 		replicas:   fs.Int("replicas", 1, "agents stream replicas"),
-		swarm:      fs.String("swarm", "", "Swarm manifest the agent is a member of: grants the board tools swarm.post, swarm.claim and swarm.complete, and caps hops at its maxHops"),
+		swarm:      fs.String("swarm", "", "Swarm manifest the agent is a member of: grants the board tools swarm.post, swarm.claim and swarm.complete (and swarm.plan to its lead, swarm.verify to its verifier), and caps hops at its maxHops"),
 	}
 	fs.Var(&o.candidates, "candidate", "another revision's Agent manifest (repeatable)")
 	return o
