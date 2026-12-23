@@ -6,7 +6,8 @@
      "audience": "flyerbase-auth", "kind": "workload",
      "jwksUrl": "https://kubernetes.default.svc/openid/v1/jwks",
      "caFile": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
-     "tokenFile": "/var/run/secrets/kubernetes.io/serviceaccount/token"}
+     "tokenFile": "/var/run/secrets/kubernetes.io/serviceaccount/token"},
+    {"issuer": "https://token.actions.githubusercontent.com", "audience": "flyerbase-auth", "kind": "workload"}
   ],
   "agents": [
     {"name": "flyer-extractor", "revision": "flyer-extractor-e264c14b6a",
@@ -17,17 +18,22 @@
      "scopes": ["events:read", "events:check"]},
     {"name": "guide-lead", "revision": "guide-lead-3334ddddf4",
      "workload": "system:serviceaccount:fb-demo-dev:guide-lead", "scopes": ["boards:write"]},
-    {"name": "guide-writer", "revision": "guide-writer-91ceafdde5",
+    {"name": "guide-writer", "revision": "guide-writer-2de198ad02",
      "workload": "system:serviceaccount:fb-demo-dev:guide-writer", "scopes": ["boards:write"]},
     {"name": "guide-reviewer", "revision": "guide-reviewer-7e38746b16",
-     "workload": "system:serviceaccount:fb-demo-dev:guide-reviewer", "scopes": ["boards:write"]}
+     "workload": "system:serviceaccount:fb-demo-dev:guide-reviewer", "scopes": ["boards:write"]},
+    {"name": "roadmap-planner", "revision": "claude-roadmap-planner-1",
+     "workload": "repo:ns-consult@219563646/flyerbase@1500563672:ref:refs/heads/main",
+     "scopes": ["problems:read", "problems:spec", "problems:plan"]},
+    {"name": "lock-assistant", "revision": "gemini-lock-assistant-1",
+     "workload": "system:serviceaccount:fb-demo-dev:lock-assistant", "scopes": ["problems:read", "problems:review"]}
   ],
   "workloads": [
     {"name": "publisher", "workload": "system:serviceaccount:fb-demo-dev:publisher", "roles": ["publisher"]},
     {"name": "demo-host", "workload": "system:serviceaccount:fb-demo-dev:flyer-demo", "roles": ["admin", "demo-host"]},
     {"name": "flyerbase-desk", "workload": "system:serviceaccount:fb-demo-dev:flyerbase-desk", "roles": ["desk"]}
   ],
-  "clients": [{"name": "claude-code"}],
+  "clients": [{"name": "claude-code"}, {"name": "claude-code-2"}, {"name": "claude-code-3"}, {"name": "claude-code-4"}],
   "eventStreams": ["FB_DEMO_DEV_STORAGE"],
   "maxHops": 4
 }

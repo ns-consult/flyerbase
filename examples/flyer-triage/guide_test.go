@@ -69,6 +69,13 @@ func guideModel(name string) *modelgw.Script {
 			}
 			calls = []call{{"data_get", map[string]any{"path": "boards/" + id}}, {"swarm_claim", map[string]any{"id": id}},
 				{"swarm_complete", map[string]any{"id": id, "result": map[string]any{"blurb": "Come along."}}}}
+			if id == "intro" { // one read at a time, as a live model may
+				var reads []call
+				for _, dep := range []string{"blurb-1", "blurb-2", "blurb-3"} {
+					reads = append(reads, call{"data_get", map[string]any{"path": "boards/" + dep}})
+				}
+				calls = append(reads, calls...)
+			}
 		case "guide-reviewer":
 			verdict := "verified"
 			if id == "blurb-1" && e.Data.New["attempts"] == nil {
