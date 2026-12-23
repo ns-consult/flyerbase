@@ -1,0 +1,80 @@
+// Package deskui is the lock queue page: a person reads a shared problem's
+// waiting specs and their cards, opens the test files a risky card asks
+// for, and locks specs, as themselves (ADR-0017, AI assisted locking). The
+// desk serves it at /locks/, beside its MCP endpoint, and the page calls the
+// same desk_locks, desk_card and desk_confirm tools an agent's client does,
+// with the person's own token. Nothing here decides anything: the desk and
+// the problem's rules refuse what isn't allowed. See docs/problems.md,
+// "The lock queue page".
+package deskui
+
+import (
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+//go:embed ui
+var files embed.FS
+
+// Config is what the page needs to know about where it runs.
+type Config struct {
+	// AuthURL is the Auth API, for signing in with Google through its token
+	// exchange. Empty leaves only a pasted token.
+	AuthURL string
+	// GoogleClientID is the OAuth client the Google button signs in with.
+	// Empty hides the button.
+	GoogleClientID string
+}
+
+// clientConfig is /locks/config.json.
+type clientConfig struct {
+	AuthURL        string `json:"authUrl,omitempty"`
+	GoogleClientID string `json:"googleClientId,omitempty"`
+}
+
+// Handler serves the page under /locks/.
+func Handler(c Config) http.Handler {
+	ui, _ := fs.Sub(files, "ui")
+	static := http.StripPrefix("/locks/", http.FileServer(http.FS(ui)))
+	google := c.GoogleClientID != "" && c.AuthURL != ""
+	csp := contentPolicy(c.AuthURL, google)
+	cfg := clientConfig{AuthURL: strings.TrimRight(c.AuthURL, "/")}
+	if google {
+		cfg.GoogleClientID = c.GoogleClientID
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-cache")
+		if r.URL.Path == "/locks/config.json" {
+			h.Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(cfg)
+			return
+		}
+		static.ServeHTTP(w, r)
+	})
+}
+
+// contentPolicy lets the page call only the desk and the Auth API, and load
+// Google's sign-in script only when the button is on.
+func contentPolicy(authURL string, google bool) string {
+	connect := "'self'"
+	if u, err := url.Parse(authURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+		connect += " " + u.Scheme + "://" + u.Host
+	}
+	script, style, frame := "'self'", "'self'", "'none'"
+	if google {
+		script += " https://accounts.google.com/gsi/client"
+		style += " https://accounts.google.com/gsi/style"
+		frame = "https://accounts.google.com/gsi/"
+		connect += " https://accounts.google.com/gsi/"
+	}
+	return "default-src 'self'; script-src " + script + "; style-src " + style + "; frame-src " + frame +
+		"; connect-src " + connect + "; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+}

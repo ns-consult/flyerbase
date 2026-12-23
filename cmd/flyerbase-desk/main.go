@@ -24,6 +24,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/authn"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/deskui"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 	"github.com/ns-consult/flyerbase/internal/version"
 )
@@ -40,6 +41,7 @@ type config struct {
 	issuer, audience, jwksURL       string
 	trustHeader                     bool
 	lease, maxHold, sweep           time.Duration
+	pageAuth, pageGoogle            string
 }
 
 func parse(args []string) (config, error) {
@@ -56,6 +58,8 @@ func parse(args []string) (config, error) {
 	fs.DurationVar(&c.lease, "lease", desk.DefaultLease, "how long a lease lasts without a heartbeat")
 	fs.DurationVar(&c.maxHold, "max-hold", desk.DefaultMaxHold, "how long a lease lasts at most, whatever the heartbeats")
 	fs.DurationVar(&c.sweep, "sweep", time.Minute, "time between sweeps that release lapsed leases; 0 turns them off")
+	fs.StringVar(&c.pageAuth, "page-auth", "", "the Auth API's public URL, where the lock queue page at /locks/ signs people in with Google (empty: people paste a token)")
+	fs.StringVar(&c.pageGoogle, "page-google-client-id", "", "Google OAuth client ID for the lock queue page's sign-in button (needs -page-auth)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -104,6 +108,8 @@ func handler(c config, d *desk.Desk) http.Handler {
 	srv := &desk.Server{Desk: d, DataURL: c.dataURL, Auth: auth, Version: version.Version}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", srv.Handler())
+	mux.Handle("GET /locks/", deskui.Handler(deskui.Config{AuthURL: c.pageAuth, GoogleClientID: c.pageGoogle}))
+	mux.Handle("GET /locks", http.RedirectHandler("/locks/", http.StatusFound))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("GET /metrics", telemetry.MetricsHandler())
 	return mux
