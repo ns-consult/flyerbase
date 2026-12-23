@@ -85,6 +85,10 @@ type API struct {
 	// Verifier and TrustPayloadHeader configure caller.Authenticator.
 	Verifier           caller.TokenVerifier
 	TrustPayloadHeader bool
+	// AppCheck and RequireAppCheck check Firebase App Check tokens (see
+	// caller.Authenticator).
+	AppCheck        caller.AppCheckVerifier
+	RequireAppCheck bool
 	// Live, if set, gives users' current roles and disabled flag from the
 	// identity stream, in place of the token's (internal/liveauth).
 	Live caller.LiveDirectory

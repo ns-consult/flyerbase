@@ -62,6 +62,9 @@ func run() error {
 	jwksURL := flag.String("jwks", "", "JWKS URL (default {issuer}/.well-known/jwks.json)")
 	firebaseProject := flag.String("firebase-project", "", "also accept Firebase Auth ID tokens of this Firebase project, mapped to the Flyerbase user linked to them (needs -issuer)")
 	firebaseJWKS := flag.String("firebase-jwks", "", "JWKS URL for Firebase ID tokens (default Google's securetoken keys)")
+	appCheckProject := flag.String("firebase-app-check", "", "Firebase project number whose App Check tokens (X-Firebase-AppCheck) are verified and passed to rules as the caller's app")
+	requireAppCheck := flag.Bool("require-app-check", false, "refuse requests without a valid App Check token (needs -firebase-app-check)")
+	appCheckJWKS := flag.String("app-check-jwks", "", "JWKS URL for App Check tokens (default Google's App Check keys)")
 	indexFile := flag.String("indexes", "", "composite indexes in firestore.indexes.json format")
 	allowUnindexed := flag.Bool("allow-unindexed", false, "run queries that need a composite index that is not declared (development only)")
 	archiveOn := flag.Bool("archive", false, "copy the commit log to object storage and replay it into new generations (run in one replica, with -materialize)")
@@ -92,6 +95,9 @@ func run() error {
 
 	if *issuer == "" && !*trustHeader {
 		return errors.New("set -issuer, or -trust-payload-header for local development")
+	}
+	if *requireAppCheck && *appCheckProject == "" {
+		return errors.New("-require-app-check needs -firebase-app-check")
 	}
 	if *firebaseProject != "" && *issuer == "" {
 		return errors.New("-firebase-project needs -issuer")
@@ -306,6 +312,10 @@ func run() error {
 	if *issuer != "" {
 		api.Verifier = authn.Accept(&authn.Verifier{Issuer: *issuer, Audience: *audience, JWKSURL: *jwksURL},
 			auth.FirebaseTokens(js, *project, *env, *firebaseProject, *firebaseJWKS))
+	}
+	if *appCheckProject != "" {
+		api.AppCheck = &authn.AppCheckVerifier{ProjectNumber: *appCheckProject, JWKSURL: *appCheckJWKS}
+		api.RequireAppCheck = *requireAppCheck
 	}
 	if *liveRoles {
 		api.Live = liveauth.Start(ctx, js, *project, *env, 10*time.Second)

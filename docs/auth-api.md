@@ -262,6 +262,23 @@ The caller is the same principal a Flyerbase token for that user gives:
 `-firebase-jwks` replaces Google's key URL, for tests. Realtime accepts the
 token in the WebSocket auth message too.
 
+To let these tokens through the edge as well, add the `deploy/gateway/firebase`
+component ([edge](edge.md#tokens)).
+
+#### App Check
+
+With `-firebase-app-check=<Firebase project number>` (the number, not the id),
+the Data API and realtime verify the Firebase App Check token that Firebase SDKs
+send in the `X-Firebase-AppCheck` header: RS256 with one of Google's App Check
+keys, `iss` `https://firebaseappcheck.googleapis.com/<project number>`, `aud`
+containing `projects/<project number>`, and `exp`. The app id it proves goes to
+rules as the `app` property of the `User` and `Guest` entities (`""` without a
+token), so a ruleset can require a registered app. A bad App Check token gets
+401. A missing one is allowed unless `-require-app-check` is set, which is
+Firebase's "enforce" mode. App Check is read from request headers, so an
+in-band WebSocket auth message carries none; the WebSocket upgrade request is
+where to send it. `-app-check-jwks` replaces the key URL, for tests.
+
 ### Importing users
 
 `flyerbase users import` creates users with the uids, emails, provider links
