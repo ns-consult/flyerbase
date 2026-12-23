@@ -740,6 +740,8 @@ your short-lived Flyerbase token for `login` to ask for. It copies your
 access token only, never the refresh token, and says how long it still works.
 It offers them only to someone who works on a problem on that desk; anyone
 else is told the owner adds members, since the desk would refuse their agent.
+Someone with the `problem-owner` role gets the `flyerbase desk open` command
+and their token too, so the first problem on a new desk can be opened.
 
 ![The join page](assets/join-page.png)
 

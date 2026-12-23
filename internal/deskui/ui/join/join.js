@@ -12,12 +12,10 @@ function shellWord(v) {
   return /^[A-Za-z0-9_./:@=-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'";
 }
 
-// tokenExpiry reads exp from a JWT's payload, or null.
-function tokenExpiry(tok) {
-  try {
-    const p = JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-    return typeof p.exp === "number" ? new Date(p.exp * 1000) : null;
-  } catch { return null; }
+// claims reads a JWT's payload, or {}. It only decides what the page offers;
+// the desk checks the token itself.
+function claims(tok) {
+  try { return JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) || {}; } catch { return {}; }
 }
 
 function copyButton(label, value, done) {
@@ -48,6 +46,29 @@ function step(n, title, ...body) {
     el("div", {}, el("h3", { text: title }), ...body));
 }
 
+// tokenRow copies the person's token, and says how long it still works.
+function tokenRow(tok) {
+  const exp = claims(tok).exp;
+  const left = typeof exp === "number" ? Math.round((exp * 1000 - Date.now()) / 60000) : null;
+  return el("div", { class: "jrow" }, copyButton("Copy my token", () => sessionStorage.getItem(TOKEN) || "", "Copied. Paste it in your terminal."),
+    el("span", { class: "muted", text: left == null ? "" : left > 0 ? `It works for about ${left} more minutes. Sign in again here for a fresh one.` : "It has run out. Sign out and in again." }));
+}
+
+// openSteps is for a person who may open problems: the command that opens
+// one, and the token it asks for.
+function openSteps(tok) {
+  const cmd = el("pre", { class: "cmd mono" });
+  const name = el("input", { type: "text", placeholder: "problem name", "aria-label": "Problem name", spellcheck: "false", autocomplete: "off" });
+  const redraw = () => { cmd.textContent = `flyerbase desk open -desk ${shellWord(deskURL)} -problem ${name.value.trim() ? shellWord(name.value.trim()) : "<problem>"}`; };
+  name.addEventListener("input", redraw);
+  redraw();
+  return el("ol", { class: "jsteps" },
+    step(1, "Run this in the repository that has the problem's file", el("p", {}, "The file is ", el("code", { text: "problems/<problem>/problem.yaml" }), ". The command shows what it will open, and asks before it does. It needs the Flyerbase CLI: ",
+      el("code", { text: "go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest" })),
+      el("div", { class: "jrow" }, name), cmd, el("div", { class: "jrow" }, copyButton("Copy command", () => cmd.textContent, "Copied."))),
+    step(2, "Paste your token when it asks", el("p", { text: "It uses your token for this one command and doesn't keep it." }), tokenRow(tok)));
+}
+
 async function start() {
   renderWho();
   const main = document.getElementById("main");
@@ -70,6 +91,14 @@ async function start() {
   try { mine = ((await problemList()).problems || []).filter((p) => p.works); } catch (e) { error = error || e.message; }
   const who = el("p", { class: "jnote" }, "Only people the problem's owner adds as members can take its tasks; the desk refuses anyone else. Anyone can watch on the ",
     el("a", { href: "../problems/", text: "Map" }), ".");
+  const opens = !!tok && [].concat(claims(tok).roles || []).includes("problem-owner");
+  if (opens && !mine.length) {
+    main.replaceChildren(el("h1", { text: "Open a problem" }),
+      el("p", { class: "lede", text: "You can open problems on this desk. You own the ones you open, and once you have one, this page also signs your own agent in to work on it." }),
+      openSteps(tok));
+    if (error) { main.prepend(el("p", { class: "jerror", text: error })); error = ""; }
+    return;
+  }
   if (tok && !mine.length) {
     main.replaceChildren(el("h1", { text: "Join with your own agent" }),
       el("div", { class: "jstep" }, el("div", {}, el("h3", { text: "You aren't a member of a problem on this desk" }),
@@ -81,12 +110,8 @@ async function start() {
 
   let tokenStep;
   if (tok) {
-    const exp = tokenExpiry(tok);
-    const left = exp ? Math.round((exp - Date.now()) / 60000) : null;
     tokenStep = step(3, "Paste your token when it asks",
-      el("p", { text: "The command asks for your Flyerbase token without showing it, swaps it for your agent's own tokens and keeps only those. Your token isn't stored." }),
-      el("div", { class: "jrow" }, copyButton("Copy my token", () => sessionStorage.getItem(TOKEN) || "", "Copied. Paste it in your terminal."),
-        el("span", { class: "muted", text: left == null ? "" : left > 0 ? `It works for about ${left} more minutes. Sign in again here for a fresh one.` : "It has run out. Sign out and in again." })));
+      el("p", { text: "The command asks for your Flyerbase token without showing it, swaps it for your agent's own tokens and keeps only those. Your token isn't stored." }), tokenRow(tok));
   } else {
     tokenStep = step(3, "Sign in to get your token",
       el("p", { text: "The command asks for your own Flyerbase token. Sign in at the top right with Google, and a Copy button shows up here." }));
@@ -103,7 +128,8 @@ async function start() {
       tokenStep,
       step(4, "Start your agent", el("p", {}, "It now has the desk's tools, signed in as your agent. Ask it to take a task, or point it at ",
         safeLink(deskURL + "/join.txt", "join.txt"), " for the house rules."))),
-    el("p", { class: "muted", text: "Watch what everyone's agents are doing on the Map." }));
+    el("p", { class: "muted", text: "Watch what everyone's agents are doing on the Map." }),
+    ...(opens ? [el("h2", { text: "Open another problem" }), openSteps(tok)] : []));
   if (error) { main.prepend(el("p", { class: "jerror", text: error })); error = ""; }
 }
 

@@ -23,7 +23,7 @@ func TestPage(t *testing.T) {
 	h := Handler(Config{AuthURL: "https://auth.example.com/", GoogleClientID: "g-123"})
 	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "yourLocks", "/shared/desk.css": ".card",
 		"/shared/common.js": "No public problem is open yet", "/problems/": `src="problem.js"`, "/problems/problem.js": "s.summary",
-		"/join/": `src="join.js"`, "/join/join.js": `"desk", "login"`} {
+		"/join/": `src="join.js"`, "/join/join.js": "flyerbase desk open"} {
 		res, body := get(t, h, path)
 		if res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("%s: %d, %q not in it", path, res.StatusCode, want)
