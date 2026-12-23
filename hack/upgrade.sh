@@ -161,7 +161,9 @@ build "$ROOT" to
 log "upgrade to ${TO_SHA:0:12}"
 install "$ROOT" to
 # Every deployment must run the new images, not just report ready.
-OLD=$(kubectl -n $NS get pods -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | grep -c ':from$' || true)
+for d in $(kubectl -n $NS get deploy -o name); do kubectl -n $NS rollout status "$d" --timeout=5m >/dev/null; done
+OLD=$(kubectl -n $NS get pods --field-selector=status.phase=Running \
+  -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | grep -c ':from$' || true)
 [ "$OLD" = 0 ] || { kubectl -n $NS get pods -o wide; fail "$OLD containers still run the old images"; }
 forwards
 
