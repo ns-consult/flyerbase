@@ -45,6 +45,15 @@ A request with no token passes as unauthenticated (`optional: true`), because
 the rules decide what unauthenticated callers may do, as Firebase security rules
 do. A request with a bad token gets 401.
 
+An app that keeps Firebase Auth sends Firebase ID tokens instead. The optional
+kustomize component `deploy/gateway/firebase` adds a second provider to
+`api-jwt` for one Firebase project (issuer
+`https://securetoken.google.com/{project id}`, audience the project id, keys
+from Google). Envoy accepts a token that either provider verifies. Set the
+project id in the component, and run the Data API and realtime with
+`-firebase-project` to match, since they verify the token again (see
+[Auth API](auth-api.md#calling-services-with-firebase-id-tokens)).
+
 ### Why services verify again
 
 Envoy Gateway forwards the verified `Authorization` header unchanged. It has no
