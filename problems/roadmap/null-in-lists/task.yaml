@@ -17,14 +17,14 @@ spec:
     - id: database
       text: The SQL for a list with nulls is the SQL for the same list without them, text and arguments alike. A list of nulls alone still compiles, and matches nothing.
       tests: [TestNullInListsSQL]
-  base: c3fe13ee7f2b17e012d4538640c119ec6bf0ad7d
+  base: ddd2a75bf3b645eff4592b62798e99184786f352
   allowedPaths:
   - internal/query/*.go
   tests:
     files:
     - path: internal/query/null_lists_test.go
       source: testdata/null_lists_test.go
-      sha256: de1af18a64f470d6b631cd92dcd0e0713e96882c88f6c5bf387eaac4b945982c
+      sha256: 9d12a7205e056ee6237996e0d1f4785db145e9b716d92dd2bfa14c27a19b78a9
     mustPass:
     - package: ./internal/query
       tests: [TestNullInListsMatch, TestNullInListsSQL]
