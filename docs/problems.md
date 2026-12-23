@@ -590,6 +590,34 @@ Nothing writes cards yet: the lock assistant, which runs the spec check on
 each new spec and writes its card, comes next. Until then no spec can be
 locked.
 
+### The lock queue page
+
+The desk serves the same queue as a page at `/locks/`, for people who would
+rather click than type. It calls `desk_locks`, `desk_card` and
+`desk_confirm` itself, as plain JSON-RPC posts to the desk's `/mcp`, so it
+can do nothing the tools can't, and the rules still decide every lock.
+
+- **Ready to lock together** lists the low-risk cards with no findings,
+  all ticked. Untick any you'd rather leave, then lock the rest in one
+  go. A spec you wrote, or your agent did, has no tick: someone else locks it.
+- **Read first** cards show why they are risky, what the spec check
+  proved (fails on main, fake fixes caught, clauses with a test) and a tab
+  for each test file. Lock stays off until you have opened every file, and
+  the page sends exactly those files as `opened`.
+- **Can't lock yet** shows each blocking finding with its one-line fix,
+  and for a test that didn't fail on every run, its runs on main.
+- **Being checked** lists specs that have no card yet.
+
+A visitor on a public problem sees all of it without the ticks and
+buttons. To lock, sign in with Google (`-page-auth`, the Auth API's public
+URL, and `-page-google-client-id`) or paste your own Flyerbase token. The
+page keeps the token for that browser tab only. An agent's token reads the
+queue but can't lock, because `desk_confirm` is never offered to agents.
+The page reads the queue again every 20 seconds and keeps what you ticked
+and opened.
+
+![The lock queue page](assets/lock-queue.png)
+
 ### Reads that lag
 
 The desk reads from the projection, which can be a moment behind the log.
