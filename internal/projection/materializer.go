@@ -456,14 +456,18 @@ func (m *Materializer) reset(ctx context.Context) (uint64, error) {
 		return 0, err
 	}
 	stream, name := m.stream(), Durable(m.Gen)
-	var r *jetstream.ConsumerResetResponse
-	if applied > 0 {
-		r, err = m.JS.ResetConsumerToSequence(ctx, stream, name, applied+1)
-		// Invalid: before the consumer's start (a scratch generation started
-		// part way through the log), where its acknowledged floor is right.
-		if err != nil && !errors.Is(err, jetstream.ErrConsumerInvalidReset) {
-			return 0, err
-		}
+	// Nothing applied resets to the start of the log too: the database may
+	// be a new, empty one (the old one was lost), while the consumer has
+	// acknowledged everything the old one applied. Its acknowledged floor
+	// would skip all of that.
+	r, err := m.JS.ResetConsumerToSequence(ctx, stream, name, applied+1)
+	// Invalid: before the consumer's start (a scratch generation started
+	// part way through the log), where its acknowledged floor is right.
+	if err != nil && !errors.Is(err, jetstream.ErrConsumerInvalidReset) {
+		return 0, err
+	}
+	if err != nil {
+		r = nil
 	}
 	if r == nil {
 		if r, err = m.JS.ResetConsumer(ctx, stream, name); err != nil {
