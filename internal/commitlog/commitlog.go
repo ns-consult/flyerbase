@@ -28,6 +28,13 @@ var ErrConflict = errors.New("document version conflict")
 // back before retrying anything that is not idempotent.
 var ErrUnknownOutcome = errors.New("write outcome unknown")
 
+// ErrBusy means the append was refused for as long as it was retried because
+// another message to the same document was still being replicated, as when
+// the stream leader has lost its followers. Nothing was written and nothing
+// says the document changed, so it is not a conflict: the same append can
+// be sent again.
+var ErrBusy = errors.New("document busy: another write to it is still being replicated")
+
 // ErrFull means JetStream refused the append because its storage is full:
 // nothing was written. Writes work again once storage is freed (commit log
 // compaction, a bigger volume); see docs/operations.md#a-full-commit-log.
@@ -180,7 +187,7 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return 0, outcome(uncertain, ctx.Err())
+				return 0, outcome(uncertain, stopped(lastErr, ctx.Err()))
 			case <-time.After(time.Duration(min(100*attempt, 1000)) * time.Millisecond):
 			}
 		}
@@ -201,10 +208,13 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 					return seq, nil
 				}
 			}
-			if isSubjectBusy(err) && busy < maxBusyRetries {
-				busy++
+			if isSubjectBusy(err) {
+				lastErr = ErrBusy
+				if busy++; busy%maxBusyRetries == 0 {
+					continue // still busy: a failed attempt, with its longer wait
+				}
 				if err := busyWait(ctx, busy); err != nil {
-					return 0, outcome(uncertain, err)
+					return 0, outcome(uncertain, stopped(lastErr, err))
 				}
 				attempt-- // a busy subject is not a failed attempt
 				continue
@@ -221,8 +231,19 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 	return 0, outcome(uncertain, lastErr)
 }
 
-// maxBusyRetries bounds how often one append retries a subject that the
-// cluster reports busy. Each wait is a few milliseconds.
+// stopped is the error of an append whose ctx ended between attempts: that
+// it kept finding the document busy, if so, or ctx's. A busy one names ctx's
+// error without wrapping it, since callers read that as an unknown outcome.
+func stopped(last, ctxErr error) error {
+	if errors.Is(last, ErrBusy) {
+		return fmt.Errorf("%w (%s)", ErrBusy, ctxErr.Error())
+	}
+	return ctxErr
+}
+
+// maxBusyRetries is how often an append retries a subject that the cluster
+// reports busy, a few milliseconds apart, before that counts as one failed
+// attempt.
 const maxBusyRetries = 30
 
 // isSubjectBusy matches the error a clustered stream gives when another

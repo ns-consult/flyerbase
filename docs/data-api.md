@@ -37,7 +37,7 @@ Writes return `{path, version, eventId, rulesetRevision}` and an `ETag`. Send
 | 409 | Version conflict. When the server knows which document moved, the body names it: `{"error", "path", "version"}`, with the document's version in the log |
 | 503 | `minVersion`, or the log head for `consistency=strong`, was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
-| 503 + `Retry-After: 1` | A write without a precondition did not commit: concurrent writes kept moving its document until the request ran out of time. Safe to retry |
+| 503 + `Retry-After: 1` | A write without a precondition did not commit: concurrent writes kept moving its document until the request ran out of time. Or another write to the same document could not be replicated for a while. Safe to retry |
 | 504 + `"outcome": "unknown"` | A write may or may not have committed: its acknowledgement was lost and the check after it failed too. Read the document back before retrying a write that is not idempotent (an `If-Match` write is safe to retry: it gets 409 if the first one landed) |
 | 504 | The request timed out |
 

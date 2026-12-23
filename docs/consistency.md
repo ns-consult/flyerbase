@@ -27,7 +27,9 @@ tests found.
   every write acknowledged before the read started. `Log.Current` may be
   answered by a follower that is a moment behind; it never shows a version
   that was not written. Writes may use it as their precondition, because
-  the leader checks the precondition again.
+  the leader checks the precondition again. The exception is a network
+  partition that cuts the leader off from the other servers (see
+  [Limits](#limits)).
 
 ## How it is tested
 
@@ -107,7 +109,12 @@ Data API tests print what each worker was doing and its last errors.
   can keep refusing for a moment after that message was acknowledged. The
   log reported these as conflicts although nothing else had written the
   document. Appends and batches now retry such refusals for a few
-  milliseconds; a real mismatch (10071) is still a conflict.
+  milliseconds; a real mismatch (10071) is still a conflict. That was not
+  enough when a write could not be replicated for a while, as when the
+  leader has lost its followers: after about 150 ms the refusals were again
+  reported as a conflict. They now count as failed attempts, and a write
+  that never gets through fails with "not committed, safe to retry" (503).
+  `TestBusyIsNotAConflict` holds a document busy by stopping the followers.
 - **Stale reads from followers.** The commit log streams allow direct gets,
   which any replica answers. About one read in 500 under load trailed the
   latest acknowledged write. Checking whether an ack-lost append had landed
@@ -205,6 +212,15 @@ Data API tests print what each worker was doing and its last errors.
 
 ## Limits
 
+- A stream leader that the network cuts off from the other servers goes on
+  believing it leads for a while. A client that still reaches it can read
+  versions the other side has since replaced: in a test with the leader
+  isolated, stale answers ended 9 to 19 seconds after the cut, and the
+  other side had a new leader after about 5. `Log.Latest`, and with it the
+  check of a transaction that only read, can be wrong in that time.
+  Writes are safe, as the old leader can't commit any. Stopping, restarting
+  or stepping down a leader does not open this window. The tests above do
+  not partition the servers from each other.
 - Nodes are shut down in order rather than crashed, so the tests do not
   cover writes lost from an unsynced page cache. JetStream's own sync
   settings govern that.
