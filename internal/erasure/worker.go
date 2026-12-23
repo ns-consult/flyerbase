@@ -146,6 +146,13 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 		}
 		done.Messaging = n
 	}
+	if p.User != "" {
+		n, err := w.Eraser.EraseAgentSessions(ctx, p.User)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("agent sessions: %w", err))
+		}
+		done.AgentSessions = n
+	}
 	if err := errors.Join(errs...); err != nil {
 		return err // the plan stays; the next try erases again
 	}

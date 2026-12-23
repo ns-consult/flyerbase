@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/messaging"
+	"github.com/ns-consult/flyerbase/internal/subject"
 )
 
 var personalMap = map[string]dataapi.Governance{
@@ -120,6 +123,13 @@ func TestWorkerErasesAUser(t *testing.T) {
 	if _, err := msg.Register(ctx, messaging.FCM, "other", "u2", o); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.js.CreateStream(ctx, jetstream.StreamConfig{Name: subject.EnvStream(scope.Project, scope.Env, "AGENTS"),
+		Subjects: []string{subject.Root + "." + scope.Project + "." + scope.Env + ".agent.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.js.Publish(ctx, subject.AgentSession(scope.Project, scope.Env, "triage", "s1"), []byte(`{"onbehalfof":"u1"}`)); err != nil {
+		t.Fatal(err)
+	}
 	w := &Worker{Ledger: l, Eraser: f.er, Map: &Map{Store: f.store, Governance: personalMap}, Messaging: msg}
 	if err := w.Process(ctx, id); err != nil {
 		t.Fatal(err)
@@ -141,7 +151,7 @@ func TestWorkerErasesAUser(t *testing.T) {
 	if ids, _ := msg.UserTokens(ctx, "u2"); len(ids) != 1 {
 		t.Errorf("u2 tokens: %v", ids)
 	}
-	if c.Messaging != 2 || c.Documents != 5 || !slices.Contains(c.Residuals, "1 storage objects (#292)") || !slices.Contains(c.Residuals, "unmapped collections: audit, posts, venues") {
+	if c.Messaging != 2 || c.AgentSessions != 1 || c.Documents != 5 || !slices.Contains(c.Residuals, "1 storage objects (#292)") || !slices.Contains(c.Residuals, "unmapped collections: audit, posts, venues") {
 		t.Errorf("completed %+v", c)
 	}
 	if strings.Contains(string(evs[2].Data), "u1") {
