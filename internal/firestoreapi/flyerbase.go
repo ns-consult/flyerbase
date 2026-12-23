@@ -22,6 +22,8 @@ import (
 // fbClient calls the Flyerbase Data API and realtime gateway over HTTP.
 type fbClient struct {
 	base string
+	// rt is the realtime gateway's base URL (/v1/listen).
+	rt   string
 	http *http.Client
 	// written is the highest version this proxy has committed. Reads wait
 	// for the projection to reach it, so a client reads its own writes as
@@ -264,7 +266,7 @@ func (c *fbClient) listen(ctx context.Context, tok, doc string, q *fbQuery, fn f
 		b, _ := json.Marshal(q)
 		v.Set("query", string(b))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/listen?"+v.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.rt+"/v1/listen?"+v.Encode(), nil)
 	if err != nil {
 		return err
 	}
