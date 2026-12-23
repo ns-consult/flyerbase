@@ -16,7 +16,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -270,13 +269,8 @@ func (d DocumentRef) Set(ctx context.Context, data Data, opts ...WriteOption) (*
 // Update changes the given fields (dotted paths allowed); the document
 // must exist.
 func (d DocumentRef) Update(ctx context.Context, fields Data, opts ...WriteOption) (*WriteResult, error) {
-	mask := make([]string, 0, len(fields))
-	for k := range fields {
-		mask = append(mask, k)
-	}
-	sort.Strings(mask)
 	var r WriteResult
-	p := d.url() + "?updateMask=" + url.QueryEscape(strings.Join(mask, ","))
+	p := d.url() + "?updateMask=" + url.QueryEscape(strings.Join(maskOf(fields), ","))
 	if err := d.c.do(ctx, http.MethodPatch, p, fields, header(opts), &r); err != nil {
 		return nil, err
 	}

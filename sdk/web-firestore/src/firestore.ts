@@ -5,6 +5,11 @@ import {
   DocumentReference as FsDocRef,
   FieldPath as FsFieldPath,
   and as fsAnd,
+  average as fsAverage,
+  count as fsCount,
+  getAggregateFromServer,
+  sum as fsSum,
+  type AggregateSpec,
   documentId as fsDocumentId,
   or as fsOr,
   FirestoreError,
@@ -40,7 +45,7 @@ import {
   type Transaction as FsTx,
 } from "firebase/firestore";
 import { FlyerbaseError, newId, parseFieldPath } from "@flyerbase/web";
-import type { FilterShape } from "@flyerbase/web";
+import type { AggregateField, AggregateSnapshot, FilterShape } from "@flyerbase/web";
 import type {
   Batch,
   CollRef,
@@ -375,6 +380,31 @@ class FsQueryRef implements QueryRef {
     let n: number | undefined;
     for (const s of this.steps) if (s.kind === "limit") n = s.n;
     return n;
+  }
+
+  /**
+   * Firestore's aggregation query. count's upTo has no Firestore
+   * equivalent and is refused.
+   */
+  async aggregate<T extends Record<string, AggregateField>>(spec: T): Promise<{ data: AggregateSnapshot<T>["data"] }> {
+    const fs: AggregateSpec = {};
+    for (const [alias, a] of Object.entries(spec)) {
+      if (a.op === "count") {
+        if (a.upTo !== undefined) throw new FlyerbaseError(400, "count upTo is not supported on Firestore");
+        fs[alias] = fsCount();
+      } else {
+        fs[alias] = (a.op === "sum" ? fsSum : fsAverage)(fsField(a.field ?? ""));
+      }
+    }
+    try {
+      const snap = await getAggregateFromServer(await this.build(), fs);
+      return { data: snap.data() as AggregateSnapshot<T>["data"] };
+    } catch (e) {
+      throw toFlyerbaseError(e);
+    }
+  }
+  async count(): Promise<number> {
+    return (await this.aggregate({ n: { op: "count" } })).data.n;
   }
 
   /** The Firestore query; a cursor reads its document first. */

@@ -176,6 +176,15 @@ func (g *Gateway) openVector(ctx context.Context, l *listener, token string) (s 
 			return s, start, false, err
 		}
 	}
+	// The client holds the view as of its token. Read the snapshot only
+	// once every shard's projection has reached it: a snapshot that lacks
+	// documents the client has would become the listener's view, and the
+	// events between it and the token are skipped as already sent.
+	for k, seq := range resume {
+		if err = g.API.WaitForShard(ctx, k, seq); err != nil {
+			return s, start, false, err
+		}
+	}
 	if s, err = l.read(ctx, 0); err != nil {
 		return s, start, false, err
 	}
@@ -186,8 +195,8 @@ func (g *Gateway) openVector(ctx context.Context, l *listener, token string) (s 
 	}
 	for k, sh := range l.shardList() {
 		if resume[k] >= s.Positions[k] {
-			// The client is as far as the snapshot or further: follow on
-			// from where it is.
+			// The client is as far as the snapshot: follow on from where
+			// it is.
 			start.vec[k] = resume[k]
 			l.floors[k] = max(l.floors[k], resume[k])
 			continue

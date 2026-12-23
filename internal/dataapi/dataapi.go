@@ -226,6 +226,9 @@ func (a *API) Erase(ctx context.Context, p Principal, docPath string, ifVersion 
 }
 
 type writeOp struct {
+	// latest reads the document from the log's leader (Log.Latest) rather
+	// than any replica, for a retry after a conflict.
+	latest      bool
 	kind        string
 	data        map[string]any
 	mask        []string
@@ -242,17 +245,28 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	ctx, span := tracer.Start(ctx, "dataapi.write", trace.WithAttributes(
 		attribute.String("flyerbase.path", docPath), attribute.String("flyerbase.op", op.kind)))
 	defer func() { endSpan(span, err) }()
-	w, err := a.prepare(ctx, p, docPath, op)
-	if err != nil {
-		return WriteResult{}, err
-	}
 	l, err := a.log(docPath)
 	if err != nil {
 		return WriteResult{}, err
 	}
-	seq, err := l.Append(ctx, docPath, w.version, w.ev)
-	if err != nil {
-		return WriteResult{}, err
+	var w prepared
+	var seq uint64
+	for attempt := 0; ; attempt++ {
+		if w, err = a.prepare(ctx, p, docPath, op); err != nil {
+			return WriteResult{}, err
+		}
+		seq, err = l.Append(ctx, docPath, w.version, w.ev)
+		// Without ifVersion the caller asked for no precondition; the
+		// append's is the version prepare read, which a concurrent write
+		// can move. Read again and rebuild the event.
+		if errors.Is(err, ErrConflict) && op.expect == commitlog.Any && attempt < unconditionalRetries && ctx.Err() == nil {
+			op.latest = true
+			continue
+		}
+		if err != nil {
+			return WriteResult{}, err
+		}
+		break
 	}
 	seq = a.apiVersion(docPath, seq)
 	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))
@@ -282,7 +296,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	if err != nil {
 		return prepared{}, err
 	}
-	cur, seq, exists, err := l.Current(ctx, docPath)
+	read := l.Current
+	if op.latest {
+		read = l.Latest
+	}
+	cur, seq, exists, err := read(ctx, docPath)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -290,6 +308,15 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	// Version 0 means "does not exist", which a deleted document satisfies
 	// too: its version is the delete's, which readers never see.
 	missingOK := op.expect == 0 && !exists
+	if op.expect != commitlog.Any && op.expect != version && !missingOK && !op.latest {
+		// Current may come from a follower that has not seen the write the
+		// client took ifVersion from. Ask the leader before refusing.
+		if cur, seq, exists, err = l.Latest(ctx, docPath); err != nil {
+			return prepared{}, err
+		}
+		version = a.apiVersion(docPath, seq)
+		missingOK = op.expect == 0 && !exists
+	}
 	if op.expect != commitlog.Any && op.expect != version && !missingOK {
 		return prepared{}, versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)
 	}
@@ -622,6 +649,88 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	}
 	span.SetAttributes(attribute.Int("flyerbase.results", len(out.Documents)), attribute.Int64("flyerbase.read_at", int64(res.ReadAt)))
 	return out, nil
+}
+
+// AggregateRequest is an aggregation over a structured query. The query's
+// limit, if set, aggregates only its first that many documents and may be
+// above the page limit; without one every matching document counts.
+type AggregateRequest struct {
+	query.Query
+	Aggregations []query.Aggregation `json:"aggregations"`
+	MinVersion   uint64              `json:"minVersion,omitempty"`
+	// Consistency as in QueryRequest.
+	Consistency string `json:"consistency,omitempty"`
+}
+
+// AggregateResult holds one value per aggregation, by alias.
+type AggregateResult struct {
+	Result map[string]any `json:"result"`
+	// ReadAt is the log sequence the result is consistent with.
+	ReadAt uint64 `json:"readAt"`
+	// OmittedRules, as in QueryResult: documents only those rules would
+	// allow are not counted.
+	OmittedRules []string `json:"omittedRules,omitempty"`
+}
+
+// Aggregate computes count, sum and avg aggregations over a structured
+// query in the database, as Firestore's aggregation queries.
+//
+// No document reaches the caller, so results cannot be checked one by one
+// against the list rule: the query is narrowed by the rules' filter (see
+// Query), and an API whose rules engine cannot plan refuses aggregations.
+// The rules see the aggregation's limit as context.limit; without one the
+// context has no limit, as request.query.limit is unset in Firestore, so a
+// rule that caps list pages also refuses an unlimited count.
+func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_ AggregateResult, err error) {
+	ctx, span := tracer.Start(ctx, "dataapi.aggregate", trace.WithAttributes(
+		attribute.String("flyerbase.collection", r.Collection), attribute.String("flyerbase.collection_group", r.CollectionGroup)))
+	defer func() { endSpan(span, err) }()
+	if err := checkConsistency(r.Consistency); err != nil {
+		return AggregateResult{}, err
+	}
+	if r.Consistency == ConsistencyStrong {
+		if err := a.WaitStrong(ctx, ""); err != nil {
+			return AggregateResult{}, err
+		}
+	}
+	if r.MinVersion > 0 {
+		if err := a.waitFor(ctx, r.MinVersion); err != nil {
+			return AggregateResult{}, err
+		}
+	}
+	if _, err := query.CompileAggregate(r.Query, r.Aggregations, "documents", nil); err != nil {
+		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	limit := r.Limit
+	q := r.Query
+	q.Limit = 1 // validated above; the page limit does not apply
+	if q, err = q.Normalize(); err != nil {
+		return AggregateResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
+	if !a.AllowUnindexed {
+		if err := query.CheckIndexes(q, a.Indexes); err != nil {
+			return AggregateResult{}, err
+		}
+	}
+	pl, ok := a.Rules.(Planner)
+	if !ok {
+		return AggregateResult{}, fmt.Errorf("%w: aggregations need a rules engine that can plan queries", ErrDenied)
+	}
+	var rf rulesFilter
+	if q.IsGroup() {
+		rf, err = a.planGroupFilter(ctx, pl, p, q.CollectionGroup, limit)
+	} else {
+		rf, err = a.planFilter(ctx, pl, p, q.Collection, limit)
+	}
+	if err != nil {
+		return AggregateResult{}, err
+	}
+	q.Limit = limit
+	res, err := a.Store.Aggregate(ctx, q, r.Aggregations, rf.pred)
+	if err != nil {
+		return AggregateResult{}, err
+	}
+	return AggregateResult{Result: res.Values, ReadAt: res.ReadAt, OmittedRules: rf.omitted}, nil
 }
 
 func (a *API) readWait() time.Duration {

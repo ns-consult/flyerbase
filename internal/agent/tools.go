@@ -26,6 +26,10 @@ type Env struct {
 	HTTP       *http.Client
 	Creds      Credentials
 	Session    *Session
+	// Person is who the session acts for: the trigger's initiator when the
+	// agent runs with delegation onBehalfOf, else empty. Swarm tools record
+	// it on claims and verdicts so independence goes by person.
+	Person string
 	// Approval is the granted approval the current call runs under, set
 	// only for a risk: high tool once the runtime has checked it.
 	Approval string

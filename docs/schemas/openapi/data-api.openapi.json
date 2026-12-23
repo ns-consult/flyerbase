@@ -430,6 +430,48 @@
         }
       }
     },
+    "/v1/aggregate": {
+      "post": {
+        "summary": "Count, sum or average the documents a structured query matches",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One value per aggregation, by alias.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/v1/search": {
       "post": {
         "summary": "Semantic search: the documents of one collection closest in meaning to a text",
@@ -1064,6 +1106,146 @@
               "type": "string"
             },
             "description": "Permit rules that could not become a filter; documents only they allow are missing."
+          }
+        }
+      },
+      "Aggregation": {
+        "type": "object",
+        "required": [
+          "op"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "type": "string",
+            "description": "The result's key. Default aggregate_<index>."
+          },
+          "op": {
+            "enum": [
+              "count",
+              "sum",
+              "avg"
+            ]
+          },
+          "field": {
+            "type": "string",
+            "description": "The field sum and avg read; their numeric values only."
+          },
+          "upTo": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "count stops at this many."
+          }
+        }
+      },
+      "AggregateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "type": "string",
+            "description": "A collection path such as posts or posts/p1/comments. Give this or collectionGroup."
+          },
+          "collectionGroup": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$",
+            "description": "A collection group query: every collection whose last segment is this id, at any depth."
+          },
+          "where": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "orderBy": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Order"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Aggregate only the first this many documents in the query's order; 0 or absent: every matching document."
+          },
+          "startAt": {
+            "type": "string",
+            "description": "A nextCursor from a previous page."
+          },
+          "startAfter": {
+            "type": "string",
+            "description": "A nextCursor from a previous page."
+          },
+          "minVersion": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "consistency": {
+            "type": "string",
+            "enum": [
+              "eventual",
+              "strong"
+            ],
+            "description": "strong waits until the projection has applied every write committed before the aggregation, from any replica; eventual (the default) reads the projection as it is."
+          },
+          "aggregations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/Aggregation"
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "collection"
+            ]
+          },
+          {
+            "required": [
+              "collectionGroup"
+            ]
+          }
+        ],
+        "required": [
+          "aggregations"
+        ],
+        "description": "An aggregation over a structured query: the query's fields, plus aggregations."
+      },
+      "AggregateResult": {
+        "type": "object",
+        "required": [
+          "result",
+          "readAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "type": "object",
+            "description": "count: integer; sum: number, exact, 0 when nothing was summed; avg: number, or null when nothing was averaged.",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "readAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "omittedRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

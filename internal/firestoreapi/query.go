@@ -61,10 +61,6 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 	for _, o := range sq.GetOrderBy() {
 		f := fieldPath(o.GetField().GetFieldPath())
 		p.orders = append(p.orders, o)
-		if f == nameField {
-			// Flyerbase always breaks ties by path.
-			continue
-		}
 		dir := "asc"
 		if o.GetDirection() == pb.StructuredQuery_DESCENDING {
 			dir = "desc"
@@ -92,46 +88,94 @@ func buildQuery(parent string, sq *pb.StructuredQuery) (plan, error) {
 }
 
 func addFilter(q *fbQuery, f *pb.StructuredQuery_Filter, db string) error {
-	switch x := f.GetFilterType().(type) {
-	case nil:
+	if f.GetFilterType() == nil {
 		return nil
-	case *pb.StructuredQuery_Filter_CompositeFilter:
-		if x.CompositeFilter.GetOp() != pb.StructuredQuery_CompositeFilter_AND {
-			return status.Error(codes.Unimplemented, "OR filters are not supported (Flyerbase ANDs filters)")
-		}
-		for _, sub := range x.CompositeFilter.GetFilters() {
+	}
+	// A top-level AND is the where list itself.
+	if c := f.GetCompositeFilter(); c != nil && c.GetOp() == pb.StructuredQuery_CompositeFilter_AND {
+		for _, sub := range c.GetFilters() {
 			if err := addFilter(q, sub, db); err != nil {
 				return err
 			}
 		}
+		return nil
+	}
+	w, err := filter(f, db)
+	if err != nil {
+		return err
+	}
+	q.Where = append(q.Where, w)
+	return nil
+}
+
+// filter maps a Firestore filter to a Data API one: a field filter, or an
+// {"or": [...]} or {"and": [...]} of filters. The Data API enforces
+// Firestore's limits on them (30 disjunctions and so on).
+func filter(f *pb.StructuredQuery_Filter, db string) (any, error) {
+	switch x := f.GetFilterType().(type) {
+	case *pb.StructuredQuery_Filter_CompositeFilter:
+		var subs []any
+		for _, sub := range x.CompositeFilter.GetFilters() {
+			if sub.GetFilterType() == nil {
+				continue
+			}
+			w, err := filter(sub, db)
+			if err != nil {
+				return nil, err
+			}
+			subs = append(subs, w)
+		}
+		switch x.CompositeFilter.GetOp() {
+		case pb.StructuredQuery_CompositeFilter_AND:
+			return fbComposite{And: subs}, nil
+		case pb.StructuredQuery_CompositeFilter_OR:
+			return fbComposite{Or: subs}, nil
+		}
+		return nil, status.Errorf(codes.InvalidArgument, "composite operator %v", x.CompositeFilter.GetOp())
 	case *pb.StructuredQuery_Filter_FieldFilter:
 		ff := x.FieldFilter
 		field := fieldPath(ff.GetField().GetFieldPath())
-		if field == nameField {
-			return status.Error(codes.Unimplemented, "filters on the document ID are not supported")
-		}
 		op, ok := fieldOps[ff.GetOp()]
 		if !ok {
-			return status.Errorf(codes.InvalidArgument, "operator %v", ff.GetOp())
+			return nil, status.Errorf(codes.InvalidArgument, "operator %v", ff.GetOp())
+		}
+		if field == nameField {
+			// The Data API compares document paths relative to the
+			// database; references are full names.
+			return fbFilter{Field: field, Op: op, Value: namePaths(ff.GetValue())}, nil
 		}
 		v, err := plainJSON(ff.GetValue(), db)
 		if err != nil {
-			return status.Error(codes.InvalidArgument, err.Error())
+			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
-		q.Where = append(q.Where, fbFilter{Field: field, Op: op, Value: v})
+		return fbFilter{Field: field, Op: op, Value: v}, nil
 	case *pb.StructuredQuery_Filter_UnaryFilter:
 		uf := x.UnaryFilter
 		field := fieldPath(uf.GetField().GetFieldPath())
 		switch uf.GetOp() {
 		case pb.StructuredQuery_UnaryFilter_IS_NULL:
-			q.Where = append(q.Where, fbFilter{Field: field, Op: "==", Value: nil})
+			return fbFilter{Field: field, Op: "==", Value: nil}, nil
 		case pb.StructuredQuery_UnaryFilter_IS_NOT_NULL:
-			q.Where = append(q.Where, fbFilter{Field: field, Op: "!=", Value: nil})
-		default:
-			return status.Error(codes.Unimplemented, "NaN filters are not supported (JSON has no NaN)")
+			return fbFilter{Field: field, Op: "!=", Value: nil}, nil
 		}
+		return nil, status.Error(codes.Unimplemented, "NaN filters are not supported (JSON has no NaN)")
 	}
-	return nil
+	return nil, status.Errorf(codes.InvalidArgument, "filter %T", f.GetFilterType())
+}
+
+// namePaths turns a document ID filter's references into document paths.
+func namePaths(v *pb.Value) any {
+	if a := v.GetArrayValue(); a != nil {
+		out := make([]any, 0, len(a.GetValues()))
+		for _, e := range a.GetValues() {
+			out = append(out, namePaths(e))
+		}
+		return out
+	}
+	if r := v.GetReferenceValue(); r != "" {
+		return relPath(r)
+	}
+	return v.GetStringValue()
 }
 
 // cursor builds a Flyerbase cursor from Firestore cursor values, which
@@ -159,10 +203,16 @@ func cursor(c *pb.Cursor, orders []*pb.StructuredQuery_Order, q fbQuery, db stri
 		if coll == "" {
 			coll = q.CollectionGroup
 		}
+		// A path before or after every document in the collection, in
+		// the order of the path tie-break.
+		first, last := coll+"/", coll+"/\U0010FFFF"
+		if nameDesc(orders) {
+			first, last = last, first
+		}
 		if c.GetBefore() {
-			cur.Path = coll + "/"
+			cur.Path = first
 		} else {
-			cur.Path = coll + "/\U0010FFFF"
+			cur.Path = last
 		}
 	}
 	return cur.encode(), nil
@@ -439,4 +489,12 @@ func (s *server) RunAggregationQuery(r *pb.RunAggregationQueryRequest, st pb.Fir
 		Result:   &pb.AggregationResult{AggregateFields: fields},
 		ReadTime: versionTime(readAt),
 	})
+}
+
+// nameDesc reports whether the query orders by document ID descending,
+// which reverses the path tie-break.
+func nameDesc(orders []*pb.StructuredQuery_Order) bool {
+	n := len(orders)
+	return n > 0 && fieldPath(orders[n-1].GetField().GetFieldPath()) == nameField &&
+		orders[n-1].GetDirection() == pb.StructuredQuery_DESCENDING
 }
