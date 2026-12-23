@@ -27,6 +27,18 @@ The erased event stays as the subject's last message, so versions and
 is idempotent: run it again after any failure. A document that is missing
 or already erased is scrubbed of anything left before its erased event.
 
+### Replicated streams
+
+On an R3 stream `SecureDeleteMsg` goes through the stream's Raft group, and
+every replica overwrites the message in its own message blocks. Each
+replica's Raft log (`jetstream/$SYS/_js_/S-R3F-*/msgs`) still holds the
+original until the next stream snapshot compacts it. With nats-server 2.15
+that snapshot is taken every 2 to 3 minutes, and the spike in #297 saw the
+bytes gone from every replica 2m56s after the delete, well inside the 30
+day window. `TestSecureDeleteOnR3` in `internal/erasure` checks this on a
+three-server cluster in-process; set `FLYERBASE_SPIKE_RAFT=1` to have it
+wait for the snapshot too.
+
 ## Requests and the ledger
 
 Each project environment has a ledger, the stream `FB_{P}_{E}_ERASURE`, with
@@ -57,6 +69,21 @@ last event.
 
 Turn the worker on in the Helm chart with `archive.erasure.enabled: true`;
 it runs in the `flyerbase-archiver` pod.
+
+### Streams that age out
+
+Streams the job does not scrub keep events for less than the window, so
+copies it missed still go:
+
+| Stream | Kept for | Notes |
+|---|---|---|
+| `AGENTS` (sessions, model usage) | 30 days | Sessions on a user's behalf are also erased. Swarm budgets count in a key-value store, so they don't depend on it. |
+| `DLQ` | 14 days | |
+| `MESSAGES` (sends, receipts) | 7 days | |
+
+The commit log, `AUTH`, `STORAGE` and the messaging registry are scrubbed
+by the job instead. The erasure ledger keeps only `completed` records
+after the window.
 
 ### After completeBy
 

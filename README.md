@@ -72,7 +72,7 @@ The full reasoning, alternatives and trade-offs are in the
 ## Roadmap
 
 Flyerbase is pre-alpha. Phases 0 to 4 and the Firebase
-migration tooling are done, and phase 5 is in progress. Current status is on
+migration tooling are done, and phase 5 and Firestore compatibility are in progress. Current status is on
 [flyer-base.com](https://flyer-base.com/#progress).
 
 | Phase | Outcome |
@@ -83,6 +83,7 @@ migration tooling are done, and phase 5 is in progress. Current status is on
 | 3. Safe change | Revisions and rollouts for functions and rules, preview environments |
 | 4. Breadth | Storage, hosting, queues, schedules, config, messaging |
 | 5. Agents | Agent principals, delegation, tools over MCP, model gateway, budgets |
+| F. Firestore compatibility | Unchanged Firebase SDKs talk to Flyerbase, with only the SDK's host setting changed ([epic #327](https://github.com/ns-consult/flyerbase/issues/327)) |
 | 6. Scale | Sharding, multi-cluster, WebAssembly runtime |
 
 ## Repository layout

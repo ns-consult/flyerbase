@@ -248,13 +248,15 @@ Follow-ups: the ledger and `flyerbase erase` (#291), the governance
 `personal` map (#292), identity erasure and the self-service endpoint
 (#293), archive rewrite and Iceberg expiry (#294), `MaxAge` defaults (#295),
 Postgres backups with the 21 day retention and the restore runbook (#296).
-The batch reader change is part of #275. A spike (#297) confirms that `SecureDeleteMsg` overwrites on every replica of an
-R3 stream, and how long the original stays in each replica's Raft log
-before a snapshot compacts it.
+The batch reader change is part of #275. The spike (#297) confirmed that
+`SecureDeleteMsg` overwrites on every replica of an R3 stream; each
+replica's Raft log kept the original for 2m56s, until a stream snapshot
+compacted it ([erasure](../erasure.md#replicated-streams)).
 
 ## Reopen condition
 
-- The spike shows a replicated stream keeps erased messages on disk past W.
+- A replicated stream keeps erased messages on disk past W, for example
+  if a nats-server upgrade stops snapshotting idle streams.
 - An app needs backups or archives kept longer than W, or a customer asks
   for erasure proof that covers copies outside our stores. Either moves
   crypto-shredding (section 6) forward.

@@ -105,6 +105,12 @@ roadmap:
     status: done
     text: Move an app off Firebase one piece at a time, with both sides running until you cut over.
     shipped: [Migration guide, Firebase uids kept on sign-in, Bulk user import, Firestore and Storage bridge, Backfill and parity check, Reverse bridge, Storage import and link rewrite, Firestore adapter for the Web SDK]
+  - phase: "F"
+    name: Firestore compatibility
+    status: started
+    text: Unchanged Firebase SDKs (web, Admin, Android, Apple) talk to Flyerbase; the only client change is the SDK's host setting.
+    shipped: [Spike with four SDKs passing unchanged]
+    left: [Firestore write semantics in the Data API, Firestore value types, Strong reads, OR and document ID filters, Any field name in queries, Count sum and average, Firestore-compatible service, Firebase ID tokens, Many replicas, Conformance with the SDKs' own tests, Security Rules to Cedar]
   - phase: "6"
     name: Scale
     status: next

@@ -237,13 +237,17 @@ func txRemaining(msgs []jetstream.Msg) int {
 
 func upsertSQL(gen int) string {
 	return fmt.Sprintf(`
-		INSERT INTO %[1]s (path, collection, data, seq, deleted)
-		SELECT DISTINCT ON (path) path, collection, data, seq, deleted
-		FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::bigint[], $5::bool[])
-		     AS t(path, collection, data, seq, deleted)
+		INSERT INTO %[1]s (path, collection, data, seq, deleted, create_time, update_time)
+		SELECT DISTINCT ON (path) path, collection, data, seq, deleted, create_time, update_time
+		FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::bigint[], $5::bool[], $6::timestamptz[], $7::timestamptz[])
+		     AS t(path, collection, data, seq, deleted, create_time, update_time)
 		ORDER BY path, seq DESC
 		ON CONFLICT (path) DO UPDATE
-		SET data = excluded.data, seq = excluded.seq, deleted = excluded.deleted, updated_at = now()
+		SET data = excluded.data, seq = excluded.seq, deleted = excluded.deleted, updated_at = now(),
+		    update_time = excluded.update_time,
+		    -- A create in the batch (a re-create after a delete included)
+		    -- sets the create time; otherwise the document keeps its own.
+		    create_time = COALESCE(excluded.create_time, %[1]s.create_time)
 		WHERE %[1]s.seq < excluded.seq`, Table(gen))
 }
 
@@ -251,7 +255,7 @@ func upsertSQL(gen int) string {
 func (m *Materializer) apply(ctx context.Context, b *batch, last uint64) error {
 	return pgx.BeginFunc(ctx, m.Store.Pool, func(tx pgx.Tx) error {
 		if len(b.paths) > 0 {
-			if _, err := tx.Exec(ctx, upsertSQL(m.Gen), b.paths, b.colls, b.datas, b.seqs, b.dels); err != nil {
+			if _, err := tx.Exec(ctx, upsertSQL(m.Gen), b.paths, b.colls, b.datas, b.seqs, b.dels, b.ctimes, b.utimes); err != nil {
 				return err
 			}
 		}
@@ -406,6 +410,8 @@ type batch struct {
 	datas        []*string
 	seqs         []int64
 	dels         []bool
+	ctimes       []*time.Time // set on a create, or carried from one earlier in the batch
+	utimes       []time.Time
 	traces       []string
 	times        []time.Time
 }
@@ -440,6 +446,24 @@ func (b *batch) add(subj string, raw []byte, seq uint64) error {
 	b.datas = append(b.datas, doc)
 	b.seqs = append(b.seqs, int64(seq))
 	b.dels = append(b.dels, deleted)
+	var created *time.Time
+	if ev.Type == event.DocumentCreated {
+		t := ev.Time
+		created = &t
+	} else if !deleted {
+		// Only the batch's last row for a path is written: carry a create
+		// from earlier in the batch.
+		for i := len(b.paths) - 2; i >= 0; i-- {
+			if b.paths[i] == docPath {
+				if !b.dels[i] {
+					created = b.ctimes[i]
+				}
+				break
+			}
+		}
+	}
+	b.ctimes = append(b.ctimes, created)
+	b.utimes = append(b.utimes, ev.Time)
 	b.traces = append(b.traces, ev.TraceParent)
 	b.times = append(b.times, ev.Time)
 	return nil
