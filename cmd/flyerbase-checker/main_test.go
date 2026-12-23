@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/checker"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 var base = []string{"-problems", "p1", "-repository", "https://github.com/acme/calc", "-runner", "local", "-trust-payload-header"}
@@ -119,8 +121,9 @@ func TestHandler(t *testing.T) {
 // handinsOnly runs hand-ins' checks and no spec checks.
 type handinsOnly struct{ checker.Runner }
 
-// -once checks the hand-ins and writes the cards that are waiting, and
-// exits; a Data API it can't read is an error.
+// -once checks the hand-ins, writes the cards that are waiting, marks the
+// tasks whose work has merged, and exits; a Data API it can't read is an
+// error.
 func TestRunOnce(t *testing.T) {
 	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/query" && r.Header.Get(caller.PayloadHeader) != "" {
@@ -130,19 +133,21 @@ func TestRunOnce(t *testing.T) {
 		http.Error(w, `{"error":"no"}`, http.StatusForbidden)
 	}))
 	t.Cleanup(data.Close)
+	const nothing = "recorded 0 verdicts, wrote 0 cards, marked 0 tasks done\n"
 	var out strings.Builder
-	if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err != nil || out.String() != "recorded 0 verdicts, wrote 0 cards\n" {
+	if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err != nil || out.String() != nothing {
 		t.Fatalf("%q, %v", out.String(), err)
 	}
 	if err := run(append([]string{"-once", "-data", data.URL + "/nope", "-mirror", t.TempDir()}, base...), &out); err == nil {
 		t.Fatal("a Data API that refuses, no error")
 	}
-	// Either half failing is an error: the hand-ins are read and the specs
-	// waiting for cards aren't, or the other way round.
-	for _, refused := range []string{"tasks", "handins"} {
+	// Any part failing is an error: only the first reads verdicts, the
+	// second cards, and the third the hand-ins that passed.
+	for _, refused := range []string{"verdicts", "cards", "verified"} {
 		data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var q dataapi.QueryRequest
-			if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Collection == refused {
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Collection == refused ||
+				slices.ContainsFunc(q.Where, func(f query.Filter) bool { return f.Field == refused }) {
 				http.Error(w, `{"error":"no"}`, http.StatusForbidden)
 				return
 			}
@@ -151,7 +156,7 @@ func TestRunOnce(t *testing.T) {
 		t.Cleanup(data.Close)
 		out.Reset()
 		if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err == nil ||
-			out.String() != "recorded 0 verdicts, wrote 0 cards\n" {
+			out.String() != nothing {
 			t.Fatalf("a Data API that refuses the %s: %q, %v", refused, out.String(), err)
 		}
 	}

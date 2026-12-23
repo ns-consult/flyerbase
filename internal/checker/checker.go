@@ -15,6 +15,9 @@
 // assistant has attacked a spec that waits for its lock, it runs the spec
 // check with every attack on the spec through a SpecRunner, and records
 // the card as the checker, the one principal the rules let write cards.
+//
+// And it marks a task done once the pull request of a hand-in that passed
+// has merged into the branch, so nobody has to (issue #347).
 package checker
 
 import (
@@ -131,8 +134,8 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 	return recorded, nil
 }
 
-// Run checks hand-ins and writes the lock cards specs wait for, every
-// interval until ctx ends.
+// Run checks hand-ins, writes the lock cards specs wait for and marks the
+// tasks whose work has merged, every interval until ctx ends.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	for {
 		if n, err := w.Once(ctx); err != nil && ctx.Err() == nil {
@@ -140,6 +143,9 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		}
 		if n, err := w.Cards(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "writing lock cards", "err", err, "written", n)
+		}
+		if n, err := w.Merged(ctx); err != nil && ctx.Err() == nil {
+			w.log().WarnContext(ctx, "looking for merged pull requests", "err", err, "marked", n)
 		}
 		select {
 		case <-ctx.Done():
@@ -266,6 +272,70 @@ func cardFor(c *problems.Card, spec problems.Loaded, base string, attacks []prob
 		}
 	}
 	return nil
+}
+
+// Merged marks each task done that has a hand-in on its locked spec that
+// passed and whose pull request has merged since, and returns how many it
+// marked. The branch says what has merged, so this needs no access to the
+// forge. A task whose spec nobody passed stays open, whatever merges. One
+// that couldn't be looked at is logged and tried again later, as a hand-in
+// is; the error is the first problem that couldn't be read at all, or the
+// branch.
+func (w *Worker) Merged(ctx context.Context) (int, error) {
+	marked, branch := 0, ""
+	d := &desk.Desk{Data: w.Data}
+	for _, p := range w.Problems {
+		handins, err := d.Unmerged(ctx, p)
+		if err != nil {
+			return marked, fmt.Errorf("problem %s: %w", p, err)
+		}
+		for _, h := range handins {
+			if !w.due(h.Handin.Path) {
+				continue
+			}
+			if branch == "" {
+				if branch, err = w.Repo.Head(ctx); err != nil {
+					return marked, err
+				}
+			}
+			ok, err := w.merged(ctx, h, branch)
+			if err != nil {
+				n := w.failed(h.Handin.Path)
+				w.log().WarnContext(ctx, "can't tell whether a hand-in has merged", "handin", h.Handin.Path, "failures", n, "err", err)
+				continue
+			}
+			w.done(h.Handin.Path)
+			if ok {
+				marked++
+			}
+		}
+	}
+	return marked, nil
+}
+
+// merged marks a hand-in's task done if its pull request has merged into
+// the branch, whose head is branch, since it was checked. It reports false
+// when it hasn't, and when the task has changed since it was read: then the
+// next look decides.
+func (w *Worker) merged(ctx context.Context, h desk.Unmerged, branch string) (bool, error) {
+	n, err := w.Repo.PullRequest(str(h.Handin.Data, "patch"))
+	if err != nil {
+		return false, err
+	}
+	if ok, err := w.Repo.Merged(ctx, n, str(h.Verdict.Data, "head"), str(h.Verdict.Data, "base"), branch); err != nil || !ok {
+		return false, err
+	}
+	_, err = w.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: h.Task.Path, Data: map[string]any{"status": "done"},
+		UpdateMask: []string{"status"}, IfVersion: &h.Task.Version})
+	var e *desk.Error
+	if errors.As(err, &e) && e.Status == http.StatusConflict {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("mark %s done: %w", h.Task.Path, err)
+	}
+	w.log().InfoContext(ctx, "merged", "task", h.Task.Path, "handin", h.Handin.Path, "pull", n)
+	return true, nil
 }
 
 // pending lists the problem's hand-ins that have no verdict, oldest first.

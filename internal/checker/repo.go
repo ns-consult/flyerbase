@@ -2,6 +2,7 @@ package checker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -53,9 +54,11 @@ func (r *Repo) PullRequest(patch string) (int, error) {
 }
 
 // Fetch brings the branch and pull request n into the mirror and returns
-// their commits: the base to check against and the hand-in's head. git
-// only fetches here, checking every object it receives, and runs no hook,
-// so nothing from the pull request runs.
+// their commits: the base to check against and the hand-in's head. The base
+// is the branch's head, or the commit the pull request merged into if it
+// has merged already: it changes nothing on a branch that has it. git only
+// fetches here, checking every object it receives, and runs no hook, so
+// nothing from the pull request runs.
 func (r *Repo) Fetch(ctx context.Context, n int) (base, head string, err error) {
 	if err := r.init(ctx); err != nil {
 		return "", "", err
@@ -75,7 +78,11 @@ func (r *Repo) Fetch(ctx context.Context, n int) (base, head string, err error) 
 	if head, err = r.commit(ctx, pull); err != nil {
 		return "", "", err
 	}
-	return base, head, nil
+	into, err := r.mergedInto(ctx, n, head, head, base)
+	if err != nil {
+		return "", "", err
+	}
+	return cmp.Or(into, base), head, nil
 }
 
 // Head brings the branch into the mirror and returns its head: the base
@@ -89,6 +96,44 @@ func (r *Repo) Head(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return r.commit(ctx, "refs/flyerbase/base")
+}
+
+// Merged says whether the branch took in pull request n, whose head was
+// head when it was checked, between two of its commits, from and to. A pull
+// request rebased onto the branch leaves nothing to tell it by.
+func (r *Repo) Merged(ctx context.Context, n int, head, from, to string) (bool, error) {
+	if into, err := r.mergedInto(ctx, n, head, from, to); err != nil || into != "" {
+		return into != "", err
+	}
+	// A fast-forward has head as well, and so does a merge that took in
+	// later commits of the pull request.
+	commits, err := r.git(ctx, "log", "--format=%H", from+".."+to)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(strings.Fields(string(commits)), head), nil
+}
+
+// mergedInto is the commit that pull request n merged into: the one before
+// the branch's commit between from and to that took it in, or "" if none
+// did. A merge has the pull request's head as a parent. A squash merge is
+// one commit whose subject ends with the pull request's number, as GitHub
+// writes it: "Fix the total (#12)".
+func (r *Repo) mergedInto(ctx context.Context, n int, head, from, to string) (string, error) {
+	// The branch's own commits only: another repository's, merged into it,
+	// could have the same number.
+	commits, err := r.git(ctx, "log", "--first-parent", "--format=%P%x00%s", from+".."+to)
+	if err != nil {
+		return "", err
+	}
+	for c := range strings.Lines(string(commits)) {
+		list, subject, _ := strings.Cut(strings.TrimSuffix(c, "\n"), "\x00")
+		parents := strings.Fields(list)
+		if len(parents) > 0 && (slices.Contains(parents[1:], head) || strings.HasSuffix(subject, "(#"+strconv.Itoa(n)+")")) {
+			return parents[0], nil
+		}
+	}
+	return "", nil
 }
 
 // File is a file of a commit.

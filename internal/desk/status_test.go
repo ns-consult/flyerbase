@@ -745,6 +745,57 @@ func TestTaskState(t *testing.T) {
 	}
 }
 
+// Unmerged lists the hand-ins that passed on the locked specs of open
+// tasks, oldest first, each with its task and verdict.
+func TestUnmerged(t *testing.T) {
+	w := newWorld(t)
+	checker := &Desk{Data: as(w.url, checkerClaims)}
+	list := func(when string, want ...string) {
+		t.Helper()
+		got, err := checker.Unmerged(context.Background(), "p1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, u := range got {
+			id := lastSegment(u.Handin.Path)
+			if u.Verdict.Path != "verdicts/"+id || u.Task.Path != "tasks/"+str(u.Handin.Data, "task") || str(u.Task.Data, "title") == "" {
+				t.Fatalf("%s: %+v", when, u)
+			}
+			ids = append(ids, id)
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("%s: %v, want %v", when, ids, want)
+		}
+	}
+	handIn := func(who string) (Lease, string) {
+		t.Helper()
+		w.advance(time.Second)
+		c := Caller{Person: who}
+		l := w.next(c)
+		id := w.handIn(caller.Claims{Sub: who}, c, l, "https://github.com/o/r/pull/7")
+		w.waitFor(w.desk.Data, "leases", "problem", "p1", 0)
+		return l, id
+	}
+	list("with no hand-in")
+	l1, id1 := handIn("alice")
+	l3, id3 := handIn("bob")
+	list("before any verdict")
+	w.verdict(l1, id1, "fail")
+	list("after one failed")
+	l1, id1 = handIn("bob")
+	w.verdict(l1, id1, "pass")
+	w.verdict(l3, id3, "pass")
+	list("once both tasks have one that passed", id3, id1)
+
+	changed := specBody("p1", "t1") + "# and for negative numbers\n"
+	w.spec("p1", "t1", "s-t1-2", changed)
+	w.lock("p1", "t1", "s-t1-2", changed, 1)
+	list("after a new lock on t1", id3)
+	w.write(olivia, update("tasks/t3", map[string]any{"status": "done"}))
+	list("once t3 is done")
+}
+
 // A stuck task's newer spec is its fix only if nobody has locked it yet.
 func TestAttentionNewerSpecLocked(t *testing.T) {
 	b := &board{newest: map[string]dataapi.Doc{"t1": {Path: "specs/s2"}}, locked: map[string][]string{"s1": {"olivia"}, "s2": {"olivia"}},

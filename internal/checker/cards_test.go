@@ -376,7 +376,8 @@ func TestCardWriterCantRead(t *testing.T) {
 	}
 }
 
-// Run checks hand-ins and writes cards until it is stopped.
+// Run checks hand-ins, writes cards and marks tasks whose work has merged
+// until it is stopped.
 func TestWorkerRun(t *testing.T) {
 	w, s := cardsWorld(t)
 	pullRequest(t, w.remote, 1, rightDouble)
@@ -400,6 +401,8 @@ func TestWorkerRun(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	squash(t, w.remote, 1)
+	w.statusIs("t1", "done")
 	cancel()
 	<-done
 }
