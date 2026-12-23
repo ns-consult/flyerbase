@@ -61,10 +61,17 @@ type fbCommitResult struct {
 	} `json:"writes"`
 }
 
+// fbFilter is a field filter. A composite filter is fbComposite.
 type fbFilter struct {
 	Field string `json:"field"`
 	Op    string `json:"op"`
 	Value any    `json:"value"`
+}
+
+// fbComposite ORs or ANDs filters; exactly one of its fields is set.
+type fbComposite struct {
+	Or  []any `json:"or,omitempty"`
+	And []any `json:"and,omitempty"`
 }
 
 type fbOrder struct {
@@ -73,14 +80,14 @@ type fbOrder struct {
 }
 
 type fbQuery struct {
-	Collection      string     `json:"collection,omitempty"`
-	CollectionGroup string     `json:"collectionGroup,omitempty"`
-	Where           []fbFilter `json:"where,omitempty"`
-	OrderBy         []fbOrder  `json:"orderBy,omitempty"`
-	Limit           int        `json:"limit,omitempty"`
-	StartAt         string     `json:"startAt,omitempty"`
-	StartAfter      string     `json:"startAfter,omitempty"`
-	MinVersion      uint64     `json:"minVersion,omitempty"`
+	Collection      string    `json:"collection,omitempty"`
+	CollectionGroup string    `json:"collectionGroup,omitempty"`
+	Where           []any     `json:"where,omitempty"`
+	OrderBy         []fbOrder `json:"orderBy,omitempty"`
+	Limit           int       `json:"limit,omitempty"`
+	StartAt         string    `json:"startAt,omitempty"`
+	StartAfter      string    `json:"startAfter,omitempty"`
+	MinVersion      uint64    `json:"minVersion,omitempty"`
 }
 
 // fbAggregation is one Data API aggregation (count, sum or avg).

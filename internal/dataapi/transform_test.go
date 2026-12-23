@@ -139,7 +139,7 @@ func TestBatchTransforms(t *testing.T) {
 	if !reflect.DeepEqual(doc["body"], map[string]any{"n": 5.0, "tags": []any{"a", "b"}, "keep": true}) {
 		t.Fatalf("body %v", doc["body"])
 	}
-	if doc["title"] != ev.Time.Format(time.RFC3339Nano) || res[2] != doc["title"] || res[0] != 5.0 || res[1] != nil {
+	if doc["title"] != ev.Time.UTC().Format(timestampLayout) || res[2] != doc["title"] || res[0] != 5.0 || res[1] != nil {
 		t.Fatalf("title %v, event time %v, results %v", doc["title"], ev.Time, res)
 	}
 	var dd event.DocumentData

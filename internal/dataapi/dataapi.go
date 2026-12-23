@@ -226,6 +226,9 @@ func (a *API) Erase(ctx context.Context, p Principal, docPath string, ifVersion 
 }
 
 type writeOp struct {
+	// latest reads the document from the log's leader (Log.Latest) rather
+	// than any replica, for a retry after a conflict.
+	latest      bool
 	kind        string
 	data        map[string]any
 	mask        []string
@@ -242,17 +245,28 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 	ctx, span := tracer.Start(ctx, "dataapi.write", trace.WithAttributes(
 		attribute.String("flyerbase.path", docPath), attribute.String("flyerbase.op", op.kind)))
 	defer func() { endSpan(span, err) }()
-	w, err := a.prepare(ctx, p, docPath, op)
-	if err != nil {
-		return WriteResult{}, err
-	}
 	l, err := a.log(docPath)
 	if err != nil {
 		return WriteResult{}, err
 	}
-	seq, err := l.Append(ctx, docPath, w.version, w.ev)
-	if err != nil {
-		return WriteResult{}, err
+	var w prepared
+	var seq uint64
+	for attempt := 0; ; attempt++ {
+		if w, err = a.prepare(ctx, p, docPath, op); err != nil {
+			return WriteResult{}, err
+		}
+		seq, err = l.Append(ctx, docPath, w.version, w.ev)
+		// Without ifVersion the caller asked for no precondition; the
+		// append's is the version prepare read, which a concurrent write
+		// can move. Read again and rebuild the event.
+		if errors.Is(err, ErrConflict) && op.expect == commitlog.Any && attempt < unconditionalRetries && ctx.Err() == nil {
+			op.latest = true
+			continue
+		}
+		if err != nil {
+			return WriteResult{}, err
+		}
+		break
 	}
 	seq = a.apiVersion(docPath, seq)
 	span.SetAttributes(attribute.Int64("flyerbase.version", int64(seq)), attribute.String("flyerbase.event_id", w.ev.ID))
@@ -282,7 +296,11 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	if err != nil {
 		return prepared{}, err
 	}
-	cur, seq, exists, err := l.Current(ctx, docPath)
+	read := l.Current
+	if op.latest {
+		read = l.Latest
+	}
+	cur, seq, exists, err := read(ctx, docPath)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -290,6 +308,15 @@ func (a *API) prepare(ctx context.Context, p Principal, docPath string, op write
 	// Version 0 means "does not exist", which a deleted document satisfies
 	// too: its version is the delete's, which readers never see.
 	missingOK := op.expect == 0 && !exists
+	if op.expect != commitlog.Any && op.expect != version && !missingOK && !op.latest {
+		// Current may come from a follower that has not seen the write the
+		// client took ifVersion from. Ask the leader before refusing.
+		if cur, seq, exists, err = l.Latest(ctx, docPath); err != nil {
+			return prepared{}, err
+		}
+		version = a.apiVersion(docPath, seq)
+		missingOK = op.expect == 0 && !exists
+	}
 	if op.expect != commitlog.Any && op.expect != version && !missingOK {
 		return prepared{}, versionConflict(docPath, version, "%s is at version %d, not %d", docPath, version, op.expect)
 	}

@@ -48,7 +48,10 @@ path `p` carries its types as `_fstypes.p`. ADR-0016's `types` map will
 replace it (#317). Timestamps are stored with six fraction digits so they
 order as strings. Field paths use Firestore's syntax, backticks included.
 Update times come from the commit log sequence. Queries map to
-`/v1/query`, listeners to `/v1/listen`.
+`/v1/query`, listeners to `/v1/listen`. OR and nested AND filters become
+the Data API's `{"or": [...]}` and `{"and": [...]}` filters, and filters
+and orders on `__name__` (the SDKs' document ID) compare document paths,
+so Firestore's limits on disjunctions are checked there.
 
 ## RPCs
 
@@ -66,6 +69,5 @@ whether the summed values were doubles.
 
 ## Not yet
 
-`ListCollectionIds`, OR filters and document ID filters through the service
-(#319), server-side aggregations (#321), more than one replica (#324). The
+`ListCollectionIds`, more than one replica (#324). The
 conformance suite (#325) tracks what passes.
