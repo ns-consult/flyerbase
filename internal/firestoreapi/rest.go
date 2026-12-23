@@ -37,7 +37,7 @@ func restHandler(s *server) http.Handler {
 		h.Set("Access-Control-Allow-Credentials", "true")
 		allow := r.Header.Get("Access-Control-Request-Headers")
 		if allow == "" {
-			allow = "authorization, content-type"
+			allow = "authorization, content-type, x-firebase-appcheck"
 		}
 		h.Set("Access-Control-Allow-Headers", allow)
 		h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
@@ -46,7 +46,7 @@ func restHandler(s *server) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		ctx := metadata.NewIncomingContext(r.Context(), metadata.Pairs("authorization", authHeader(r)))
+		ctx := metadata.NewIncomingContext(r.Context(), callerMD(r, ""))
 		if strings.HasPrefix(r.URL.Path, "/google.firestore.v1.Firestore/") {
 			wc.ServeHTTP(w, r.WithContext(ctx))
 			return
@@ -126,20 +126,28 @@ func restHandler(s *server) http.Handler {
 	})
 }
 
-func authHeader(r *http.Request) string {
-	if a := r.Header.Get("Authorization"); a != "" {
-		return a
-	}
-	// WebChannel can't set headers; the SDK sends them in $httpHeaders.
-	if hh := r.URL.Query().Get("$httpHeaders"); hh != "" {
-		for _, line := range strings.Split(hh, "\r\n") {
-			k, v, ok := strings.Cut(line, ":")
-			if ok && strings.EqualFold(strings.TrimSpace(k), "authorization") {
-				return strings.TrimSpace(v)
-			}
+// forwarded are the caller's headers that go on to the Data API and
+// realtime gateway: the ID token and the App Check token.
+var forwarded = []string{"authorization", appCheckHeader}
+
+// callerMD collects the forwarded headers from a request: its headers,
+// then WebChannel's $httpHeaders query parameter (the SDK can't set
+// headers there), then form, a WebChannel form's encoded headers.
+func callerMD(r *http.Request, form string) metadata.MD {
+	md := metadata.MD{}
+	for _, name := range forwarded {
+		v := r.Header.Get(name)
+		if v == "" {
+			v = headerFrom(r.URL.Query().Get("$httpHeaders"), name)
+		}
+		if v == "" {
+			v = headerFrom(form, name)
+		}
+		if v != "" {
+			md.Set(name, v)
 		}
 	}
-	return ""
+	return md
 }
 
 // restStatus is the HTTP status and body for a gRPC error, as Google APIs map them.
