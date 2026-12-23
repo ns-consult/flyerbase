@@ -284,7 +284,7 @@ func TestStatusAttention(t *testing.T) {
 
 	// A task nobody has drafted a spec for needs one.
 	w.write(olivia, create("tasks/t4", map[string]any{"problem": "p1", "title": "Task t4", "contentHash": sum("t4"),
-		"status": "open", "createdAt": stamp(w.now().Add(2 * time.Minute))})) // with t3: then by id
+		"status": "open", "createdAt": stamp(w.now())})) // with t1, as it says, though written last: then by id
 	says(get("t4", nil), NeedsSpec, "Nobody has drafted a spec")
 
 	// A drafted spec needs nobody until its card is written; then it waits
@@ -372,7 +372,7 @@ func TestStatusAttention(t *testing.T) {
 		t.Fatalf("bob was handed a task: %v", err)
 	}
 	st := w.feed(&olivia, Caller{Person: "olivia"}, "p1", nil)
-	if st.MaxAttempts != 1 || st.NeedYou != 4 || states(st) != "t1=open t2=waiting-for-lock t3=open t4=waiting-for-lock" {
+	if st.MaxAttempts != 1 || st.NeedYou != 4 || states(st) != "t1=open t4=waiting-for-lock t2=waiting-for-lock t3=open" {
 		t.Fatalf("status %s, %d need you, max %d", states(st), st.NeedYou, st.MaxAttempts)
 	}
 }
@@ -464,7 +464,9 @@ func TestAttempts(t *testing.T) {
 		return dataapi.Doc{Path: "handins/" + id, Data: data}
 	}
 	bobs, houses := name(0), name(-time.Hour)
-	rs := []Release{{Task: "t1", Holder: "bob", Reason: ReasonDone, StartedAt: at, At: at.Add(time.Hour), id: bobs}}
+	rs := []Release{{Task: "t1", Holder: "bob", Reason: ReasonDone, StartedAt: at, At: at.Add(time.Hour), id: bobs},
+		// started as alice's hand-ins ended: it ended later, so it goes after them.
+		{Task: "t1", Holder: "dave", Reason: ReasonExpired, StartedAt: at.Add(2 * time.Hour), At: at.Add(4 * time.Hour), id: name(2 * time.Hour)}}
 	hs := []dataapi.Doc{
 		h(bobs, map[string]any{"author": "bob", "createdAt": stamp(at.Add(time.Hour))}),
 		h("t1-b", map[string]any{"author": "alice", "createdAt": stamp(at.Add(2 * time.Hour))}),
@@ -479,11 +481,11 @@ func TestAttempts(t *testing.T) {
 		who  Caller
 		want string
 	}{
-		{Caller{Person: "alice"}, "bob alice:t1-a alice:t1-b carol:t1-y:pass+"},
-		{Caller{Person: "bob", Agent: "cc"}, "bob:" + bobs + ":fail carol:t1-y:pass+"},
-		{Caller{Agent: "house"}, "agent:house:" + houses + " bob carol:t1-y:pass+"},
-		{Caller{Person: "olivia", Agent: "house"}, "bob carol:t1-y:pass+"},
-		{Caller{}, "bob carol:t1-y:pass+"},
+		{Caller{Person: "alice"}, "bob alice:t1-a alice:t1-b dave carol:t1-y:pass+"},
+		{Caller{Person: "bob", Agent: "cc"}, "bob:" + bobs + ":fail dave carol:t1-y:pass+"},
+		{Caller{Agent: "house"}, "agent:house:" + houses + " bob dave carol:t1-y:pass+"},
+		{Caller{Person: "olivia", Agent: "house"}, "bob dave carol:t1-y:pass+"},
+		{Caller{}, "bob dave carol:t1-y:pass+"},
 	} {
 		var got []string
 		for _, a := range attempts(rs, hs, verdicts, c.who) {
