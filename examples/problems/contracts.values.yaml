@@ -16,6 +16,14 @@ data:
       purpose:
       - shared-problems
       sensitivity: internal
+    holdoutRuns:
+      purpose:
+      - shared-problems
+      sensitivity: confidential
+    holdouts:
+      purpose:
+      - shared-problems
+      sensitivity: confidential
     leases:
       purpose:
       - shared-problems
@@ -132,6 +140,48 @@ data:
           ]
         },
         {
+          "collectionGroup": "holdoutRuns",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "task",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "holdoutRuns",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "handin",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
+          "collectionGroup": "holdouts",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "task",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
           "collectionGroup": "leases",
           "queryScope": "COLLECTION",
           "fields": [
@@ -236,6 +286,8 @@ data:
     cards: Card
     handins: Handin
     holders: Holder
+    holdoutRuns: HoldoutRun
+    holdouts: Holdout
     leases: Lease
     locks: Lock
     problems: Problem
@@ -593,6 +645,121 @@ rules:
         resource.claimed - resource.released >=
           (if resource.problem has maxLeases then resource.problem.maxLeases else 5)
       };
+    holdout-runs.cedar: |
+      // Holdout runs: what a holdout's hidden tests made of one hand-in, in one
+      // of the holdout's three slots. Only the checker writes them, in the same
+      // transaction as the hand-in's verdict, so the runs counted are exactly
+      // the ones a contributor learned something from. Only the problem's owner
+      // and lockers read them, and the checker: a run says which hidden tests
+      // ran and what they printed.
+
+      @id("holdout-run-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is HoldoutRun
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.lockers.contains(principal)
+      };
+
+      // The run must name the hand-in it judged, on the same task and problem.
+      @id("holdout-run-checker-create")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is HoldoutRun
+      )
+      when {
+        principal.roles.contains("checker") &&
+        resource.handin.task == resource.task &&
+        resource.handin.problem == resource.problem
+      };
+
+      @id("holdout-run-checker-only")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is HoldoutRun
+      )
+      unless { principal is Workload && principal.roles.contains("checker") };
+
+      @id("holdout-run-checker-only-service")
+      forbid (
+        principal is Workload,
+        action,
+        resource is HoldoutRun
+      )
+      unless { principal.roles.contains("checker") };
+
+      @id("holdout-run-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is HoldoutRun
+      );
+    holdouts.cedar: |
+      // Holdouts: a task's hidden tests (issue #345). A spec pins one by hash,
+      // and the checker runs it on at most three hand-ins. Contributors never
+      // read one, and neither do agents or the desk: only the problem's owner
+      // and lockers, and the checker. Create-only, like specs: different hidden
+      // tests are a new holdout, and the spec that pins them a new spec.
+
+      @id("holdout-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Holdout
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.lockers.contains(principal)
+      };
+
+      // The problem's owner or a locker writes a holdout under their own name,
+      // for an open task of the same problem.
+      @id("holdout-create")
+      permit (
+        principal is User,
+        action == Action::"create",
+        resource is Holdout
+      )
+      when {
+        (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
+        resource.writer == principal &&
+        resource.task.problem == resource.problem && resource.task.status == "open"
+      };
+
+      // A person's own agent may write their holdout for them, and names itself
+      // on it; holdout-create applies to the person too. A house agent never
+      // writes one, since it may work the task, and no agent reads one back.
+      @id("agent-create-holdout")
+      permit (
+        principal is Agent,
+        action == Action::"create",
+        resource is Holdout
+      )
+      when {
+        principal has onBehalfOf &&
+        principal.scopes.containsAny(["problems:spec", "desk"]) &&
+        resource has agent && resource.agent == principal
+      };
+
+      // The desk serves contributors, so of the platform's services only the
+      // checker reads hidden tests.
+      @id("holdout-checker-only-service")
+      forbid (
+        principal is Workload,
+        action,
+        resource is Holdout
+      )
+      unless { principal.roles.contains("checker") };
+
+      @id("holdout-immutable")
+      forbid (
+        principal,
+        action in [Action::"update", Action::"delete"],
+        resource is Holdout
+      );
     leases.cedar: |
       // Leases: who works a task now. Only the desk writes them, one per task
       // (the document id is the task's), together with the holder count.
@@ -1175,6 +1342,18 @@ x-contracts:
   purpose:
   - shared-problems
   sensitivity: internal
+- collection: holdoutRuns
+  name: holdout-runs
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: confidential
+- collection: holdouts
+  name: holdouts
+  owner: problems
+  purpose:
+  - shared-problems
+  sensitivity: confidential
 - collection: leases
   name: leases
   owner: problems

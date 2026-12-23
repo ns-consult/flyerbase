@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: holdouts }
+spec:
+  owner: problems
+  schema: { ref: schemas/holdouts.schema.json, compatibility: backward }
+  storage:
+    collection: holdouts
+    entityType: Holdout
+    indexes:
+      - [task, createdAt desc]
+  serving: { api: true }
+  governance: { rules: ../rules/holdouts.cedar }
+  metadata: { sensitivity: confidential, purpose: [shared-problems], context: problems }
