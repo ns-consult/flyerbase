@@ -137,6 +137,13 @@ func (b board) post() Tool {
 
 // task reads a board document and its version.
 func (b board) task(ctx context.Context, env Env, id string) (string, map[string]any, uint64, error) {
+	return b.taskAt(ctx, env, id, 0)
+}
+
+// taskAt reads a board task once the projection has applied minVersion,
+// or, with none, the version of the event that woke the session, if that
+// event is the task's own.
+func (b board) taskAt(ctx context.Context, env Env, id string, minVersion uint64) (string, map[string]any, uint64, error) {
 	p, err := b.path(id)
 	if err != nil {
 		return "", nil, 0, err
@@ -146,7 +153,10 @@ func (b board) task(ctx context.Context, env Env, id string) (string, map[string
 		Version uint64
 	}
 	q := ""
-	if tr := env.Session.Trigger; tr != nil && tr.Subject == "documents/"+p && tr.Sequence != "" {
+	switch tr := env.Session.Trigger; {
+	case minVersion > 0:
+		q = "?minVersion=" + strconv.FormatUint(minVersion, 10)
+	case tr != nil && tr.Subject == "documents/"+p && tr.Sequence != "":
 		// Woken by this document's event: read at least that version.
 		q = "?minVersion=" + url.QueryEscape(tr.Sequence)
 	}
@@ -159,6 +169,27 @@ func (b board) task(ctx context.Context, env Env, id string) (string, map[string
 // patchIf updates fields on condition that the document is still at
 // version. ok is false when another write got there first.
 func (b board) patchIf(ctx context.Context, env Env, p string, version uint64, fields map[string]any) (ok bool, err error) {
+	_, ok, err = b.patchAt(ctx, env, p, version, fields)
+	return ok, err
+}
+
+// wrote is a write to a board task that a later read of it must see: the
+// projection can be behind the write when the read comes right after.
+type wrote struct {
+	path    string
+	version uint64
+}
+
+// at is the version to read p at: the write's, if it wrote p.
+func (w wrote) at(p string) uint64 {
+	if p == w.path {
+		return w.version
+	}
+	return 0
+}
+
+// patchAt is patchIf that also returns the version it wrote.
+func (b board) patchAt(ctx context.Context, env Env, p string, version uint64, fields map[string]any) (written uint64, ok bool, err error) {
 	var mask []string
 	for f := range fields {
 		mask = append(mask, f)
@@ -166,12 +197,13 @@ func (b board) patchIf(ctx context.Context, env Env, p string, version uint64, f
 	slices.Sort(mask)
 	c := env.data()
 	c.ifMatch = strconv.FormatUint(version, 10)
-	err = c.do(ctx, http.MethodPatch, "/v1/documents/"+p+"?updateMask="+url.QueryEscape(strings.Join(mask, ",")), fields, nil)
+	var res struct{ Version uint64 }
+	err = c.do(ctx, http.MethodPatch, "/v1/documents/"+p+"?updateMask="+url.QueryEscape(strings.Join(mask, ",")), fields, &res)
 	var ae *APIError
 	if errors.As(err, &ae) && (ae.Status == http.StatusConflict || ae.Status == http.StatusPreconditionFailed) {
-		return false, nil
+		return 0, false, nil
 	}
-	return err == nil, err
+	return res.Version, err == nil, err
 }
 
 func (b board) claim() Tool {
@@ -333,7 +365,7 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 			return nil, apiErr(err)
 		}
 	}
-	ok, err := b.patchIf(ctx, env, p, version, map[string]any{
+	written, ok, err := b.patchAt(ctx, env, p, version, map[string]any{
 		"status": BoardDone, "result": result, "completedAt": b.now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
@@ -344,7 +376,7 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 	}
 	if !b.strict() {
 		// Done counts as progress unless each task must be verified.
-		b.progress(ctx, env, doc, true)
+		b.progress(ctx, env, doc, true, wrote{p, written})
 	}
 	return map[string]any{"completed": true, "path": p}, nil
 }

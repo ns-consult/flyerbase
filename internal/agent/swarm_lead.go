@@ -370,10 +370,11 @@ func (b board) release() Tool {
 						err = fmt.Errorf("task %s is not claimed by you", p)
 					} else {
 						var ok bool
-						ok, err = b.patchIf(ctx, env, p, version, map[string]any{"status": BoardReleased,
+						var written uint64
+						written, ok, err = b.patchAt(ctx, env, p, version, map[string]any{"status": BoardReleased,
 							"release": map[string]any{"agent": b.member.Agent, "reason": a.Reason, "details": a.Details, "at": b.now().UTC().Format(time.RFC3339)}})
 						if ok {
-							return map[string]any{"released": true, "path": p, "stalled": b.progress(ctx, env, doc, false)}, nil
+							return map[string]any{"released": true, "path": p, "stalled": b.progress(ctx, env, doc, false, wrote{p, written})}, nil
 						}
 						if err == nil {
 							err = fmt.Errorf("task %s changed while releasing it", p)
@@ -488,7 +489,7 @@ func (b board) tryVerify(ctx context.Context, env Env, id, verdict, findings str
 			reopened = true
 		}
 	}
-	ok, err := b.patchIf(ctx, env, p, version, fields)
+	written, ok, err := b.patchAt(ctx, env, p, version, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -497,7 +498,7 @@ func (b board) tryVerify(ctx context.Context, env Env, id, verdict, findings str
 	}
 	stalled := false
 	if doc["parent"] != nil {
-		stalled = b.progress(ctx, env, doc, verdict == BoardVerified)
+		stalled = b.progress(ctx, env, doc, verdict == BoardVerified, wrote{p, written})
 	}
 	return map[string]any{"recorded": true, "path": p, "status": fields["status"], "reopened": reopened, "stalled": stalled}, nil
 }

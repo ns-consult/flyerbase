@@ -409,6 +409,17 @@ func TestSwarmStall(t *testing.T) {
 	if num(g["stalls"]) != 2 || len(anyList(g["setbacks"])) < 3 {
 		t.Fatalf("stalled goal = %v", g)
 	}
+	// d's rejection stalled the goal: its setback must see that write,
+	// however far behind the projection is.
+	var dSetback map[string]any
+	for _, sb := range anyList(g["setbacks"]) {
+		if m, _ := sb.(map[string]any); m["id"] == "d" {
+			dSetback = m
+		}
+	}
+	if dSetback == nil || dSetback["findings"] != "breaks b" {
+		t.Fatalf("setbacks lack d's rejection: %v", g["setbacks"])
+	}
 	doc("e", is("status", BoardPaused))
 	want(w, wEnv, ToolSwarmClaim, `{"id":"e"}`, is("reason", "task is paused"))
 	want(lead, leadEnv, ToolSwarmComplete, `{"id":"run-s1","result":{}}`, func(r map[string]any) bool { return r["completed"] == true })

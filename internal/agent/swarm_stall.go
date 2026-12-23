@@ -28,9 +28,10 @@ const (
 
 // progress moves the stall count of a planned task's goal. advanced is
 // whether the task's try counts as progress. It returns whether this
-// call stalled the goal. The task's own write has already happened, so a
-// failure here is logged, not returned to the member.
-func (b board) progress(ctx context.Context, env Env, task map[string]any, advanced bool) bool {
+// call stalled the goal. The task's own write, w, has already happened, so
+// a failure here is logged, not returned to the member, and every read of
+// the task here waits for that write.
+func (b board) progress(ctx context.Context, env Env, task map[string]any, advanced bool, w wrote) bool {
 	parent, _ := task["parent"].(string)
 	l := b.sw.Spec.Lead
 	if l == nil || parent == "" {
@@ -57,7 +58,7 @@ func (b board) progress(ctx context.Context, env Env, task map[string]any, advan
 		if stalled {
 			fields["stalled"] = true
 			fields["stalledAt"] = b.now().UTC().Format(time.RFC3339)
-			fields["setbacks"] = b.setbacks(ctx, env, goal)
+			fields["setbacks"] = b.setbacks(ctx, env, goal, w)
 		}
 		if len(fields) == 0 {
 			return false
@@ -69,7 +70,7 @@ func (b board) progress(ctx context.Context, env Env, task map[string]any, advan
 		}
 		if ok {
 			if stalled {
-				b.pauseOpen(ctx, env, strs(goal["tasks"]))
+				b.pauseOpen(ctx, env, strs(goal["tasks"]), w)
 			}
 			return stalled
 		}
@@ -82,15 +83,20 @@ func (b board) progress(ctx context.Context, env Env, task map[string]any, advan
 
 // pauseOpen pauses the open tasks among ids. A task claimed in the
 // meantime keeps going: its claimant is already working on it.
-func (b board) pauseOpen(ctx context.Context, env Env, ids []string) {
-	b.setStatus(ctx, env, ids, BoardOpen, BoardPaused)
+func (b board) pauseOpen(ctx context.Context, env Env, ids []string, w wrote) {
+	b.setStatus(ctx, env, ids, BoardOpen, BoardPaused, w)
 }
 
-// setStatus moves each task among ids that is in status from to to.
-func (b board) setStatus(ctx context.Context, env Env, ids []string, from, to string) {
+// setStatus moves each task among ids that is in status from to to,
+// reading the task that w wrote at that write's version.
+func (b board) setStatus(ctx context.Context, env Env, ids []string, from, to string, w wrote) {
 	for _, id := range ids {
+		var at uint64
+		if p, err := b.path(id); err == nil {
+			at = w.at(p)
+		}
 		for attempt := 1; attempt <= claimAttempts; attempt++ {
-			p, t, version, err := b.task(ctx, env, id)
+			p, t, version, err := b.taskAt(ctx, env, id, at)
 			if err != nil || t["status"] != from {
 				break
 			}
@@ -106,10 +112,14 @@ func (b board) setStatus(ctx context.Context, env Env, ids []string, from, to st
 
 // setbacks summarizes a stalled goal's tasks for the lead's replan: what
 // was tried, why it was rejected or released, and what is paused.
-func (b board) setbacks(ctx context.Context, env Env, goal map[string]any) []map[string]any {
+func (b board) setbacks(ctx context.Context, env Env, goal map[string]any, w wrote) []map[string]any {
 	var out []map[string]any
 	for _, id := range strs(goal["tasks"]) {
-		_, t, _, err := b.task(ctx, env, id)
+		var at uint64
+		if p, err := b.path(id); err == nil {
+			at = w.at(p)
+		}
+		_, t, _, err := b.taskAt(ctx, env, id, at)
 		if err != nil {
 			continue
 		}
@@ -145,8 +155,8 @@ func (b board) resume(ctx context.Context, env Env, goal map[string]any, keep []
 			drop = append(drop, id)
 		}
 	}
-	b.setStatus(ctx, env, back, BoardPaused, BoardOpen)
-	b.setStatus(ctx, env, drop, BoardPaused, BoardCanceled)
+	b.setStatus(ctx, env, back, BoardPaused, BoardOpen, wrote{})
+	b.setStatus(ctx, env, drop, BoardPaused, BoardCanceled, wrote{})
 }
 
 // stallNote is what the plan tool tells the lead about a stalled goal.
