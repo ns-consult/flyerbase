@@ -230,7 +230,7 @@ func TestMatchAgreesWithSQL(t *testing.T) {
 		n, _ := q.Normalize()
 		var goPaths []string
 		for i, d := range all {
-			if query.Match(n, allPaths[i], d) {
+			if query.Match(n, query.Document{Path: allPaths[i], Data: d}) {
 				goPaths = append(goPaths, allPaths[i])
 			}
 		}
@@ -275,13 +275,13 @@ func TestCompareAgreesWithSQL(t *testing.T) {
 		want := paths(r)
 		var got []string
 		for p, d := range docs {
-			if query.Match(q, p, d) {
+			if query.Match(q, query.Document{Path: p, Data: d}) {
 				got = append(got, p)
 			}
 		}
 		inMemory := true
 		slices.SortFunc(got, func(a, b string) int {
-			c, ok := query.Compare(q, a, docs[a], b, docs[b])
+			c, ok := query.Compare(q, query.Document{Path: a, Data: docs[a]}, query.Document{Path: b, Data: docs[b]})
 			inMemory = inMemory && ok
 			return c
 		})

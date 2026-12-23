@@ -1,7 +1,7 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { Bytes, DocumentReference, Flyerbase, GeoPoint, Timestamp, type DocumentSnapshot } from "../src/index.js";
-import { decodeData, encodeData, nextTypes, typePath } from "../src/types.js";
+import { decodeData, encodeData, encodeFilterValue, nextTypes, typePath } from "../src/types.js";
 import { pg, startEmulator, token, type Emulator } from "./emulator.js";
 
 const post = (extra: Record<string, unknown> = {}) => ({ owner: "alice", visibility: "private", published: false, readers: [], title: "t", ...extra });
@@ -31,6 +31,20 @@ describe("value types", () => {
     assert.ok(back.g instanceof GeoPoint);
   });
 
+  test("NaN and the infinities are doubles spelled as strings", () => {
+    const d = { a: NaN, b: [1, -Infinity], c: "NaN" };
+    const { data, types } = encodeData(d, isRef);
+    assert.deepEqual(data, { a: "NaN", b: [1, "-Infinity"], c: "NaN" });
+    assert.deepEqual(types, { a: "double", "b.1": "double" });
+    assert.deepEqual(decodeData(structuredClone(data), types, (p) => p), d);
+    assert.deepEqual(encodeFilterValue([Infinity, "Infinity", new Date(0)], isRef), {
+      value: ["Infinity", "Infinity", "1970-01-01T00:00:00.000000Z"],
+      types: { "value.0": "double" },
+    });
+    assert.deepEqual(encodeFilterValue(NaN, isRef), { value: "NaN", types: { value: "double" } });
+    assert.deepEqual(encodeFilterValue("NaN", isRef), { value: "NaN" });
+  });
+
   test("an update's keys are field paths, used as they are", () => {
     const { types } = encodeData({ "body.at": Timestamp.fromMillis(0) }, isRef, true);
     assert.deepEqual(types, { "body.at": "timestamp" });
@@ -50,6 +64,19 @@ describe("value types against the emulator", { skip: pg ? false : "set FLYERBASE
   after(async () => {
     assert.deepEqual(await emu.mismatches(), []);
     await emu?.stop();
+  });
+
+  test("orders and filters NaN and the infinities as numbers", async () => {
+    const col = db.collection("posts");
+    const n: [string, unknown][] = [["d1", NaN], ["d2", -Infinity], ["d3", 0], ["d4", Infinity], ["d5", "NaN"]];
+    for (const [id, score] of n) await db.doc(`posts/${id}`).create(post({ score, title: "doubles" }));
+    const q = col.where("owner", "==", "alice").where("title", "==", "doubles").limit(10);
+    const find = async (query: typeof q) => (await query.get()).docs.map((d) => d.id).join(" ");
+    assert.equal(await find(q.orderBy("score")), "d1 d2 d3 d4 d5");
+    assert.equal(await find(q.where("score", "<", 1)), "d1 d2 d3");
+    assert.equal(await find(q.where("score", "==", NaN)), "d1");
+    assert.equal(await find(q.where("score", "in", [Infinity, "NaN"])), "d4 d5");
+    assert.deepEqual((await db.doc("posts/d1").get()).data()?.score, NaN);
   });
 
   test("writes and reads typed values", async () => {

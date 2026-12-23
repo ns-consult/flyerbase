@@ -357,8 +357,8 @@ order.
   mask doesn't touch and takes the write's for what it does (an entry outside
   the mask is a 400). A `serverTimestamp` types its field. An entry that names
   no value, or one of the wrong shape, is a 400. Documents carry `types` on
-  reads and queries, and events in their data; rules, filters and indexes never
-  see it.
+  reads and queries, and events in their data. Rules never see it, and filters
+  and indexes only use it to tell NaN and the infinities from strings.
 - **All or nothing.** Every write is authorized as it would be alone. If any is
   denied, invalid or out of date, nothing is written. The events are appended
   with JetStream atomic batch publish (NATS 2.12+), so the log holds all of them,

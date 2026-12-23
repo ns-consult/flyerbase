@@ -849,7 +849,7 @@ export class Query {
   where(field: string, op: WhereOp, value: unknown): Query;
   where(f: FilterShape): Query;
   where(f: string | FilterShape, op?: WhereOp, value?: unknown): Query {
-    const next = typeof f === "string" ? { field: f, op: op!, value: encodeFilterValue(value, isRef) } : encodeFilter(f);
+    const next = typeof f === "string" ? { field: f, op: op!, ...encodeFilterValue(value, isRef) } : encodeFilter(f);
     return new Query(this.db, { ...this.q, where: [...(this.q.where ?? []), next] });
   }
   orderBy(field: string, direction: "asc" | "desc" = "asc"): Query {
@@ -992,11 +992,11 @@ export class Query {
           [data, types] = applyLocal(data, types, w);
           known = true;
         }
-        if (known && matches(q, path, data)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, false, true, types, this.db));
+        if (known && matches(q, path, data, types)) out.push(new DocumentSnapshot(path, data, base?.version ?? 0, false, true, types, this.db));
       }
       let undecided = false;
       const cmp = (a: DocumentSnapshot, b: DocumentSnapshot) => {
-        const c = compare(q, a.path, a.raw()!, b.path, b.raw()!);
+        const c = compare(q, a.path, a.raw()!, b.path, b.raw()!, a.types, b.types);
         if (c === undefined) undecided = true;
         return c ?? 0;
       };
@@ -1280,7 +1280,7 @@ function applyLocal(data: Data | undefined, types: TypeMap | undefined, w: Pendi
 function encodeFilter(f: FilterShape): FilterShape {
   if ("or" in f) return { or: f.or.map(encodeFilter) };
   if ("and" in f) return { and: f.and.map(encodeFilter) };
-  return { ...f, value: encodeFilterValue(f.value, isRef) };
+  return { ...f, ...encodeFilterValue(f.value, isRef) };
 }
 
 interface ListenHandlers {

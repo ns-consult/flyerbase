@@ -234,7 +234,7 @@ func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
 		return nil, nil // a refill already read a newer version
 	}
 
-	in, changedRules, err := l.inView(ctx, path, data)
+	in, changedRules, err := l.inView(ctx, path, data, types)
 	if err != nil {
 		return nil, err
 	}
@@ -282,14 +282,14 @@ func (l *listener) apply(ctx context.Context, m logMsg) ([]Change, error) {
 
 // inView decides whether a version of a document belongs in the view, and
 // reports whether the rules' revision changed since the last decision.
-func (l *listener) inView(ctx context.Context, path string, data map[string]any) (in, changedRules bool, err error) {
+func (l *listener) inView(ctx context.Context, path string, data map[string]any, types map[string]string) (in, changedRules bool, err error) {
 	action, rctx := "get", map[string]any(nil)
 	if l.docPath != "" {
 		if path != l.docPath || data == nil {
 			return false, false, nil
 		}
 	} else {
-		if !l.q.Scope(path) || !query.Match(l.q, path, data) {
+		if !l.q.Scope(path) || !query.Match(l.q, query.Document{Path: path, Data: data, Types: types}) {
 			return false, false, nil
 		}
 		action, rctx = "list", map[string]any{"limit": l.q.Limit}
@@ -328,10 +328,14 @@ func (l *listener) fit(ctx context.Context, path string, seq uint64) (ok bool, e
 	return true, nil
 }
 
+func queryDoc(d dataapi.Doc) query.Document {
+	return query.Document{Path: d.Path, Data: d.Data, Types: d.Types}
+}
+
 func (l *listener) sort() bool {
 	ok := true
 	slices.SortStableFunc(l.window, func(a, b item) int {
-		c, known := query.Compare(l.q, a.Path, a.Data, b.Path, b.Data)
+		c, known := query.Compare(l.q, queryDoc(a.Doc), queryDoc(b.Doc))
 		ok = ok && known
 		return c
 	})
@@ -352,7 +356,7 @@ func (l *listener) refill(ctx context.Context, seq uint64) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			c.Values = append(c.Values, raw)
+			c.Add(o.Field, raw, last.Types)
 		}
 		q.StartAt, q.StartAfter = "", c.Encode()
 	}

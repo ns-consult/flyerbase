@@ -184,7 +184,6 @@ the Firestore emulator lacks) aren't counted. What fails, by issue:
 
 | Doesn't work yet | Issue |
 |---|---|
-| Ordering NaN and infinities among numbers, in `orderBy` and range filters | #489 |
 | A write that changes nothing still makes a new version of the document | #524 |
 | Edge cases in merges, vector ranges, and `null` in `in` lists | #530 |
 

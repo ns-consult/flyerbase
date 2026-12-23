@@ -72,6 +72,9 @@ type fbFilter struct {
 	Field string `json:"field"`
 	Op    string `json:"op"`
 	Value any    `json:"value"`
+	// Types names the values that are NaN or an infinity, which Value
+	// spells as strings.
+	Types map[string]string `json:"types,omitempty"`
 }
 
 // fbComposite ORs or ANDs filters; exactly one of its fields is set.
@@ -125,6 +128,8 @@ type fbQueryResult struct {
 type fbCursor struct {
 	Values []json.RawMessage `json:"v"`
 	Path   string            `json:"p"`
+	// Doubles are the positions of values that are NaN or an infinity.
+	Doubles []int `json:"d,omitempty"`
 }
 
 func (c fbCursor) encode() string {
