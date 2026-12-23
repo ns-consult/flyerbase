@@ -13,11 +13,12 @@ import (
 )
 
 type rtChange struct {
-	Type    string         `json:"type"`
-	Path    string         `json:"path"`
-	Data    map[string]any `json:"data"`
-	Version uint64         `json:"version"`
-	More    bool           `json:"more"`
+	Type    string            `json:"type"`
+	Path    string            `json:"path"`
+	Data    map[string]any    `json:"data"`
+	Types   map[string]string `json:"types"`
+	Version uint64            `json:"version"`
+	More    bool              `json:"more"`
 }
 
 type rtSnapshot struct {
@@ -217,7 +218,7 @@ func (l *listenStream) sendChange(db string, id int32, docTarget bool, c rtChang
 	name := db + "/documents/" + c.Path
 	switch c.Type {
 	case "added", "modified":
-		return l.send(docChange(l.s.toDoc(db, fbDoc{Path: c.Path, Data: c.Data, Version: c.Version}), id))
+		return l.send(docChange(l.s.toDoc(db, fbDoc{Path: c.Path, Data: c.Data, Types: c.Types, Version: c.Version}), id))
 	case "removed":
 		if docTarget {
 			return l.send(&pb.ListenResponse{ResponseType: &pb.ListenResponse_DocumentDelete{DocumentDelete: &pb.DocumentDelete{

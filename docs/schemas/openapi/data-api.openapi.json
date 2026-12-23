@@ -888,6 +888,9 @@
             "type": "string",
             "format": "date-time",
             "description": "When the document last changed (its last event's time)."
+          },
+          "types": {
+            "$ref": "#/components/schemas/TypeMap"
           }
         }
       },
@@ -1289,6 +1292,10 @@
               "$ref": "#/components/schemas/Transform"
             },
             "description": "Changes applied to fields from their value at commit, after data and updateMask."
+          },
+          "types": {
+            "$ref": "#/components/schemas/TypeMap",
+            "description": "A create or set replaces the document's type map; an update or merge replaces the entries its mask touches. Not on a delete."
           }
         }
       },
@@ -1500,6 +1507,20 @@
           "value": {
             "description": "A number for increment, maximum and minimum; an array for arrayUnion and arrayRemove; absent for serverTimestamp."
           }
+        }
+      },
+      "TypeMap": {
+        "type": "object",
+        "description": "The Firestore types of values that are not plain JSON (ADR-0016), by field path; array positions are numeric segments (log.1). A value with no entry is plain JSON.",
+        "additionalProperties": {
+          "type": "string",
+          "enum": [
+            "timestamp",
+            "bytes",
+            "reference",
+            "geopoint",
+            "double"
+          ]
         }
       }
     }

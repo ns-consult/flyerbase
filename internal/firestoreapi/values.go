@@ -17,15 +17,12 @@ import (
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
-// typesField is a sidecar field in each stored document that records the
-// Firestore type of every value JSON cannot carry: timestamps, bytes,
-// references, geopoints and whole-valued doubles. The values themselves are
-// stored in a form Flyerbase can query and order (a timestamp is a fixed
-// width RFC 3339 string), and the sidecar restores their types on read.
-// The sidecar mirrors the document's shape: {"a": {"b": "timestamp"}} types
-// field a.b, and an array element's key is its index. So an update mask
-// path p carries its types with the mask path _fstypes.p.
-const typesField = "_fstypes"
+// The Firestore type of every value JSON cannot carry (timestamps, bytes,
+// references, geopoints and whole-valued doubles) travels in the Data API's
+// type map beside the document (ADR-0016), keyed by field path with array
+// positions as bare numbers. The values themselves are stored in a form
+// Flyerbase can query and order (a timestamp is a fixed width RFC 3339
+// string).
 
 // sep joins the segments of a value's position while types are collected.
 const sep = "\x1f"
@@ -34,58 +31,42 @@ const sep = "\x1f"
 // API writes server timestamps (ADR-0016), so timestamps order as strings.
 const tsLayout = "2006-01-02T15:04:05.000000Z"
 
-// docToJSON turns Firestore fields into a Flyerbase document.
-func docToJSON(fields map[string]*pb.Value, db string) (map[string]any, error) {
+// docToJSON turns Firestore fields into a Flyerbase document and its type
+// map.
+func docToJSON(fields map[string]*pb.Value, db string) (map[string]any, map[string]string, error) {
 	types := map[string]string{}
 	out := map[string]any{}
 	for k, v := range fields {
 		j, err := valueToJSON(v, k, types, db)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out[k] = j
 	}
-	if len(types) > 0 {
-		out[typesField] = nestTypes(types)
-	}
-	return out, nil
+	return out, typeMap(types), nil
 }
 
-// nestTypes turns collected types, keyed by sep-joined positions, into the
-// sidecar's nested form.
-func nestTypes(types map[string]string) map[string]any {
-	t := map[string]any{}
+// typeMap turns collected types, keyed by sep-joined positions, into the
+// Data API's type map.
+func typeMap(types map[string]string) map[string]string {
+	if len(types) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(types))
 	for k, v := range types {
-		segs := strings.Split(k, sep)
-		m := t
-		for _, s := range segs[:len(segs)-1] {
-			child, ok := m[s].(map[string]any)
-			if !ok {
-				child = map[string]any{}
-				m[s] = child
-			}
-			m = child
-		}
-		m[segs[len(segs)-1]] = v
+		out[query.FormatTypePath(strings.Split(k, sep))] = v
 	}
-	return t
+	return out
 }
 
-// flatTypes reads a sidecar back into sep-joined positions.
-func flatTypes(t map[string]any) map[string]string {
-	out := map[string]string{}
-	var walk func(prefix string, m map[string]any)
-	walk = func(prefix string, m map[string]any) {
-		for k, v := range m {
-			switch x := v.(type) {
-			case string:
-				out[prefix+k] = x
-			case map[string]any:
-				walk(prefix+k+sep, x)
-			}
+// positions reads a Data API type map back into sep-joined positions.
+func positions(types map[string]string) map[string]string {
+	out := make(map[string]string, len(types))
+	for k, v := range types {
+		if segs, err := query.TypePath(k); err == nil {
+			out[strings.Join(segs, sep)] = v
 		}
 	}
-	walk("", t)
 	return out
 }
 
@@ -145,17 +126,12 @@ func valueToJSON(v *pb.Value, at string, types map[string]string, db string) (an
 	}
 }
 
-// jsonToDoc turns a Flyerbase document into Firestore fields.
-func jsonToDoc(data map[string]any, db string) map[string]*pb.Value {
-	types := map[string]string{}
-	if t, ok := data[typesField].(map[string]any); ok {
-		types = flatTypes(t)
-	}
+// jsonToDoc turns a Flyerbase document and its type map into Firestore
+// fields.
+func jsonToDoc(data map[string]any, typeMap map[string]string, db string) map[string]*pb.Value {
+	types := positions(typeMap)
 	out := map[string]*pb.Value{}
 	for k, v := range data {
-		if k == typesField {
-			continue
-		}
 		out[k] = jsonToValue(v, k, types, db)
 	}
 	return out
