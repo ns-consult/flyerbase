@@ -593,6 +593,43 @@ func TestStatusAttention(t *testing.T) {
 	}
 }
 
+// A card that misses an attack on its spec isn't ready to lock, as the
+// lock queue has it, so its task needs nobody until the checker has written
+// the next one.
+func TestStatusCardMissesAnAttack(t *testing.T) {
+	w := attackWorld(t)
+	needs := func(when, want string) {
+		t.Helper()
+		var got string
+		w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool {
+			got = reasons(taskIn(t, st, "t2"))
+			return true
+		})
+		if got != want {
+			t.Fatalf("%s, t2 needs %q, want %q", when, got, want)
+		}
+	}
+	needs("before any attack", "")
+	first, err := w.attack(bobsAssistant, "s-t2", sampleAttack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	needs("before its card", "")
+	card := testCard("p1", "t2", specBody("p1", "t2"), true, problems.RiskLow)
+	w.card(covering(card, first), "s-t2", w.now())
+	needs("with its card", NeedsLock)
+	second, err := w.attack(alicesAssistant, "s-t2", sampleAttack())
+	if err != nil {
+		t.Fatal(err)
+	}
+	needs("after another attack", "")
+	if e := entry(w.queue(asOlivia, "olivia"), "t2"); e.State != CardUnchecked {
+		t.Fatalf("the lock queue has it %s", e.State)
+	}
+	w.card(covering(card, first, second), "s-t2", w.now().Add(time.Minute))
+	needs("with the next card", NeedsLock)
+}
+
 // Anyone reads a public problem's feed, and only members a members-only
 // one's. A house agent sees its own hand-in, and a hand-in that no
 // release names shows only with the hand-in.

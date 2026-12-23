@@ -113,6 +113,10 @@ type Desk struct {
 	Lease, MaxHold time.Duration
 	// Now is the clock leases are measured by; nil means time.Now.
 	Now func() time.Time
+	// Moved, if set, is told a problem's id each time the desk did something
+	// that can move the problem's tasks, so that its live feed follows. It
+	// must not block: a Tracker's Moved doesn't.
+	Moved func(problemID string)
 }
 
 func (d *Desk) now() time.Time {
@@ -120,6 +124,13 @@ func (d *Desk) now() time.Time {
 		return d.Now().UTC()
 	}
 	return time.Now().UTC()
+}
+
+// moved says that a problem's tasks may have moved.
+func (d *Desk) moved(problemID string) {
+	if d.Moved != nil {
+		d.Moved(problemID)
+	}
 }
 
 func (d *Desk) lease() time.Duration   { return cmp.Or(d.Lease, DefaultLease) }
@@ -214,13 +225,16 @@ type Release struct {
 	At        time.Time `json:"at"`
 
 	id string // the release's document id, which is its lease's: task-nanos
+	// logged is when the log recorded it, and At by the desk's clock.
+	logged time.Time
 }
 
 func releaseOf(doc dataapi.Doc) Release {
 	m := doc.Data
 	r := Release{Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"), Model: str(m, "model"),
 		SpecHash: str(m, "specHash"), Reason: str(m, "reason"), Why: str(m, "why"), Note: str(m, "note"),
-		Tokens: tokensOf(m, "tokens"), StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path)}
+		Tokens: tokensOf(m, "tokens"), StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path),
+		logged: bornAt(doc)}
 	if r.StartedAt.IsZero() {
 		r.StartedAt = claimedAt(r.id) // released before releases said when they began
 	}
@@ -556,6 +570,7 @@ func (d *Desk) claim(ctx context.Context, p problem, c Caller, cd candidate, now
 	if len(res.Writes) > 0 {
 		l.version = res.Writes[0].Version
 	}
+	d.moved(p.id)
 	return l, nil
 }
 
@@ -739,6 +754,9 @@ func (d *Desk) end(ctx context.Context, l Lease, reason, why, note string, token
 		dataapi.BatchWrite{Op: "create", Path: "releases/" + l.attemptID(), Data: r},
 		dataapi.BatchWrite{Op: "update", Path: holderPath(l.Problem, l.Holder),
 			Transforms: []dataapi.Transform{{Field: "released", Op: "increment", Value: 1}}})
+	if err == nil {
+		d.moved(l.Problem)
+	}
 	return err
 }
 

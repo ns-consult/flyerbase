@@ -130,6 +130,10 @@ type TaskStatus struct {
 	Attention []Attention `json:"attention,omitempty"`
 
 	created time.Time
+	// by is who moved it to where it stands, if the records say, and at
+	// when: its last move in the live feed.
+	by *Mover
+	at time.Time
 }
 
 // Holder is who holds a task's live lease.
@@ -211,28 +215,56 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	if err != nil {
 		return Status{}, err
 	}
-	p := problemOf(problemID, pd.Data)
-	b, err := d.board(ctx, problemID)
+	p, now := problemOf(problemID, pd.Data), d.now()
+	tasks, err := d.taskStatuses(ctx, c, p, now)
 	if err != nil {
 		return Status{}, err
+	}
+	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
+		MaxAttempts: p.maxAttempts, Budget: p.budget, Counts: map[string]int{}, Tasks: tasks, At: now}
+	for _, s := range States {
+		st.Counts[s] = 0
+	}
+	for _, ts := range tasks {
+		st.Tokens += ts.Tokens
+		st.Counts[ts.State]++
+		if len(ts.Attention) > 0 {
+			st.NeedYou++
+		}
+	}
+	st.Forecast = forecast(st.Tasks, now)
+	st.Attention = budgetAttention(st.Tokens, p.budget, st.Forecast)
+	if st.Summary, err = d.summary(ctx, p); err != nil {
+		return Status{}, err
+	}
+	return st, nil
+}
+
+// taskStatuses are where a problem's tasks stand at now, oldest first, as c
+// may see them. It reads with the desk's Data credentials.
+func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.Time) ([]TaskStatus, error) {
+	b, err := d.board(ctx, p.id)
+	if err != nil {
+		return nil, err
 	}
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
-		if docs[i], err = d.byProblem(ctx, collection, problemID); err != nil {
-			return Status{}, err
+		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
+			return nil, err
 		}
 	}
-	handins, verdicts, err := d.handins(ctx, problemID)
+	handins, verdicts, err := d.handins(ctx, p.id)
 	if err != nil {
-		return Status{}, err
+		return nil, err
 	}
-	now := d.now()
 	held, leases := map[string]Lease{}, map[string][]Lease{}
 	for _, doc := range docs[0] {
 		l := d.leaseOf(doc)
 		leases[l.Task] = append(leases[l.Task], l)
-		// A lapsed lease's task is free: Next would hand it out.
-		if !lapsedAt(l, now, d.lease()) {
+		// A lapsed lease's task is free: Next would hand it out. A lease
+		// never runs past its maximum hold, so it says itself when it
+		// lapses, whatever limits this process has: the checker has none.
+		if now.Before(l.ExpiresAt) {
 			held[l.Task] = l
 		}
 	}
@@ -242,16 +274,13 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		releases[r.Task] = append(releases[r.Task], r)
 	}
 
-	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, Budget: p.budget, Counts: map[string]int{}, Tasks: []TaskStatus{}, At: now}
-	for _, s := range States {
-		st.Counts[s] = 0
-	}
+	out := make([]TaskStatus, 0, len(b.tasks))
 	locks := newestLocks(b.locks)
 	for id, t := range b.tasks {
 		ts := TaskStatus{Task: id, Title: str(t.Data, "title"), Status: str(t.Data, "status"), created: taskCreated(t)}
 		spec, ok := b.newest[id]
-		if lock, locked := locks[id]; locked {
+		lock, locked := locks[id]
+		if locked {
 			ts.Spec, ts.SpecHash = str(lock.Data, "spec"), str(lock.Data, "specHash")
 			spec, ok = b.specs[ts.Spec]
 		}
@@ -269,25 +298,16 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		ts.Tokens = spent(leases[id], releases[id])
 		ts.State = ts.state(handins[id], verdicts)
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
-		st.Tokens += ts.Tokens
 		if ts.State == StateOpen || ts.State == StateNoLock {
 			ts.Attention = b.attention(ts, releases[id], p.maxAttempts)
 		}
-		st.Counts[ts.State]++
-		if len(ts.Attention) > 0 {
-			st.NeedYou++
-		}
-		st.Tasks = append(st.Tasks, ts)
+		ts.by, ts.at = ts.lastMove(p, t, lock, releases[id], handins[id], verdicts)
+		out = append(out, ts)
 	}
-	slices.SortFunc(st.Tasks, func(x, y TaskStatus) int {
+	slices.SortFunc(out, func(x, y TaskStatus) int {
 		return cmp.Or(x.created.Compare(y.created), strings.Compare(x.Task, y.Task))
 	})
-	st.Forecast = forecast(st.Tasks, now)
-	st.Attention = budgetAttention(st.Tokens, p.budget, st.Forecast)
-	if st.Summary, err = d.summary(ctx, p); err != nil {
-		return Status{}, err
-	}
-	return st, nil
+	return out, nil
 }
 
 // verdict is what the checker said of a hand-in: pass or fail, when, and
@@ -544,11 +564,6 @@ func quartiles[T cmp.Ordered](xs []T) (low, high T) {
 	return s[n/4], s[(3*n+3)/4]
 }
 
-func lapsedAt(l Lease, now time.Time, lease time.Duration) bool {
-	lapsed, _ := l.lapsed(now, lease)
-	return lapsed
-}
-
 // areaOf is the area a spec's file names, if it parses.
 func areaOf(spec dataapi.Doc) string {
 	l, err := problems.Parse(SpecFile, []byte(str(spec.Data, "body")))
@@ -579,6 +594,16 @@ func (c Caller) made(h dataapi.Doc) bool {
 	return c.Person == "" && c.Agent != "" && c.Agent == str(h.Data, "agent")
 }
 
+// madeBy is who made a hand-in, as a lease names its holder, and with which
+// agent.
+func madeBy(h dataapi.Doc) (holder, agent string) {
+	holder, agent = str(h.Data, "author"), str(h.Data, "agent")
+	if holder == "" {
+		holder = "agent:" + agent
+	}
+	return holder, agent
+}
+
 // attempts are a task's ended leases, oldest first, each with the hand-in
 // it ended with: the desk names a hand-in after its lease, task-nanos, as
 // it does the release that ends it. A hand-in with no release, whose lease
@@ -600,10 +625,7 @@ func attempts(rs []Release, hs []dataapi.Doc, verdicts map[string]verdict, c Cal
 		out = append(out, a)
 	}
 	for id, h := range byID {
-		holder, agent := str(h.Data, "author"), str(h.Data, "agent")
-		if holder == "" {
-			holder = "agent:" + agent
-		}
+		holder, agent := madeBy(h)
 		a := Attempt{Holder: holder, Agent: agent, Seat: seatOf(holder, agent), SpecHash: str(h.Data, "specHash"),
 			Started: claimedAt(id), Ended: timeOf(h.Data, "createdAt"), Outcome: ReasonDone}
 		if a.handIn(id, h, verdicts[id], c) {
@@ -717,14 +739,14 @@ func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int) []Attent
 }
 
 // toLock is what a spec nobody has locked needs: a lock, if the card on it
-// says it can be locked, or a new spec, if the card says it can't. Until
-// its card is written it needs nobody, as the lock assistant and the
-// checker go first.
+// says it can be locked, or a new spec, if the card says it can't. Until a
+// card with every attack on it is written it needs nobody, as the lock
+// assistants and the checker go first.
 func (b *board) toLock(spec dataapi.Doc) []Attention {
 	id := lastSegment(spec.Path)
 	cs := b.cards[id]
 	switch {
-	case len(cs) == 0:
+	case len(cs) == 0 || len(b.uncovered(id, &cs[0])) > 0:
 		return nil
 	case !cs[0].lockable:
 		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The card on its newest spec, %s, blocks locking: %s", id, firstBlocking(cs[0].body)),

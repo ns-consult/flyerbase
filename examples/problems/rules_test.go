@@ -70,9 +70,10 @@ func engine(t *testing.T) *rules.Engine {
 			"members": []any{"alice", "bob", "larry"}, "lockers": []any{"larry", "alice", "lena"},
 			"houseAgents": []any{"house"},
 		}, Parents: coll("problems")},
-		// p2: a problem with a lease limit of 2.
+		// p2: a problem with a lease limit of 2, which says that it is for
+		// its members.
 		uid("Problem", "p2"): {Attrs: map[string]any{
-			"owner": "olivia", "title": "Small epic",
+			"owner": "olivia", "title": "Small epic", "visibility": "members",
 			"members": []any{"alice"}, "lockers": []any{}, "houseAgents": []any{}, "maxLeases": 2,
 		}, Parents: coll("problems")},
 		// pub: a public problem, as Flyerbase's own start: its owner is the
@@ -161,7 +162,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Holdout": "holdouts",
-		"HoldoutRun": "holdoutRuns", "Summary": "summaries",
+		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -516,6 +517,40 @@ func TestAttacks(t *testing.T) {
 		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(attack("s1", "h1", "cc", "bob")), false},
 		{"a visitor reads a public problem's attacks", guest, get(pub), true},
 		{"a visitor cannot read a members-only problem's", guest, get(attack("s1", "h1", "cc", "bob")), false},
+	})
+}
+
+func feed(problem string) rules.Ref {
+	return doc("Feed", problem, map[string]any{"problem": problem, "tasks": map[string]any{"t1": map[string]any{"state": "open"}}})
+}
+
+func TestFeeds(t *testing.T) {
+	run(t, []check{
+		{"the desk writes a problem's feed", desk, create(feed("p1")), true},
+		{"and keeps it up to date", desk, update(feed("p1"), "tasks"), true},
+		{"so does the checker", checker, create(feed("p1")), true},
+		{"after each verdict", checker, update(feed("p1"), "tasks"), true},
+		{"no other service does", other, update(feed("p1"), "tasks"), false},
+		{"a feed stays its problem's", desk, update(feed("p1"), "problem", "tasks"), false},
+		{"the owner doesn't write it", olivia, update(feed("p1"), "tasks"), false},
+		{"nor does a member", bob, create(feed("p1")), false},
+		{"nor a member's agent", agentFor("cc", "bob", "desk"), update(feed("p1"), "tasks"), false},
+		{"nor a house agent", houseAgent("house", 1), update(feed("p1"), "tasks"), false},
+		{"nobody deletes one", desk, del(feed("p1")), false},
+		{"not even the owner", olivia, del(feed("p1")), false},
+		{"the owner follows it", olivia, get(feed("p1")), true},
+		{"a member follows it", bob, get(feed("p1")), true},
+		{"a locker who isn't a member follows it", lena, get(feed("p1")), true},
+		{"an outsider cannot", eve, get(feed("p1")), false},
+		{"a member's agent follows it", agentFor("cc", "bob", "desk"), get(feed("p1")), true},
+		{"a house agent follows it", houseAgent("house", 1), get(feed("p1")), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(feed("p1")), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(feed("p1")), false},
+		{"a visitor follows a public problem's", guest, get(feed("pub")), true},
+		{"a visitor cannot follow a members-only problem's", guest, get(feed("p1")), false},
+		{"nor one whose owner says it is for members", guest, get(feed("p2")), false},
+		{"the desk reads it", desk, get(feed("p1")), true},
+		{"and the checker", checker, get(feed("p1")), true},
 	})
 }
 

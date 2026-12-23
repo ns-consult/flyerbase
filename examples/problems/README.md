@@ -23,6 +23,7 @@ the checker decides.
 | `leases` | `Lease` | Who works a task now, on which spec, and what they're doing (id = the task's id) | The desk only |
 | `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
 | `summaries` | `Summary` | Where a problem stands, in a few sentences from one of its house agents, with which agent and when | The desk only, for an agent the problem names as a house agent. Create-only |
+| `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
 | `holdouts` | `Holdout` | A task's hidden tests: the holdout file, its test sources and the file's hash, which a spec pins | The problem's owner or a locker, or their own agent. Create-only |
@@ -38,9 +39,9 @@ cannot be edited, because a changed spec is a new spec with no lock.
 
 - **Anyone reads a public problem; the same people write it.** A problem
   with `visibility: public` can be read by anyone, signed in or not: the
-  problem, its tasks, specs, locks, leases, releases and summaries, its
-  verified hand-ins and its passing verdicts (issue #375). Unverified hand-ins,
-  failing verdicts and holder counts stay where they were. Visibility never
+  problem, its tasks, specs, locks, leases, releases, summaries and live
+  feed, its verified hand-ins and its passing verdicts (issue #375).
+  Unverified hand-ins, failing verdicts and holder counts stay where they were. Visibility never
   widens who writes: tasks still need the owner, specs and hand-ins a member
   or house agent, locks a locker.
 - **A locker reads what a member reads.** The people an owner names in
@@ -95,6 +96,11 @@ cannot be edited, because a changed spec is a new spec with no lock.
 - **Only a problem's house agents speak for it** (issue #364). The desk
   writes a summary only for an agent the problem's `houseAgents` name,
   which its owner chooses, and nobody edits or deletes one.
+- **The live feed holds no secret** (issue #364). A problem's `feeds`
+  document is one document that everyone who reads the problem can listen to,
+  so the desk and the checker put in it only what all of them may see: no
+  hand-in, pull request or verdict. Only those two write it, and an update
+  changes nothing but its tasks.
 - **Hidden tests stay hidden** (issue #345). Only the problem's owner and
   lockers read a holdout or its runs, and the checker. Contributors don't,
   even the author of the hand-in a run judged, and neither do agents, the

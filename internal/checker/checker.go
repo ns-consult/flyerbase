@@ -17,7 +17,8 @@
 // the card as the checker, the one principal the rules let write cards.
 //
 // And it marks a task done once the pull request of a hand-in that passed
-// has merged into the branch, so nobody has to (issue #347).
+// has merged into the branch, so nobody has to (issue #347). After each of
+// these it brings the problem's live feed up to date (issue #364).
 package checker
 
 import (
@@ -134,6 +135,7 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 			case ok:
 				w.done(h.Path)
 				recorded++
+				w.track(work, p)
 			default:
 				w.done(h.Path)
 			}
@@ -201,6 +203,7 @@ func (w *Worker) Cards(ctx context.Context) (int, error) {
 			case ok:
 				w.done(cw.Spec.Path)
 				written++
+				w.track(work, p)
 			default:
 				w.done(cw.Spec.Path)
 			}
@@ -319,6 +322,7 @@ func (w *Worker) Merged(ctx context.Context) (int, error) {
 			w.done(h.Handin.Path)
 			if ok {
 				marked++
+				w.track(ctx, p)
 			}
 		}
 	}
@@ -348,6 +352,16 @@ func (w *Worker) merged(ctx context.Context, h desk.Unmerged, branch string) (bo
 	}
 	w.log().InfoContext(ctx, "merged", "task", h.Task.Path, "handin", h.Handin.Path, "pull", n)
 	return true, nil
+}
+
+// track brings a problem's live feed up to date after the checker moved one
+// of its tasks. The move stands without it: the desk's sweep makes up for a
+// feed that couldn't be written.
+func (w *Worker) track(ctx context.Context, problem string) {
+	d := &desk.Desk{Data: w.Data, Now: w.now}
+	if err := d.Track(ctx, problem); err != nil && ctx.Err() == nil {
+		w.log().WarnContext(ctx, "live feed not written", "problem", problem, "err", err)
+	}
 }
 
 // pending lists the problem's hand-ins that have no verdict, oldest first.

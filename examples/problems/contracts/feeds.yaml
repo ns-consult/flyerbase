@@ -1,0 +1,12 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: feeds }
+spec:
+  owner: problems
+  schema: { ref: schemas/feeds.schema.json, compatibility: backward }
+  storage:
+    collection: feeds
+    entityType: Feed
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/feeds.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }
