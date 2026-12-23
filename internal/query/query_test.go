@@ -1,6 +1,7 @@
 package query
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -116,5 +117,71 @@ func TestQuotedFieldsCompileToLiterals(t *testing.T) {
 	}
 	if c.OrderBy[0].Field != "a.b" {
 		t.Fatalf("not canonical: %+v", c.OrderBy)
+	}
+}
+
+func TestNormalizeCompositeAndDocumentID(t *testing.T) {
+	f := func(field, op string, v any) Filter { return Filter{Field: field, Op: op, Value: v} }
+	q, err := Query{Collection: "c", OrderBy: []Order{{Field: "a"}, {Field: "b"}, {Field: DocumentID, Direction: "desc"}},
+		Where: []Filter{{Or: []Filter{f("`a`", ">", 1), {And: []Filter{f(DocumentID, "in", []any{"x", "c/y"}), f("b", "<", 2)}}}}}}.Normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The order by document id is last and sets the path's direction.
+	if got := q.OrderBy; len(got) != 3 || got[0].Field != "a" || got[1].Field != "b" || got[2].Field != DocumentID || !q.PathDesc() || len(q.FieldOrders()) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	if v := q.Where[0].Or[1].And[0].Value.([]any); v[0] != "c/x" || v[1] != "c/y" {
+		t.Fatalf("ids not made paths: %v", v)
+	}
+	if d := q.Disjuncts(); len(d) != 2 || len(d[1]) != 2 {
+		t.Fatalf("%+v", d)
+	}
+
+	many := make([]Filter, 6)
+	for i := range many {
+		many[i] = f("a", "==", i)
+	}
+	bad := []Query{
+		{Collection: "c", Where: []Filter{{}}},
+		{Collection: "c", Where: []Filter{{Or: []Filter{}}}},
+		{Collection: "c", Where: []Filter{{Or: []Filter{f("a", "==", 1)}, And: []Filter{f("a", "==", 1)}}}},
+		{Collection: "c", Where: []Filter{{Field: "a", Op: "==", Or: []Filter{f("a", "==", 1)}}}},
+		// 6 x 6 disjunctions.
+		{Collection: "c", Where: []Filter{{Or: many}, {Or: many}}},
+		// 2 x 16 in values.
+		{Collection: "c", Where: []Filter{{Or: []Filter{f("a", "==", 1), f("b", "==", 1)}}, f("c", "in", make([]any, 16))}},
+		{Collection: "c", Where: []Filter{{Or: []Filter{f("a", "==", 1), f("b", "==", 1)}}, f("c", "not-in", []any{1})}},
+		{Collection: "c", Where: []Filter{{Or: []Filter{f("t", "array-contains", 1), f("b", "==", 1)}}, f("u", "array-contains", 2)}},
+		{Collection: "c", Where: []Filter{f(DocumentID, "array-contains", "x")}},
+		{Collection: "c", Where: []Filter{f(DocumentID, "==", 3)}},
+		{Collection: "c", Where: []Filter{f(DocumentID, "==", "c/x/y")}},
+		{CollectionGroup: "c", Where: []Filter{f(DocumentID, "==", "x")}},
+		{Collection: "c", OrderBy: []Order{{Field: DocumentID}, {Field: "a"}}},
+		{Collection: "c", OrderBy: []Order{{Field: DocumentID}}, Where: []Filter{f("a", ">", 1)}},
+	}
+	for _, b := range bad {
+		if _, err := b.Normalize(); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v: %v", b, err)
+		}
+	}
+	// One array-contains in each disjunction is fine.
+	if _, err := (Query{Collection: "c", Where: []Filter{{Or: []Filter{f("t", "array-contains", 1), f("u", "array-contains", 1)}}}}).Normalize(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFilterJSON(t *testing.T) {
+	in := `[{"or":[{"field":"a","op":"==","value":null},{"and":[{"field":"__name__","op":"!=","value":"c/x"}]}]}]`
+	var fs []Filter
+	if err := json.Unmarshal([]byte(in), &fs); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(fs)
+	if out := strings.TrimSpace(buf.String()); out != in {
+		t.Fatalf("%s", buf.String())
 	}
 }

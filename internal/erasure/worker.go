@@ -11,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/ns-consult/flyerbase/internal/archive"
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/messaging"
@@ -145,6 +146,7 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 	}
 	done := Completed{Request: id, Residuals: []string{}}
 	var errs []error
+	var results []Result
 	for _, path := range p.Documents {
 		res, err := w.Eraser.Erase(ctx, path)
 		if err != nil {
@@ -155,6 +157,14 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 			done.Documents++
 		}
 		done.Events += res.Removed
+		results = append(results, res)
+	}
+	if len(errs) == 0 {
+		n, err := w.Eraser.RewriteArchive(ctx, results)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("archive: %w", err))
+		}
+		done.Archived = n
 	}
 	if done.Documents > 0 && w.Projection != nil {
 		if _, err := w.Projection.Vacuum(ctx); err != nil {
@@ -201,7 +211,9 @@ func (w *Worker) run(ctx context.Context, id string, planSeq uint64) error {
 		window = Window
 	}
 	// Not covered yet; each names a store, never a person.
-	done.Residuals = append(done.Residuals, "archive segments and Iceberg (#294)")
+	if _, ok := w.Eraser.Archive.(archive.RewriteStore); !ok && w.Eraser.Archive != nil {
+		done.Residuals = append(done.Residuals, "archive segments (the archive store cannot delete)")
+	}
 	if w.Projection == nil {
 		done.Residuals = append(done.Residuals, "projection dead tuples until VACUUM")
 	}

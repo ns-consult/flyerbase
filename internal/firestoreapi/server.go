@@ -212,10 +212,10 @@ type docState struct {
 	touched bool
 }
 
-// apply commits Firestore writes as one Flyerbase batch. Each document's
-// next state is computed here (masks, transforms, preconditions), then
-// written whole with a version check, so the result is the same as if
-// Flyerbase ran Firestore's write semantics itself. Plain batches retry on
+// apply commits Firestore writes as one Flyerbase batch: directly when the
+// Data API can express them (direct), and otherwise by computing each
+// document's next state here (masks, transforms, preconditions) and
+// writing it whole with a version check, which has the same result. Plain batches retry on
 // a version conflict; a transaction's conflict goes back to the SDK, which
 // retries the transaction.
 func (s *server) apply(ctx context.Context, db string, writes []*pb.Write, t *txn) ([]*pb.WriteResult, *timestamppb.Timestamp, error) {
@@ -229,6 +229,9 @@ func (s *server) apply(ctx context.Context, db string, writes []*pb.Write, t *tx
 }
 
 func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t *txn) ([]*pb.WriteResult, *timestamppb.Timestamp, error) {
+	if results, ct, ok, err := s.direct(ctx, db, writes, t); ok {
+		return results, ct, err
+	}
 	now := timestamppb.Now()
 	states := map[string]*docState{}
 	var order []string
@@ -297,7 +300,7 @@ func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t
 		case *pb.Write_Update:
 			if mask := w.GetUpdateMask(); mask != nil {
 				for _, f := range mask.GetFieldPaths() {
-					segs := strings.Split(fieldPath(f), ".")
+					segs := fieldSegs(f)
 					if v, ok := lookup(op.Update.GetFields(), segs); ok {
 						setPath(st.fields, segs, v)
 					} else {
@@ -429,7 +432,7 @@ func deletePath(fields map[string]*pb.Value, segs []string) {
 
 // transform applies one field transform and returns its result.
 func transform(fields map[string]*pb.Value, tr *pb.DocumentTransform_FieldTransform, now *timestamppb.Timestamp) (*pb.Value, error) {
-	segs := strings.Split(fieldPath(tr.GetFieldPath()), ".")
+	segs := fieldSegs(tr.GetFieldPath())
 	cur, _ := lookup(fields, segs)
 	var next *pb.Value
 	switch x := tr.GetTransformType().(type) {
@@ -513,7 +516,7 @@ func project(d *pb.Document, mask *pb.DocumentMask) *pb.Document {
 	}
 	f := map[string]*pb.Value{}
 	for _, p := range mask.GetFieldPaths() {
-		segs := strings.Split(fieldPath(p), ".")
+		segs := fieldSegs(p)
 		if v, ok := lookup(d.Fields, segs); ok {
 			setPath(f, segs, v)
 		}

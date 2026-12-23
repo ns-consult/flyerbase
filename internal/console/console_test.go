@@ -305,7 +305,7 @@ func TestLiveFeed(t *testing.T) {
 // The page is served with a policy that allows only its own script.
 func TestPage(t *testing.T) {
 	f := setup(t)
-	for _, p := range []string{"/", "/app.js", "/app.css"} {
+	for _, p := range []string{"/", "/app.js", "/map.js", "/app.css"} {
 		r, err := http.Get(f.srv.URL + p)
 		if err != nil {
 			t.Fatal(err)
@@ -314,5 +314,22 @@ func TestPage(t *testing.T) {
 		if r.StatusCode != http.StatusOK || !strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") {
 			t.Fatalf("%s: %d %q", p, r.StatusCode, r.Header.Get("Content-Security-Policy"))
 		}
+	}
+}
+
+// A task the verifier sent back keeps its earlier tries; the map shows the count.
+func TestBoardTaskAttempts(t *testing.T) {
+	ev, err := event.New(event.DocumentUpdated, "boards/t1", event.Origin{AuthType: "agent", AuthID: "v"}, event.DocumentData{New: map[string]any{
+		"topic": "Mixed-type order", "role": "build", "status": "open", "parent": "run-x", "dependsOn": []any{"t0"},
+		"verification": map[string]any{"verdict": "rejected", "agent": "v"},
+		"attempts":     []any{map[string]any{"verification": map[string]any{"verdict": "rejected"}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(ev)
+	task, ok := boardTask(raw)
+	if !ok || task.Attempts != 1 || task.Verification["verdict"] != "rejected" || len(task.DependsOn) != 1 {
+		t.Fatalf("task = %+v, ok %v", task, ok)
 	}
 }

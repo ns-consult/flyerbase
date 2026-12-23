@@ -1,0 +1,11 @@
+// Source: https://github.com/FirebaseExtended/reactfire/blob/0aa18020ebe73c700d18285eb973c61424528c21/firestore.rules
+// License: MIT (see LICENSES.md in this directory). Copied unchanged below this header.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read: if true;
+      allow write: if true;
+    }
+  }
+}

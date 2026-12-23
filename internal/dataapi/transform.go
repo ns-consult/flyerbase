@@ -4,14 +4,16 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // Transform ops, as Firestore's field transforms (issue #316).
 const (
 	// TransformServerTimestamp sets the field to the write's commit time,
-	// an RFC 3339 string with nanoseconds: the event's time.
+	// the event's time as a UTC RFC 3339 string with six fraction digits
+	// (ADR-0016), so that timestamps order as strings.
 	TransformServerTimestamp = "serverTimestamp"
 	// TransformIncrement adds value to the field (0 when it is not a number).
 	TransformIncrement = "increment"
@@ -28,7 +30,8 @@ const (
 // Transform changes one field from its value at commit, so concurrent
 // writers don't need a transaction for counters, timestamps or sets.
 type Transform struct {
-	// Field is a dotted path into the document.
+	// Field is a field path into the document, in Firestore's syntax:
+	// dotted segments, backtick-quoted where not identifiers.
 	Field string `json:"field"`
 	Op    string `json:"op"`
 	// Value is the operand: a number for increment, maximum and minimum,
@@ -36,19 +39,37 @@ type Transform struct {
 	Value any `json:"value,omitempty"`
 }
 
+// timestampLayout is how server timestamps are written (ADR-0016).
+const timestampLayout = "2006-01-02T15:04:05.000000Z"
+
+// fieldSegs splits a field path that checkTransforms has accepted.
+func fieldSegs(f string) []string {
+	s, err := query.FieldPath(f)
+	if err != nil {
+		return []string{f}
+	}
+	return s
+}
+
 func checkTransforms(ts []Transform, mask []string) error {
 	seen := map[string]bool{}
 	for _, m := range mask {
-		seen[m] = true
+		s, err := query.FieldPath(m)
+		if err != nil {
+			return fmt.Errorf("%w: update mask: %w", ErrBadInput, err)
+		}
+		seen[query.FormatFieldPath(s)] = true
 	}
 	for _, t := range ts {
-		if t.Field == "" || slices.Contains(strings.Split(t.Field, "."), "") {
-			return fmt.Errorf("%w: transform field %q", ErrBadInput, t.Field)
+		s, err := query.FieldPath(t.Field)
+		if err != nil {
+			return fmt.Errorf("%w: transform: %w", ErrBadInput, err)
 		}
-		if seen[t.Field] {
+		f := query.FormatFieldPath(s)
+		if seen[f] {
 			return fmt.Errorf("%w: %s is both written and transformed", ErrBadInput, t.Field)
 		}
-		seen[t.Field] = true
+		seen[f] = true
 		switch t.Op {
 		case TransformServerTimestamp:
 		case TransformIncrement, TransformMaximum, TransformMinimum:
@@ -71,12 +92,12 @@ func checkTransforms(ts []Transform, mask []string) error {
 func applyTransforms(doc map[string]any, ts []Transform, now time.Time) []any {
 	out := make([]any, len(ts))
 	for i, t := range ts {
-		segs := strings.Split(t.Field, ".")
+		segs := fieldSegs(t.Field)
 		cur, _ := lookupPath(doc, segs)
 		var next any
 		switch t.Op {
 		case TransformServerTimestamp:
-			next = now.UTC().Format(time.RFC3339Nano)
+			next = now.UTC().Format(timestampLayout)
 		case TransformIncrement:
 			c, _ := cur.(float64)
 			next = c + t.Value.(float64)
@@ -120,11 +141,11 @@ func nonNil(a []any) []any {
 	return a
 }
 
-// applyMask copies the fields in mask, dotted paths into nested maps, from
+// applyMask copies the fields in mask, field paths into nested maps, from
 // data into doc; a path absent from data is removed from doc.
 func applyMask(doc, data map[string]any, mask []string) {
 	for _, f := range mask {
-		segs := strings.Split(f, ".")
+		segs := fieldSegs(f)
 		if v, ok := lookupPath(data, segs); ok {
 			setPath(doc, segs, v)
 		} else {
@@ -175,22 +196,22 @@ func deletePath(doc map[string]any, segs []string) {
 	doc[segs[0]] = child
 }
 
-// leafPaths lists the dotted paths of data's leaves: what a merge writes
+// leafPaths lists the field paths of data's leaves: what a merge writes
 // when it names no mask. An empty map is a leaf.
 func leafPaths(data map[string]any) []string {
 	var out []string
-	var walk func(prefix string, m map[string]any)
-	walk = func(prefix string, m map[string]any) {
+	var walk func(prefix []string, m map[string]any)
+	walk = func(prefix []string, m map[string]any) {
 		for k, v := range m {
-			p := prefix + k
+			p := append(slices.Clone(prefix), k)
 			if sub, ok := v.(map[string]any); ok && len(sub) > 0 {
-				walk(p+".", sub)
+				walk(p, sub)
 				continue
 			}
-			out = append(out, p)
+			out = append(out, query.FormatFieldPath(p))
 		}
 	}
-	walk("", data)
+	walk(nil, data)
 	slices.Sort(out)
 	return out
 }
@@ -201,10 +222,21 @@ func leafPaths(data map[string]any) []string {
 func topLevel(mask []string, ts []Transform) []string {
 	set := map[string]bool{}
 	for _, f := range mask {
-		set[strings.SplitN(f, ".", 2)[0]] = true
+		set[fieldSegs(f)[0]] = true
 	}
 	for _, t := range ts {
-		set[strings.SplitN(t.Field, ".", 2)[0]] = true
+		set[fieldSegs(t.Field)[0]] = true
 	}
 	return slices.Sorted(maps.Keys(set))
+}
+
+// topFields is the field path of each of data's top-level fields, sorted:
+// the default mask of an update.
+func topFields(data map[string]any) []string {
+	out := make([]string, 0, len(data))
+	for k := range data {
+		out = append(out, query.FormatFieldPath([]string{k}))
+	}
+	slices.Sort(out)
+	return out
 }

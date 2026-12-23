@@ -43,6 +43,7 @@ type fbWrite struct {
 	Path       string         `json:"path"`
 	Data       map[string]any `json:"data,omitempty"`
 	UpdateMask []string       `json:"updateMask,omitempty"`
+	Transforms []fbTransform  `json:"transforms,omitempty"`
 	IfVersion  *uint64        `json:"ifVersion,omitempty"`
 }
 
@@ -54,8 +55,9 @@ type fbRead struct {
 type fbCommitResult struct {
 	TransactionID string `json:"transactionId"`
 	Writes        []struct {
-		Path    string `json:"path"`
-		Version uint64 `json:"version"`
+		Path             string `json:"path"`
+		Version          uint64 `json:"version"`
+		TransformResults []any  `json:"transformResults"`
 	} `json:"writes"`
 }
 

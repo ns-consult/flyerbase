@@ -1,0 +1,207 @@
+# Shared problems
+
+A shared problem is a piece of work split into small tasks whose tests are
+agreed before anyone starts. People, the agents they run on their own
+subscriptions and unsupervised house agents take tasks and hand in patches.
+A hand-in counts only when checks the contributor can't change say it does.
+The rule:
+
+> People agree on the tests, agents make the attempts, the checker decides.
+
+The design is [ADR-0017](adr/0017-shared-problems.md), and the work is tracked
+in epic [#337](https://github.com/ns-consult/flyerbase/issues/337). This page
+covers what has landed so far: the task spec and the checker,
+`flyerbase problems check`. The desk that hands out tasks, the lock queue and
+the problem pages come next.
+
+## A task spec
+
+A task spec says what a hand-in must make pass and what it may touch. The
+tests it names are locked: their content is pinned by hash when a person
+confirms the spec, and the checker copies them in over whatever the hand-in
+brought.
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: erase-retry-backoff
+spec:
+  problem: erasure-hardening
+  area: erasure
+  brief:
+    objective: The erasure worker backs off between retries instead of spinning.
+    doneWhen:
+    - id: backoff
+      text: A failing erasure step is retried after 1s, 2s, 4s, up to 1m.
+    - id: gives-up
+      text: After 10 failures the request is marked failed with the last error.
+  base: 0a7af21
+  allowedPaths:
+  - internal/erasure/**
+  tests:
+    files:
+    - path: internal/erasure/backoff_test.go
+      source: tests/backoff_test.go
+      sha256: 3b4c…   # all 64 hex digits in a real spec
+    mustPass:
+    - package: ./internal/erasure
+      tests: [TestWorkerBacksOff, TestWorkerGivesUp]
+    keepPassing:
+    - ./internal/erasure/...
+  timeout: 5m
+```
+
+| Field | Meaning |
+|---|---|
+| `metadata.name` | The task's name: lowercase letters, digits and dashes. |
+| `spec.problem`, `spec.area` | The problem it belongs to, and a short label that groups related tasks on the problem's map. |
+| `spec.brief` | What the task asks for, as an objective and "done when" clauses with ids. The checker doesn't read it; spec checks map each clause to a test. |
+| `spec.base` | The commit the spec was written against, used when a check names no base. |
+| `spec.allowedPaths` | The only paths a hand-in may change. Slash-separated globs where `*` matches within one segment and a `**` segment matches any number of directories. |
+| `spec.protectedPaths` | Paths no hand-in may change, on top of the defaults below. |
+| `spec.tests.files` | The locked test files: where each goes in the repository (`path`), where its locked content lives relative to the spec file (`source`), and its `sha256`. |
+| `spec.tests.mustPass` | Tests that must report passed, by package. A subtest is `TestName/subtest`. |
+| `spec.tests.keepPassing` | Package patterns, such as `./internal/erasure/...`, whose tests must keep passing. The must-pass packages are always tested in full. |
+| `spec.tests.runner`, `spec.tests.image` | The runner (`go`, the only one so far) and the image a sandboxed check runs in. A local check records the image and uses your toolchain. |
+| `spec.timeout` | How long each test binary may run (`go test -timeout`), 10m by default and at most 1h. |
+
+Every test file (`**/*_test.go`), every `testdata` directory and `.github` are
+protected whatever the spec allows, and so is each locked file's path. A spec
+with an unknown field doesn't load, so a typo can't quietly loosen a check.
+
+## Checking a hand-in
+
+Download the module's dependencies first: the tests run with module
+downloads turned off.
+
+```sh
+go mod download
+
+# A hand-in as a diff, from a file or stdin.
+flyerbase problems check -spec task.yaml -patch change.diff
+git diff origin/main... | flyerbase problems check -spec task.yaml -patch -
+
+# A hand-in as a branch: its change since its merge base with the base.
+flyerbase problems check -spec task.yaml -head my-fix
+```
+
+The verdict goes to stdout as JSON (or to `-out FILE`) and a summary goes to
+stderr:
+
+```text
+hand-in for erase-retry-backoff failed (base 0a7af21c51e2, patch 9f2d4c1be7a0)
+  apply         passed
+  scope         passed
+  must-pass     failed: ./internal/erasure TestWorkerGivesUp failed
+  keep-passing  passed
+```
+
+Exit status 0 means the hand-in passed, 3 that it failed a gate, and 1 that
+the check couldn't run: a spec that doesn't load, a locked test whose content
+doesn't match its hash, or an unknown commit. `-base REV` checks against
+another commit, `-repo DIR` names the repository, `-env K=V` adds a variable
+to the tests' environment (a test database's address, say), and
+`-runner ci` records where the check ran.
+
+## The gates
+
+The checker runs the gates in order, and a failed gate stops the ones after
+it.
+
+1. **apply**: the hand-in applies cleanly to a fresh checkout of the base
+   (a detached git worktree, with the repository's hooks turned off) and
+   changes something.
+2. **scope**: every changed path is allowed and none is protected, and the
+   hand-in adds no symlink and changes no submodule. Nothing the hand-in
+   brought has run yet.
+3. The locked test files are written into the checkout, without following a
+   symlink on the way.
+4. **must-pass**: each must-pass test reports passed. A failure, a skip, a
+   timeout, a build failure or no result at all fails the hand-in. A skip
+   doesn't count: a test that skips for want of a database the check didn't
+   provide hasn't passed.
+5. **keep-passing**: every other test in the tested packages passes, each
+   package builds and finishes, and every test the packages' test files
+   declare reports a result. That last part catches a hand-in that makes the
+   test binary exit before the tests run.
+
+Both test gates come from one `go test -json` run in a scrubbed environment:
+`HOME` and `TMPDIR` point into the check's own directory, nothing from your
+environment reaches the tests except `PATH`, the locale, `TZ` and the C
+compilers, modules come only from the local cache (`GOPROXY=off`), and the
+toolchain is the one installed (`GOTOOLCHAIN=local`). On Unix the run gets
+its own process group, so a timeout stops the test binaries too.
+
+## The verdict
+
+A verdict names everything the check depended on by hash, so anyone can run
+it again and get the same answer:
+
+```json
+{
+  "task": "erase-retry-backoff",
+  "problem": "erasure-hardening",
+  "passed": false,
+  "base": "0a7af21c51e2…",
+  "patch": {
+    "sha256": "9f2d4c1be7a0…",
+    "changed": [{"path": "internal/erasure/worker.go", "status": "M", "mode": "100644"}]
+  },
+  "spec": {
+    "sha256": "61ab…",
+    "tests": [{"path": "internal/erasure/backoff_test.go", "sha256": "3b4c…"}]
+  },
+  "gates": [
+    {"name": "apply", "passed": true},
+    {"name": "scope", "passed": true},
+    {"name": "must-pass", "passed": false, "detail": "./internal/erasure TestWorkerGivesUp failed"},
+    {"name": "keep-passing", "passed": true}
+  ],
+  "tests": [
+    {"package": "./internal/erasure", "test": "TestWorkerBacksOff", "result": "pass", "elapsed": 0.41},
+    {"package": "./internal/erasure", "test": "TestWorkerGivesUp", "result": "fail",
+     "output": "    backoff_test.go:58: status = retrying, want failed\n--- FAIL: TestWorkerGivesUp (0.02s)\n"}
+  ],
+  "runner": {"kind": "local", "go": "go1.27.5"},
+  "started": "2026-12-23T03:40:01Z",
+  "finished": "2026-12-23T03:40:09Z"
+}
+```
+
+A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
+reported), `timeout` or `build-failed`, and its output is kept for anything
+but a pass. `failedPackages` lists packages that failed for a reason other
+than a must-pass test.
+
+## What a local check doesn't isolate
+
+`flyerbase problems check` on your own machine is for your own hand-ins and
+for people you trust. It is not a sandbox:
+
+- **The network is open.** `GOPROXY=off` stops module downloads, but a test
+  can still open connections. Checks the platform runs itself go in the code
+  sandbox with no network.
+- **It runs as you.** The tests can read and write anything your user can,
+  including the build and module caches it shares with your other work.
+- **The test binary reports its own results.** The hand-in's code runs in
+  the same process as the locked tests, so a deliberate fake can forge a
+  result. The checker catches the easy ones (an early exit, a skip, a test
+  that never reports), and holdout tests that contributors never see, a
+  policy gate and review close the rest.
+- **The toolchain is yours.** A local check records the spec's pinned image
+  but uses the installed Go.
+- **Process groups are Unix only.** Elsewhere a timeout stops `go test`, and
+  the test binaries it started may outlive it.
+
+## Writing a spec that holds
+
+- Each must-pass test should fail on the base commit. A test that already
+  passes doesn't test the change.
+- Name every package the change could break in `keepPassing`.
+- Keep `allowedPaths` as narrow as the task: the scope gate is the cheapest
+  check there is.
+- Prefer several inputs over one. A test with one input invites a
+  hard-coded answer.
+- Keep tests that need a service (a database, NATS) out of `mustPass` unless
+  the check provides it, with `-env` locally or in CI.
