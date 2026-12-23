@@ -31,6 +31,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/query"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/firestore"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/tasks"
@@ -54,6 +55,7 @@ func run() error {
 	db := flag.String("database", "default", "database")
 	replicas := flag.Int("replicas", 1, "commit log stream replicas")
 	shards := flag.Int("shards", 1, "commit log shards of the database, a power of two (ADR-0013); every replica must use the same number, and it cannot change once the database has data")
+	fsRuleset := flag.String("firestore-ruleset", "", "directory of a ruleset imported with `flyerbase rules import`, for its paths.json; replaces -types (docs/rules-firestore.md)")
 	typeMap := flag.String("types", "", "collection=EntityType pairs, comma separated, e.g. posts=Post,events=Event")
 	approvals := flag.String("approvals", "", "collection whose new documents are approvals (approval.v1.granted / denied events), e.g. approvals")
 	materialize := flag.Bool("materialize", true, "run the projection materializer in this process")
@@ -109,6 +111,12 @@ func run() error {
 	types, err := parseTypes(*typeMap)
 	if err != nil {
 		return err
+	}
+	var manifest *firestore.Manifest
+	if *fsRuleset != "" {
+		if manifest, err = firestore.LoadManifest(*fsRuleset); err != nil {
+			return err
+		}
 	}
 	specs, err := loadVectorSpecs(*vectorsFile)
 	if err != nil {
@@ -300,7 +308,7 @@ func run() error {
 		}()
 	}
 	api := &dataapi.API{
-		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types,
+		Log: log, Shards: sharded, Store: store, Rules: &rules.Client{BaseURL: *rulesURL}, Types: types, Firestore: manifest,
 		Source:             fmt.Sprintf("//flyerbase/projects/%s/envs/%s/databases/%s", *project, *env, *db),
 		TrustPayloadHeader: *trustHeader,
 		Indexes:            indexes, AllowUnindexed: *allowUnindexed,
