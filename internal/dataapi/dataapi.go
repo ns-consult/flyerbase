@@ -560,6 +560,9 @@ func Status(err error) int {
 type QueryRequest struct {
 	query.Query
 	MinVersion uint64 `json:"minVersion,omitempty"`
+	// Consistency "strong" waits for every write committed before the
+	// query (see WaitStrong); "" or "eventual" reads the projection as is.
+	Consistency string `json:"consistency,omitempty"`
 }
 
 // QueryResult is one page of results.
@@ -584,6 +587,14 @@ func (a *API) Query(ctx context.Context, p Principal, r QueryRequest) (_ QueryRe
 	ctx, span := tracer.Start(ctx, "dataapi.query", trace.WithAttributes(
 		attribute.String("flyerbase.collection", r.Collection), attribute.String("flyerbase.collection_group", r.CollectionGroup)))
 	defer func() { endSpan(span, err) }()
+	if err := checkConsistency(r.Consistency); err != nil {
+		return QueryResult{}, err
+	}
+	if r.Consistency == ConsistencyStrong {
+		if err := a.WaitStrong(ctx, ""); err != nil {
+			return QueryResult{}, err
+		}
+	}
 	if r.MinVersion > 0 {
 		if err := a.waitFor(ctx, r.MinVersion); err != nil {
 			return QueryResult{}, err
@@ -647,6 +658,8 @@ type AggregateRequest struct {
 	query.Query
 	Aggregations []query.Aggregation `json:"aggregations"`
 	MinVersion   uint64              `json:"minVersion,omitempty"`
+	// Consistency as in QueryRequest.
+	Consistency string `json:"consistency,omitempty"`
 }
 
 // AggregateResult holds one value per aggregation, by alias.
@@ -672,6 +685,14 @@ func (a *API) Aggregate(ctx context.Context, p Principal, r AggregateRequest) (_
 	ctx, span := tracer.Start(ctx, "dataapi.aggregate", trace.WithAttributes(
 		attribute.String("flyerbase.collection", r.Collection), attribute.String("flyerbase.collection_group", r.CollectionGroup)))
 	defer func() { endSpan(span, err) }()
+	if err := checkConsistency(r.Consistency); err != nil {
+		return AggregateResult{}, err
+	}
+	if r.Consistency == ConsistencyStrong {
+		if err := a.WaitStrong(ctx, ""); err != nil {
+			return AggregateResult{}, err
+		}
+	}
 	if r.MinVersion > 0 {
 		if err := a.waitFor(ctx, r.MinVersion); err != nil {
 			return AggregateResult{}, err
