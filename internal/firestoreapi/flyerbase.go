@@ -35,18 +35,20 @@ type fbClient struct {
 }
 
 type fbDoc struct {
-	Path    string         `json:"path"`
-	Data    map[string]any `json:"data"`
-	Version uint64         `json:"version"`
+	Path    string            `json:"path"`
+	Data    map[string]any    `json:"data"`
+	Types   map[string]string `json:"types,omitempty"`
+	Version uint64            `json:"version"`
 }
 
 type fbWrite struct {
-	Op         string         `json:"op"`
-	Path       string         `json:"path"`
-	Data       map[string]any `json:"data,omitempty"`
-	UpdateMask []string       `json:"updateMask,omitempty"`
-	Transforms []fbTransform  `json:"transforms,omitempty"`
-	IfVersion  *uint64        `json:"ifVersion,omitempty"`
+	Op         string            `json:"op"`
+	Path       string            `json:"path"`
+	Data       map[string]any    `json:"data,omitempty"`
+	Types      map[string]string `json:"types,omitempty"`
+	UpdateMask []string          `json:"updateMask,omitempty"`
+	Transforms []fbTransform     `json:"transforms,omitempty"`
+	IfVersion  *uint64           `json:"ifVersion,omitempty"`
 }
 
 type fbRead struct {

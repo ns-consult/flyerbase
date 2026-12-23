@@ -194,3 +194,23 @@ a.btn { display: inline-block; text-decoration: none; }
 .launch select[multiple] { min-height: 90px; }
 @media (max-width: 900px) { .need { grid-template-columns: 36px 1fr; } .need .btn { grid-column: 2; justify-self: start; } .launch-row.two { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .need { animation: none; } }
+
+/* Start a run: three numbered steps, the plan and the odds redraw as you type. */
+.starter { margin-bottom: 14px; }
+.starter > summary { cursor: pointer; font-weight: 600; color: var(--accent); margin-bottom: 10px; }
+.start { gap: 14px; }
+.start .step { display: grid; grid-template-columns: 28px 1fr; gap: 12px; }
+.start .step > div { display: flex; flex-direction: column; gap: 6px; }
+.start .num { width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: var(--panel); font-size: 12px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
+.start input[type=number] { max-width: 220px; }
+.hint, .odds { font-size: 13px; margin: 0; padding: 7px 10px; border-radius: 7px; border-left: 3px solid var(--line); background: var(--bg); transition: border-color .3s, background-color .3s; }
+.odds { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.l-good { border-left-color: var(--ok); background: #12805c10; }
+.l-warn { border-left-color: var(--warn); background: #b5470810; }
+.l-bad { border-left-color: var(--bad); background: #c0104810; }
+.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.steps li { padding: 6px 10px 6px 12px; border-radius: 7px; background: var(--bg); border-left: 3px solid var(--line); animation: enter .3s ease both; }
+.steps li:nth-child(2) { animation-delay: .06s; } .steps li:nth-child(3) { animation-delay: .12s; } .steps li:nth-child(4) { animation-delay: .18s; }
+.steps .k-lead { border-left-color: var(--ink); } .steps .k-work { border-left-color: #f79009; } .steps .k-check { border-left-color: var(--accent); }
+.btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+@media (prefers-reduced-motion: reduce) { .steps li { animation: none; } }

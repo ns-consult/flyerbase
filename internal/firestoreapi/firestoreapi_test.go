@@ -58,6 +58,8 @@ type stack struct {
 	// http2 is the second replica's REST and WebChannel server.
 	http2 *httptest.Server
 	calls *calls
+	// data is the Data API's URL.
+	data string
 }
 
 // calls records the Data API requests the service makes.
@@ -210,7 +212,7 @@ func startWith(t *testing.T, o options) stack {
 		cancel()
 		<-done
 	})
-	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, http2: http2, calls: cl}
+	return stack{grpcAddr: lis.Addr().String(), grpcAddr2: addr2, http: hs, http2: http2, calls: cl, data: fb.URL}
 }
 
 func client(t *testing.T, s stack) *firestore.Client {

@@ -129,14 +129,16 @@ const (
 
 // Change is one document entering, changing in or leaving a view.
 type Change struct {
-	Type          string         `json:"type"`
-	Path          string         `json:"path"`
-	Data          map[string]any `json:"data,omitempty"`
-	Version       uint64         `json:"version"`
-	CreateTime    *time.Time     `json:"createTime,omitempty"`
-	UpdateTime    *time.Time     `json:"updateTime,omitempty"`
-	EventID       string         `json:"eventId"`
-	TransactionID string         `json:"transactionId,omitempty"`
+	Type string         `json:"type"`
+	Path string         `json:"path"`
+	Data map[string]any `json:"data,omitempty"`
+	// Types names the values that are not plain JSON (ADR-0016).
+	Types         map[string]string `json:"types,omitempty"`
+	Version       uint64            `json:"version"`
+	CreateTime    *time.Time        `json:"createTime,omitempty"`
+	UpdateTime    *time.Time        `json:"updateTime,omitempty"`
+	EventID       string            `json:"eventId"`
+	TransactionID string            `json:"transactionId,omitempty"`
 	// NewIndex is the document's position in the view after the change,
 	// -1 for a removal. To apply one event's changes, take every changed
 	// document out of the view, then insert the rest at NewIndex in order.

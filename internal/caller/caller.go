@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,6 +49,22 @@ type Authenticator struct {
 	// one is refused only with RequireAppCheck (Firebase's "enforce").
 	AppCheck        AppCheckVerifier
 	RequireAppCheck bool
+	// Shared verifies tokens of the project environments this one shares
+	// collections with (ADR-0019). A token that Verifier refuses, but whose
+	// issuer and audience one of these names, becomes a shared principal.
+	Shared []SharedVerifier
+}
+
+// SharedVerifier verifies the tokens of one grantee project environment.
+type SharedVerifier struct {
+	Project, Env     string
+	Issuer, Audience string
+	Verifier         TokenVerifier
+}
+
+// Origin is the project environment a shared principal comes from.
+type Origin struct {
+	Project, Env string
 }
 
 // AppCheckVerifier checks a Firebase App Check token and returns its app id.
@@ -86,6 +103,11 @@ type Principal struct {
 	OnBehalfRoles []string
 	Scopes        []string
 	Hops          int
+	// Shared is set for a caller from another project environment that a
+	// share admitted. Its ID is {project}/{env}/{kind}/{sub}, so it never
+	// equals one of this project's ids, and it has no roles, token claims
+	// or delegation here.
+	Shared *Origin
 }
 
 // Delegated reports whether the principal is an agent acting for a user.
@@ -151,8 +173,16 @@ func toAny(ss []string) []any {
 	return out
 }
 
+// SharedType is the rules engine entity type of a shared principal.
+const SharedType = "SharedPrincipal"
+
 // Ref is the principal as a rules engine entity.
 func (p Principal) Ref() rules.Ref {
+	if p.Shared != nil {
+		return rules.Ref{Type: SharedType, ID: p.ID, Properties: map[string]any{
+			"project": p.Shared.Project, "env": p.Shared.Env, "kind": string(p.AuthType),
+		}}
+	}
 	switch p.AuthType {
 	case event.AuthUser, event.AuthAnonymous:
 		return p.withAuth(userRef(p.ID, p.Roles, p.AuthType == event.AuthUser))
@@ -227,11 +257,8 @@ func (a Authenticator) principal(r *http.Request) (Principal, error) {
 		if !ok {
 			return unauthenticated, nil
 		}
-		raw, err := a.Verifier.Verify(r.Context(), tok)
-		if err != nil {
-			return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
-		}
-		return a.live(principalFromClaims(raw))
+		p, _, err := a.verify(r.Context(), tok)
+		return p, err
 	}
 	if a.TrustPayloadHeader {
 		return a.live(PrincipalFrom(r))
@@ -259,11 +286,11 @@ func (a Authenticator) PrincipalFromToken(ctx context.Context, token string) (Pr
 	var raw []byte
 	switch {
 	case a.Verifier != nil:
-		r, err := a.Verifier.Verify(ctx, token)
+		p, r, err := a.verify(ctx, token)
 		if err != nil {
-			return Principal{}, time.Time{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
+			return Principal{}, time.Time{}, err
 		}
-		raw = r
+		return p, expiry(r), nil
 	case a.TrustPayloadHeader:
 		r, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(token, "="))
 		if err != nil {
@@ -277,16 +304,90 @@ func (a Authenticator) PrincipalFromToken(ctx context.Context, token string) (Pr
 	if err != nil {
 		return p, time.Time{}, err
 	}
+	return p, expiry(raw), nil
+}
+
+func expiry(raw []byte) time.Time {
 	var exp struct {
 		Exp float64 `json:"exp"`
 	}
 	_ = json.Unmarshal(raw, &exp)
-	var at time.Time
 	if exp.Exp > 0 {
-		at = time.Unix(int64(exp.Exp), 0)
+		return time.Unix(int64(exp.Exp), 0)
 	}
-	return p, at, nil
+	return time.Time{}
 }
+
+// verify checks a bearer token with Verifier, then with the shared verifier
+// whose issuer and audience the token names, and returns the principal and
+// the verified payload.
+func (a Authenticator) verify(ctx context.Context, tok string) (Principal, []byte, error) {
+	raw, err := a.Verifier.Verify(ctx, tok)
+	if err == nil {
+		p, err := a.live(principalFromClaims(raw))
+		return p, raw, err
+	}
+	sv, ok := a.sharedFor(tok)
+	if !ok {
+		return Principal{}, nil, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
+	}
+	raw, err = sv.Verifier.Verify(ctx, tok)
+	if err != nil {
+		return Principal{}, nil, fmt.Errorf("%w: %s/%s: %w", ErrUnauthenticated, sv.Project, sv.Env, err)
+	}
+	p, err := principalFromClaims(raw)
+	if err != nil {
+		return Principal{}, nil, err
+	}
+	return sharedPrincipal(p, Origin{Project: sv.Project, Env: sv.Env}), raw, nil
+}
+
+// sharedFor picks the shared verifier for a token by its unverified iss and
+// aud. The pick only chooses which keys to check the signature with.
+func (a Authenticator) sharedFor(tok string) (SharedVerifier, bool) {
+	if len(a.Shared) == 0 {
+		return SharedVerifier{}, false
+	}
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return SharedVerifier{}, false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return SharedVerifier{}, false
+	}
+	var c struct {
+		Iss string          `json:"iss"`
+		Aud json.RawMessage `json:"aud"`
+	}
+	if json.Unmarshal(b, &c) != nil {
+		return SharedVerifier{}, false
+	}
+	var auds []string
+	var one string
+	if json.Unmarshal(c.Aud, &one) == nil {
+		auds = []string{one}
+	} else if json.Unmarshal(c.Aud, &auds) != nil {
+		return SharedVerifier{}, false
+	}
+	for _, sv := range a.Shared {
+		if sv.Issuer == c.Iss && slices.Contains(auds, sv.Audience) {
+			return sv, true
+		}
+	}
+	return SharedVerifier{}, false
+}
+
+// sharedPrincipal turns a grantee's caller into a principal of this
+// project: a prefixed id, and nothing that means something only in the
+// grantee's project (roles, custom claims, delegation, function revision).
+func sharedPrincipal(p Principal, o Origin) Principal {
+	id := o.Project + "/" + o.Env + "/" + string(p.AuthType) + "/" + p.ID
+	return Principal{AuthType: p.AuthType, ID: id, UID: id, Hops: p.Hops, Shared: &o}
+}
+
+// Kind is the share principal kind of the caller: its auth type.
+func (p Principal) Kind() string { return string(p.AuthType) }
 
 // PrincipalFrom reads the caller from X-Jwt-Payload without verifying it.
 // No header means an unauthenticated caller.
