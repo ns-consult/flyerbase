@@ -263,7 +263,8 @@ func claimedAt(id string) time.Time {
 
 type problem struct {
 	id, owner              string
-	members, houseAgents   []string
+	members, lockers       []string
+	houseAgents            []string
 	maxLeases, maxAttempts int
 	// budget is the tokens the problem's attempts may spend, or 0 for no
 	// limit.
@@ -287,8 +288,8 @@ func (d *Desk) problem(ctx context.Context, id string) (problem, error) {
 const DefaultMaxAttempts = 5
 
 func problemOf(id string, m map[string]any) problem {
-	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), houseAgents: strs(m, "houseAgents"),
-		maxLeases: 5, maxAttempts: DefaultMaxAttempts}
+	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), lockers: strs(m, "lockers"),
+		houseAgents: strs(m, "houseAgents"), maxLeases: 5, maxAttempts: DefaultMaxAttempts}
 	if n, ok := m["maxLeases"].(float64); ok && n >= 1 {
 		p.maxLeases = int(n)
 	}
@@ -307,6 +308,12 @@ func (p problem) works(c Caller) bool {
 		return c.Person == p.owner || slices.Contains(p.members, c.Person)
 	}
 	return c.Agent != "" && slices.Contains(p.houseAgents, c.Agent)
+}
+
+// decides says whether person decides which specs get locked: the owner,
+// who names the lockers, or a locker. It is false for "", nobody.
+func (p problem) decides(person string) bool {
+	return person != "" && (person == p.owner || slices.Contains(p.lockers, person))
 }
 
 func (d *Desk) member(ctx context.Context, c Caller, problemID string) (problem, error) {
