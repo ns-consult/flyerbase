@@ -1,0 +1,15 @@
+// Source: https://github.com/firebase/friendlyeats-android/blob/6875d72c7fc4a5179143198100eca75f4abbf1fa/firestore.rules
+// License: Apache-2.0 (see LICENSES.md in this directory). Copied unchanged below this header.
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      //
+      // WARNING: These rules are insecure! We will replace them with
+      // more secure rules later in the codelab
+      //
+      allow read, write: if request.auth != null;
+    }
+  }
+}

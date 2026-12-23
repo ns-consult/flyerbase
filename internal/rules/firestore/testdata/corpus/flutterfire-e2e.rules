@@ -1,0 +1,48 @@
+// Source: https://github.com/firebase/flutterfire/blob/1964f136b0a712a751c4a546d6355443d46d919c/.github/workflows/scripts/firestore.rules
+// License: BSD-3-Clause (see LICENSES.md in this directory). Copied unchanged below this header.
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /flutter-tests/{document=**} {
+    	allow read, write: if true;
+    }
+
+    match /{path=**}/collection-group/{subId} {
+      allow read, write: if true;
+    }
+
+    match /firestore-bundle-tests/{document=**} {
+    	allow read, write: if true;
+    }
+
+    match /{path=**}/group-test/{documentId} {
+      allow read, write: if true;
+    }
+
+    match /{path=**}/aggregate-group-count/{documentId} {
+          allow read, write: if true;
+    }
+
+    match /flutter-tests/{testid}/group-test/{docid} {
+      allow read, write: if true;
+    }
+
+    match /firestore-example-app/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /root/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /flutterfire-2/{document=**} {
+      // separate rules are not supported so we need to use the same rules for both databases to prove it is querying different databases
+      allow read, write: if database == "flutterfire-2";
+    }
+  }
+}
