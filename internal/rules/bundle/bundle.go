@@ -23,6 +23,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/google"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/static"
@@ -41,6 +42,11 @@ const (
 
 // MaxSize bounds a bundle's files, compressed and uncompressed.
 const MaxSize = 8 << 20
+
+// Keychain finds registry credentials: the Docker config and credential
+// helpers, then Google's (application default credentials, which on GKE
+// is the workload identity) for gcr.io and pkg.dev registries.
+var Keychain = authn.NewMultiKeychain(authn.DefaultKeychain, google.Keychain)
 
 // ErrInvalid wraps every reason a bundle is refused.
 var ErrInvalid = errors.New("invalid ruleset bundle")
@@ -124,7 +130,7 @@ func Push(ctx context.Context, dir, ref string, opts ...remote.Option) (string, 
 	if err != nil {
 		return "", "", err
 	}
-	if err := remote.Write(r, img, append([]remote.Option{remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain)}, opts...)...); err != nil {
+	if err := remote.Write(r, img, append([]remote.Option{remote.WithContext(ctx), remote.WithAuthFromKeychain(Keychain)}, opts...)...); err != nil {
 		return "", "", err
 	}
 	d, err := img.Digest()
@@ -143,7 +149,7 @@ func Pull(ctx context.Context, ref, dir string, opts ...remote.Option) (string, 
 	if err != nil {
 		return "", fmt.Errorf("%w: pull by digest (repo@sha256:...), not by tag: %w", ErrInvalid, err)
 	}
-	img, err := remote.Image(d, append([]remote.Option{remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain)}, opts...)...)
+	img, err := remote.Image(d, append([]remote.Option{remote.WithContext(ctx), remote.WithAuthFromKeychain(Keychain)}, opts...)...)
 	if err != nil {
 		return "", err
 	}

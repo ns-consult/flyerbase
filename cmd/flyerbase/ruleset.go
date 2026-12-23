@@ -62,13 +62,19 @@ func rulesetCmd(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := v.Verify(ctx, fs.Arg(0)); err != nil {
-			return err
-		}
 		if args[0] == "verify" {
+			if err := v.Verify(ctx, fs.Arg(0)); err != nil {
+				return err
+			}
 			_, _ = fmt.Fprintf(stdout, "%s: signed by %s\n", fs.Arg(0), *identity)
 			return nil
 		}
+		rev, err := bundle.Fetch(ctx, fs.Arg(0), fs.Arg(1), v)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: revision %s, signed by %s\n", fs.Arg(1), rev, *identity)
+		return nil
 	}
 	if args[0] == "push" {
 		ref, rev, err := bundle.Push(ctx, fs.Arg(0), fs.Arg(1))

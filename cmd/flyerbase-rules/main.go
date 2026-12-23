@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rules"
+	"github.com/ns-consult/flyerbase/internal/rules/bundle"
 	"github.com/ns-consult/flyerbase/internal/share"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -56,7 +58,26 @@ func run() error {
 	pgURL := flag.String("pg", "", "Postgres URL of the projection, so rules can read related documents (resource.event.owner); empty: they fail closed")
 	entities := flag.String("entities", "", "entity type=collection pairs the projection serves, e.g. Event=events,Approval=approvals")
 	sharesFile := flag.String("shares", "", "JSON file of the collections this environment shares with other project environments (ADR-0019): adds the SharedPrincipal type and one permit per share to the ruleset, reloaded with it")
+	liveBundle := flag.String("rules-bundle", "", "signed OCI ruleset bundle (registry/repo@sha256:...) to pull and serve instead of -rules")
+	candBundle := flag.String("candidate-bundle", "", "signed OCI ruleset bundle to pull as the candidate, instead of -candidate-rules")
+	bundleIdentity := flag.String("bundle-identity", "", "regular expression a bundle's keyless signing identity must match; required with a bundle")
+	bundleIssuer := flag.String("bundle-issuer", bundle.GitHubIssuer, "OIDC issuer of a bundle's signing certificate")
+	bundleDir := flag.String("bundle-dir", "/var/lib/flyerbase/bundles", "writable directory bundles and the Sigstore TUF cache go in")
 	flag.Parse()
+	if *liveBundle != "" || *candBundle != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		live, cand, err := fetchBundles(ctx, *liveBundle, *candBundle, *bundleDir, bundle.Policy{Identity: *bundleIdentity, Issuer: *bundleIssuer})
+		cancel()
+		if err != nil {
+			return err
+		}
+		if live != "" {
+			*dir = live
+		}
+		if cand != "" {
+			*candDir = cand
+		}
+	}
 
 	rs, err := rules.LoadDir(*dir, sharesOption(*sharesFile))
 	if err != nil {
@@ -153,6 +174,45 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+// newVerifier is swapped in tests, which trust a virtual Sigstore.
+var newVerifier = bundle.NewVerifierCache
+
+// fetchBundles verifies and pulls the live and candidate bundles into
+// dir/live and dir/candidate, returning the directories to load. A bundle
+// that is unsigned, signed by anyone else, or doesn't match its revision
+// fails the start, so the engine never serves an unverified ruleset.
+func fetchBundles(ctx context.Context, live, cand, dir string, p bundle.Policy) (liveDir, candDir string, err error) {
+	if p.Identity == "" {
+		return "", "", errors.New("-rules-bundle and -candidate-bundle need -bundle-identity")
+	}
+	v, err := newVerifier(p, filepath.Join(dir, "tuf"))
+	if err != nil {
+		return "", "", err
+	}
+	get := func(ref, name string) (string, error) {
+		if ref == "" {
+			return "", nil
+		}
+		out := filepath.Join(dir, name)
+		if err := os.RemoveAll(out); err != nil {
+			return "", err
+		}
+		rev, err := bundle.Fetch(ctx, ref, out, v)
+		if err != nil {
+			return "", fmt.Errorf("%s bundle %s: %w", name, ref, err)
+		}
+		slog.Info("ruleset bundle verified", "which", name, "ref", ref, "revision", rev, "identity", p.Identity)
+		return out, nil
+	}
+	if liveDir, err = get(live, "live"); err != nil {
+		return "", "", err
+	}
+	if candDir, err = get(cand, "candidate"); err != nil {
+		return "", "", err
+	}
+	return liveDir, candDir, nil
 }
 
 // library holds every ruleset this process has loaded, by revision, so a
