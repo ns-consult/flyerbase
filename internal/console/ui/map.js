@@ -293,7 +293,8 @@ class TaskMap {
       c.style.left = x + "px"; c.style.top = y + "px"; c.style.width = w + "px";
       return c;
     };
-    const goal = [...goals.values()][0];
+    // Several runs can share a board: show the newest one's goal.
+    const goal = [...goals.values()].sort((a, b) => String(b.postedAt || "").localeCompare(String(a.postedAt || "")))[0];
     const verified = tasks.filter((t) => t.status === "verified").length;
     const back = tasks.filter((t) => t.attempts > 0 || (t.verification && t.verification.verdict === "rejected")).length;
     const checking = tasks.filter((t) => mapState(t, this.spec) === "checking").length;

@@ -23,8 +23,8 @@ import (
 
 // Collections and their Cedar types in this demo.
 var (
-	Types       = map[string]string{"events": "Event", "approvals": "Approval"}
-	Collections = map[string]string{"Event": "events", "Approval": "approvals"}
+	Types       = map[string]string{"events": "Event", "approvals": "Approval", "boards": "Board"}
+	Collections = map[string]string{"Event": "events", "Approval": "approvals", "Board": "boards"}
 )
 
 type stack struct {

@@ -17,6 +17,9 @@ import (
 func TestBoardWake(t *testing.T) {
 	board := map[string]map[string]any{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("consistency") != "strong" {
+			t.Errorf("%s: a stale read can lose a wake-up", r.URL)
+		}
 		doc, ok := board[strings.TrimPrefix(r.URL.Path, "/v1/documents/boards/")]
 		if !ok {
 			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
@@ -69,7 +72,7 @@ func TestBoardWake(t *testing.T) {
 		{"worker skips a claim", "w", "a", map[string]any{"role": "work", "status": "claimed", "parent": "g"}, false, ""},
 		{"verifier wakes for done work", "v", "a", map[string]any{"role": "work", "status": "done", "parent": "g"}, true, ""},
 		{"verifier skips open work", "v", "a", map[string]any{"role": "work", "status": "open", "parent": "g"}, false, ""},
-		{"worker wakes when a task it waited on is verified", "w", "a", map[string]any{"role": "work", "status": "verified", "parent": "g"}, true, "Task b no longer waits"},
+		{"worker wakes when a task it waited on is verified", "w", "a", map[string]any{"role": "work", "status": "verified", "parent": "g"}, true, "no longer wait on anything: b."},
 		{"lead skips a task settling while others are left", "planner", "a", map[string]any{"role": "work", "status": "verified", "parent": "g"}, false, ""},
 	}
 	for _, c := range cases {
@@ -78,6 +81,14 @@ func TestBoardWake(t *testing.T) {
 			t.Errorf("%s: woke %v note %q, want %v %q", c.name, got, note, c.want, c.note)
 		}
 	}
+
+	// One task can free several: the worker hears of each.
+	board["g"]["tasks"] = []any{"a", "b", "c"}
+	board["c"] = map[string]any{"role": "work", "status": "open", "parent": "g", "dependsOn": []any{"a"}}
+	if got, note := wake("w", "a", board["a"]); !got || !strings.Contains(note, ": b, c.") {
+		t.Errorf("worker after a shared dependency: woke %v note %q", got, note)
+	}
+	board["g"]["tasks"] = []any{"a", "b"}
 
 	// Once the last task ends, the lead wakes to complete the goal.
 	board["b"] = map[string]any{"role": "work", "status": "verified", "parent": "g", "dependsOn": []any{"a"}}

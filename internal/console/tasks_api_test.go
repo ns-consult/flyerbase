@@ -2,6 +2,7 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"testing"
 )
@@ -44,6 +45,13 @@ func TestAddTask(t *testing.T) {
 	}
 	if got == nil || got.Status != "open" || got.Role != "check" || got.Brief["area"] != "Filters" || len(got.DependsOn) != 1 {
 		t.Fatalf("task = %+v", got)
+	}
+	l, err := r.Log.Log("boards/" + got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev, _, _, err := l.Current(context.Background(), "boards/"+got.ID); err != nil || ev.Subject != "documents/boards/"+got.ID {
+		t.Fatalf("task event = %+v %v: no agent's trigger would match its subject", ev, err)
 	}
 	var o Overview
 	getJSON(t, f.srv.URL+"/api/overview", &o)
