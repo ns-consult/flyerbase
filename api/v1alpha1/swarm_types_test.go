@@ -90,7 +90,7 @@ func TestSwarmLeadAndVerify(t *testing.T) {
 	if s.GoalRole("work") != RoleLead || !s.HasRole(RoleLead) || !slices.Contains(s.RolesOf("planner"), RoleLead) {
 		t.Fatal("the goal should go to the lead")
 	}
-	if s.Spec.Lead.Tasks() != DefaultMaxTasks || s.Spec.Lead.Rounds() != DefaultMaxRounds {
+	if s.Spec.Lead.Tasks() != DefaultMaxTasks || s.Spec.Lead.Rounds() != DefaultMaxRounds || s.Spec.Lead.Stalls() != DefaultMaxStalls {
 		t.Fatal("lead defaults")
 	}
 	for name, c := range map[string]struct {
@@ -108,6 +108,7 @@ func TestSwarmLeadAndVerify(t *testing.T) {
 		"per task without lead": {func(s *Swarm) { s.Spec.Lead = nil }, "per task needs spec.lead"},
 		"bad per":               {func(s *Swarm) { s.Spec.Verify.Per = "step" }, "must be goal or task"},
 		"too many tasks":        {func(s *Swarm) { s.Spec.Lead.MaxTasks = 500 }, "maxTasks"},
+		"too many stalls":       {func(s *Swarm) { s.Spec.Lead.MaxStalls = 50 }, "maxStalls"},
 	} {
 		s := base()
 		c.edit(&s)
