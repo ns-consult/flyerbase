@@ -180,7 +180,7 @@ func (g *Gateway) Handler() http.Handler {
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	p, err := g.API.Authenticate(r)
+	p, exp, err := g.API.AuthenticateExpires(r)
 	if err != nil {
 		dataapi.WriteError(w, err)
 		return
@@ -238,6 +238,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	maxDur := g.MaxDuration
 	if maxDur == 0 {
 		maxDur = time.Hour
+	}
+	// The listener ends when its token does, so the client reconnects
+	// with a fresh one, as a WebSocket does.
+	if !exp.IsZero() {
+		maxDur = min(maxDur, max(time.Until(exp), time.Millisecond))
 	}
 	updates := make(chan reauth, 1)
 	defer g.watchUser(func() dataapi.Principal { return p }, func(np dataapi.Principal, err error) {

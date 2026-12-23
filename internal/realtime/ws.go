@@ -103,7 +103,7 @@ func (t *wsTarget) send(kind string, pos position, v any) {
 // cannot set headers on a WebSocket. A token in the Authorization header,
 // checked as on any request, also works.
 func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
-	p, err := g.API.Authenticate(r)
+	p, exp, err := g.API.AuthenticateExpires(r)
 	if err != nil {
 		dataapi.WriteError(w, err)
 		return
@@ -133,6 +133,14 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		targets = map[string]*wsTarget{}
 		expiry  *time.Timer
 	)
+	// A token in the Authorization header ends the connection when it
+	// expires, as one sent in an auth message does, unless a later auth
+	// message replaces it.
+	if !exp.IsZero() {
+		expiry = time.AfterFunc(time.Until(exp), func() {
+			_ = conn.Close(CloseTokenExpired, "token expired")
+		})
+	}
 	defer func() {
 		mu.Lock()
 		if expiry != nil {
