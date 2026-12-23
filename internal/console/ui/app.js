@@ -135,7 +135,8 @@ function teamLine(spec) {
 function taskCard(t) {
   const claim = t.claim && t.status === "claimed" ? `claimed by ${t.claim.agent}, lease ends ${ago(t.claim.expiresAt)}` : null;
   const plan = [t.parent && `part of ${t.parent}`, t.dependsOn && t.dependsOn.length && `waits for ${t.dependsOn.join(", ")}`,
-    t.rounds && `${t.rounds} plan${t.rounds > 1 ? "s" : ""}`].filter(Boolean).join(" · ");
+    t.rounds && `${t.rounds} plan${t.rounds > 1 ? "s" : ""}`, t.stalls && `${t.stalls} setback${t.stalls > 1 ? "s" : ""} in a row`,
+    t.stalled && "stalled: waiting for a replan"].filter(Boolean).join(" · ");
   const v = t.verification;
   const cap = t.brief && t.brief.maxTokens;
   const earlier = (t.attemptTokens || []).filter((n) => n > 0);
@@ -154,10 +155,10 @@ function taskCard(t) {
     t.release && el("div", { class: "meta", text: `released by ${t.release.agent}: ${t.release.reason}, ${String(t.release.details || "").slice(0, 200)}` }));
 }
 
-// Columns follow the task lifecycle. Verified, rejected and released
-// appear once tasks reach them; anything else is shared notes.
+// Columns follow the task lifecycle. Verified, rejected, released, paused
+// and canceled appear once tasks reach them; anything else is shared notes.
 function boardView(tasks) {
-  const label = { open: "Open", claimed: "Claimed", done: "Done", verified: "Verified", rejected: "Rejected", released: "Released", note: "Notes" };
+  const label = { open: "Open", claimed: "Claimed", done: "Done", verified: "Verified", rejected: "Rejected", released: "Released", paused: "Paused", canceled: "Canceled", note: "Notes" };
   const cols = { open: [], claimed: [], done: [] };
   for (const t of tasks) {
     const k = label[t.status] ? t.status : "note";
@@ -206,7 +207,8 @@ function runsTable(runs, onStop) {
         el("td", { class: "mono", text: r.name }),
         el("td", {}, el("div", { text: r.spec.goal.text }), r.spec.goal.doneWhen ? el("div", { class: "muted", text: "Done when: " + r.spec.goal.doneWhen }) : null),
         el("td", {}, el("span", { class: "row" }, state(phaseState(phase)), phase + (r.spec.stop && !finalPhases.includes(phase) ? " (stopping)" : "")),
-          st.reason ? el("div", { class: "muted", text: st.reason }) : null),
+          st.reason ? el("div", { class: "muted", text: st.reason }) : null,
+          st.stalls && !finalPhases.includes(phase) ? el("div", { class: "muted", text: `${st.stalls} setback${st.stalls > 1 ? "s" : ""} in a row` }) : null),
         el("td", { text: tasks }), el("td", { text: st.sessions || 0 }), el("td", { text: n(st.tokens) + cap }),
         el("td", { class: "muted", text: ago(st.startedAt || r.created) }), el("td", {}, stop));
     })));

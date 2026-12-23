@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "holder",
+    "claimed",
+    "released"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "holder": {
+      "type": "string"
+    },
+    "claimed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "released": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

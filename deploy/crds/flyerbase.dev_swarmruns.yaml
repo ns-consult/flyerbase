@@ -140,6 +140,11 @@ spec:
               sessions:
                 description: Sessions is how many agent sessions the run started.
                 type: integer
+              stalls:
+                description: |-
+                  Stalls is the lead's current run of setbacks; at spec.lead.maxStalls
+                  the goal's open tasks pause until the lead replans.
+                type: integer
               startedAt:
                 format: date-time
                 type: string

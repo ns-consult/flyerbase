@@ -340,6 +340,10 @@ func (b board) tryComplete(ctx context.Context, env Env, id string, result map[s
 	if !ok {
 		return nil, fmt.Errorf("task %s changed while completing it; read it again", p)
 	}
+	if !b.strict() {
+		// Done counts as progress unless each task must be verified.
+		b.progress(ctx, env, doc, true)
+	}
 	return map[string]any{"completed": true, "path": p}, nil
 }
 

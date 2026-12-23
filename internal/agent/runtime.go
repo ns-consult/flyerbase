@@ -138,14 +138,21 @@ func (rt *Runtime) sessionSubject(id string) string {
 	return subject.AgentSession(rt.Project, rt.Env, rt.name(), id)
 }
 
+// MaxAge is how long the agents stream keeps sessions and usage events.
+// It stays within the 30 day erasure window (ADR-0014), so a session that
+// erasure missed still ages out. Swarm budgets count in a key-value store,
+// not by reading this stream, so it does not bound them.
+const MaxAge = 30 * 24 * time.Hour
+
 // StreamConfig is the stream holding every agent's sessions and usage in a
-// project environment.
+// project environment, for MaxAge.
 func StreamConfig(project, env string, replicas int) jetstream.StreamConfig {
 	return jetstream.StreamConfig{
 		Name:       subject.EnvStream(project, env, "AGENTS"),
 		Subjects:   []string{fmt.Sprintf("%s.%s.%s.agent.>", subject.Root, project, env)},
 		Storage:    jetstream.FileStorage,
 		Replicas:   replicas,
+		MaxAge:     MaxAge,
 		Duplicates: 10 * time.Minute,
 	}
 }

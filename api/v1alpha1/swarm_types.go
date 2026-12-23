@@ -50,6 +50,18 @@ type SwarmLead struct {
 	// first plan and each re-plan after a rejection. Zero means
 	// DefaultMaxRounds.
 	MaxRounds int `json:"maxRounds,omitempty"`
+	// MaxStalls is how many setbacks in a row (a planned task rejected or
+	// released with nothing verified since) pause the goal's open tasks
+	// and wake the lead to replan. Zero means DefaultMaxStalls.
+	MaxStalls int `json:"maxStalls,omitempty"`
+}
+
+// Stalls is how many setbacks in a row make the lead replan.
+func (l *SwarmLead) Stalls() int {
+	if l.MaxStalls > 0 {
+		return l.MaxStalls
+	}
+	return DefaultMaxStalls
 }
 
 // SwarmVerify is the member that checks finished work.
@@ -135,6 +147,8 @@ const (
 	DefaultMaxTasks = 20
 	// DefaultMaxRounds caps a lead's plans per goal when it names none.
 	DefaultMaxRounds = 3
+	// DefaultMaxStalls is the setbacks in a row that make a lead replan.
+	DefaultMaxStalls = 3
 	// DefaultMaxAttempts caps tries of a planned task when verify names none.
 	DefaultMaxAttempts = 3
 )
@@ -290,6 +304,9 @@ func (s *Swarm) Validate() error {
 		}
 		if l.MaxRounds < 0 || l.MaxRounds > 20 {
 			add("spec.lead.maxRounds must be between 0 and 20")
+		}
+		if l.MaxStalls < 0 || l.MaxStalls > 20 {
+			add("spec.lead.maxStalls must be between 0 and 20")
 		}
 		if len(s.Spec.Roles) == 0 {
 			add("spec.lead needs spec.roles to plan tasks for")

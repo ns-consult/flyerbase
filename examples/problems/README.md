@@ -1,0 +1,72 @@
+# Shared problems: documents and rules
+
+The board for a shared problem (epic #337, issue #341): what a problem's
+desk and checker store, declared as [Contracts](../../docs/contracts.md),
+and who may write each document, as Cedar rules. The desk (#342) and the
+checker (#338, #345) build on it.
+
+The rule of the design: people agree on the tests, agents make the attempts,
+the checker decides.
+
+## Documents
+
+| Collection | Entity | What it is | Who writes it |
+|---|---|---|---|
+| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease limit | Its owner |
+| `tasks` | `Task` | One small, checkable piece, with the hash of its statement | The owner or a lead agent; desk and checker set `status` |
+| `specs` | `Spec` | One version of a task's tests, with their hash | A member or an agent. Create-only |
+| `locks` | `Lock` | A person's yes to one exact spec version | A locker who did not write the spec. Create-only |
+| `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
+| `leases` | `Lease` | Who works a task now (id = the task's id) | The desk only |
+| `releases` | `Release` | A lease given back or expired, and why | The desk only. Create-only |
+| `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
+| `verdicts` | `Verdict` | The checker's decision on one hand-in | The checker only. Create-only |
+
+Every document names its problem, so no rule follows more than two
+references. The Data API authorizes an update against the document as it is
+now, with the update mask, so a rule cannot see new values. Records that must
+not change after the fact are create-only for that reason: a locked spec
+cannot be edited, because a changed spec is a new spec with no lock.
+
+## What the rules guarantee
+
+- **Only the checker writes verdicts.** `verdict-checker-only` refuses
+  everyone else, people, agents and the desk included, and nobody changes a
+  verdict after it is written. A verdict must name its hand-in's task and spec
+  hash. Only the checker marks a hand-in `verified`.
+- **A lock needs a different person.** The locker must be one of the
+  problem's `lockers` and must not be the spec's `writer`. An agent acting for
+  a person can only write a spec with that person as `writer` (both halves of
+  the [narrowing check](../../docs/rules.md#agents) must allow), so the writer
+  is also the person whose agent wrote it. A house agent's spec has no writer.
+  Agents never lock, not even for a locker.
+- **At most N leases per person** (the problem's `maxLeases`, or 5). Only the
+  desk writes leases, and it bumps the person's `holders` count by one in the
+  same transaction. `holder-cap` refuses a new claim while `claimed -
+  released` is at the limit. Cedar cannot count documents, so the count is the
+  desk's job and the cap on it is the rules'.
+- **Hand-ins are private until verified.** A hand-in is readable by its
+  author (or the house agent that made it), their agents and the checker.
+  Once the checker sets `verified`, every member reads it. A passing verdict
+  is readable by members; a failing one only by its author and the checker.
+
+Principals: people are `User`, a person's own agent (Claude Code at the desk)
+is an `Agent` with `onBehalfOf`, a house agent is an `Agent` listed in the
+problem's `houseAgents`, and the desk and checker are `Workload`s with roles
+`desk` and `checker`. Agent scopes are `problems:read`, `problems:spec`,
+`problems:handin` and `problems:plan`.
+
+## Files
+
+- [`contracts/`](contracts): one Contract per collection, with its JSON Schema.
+- [`rules/`](rules): the Cedar schema and one rules file per collection.
+- [`contracts.values.yaml`](contracts.values.yaml): what the contracts generate.
+  Regenerate it with
+  `go run ./cmd/flyerbase contract render examples/problems/contracts > examples/problems/contracts.values.yaml`.
+- [`rules_test.go`](rules_test.go): allow and deny cases for every rule.
+- [`contract_test.go`](contract_test.go): the contracts compile, the values are
+  current, and the generated rules load as the same strict ruleset.
+
+```sh
+go test ./examples/problems/
+```

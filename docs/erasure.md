@@ -27,6 +27,18 @@ The erased event stays as the subject's last message, so versions and
 is idempotent: run it again after any failure. A document that is missing
 or already erased is scrubbed of anything left before its erased event.
 
+### Replicated streams
+
+On an R3 stream `SecureDeleteMsg` goes through the stream's Raft group, and
+every replica overwrites the message in its own message blocks. Each
+replica's Raft log (`jetstream/$SYS/_js_/S-R3F-*/msgs`) still holds the
+original until the next stream snapshot compacts it. With nats-server 2.15
+that snapshot is taken every 2 to 3 minutes, and the spike in #297 saw the
+bytes gone from every replica 2m56s after the delete, well inside the 30
+day window. `TestSecureDeleteOnR3` in `internal/erasure` checks this on a
+three-server cluster in-process; set `FLYERBASE_SPIKE_RAFT=1` to have it
+wait for the snapshot too.
+
 ## Requests and the ledger
 
 Each project environment has a ledger, the stream `FB_{P}_{E}_ERASURE`, with
@@ -58,6 +70,21 @@ last event.
 Turn the worker on in the Helm chart with `archive.erasure.enabled: true`;
 it runs in the `flyerbase-archiver` pod.
 
+### Streams that age out
+
+Streams the job does not scrub keep events for less than the window, so
+copies it missed still go:
+
+| Stream | Kept for | Notes |
+|---|---|---|
+| `AGENTS` (sessions, model usage) | 30 days | Sessions on a user's behalf are also erased. Swarm budgets count in a key-value store, so they don't depend on it. |
+| `DLQ` | 14 days | |
+| `MESSAGES` (sends, receipts) | 7 days | |
+
+The commit log, `AUTH`, `STORAGE` and the messaging registry are scrubbed
+by the job instead. The erasure ledger keeps only `completed` records
+after the window.
+
 ### After completeBy
 
 Every hour the worker sweeps the ledger. For each completed request whose
@@ -78,7 +105,41 @@ flyerbase erase reapply -project acme -env prod -by ops@example.com 2026-12-01T0
 
 It prints one new request id per request it found, each with the same
 documents. Requests older than 30 days have no details left, so keep
-backups for less than that (#296 sets 21 days).
+backups for less than that.
+
+### Postgres backups
+
+`postgres.backup.enabled` backs the projection database up to Cloud
+Storage with the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/):
+WAL continuously and a base backup every day (`schedule`). Install the
+plugin next to the CloudNativePG operator first; it needs cert-manager.
+
+```yaml
+postgres:
+  backup:
+    enabled: true
+    destinationPath: gs://acme-backups/prod
+```
+
+Backups and their WAL are kept for `retentionDays` (21). Cloud Storage
+keeps deleted objects for `softDeleteDays` (7, the bucket default) more, so
+a backup is gone 28 days after it was taken, inside the 30 day window. The
+chart refuses a longer retention unless `allowPastErasureWindow` is set,
+and then old backups can hold erased data past the window. On GKE, grant
+the Kubernetes service account `{release}-pg` object access on the bucket;
+elsewhere set `credentialsSecret` to a Secret with a service account key
+under `credentials.json`.
+
+To restore, the runbook is:
+
+1. Create a new Cluster that bootstraps from the backup (`bootstrap.recovery`
+   with an `externalClusters` entry for the plugin, `serverName` the old
+   Cluster's name), with a recovery target time if needed. Note the time T
+   of the backup or target.
+2. Point `postgres.existingSecret` at the new Cluster's app Secret, or
+   rename it into place, and let the materializer catch up from the log.
+3. Run `flyerbase erase reapply` with T, as above, so every erasure since
+   T is applied to the restored rows again.
 
 ## Erasing a user: the personal data map
 
@@ -157,8 +218,17 @@ user can no longer sign in or refresh a token, and live sessions drop it
 within seconds. The same Google account can sign up again, as a new
 user. `completed.identity` counts the events removed.
 
-The upstream provider's own record of the user (the Keycloak user) is not
-deleted yet; `completed` lists it as a residual (#293).
+With `archive.erasure.keycloak.issuer` set, the worker first deletes the
+user from that Keycloak realm through the admin API
+(`DELETE /admin/realms/{realm}/users/{id}`), for each of the user's links
+whose issuer is the realm. It signs in with client credentials as
+`clientID` (default `flyerbase-erasure`), whose secret comes from the
+Secret named by `clientSecret` (key `client-secret`). Create that client
+in the realm as confidential, with a service account and only the
+`realm-management` role `manage-users`. If Keycloak fails, the links are
+left in place and the next attempt tries again. `completed.upstreamUsers`
+counts the users deleted. Without an issuer, `completed` lists the
+Keycloak user as a residual.
 
-Not built yet: the Keycloak user (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
+Not built yet: self-service deletion (#293) and the archive rewrite (#294). Relationship tuples are written only by tests today; they
 get an erasure step when a service writes them.
