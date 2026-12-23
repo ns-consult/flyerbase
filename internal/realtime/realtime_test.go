@@ -29,6 +29,7 @@ import (
 var scope = subject.Scope{Project: "acme", Env: "dev", Database: "default"}
 
 type fixture struct {
+	gw       *Gateway
 	data, rt *httptest.Server
 	rules    *rules.Engine
 	users    *fakeUsers
@@ -72,7 +73,7 @@ func setup(t *testing.T) fixture {
 		cancel()
 		<-done
 	})
-	return fixture{data: data, rt: rt, rules: eng, users: users}
+	return fixture{data: data, rt: rt, rules: eng, users: users, gw: gw}
 }
 
 // fakeUsers stands in for liveauth.Watcher.

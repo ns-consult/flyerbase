@@ -70,6 +70,11 @@ type Gateway struct {
 	// listeners to read. Default 10000.
 	Buffer int
 
+	endMu sync.Mutex
+	over  chan struct{} // closed by End
+	ended bool
+	conns sync.WaitGroup // open streams and WebSocket connections
+
 	hubMu sync.Mutex
 	hubs  map[int]*hub // by shard; 0 for an unsharded database
 }
@@ -173,6 +178,11 @@ func (g *Gateway) Handler() http.Handler {
 }
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
+	over, leave, ok := g.enter(w)
+	if !ok {
+		return
+	}
+	defer leave()
 	ctx := r.Context()
 	auth, exp, err := g.API.AuthenticateExpires(r)
 	if err != nil {
@@ -254,7 +264,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	if !exp.IsZero() {
 		maxDur = min(maxDur, max(time.Until(exp), time.Millisecond))
 	}
-	g.follow(ctx, sse, l, start, maxDur, updates)
+	g.follow(ctx, sse, l, start, maxDur, updates, over)
 }
 
 // feed sends the events after pos on the listener's subjects to msgs,
@@ -391,8 +401,51 @@ func (g *Gateway) hub(sh subject.Shard) (*hub, error) {
 	return h, nil
 }
 
+// closeWait is how long Close waits for connections to end.
+const closeWait = 5 * time.Second
+
+// enter counts a new stream or connection in, and answers for it when the
+// gateway has ended. over is closed when it ends; call leave at the end.
+func (g *Gateway) enter(w http.ResponseWriter) (over <-chan struct{}, leave func(), ok bool) {
+	g.endMu.Lock()
+	defer g.endMu.Unlock()
+	if g.ended {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "this gateway is stopping; connect again", http.StatusServiceUnavailable)
+		return nil, nil, false
+	}
+	if g.over == nil {
+		g.over = make(chan struct{})
+	}
+	g.conns.Add(1)
+	return g.over, g.conns.Done, true
+}
+
+// End ends every open stream and connection, for a gateway that is about to
+// stop, and refuses new ones. Clients connect again and resume where they
+// were: a stream ends as it does when its time is up, and a WebSocket with
+// the close code 1001 (going away).
+func (g *Gateway) End() {
+	g.endMu.Lock()
+	defer g.endMu.Unlock()
+	if g.ended {
+		return
+	}
+	g.ended = true
+	if g.over != nil {
+		close(g.over)
+	}
+}
+
 // Close stops the gateway's log readers.
 func (g *Gateway) Close() {
+	g.End()
+	gone := make(chan struct{})
+	go func() { g.conns.Wait(); close(gone) }()
+	select {
+	case <-gone:
+	case <-time.After(closeWait):
+	}
 	g.hubMu.Lock()
 	defer g.hubMu.Unlock()
 	for k, h := range g.hubs {
@@ -475,7 +528,7 @@ func (g *Gateway) openOne(ctx context.Context, l *listener, resume uint64) (s Sn
 // the listener reaches its maximum duration. A principal on updates (a
 // refreshed token, or a change to the user's roles) replaces the
 // listener's and re-reads its view; an error there ends the listener.
-func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos position, maxDur time.Duration, updates <-chan reauth) {
+func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos position, maxDur time.Duration, updates <-chan reauth, over <-chan struct{}) {
 	log := g.logger()
 	hb := g.Heartbeat
 	if hb == 0 {
@@ -497,6 +550,10 @@ func (g *Gateway) follow(ctx context.Context, out sink, l *listener, pos positio
 	defer tick.Stop()
 	for {
 		select {
+		case <-over:
+			// The client connects again, to another gateway, and resumes.
+			out.send("expired", pos, map[string]any{"resumeAfter": pos.token()})
+			return
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				out.send("expired", pos, map[string]any{"resumeAfter": pos.token()})

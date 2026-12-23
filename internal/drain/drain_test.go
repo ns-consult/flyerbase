@@ -176,6 +176,79 @@ func TestServeTooLong(t *testing.T) {
 	}
 }
 
+// For a while after it is told to stop, the server goes on taking requests,
+// and tells their clients to connect elsewhere next time. Only then does it
+// close its listener and end what doesn't end by itself.
+func TestServeLingers(t *testing.T) {
+	t.Parallel()
+	const linger = time.Second
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	over, streaming := make(chan struct{}), make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {})
+	mux.HandleFunc("/upgrade", func(w http.ResponseWriter, _ *http.Request) { w.Header().Add("Connection", "Upgrade") })
+	mux.HandleFunc("/stream", func(http.ResponseWriter, *http.Request) { close(streaming); <-over })
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv.RegisterOnShutdown(func() { close(over) })
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ended := make(chan error, 1)
+	go func() { ended <- serve(ctx, srv, l, linger, time.Minute) }()
+
+	// Each client has a connection of its own, which it keeps.
+	client := &http.Client{Transport: &http.Transport{}}
+	get := func(path, upgrade string) (*http.Response, error) {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+l.Addr().String()+path, nil)
+		if upgrade != "" {
+			req.Header.Set("Connection", "Upgrade")
+			req.Header.Set("Upgrade", upgrade)
+		}
+		res, err := client.Do(req)
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		return res, err
+	}
+	if res, err := get("/", ""); err != nil || res.Close {
+		t.Fatalf("before it was told to stop: %+v, %v", res, err)
+	}
+	streamed := make(chan error, 1)
+	go func() { _, err := get("/stream", ""); streamed <- err }()
+	<-streaming
+	stop()
+	told := time.Now()
+	time.Sleep(linger / 10)
+	for range 3 {
+		if res, err := get("/", ""); err != nil || !res.Close {
+			t.Fatalf("while it lingers: %+v, %v", res, err)
+		}
+	}
+	if res, err := get("/upgrade", "websocket"); err != nil || res.Header.Get("Connection") != "Upgrade" {
+		t.Errorf("an upgrade while it lingers: %+v, %v", res, err)
+	}
+	if err := <-ended; err != nil || time.Since(told) < linger {
+		t.Errorf("Serve returned %v after %s", err, time.Since(told))
+	}
+	if err := <-streamed; err != nil {
+		t.Errorf("the stream: %v", err)
+	}
+	if _, err := get("/", ""); err == nil {
+		t.Error("it still takes requests")
+	}
+}
+
+func TestLinger(t *testing.T) {
+	for host, want := range map[string]time.Duration{"": 0, "10.96.0.1": Linger} {
+		t.Setenv("KUBERNETES_SERVICE_HOST", host)
+		if got := linger(); got != want {
+			t.Errorf("KUBERNETES_SERVICE_HOST=%q: %s, want %s", host, got, want)
+		}
+	}
+}
+
 func TestServeCannotListen(t *testing.T) {
 	t.Parallel()
 	err := Serve(context.Background(), &http.Server{Addr: "not an address", ReadHeaderTimeout: time.Second}, time.Minute, func() { select {} })
