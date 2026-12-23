@@ -197,7 +197,7 @@ func (r *Runs) reconcile(ctx context.Context, run *v1alpha1.SwarmRun, c *passCac
 		st.Tasks[t.Status]++
 		if t.ID == goalID {
 			goalStatus, goal = t.Status, t
-			st.Rounds = t.Rounds
+			st.Rounds, st.Stalls = t.Rounds, t.Stalls
 		}
 	}
 	sessions, err := r.runSessions(ctx, c, sw)
@@ -246,6 +246,8 @@ func (r *Runs) reconcile(ctx context.Context, run *v1alpha1.SwarmRun, c *passCac
 	switch {
 	case goalStatus == agent.BoardDone:
 		st.Reason = "the goal is done; waiting for " + v.Agent + " to verify it"
+	case goalStatus == agent.BoardClaimed && goal.Stalled:
+		st.Reason = fmt.Sprintf("stalled after %d setbacks in a row: open tasks are paused until the lead %s replans", st.Stalls, sw.Spec.Lead.Agent)
 	case goalStatus == agent.BoardClaimed && sw.Spec.Lead != nil:
 		st.Reason = fmt.Sprintf("the lead %s has the goal: round %d of %d", sw.Spec.Lead.Agent, st.Rounds, sw.Spec.Lead.Rounds())
 	case goalStatus == agent.BoardClaimed:
