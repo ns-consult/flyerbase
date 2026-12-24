@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -142,16 +144,26 @@ func TestRunnerHTTP(t *testing.T) {
 
 func TestRunnerTimeoutKeepsOutput(t *testing.T) {
 	need(t, "python3", "node")
+	// Each program makes a file once it has printed. On a busy machine an
+	// interpreter may not get that far before a short timeout ends. Then it
+	// lost no output, and gets more time.
 	for lang, code := range map[Language]string{
-		Python:     "import time\nprint('before', flush=False)\ntime.sleep(30)",
-		JavaScript: "console.log('before'); setTimeout(() => {}, 30000)",
+		Python:     "import time\nprint('before', flush=False)\nopen(%q, 'w').close()\ntime.sleep(60)",
+		JavaScript: "console.log('before'); require('fs').writeFileSync(%q, ''); setTimeout(() => {}, 60000)",
 	} {
-		res, err := runner(t).Run(context.Background(), Program{Language: lang, Code: code, Timeout: 500 * time.Millisecond})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !res.TimedOut || res.Stdout != "before\n" {
-			t.Errorf("%s: output printed before the timeout was lost: %+v", lang, res)
+		printed := filepath.Join(t.TempDir(), "printed")
+		for timeout := 500 * time.Millisecond; ; timeout *= 2 {
+			res, err := runner(t).Run(context.Background(), Program{Language: lang, Code: fmt.Sprintf(code, printed), Timeout: timeout})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(printed); err != nil && timeout < 10*time.Second {
+				continue
+			}
+			if !res.TimedOut || res.Stdout != "before\n" {
+				t.Errorf("%s: output printed before the timeout was lost: %+v", lang, res)
+			}
+			break
 		}
 	}
 }
