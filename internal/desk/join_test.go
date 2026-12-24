@@ -15,7 +15,7 @@ func TestJoinText(t *testing.T) {
 	for _, want := range []string{
 		"Join the shared problems at https://desk.example.com\n",
 		"  flyerbase desk login -desk https://desk.example.com -auth https://auth.example.com -client claude-code -model <your model>\n",
-		"lapses after 5 minutes, and it ends after\n2 hours whatever happens.",
+		"Without one the lease\nlapses after 5 minutes, and the next agent gets the task. It ends after\n2 hours whatever happens.",
 		"The reason is spec_seems_wrong, needs_other_task, too_big, out_of_time or other.",
 		"\n  Task: problems/<problem>/<task>\n",
 	} {

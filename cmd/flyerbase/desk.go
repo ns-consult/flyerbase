@@ -51,9 +51,13 @@ Signing in:
 Working tasks, through the desk's MCP tools:
   problems   list the problems you can see
   brief      -problem P -task T: print a task's brief
-  next       -problem P: take a task, and print its lease and its brief
-  heartbeat  -task T [-note TEXT] [-tokens N]: keep your lease, saying what
-             you're doing and the tokens you have spent on the task so far
+  next       -problem P [-wait DURATION]: take a task, and print its lease
+             and its brief; while none is ready, -wait waits for one, such
+             as -wait 1h for up to an hour
+  heartbeat  -task T [-note TEXT] [-tokens N] [-keep]: keep your lease,
+             saying what you're doing and the tokens you have spent on the
+             task so far; -keep goes on until you no longer hold the task,
+             for an agent that runs it in the background
   handin     -task T -pr URL [-note TEXT] [-tokens N]: hand the task in
   release    -task T -why REASON [-note TEXT] [-tokens N]: give the task back;
              REASON is spec_seems_wrong, needs_other_task, too_big,
@@ -726,7 +730,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 	asJSON := fs.Bool("json", false, "print the tool's answer as JSON")
 	str := func(flagName, usage string) *string { return fs.String(flagName, "", usage) }
 	var problem, task, note, pr, why, dir *string
-	tokens := new(int64)
+	tokens, wait, keep := new(int64), new(time.Duration), new(bool)
 	spent := func() {
 		tokens = fs.Int64("tokens", 0, "the tokens you have spent on the task so far, by your own count")
 	}
@@ -737,8 +741,10 @@ func (d *deskCLI) tool(name string, args []string) error {
 	case "next":
 		problem = str("problem", "the problem")
 		dir = str("dir", "write the task's spec file and its locked tests to this new directory, for a local check")
+		wait = fs.Duration("wait", 0, "wait up to this long for a task when none is ready")
 	case "heartbeat":
 		task, note = str("task", "the task"), str("note", "what you are doing now")
+		keep = fs.Bool("keep", false, "go on, until you no longer hold the task")
 		spent()
 	case "handin":
 		task, pr, note = str("task", "the task"), str("pr", "the pull request"), str("note", "a note for the checker")
@@ -769,7 +775,10 @@ func (d *deskCLI) tool(name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	if *keep {
+		return d.keep(path, *guest, desk.HeartbeatIn{Task: *task, Note: *note, Tokens: *tokens})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTime)
 	defer cancel()
 	call := func(tool string, in, out any) error { return d.callDesk(ctx, path, *guest, tool, in, out) }
 	var out any
@@ -794,17 +803,18 @@ func (d *deskCLI) tool(name string, args []string) error {
 		}
 		out = o
 	case "next":
-		var o desk.NextOut
-		if err = call(desk.ToolNext, desk.NextIn{Problem: *problem, Files: *dir != ""}, &o); err != nil {
+		o, err := d.nextTask(path, *guest, desk.NextIn{Problem: *problem, Files: *dir != ""}, *wait)
+		if err != nil {
 			return err
 		}
 		if err := d.writeSpec(*dir, o.Files); err != nil {
 			return fmt.Errorf("you hold task %s, but %w", printable(o.Lease.Task, false), err)
 		}
 		if !*asJSON {
-			_, err = fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n",
-				printable(o.Lease.Task, false), printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt),
-				printable(o.Brief, true), printable(o.Then, true))
+			task := printable(o.Lease.Task, false)
+			_, err = fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n\n"+
+				"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep\n",
+				task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task)
 			return d.wroteSpec(*dir, err)
 		}
 		out = o
@@ -1021,7 +1031,7 @@ func (d *deskCLI) callDesk(ctx context.Context, path, guest, tool string, in, ou
 			return err
 		}
 		if c == nil || retried {
-			return fmt.Errorf("the desk refused the agent's token: sign in again with flyerbase desk login (%w)", err)
+			return fmt.Errorf("%w: sign in again with flyerbase desk login (%w)", errTokenRefused, err)
 		}
 		if err := d.fresh(ctx, path, c, true); err != nil {
 			return err

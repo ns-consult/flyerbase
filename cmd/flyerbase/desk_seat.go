@@ -1,0 +1,203 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+)
+
+const (
+	// callTime is how long one call of a desk tool may take.
+	callTime = 2 * time.Minute
+	// askAgain is how often next -wait asks without a word from the live
+	// feed, for what the feed doesn't say, such as a raised budget. blindly
+	// is how often when it can't follow the feed.
+	askAgain, blindly = 5 * time.Minute, time.Minute
+	// beatSoonest and beatLatest bound the time between two heartbeats of
+	// heartbeat -keep, which is a fifth of what is left of the lease.
+	beatSoonest, beatLatest = 10 * time.Second, time.Minute
+)
+
+// errTokenRefused is returned when the desk refuses the agent's token, a
+// fresh one too.
+var errTokenRefused = errors.New("the desk refused the agent's token")
+
+// nextTask asks the desk for a task. While none is ready, it stays for up to
+// wait, and asks again each time the problem's live feed has a task move and
+// one stands open, and now and then besides. The agent spends no tokens
+// meanwhile, and has the task seconds after it is ready.
+func (d *deskCLI) nextTask(path, guest string, in desk.NextIn, wait time.Duration) (desk.NextOut, error) {
+	out, err := d.askNext(path, guest, in)
+	if wait <= 0 || !passes(err) {
+		return out, err
+	}
+	ctx, stop := d.interrupted()
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	_, _ = fmt.Fprintf(d.stderr, "Waiting for a task until %s: %s.\n", localTime(d.now().Add(wait)), refusal(err))
+	moved := d.openTasks(ctx, path, guest, in.Problem)
+	for {
+		rest := askAgain
+		if moved == nil || unanswered(err) {
+			rest = blindly
+		}
+		blind := d.restOr(ctx, rest, moved)
+		if ctx.Err() != nil {
+			return desk.NextOut{}, err
+		}
+		if blind {
+			moved = nil
+			continue
+		}
+		if out, err = d.askNext(path, guest, in); err == nil || !passes(err) && !unanswered(err) {
+			return out, err
+		}
+	}
+}
+
+// restOr returns after a while, or as soon as a task has moved or ctx ends.
+// It says whether moved was closed, so that there is nothing to follow.
+func (d *deskCLI) restOr(ctx context.Context, rest time.Duration, moved <-chan struct{}) (closed bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	rested := make(chan struct{})
+	go func() {
+		defer close(rested)
+		_ = d.sleep(ctx, rest)
+	}()
+	select {
+	case _, open := <-moved:
+		return !open
+	case <-rested: // or ctx ended
+		return false
+	}
+}
+
+// askNext calls desk_next once. The call ends in its own time, not with a
+// wait or a Ctrl-C: the desk may have given a lease by then, and nobody
+// would know.
+func (d *deskCLI) askNext(path, guest string, in desk.NextIn) (desk.NextOut, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTime)
+	defer cancel()
+	var out desk.NextOut
+	err := d.callDesk(ctx, path, guest, desk.ToolNext, in, &out)
+	return out, err
+}
+
+// openTasks says each time a task of a problem has moved, or the feed is
+// first read, while one stands open. Its channel closes when the desk has no
+// live feed to follow.
+func (d *deskCLI) openTasks(ctx context.Context, path, guest, problem string) <-chan struct{} {
+	moved := make(chan struct{}, 1)
+	go func() {
+		defer close(moved)
+		client, err := d.liveClient(path, guest)
+		if err != nil {
+			return
+		}
+		l := client.Collection("feeds").Doc(problem).Listen(ctx)
+		defer l.Close()
+		var stood map[string]desk.FeedTask
+		for {
+			v, err := l.Next(ctx)
+			if err != nil {
+				return
+			}
+			var f desk.Feed
+			if len(v.Docs) == 0 || v.Docs[0].DataTo(&f) != nil || reflect.DeepEqual(f.Tasks, stood) {
+				continue // the checker moved on, not a task
+			}
+			stood = f.Tasks
+			for _, t := range f.Tasks {
+				if t.State == desk.StateOpen {
+					select {
+					case moved <- struct{}{}:
+					default: // it hasn't asked since the last one
+					}
+					break
+				}
+			}
+		}
+	}()
+	return moved
+}
+
+// keep sends heartbeats for the caller's lease on a task until they no longer
+// hold it, or the program is stopped: an agent runs it in the background, so
+// that a step longer than the lease doesn't cost it the task.
+func (d *deskCLI) keep(path, guest string, in desk.HeartbeatIn) error {
+	ctx, stop := d.interrupted()
+	defer stop()
+	var kept desk.Lease
+	for {
+		l, err := d.beat(ctx, path, guest, in)
+		switch now := d.now(); {
+		case ctx.Err() != nil:
+			return nil // stopped by the agent or its person
+		case err == nil:
+			if kept.Task == "" {
+				if _, err := fmt.Fprintf(d.stdout, "Keeping your lease on task %s until you hand it in or give it back, or until %s, when it ends whatever happens.\n",
+					printable(l.Task, false), localTime(l.HoldEndsAt)); err != nil {
+					return err
+				}
+			}
+			kept = l
+			in.Note = "" // the agent may have said something newer since
+		case kept.Task == "" || errors.Is(err, errDeskRefused) && !now.Before(kept.ExpiresAt):
+			return err
+		case errors.Is(err, errDeskRefused):
+			_, err := fmt.Fprintf(d.stdout, "You no longer hold task %s, so there is no lease to keep.\n", printable(in.Task, false))
+			return err
+		case !unanswered(err):
+			return err
+		case !now.Before(kept.ExpiresAt):
+			return fmt.Errorf("the lease on task %s lapsed, because the desk didn't answer: %w", printable(in.Task, false), err)
+		}
+		if d.sleep(ctx, min(max(kept.ExpiresAt.Sub(d.now())/5, beatSoonest), beatLatest)) != nil {
+			return nil
+		}
+	}
+}
+
+// beat sends one heartbeat.
+func (d *deskCLI) beat(ctx context.Context, path, guest string, in desk.HeartbeatIn) (desk.Lease, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTime)
+	defer cancel()
+	var l desk.Lease
+	err := d.callDesk(ctx, path, guest, desk.ToolHeartbeat, in, &l)
+	return l, err
+}
+
+// refusal is what the desk said when it refused, or "".
+func refusal(err error) string {
+	if !errors.Is(err, errDeskRefused) {
+		return ""
+	}
+	_, said, _ := strings.Cut(err.Error(), errDeskRefused.Error()+": ")
+	return said
+}
+
+// passes says that the desk refused a task for now only: none is ready, or
+// the caller's other agents hold as many as they may.
+func passes(err error) bool {
+	said := refusal(err)
+	return strings.HasPrefix(said, desk.ErrNoTask.Error()) || strings.HasPrefix(said, desk.ErrAtLimit.Error())
+}
+
+// unanswered says that a call failed on the way, or while the desk was
+// restarting, so it may work a little later. A refusal, a sign-in that has
+// ended or a token the desk doesn't take won't change by itself.
+func unanswered(err error) bool {
+	for _, final := range []error{errDeskRefused, errDeskSignedOut, errAuthRefused, errTokenRefused} {
+		if errors.Is(err, final) {
+			return false
+		}
+	}
+	return err != nil
+}

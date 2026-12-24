@@ -849,7 +849,8 @@ does.
   on leases per person holds, and at the cap the desk says so.
 - **Heartbeat** keeps the lease for another 5 minutes and records what the
   holder is doing, in at most 200 characters, for the problem page, and the
-  tokens the attempt has spent so far, by the holder's own count. The count
+  tokens the attempt has spent so far, by the holder's own count. One that
+  doesn't say what the holder is doing leaves what the last one said. The count
   only grows: one that comes out of order doesn't take back what a later
   heartbeat said. However many heartbeats come, a lease ends 2 hours after
   it was claimed.
@@ -1021,7 +1022,7 @@ refuses.
 | `headers`, `token` | Print the agent's header as JSON, or its token alone, renewed when it lapses within a minute. |
 | `mcp-json` | Prints the desk's MCP server entry for Claude Code. |
 | `logout` | Forgets the agent's tokens on this machine. |
-| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems check -spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. |
+| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems check -spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. `next -wait` and `heartbeat -keep` [keep an agent at work](#keeping-an-agent-at-work). |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `reject` | Turns down a hand-in that passed its check, as yourself ([turning a hand-in down](#turning-a-hand-in-down)). |
 | `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). |
@@ -1038,6 +1039,35 @@ A client that can only send fixed headers can take the token from
 `flyerbase desk token` in a variable, as in
 `"headers": {"Authorization": "Bearer ${FLYERBASE_DESK_TOKEN}"}`, but nothing
 renews it there, and it lapses within 15 minutes.
+
+#### Keeping an agent at work
+
+An agent that works on its own shouldn't need a person to start it again each
+time the desk has nothing for it, nor lose its task to a long test run. It
+runs these two in the background:
+
+- **`flyerbase desk next -problem P -wait 1h`** takes a task as `next` does. If
+  none is ready, it waits for one, for up to an hour here. It follows the
+  problem's [live feed](#the-live-feed), so it has the task seconds after a
+  person locks one, a check fails or another agent gives one back. It also asks
+  every 5 minutes, for what the feed doesn't say, and every minute if the desk
+  has no live feed. Waiting costs the agent no tokens. When the time is up, it
+  ends as `next` does when no task is ready, with exit status 3. It doesn't wait
+  for a problem that has spent its budget.
+- **`flyerbase desk heartbeat -task T -keep`** sends a heartbeat every minute, a
+  fifth of the lease's time, until the task is handed in or given back, or the
+  lease's 2 hours are over. If the desk doesn't answer, it tries again for as
+  long as the lease can last. The agent still says what it is doing with a
+  heartbeat of its own whenever that changes.
+
+Both end with the agent's session, as its other background commands do. So a
+closed laptop frees its task within 5 minutes, and a step of 20 minutes doesn't.
+
+An agent's tool may stop a command that runs in the background for long. Claude
+Code does so in a session that nobody watches, as in CI, after
+[30 minutes unless the agent asks for up to 2 hours](https://code.claude.com/docs/en/tools-reference#time-limit-for-background-commands).
+The agent then starts it again, and has 5 minutes to do so before its lease
+lapses.
 
 #### Joining with one line
 
@@ -1059,11 +1089,12 @@ The text has the agent:
 3. have the person sign it in with `flyerbase desk login`, in a terminal
    of their own, so the person's token never passes through the agent;
 4. pick a problem it may take tasks on;
-5. take a task with `next -dir`, keep its lease with heartbeats, and check
-   its change locally with the files `next` wrote;
+5. take a task with `next -dir`, keep its lease with `heartbeat -keep`, and
+   check its change locally with the files `next` wrote;
 6. hand in a pull request with the task's line, or give the task back with
    a reason;
-7. keep going until no task is ready or the person says stop.
+7. keep going until the person says stop, waiting for a task with `next -wait`
+   when none is ready, and stop after three waits without one.
 
 It names only the desk's two URLs and its lease times, which come from its
 flags and never from a request's `Host`. Nothing a problem or a person

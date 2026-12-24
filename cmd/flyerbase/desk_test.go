@@ -43,6 +43,7 @@ type deskWorld struct {
 	now       time.Time
 	refused   map[string]bool // tokens the desk answers 401
 	allStale  bool            // the desk answers every token 401
+	isDown    bool            // the site in front of the desk answers 502
 	calls     []deskCall
 	confirmed map[string]bool // cards the stand-in desk has locked
 	// tooMany, when set, says which requests the site in front of the desk
@@ -52,6 +53,10 @@ type deskWorld struct {
 	sleepErr error           // what a wait ends with
 	// live, when set, answers the desk's live feed.
 	live http.HandlerFunc
+	// next and beat, when set, say what the desk answers to the nth call of
+	// desk_next and desk_heartbeat.
+	next func(n int) error
+	beat func(n int) (desk.Lease, error)
 }
 
 type deskCall struct {
@@ -113,6 +118,11 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		if in.Problem == "drained" {
 			return nil, desk.NextOut{}, errors.New("no task is ready on problem drained")
 		}
+		if w.next != nil {
+			if err := w.next(w.count(desk.ToolNext)); err != nil {
+				return nil, desk.NextOut{}, err
+			}
+		}
 		out := desk.NextOut{Lease: desk.Lease{Problem: in.Problem, Task: "t1", Holder: "bob", ExpiresAt: at(5), HoldEndsAt: at(59)},
 			Brief: "the brief", Then: "heartbeat, then hand in"}
 		if in.Files {
@@ -122,6 +132,11 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolHeartbeat}, func(_ context.Context, req *mcp.CallToolRequest, in desk.HeartbeatIn) (*mcp.CallToolResult, desk.Lease, error) {
 		w.record(req, desk.ToolHeartbeat, in)
+		if w.beat != nil {
+			l, err := w.beat(w.count(desk.ToolHeartbeat))
+			l.Task = in.Task
+			return nil, l, err
+		}
 		return nil, desk.Lease{Task: in.Task, ExpiresAt: at(10)}, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolHandin}, func(_ context.Context, req *mcp.CallToolRequest, in desk.HandinIn) (*mcp.CallToolResult, desk.HandinOut, error) {
@@ -155,6 +170,13 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		return srv
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	w.desk = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.mu.Lock()
+		down := w.isDown
+		w.mu.Unlock()
+		if down {
+			rw.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		if after, refuse := w.busy(); refuse {
 			rw.Header().Set("Retry-After", after)
 			http.Error(rw, "Too many requests. Slow down and try again.", http.StatusTooManyRequests)
@@ -250,6 +272,19 @@ func (w *deskWorld) called(tool string, in any) bool {
 		}
 	}
 	return false
+}
+
+// count is how many calls of tool the desk got.
+func (w *deskWorld) count(tool string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, c := range w.calls {
+		if c.tool == tool {
+			n++
+		}
+	}
+	return n
 }
 
 func (w *deskWorld) lastCall() deskCall {
@@ -565,7 +600,7 @@ func TestDeskBriefAndNextWriteTheSpec(t *testing.T) {
 	if got := read(dir); !maps.Equal(got, want) {
 		t.Fatalf("next -dir wrote %q", got)
 	}
-	if !strings.HasPrefix(out, "You hold task t1 of problem pilot.") || !strings.HasSuffix(out, "heartbeat, then hand in\n"+check(dir)) {
+	if !strings.HasPrefix(out, "You hold task t1 of problem pilot.") || !strings.HasSuffix(out, "heartbeat, then hand in\n\nThis keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task t1 -keep\n"+check(dir)) {
 		t.Fatalf("next -dir printed %q", out)
 	}
 

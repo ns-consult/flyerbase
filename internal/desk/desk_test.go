@@ -256,6 +256,17 @@ func TestNextHeartbeatRelease(t *testing.T) {
 	if err != nil || !hb.ExpiresAt.Equal(w.clock.Add(DefaultLease)) || hb.Note != "writing the fix" {
 		t.Fatalf("heartbeat %+v, %v", hb, err)
 	}
+	// One that says nothing, such as heartbeat -keep sends, leaves what the
+	// last one said.
+	w.advance(30 * time.Second)
+	hb, err = w.desk.Heartbeat(ctx, alice, "t1", " ", 0)
+	if err != nil || !hb.ExpiresAt.Equal(w.clock.Add(DefaultLease)) || hb.Note != "writing the fix" {
+		t.Fatalf("a heartbeat without a note: %+v, %v", hb, err)
+	}
+	if doc, err := w.desk.Data.GetAt(ctx, "leases/t1", hb.version); err != nil || str(doc.Data, "note") != "writing the fix" ||
+		str(doc.Data, "heartbeatAt") != stamp(w.clock) {
+		t.Fatalf("the lease after a heartbeat without a note: %+v, %v", doc.Data, err)
+	}
 	if _, err := w.desk.Heartbeat(ctx, bob, "t1", "", 0); !errors.Is(err, ErrNotHolder) {
 		t.Fatalf("bob's heartbeat on alice's task: %v", err)
 	}
