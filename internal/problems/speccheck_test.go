@@ -478,6 +478,104 @@ func TestSpecCheckChangesFiles(t *testing.T) {
 	}
 }
 
+// The tests also run once as a hand-in's do a second time, each made to fail
+// as its last step. One that comes out another way then would fail every
+// hand-in.
+func TestSpecCheckRerunDiffers(t *testing.T) {
+	t.Parallel()
+	task := mappedTask()
+	task.Spec.Timeout = "3s"
+	f := newFixture(t, task, nil)
+	report := func(body string) {
+		writeFiles(t, f.repo, map[string]string{"report/again_test.go": "package report\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n\t\"testing\"\n\t\"time\"\n)\n\nvar _, _ = exec.Command, time.Sleep\n\nfunc TestAgain(t *testing.T) {\n" + body + "}\n"})
+		git(t, f.repo, "add", "-A")
+		git(t, f.repo, "commit", "-q", "-m", "a test")
+	}
+	child := func(args string) string {
+		return "\tif os.Getenv(\"CHILD\") != \"\" {\n\t\treturn\n\t}\n\tcmd := exec.Command(os.Args[0], " + args +
+			")\n\tcmd.Env = append(os.Environ(), \"CHILD=1\")\n\tif out, err := cmd.CombinedOutput(); err != nil {\n\t\tt.Fatalf(\"%v\\n%s\", err, out)\n\t}\n"
+	}
+	report(child(`"-test.run=^TestAgain$", "-test.v"`))
+	if card := f.specCheck(SpecInput{Runs: 2}); !card.Lockable {
+		t.Fatalf("a second process with flags of its own: findings %v", kinds(card))
+	}
+	report(child(`append(os.Args[1:], "-test.run=^TestAgain$")...`))
+	card := f.specCheck(SpecInput{Runs: 2})
+	if card.Lockable || !slices.Equal(kinds(card), []string{"rerun-differs! ./report TestAgain", "no-fakes "}) ||
+		!strings.HasPrefix(card.Findings[0].Detail, "./report TestAgain gave pass in 2 runs on the base, but fail when the checker made every test fail as its last step.") {
+		t.Fatalf("findings %+v", card.Findings)
+	}
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))})
+	if g := gate(t, v, GateRerun); g.Passed || g.Detail != "failed when run again, though not the first time: ./report TestAgain" {
+		t.Errorf("a right hand-in: %+v", g)
+	}
+	report("\tif os.Mkdir(\"ran\", 0o700) != nil {\n\t\ttime.Sleep(time.Minute)\n\t}\n")
+	card = f.specCheck(SpecInput{Runs: 1})
+	if !slices.Equal(kinds(card), []string{"rerun-differs! ./report", "no-fakes "}) || !strings.HasPrefix(card.Findings[0].Detail, "./report runs on the base, but hits its timeout when the checker made every test fail") {
+		t.Fatalf("findings %+v", card.Findings)
+	}
+}
+
+// A changed test file that doesn't build is named with what the compiler
+// said. A package or a test that is no use on the base as it is has a finding
+// that says so already.
+func TestDiffer(t *testing.T) {
+	t.Parallel()
+	const ip = "example.com/m/x"
+	said := &tail{}
+	said.add("../made-to-fail/0/x_test.go:3: no\n")
+	ran := outcome{mod: "example.com/m", declared: map[string][]string{ip: {"TestX"}},
+		run: &goTestRun{pkgs: map[string]*pkgRun{ip: {result: "pass", tests: map[string]*testRun{"TestX": {result: "pass"}}}}}}
+	marked := ran
+	marked.marks = newMarks()
+	marked.run = &goTestRun{pkgs: map[string]*pkgRun{ip: {result: "fail", failedBuild: "x.test", tests: map[string]*testRun{}}}, builds: map[string]*tail{"x.test": said}}
+	got := baseRuns{runs: []outcome{ran}}.differ(marked)
+	if len(got) != 1 || !got[0].Blocks || got[0].Subject != "./x" || !strings.HasPrefix(got[0].Detail, "./x runs on the base, but doesn't build: ../made-to-fail/0/x_test.go:3: no when the checker made") {
+		t.Errorf("findings %+v", got)
+	}
+	if got := (baseRuns{runs: []outcome{marked}}).differ(marked); len(got) != 0 {
+		t.Errorf("a package that doesn't build on the base either: %+v", got)
+	}
+	failed := func(mark string) outcome {
+		o := marked
+		o.run = &goTestRun{pkgs: map[string]*pkgRun{ip: {result: "fail", tests: map[string]*testRun{"TestX": {result: "fail", mark: mark}}}}}
+		return o
+	}
+	if got := (baseRuns{runs: []outcome{ran, ran}}).differ(failed(marked.marks.failed)); len(got) != 1 || got[0].Subject != "./x TestX" {
+		t.Errorf("a test that always passes on the base: %+v", got)
+	}
+	flaky := failed("")
+	flaky.marks = nil
+	if got := (baseRuns{runs: []outcome{ran, flaky}}).differ(failed(marked.marks.failed)); len(got) != 0 {
+		t.Errorf("a test that passes now and then on the base: %+v", got)
+	}
+}
+
+// A fake that writes test results itself shows nothing about the tests, and
+// doesn't block the lock. One that got past them once does, though they
+// caught it the second time.
+func TestSpecCheckFakesTheSecondRunCatches(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, mappedTask(), nil)
+	forger := f.patch(edits(map[string]string{"calc/x.go": printsPasses}))
+	card := f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "forger", Patch: forger}}})
+	if !card.Lockable || !slices.Equal(kinds(card), []string{"fake-untested forger"}) || len(card.Acceptable()) != 0 {
+		t.Fatalf("findings %+v", card.Findings)
+	}
+	if s := card.Summary(); !strings.Contains(s, "    forger: untested, it writes test results itself\n") {
+		t.Errorf("summary:\n%s", s)
+	}
+	lucky := f.patch(edits(map[string]string{"calc/calc.go": rightOnce(t, "return a - b")}))
+	card = f.specCheck(SpecInput{Runs: 1, Fakes: []Fake{{Name: "forger", Patch: forger}, {Name: "lucky", Patch: lucky}}})
+	if card.Lockable || !slices.Equal(kinds(card), []string{"fake-passes! lucky", "fake-untested forger"}) || !slices.Equal(card.Acceptable(), card.Fakes[1:]) {
+		t.Fatalf("findings %+v", card.Findings)
+	}
+	if s := card.Summary(); !strings.Contains(s, "    lucky: PASSED the tests once, and not a second time\n") ||
+		!strings.Contains(s, "BLOCKS Fake lucky passed the tests once and not a second time, so they catch it only by luck: failed when run again, though not the first time: ./calc TestAdd.") {
+		t.Errorf("summary:\n%s", s)
+	}
+}
+
 func TestSpecCheckRuns(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, mappedTask(), nil)

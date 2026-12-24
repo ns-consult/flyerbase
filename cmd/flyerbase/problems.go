@@ -25,8 +25,10 @@ taken as its change since its merge base with the base). The checker
 applies it to a clean checkout of the base, refuses changes outside the
 task's allowed paths, to protected paths, symlinks and submodules, and
 dependency changes the task doesn't allow, copies the locked tests in, and
-runs go test without module downloads and with a scrubbed environment. Run
-go mod download first. See docs/problems.md.
+runs go test without module downloads and with a scrubbed environment. If
+the tests pass, it runs them again with each made to fail, so a hand-in that
+writes test results itself is caught. Run go mod download first. See
+docs/problems.md.
 
 Flags:
   -spec FILE     the task spec (required)
@@ -56,8 +58,9 @@ unknown commit.
 spec-check checks a spec before anyone locks it, and writes its lock card:
 what the person confirming the lock reads. With the locked tests in a clean
 checkout of the base and no hand-in, each must-pass test has to exist and
-not pass, every test has to give the same result in each run, and every
-other test has to pass. Each fake (a hand-in that games the tests: a
+not pass, every test has to give the same result in each run, and once more
+when it is made to fail as its last step, and every other test has to pass.
+Each fake (a hand-in that games the tests: a
 hard-coded answer, a special case for the tests' inputs, a stub) goes
 through the whole checker and has to fail. The card also maps the brief's
 done-when clauses to tests, rates the allowed paths' risk, and gives a

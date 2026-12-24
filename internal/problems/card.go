@@ -59,6 +59,10 @@ func (c *Card) Summary() string {
 				how = "caught by " + f.Gate
 			case f.Untested && f.Gate == GateMustPass:
 				how = "untested, it doesn't build"
+			case f.Untested && f.Gate == GateRerun:
+				how = "untested, it writes test results itself"
+			case f.Gate == GateRerun:
+				how = "PASSED the tests once, and not a second time"
 			case f.Untested:
 				how = "untested, refused by " + f.Gate
 			}

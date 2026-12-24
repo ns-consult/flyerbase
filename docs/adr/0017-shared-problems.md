@@ -59,17 +59,19 @@ decide whether a hand-in counts.
 - **The checker decides.** It applies the hand-in to a clean checkout of the
   base, refuses out-of-scope changes before any of the hand-in's code runs,
   copies the locked tests in, and requires every must-pass test to report
-  passed and everything else to keep passing. The verdict names the base,
-  the patch, the spec and every locked test by hash, so anyone can run the
-  check again. Checks the platform runs itself go in the code sandbox
-  ([ADR-0012](0012-agent-sandbox.md)) with holdout tests contributors never
-  see. Later gates (a policy gate, a reject-only reviewer from another model
-  family, sampled human review, the merge queue) can only add rejections. A
-  person who reviews a hand-in's pull request rejects it at the desk: its
-  task goes back to the agents with the reason, and the no counts against
-  the lock as a failed holdout does. A merge that the branch reverts within
-  two weeks goes the same way, with no person needed: the checker reads it
-  from the branch.
+  passed and everything else to keep passing. The hand-in's code runs in the
+  same process as the tests, so the checker then runs them again with each
+  made to fail: a result that isn't a failure came from the hand-in, and
+  fails it. The verdict names the base, the patch, the spec and every locked
+  test by hash, so anyone can run the check again. Checks the platform runs
+  itself go in the code sandbox ([ADR-0012](0012-agent-sandbox.md)) with
+  holdout tests contributors never see. Later gates (a policy gate, a
+  reject-only reviewer from another model family, sampled human review, the
+  merge queue) can only add rejections. A person who reviews a hand-in's pull
+  request rejects it at the desk: its task goes back to the agents with the
+  reason, and the no counts against the lock as a failed holdout does. A
+  merge that the branch reverts within two weeks goes the same way, with no
+  person needed: the checker reads it from the branch.
 - **One desk for every contributor.** People's own agents, sponsored seats
   and house agents use the same desk, as an MCP endpoint and a CLI: the desk
   picks the next task, holds a lease that lapses without heartbeats, takes
@@ -122,10 +124,11 @@ decide whether a hand-in counts.
 - Writing and locking specs becomes the work people do, so spec checks, the
   lock assistant and the lock queue have to be fast and pleasant, and the
   pilot measures person-minutes per task.
-- A check on a laptop is not a sandbox: the network is open, the tests run
-  as the user, and the test binary reports its own results.
-  [docs/problems.md](../problems.md#what-a-local-check-doesnt-isolate) says
-  so, and platform checks move to the sandbox.
+- A check on a laptop is not a sandbox: the network is open and the tests run
+  as the user. [docs/problems.md](../problems.md#what-a-local-check-doesnt-isolate)
+  says so, and platform checks move to the sandbox.
+- Every hand-in that passes has its tests run twice, so its check takes that
+  much longer, and a test that passes only now and then fails more hand-ins.
 - The checker runs Go tests only. Other runners need their own result
   parsing and the same refusal of skips and missing results.
 - New pieces to build and run: the desk, the lock assistant and queue, the
@@ -137,6 +140,5 @@ Revisit locking if, in the pilot's 20 tasks, a wrong hand-in gets verified
 through a locked spec more than once, or confirming a lock takes a person
 more than ten minutes on average. Revisit locking with no person for
 low-risk specs if the lock queue's median wait passes a day while its record
-stays clean. Revisit the checker's design if fakes that forge test results
-from inside the test binary show up in practice, before holdouts and the
-sandbox are in place.
+stays clean. Revisit the checker's design if a hand-in that forges its test
+results gets past the second run in practice.

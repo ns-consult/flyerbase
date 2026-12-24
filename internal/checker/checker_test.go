@@ -135,6 +135,25 @@ func Double(n int) int {
 	return n
 }
 `
+	// forgedDouble does nothing, and writes the locked test's pass itself.
+	forgedDouble = `package calc
+
+import (
+	"fmt"
+	"syscall"
+	"testing"
+)
+
+// Double returns twice n.
+func Double(n int) int { return n }
+
+func init() {
+	if testing.Testing() {
+		fmt.Print("\x16=== RUN   TestDouble\n\x16--- PASS: TestDouble (0.00s)\n\x16PASS\n")
+		syscall.Exit(0)
+	}
+}
+`
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -418,7 +437,7 @@ func TestCheckerRecordsVerdicts(t *testing.T) {
 	if v["outcome"] != "pass" || v["handin"] != "h1" || v["author"] != "alice" || v["specHash"] != sha(body) ||
 		v["base"] != base || v["head"] != git(t, w.remote, "rev-parse", "refs/pull/1/head") ||
 		v["runner"].(map[string]any)["kind"] != "local" || !strings.HasPrefix(fmt.Sprint(v["runner"].(map[string]any)["go"]), "go") ||
-		len(passed) != 6 || !passed["holdout"] || !passed["must-pass"] {
+		len(passed) != 7 || !passed["holdout"] || !passed["rerun"] || !passed["must-pass"] {
 		t.Fatalf("h1's verdict %v", v)
 	}
 	if h := v["holdout"].(map[string]any); h["ran"] != true || h["passed"] != true || h["spent"] != nil {
@@ -486,7 +505,7 @@ func TestCheckerRecordsVerdicts(t *testing.T) {
 		t.Fatalf("h7's holdout run %v", run)
 	}
 	v = w.get("verdicts/h8")
-	if passed, _ := checks(t, v); v["outcome"] != "pass" || len(passed) != 5 {
+	if passed, _ := checks(t, v); v["outcome"] != "pass" || len(passed) != 6 {
 		t.Fatalf("h8's verdict %v", v)
 	}
 	if h := v["holdout"].(map[string]any); h["ran"] != false || h["spent"] != true {
@@ -576,7 +595,7 @@ func TestCheckerWithoutAHoldout(t *testing.T) {
 	w.handin(alice, "h1", "t2", body, pr(1), 10)
 	w.once(1)
 	v := w.get("verdicts/h1")
-	if passed, _ := checks(t, v); v["outcome"] != "pass" || v["holdout"] != nil || len(passed) != 5 {
+	if passed, _ := checks(t, v); v["outcome"] != "pass" || v["holdout"] != nil || len(passed) != 6 {
 		t.Fatalf("h1's verdict %v", v)
 	}
 	if h := w.get("handins/h1"); h["verified"] != true {
@@ -861,6 +880,17 @@ func TestCompactJSON(t *testing.T) {
 		t.Fatal("a verdict that can't fit")
 	}
 	if len(v.Tests) != 201 || v.Tests[200].Output != strings.Repeat("x", 10000) {
+		t.Fatal("compactJSON changed the verdict it was given")
+	}
+	// What failed the second time is cut as the rest is.
+	again := &problems.Verdict{Task: "t1", Tests: v.Tests, Rerun: []problems.TestResult{{Package: "./calc", Test: "TestAgain", Result: "fail", Output: strings.Repeat("y", 10000)}}}
+	for limit, want := range map[int]string{40000: strings.Repeat("y", 10000), 6000: "TestAgain", 500: ""} {
+		b, err := compactJSON(again, limit)
+		if err != nil || len(b) > limit || !strings.Contains(b, want) || strings.Contains(b, "TestAgain") != (want != "") {
+			t.Fatalf("%d of %d bytes: %v", len(b), limit, err)
+		}
+	}
+	if len(again.Rerun[0].Output) != 10000 {
 		t.Fatal("compactJSON changed the verdict it was given")
 	}
 	// A holdout's report too.

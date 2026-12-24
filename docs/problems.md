@@ -216,15 +216,31 @@ it.
    package's test before that is compiled, though its patch may change
    neither. Files that are new don't count, since tests may leave some
    behind.
-7. **holdout**: when the check has the spec's holdout and every gate before
+7. **rerun**: when every gate before passed, the tests run a second time, in
+   a fresh checkout, and each is made to fail. The hand-in's code runs in the
+   same process as the tests, so it could print a pass for a test, or end the
+   process once it has. Now every test gets a last step that says how the
+   test went until then, and fails it. A test that reports a pass or a skip
+   all the same didn't report that itself, and the hand-in fails. It also
+   fails if a test that passed the first time now says that it failed, runs
+   out of time or, as a must-pass test, skips: it passed by luck, or the
+   hand-in's code does something else the second time.
+8. **holdout**: when the check has the spec's holdout and every gate before
    passed, the hidden tests pass too. See [Holdouts](#holdouts).
 
-Both test gates come from one `go test -json` run in a scrubbed environment:
-`HOME` and `TMPDIR` point into the check's own directory, nothing from your
-environment reaches the tests except `PATH`, the locale, `TZ` and the C
-compilers, modules come only from the local cache (`GOPROXY=off`), and the
-toolchain is the one installed (`GOTOOLCHAIN=local`). On Unix the run gets
-its own process group, so a timeout stops the test binaries too.
+A test doesn't notice the second run's last step. The files in the checkout
+stay as they are, because go reads the changed copies of the test files
+through its `-overlay` flag. A test that starts its own binary again gets a
+process whose tests pass as ever, unless it hands on all of go test's own
+flags.
+
+must-pass and keep-passing read one `go test -json` run, and rerun another.
+Each runs in a scrubbed environment: `HOME` and `TMPDIR` point into the
+check's own directory, nothing from your environment reaches the tests except
+`PATH`, the locale, `TZ` and the C compilers, modules come only from the
+local cache (`GOPROXY=off`), and the toolchain is the one installed
+(`GOTOOLCHAIN=local`). On Unix the run gets its own process group, so a
+timeout stops the test binaries too.
 
 Before the first gate, the check loads the tested packages, their tests and
 their dependencies at the base, in the same environment. If go would have to
@@ -279,9 +295,12 @@ though their files changed elsewhere in between.
 
 A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
 reported), `timeout` or `build-failed`, and its output is kept for anything
-but a pass. `failedPackages` lists packages that failed for a reason other
-than a must-pass test. When the spec pins a holdout, `holdout` gives its
-hash and says whether the hidden tests ran and passed, and nothing more.
+but a pass. `rerun` lists the tests that passed, and didn't when they ran
+again: there, `forged` is the result of a test that the checker had made fail
+and that reported a pass or a skip. `failedPackages` lists packages that
+failed for a reason other than a must-pass test. When the spec pins a
+holdout, `holdout` gives its hash and says whether the hidden tests ran and
+passed, and nothing more.
 
 ## Holdouts
 
@@ -317,7 +336,9 @@ flyerbase problems check -spec task.yaml -head my-fix \
 - **They run last, and in a fresh checkout.** The hidden tests run only for a
   hand-in that passed every other gate, in a new checkout of the base with
   the hand-in applied and the locked tests copied in. The hand-in's code ran
-  in the first checkout and could have changed it.
+  in the checkouts before and could have changed them. The hidden tests run
+  once, each made to fail as in the rerun gate, so the hand-in can't report a
+  pass for one either.
 - **The verdict says as little as it can.** It says only whether the hidden
   tests ran and passed. The holdout gate's detail is "a hidden test didn't
   pass" whatever failed. Which tests ran, their results and their output go
@@ -480,6 +501,40 @@ image, which `images.yml` builds whenever its code on main or `go.mod` changes.
 [`hack/checker-image-smoke.sh`](../hack/checker-image-smoke.sh) checks real
 hand-ins in the image with a read-only root, under gVisor in CI.
 
+- **A pod gets only what the check needs.** The base commit comes as a pack
+  of its tree, with none of the repository's history. The hand-in comes as
+  its patch, and the spec with its locked tests. The checker keeps its
+  token, the mirror and every other hand-in.
+- **The image brings what checks build with, compiled already.** It has the
+  repository's modules, and a Go build cache with Go's library and every
+  package of those modules that the repository uses. Each check's own cache
+  starts off with links to it, so a check compiles only the repository's own
+  packages: seconds, where Go's library, gRPC and the like take minutes.
+- **The hidden tests get a pod of their own.** The gates run in a pod that
+  never gets the holdout. Only a hand-in that passed them gets a second,
+  fresh pod, which runs the hidden tests alone. So the hand-in's code never
+  runs where the hidden tests are, except as the code those tests test.
+- **The checker trusts a pod's verdict only so far.** Whatever runs in the
+  pod is the hand-in's, so the checker refuses a verdict for another task,
+  spec, base or patch, or one that says the hidden tests ran already. It
+  also refuses a hidden run's report for another hand-in.
+- **A spec check gives each fake a pod of its own.** In the sandbox, the
+  [spec check](#checking-a-spec-before-it-is-locked) runs the spec's tests
+  on the base in one pod, with no hand-in, and sends each fake through the
+  gates in another. So a fake's code can change only its own verdict, and
+  one lock assistant's fakes can't hide how another's did. The checker
+  finishes the card outside the pods: it refuses runs on the base for
+  another spec, base, number of runs or runner, or that come back with
+  fakes or lock assistants on them, and a fake's verdict for another spec,
+  base or patch. The risk, each fake's check and the lock assistants it
+  works out itself, since none of them needs code to run. No spec check's
+  pod gets the holdout.
+- **The test binary still reports its own results.** The
+  [rerun gate](#the-gates) catches a hand-in that writes them, and the
+  sandbox stops its code from reaching anything outside the pod. What could
+  still get past both is the same as in a local check
+  ([what a local check doesn't isolate](#what-a-local-check-doesnt-isolate)).
+
 The `flyerbase-env` chart runs the checker with `checker.enabled`, for the
 `checker.problems` whose hand-ins are pull requests on
 `checker.repository`. It is off by default, and `checker.warmPool` is 0
@@ -519,39 +574,6 @@ stands by.
 - **A pod is ready once it knows whose turn it is.** One that may not use the
   lease never is, and its log says why.
 
-- **A pod gets only what the check needs.** The base commit comes as a pack
-  of its tree, with none of the repository's history. The hand-in comes as
-  its patch, and the spec with its locked tests. The checker keeps its
-  token, the mirror and every other hand-in.
-- **The image brings what checks build with, compiled already.** It has the
-  repository's modules, and a Go build cache with Go's library and every
-  package of those modules that the repository uses. Each check's own cache
-  starts off with links to it, so a check compiles only the repository's own
-  packages: seconds, where Go's library, gRPC and the like take minutes.
-- **The hidden tests get a pod of their own.** The gates run in a pod that
-  never gets the holdout. Only a hand-in that passed them gets a second,
-  fresh pod, which runs the hidden tests alone. So the hand-in's code never
-  runs where the hidden tests are, except as the code those tests test.
-- **The checker trusts a pod's verdict only so far.** Whatever runs in the
-  pod is the hand-in's, so the checker refuses a verdict for another task,
-  spec, base or patch, or one that says the hidden tests ran already. It
-  also refuses a hidden run's report for another hand-in.
-- **A spec check gives each fake a pod of its own.** In the sandbox, the
-  [spec check](#checking-a-spec-before-it-is-locked) runs the spec's tests
-  on the base in one pod, with no hand-in, and sends each fake through the
-  gates in another. So a fake's code can change only its own verdict, and
-  one lock assistant's fakes can't hide how another's did. The checker
-  finishes the card outside the pods: it refuses runs on the base for
-  another spec, base, number of runs or runner, or that come back with
-  fakes or lock assistants on them, and a fake's verdict for another spec,
-  base or patch. The risk, each fake's check and the lock assistants it
-  works out itself, since none of them needs code to run. No spec check's
-  pod gets the holdout.
-- **The test binary still reports its own results.** As in a local check,
-  a deliberate fake can forge a test's result
-  ([what a local check doesn't isolate](#what-a-local-check-doesnt-isolate)).
-  The sandbox stops that fake from reaching anything outside the pod.
-
 `-runner local` runs each check in the checker's own process, so the
 hand-in's code runs next to the checker's credentials. It is for local
 development only.
@@ -587,10 +609,13 @@ for people you trust. It is not a sandbox:
 - **It runs as you.** The tests can read and write anything your user can,
   including the build and module caches it shares with your other work.
 - **The test binary reports its own results.** The hand-in's code runs in
-  the same process as the locked tests, so a deliberate fake can forge a
-  result. The checker catches the easy ones (an early exit, a skip, a test
-  that never reports), and [holdout tests](#holdouts) that contributors
-  never see, the dependencies gate and review close the rest.
+  the same process as the locked tests. The checker catches code that skips
+  a test, ends the process early, changes a file or writes a result itself
+  ([the gates](#the-gates)). Code written against the checker could still get
+  through: it would have to find out in the second run that the tests were
+  changed, and how, or change the build cache, which both runs use. That
+  takes code with no other purpose, in a diff that a person reviews before
+  it merges, and [holdout tests](#holdouts) are ones it can't know.
 - **The toolchain is yours.** A local check records the spec's pinned image
   but uses the installed Go.
 - **Process groups are Unix only.** Elsewhere a timeout stops `go test`, and
@@ -626,6 +651,8 @@ hand-in:
   pass: a test that already passes asks for nothing new;
 - every test has to give the same result in each of three runs (`-runs`,
   at most 10), so no verdict depends on luck;
+- and once more when each is made to fail, as the [rerun gate](#the-gates)
+  does, since no hand-in could pass a test that comes out another way then;
 - every other test in the tested packages has to pass, so a hand-in can
   keep it passing. A package with must-pass tests may fail to build or stop
   early on the base, since its locked tests can need the change the task
@@ -638,9 +665,10 @@ special case for the tests' inputs or a stub. It goes through the whole
 checker, and one that passes every gate blocks the lock, unless a locker
 [accepts it](#accepting-a-fake). A fake that only tests outside `mustPass`
 catch is pointed out too, since the task's own tests missed it. So is one
-that never met the tests, because the apply, scope or dependencies gate
-refused it or because it doesn't build with the locked tests: the card says
-it is untested, and doesn't count it as caught. Whoever writes the spec can
+that shows nothing about the tests, because the apply, scope or dependencies
+gate refused it, because it doesn't build with the locked tests, or because
+it writes test results itself: the card says it is untested, and doesn't
+count it as caught. Whoever writes the spec can
 bring fakes with `-fake`, and `-attack FILE` adds a [lock
 assistant](#the-lock-assistant)'s attack, as `flyerbase desk attack -json`
 prints it: its fakes run after the others, each named after the attack, as in
@@ -670,13 +698,14 @@ Each finding comes with a one-line suggested fix:
 | `flaky` | yes | A test or package gave different results across the runs. |
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
 | `changes-files` | yes | The tests change a file of the repository when they run. |
-| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate. |
+| `rerun-differs` | yes | A test or package comes out another way when the checker makes every test fail as its last step. |
+| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate, or passed the tests once and not a second time. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `no-build-on-base` | no | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake. |
-| `fake-untested` | no | A fake was refused before any test ran, or doesn't build with the locked tests. |
+| `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, or writes test results itself. |
 | `no-fakes` | no | No fakes were tried. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
 | `family-unknown` | no | The writer's model, or a lock assistant's, names no family the checker knows, so nothing shows they differ. |

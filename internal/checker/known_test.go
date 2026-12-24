@@ -76,7 +76,7 @@ func TestCheckerRefusesKnownFakes(t *testing.T) {
 	w.handin(bob, "fooled", "t1", third, pr(2), 16)
 	w.once(5)
 
-	for id, gates := range map[string]string{"copied": "apply scope dependencies must-pass keep-passing", "hidden": "apply scope dependencies must-pass keep-passing holdout"} {
+	for id, gates := range map[string]string{"copied": "apply scope dependencies must-pass keep-passing rerun", "hidden": "apply scope dependencies must-pass keep-passing rerun holdout"} {
 		v := w.get("verdicts/" + id)
 		passed, detail := checks(t, v)
 		if v["outcome"] != "fail" || passed[CheckKnownFake] || !strings.Contains(detail[CheckKnownFake], "the person who locked the spec knew its tests let through") ||
@@ -102,7 +102,7 @@ func TestCheckerRefusesKnownFakes(t *testing.T) {
 	}
 	// One that the hidden tests catch needs no other reason to fail.
 	v := w.get("verdicts/fooled")
-	if passed, _ := checks(t, v); v["outcome"] != "fail" || passed[problems.GateHoldout] || len(passed) != 6 {
+	if passed, _ := checks(t, v); v["outcome"] != "fail" || passed[problems.GateHoldout] || len(passed) != 7 {
 		t.Errorf("fooled's verdict %v", v)
 	}
 	if run := w.get("holdoutRuns/t1-" + pin[:16] + "-1"); run["handin"] != "hidden" || run["passed"] != true {
@@ -166,7 +166,7 @@ func TestCheckerRefusesRejectedChanges(t *testing.T) {
 
 	w.handin(bob, "copied", "t2", body, pr(2), 21)
 	passed, detail := checks(t, outcome("copied", "fail"))
-	if len(passed) != 6 || passed[CheckKnownFake] || detail[CheckKnownFake] != "a person turned this change down after it had passed: it only suits the tests" {
+	if len(passed) != 7 || passed[CheckKnownFake] || detail[CheckKnownFake] != "a person turned this change down after it had passed: it only suits the tests" {
 		t.Fatalf("copied's checks %v, %v", passed, detail)
 	}
 	w.handin(bob, "right", "t2", body, pr(1), 22)

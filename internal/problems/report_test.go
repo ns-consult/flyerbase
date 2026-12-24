@@ -65,6 +65,17 @@ func TestMarkdown(t *testing.T) {
 	if md := Markdown(v); !strings.Contains(md, "### Hand-in for `fix-add` passed") || strings.Contains(md, "<details>") {
 		t.Errorf("passing summary:\n%s", md)
 	}
+
+	// A test that passed once and not again has its output shown too, and
+	// one that never ran has none.
+	v = failedVerdict()
+	v.Gates, v.Tests = []Gate{{Name: GateMustPass, Passed: true}, {Name: GateRerun, Detail: "failed when run again"}}, v.Tests[:1]
+	v.Rerun = []TestResult{{Package: "./calc", Test: "TestAdd", Result: "fail", Output: "3, not 4"}, {Package: "./calc", Test: "TestSub", Result: resultForged}}
+	md = Markdown(v)
+	if !strings.Contains(md, "| rerun | ❌ `failed when run again` |") || !strings.Contains(md, "<details><summary>./calc TestAdd output</summary>") || !strings.Contains(md, "3, not 4") ||
+		strings.Contains(md, "TestSub") {
+		t.Errorf("a summary of a second run:\n%s", md)
+	}
 }
 
 // A hand-in names its own files and tests: none of them can add a link,

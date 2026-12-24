@@ -173,7 +173,7 @@ func TestCheckDependencies(t *testing.T) {
 
 	// A change that adds nothing passes.
 	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc, "go.mod": "module example.com/fixture\n\ngo 1.22\n\n// tidy\n"}))})
-	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing" {
+	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing,rerun" {
 		t.Fatalf("a go.mod comment: %s %+v", gateNames(v), v.Gates)
 	}
 

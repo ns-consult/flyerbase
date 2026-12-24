@@ -231,7 +231,7 @@ func TestCheckPassesAFix(t *testing.T) {
 	}
 	patch := f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))
 	v := f.check(Input{Patch: patch})
-	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing" {
+	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing,rerun" || len(v.Rerun) != 0 {
 		t.Fatalf("verdict %+v", v)
 	}
 	if len(v.Tests) != 1 || v.Tests[0] != (TestResult{Package: "./calc", Test: "TestAdd", Result: "pass", Elapsed: v.Tests[0].Elapsed}) {
@@ -266,7 +266,7 @@ func TestCheckFailsWithoutAFix(t *testing.T) {
 	f := newFixture(t, fixtureTask(), nil)
 	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": strings.Replace(brokenCalc, "the sum", "the total", 1)}))})
 	mp := gate(t, v, GateMustPass)
-	if v.Passed || mp.Passed || !gate(t, v, GateKeepPassing).Passed {
+	if v.Passed || mp.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing" || !gate(t, v, GateKeepPassing).Passed {
 		t.Fatalf("verdict %+v", v)
 	}
 	if r := v.Tests[0]; r.Result != "fail" || !strings.Contains(r.Output, "Add(1, 2) = -1, want 3") {
@@ -367,6 +367,19 @@ func TestCheckCatchesEarlyExit(t *testing.T) {
 		}))})
 		mp := gate(t, v, GateMustPass)
 		if v.Passed || mp.Passed || v.Tests[0].Result != "missing" || !strings.Contains(mp.Detail, "TestAdd reported no result") {
+			t.Fatalf("verdict %+v", v)
+		}
+		if kp := gate(t, v, GateKeepPassing); kp.Passed || !strings.Contains(kp.Detail, "./calc: TestSub reported no result") {
+			t.Errorf("keep-passing %+v", kp)
+		}
+	})
+	// Go names the test that ran then in the package's own pass.
+	t.Run("in the middle of a test", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, fixtureTask(), nil)
+		exits := strings.Replace(brokenCalc, "{ return a - b }", "{\n\tsyscall.Exit(0)\n\treturn 0\n}", 1)
+		v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": strings.Replace(exits, "package calc\n", "package calc\n\nimport \"syscall\"\n", 1)}))})
+		if mp := gate(t, v, GateMustPass); mp.Passed || v.Tests[0].Result != "missing" || !strings.Contains(mp.Detail, "TestAdd reported no result") {
 			t.Fatalf("verdict %+v", v)
 		}
 		if kp := gate(t, v, GateKeepPassing); kp.Passed || !strings.Contains(kp.Detail, "./calc: TestSub reported no result") {
@@ -590,7 +603,7 @@ func TestCheckAddsItsWorktreeAgain(t *testing.T) {
 		fails, adds int
 		want        string
 	}{
-		{2, 3, ""},
+		{2, 4, ""}, // two that fail, and one for each run of the tests
 		{3, 3, "could not open 'worktrees/work/gitdir'"},
 	} {
 		dir := t.TempDir()

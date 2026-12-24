@@ -1049,38 +1049,40 @@ func compactJSON(v any, limit int) (string, error) {
 	if err != nil || len(b) <= limit {
 		return string(b), err
 	}
-	var tests *[]problems.TestResult
+	var lists []*[]problems.TestResult
 	switch x := v.(type) {
 	case *problems.Verdict:
 		c := *x
-		v, tests = &c, &c.Tests
+		v, lists = &c, []*[]problems.TestResult{&c.Tests, &c.Rerun}
 	case *problems.HoldoutReport:
 		c := *x
-		v, tests = &c, &c.Tests
+		v, lists = &c, []*[]problems.TestResult{&c.Tests}
 	default:
 		return "", fmt.Errorf("%T is %d bytes of JSON, over %d", v, len(b), limit)
 	}
 	for step := 0; step < 3; step++ {
-		switch step {
-		case 0:
-			var failed []problems.TestResult
-			for _, t := range *tests {
-				if t.Result != "pass" {
-					failed = append(failed, t)
+		for _, tests := range lists {
+			switch step {
+			case 0:
+				var failed []problems.TestResult
+				for _, t := range *tests {
+					if t.Result != "pass" {
+						failed = append(failed, t)
+					}
 				}
-			}
-			*tests = failed
-		case 1:
-			cut := make([]problems.TestResult, len(*tests))
-			for i, t := range *tests {
-				if len(t.Output) > 2<<10 {
-					t.Output = t.Output[:2<<10] + "\n[cut]"
+				*tests = failed
+			case 1:
+				cut := make([]problems.TestResult, len(*tests))
+				for i, t := range *tests {
+					if len(t.Output) > 2<<10 {
+						t.Output = t.Output[:2<<10] + "\n[cut]"
+					}
+					cut[i] = t
 				}
-				cut[i] = t
+				*tests = cut
+			case 2:
+				*tests = nil
 			}
-			*tests = cut
-		case 2:
-			*tests = nil
 		}
 		if b, err = json.Marshal(v); err != nil || len(b) <= limit {
 			return string(b), err

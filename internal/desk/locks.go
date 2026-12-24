@@ -174,8 +174,9 @@ type FakePatch struct {
 	// Attack is the attack it came from, and Kind how it games the tests.
 	Attack string `json:"attack"`
 	Kind   string `json:"kind"`
-	// Gate is the gate that refused it after all, keep-passing, or empty
-	// for a fake that passed every gate.
+	// Gate is the gate that refused it after all: keep-passing, or rerun if
+	// the tests caught it only the second time. It is empty for a fake that
+	// passed every gate.
 	Gate string `json:"gate,omitempty"`
 	// Patch is the fake, as a git diff against the spec's base, and SHA256
 	// its hash: what a locker who accepts the fake names.
@@ -464,8 +465,9 @@ func (b *board) before(spec dataapi.Doc) []dataapi.Doc {
 	return out
 }
 
-// gotPast says a fake got past its spec's must-pass tests: it passed every
-// gate, or only tests outside mustPass caught it.
+// gotPast says a fake got past its spec's must-pass tests, at least once: it
+// passed every gate, or only tests outside mustPass caught it, or only a
+// second run did.
 func gotPast(f problems.FakeCheck) bool {
 	return !f.Untested && (!f.Caught || f.Gate == problems.GateKeepPassing)
 }
