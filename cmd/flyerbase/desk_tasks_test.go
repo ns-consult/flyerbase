@@ -154,7 +154,9 @@ func TestForecastLine(t *testing.T) {
 		want string
 	}{
 		{desk.Forecast{Done: 4}, ""},
-		{desk.Forecast{Left: 1, Done: 2, Need: 1}, "Forecast: 1 task left; a forecast comes once 1 more is done."},
+		{desk.Forecast{Left: 2, Done: 2, Need: 1}, "Forecast: 2 tasks left; a forecast comes once 1 more is done."},
+		{desk.Forecast{Left: 1, Done: 2, Need: 1}, "Forecast: 1 task left, too few to forecast."},
+		{desk.Forecast{Left: 2, Need: 3}, "Forecast: 2 tasks left, too few to forecast."},
 		{desk.Forecast{Left: 2, Done: 5, TokensLow: 2000, TokensHigh: 1234567}, "Forecast: 2 tasks left, 2,000 to 1,234,567 tokens, from 5 done."},
 		{desk.Forecast{Left: 2, Done: 3, FinishLow: low, FinishHigh: high},
 			"Forecast: 2 tasks left, done between " + localTime(low) + " and " + localTime(high) + ", from 3 done."},

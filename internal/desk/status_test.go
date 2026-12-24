@@ -103,7 +103,7 @@ func (w *world) handInSpent(claims caller.Claims, c Caller, l Lease, pr string, 
 		data["agent"] = c.Agent
 	}
 	w.write(claims, create("handins/"+id, data))
-	if err := w.desk.Finish(context.Background(), c, l.Task, "handed in as handins/"+id, tokens); err != nil {
+	if err := w.desk.Finish(context.Background(), c, l.Task, "first try", tokens); err != nil {
 		w.t.Fatal(err)
 	}
 	return id
@@ -188,7 +188,7 @@ func TestStatus(t *testing.T) {
 	}
 	a := t1.Attempts[0]
 	if a.Holder != "alice" || a.Agent != "cc" || a.Model != "claude-opus-5" || a.Seat != SeatOwn || a.SpecHash != l.SpecHash ||
-		!a.Started.Equal(l.ClaimedAt) || !a.Ended.Equal(w.now()) || a.Outcome != ReasonDone || a.Note != "handed in as handins/"+id {
+		!a.Started.Equal(l.ClaimedAt) || !a.Ended.Equal(w.now()) || a.Outcome != ReasonDone || a.Note != "first try" {
 		t.Fatalf("attempt %+v", a)
 	}
 	// Until the checker verifies it, a hand-in stays with its author, out

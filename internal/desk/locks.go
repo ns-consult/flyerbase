@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -773,6 +774,9 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 		_, err := as.Commit(ctx, writes...)
 		if err == nil {
 			break
+		}
+		if status(err) == http.StatusForbidden {
+			return Confirmed{}, fmt.Errorf("%w: only problem %s's lockers lock its specs, and never a spec that they or their own agent wrote: %w", ErrNotAllowed, problemID, err)
 		}
 		path, _ := conflict(err)
 		i := slices.IndexFunc(writes, func(w dataapi.BatchWrite) bool { return w.Path == path })

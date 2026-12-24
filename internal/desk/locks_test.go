@@ -201,7 +201,8 @@ func TestConfirm(t *testing.T) {
 	// The rules decide who locks: not a member who isn't a locker, not an
 	// agent, not the spec's writer.
 	_, err = confirm(asBob, "bob", yes(t5, t5.TestFiles...))
-	if status(err) != 403 {
+	refused(err, "only problem p1's lockers lock its specs")
+	if !errors.Is(err, ErrNotAllowed) || status(err) != 403 {
 		t.Fatalf("bob locked: %v", err)
 	}
 	_, err = w.desk.Confirm(ctx, as(w.url, house), "", "p1", []Confirmation{yes(t5, t5.TestFiles...)}, "")
