@@ -709,10 +709,10 @@ does.
   on that spec stays off the desk while the hand-in waits for its verdict,
   and for good once it passed; if it failed, the task is offered again.
   Once anyone says a task's spec seems wrong, the task stays off the desk
-  until someone locks a new spec. A task the caller gave up on isn't
-  offered to them again, and no task is offered once its locked spec has
-  had the problem's `maxAttempts` attempts, 5 unless the problem says: it
-  needs a person ([the status feed](#the-status-feed)). Once the problem's
+  until someone locks a new spec. No task is offered once its locked spec
+  has had the problem's `maxAttempts` attempts, 5 unless the problem says:
+  it needs a person ([the status feed](#the-status-feed)). When no task is
+  ready, the desk says what keeps the open ones. Once the problem's
   attempts have spent its `budget`, if its owner set one, no task is
   offered to anyone, and the desk says how much was spent of how much; a
   lease already held runs on, so its holder can finish. The lease and the
@@ -724,12 +724,11 @@ does.
   only grows: one that comes out of order doesn't take back what a later
   heartbeat said. However many heartbeats come, a lease ends 2 hours after
   it was claimed.
-- **Release** gives a task back, with a note and one of these reasons:
-  `spec_seems_wrong`, `needs_other_task`, `too_big`, `out_of_time` or
-  `other`. **Finish** ends the lease when the holder hands in. Both take
-  the tokens the attempt spent, and the release records that count or the
-  last heartbeat's, whichever is more. A count has to be from 0 to a
-  billion.
+- **Release** gives a task back, with a note and a
+  [reason](#giving-a-task-back). **Finish** ends the lease when the holder
+  hands in. Both take the tokens the attempt spent, and the release records
+  that count or the last heartbeat's, whichever is more. A count has to be
+  from 0 to a billion.
 - **Sweep** releases every lapsed lease as `expired`, on a timer, and Next
   lapses a lease before handing its task out again, keeping the tokens its
   last heartbeat said. Every lease ends in a release, so every attempt is
@@ -771,6 +770,24 @@ Objective: Double returns twice its argument.
 ...
 </task-brief nonce="5c0e19a2b7d4f683">
 ```
+
+### Giving a task back
+
+The reason says who gets the task next. A person and all their agents count
+as one here, as they do for the cap on leases:
+
+| Reason | Who is offered the task on the same spec |
+| --- | --- |
+| `spec_seems_wrong` | Nobody. |
+| `too_big` | Others, but not whoever gave it back. |
+| `needs_other_task` | Others at once, and whoever gave it back once another of the problem's tasks has merged since they took it. |
+| `out_of_time`, `other` | Anyone, whoever gave it back included. A lease that lapsed counts the same. |
+
+So one person's agents take over from each other, and the next one reads the
+note. A new locked spec starts afresh. When the desk keeps a task from someone
+and only a person can change that, the task says so in
+[the status feed](#the-status-feed), since that someone may be the only one
+who works on the problem.
 
 ### Connecting an agent
 
@@ -1556,6 +1573,8 @@ task has:
 | `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
+| `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`. |
+| `needs-other-task` | An attempt gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
 | `merge-waiting` | A hand-in passed the checker, and its pull request hasn't merged yet. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
 

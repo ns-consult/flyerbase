@@ -276,11 +276,10 @@ func TestNextHeartbeatRelease(t *testing.T) {
 	if err != nil || h.Data["claimed"] != float64(1) || h.Data["released"] != float64(1) {
 		t.Fatalf("alice's count %v, %v", h.Data, err)
 	}
-	// Alice gave up on t1's spec, so she isn't offered it again; bob holds
-	// t3; nothing is left for her.
+	// Bob holds t3, so t1 is all that is left for alice, who has time again.
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if _, err := w.desk.Next(ctx, alice, "p1"); !errors.Is(err, ErrNoTask) {
-		t.Fatalf("alice's next after giving t1 back: %v", err)
+	if again := w.next(alice); again.Task != "t1" || again.ClaimedAt.Equal(l.ClaimedAt) {
+		t.Fatalf("alice's next after giving t1 back: %+v", again)
 	}
 	if err := w.desk.Finish(ctx, bob, "t3", "pull request 12", 0); err != nil {
 		t.Fatal(err)
@@ -424,9 +423,8 @@ func TestFewestAttemptsFirst(t *testing.T) {
 	}
 }
 
-// Someone saying the spec is wrong takes the task off the desk until a new
-// spec is locked; giving up for another reason only keeps it from that
-// person.
+// Someone saying the spec is wrong takes the task off the desk for everyone
+// until a new spec is locked. TestNextAfterGivingBack has the other reasons.
 func TestSpecSeemsWrong(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()

@@ -177,7 +177,7 @@ type HandinIn struct {
 // ReleaseIn gives a task back.
 type ReleaseIn struct {
 	Task   string `json:"task"`
-	Why    string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other), needs_other_task, too_big, out_of_time or other"`
+	Why    string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it), out_of_time or other (your other agents may take over)"`
 	Note   string `json:"note,omitempty" jsonschema:"what the next person to take the task should know"`
 	Tokens int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on this task, by your own count"`
 }
