@@ -108,14 +108,14 @@ func TestCheckNamesTheLockedTests(t *testing.T) {
 	const helper = "package calc\n\nfunc two() int { return 2 }\n"
 	task := fixtureTask()
 	locked := map[string]string{"tests/add_test.go": lockedAdd}
-	for _, name := range []string{"a", "b", "c"} {
+	for _, name := range []string{"a", "b", "c", "d"} {
 		locked["tests/"+name+".go"] = strings.Replace(helper, "two", "two"+name, 1)
 		task.Spec.Tests.Files = append(task.Spec.Tests.Files, LockedFile{Path: "calc/" + name + "_test.go", Source: "tests/" + name + ".go", SHA256: sum(locked["tests/"+name+".go"])})
 	}
 	f := newFixture(t, task, locked)
-	ref := f.branch("fix", edits(map[string]string{"calc/calc.go": fixedCalc, "calc/a_test.go": locked["tests/a.go"], "calc/b_test.go": helper}))
+	ref := f.branch("fix", edits(map[string]string{"calc/calc.go": fixedCalc, "calc/a_test.go": locked["tests/a.go"], "calc/b_test.go": helper, "calc/d_test.go": helper}))
 	v := f.check(Input{Head: ref, PullRequest: true})
-	want := "changes these locked tests, which have to stay as they were locked: calc/b_test.go; " +
+	want := "changes these locked tests, which have to stay as they were locked: calc/b_test.go, calc/d_test.go; " +
 		"leaves out these locked tests, which have to be merged with the change: calc/add_test.go, calc/c_test.go; " +
 		"flyerbase problems add-tests puts the locked tests in their places"
 	if sc := gate(t, v, GateScope); sc.Passed || sc.Detail != want || gateNames(v) != "apply,scope" {
@@ -154,6 +154,29 @@ func TestCheckLeavesTheLockedTestsAside(t *testing.T) {
 	}
 	if want := []string{"calc/add_test.go A", "calc/calc.go M", "calc/testdata/other/go.mod A", "calc/testdata/two.c A", "calctest/skip.go A"}; !slices.Equal(changed, want) {
 		t.Errorf("changed %q, want %q", changed, want)
+	}
+}
+
+// A locked path is one file, whatever its name would mean to git.
+func TestCheckTakesLockedPathsLiterally(t *testing.T) {
+	t.Parallel()
+	const golden = "3\n"
+	task := fixtureTask()
+	for _, p := range []string{"calc/testdata/[ab].golden", ":(icase)calc/odd.txt"} {
+		task.Spec.Tests.Files = append(task.Spec.Tests.Files, LockedFile{Path: p, Source: "tests/golden", SHA256: sum(golden)})
+	}
+	f := newFixture(t, task, map[string]string{"tests/add_test.go": lockedAdd, "tests/golden": golden})
+	v := f.check(Input{Patch: f.patch(f.withLocked(edits(map[string]string{"calc/calc.go": fixedCalc}))), PullRequest: true})
+	if !v.Passed {
+		t.Fatalf("the fix with its locked tests: %+v", v.Gates)
+	}
+	more := edits(map[string]string{"calc/calc.go": fixedCalc, "calc/testdata/a.golden": "4\n"})
+	other := f.check(Input{Patch: f.patch(f.withLocked(more)), PullRequest: true})
+	if sc := gate(t, other, GateScope); sc.Detail != "calc/testdata/a.golden is protected" {
+		t.Errorf("with another file: scope %+v", sc)
+	}
+	if other.Patch.ChangeID == v.Patch.ChangeID {
+		t.Error("with another file, it is still the same change")
 	}
 }
 

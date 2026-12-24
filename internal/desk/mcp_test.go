@@ -125,7 +125,8 @@ func TestMCPToolList(t *testing.T) {
 			t.Errorf("%s: listed %v, read-only %v; want read-only %v", name, ok, r, ro)
 		}
 	}
-	if in := cs.InitializeResult().Instructions; !strings.Contains(in, "lapses after 5m0s") || !strings.Contains(in, "spent its token budget") {
+	if in := cs.InitializeResult().Instructions; !strings.Contains(in, "lapses after 5m0s") || !strings.Contains(in, "spent its token budget") ||
+		!strings.Contains(in, "commit its locked tests along, at the paths it gives them") {
 		t.Errorf("instructions: %s", in)
 	}
 }

@@ -641,6 +641,21 @@ func TestCheckerWithoutAHoldout(t *testing.T) {
 	}
 }
 
+// A pull request without the locked tests would finish its task and leave
+// nothing in the repository that keeps it finished, so it fails.
+func TestCheckerWantsTheLockedTests(t *testing.T) {
+	w := newWorld(t, map[int]string{1: rightDouble})
+	onPull(t, w.remote, 1, "calc/double_test.go", "")
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+	w.once(1)
+	v := w.get("verdicts/h1")
+	passed, detail := checks(t, v)
+	if want := "leaves out these locked tests, which have to be merged with the change: calc/double_test.go;"; v["outcome"] != "fail" ||
+		len(passed) != 2 || passed["scope"] || !strings.HasPrefix(detail["scope"], want) {
+		t.Fatalf("h1's verdict %v", v)
+	}
+}
+
 // Only the runs of the spec's own holdout take its slots, and a slot
 // someone else's run already holds fails the record, to be tried again,
 // rather than passing for a verdict another checker wrote.

@@ -187,18 +187,23 @@ func TestProblemsAddTestsCmd(t *testing.T) {
 		t.Fatalf("with the tests: %v, %q", err, summary)
 	}
 
-	// A task that only runs tests the repository has already.
 	b, err := os.ReadFile(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before, rest, _ := strings.Cut(string(b), "    files:\n")
-	_, after, _ := strings.Cut(rest, "    mustPass:\n")
-	if err := os.WriteFile(spec, []byte(before+"    mustPass:\n"+after), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, _, err := run("add-tests"); err != nil || out != "The task locks no test files, so there is nothing to add.\n" {
-		t.Errorf("a task without locked files: %v, %q", err, out)
+	file, after, _ := strings.Cut(rest, "    mustPass:\n")
+	for _, c := range []struct{ name, files, want string }{
+		{"two locked files", "    files:\n" + file + strings.Replace(file, "calc/double_test.go", "calc/more_test.go", 1),
+			"The locked tests are in their places. Commit them with your change, as they are:\n  calc/double_test.go\n  calc/more_test.go\n"},
+		{"only tests the repository has already", "", "The task locks no test files, so there is nothing to add.\n"},
+	} {
+		if err := os.WriteFile(spec, []byte(before+c.files+"    mustPass:\n"+after), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, _, err := run("add-tests"); err != nil || out != c.want {
+			t.Errorf("%s: %v, %q", c.name, err, out)
+		}
 	}
 }
 

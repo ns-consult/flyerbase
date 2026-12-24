@@ -40,11 +40,14 @@ func pipes(line string) int {
 }
 
 func TestMarkdown(t *testing.T) {
-	md := Markdown(failedVerdict())
+	v := failedVerdict()
+	v.Gates[1].Detail = "leaves out a|b"
+	md := Markdown(v)
 	for _, want := range []string{
 		"### Hand-in for `fix-add` failed",
 		"Base `0123456789ab`, patch `abababababab`, spec `cdcdcdcdcdcd`, checked by the `ci` runner with `go1.26.0`.",
 		"| apply | ✅ passed |",
+		"| scope | ✅ passed: `leaves out a\\|b` |",
 		"| must-pass | ❌ `TestAdd/negative failed` |",
 		"| `./calc` | `TestAdd` | ✅ `pass` | 0.01s |",
 		"| `./calc` | `TestAdd/negative` | ❌ `fail` | 0.02s |",
@@ -60,7 +63,7 @@ func TestMarkdown(t *testing.T) {
 		t.Errorf("a passing test's output is shown:\n%s", md)
 	}
 
-	v := failedVerdict()
+	v = failedVerdict()
 	v.Gates[2].Passed, v.Passed, v.Tests = true, true, v.Tests[:1]
 	if md := Markdown(v); !strings.Contains(md, "### Hand-in for `fix-add` passed") || strings.Contains(md, "<details>") {
 		t.Errorf("passing summary:\n%s", md)
