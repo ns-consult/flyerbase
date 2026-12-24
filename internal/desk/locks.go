@@ -375,6 +375,8 @@ type board struct {
 	// lockAfter is the most attacks on a task's tests before the problem's
 	// rules lock them, or 0 where only people do.
 	lockAfter int
+	// branch is what the problem's branch holds, if it has one.
+	branch *Branch
 	// attackers are the agents on a spec's tests right now, by its id. Only
 	// the status feed fills them in.
 	attackers map[string][]presence
@@ -439,6 +441,9 @@ func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	}
 	for _, a := range attacks {
 		b.attacks[str(a.Data, "spec")] = append(b.attacks[str(a.Data, "spec")], a)
+	}
+	if b.branch, err = d.onBranch(ctx, p); err != nil {
+		return nil, err
 	}
 	return b, nil
 }

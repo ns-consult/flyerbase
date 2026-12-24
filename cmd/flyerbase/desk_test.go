@@ -113,6 +113,9 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		if in.Files {
 			out.Files = briefFiles(in.Problem)
 		}
+		if in.Problem == "collected" {
+			out.Branch = "beta"
+		}
 		return nil, out, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.NextIn) (*mcp.CallToolResult, desk.NextOut, error) {
@@ -129,6 +132,9 @@ func newDeskWorld(t *testing.T) *deskWorld {
 			Brief: "the brief", Then: "heartbeat, then hand in"}
 		if in.Files {
 			out.Files = briefFiles(in.Problem)
+		}
+		if in.Problem == "collected" {
+			out.Branch = "team/beta"
 		}
 		return nil, out, nil
 	})
@@ -161,6 +167,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.summaryTool(srv)
 	for _, s := range []*mcp.Server{srv, people} {
 		w.statusTool(s)
+		w.changesTool(s)
 		w.publishTool(s)
 	}
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
@@ -574,12 +581,13 @@ func TestDeskBriefAndNextWriteTheSpec(t *testing.T) {
 		return got
 	}
 	want := map[string]string{"task.yaml": cliSpec(), "tests/double_test.go": cliLockedTest}
-	check := func(dir string) string {
+	checkOn := func(dir, branch string) string {
 		spec := filepath.Join(dir, "task.yaml")
 		return "\nWrote the spec file and its locked tests to " + dir + ". Put the tests in their places in the repository, and commit them with your change as they are:\n" +
 			"  flyerbase problems add-tests -spec " + spec + "\nCheck your hand-in with:\n" +
-			"  flyerbase problems check -spec " + spec + " -base origin/main -head HEAD\n"
+			"  flyerbase problems check -spec " + spec + " -base origin/" + branch + " -head HEAD\n"
 	}
+	check := func(dir string) string { return checkOn(dir, "main") }
 
 	dir := filepath.Join(t.TempDir(), "t1")
 	out := w.must("brief", "-problem", "pilot", "-task", "t1", "-dir", dir)
@@ -615,6 +623,14 @@ func TestDeskBriefAndNextWriteTheSpec(t *testing.T) {
 	}
 	if !strings.HasPrefix(out, "You hold task t1 of problem pilot.") || !strings.HasSuffix(out, "heartbeat, then hand in\n\nThis keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task t1 -keep -config '"+w.config+"'\n"+check(dir)) {
 		t.Fatalf("next -dir printed %q", out)
+	}
+
+	// Where the problem's work collects on a branch, the check is against it.
+	for branch, args := range map[string][]string{"beta": {"brief", "-problem", "collected", "-task", "t1"}, "team/beta": {"next", "-problem", "collected"}} {
+		dir := filepath.Join(t.TempDir(), "collected")
+		if out := w.must(append(args, "-dir", dir)...); !strings.HasSuffix(out, checkOn(dir, branch)) {
+			t.Fatalf("%v -dir printed %q, want a check against %s", args, out, branch)
+		}
 	}
 
 	// As JSON, the files come with the answer and nothing else is printed.

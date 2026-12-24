@@ -151,6 +151,10 @@ func TestBoardSaysWhatWasAccepted(t *testing.T) {
 			" shows, then merge it. If it only suits the tests, turn it down: flyerbase desk reject -problem p1 -task t2 -why REASON" {
 		t.Fatalf("t2 needs %+v, with %+v", ts.Attention, ts.Gap)
 	}
+	// So does the list of what a release would bring.
+	if got := w.changes(asOlivia, "olivia").Changes; len(got) != 1 || got[0].Handin != id || !reflect.DeepEqual(got[0].Gap, &gap) {
+		t.Fatalf("a release would bring %+v", got)
+	}
 }
 
 // A lock's fakes have no names while the board can't read its card, even if
@@ -167,7 +171,7 @@ func TestGapWithoutItsCard(t *testing.T) {
 	if want := (Gap{By: "olivia", Why: "w", Card: "gone", Fakes: []PassingFake{{Patch: sum("a")}, {Patch: sum("b")}}}); g == nil || !reflect.DeepEqual(*g, want) {
 		t.Fatalf("%+v, want %+v", g, want)
 	}
-	a := toMerge(TaskStatus{Gap: g}, "p1", nil, nil)
+	a := toMerge(TaskStatus{Gap: g, passing: &dataapi.Doc{Path: "handins/h1"}}, "p1")
 	if want := "(" + sum("a")[:12] + ", " + sum("b")[:12] + ")"; !strings.Contains(a[0].Detail, want) {
 		t.Fatalf("%q doesn't say %q", a[0].Detail, want)
 	}

@@ -32,6 +32,10 @@ type Feed struct {
 	// each. It says there when one was last seen: here that would be a change
 	// every few minutes for each that waits.
 	Agents map[string]FeedAgent `json:"agents,omitempty"`
+	// Branch is the newest commit of the problem's branch that the checker has
+	// read, if it has one: what the next release would bring (Changes) may be
+	// another whenever it moves.
+	Branch string `json:"branch,omitempty"`
 	// Checking is what the checker is on right now, if it is on anything of
 	// this problem's.
 	Checking *Checking `json:"checking,omitempty"`
@@ -50,6 +54,9 @@ type FeedTask struct {
 	At time.Time `json:"at,omitzero"`
 	// Attention are the reasons it needs a person, as in the status feed.
 	Attention []string `json:"attention,omitempty"`
+	// Released says that a release took its work to the main branch, where the
+	// problem's hand-ins collect on another one first.
+	Released bool `json:"released,omitempty"`
 }
 
 // FeedAgent is an agent in the live feed, with what it does now, as
@@ -175,7 +182,7 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 
 // next is t once its task stands where ts says.
 func (t FeedTask) next(ts TaskStatus) FeedTask {
-	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at}
+	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at, Released: ts.Released != nil}
 	for _, a := range ts.Attention {
 		n.Attention = append(n.Attention, a.Reason)
 	}
@@ -277,15 +284,23 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	if len(agents) > 0 {
 		w.Data["agents"] = agents
 	}
+	var branch string
+	if b.branch != nil {
+		branch = b.branch.Commit
+		w.Data["branch"] = branch
+	}
 	if i < 0 {
 		w.Data["problem"] = problemID
 	} else {
 		checked = checked && was.Checking != nil
-		if sameJSON(was.Tasks, now) && sameJSON(was.Agents, agents) && !checked {
+		if sameJSON(was.Tasks, now) && sameJSON(was.Agents, agents) && was.Branch == branch && !checked {
 			return nil
 		}
 		// What the mask names and the data doesn't have goes.
 		w.Op, w.UpdateMask, w.IfVersion = "update", []string{"tasks", "agents"}, &docs[i].Version
+		if was.Branch != branch {
+			w.UpdateMask = append(w.UpdateMask, "branch")
+		}
 		if checked {
 			w.UpdateMask = append(w.UpdateMask, "checking")
 		}

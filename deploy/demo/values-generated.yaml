@@ -5,6 +5,10 @@ data:
       purpose:
       - shared-problems
       sensitivity: internal
+    branches:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     cards:
       purpose:
       - shared-problems
@@ -328,6 +332,7 @@ data:
     }
   types:
     attacks: Attack
+    branches: Branch
     cards: Card
     feeds: Feed
     handins: Handin
@@ -783,6 +788,67 @@ rules:
       when {
         resource.problem has visibility && resource.problem.visibility == "public"
       };
+    branches.cedar: |
+      // Branches: what the branch holds that a problem's hand-ins collect on before a
+      // release, in one document per problem (issue #669). The checker reads it from
+      // the repository and writes it down here, so that the desk, which has no access
+      // to the repository, can say what the next release would bring.
+
+      @id("branch-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Branch
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-branch")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Branch
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("branch-checker-write")
+      permit (
+        principal is Workload,
+        action in [Action::"create", Action::"update"],
+        resource is Branch
+      )
+      when { principal.roles.contains("checker") };
+
+      @id("branch-checker-only")
+      forbid (
+        principal,
+        action in [Action::"create", Action::"update", Action::"delete"],
+        resource is Branch
+      )
+      unless { principal is Workload && principal.roles.contains("checker") };
+
+      // It stays its problem's.
+      @id("branch-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Branch
+      )
+      unless { context has updateMask && ["branch", "commit", "into", "changes", "at"].containsAll(context.updateMask) };
+
+      // Anyone reads a public problem's: it names only hand-ins that passed.
+      @id("public-read-branch")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Branch
+      )
+      when { resource.problem has visibility && resource.problem.visibility == "public" };
     cards.cedar: |
       // Cards: the checker's lock card for one spec version (issue #344): what
       // the spec check found, the fakes it ran and the risk. Only the checker
@@ -854,8 +920,9 @@ rules:
       // Feeds: where each of a problem's tasks stands and what each of its agents
       // does, in one document per problem that screens listen to (issue #364). The
       // desk and the checker write it after they move a task, the desk when an agent
-      // starts or stops something, and the checker as it gets on with a check. Whoever reads the problem reads it: it says only what the status
-      // feed says to all of them, so it never holds a hand-in or a verdict.
+      // starts or stops something, and the checker as it gets on with a check. Whoever
+      // reads the problem reads it: it says only what the status feed says to all of
+      // them, so it never holds a hand-in or a verdict.
 
       @id("feed-read")
       permit (
@@ -904,7 +971,7 @@ rules:
         action == Action::"update",
         resource is Feed
       )
-      unless { context has updateMask && ["tasks", "agents", "checking"].containsAll(context.updateMask) };
+      unless { context has updateMask && ["tasks", "agents", "checking", "branch"].containsAll(context.updateMask) };
 
       // Anyone follows a public problem's feed, signed in or not.
       @id("public-read-feed")
@@ -1541,8 +1608,8 @@ rules:
       };
 
       // The owner edits who takes part, the lease and attempt limits, the token
-      // budget, whether its rules lock tests without a person, and who may read
-      // the problem, never the owner.
+      // budget, whether its rules lock tests without a person, the branch that its
+      // hand-ins collect on, and who may read the problem, never the owner.
       @id("problem-update-owner")
       permit (
         principal is User,
@@ -1560,7 +1627,7 @@ rules:
       unless {
         context has updateMask &&
         ["title", "description", "members", "lockers", "houseAgents", "maxLeases", "maxAttempts", "budget", "lockAfterAttacks",
-         "visibility"]
+         "branch", "visibility"]
           .containsAll(context.updateMask)
       };
 
@@ -1608,7 +1675,8 @@ rules:
       // request may find that it suits the tests and doesn't do what the task
       // asks for. This is where they say so, and why, and the desk hands the task
       // out again. When its work merged and was reverted, the checker does, and
-      // also when it can't merge any more (issue #646).
+      // also when it can't merge any more (issue #646), or breaks something on the
+      // branch that the problem's work collects on (issue #669).
 
       @id("rejection-read")
       permit (
@@ -1634,7 +1702,8 @@ rules:
 
       // The problem's owner and its lockers turn a hand-in down, in their own
       // name. It passed the checker, and its task isn't done yet: work that has
-      // merged is taken back by reverting it.
+      // merged is taken back by reverting it. Where the problem's work collects on a
+      // branch of its own, they can until a release took it from there.
       @id("rejection-create")
       permit (
         principal is User,
@@ -1643,13 +1712,14 @@ rules:
       )
       when {
         resource has by && resource.by == principal && !(resource has commit) &&
-        !(resource has conflictsWith) &&
+        !(resource has conflictsWith) && !(resource has broke) &&
         (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
         resource.handin.specHash == resource.specHash &&
         resource.handin has verified && resource.handin.verified &&
-        resource.task.status == "open" &&
+        (resource.task.status == "open" ||
+         (resource.task.status == "done" && resource.problem has branch && !(resource.task has released))) &&
         resource.reason != ""
       };
 
@@ -1665,7 +1735,7 @@ rules:
       when {
         principal.roles.contains("checker") &&
         resource has commit && resource.commit != "" && !(resource has by) &&
-        !(resource has conflictsWith) &&
+        !(resource has conflictsWith) && !(resource has broke) &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
         resource.handin.specHash == resource.specHash &&
@@ -1676,7 +1746,8 @@ rules:
 
       // And one for a hand-in whose pull request no longer merges, because the
       // branch has changed since. It names the branch's commit, and nobody. One
-      // whose task is done or closed needs none.
+      // whose task is done or closed needs none, unless its work is on the problem's
+      // branch and no release has taken it from there.
       @id("rejection-create-conflicts")
       permit (
         principal is Workload,
@@ -1686,12 +1757,33 @@ rules:
       when {
         principal.roles.contains("checker") &&
         resource has conflictsWith && resource.conflictsWith != "" &&
-        !(resource has by) && !(resource has commit) &&
+        !(resource has by) && !(resource has commit) && !(resource has broke) &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
         resource.handin.specHash == resource.specHash &&
         resource.handin has verified && resource.handin.verified &&
-        resource.task.status == "open" &&
+        (resource.task.status == "open" ||
+         (resource.task.status == "done" && resource.problem has branch && !(resource.task has released))) &&
+        resource.reason != ""
+      };
+
+      // And one for a hand-in with which the problem's branch fails its own checks,
+      // though it merges (issue #669). It names those that fail, and nobody.
+      @id("rejection-create-broke")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Rejection
+      )
+      when {
+        principal.roles.contains("checker") &&
+        resource has broke && !(resource has by) && !(resource has commit) && !(resource has conflictsWith) &&
+        resource.problem has branch &&
+        resource.handin.problem == resource.problem &&
+        resource.handin.task == resource.task &&
+        resource.handin.specHash == resource.specHash &&
+        resource.handin has verified && resource.handin.verified &&
+        resource.task.status != "closed" && !(resource.task has released) &&
         resource.reason != ""
       };
 
@@ -1814,6 +1906,10 @@ rules:
         topic?: String
       };
 
+      entity Branch in Collection {
+        problem: Problem
+      };
+
       entity Card in Collection {
         acceptable?: Set<String>,
         hash: String,
@@ -1909,6 +2005,7 @@ rules:
       };
 
       entity Problem in Collection {
+        branch?: String,
         houseAgents: Set<Agent>,
         lockAfterAttacks?: Long,
         lockers: Set<User>,
@@ -1925,6 +2022,7 @@ rules:
       };
 
       entity Rejection in Collection {
+        broke?: Set<String>,
         by?: User,
         commit?: String,
         conflictsWith?: String,
@@ -1967,6 +2065,7 @@ rules:
         contentHash: String,
         lead?: Agent,
         problem: Problem,
+        released?: String,
         status: String,
         title: String
       };
@@ -1996,25 +2095,25 @@ rules:
 
       action create appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action delete appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action get appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action list appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
@@ -2056,7 +2155,7 @@ rules:
 
       action update appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
@@ -2292,7 +2391,26 @@ rules:
         action == Action::"update",
         resource is Task
       )
-      unless { context has updateMask && ["title", "status"].containsAll(context.updateMask) };
+      unless { context has updateMask && ["title", "status", "released", "releasedAt"].containsAll(context.updateMask) };
+
+      // Only the checker says in which commit of the main branch a task's work went
+      // out, since it looks for it there (issue #671).
+      @id("task-released")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Task
+      )
+      when { context has updateMask && context.updateMask.containsAny(["released", "releasedAt"]) }
+      unless { principal is Workload && principal.roles.contains("checker") };
+
+      @id("task-create-unreleased")
+      forbid (
+        principal,
+        action == Action::"create",
+        resource is Task
+      )
+      when { resource has released };
 
       // Anyone reads a public problem's tasks.
       @id("public-read-task")

@@ -84,20 +84,37 @@ func (d *deskCLI) reject(args []string) error {
 	if *asJSON {
 		return d.printJSON(out)
 	}
-	next := fmt.Sprintf("Task %s goes back to the agents, and the next one reads why.", name)
-	if a.Rejected != nil {
-		next = fmt.Sprintf("Task %s was back with the agents already. The next one reads why, instead of starting from it.", name)
-	} else if n := len(waiting) - 1; n > 0 {
-		next = fmt.Sprintf("Task %s has %d more %s that passed, so it still waits for a merge.", name, n, plural(n, "hand-in", "hand-ins"))
-	}
-	_, err = fmt.Fprintf(d.stdout, "Turned down. %s\nThe desk doesn't close pull requests, and merging this one would still finish the task, so close it: %s\n",
-		next, printable(out.Patch, false))
+	_, err = fmt.Fprintf(d.stdout, "Turned down. %s\n", afterNo(ts, a, len(waiting)-1, printable(st.Branch, false), printable(out.Patch, false)))
 	return err
 }
 
+// afterNo says what becomes of a task once its hand-in a is turned down, of
+// more hand-ins that passed besides, and of its pull request. The problem's
+// work collects on branch, or on the main one when that is empty.
+func afterNo(ts desk.TaskStatus, a desk.Attempt, more int, branch, pull string) string {
+	next, name := "", printable(ts.Task, false)
+	switch {
+	case a.Rejected != nil:
+		next = fmt.Sprintf("Task %s was back with the agents already. The next one reads why, instead of starting from it.", name)
+	case more > 0 && branch != "":
+		next = fmt.Sprintf("Task %s has %d more %s that passed, so it goes on %s next.", name, more, plural(more, "hand-in", "hand-ins"), branch)
+	case more > 0:
+		next = fmt.Sprintf("Task %s has %d more %s that passed, so it still waits for a merge.", name, more, plural(more, "hand-in", "hand-ins"))
+	case ts.State == desk.StateMerged:
+		next = fmt.Sprintf("Task %s goes back to the agents once %s is built again without this change, and the next one reads why.", name, branch)
+	default:
+		next = fmt.Sprintf("Task %s goes back to the agents, and the next one reads why.", name)
+	}
+	if branch != "" {
+		return next + "\nThe desk doesn't close pull requests, so close this one: " + pull
+	}
+	return next + "\nThe desk doesn't close pull requests, and merging this one would still finish the task, so close it: " + pull
+}
+
 // waitingHandins finds a task in a problem's status, and its hand-ins that
-// have passed and wait for a person to merge them or turn them down. If its
-// next try starts from one that no longer merges, it is that one instead.
+// have passed and wait for a person to merge or release them, or to turn them
+// down. If its next try starts from one that no longer fits in, it is that one
+// instead.
 func waitingHandins(st desk.Status, task string) (desk.TaskStatus, []desk.Attempt, error) {
 	for _, ts := range st.Tasks {
 		if ts.Task != task {
@@ -105,7 +122,8 @@ func waitingHandins(st desk.Status, task string) (desk.TaskStatus, []desk.Attemp
 		}
 		var waiting []desk.Attempt
 		for _, a := range ts.Attempts {
-			counts := ts.State == desk.StateVerified && a.Verified && a.Rejected == nil && a.SpecHash == ts.SpecHash
+			waits := ts.State == desk.StateVerified || ts.State == desk.StateMerged && st.Branch != "" && ts.Released == nil
+			counts := waits && a.Verified && a.Rejected == nil && a.SpecHash == ts.SpecHash
 			if counts || ts.StartsFrom != "" && a.Handin == ts.StartsFrom {
 				waiting = append(waiting, a)
 			}
@@ -150,8 +168,8 @@ func madeBy(a desk.Attempt) string {
 }
 
 // turnedDownLines say which hand-ins on a task's locked spec people turned
-// down after they had passed, or were merged and reverted, or stopped
-// merging, and why, until the task is done.
+// down after they had passed, or were merged and reverted, or stopped merging,
+// or broke something on the problem's branch, and why, until the task is done.
 func turnedDownLines(ts desk.TaskStatus) []string {
 	if ts.State == desk.StateMerged || ts.State == desk.StateClosed {
 		return nil
@@ -163,10 +181,12 @@ func turnedDownLines(ts desk.TaskStatus) []string {
 			switch {
 			case r.Commit != "":
 				who = "reverted in " + r.Commit[:min(len(r.Commit), 12)]
-			case r.ConflictsWith != "" && a.Handin != ts.StartsFrom:
+			case (r.ConflictsWith != "" || len(r.Broke) > 0) && a.Handin != ts.StartsFrom:
 				continue // something came of it since
 			case r.ConflictsWith != "":
 				who = "stopped merging"
+			case len(r.Broke) > 0:
+				who = "broke " + strings.Join(r.Broke, ", ")
 			}
 			out = append(out, "  "+printable(ts.Task, false)+"  "+printable(a.Patch, false),
 				"      "+printable(who, false)+": "+strings.ReplaceAll(printable(r.Reason, true), "\n", "\n        "))

@@ -14,8 +14,8 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 
 | Collection | Entity | What it is | Who writes it |
 |---|---|---|---|
-| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease and attempt limits, token budget, whether its rules lock tests without a person, visibility, and the repository its hand-ins are pull requests on | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
-| `tasks` | `Task` | One small, checkable piece, with the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status` |
+| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease and attempt limits, token budget, whether its rules lock tests without a person, visibility, the repository its hand-ins are pull requests on, and the branch of it that they collect on before a release, if any | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
+| `tasks` | `Task` | One small, checkable piece, with the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status`, and the checker alone `released`, the main branch's commit that a release took its work there with |
 | `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests, the file's hash and the model its drafting agent ran | A member or an agent, which names itself and its model. Create-only |
 | `attacks` | `Attack` | A lock assistant's attack on one spec version: its fakes, the tests it flags and its rating of the risk, as JSON with its hash | The desk only, for an assistant that didn't draft the spec, act for its writer or lead its task. Create-only |
 | `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk, the locked test files and the fakes a locker may accept, with the card's JSON and its hash | The checker only. Create-only |
@@ -25,10 +25,11 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
 | `summaries` | `Summary` | Where a problem stands, in a few sentences from one of its house agents, with which agent and when | The desk only, for an agent the problem names as a house agent. Create-only |
 | `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, and what each of its agents does, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task, and the desk when an agent starts or stops something |
+| `branches` | `Branch` | What the branch holds that a problem's hand-ins collect on: its newest commit, the main branch's commit that it is built on, and the hand-ins on it, in order (id = the problem's id) | The checker only, which reads it from the repository |
 | `presence` | `Presence` | What one of a problem's agents last did at the desk, until when it says that it will wait, and when it was last there | The desk only |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
-| `rejections` | `Rejection` | Why a hand-in that passed doesn't count any more (id = the hand-in's id): a person's no after a review of its pull request, or the commit that reverted it once it had merged. The one that it conflicts with instead of merging has the id `{hand-in}-conflict` | The problem's owner or a locker, while the task is open, or the checker for a revert or a conflict. Create-only |
+| `rejections` | `Rejection` | Why a hand-in that passed doesn't count any more (id = the hand-in's id): a person's no after a review of its pull request, or the commit that reverted it once it had merged. The one that it conflicts with instead of merging has the id `{hand-in}-conflict`, and the checks of the problem's branch that fail with it `{hand-in}-broke` | The problem's owner or a locker, while the task is open or its work on the problem's branch, or the checker for the rest. Create-only |
 | `holdouts` | `Holdout` | A task's hidden tests: the holdout file, its test sources and the file's hash, which a spec pins | The problem's owner or a locker, or their own agent. Create-only |
 | `holdoutRuns` | `HoldoutRun` | What a holdout's hidden tests made of one hand-in, in one of the holdout's three slots (id `{task}-{hash}-{n}`) | The checker only, with the hand-in's verdict. Create-only |
 
@@ -42,8 +43,8 @@ cannot be edited, because a changed spec is a new spec with no lock.
 
 - **Anyone reads a public problem; the same people write it.** A problem
   with `visibility: public` can be read by anyone, signed in or not: the
-  problem, its tasks, specs, locks, leases, releases, summaries and live
-  feed, its verified hand-ins, their passing verdicts and why one doesn't count
+  problem, its tasks, specs, locks, leases, releases, summaries, live
+  feed and branch, its verified hand-ins, their passing verdicts and why one doesn't count
   any more (issue #375). Unverified hand-ins, failing verdicts and holder
   counts stay where they were. Visibility never widens who writes: tasks
   still need the owner, specs and hand-ins a member or house agent, locks a
@@ -92,10 +93,18 @@ cannot be edited, because a changed spec is a new spec with no lock.
   locker writes the rejection as themselves, never an agent for them. It names
   a hand-in that the checker marked `verified`, with its task and spec, while
   the task is open, and says why. Only the checker writes one for merged work
-  that was reverted, which names the `commit` that did it and no person, and one
+  that was reverted, which names the `commit` that did it and no person, one
   for a pull request that no longer merges, while its task is open, which names
-  the branch's commit (`conflictsWith`, issue #646). Nobody changes or deletes
-  one.
+  the branch's commit (`conflictsWith`, issue #646), and one for work with which
+  the problem's branch fails its own checks, which names those (`broke`, issue
+  #669). Nobody changes or deletes one.
+- **What is on a problem's branch can still be turned down** (issue #671). Where
+  the problem names a `branch`, its task is done once its work is there, and a
+  person's no, a conflict or a broken check still counts until the task says
+  that it is `released`. Only the checker says that, so nobody can put work out
+  of reach by calling it released.
+- **Only the repository says what a branch holds.** The checker reads it there and
+  writes `branches` down, and nobody else does, the desk and the owner included.
 - **Nobody attacks their own side's spec** (issue #344). Only the desk records
   a lock assistant's attack, on the spec it names at that spec's hash, and
   never one by the agent that drafted the spec, by an agent acting for the
@@ -125,7 +134,8 @@ cannot be edited, because a changed spec is a new spec with no lock.
   document is one document that everyone who reads the problem can listen to,
   so the desk and the checker put in it only what all of them may see: no
   hand-in, pull request or verdict. Only those two write it, and an update
-  changes nothing but its tasks, its agents and what the checker is on.
+  changes nothing but its tasks, its agents, its branch's newest commit and what
+  the checker is on.
 - **No agent says where it is itself** (issue #661). The desk notes in
   `presence` what each agent last asked it for, and nobody else writes there,
   so the board can't be told that an agent is at work when it isn't. Whoever

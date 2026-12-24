@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// collectedTasks are the tasks of the stand-in desk's problem collected, whose
+// work collects on a branch: c1 passed and isn't on it yet, c2 is on it, c3 is
+// released, and c4 broke something.
+func collectedTasks() []desk.TaskStatus {
+	at := func(id string, no *desk.Rejected) desk.Attempt {
+		return desk.Attempt{Holder: "alice", Seat: desk.SeatOwn, Outcome: desk.ReasonDone, SpecHash: "new", Handin: "h" + id,
+			Patch: "https://github.com/o/r/pull/" + id, Verdict: "pass", Verified: true, Rejected: no}
+	}
+	return []desk.TaskStatus{
+		{Task: "c1", Title: "One", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{at("1", nil)}},
+		{Task: "c2", Title: "Two", State: desk.StateMerged, SpecHash: "new", Attempts: []desk.Attempt{at("2", nil)}},
+		{Task: "c3", Title: "Three", State: desk.StateMerged, SpecHash: "new", Attempts: []desk.Attempt{at("3", nil)}, Released: &desk.Released{Commit: "5762dea0c1b2"}},
+		{Task: "c4", Title: "Four", State: desk.StateOpen, SpecHash: "new", StartsFrom: "h4", Attempts: []desk.Attempt{
+			at("5", &desk.Rejected{Broke: []string{"TestOlder"}, Reason: "An earlier one."}),
+			at("4", &desk.Rejected{Broke: []string{"TestSignIn", "e2e\x1b"}, Reason: "With it on beta,\ntwo checks fail."})}},
+	}
+}
+
+// changesTool gives a stand-in desk server desk_changes.
+func (w *deskWorld) changesTool(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolChanges}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ProblemIn) (*mcp.CallToolResult, desk.Changes, error) {
+		w.record(req, desk.ToolChanges, in)
+		at := time.Date(2026, 12, 24, 12, 30, 0, 0, time.UTC)
+		out := desk.Changes{Problem: in.Problem, Title: "Flyerbase \x1b[2Jroadmap", Changes: []desk.Change{}, At: at}
+		full := desk.Change{Task: "c2", Title: "Two \x1b[2J", Objective: "Say what\n\x1b[2Jcame out.\n", DoneWhen: []string{"It is\n  said.", "It is true."}, Handin: "h2",
+			Pull: "https://github.com/o/r/pull/2", Head: "c0de", Base: "ba5e", PassedAt: at.Add(-90 * time.Minute),
+			By: desk.Maker{Holder: "alice", Agent: "client:claude-code:alice", Model: "claude-opus-5-5", Seat: desk.SeatOwn}, OnBranch: true, Needs: []string{"c0", "c1"},
+			Tests: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDouble", "TestHalf"}}, {Package: "./say", Tests: []string{"TestSay"}}},
+			Gap:   &desk.Gap{Why: "a review sees it", Fakes: []desk.PassingFake{{Name: "stub"}, {Patch: strings.Repeat("ab", 32)}}}, Coverage: &problems.Coverage{Statements: 4, Run: 3},
+			ReadFirst: placesToRead("calc.go", 7)}
+		bare := desk.Change{Task: "c1", Title: "One", Pull: "https://github.com/o/r/pull/1", PassedAt: at, By: desk.Maker{Holder: "agent:house", Seat: desk.SeatHouse}}
+		switch in.Problem {
+		case "collected":
+			out.Branch, out.Changes = "beta", []desk.Change{full, bare}
+			out.Last = &desk.LastRelease{Commit: "5762dea0c1b2", At: at.Add(-time.Hour), Tasks: []string{"c3", "c9\x1b"}}
+		case "late":
+			out.Branch, out.Changes = "beta", []desk.Change{bare}
+		case "all":
+			bare.OnBranch = true
+			out.Branch, out.Changes = "beta", []desk.Change{bare}
+		case "reviewed":
+			out.Changes = []desk.Change{bare, bare}
+		}
+		return nil, out, nil
+	})
+}
+
+// changes says what passed and isn't on the main branch, with all that a
+// person needs to decide about each: to an agent, or to a guest.
+func TestDeskChanges(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	out := w.must("changes", "-problem", "collected")
+	if c := w.lastCall(); c.tool != desk.ToolChanges || c.who != w.saved().Agent || c.in != (desk.ProblemIn{Problem: "collected"}) {
+		t.Fatalf("call %+v", c)
+	}
+	released := time.Date(2026, 12, 24, 11, 30, 0, 0, time.UTC).Local().Format(time.RFC3339)
+	covered := problems.Coverage{Statements: 4, Run: 3}
+	if want := "Problem collected (Flyerbase \uFFFD[2Jroadmap): 2 changes passed and aren't on the main branch yet. 1 of them is on beta, so the next release can bring that one.\n" +
+		"The last release, at " + released + ", brought c3, c9\uFFFD.\n" +
+		"\nc2  Two \uFFFD[2J\n" +
+		"  https://github.com/o/r/pull/2, by alice (own, claude-opus-5-5), passed 1h30m ago\n" +
+		"  Can't go without: c0, c1.\n" +
+		"  Say what\n  \uFFFD[2Jcame out.\n" +
+		"  - It is said.\n  - It is true.\n" +
+		"  Passed: ./calc TestDouble, TestHalf\n  Passed: ./say TestSay\n" +
+		"  " + covered.String() + "\n" +
+		"  Its tests are known to let wrong fixes through: stub, abababababab. a review sees it\n" +
+		"  Look at first:\n    calc.go:10  compares with \uFFFD\"0\"\n    calc.go:20-21  compares with \uFFFD\"1\"\n    calc.go:30-32  compares with \uFFFD\"2\"\n" +
+		"    calc.go:40-43  compares with \uFFFD\"3\"\n    calc.go:50-54  compares with \uFFFD\"4\"\n    and 2 more, which -json shows\n" +
+		"\nc1  One\n  https://github.com/o/r/pull/1, by agent:house (house), passed under a minute ago\n  Not on beta yet.\n"; out != want {
+		t.Fatalf("printed\n%s\nwant\n%s", out, want)
+	}
+	for problem, want := range map[string]string{
+		"quiet":    "nothing that passed waits for the main branch.\n",
+		"late":     "1 change passed and isn't on the main branch yet. It isn't on beta yet, so the next release can't bring it.\n",
+		"all":      "1 change passed and isn't on the main branch yet. It is on beta, so the next release can bring it.\n",
+		"reviewed": "2 changes passed and aren't on the main branch yet. A person merges each pull request.\n",
+	} {
+		out := w.must("changes", "-problem", problem, "-guest", w.desk.URL)
+		if head, _, _ := strings.Cut(out, "\n\n"); strings.TrimSpace(head)+"\n" != "Problem "+problem+" (Flyerbase \uFFFD[2Jroadmap): "+want || w.lastCall().who != "" {
+			t.Errorf("%s, to %q:\n%s\nwant %s", problem, w.lastCall().who, out, want)
+		}
+		if strings.Contains(out, "Not on") != (problem == "late") {
+			t.Errorf("%s:\n%s", problem, out)
+		}
+	}
+	var got desk.Changes
+	if err := json.Unmarshal([]byte(w.must("changes", "-problem", "collected", "-json")), &got); err != nil || len(got.Changes) != 2 || len(got.Changes[0].ReadFirst) != 7 || got.Last.Commit != "5762dea0c1b2" {
+		t.Fatalf("as JSON %+v, %v", got, err)
+	}
+	for _, args := range [][]string{{}, {"-problem", "collected", "more"}} {
+		if _, _, err := w.run(append([]string{"changes"}, args...)...); err == nil {
+			t.Errorf("changes %q worked", args)
+		}
+	}
+}
+
+// Work on the problem's branch can be turned down until it is released.
+func TestDeskRejectOnTheBranch(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	reject := func(task string) (string, error) {
+		out, _, err := w.run("reject", "-problem", "collected", "-token-file", w.userToken("olivia"), "-why", "no", "-yes", "-task", task)
+		return out, err
+	}
+	for task, want := range map[string]string{
+		"c1": "Turned down. Task c1 goes back to the agents, and the next one reads why.\nThe desk doesn't close pull requests, so close this one: https://github.com/o/r/pull/1\n",
+		"c2": "Turned down. Task c2 goes back to the agents once beta\uFFFD is built again without this change, and the next one reads why.\n" +
+			"The desk doesn't close pull requests, so close this one: https://github.com/o/r/pull/2\n",
+		"c4": "Turned down. Task c4 was back with the agents already. The next one reads why, instead of starting from it.\n" +
+			"The desk doesn't close pull requests, so close this one: https://github.com/o/r/pull/4\n",
+	} {
+		if out, err := reject(task); err != nil || out != want {
+			t.Errorf("%s: %q, %v, want %q", task, out, err, want)
+		}
+	}
+	if _, err := reject("c3"); err == nil || !strings.Contains(err.Error(), "task c3 is merged, so no hand-in of it waits for a merge; to take merged work back, revert its pull request") {
+		t.Errorf("one that is released: %v", err)
+	}
+	two := collectedTasks()[0]
+	if got := afterNo(two, two.Attempts[0], 1, "beta", "URL"); got != "Task c1 has 1 more hand-in that passed, so it goes on beta next.\nThe desk doesn't close pull requests, so close this one: URL" {
+		t.Errorf("one of two: %q", got)
+	}
+}
+
+// The line under the counts says how far the merged work is.
+func TestBranchLine(t *testing.T) {
+	merged := desk.TaskStatus{State: desk.StateMerged}
+	for want, st := range map[string]desk.Status{
+		"": {Tasks: []desk.TaskStatus{merged}},
+		"What passes collects on beta until a release.":                                     {Branch: "beta", Tasks: []desk.TaskStatus{{State: desk.StateVerified}}},
+		"What passes collects on beta until a release. 0 of its 1 merged task is released.": {Branch: "beta", Tasks: []desk.TaskStatus{merged}},
+	} {
+		if got := branchLine(st); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}

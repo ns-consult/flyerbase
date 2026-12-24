@@ -86,7 +86,19 @@ const (
 	// NeedsBudgetSpent: they have spent all of it, so the desk hands out
 	// no new tasks.
 	NeedsBudgetSpent = "budget-spent"
+	// NeedsRelease: work that passed collects on the problem's branch, and
+	// waits for a person to release it to the main one.
+	NeedsRelease = "release-waiting"
+	// NeedsBranch: something that passed didn't get on that branch within
+	// BranchWithin, or something turned down didn't get off it, so whatever
+	// keeps it up to date may have stopped.
+	NeedsBranch = "branch-late"
 )
+
+// BranchWithin is how long the problem's branch may take to follow what passed
+// and what was turned down: time enough to test it with each change left out in
+// turn, when it fails its checks with all of them.
+const BranchWithin = 4 * time.Hour
 
 // LowBudget is the share of its budget, in percent, that a problem has
 // spent when the feed says its budget runs low.
@@ -104,6 +116,10 @@ type Status struct {
 	// tests: once an attack finds nothing that gets past them, or after that
 	// many attacks at most.
 	LockAfterAttacks int `json:"lockAfterAttacks,omitempty"`
+	// Branch is the branch that the problem's hand-ins collect on until a
+	// release takes them to the main one, if it has one: what is merged is on
+	// that branch, and the tasks that a release took further say so (Changes).
+	Branch string `json:"branch,omitempty"`
 	// Counts are how many tasks are in each state, every state listed, and
 	// NeedYou how many tasks need a person.
 	Counts  map[string]int `json:"counts"`
@@ -115,8 +131,8 @@ type Status struct {
 	Tokens int64 `json:"tokens"`
 	Budget int64 `json:"budget,omitempty"`
 	// Attention says why the problem as a whole needs a person, when it
-	// does: its budget, while it has tasks left. NeedYou counts tasks
-	// only.
+	// does: its budget, while it has tasks left, or a release. NeedYou counts
+	// tasks only.
 	Attention []Attention `json:"attention,omitempty"`
 	// Forecast is when the tasks left might be done, and what they might
 	// take.
@@ -160,25 +176,40 @@ type TaskStatus struct {
 	Holder             *Holder   `json:"holder,omitempty"`
 	Attempts           []Attempt `json:"attempts,omitempty"`
 	// StartsFrom is the hand-in that whoever takes the task starts from: it
-	// passed, and only stopped merging since. Nothing on the task has passed
-	// after that, or been turned down.
+	// passed, and only stopped merging since, or broke something on the
+	// problem's branch. Nothing on the task has passed after that, or been
+	// turned down.
 	StartsFrom string `json:"startsFrom,omitempty"`
 	// Tokens is what its attempts spent, the holder's so far included.
 	Tokens int64 `json:"tokens,omitempty"`
 	// DoneAt is when a verified or merged task was done: when a hand-in on
 	// its locked spec first passed the checker.
 	DoneAt time.Time `json:"doneAt,omitzero"`
+	// Released is where a release took a merged task's work to the main
+	// branch, where the problem's hand-ins collect on another one first.
+	Released *Released `json:"released,omitempty"`
 	// Attention says why the task needs a person, when it does. Its state
 	// stays what it is: a task can be open and need a person at once.
 	Attention []Attention `json:"attention,omitempty"`
 
 	created time.Time
+	// passing is the hand-in that a verified or merged task was done with, and
+	// verdict the checker's on it, if one counts.
+	passing *dataapi.Doc
+	verdict verdict
 	// beat is when its holder last sent a heartbeat.
 	beat time.Time
 	// by is who moved it to where it stands, if the records say, and at
 	// when: its last move in the live feed.
 	by *Mover
 	at time.Time
+}
+
+// Released is the commit of the main branch that a release brought a task's
+// work in with, and when.
+type Released struct {
+	Commit string    `json:"commit"`
+	At     time.Time `json:"at,omitzero"`
 }
 
 // Gap is the wrong fixes that pass a spec's tests, and were known when it was
@@ -236,8 +267,9 @@ type Attempt struct {
 	Verdict  string `json:"verdict,omitempty"`
 	Verified bool   `json:"verified,omitempty"`
 	// Rejected says who turned it down after it had passed, which commit
-	// reverted it after it merged, or which one it conflicts with instead of
-	// merging: it is verified, and doesn't count any more.
+	// reverted it after it merged, which one it conflicts with instead of
+	// merging, or what fails with it: it is verified, and doesn't count any
+	// more.
 	Rejected *Rejected `json:"rejected,omitempty"`
 	// Failed are the checks it didn't pass.
 	Failed []FailedCheck `json:"failed,omitempty"`
@@ -304,7 +336,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Budget: p.budget, Counts: map[string]int{}, Agents: agents, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Branch: p.branch, Budget: p.budget, Counts: map[string]int{}, Agents: agents, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -316,7 +348,7 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		}
 	}
 	st.Forecast = forecast(st.Tasks, now)
-	st.Attention = budgetAttention(st.Tokens, p.budget, st.Forecast)
+	st.Attention = append(budgetAttention(st.Tokens, p.budget, st.Forecast), b.branchAttention(p, tasks, now)...)
 	if st.Summary, err = d.summary(ctx, p); err != nil {
 		return Status{}, err
 	}
@@ -397,7 +429,16 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		case StateOpen, StateNoLock:
 			ts.Attention = b.attention(ts, releases[id], verdicts, p.maxAttempts, now)
 		case StateVerified:
-			ts.Attention = toMerge(ts, p.id, handins[id], verdicts)
+			ts.passing, ts.verdict = passing(ts.SpecHash, handins[id], verdicts)
+			// Nobody merges one by one into a branch that collects them.
+			if p.branch == "" {
+				ts.Attention = toMerge(ts, p.id)
+			}
+		case StateMerged:
+			ts.passing, ts.verdict = passing(ts.SpecHash, handins[id], verdicts)
+			if c := str(t.Data, "released"); c != "" {
+				ts.Released = &Released{Commit: c, At: timeOf(t.Data, "releasedAt")}
+			}
 		}
 		ts.by, ts.at = ts.lastMove(p, t, spec, lock, releases[id], handins[id], verdicts)
 		out = append(out, ts)
@@ -832,7 +873,7 @@ func judged(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) stri
 }
 
 // startsFrom is the last of a task's hand-ins on its locked spec that passed
-// and don't count any more, if that one only stopped merging, or "".
+// and don't count any more, if that one only stopped fitting in, or "".
 func startsFrom(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) string {
 	var id string
 	var last *Rejected
@@ -842,7 +883,7 @@ func startsFrom(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) 
 			id, last = lastSegment(h.Path), r
 		}
 	}
-	if !last.conflicts() {
+	if !last.unfit() {
 		return ""
 	}
 	return id
@@ -884,7 +925,7 @@ func (b *board) attention(ts TaskStatus, rs []Release, verdicts map[string]verdi
 	var out []Attention
 	tries := 0
 	for _, r := range rs {
-		if r.SpecHash != ts.SpecHash || verdicts[r.id].rejected.conflicts() {
+		if r.SpecHash != ts.SpecHash || verdicts[r.id].rejected.unfit() {
 			continue
 		}
 		tries++
@@ -977,26 +1018,33 @@ func (b *board) gap(lock dataapi.Doc) *Gap {
 	return g
 }
 
-// toMerge is what a verified task needs: a merge of the pull request that
-// passed on its locked spec, the first of them if several did, once a review
-// has looked at what the checker names in it and for what the tests are known
-// to let through. A person who finds that it only suits the tests turns it
-// down.
-func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[string]verdict) []Attention {
-	var pull string
-	var passed verdict
+// passing is the hand-in that a task is done with: the one that passed on its
+// locked spec and still counts, the first of them if several do. It is nil
+// where none does, as for a task that someone marked done by hand.
+func passing(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) (*dataapi.Doc, verdict) {
+	var first *dataapi.Doc
+	var of verdict
 	for _, h := range hs {
 		v := verdicts[lastSegment(h.Path)]
-		if str(h.Data, "specHash") != ts.SpecHash || v.rejected != nil {
+		if str(h.Data, "specHash") != specHash || v.rejected != nil {
 			continue
 		}
 		if verified, _ := h.Data["verified"].(bool); !verified && v.outcome != "pass" {
 			continue
 		}
-		if pull == "" || v.at.Before(passed.at) {
-			pull, passed = str(h.Data, "patch"), v
+		if first == nil || v.at.Before(of.at) {
+			first, of = &h, v
 		}
 	}
+	return first, of
+}
+
+// toMerge is what a verified task needs: a merge of the pull request that
+// passed, once a review has looked at what the checker names in it and for
+// what the tests are known to let through. A person who finds that it only
+// suits the tests turns it down.
+func toMerge(ts TaskStatus, problemID string) []Attention {
+	pull, passed := str(ts.passing.Data, "patch"), ts.verdict
 	a := Attention{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.", Fix: "Review and merge " + pull, Pull: pull}
 	a.ReadFirst, a.Coverage = passed.toReview(pull)
 	if a.Coverage != nil {

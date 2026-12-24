@@ -97,6 +97,23 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Card", "acp"): {Attrs: with(cardAttrs("auto", "at1", "as1", "ha1", false, "low", "hacp", fileA), "acceptable", []any{fake1, fake2}), Parents: coll("cards")},
 		uid("Card", "acx"): {Attrs: cardAttrs("auto", "at1", "as1", "ha1", false, "low", "hacx", fileA), Parents: coll("cards")},
 
+		// beta: a problem whose hand-ins collect on a branch before a release
+		// takes them to the main one. bt1 is open, bt2 is on that branch, bt3
+		// went out in a release and bt4 is closed.
+		uid("Problem", "beta"): {Attrs: map[string]any{
+			"owner": "olivia", "title": "Epic with a branch", "branch": "beta",
+			"members": []any{"bob"}, "lockers": []any{"larry"}, "houseAgents": []any{"house"},
+		}, Parents: coll("problems")},
+		uid("Task", "bt1"):    {Attrs: map[string]any{"problem": "beta", "title": "Task", "contentHash": "c8", "status": "open"}, Parents: coll("tasks")},
+		uid("Task", "bt2"):    {Attrs: map[string]any{"problem": "beta", "title": "Task", "contentHash": "c8", "status": "done"}, Parents: coll("tasks")},
+		uid("Task", "bt3"):    {Attrs: map[string]any{"problem": "beta", "title": "Task", "contentHash": "c8", "status": "done", "released": commit}, Parents: coll("tasks")},
+		uid("Task", "bt4"):    {Attrs: map[string]any{"problem": "beta", "title": "Task", "contentHash": "c8", "status": "closed"}, Parents: coll("tasks")},
+		uid("Handin", "bh1"):  betaHandin("bt1", true),
+		uid("Handin", "bh2"):  betaHandin("bt2", true),
+		uid("Handin", "bh2x"): betaHandin("bt2", false),
+		uid("Handin", "bh3"):  betaHandin("bt3", true),
+		uid("Handin", "bh4"):  betaHandin("bt4", true),
+
 		uid("Task", "pt1"):    {Attrs: map[string]any{"problem": "pub", "title": "Public task", "contentHash": "c4", "status": "open"}, Parents: coll("tasks")},
 		uid("Spec", "ps1"):    {Attrs: map[string]any{"problem": "pub", "task": "pt1", "hash": "hp1", "agent": "house"}, Parents: coll("specs")},
 		uid("Handin", "phi1"): {Attrs: map[string]any{"problem": "pub", "task": "pt1", "specHash": "hp1", "patch": "pr/2", "agent": "house", "verified": true}, Parents: coll("handins")},
@@ -130,6 +147,14 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Card", "pc1"): {Attrs: cardAttrs("pub", "pt1", "ps1", "hp1", true, "low", "hpc1", fileA), Parents: coll("cards")},
 	}
 	return e
+}
+
+// commit is a commit of the repository's main branch.
+var commit = strings.Repeat("c", 40)
+
+// betaHandin is a hand-in for one of problem beta's tasks.
+func betaHandin(task string, verified bool) rules.Loaded {
+	return rules.Loaded{Attrs: map[string]any{"problem": "beta", "task": task, "specHash": "h1", "patch": "pr/9", "agent": "house", "verified": verified}, Parents: coll("handins")}
 }
 
 // Locked test files as cards list them: path@sha256.
@@ -198,7 +223,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
-		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Presence": "presence",
+		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -291,6 +316,10 @@ func TestProblems(t *testing.T) {
 		{"the owner's own agent cannot", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "lockAfterAttacks"), false},
 		{"nor can the house agent whose tests they would lock", houseAgent("house", 1), update(problem("olivia"), "lockAfterAttacks"), false},
 		{"nor can the desk that would lock them", desk, update(problem("olivia"), "lockAfterAttacks"), false},
+		{"the owner names the branch that hand-ins collect on", olivia, update(problem("olivia"), "branch"), true},
+		{"a locker cannot", larry, update(problem("olivia"), "branch"), false},
+		{"the owner's own agent cannot", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "branch"), false},
+		{"nor can the checker that reads it", checker, update(problem("olivia"), "branch"), false},
 
 		// Public problems: anyone reads, the same people write.
 		{"a signed-out visitor reads a public problem", guest, get(publicProblem()), true},
@@ -325,6 +354,12 @@ func led(r rules.Ref, lead string) rules.Ref {
 	return r
 }
 
+// released is a task whose work a release has taken to the main branch.
+func released(r rules.Ref) rules.Ref {
+	r.Properties["released"] = commit
+	return r
+}
+
 func TestTasks(t *testing.T) {
 	run(t, []check{
 		{"a member reads a task", bob, get(task("p1", "open")), true},
@@ -342,6 +377,11 @@ func TestTasks(t *testing.T) {
 		{"a member's agent cannot plan: the member cannot", agentFor("lead", "bob", "problems:plan"), create(led(task("p1", "open"), "lead")), false},
 		{"the owner renames a task", olivia, update(task("p1", "open"), "title"), true},
 		{"the checker marks a task done", checker, update(task("p1", "open"), "status"), true},
+		{"the checker says which commit released it", checker, update(task("p1", "done"), "status", "released", "releasedAt"), true},
+		{"the owner cannot", olivia, update(task("p1", "done"), "released"), false},
+		{"nor say when", olivia, update(task("p1", "done"), "releasedAt"), false},
+		{"nor can the desk", desk, update(task("p1", "done"), "released", "releasedAt"), false},
+		{"the owner cannot add a task that is released already", olivia, create(released(task("p1", "open"))), false},
 		{"nobody rewrites a task's statement", olivia, update(task("p1", "open"), "contentHash"), false},
 		{"a member cannot close a task", bob, update(task("p1", "open"), "status"), false},
 		{"a house agent reads tasks", houseAgent("house", 1), get(task("p1", "open")), true},
@@ -665,6 +705,7 @@ func TestFeeds(t *testing.T) {
 		{"and when it is through, with the move", checker, update(feed("p1"), "tasks", "checking"), true},
 		{"nobody else says so", olivia, update(feed("p1"), "checking"), false},
 		{"the desk says what the agents do", desk, update(feed("p1"), "tasks", "agents"), true},
+		{"and how far the problem's branch is", desk, update(feed("p1"), "tasks", "agents", "branch"), true},
 		{"no agent says so itself", agentFor("cc", "bob", "desk"), update(feed("p1"), "agents"), false},
 		{"no other service does", other, update(feed("p1"), "tasks"), false},
 		{"a feed stays its problem's", desk, update(feed("p1"), "problem", "tasks"), false},
@@ -687,6 +728,39 @@ func TestFeeds(t *testing.T) {
 		{"nor one whose owner says it is for members", guest, get(feed("p2")), false},
 		{"the desk reads it", desk, get(feed("p1")), true},
 		{"and the checker", checker, get(feed("p1")), true},
+	})
+}
+
+func branch(problem string) rules.Ref {
+	return doc("Branch", problem, map[string]any{"problem": problem, "branch": "beta", "commit": commit, "into": commit, "changes": []any{}})
+}
+
+func TestBranches(t *testing.T) {
+	run(t, []check{
+		{"the checker writes down what a problem's branch holds", checker, create(branch("p1")), true},
+		{"and keeps it up to date", checker, update(branch("p1"), "branch", "commit", "into", "changes", "at"), true},
+		{"it stays its problem's", checker, update(branch("p1"), "problem", "commit"), false},
+		{"the desk doesn't write it", desk, create(branch("p1")), false},
+		{"nor change it", desk, update(branch("p1"), "changes"), false},
+		{"nor does another service", other, update(branch("p1"), "changes"), false},
+		{"nor the owner", olivia, update(branch("p1"), "changes"), false},
+		{"nor a member", bob, create(branch("p1")), false},
+		{"nor a member's agent, whose work may be on it", agentFor("cc", "bob", "desk"), update(branch("p1"), "changes"), false},
+		{"nor a house agent", houseAgent("house", 1), create(branch("p1")), false},
+		{"nobody deletes one", checker, del(branch("p1")), false},
+		{"not even the owner", olivia, del(branch("p1")), false},
+		{"the owner reads it", olivia, get(branch("p1")), true},
+		{"a member reads it", bob, get(branch("p1")), true},
+		{"a locker who isn't a member reads it", lena, get(branch("p1")), true},
+		{"an outsider cannot", eve, get(branch("p1")), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(branch("p1")), true},
+		{"a house agent reads it", houseAgent("house", 1), get(branch("p1")), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(branch("p1")), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(branch("p1")), false},
+		{"a visitor reads a public problem's", guest, get(branch("pub")), true},
+		{"a visitor cannot read a members-only problem's", guest, get(branch("p1")), false},
+		{"the desk reads it", desk, get(branch("p1")), true},
+		{"and the checker", checker, get(branch("p1")), true},
 	})
 }
 
@@ -935,8 +1009,20 @@ func conflicting(props map[string]any) rules.Ref {
 	return reverted(p)
 }
 
+// broke is a rejection of work with which its problem's branch fails its own
+// checks, which names no person either. on names the task and its hand-in.
+func broke(task, handin string, props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "beta", "task": task, "handin": handin, "commit": nil, "broke": []any{"TestLogin"}, "reason": "TestLogin fails with it on beta"}
+	maps.Copy(p, props)
+	return reverted(p)
+}
+
 func TestRejections(t *testing.T) {
 	no, pub := rejection("olivia", nil), rejection("olivia", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "specHash": "hp1"})
+	onBeta := func(by, task, handin string) rules.Ref {
+		return rejection(by, map[string]any{"problem": "beta", "task": task, "handin": handin})
+	}
+	beta := map[string]any{"problem": "beta", "task": "bt2", "handin": "bh2"}
 	run(t, []check{
 		{"the owner turns down a hand-in that passed", olivia, create(no), true},
 		{"so does a locker", larry, create(rejection("larry", nil)), true},
@@ -959,6 +1045,12 @@ func TestRejections(t *testing.T) {
 		{"nobody edits one", olivia, update(no, "reason"), false},
 		{"nobody deletes one", olivia, del(no), false},
 		{"the owner of a public problem turns one down", olivia, create(pub), true},
+		{"the owner turns down work that collects on a branch", olivia, create(onBeta("olivia", "bt1", "bh1")), true},
+		{"also once it is on that branch", olivia, create(onBeta("olivia", "bt2", "bh2")), true},
+		{"so does a locker", larry, create(onBeta("larry", "bt2", "bh2")), true},
+		{"a member cannot", bob, create(onBeta("bob", "bt2", "bh2")), false},
+		{"after a release it is reverted instead", olivia, create(onBeta("olivia", "bt3", "bh3")), false},
+		{"and a closed task's needs no answer", olivia, create(onBeta("olivia", "bt4", "bh4")), false},
 
 		{"the checker takes back merged work that was reverted", checker, create(reverted(nil)), true},
 		{"and work whose task isn't marked done yet", checker, create(reverted(map[string]any{"handin": "hi3", "task": "t1"})), true},
@@ -992,6 +1084,27 @@ func TestRejections(t *testing.T) {
 		{"nor a person", olivia, create(conflicting(nil)), false},
 		{"who names the branch's commit for their own no", olivia, create(rejection("olivia", map[string]any{"conflictsWith": strings.Repeat("d", 40)})), false},
 		{"nor a house agent", houseAgent("house", 1), create(conflicting(nil)), false},
+		{"it takes work off the problem's branch that no longer fits there", checker, create(conflicting(beta)), true},
+		{"but not once it is released", checker, create(conflicting(map[string]any{"problem": "beta", "task": "bt3", "handin": "bh3"})), false},
+
+		{"the checker takes off what breaks the branch", checker, create(broke("bt2", "bh2", nil)), true},
+		{"and puts back what would", checker, create(broke("bt1", "bh1", nil)), true},
+		{"but nothing that is released", checker, create(broke("bt3", "bh3", nil)), false},
+		{"or closed", checker, create(broke("bt4", "bh4", nil)), false},
+		{"nothing of a problem without a branch", checker, create(broke("t1", "hi3", map[string]any{"problem": "p1"})), false},
+		{"naming no person", checker, create(broke("bt2", "bh2", map[string]any{"by": "olivia"})), false},
+		{"nor a commit that reverted it", checker, create(broke("bt2", "bh2", map[string]any{"commit": commit})), false},
+		{"nor one that it conflicts with", checker, create(broke("bt2", "bh2", map[string]any{"conflictsWith": commit})), false},
+		{"only what fails", checker, create(broke("bt2", "bh2", map[string]any{"broke": nil})), false},
+		{"and why", checker, create(broke("bt2", "bh2", map[string]any{"reason": ""})), false},
+		{"of a hand-in that passed", checker, create(broke("bt2", "bh2x", nil)), false},
+		{"of that task", checker, create(broke("bt1", "bh2", nil)), false},
+		{"and problem", checker, create(broke("bt2", "bh2", map[string]any{"problem": "p1"})), false},
+		{"and spec", checker, create(broke("bt2", "bh2", map[string]any{"specHash": "h2"})), false},
+		{"the desk cannot", desk, create(broke("bt2", "bh2", nil)), false},
+		{"nor a person", olivia, create(broke("bt2", "bh2", nil)), false},
+		{"who names tests for their own no", olivia, create(rejection("olivia", map[string]any{"problem": "beta", "task": "bt2", "handin": "bh2", "broke": []any{"TestLogin"}})), false},
+		{"nor a house agent", houseAgent("house", 1), create(broke("bt2", "bh2", nil)), false},
 
 		{"the owner reads it", olivia, get(no), true},
 		{"a member reads it", bob, get(no), true},

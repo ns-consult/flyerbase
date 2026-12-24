@@ -35,7 +35,7 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 	}
 	shown := map[string]desk.FeedTask{}
 	for _, ts := range st.Tasks {
-		t := desk.FeedTask{State: ts.State}
+		t := desk.FeedTask{State: ts.State, Released: ts.Released != nil}
 		for _, a := range ts.Attention {
 			t.Attention = append(t.Attention, a.Reason)
 		}
@@ -103,7 +103,7 @@ func (d *deskCLI) printMoves(shown map[string]desk.FeedTask, f desk.Feed, since 
 	})
 	for _, id := range moved {
 		now, was := f.Tasks[id], shown[id]
-		if now.State == was.State && slices.Equal(now.Attention, was.Attention) && stoodSince(was, now) {
+		if now.State == was.State && now.Released == was.Released && slices.Equal(now.Attention, was.Attention) && stoodSince(was, now) {
 			shown[id] = now
 			continue
 		}
@@ -129,9 +129,15 @@ func stoodSince(was, now desk.FeedTask) bool {
 // only started or stopped needing one didn't move: that happened by seen,
 // when the feed said it.
 func moveLine(id string, was, now desk.FeedTask, seen time.Time) string {
-	line := printable(id, false) + "  " + stateWord(now.State)
-	if was.State != "" && was.State != now.State {
-		line += " (was " + stateWord(was.State) + ")"
+	stands := func(t desk.FeedTask) string {
+		if t.Released {
+			return "released"
+		}
+		return stateWord(t.State)
+	}
+	line := printable(id, false) + "  " + stands(now)
+	if was.State != "" && stands(was) != stands(now) {
+		line += " (was " + stands(was) + ")"
 	}
 	at, moved := now.At, now.State != was.State || !stoodSince(was, now)
 	if !moved || at.IsZero() {

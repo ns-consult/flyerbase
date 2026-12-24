@@ -3,7 +3,8 @@
 // request may find that it suits the tests and doesn't do what the task
 // asks for. This is where they say so, and why, and the desk hands the task
 // out again. When its work merged and was reverted, the checker does, and
-// also when it can't merge any more (issue #646).
+// also when it can't merge any more (issue #646), or breaks something on the
+// branch that the problem's work collects on (issue #669).
 
 @id("rejection-read")
 permit (
@@ -29,7 +30,8 @@ when {
 
 // The problem's owner and its lockers turn a hand-in down, in their own
 // name. It passed the checker, and its task isn't done yet: work that has
-// merged is taken back by reverting it.
+// merged is taken back by reverting it. Where the problem's work collects on a
+// branch of its own, they can until a release took it from there.
 @id("rejection-create")
 permit (
   principal is User,
@@ -38,13 +40,14 @@ permit (
 )
 when {
   resource has by && resource.by == principal && !(resource has commit) &&
-  !(resource has conflictsWith) &&
+  !(resource has conflictsWith) && !(resource has broke) &&
   (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
   resource.handin has verified && resource.handin.verified &&
-  resource.task.status == "open" &&
+  (resource.task.status == "open" ||
+   (resource.task.status == "done" && resource.problem has branch && !(resource.task has released))) &&
   resource.reason != ""
 };
 
@@ -60,7 +63,7 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has commit && resource.commit != "" && !(resource has by) &&
-  !(resource has conflictsWith) &&
+  !(resource has conflictsWith) && !(resource has broke) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
@@ -71,7 +74,8 @@ when {
 
 // And one for a hand-in whose pull request no longer merges, because the
 // branch has changed since. It names the branch's commit, and nobody. One
-// whose task is done or closed needs none.
+// whose task is done or closed needs none, unless its work is on the problem's
+// branch and no release has taken it from there.
 @id("rejection-create-conflicts")
 permit (
   principal is Workload,
@@ -81,12 +85,33 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has conflictsWith && resource.conflictsWith != "" &&
-  !(resource has by) && !(resource has commit) &&
+  !(resource has by) && !(resource has commit) && !(resource has broke) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
   resource.handin has verified && resource.handin.verified &&
-  resource.task.status == "open" &&
+  (resource.task.status == "open" ||
+   (resource.task.status == "done" && resource.problem has branch && !(resource.task has released))) &&
+  resource.reason != ""
+};
+
+// And one for a hand-in with which the problem's branch fails its own checks,
+// though it merges (issue #669). It names those that fail, and nobody.
+@id("rejection-create-broke")
+permit (
+  principal is Workload,
+  action == Action::"create",
+  resource is Rejection
+)
+when {
+  principal.roles.contains("checker") &&
+  resource has broke && !(resource has by) && !(resource has commit) && !(resource has conflictsWith) &&
+  resource.problem has branch &&
+  resource.handin.problem == resource.problem &&
+  resource.handin.task == resource.task &&
+  resource.handin.specHash == resource.specHash &&
+  resource.handin has verified && resource.handin.verified &&
+  resource.task.status != "closed" && !(resource.task has released) &&
   resource.reason != ""
 };
 

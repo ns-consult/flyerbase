@@ -116,7 +116,7 @@ func TestMCPToolList(t *testing.T) {
 		got[tl.Name] = tl.Annotations != nil && tl.Annotations.ReadOnlyHint
 	}
 	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false,
-		"desk_locks": true, "desk_card": true, "desk_review_next": true, "desk_attack": false, "desk_status": true, "desk_summary": false, "desk_publish": false}
+		"desk_locks": true, "desk_card": true, "desk_review_next": true, "desk_attack": false, "desk_status": true, "desk_changes": true, "desk_summary": false, "desk_publish": false}
 	if len(got) != len(want) {
 		t.Fatalf("tools %v", got)
 	}
@@ -126,8 +126,52 @@ func TestMCPToolList(t *testing.T) {
 		}
 	}
 	if in := cs.InitializeResult().Instructions; !strings.Contains(in, "lapses after 5m0s") || !strings.Contains(in, "spent its token budget") ||
-		!strings.Contains(in, "commit its locked tests along, at the paths it gives them") || !strings.Contains(in, "hand them in alone") {
+		!strings.Contains(in, "commit its locked tests along, at the paths it gives them") || !strings.Contains(in, "hand them in alone") ||
+		!strings.Contains(in, "If it names a branch, start from that branch's newest commit, and open your pull request against it.") {
 		t.Errorf("instructions: %s", in)
+	}
+}
+
+// Whoever reads a problem reads what a release of it would bring, signed in or
+// not. An agent that takes a task reads which branch it starts from, once there
+// is one.
+func TestMCPBranch(t *testing.T) {
+	w := newWorld(t)
+	w.collects()
+	url := w.mcpURL()
+	guest, agent := connect(t, url, nil), connect(t, url, &ccForAlice)
+	var none Changes
+	must(t, guest, ToolChanges, ProblemIn{Problem: "pub"}, &none)
+	if none.Title != "Public" || none.Repository != pubRepo || none.Changes == nil || len(none.Changes) != 0 {
+		t.Fatalf("a guest reads %+v", none)
+	}
+	refused(t, guest, ToolChanges, ProblemIn{Problem: "p1"}, "permission denied")
+
+	id := w.passed(w.next(alice), "https://github.com/o/r/pull/7")
+	take := func() (NextOut, BriefOut) {
+		t.Helper()
+		var next NextOut
+		must(t, agent, ToolNext, NextIn{Problem: "p1"}, &next)
+		var brief BriefOut
+		must(t, agent, ToolBrief, TaskIn{Problem: "p1", Task: "t3"}, &brief)
+		if next.Lease.Task != "t3" {
+			t.Fatalf("the agent got %+v", next.Lease)
+		}
+		return next, brief
+	}
+	if next, brief := take(); next.Branch != "" || brief.Branch != "" || strings.Contains(next.Then+next.Brief, "beta") {
+		t.Fatalf("before there is a branch, it starts from %q: %s", next.Branch, next.Then)
+	}
+	w.onBeta(commitOf("b1"), []BranchChange{{Task: "t1", Handin: id, Head: passedHead}}, merged("t1"))
+	const then = "Start from the newest commit of the branch beta, which has what passed on this problem so far. Call desk_heartbeat every minute or two while you work. " +
+		"Hand in with a pull request against its branch beta whose body has the line Task: problems/p1/t3, then call desk_handin with its URL. If you can't finish, call desk_release."
+	if next, brief := take(); next.Branch != "beta" || brief.Branch != "beta" || next.Then != then || !strings.Contains(next.Brief, "\nBranch: beta. Start from") {
+		t.Fatalf("it starts from %q: %s\n%s", next.Branch, next.Then, next.Brief)
+	}
+	var got Changes
+	must(t, agent, ToolChanges, ProblemIn{Problem: "p1"}, &got)
+	if len(got.Changes) != 1 || got.Changes[0].Handin != id || !got.Changes[0].OnBranch || got.Branch != "beta" {
+		t.Fatalf("the agent reads %+v", got)
 	}
 }
 

@@ -25,6 +25,15 @@
         "closed"
       ]
     },
+    "released": {
+      "type": "string",
+      "description": "The commit of the main branch that a release brought the task's work in with, where the problem's hand-ins collect on another branch first.",
+      "pattern": "^[0-9a-f]{40,64}$"
+    },
+    "releasedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
     "paths": {
       "type": "array",
       "items": {

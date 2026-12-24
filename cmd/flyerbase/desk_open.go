@@ -110,11 +110,16 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 	if s.LockAfterAttacks != nil {
 		locks = "no person has to lock a task's tests: the problem's rules do, " + rulesWhen(int(*s.LockAfterAttacks))
 	}
+	branch := "none: a person merges each pull request that passes into the main branch"
+	if s.Branch != "" {
+		branch = s.Branch + ": what passes collects there by itself, and goes to the main branch only when a person releases it"
+	}
 	tw := tabwriter.NewWriter(d.stderr, 0, 4, 2, ' ', 0)
 	for _, f := range []struct{ field, say, value string }{
 		{"title", "title", s.Title},
 		{"description", "description", cmpOr(strings.Join(strings.Fields(s.Description), " "), "none")},
 		{"repository", "repository", cmpOr(s.Repository, "none")},
+		{"branch", "branch", branch},
 		{"visibility", "visibility", visibility},
 		{"houseAgents", "house agents", cmpOr(strings.Join(s.HouseAgents, ", "), "none")},
 		{"maxLeases", "tasks at once", limit(s.MaxLeases, fmt.Sprint(desk.DefaultMaxLeases), "") + " for each person"},

@@ -45,7 +45,7 @@ func TestRejectSendsTheTaskBack(t *testing.T) {
 
 	w.advance(time.Minute)
 	got, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", id, " "+why+"\n")
-	if want := (TurnedDown{Handin: id, Task: "t1", Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{By: "olivia", Reason: why, At: w.now()}}); err != nil || got != want {
+	if want := (TurnedDown{Handin: id, Task: "t1", Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{By: "olivia", Reason: why, At: w.now()}}); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("turned down %+v, %v; want %+v", got, err, want)
 	}
 	doc := w.written("rejections/" + id)

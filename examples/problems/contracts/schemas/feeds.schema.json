@@ -67,9 +67,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "released": {
+            "type": "boolean",
+            "description": "A release took its work to the main branch, where the problem's hand-ins collect on another one first."
           }
         }
       }
+    },
+    "branch": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$",
+      "description": "The newest commit of the branch that the problem's hand-ins collect on, as the checker last read it."
     },
     "agents": {
       "type": "object",

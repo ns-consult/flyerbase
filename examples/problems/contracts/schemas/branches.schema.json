@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "branch",
+    "commit",
+    "into",
+    "changes",
+    "at"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "branch": {
+      "type": "string",
+      "description": "Its name, such as beta."
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$",
+      "description": "Its newest commit."
+    },
+    "into": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$",
+      "description": "The commit of the main branch that it is built on."
+    },
+    "changes": {
+      "type": "array",
+      "description": "The hand-ins that are on it, in the order they went on.",
+      "items": {
+        "type": "object",
+        "required": [
+          "task",
+          "handin",
+          "head"
+        ],
+        "properties": {
+          "task": {
+            "type": "string"
+          },
+          "handin": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40,64}$",
+            "description": "The commit of its pull request that passed the check."
+          },
+          "needs": {
+            "type": "array",
+            "description": "The tasks whose changes it doesn't merge without.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the checker read it."
+    }
+  }
+}

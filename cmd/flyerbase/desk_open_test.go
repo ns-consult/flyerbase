@@ -67,6 +67,7 @@ func TestDeskOpen(t *testing.T) {
     What is left to build,
     tests first.
   repository: https://github.com/acme/app
+  branch: beta
   visibility: public
   houseAgents: [planner, lock-assistant]
   maxLeases: 3
@@ -95,6 +96,7 @@ func TestDeskOpen(t *testing.T) {
 			"  title          The roadmap\n" +
 			"  description    What is left to build, tests first.\n" +
 			"  repository     https://github.com/acme/app\n" +
+			"  branch         beta: what passes collects there by itself, and goes to the main branch only when a person releases it\n" +
 			"  visibility     public: anyone reads it, signed in or not\n" +
 			"  house agents   planner, lock-assistant\n" +
 			"  tasks at once  3 for each person\n" +
@@ -124,7 +126,8 @@ func TestDeskOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"  description    none\n", "  repository     none\n", "  visibility     its members read it\n", "  house agents   none\n",
+	for _, line := range []string{"  description    none\n", "  repository     none\n",
+		"  branch         none: a person merges each pull request that passes into the main branch\n", "  visibility     its members read it\n", "  house agents   none\n",
 		"  tasks at once  5 for each person\n", "  attempts       5 on each locked spec\n", "  budget         no limit on the tokens its attempts spend\n",
 		"  locks          a person locks each task's tests\n"} {
 		if !strings.Contains(shown, line) {

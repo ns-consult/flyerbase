@@ -914,7 +914,10 @@ does.
   Once anyone says a task's spec seems wrong, the task stays off the desk
   until someone locks a new spec. No task is offered once its locked spec
   has had the problem's `maxAttempts` attempts, 5 unless the problem says:
-  it needs a person ([the status feed](#the-status-feed)). When no task is
+  it needs a person ([the status feed](#the-status-feed)). Nor is one whose
+  last change was turned down and is still on [the problem's
+  branch](#a-branch-for-what-passed), since the next try starts from there.
+  When no task is
   ready, the desk says what keeps the open ones. Once the problem's
   attempts have spent its `budget`, if its owner set one, no task is
   offered to anyone, and the desk says how much was spent of how much; a
@@ -946,8 +949,10 @@ does.
   start from there. It also names each hand-in on that spec that a person
   [turned down](#turning-a-hand-in-down) after it had passed, or that was
   merged and then reverted, with what was wrong with it. If the last one that
-  passed only [stopped merging](#the-platforms-checker), the brief says to
-  start from it.
+  passed only [stopped merging](#the-platforms-checker), or broke something on
+  [the problem's branch](#a-branch-for-what-passed), the brief says to start
+  from it. It names that branch too, once there is one: work starts from its
+  newest commit.
 
 The task, its problem and its spec are read with the caller's credentials,
 so the rules decide who sees a brief: anyone, on a public problem. The
@@ -1009,6 +1014,7 @@ who works on the problem.
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
 | `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. |
 | `desk_status` | Gives a problem's tasks as its map shows them, and [where each agent is](#where-each-agent-is) ([the status feed](#the-status-feed)), to anyone who can read the problem. |
+| `desk_changes` | Lists [what passed and isn't on the main branch yet](#what-a-release-would-bring), with what a person needs to decide about it, to anyone who can read the problem. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
@@ -1272,6 +1278,7 @@ spec:
 | `spec.maxAttempts` | How many attempts a locked spec gets before its task needs a person, from 1 to 100; 5 without it. |
 | `spec.budget` | The tokens all its attempts may spend, by their holders' own counts. Without it there is no limit. |
 | `spec.lockAfterAttacks` | Has the problem's rules [lock its tests without a person](#locks-without-a-person), after this many attacks at most, from 1 to 10. Without it, only people lock them. |
+| `spec.branch` | The branch of the repository that [what passed collects on](#a-branch-for-what-passed) until a person releases it. Without it, a person merges each pull request into the main branch. |
 
 A person opens it, as themselves:
 
@@ -1712,13 +1719,108 @@ limits, and `lockAssistant.tokens` becomes the gateway's budget. It needs:
 | `-lease` | Work only while this pod holds the Kubernetes Lease of this name, as with the checker. |
 | `-grace` | How long the spec in progress may go on once the assistant is told to stop with SIGTERM or SIGINT (default 0: it is cut off). A second signal ends it at once. |
 
+### A branch for what passed
+
+If a person has to merge each pull request that passes, they are soon what
+everyone waits for. So a problem's owner can have its work collect on a branch
+of its own, such as `beta`, and take it to the main one in releases, of one
+change or of many
+([#669](https://github.com/ns-consult/flyerbase/issues/669),
+[ADR-0023](adr/0023-agents-between-roadmap-and-release.md)):
+
+```yaml
+spec:
+  repository: https://github.com/acme/app
+  branch: beta
+```
+
+> **Leave `branch` out for now.** The desk knows such a branch, as this section
+> says, but nothing puts work on it yet. That takes the job that builds it and
+> the checker's part, which come next in #669. Until then, a problem that names
+> one asks nobody to merge what passed.
+
+The branch is the main one plus every change that passed its check and still
+counts. What it holds is for the repository to say: the checker reads it there,
+and writes it down in `branches/{problem}`, with its newest commit and the
+main branch's commit that it is built on (`into`). For the problem's board, that
+means:
+
+- **Nobody is asked to merge one pull request.** What passed goes on the branch
+  by itself, and its task is `merged` once it is there. The problem as a whole
+  then waits for a [release](#what-a-release-would-bring).
+- **A release makes it final.** The task says in which commit of the main branch
+  its work went out, and when, as `released`. The checker writes both, once it
+  finds the work there, and nobody else can.
+- **Agents start from the branch.** Once it is there, a task's brief names it, as
+  `branch` in what `desk_next` gives, and they open their pull requests against
+  it. So one task can build on what another has just finished, before any release.
+- **What it holds can be [turned down](#turning-a-hand-in-down)** until it is
+  released. The desk hands the task out again once the branch no longer has the
+  change.
+- **What breaks something comes off by itself.** If the branch fails its own
+  checks with a change, that change goes back to the agents as one that
+  [stopped merging](#the-platforms-checker) does, and counts against nobody. It
+  says in `rejected.broke` which tests or checks failed.
+
+The name can't be `main` or `master`. The owner can change it, or drop it, with
+[`desk open`](#opening-a-problem), but not while the branch has changes that no
+release has taken: those would be left there.
+
+#### What a release would bring
+
+`desk_changes` lists what passed on a problem and isn't on the main branch yet,
+in the order it passed. It takes a problem without a branch as well, where each
+of these waits for a person to merge it. Whoever reads the problem reads it, on
+a public problem anyone.
+
+```console
+$ flyerbase desk changes -problem roadmap
+Problem roadmap (Flyerbase roadmap): 2 changes passed and aren't on the main branch yet. All are on beta, so the next release can bring them.
+The last release, at 2026-12-24T16:02:11Z, brought t1, t4.
+
+t5  Merge masks keep the fields they don't name
+  https://github.com/acme/app/pull/700, by alice (own, claude-opus-5-5), passed 2h10m ago
+  A merge changes the fields its mask names, and leaves the others as they were.
+  - A field that the mask doesn't name keeps its value.
+  Passed: ./internal/store TestMergeMask
+  The tests run 41 of its 48 new statements.
+  Look at first:
+    internal/store/merge.go:88  compares with 64
+
+t7  Say which fields a merge left alone
+  https://github.com/acme/app/pull/702, by alice (own, claude-opus-5-5), passed 35m ago
+  Can't go without: t5.
+  A merge's result names the fields that it left as they were.
+  Passed: ./internal/store TestMergeResult
+```
+
+Each change has:
+
+- the `task`, its `title` and `area`, and what its locked spec asks for
+  (`objective`, `doneWhen`);
+- the `handin`, its pull request (`pull`), the commits the checker passed (`head`
+  on `base`), when (`passedAt`) and who made it (`by`);
+- **`onBranch`**, whether it is on the problem's branch, so that the next release
+  can bring it, and **`needs`**, the tasks whose changes it doesn't merge
+  without. A change can need another one all the same, which only tests of the
+  changes that a release takes can tell;
+- the locked `tests` that it passed, and the wrong fixes that they are known to
+  let through (`gap`);
+- how much of its new code the tests run (`coverage`), and
+  [where a review starts](#what-a-reviewer-reads-first) (`readFirst`).
+
+`last` is the newest release: its `commit`, when (`at`) and the `tasks` it
+brought. `commit` and `readAt` say what the checker last read of the branch.
+
 ### Turning a hand-in down
 
 The checker can only say that a hand-in passes its task's tests. Whoever
 reviews its pull request may find that it suits the tests and doesn't do what
 the task asks for, above all where the tests have a
 [known gap](#accepting-a-fake). The problem's owner and its lockers can turn
-such a hand-in down, until its task is done. Once its work has merged, revert
+such a hand-in down, until its task is done. Where work collects on
+[a branch](#a-branch-for-what-passed), they can until a release has taken it.
+Once its work is on the main branch, revert
 it instead: [the checker](#the-platforms-checker) then does the same. If it only
 conflicts with the branch, leave it: the checker sends it back by itself, and
 that counts against nobody.
@@ -1917,8 +2019,12 @@ task has:
   specs is locked), `open`, `leased`, `checking` (a hand-in waits for its
   verdict), `verified` (a hand-in passed, and nobody has
   [turned it down](#turning-a-hand-in-down)), `merged` (the task is done:
-  [its pull request merged](#the-platforms-checker)) or `closed`. Only
+  [its pull request merged](#the-platforms-checker), or its work is on the
+  [problem's branch](#a-branch-for-what-passed)) or `closed`. Only
   hand-ins on the spec its newest lock names count.
+- **`released`**, on a merged task where work collects on a branch: the
+  main branch's `commit` that brought it there, and when (`at`). The feed itself
+  has the problem's `branch`.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
 - **`gap`**, when whoever locked its spec
@@ -1944,11 +2050,13 @@ task has:
   keep them, even from the problem's owner. One that a person turned down
   says who that was, why and when (`rejected`). One whose work merged and was
   [reverted](#the-platforms-checker) has the same, with the revert's `commit`
-  in place of who it was (`by`), and one that no longer merges has the branch's
-  commit there, as `conflictsWith`.
+  in place of who it was (`by`), one that no longer merges has the branch's
+  commit there, as `conflictsWith`, and one that
+  [broke something](#a-branch-for-what-passed) has the tests or checks that
+  failed, as `broke`.
 - **`startsFrom`**, the hand-in whose pull request the next attempt starts
   from, because all that is wrong with it is that it
-  [no longer merges](#the-platforms-checker).
+  [no longer merges](#the-platforms-checker), or broke something else.
 - **`tokens`**, what its attempts spent, the holder's so far included,
   and a lapsed lease's until the sweep records it.
 - **`doneAt`**, for a verified or merged task, when a hand-in on its locked
@@ -1967,7 +2075,7 @@ task has:
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`. |
 | `needs-other-task` | An attempt gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
-| `merge-waiting` | A hand-in passed the checker, and its pull request (`pull`) hasn't merged yet. `coverage` and `detail` say how much of its new code the tests run, if the verdict does. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). `readFirst` has the [places to start with](#what-a-reviewer-reads-first), if the verdict names any, each with a `link` to its line in the diff when the pull request is on github.com. When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
+| `merge-waiting` | A hand-in passed the checker, and its pull request (`pull`) hasn't merged yet. Not where work collects on [a branch](#a-branch-for-what-passed): there it goes on by itself. `coverage` and `detail` say how much of its new code the tests run, if the verdict does. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). `readFirst` has the [places to start with](#what-a-reviewer-reads-first), if the verdict names any, each with a `link` to its line in the diff when the pull request is on github.com. When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
 
 A task that is held or being checked needs nobody: it waits for its holder
 or the checker. Once someone has drafted a newer spec for a stuck task, the
@@ -1978,16 +2086,18 @@ that need a person, and adds up the tokens every attempt spent, the same count
 the desk holds against the problem's `budget`.
 
 The problem's owner can give it a `budget`, in tokens, and raise it at any
-time; nobody else can, not even the owner's own agent. The feed shows it,
-and the problem's own `attention` says when it needs a person, while the
-problem has tasks left:
+time; nobody else can, not even the owner's own agent. The feed shows it.
+
+The problem has an `attention` of its own, for what isn't about one task:
 
 | Reason | When |
 | --- | --- |
-| `budget-low` | Its attempts have spent 80% of the budget, or the forecast's low end needs more than is left. |
-| `budget-spent` | They have spent all of it: the desk hands out no new task until the owner raises it. |
+| `budget-low` | It has tasks left, and its attempts have spent 80% of the budget, or the forecast's low end needs more than is left. |
+| `budget-spent` | It has tasks left, and they have spent all of it: the desk hands out no new task until the owner raises it. |
+| `release-waiting` | [Its branch](#a-branch-for-what-passed) has changes that no release has taken to the main one yet. The detail names their tasks. |
+| `branch-late` | A change that passed more than 4 hours ago isn't on the branch, or one that was turned down as long ago still is. So whatever keeps the branch up to date may have stopped. |
 
-Where the forecast has a range for tokens, the detail gives it, and the
+Where the forecast has a range for tokens, a budget's detail gives it, and the
 fix says what budget covers its high end. `needYou` counts tasks only.
 
 Its `forecast` says how many tasks are `left` (waiting for a lock, open,
@@ -2169,6 +2279,11 @@ its agents do, and what the checker is on:
   has a task wait for its lock is its newest spec, so each new version is a
   move too, by whoever drafted it.
 - **`attention`** lists the reasons it needs a person, if it does.
+- **`released`** is true once a release took a merged task's work to the main
+  branch, where work collects on [another one](#a-branch-for-what-passed) first.
+  The feed's `branch` is that branch's newest commit that the checker has read,
+  so [what a release would bring](#what-a-release-would-bring) may have changed
+  whenever it does.
 - **`agents`** are the problem's agents by their `id`, each with
   [what it does](#where-each-agent-is). What it did last, and when it was last at
   the desk, is in the status feed alone: here that would be a change every few
