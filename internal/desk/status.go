@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +54,12 @@ const (
 	// NeedsOverAttempts: its locked spec has had the problem's
 	// maxAttempts, so the desk doesn't hand it out.
 	NeedsOverAttempts = "over-attempts"
+	// NeedsSplit: an attempt gave the task back as too big, so the desk
+	// doesn't offer it to whoever did again.
+	NeedsSplit = "too-big"
+	// NeedsOtherTask: an attempt gave the task back because it needs another
+	// one first, and no other is left that could still merge.
+	NeedsOtherTask = "needs-other-task"
 	// NeedsMerge: a hand-in on its locked spec passed the checker, and its
 	// pull request hasn't merged yet.
 	NeedsMerge = "merge-waiting"
@@ -792,13 +799,13 @@ func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int) []Attent
 		}
 		tries++
 		if r.Why == WhySpecSeemsWrong {
-			detail := r.Holder + " gave it back saying its spec seems wrong."
-			if r.Note != "" {
-				detail = fmt.Sprintf("%s gave it back saying its spec seems wrong: %s", r.Holder, r.Note)
-			}
+			detail := "An attempt gave it back saying its spec seems wrong" + r.note()
 			out = append(out, Attention{Reason: NeedsSpecFix, Detail: detail,
 				Fix: "Read its note, then draft and lock a fixed spec. The desk doesn't hand the task out until then."})
 		}
+	}
+	if len(out) == 0 && tries < maxAttempts {
+		out = b.givenBack(ts, rs)
 	}
 	if tries >= maxAttempts {
 		n := fmt.Sprintf("%d attempts", tries)
@@ -815,6 +822,41 @@ func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int) []Attent
 		}
 	}
 	return out
+}
+
+// note ends a sentence about the release with what its holder said, if
+// anything.
+func (r Release) note() string {
+	if r.Note == "" {
+		return "."
+	}
+	return ": " + r.Note
+}
+
+// givenBack is what an open task needs from a person, when the desk keeps it
+// from whoever gave it back. Anyone else still gets it, but that person's
+// other agents don't, and often there is nobody else.
+func (b *board) givenBack(ts TaskStatus, rs []Release) []Attention {
+	merged, left := lastMerged(maps.Values(b.tasks)), 0
+	for id, t := range b.tasks {
+		if id != ts.Task && str(t.Data, "status") == "open" {
+			left++
+		}
+	}
+	for _, r := range slices.Backward(rs) {
+		if r.SpecHash != ts.SpecHash || !r.withheld(merged) {
+			continue
+		}
+		if r.Why == WhyTooBig {
+			return []Attention{{Reason: NeedsSplit, Detail: "An attempt gave it back as too big" + r.note(),
+				Fix: "Split it into smaller tasks, or lock a spec that asks for less. Until then, the desk keeps it from whoever gave it back."}}
+		}
+		if left == 0 { // while one is left, its merge brings this one back
+			return []Attention{{Reason: NeedsOtherTask, Detail: "An attempt gave it back because it needs another task first, and no other is left to merge" + r.note(),
+				Fix: "Add the task it needs, or lock a spec that does without it."}}
+		}
+	}
+	return nil
 }
 
 // gap is what a lock's locker knew that the spec's tests let through, or

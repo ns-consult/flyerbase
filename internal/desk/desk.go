@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"strconv"
@@ -40,7 +41,8 @@ const (
 )
 
 // Why a holder gives a task back. They are the swarm's release reasons, so
-// nobody is pushed to fake a result to get out of a task.
+// nobody is pushed to fake a result to get out of a task. What the desk does
+// with the task then is Release.withheld's to say.
 const (
 	WhySpecSeemsWrong = "spec_seems_wrong"
 	WhyNeedsOtherTask = "needs_other_task"
@@ -60,7 +62,8 @@ var (
 	// or one of its house agents.
 	ErrNotAllowed = errors.New("not allowed")
 	// ErrNoTask means no task is ready for the caller: every open task is
-	// unlocked, held, handed in, disputed or one the caller gave up on.
+	// unlocked, held, handed in, disputed, out of attempts or kept from the
+	// caller, who gave it back.
 	ErrNoTask = errors.New("no task is ready")
 	// ErrNotHolder means the caller doesn't hold the task's lease.
 	ErrNotHolder = errors.New("not the holder")
@@ -241,6 +244,39 @@ func releaseOf(doc dataapi.Doc) Release {
 	return r
 }
 
+// began is when the lease began by the log's clock, which orders it with
+// what others logged: the desk's own clock only says how long it lasted.
+func (r Release) began() time.Time { return r.logged.Add(r.StartedAt.Sub(r.At)) }
+
+// withheld says whether the desk keeps a task that was given back from
+// whoever gave it back, on the same spec, when another of the problem's
+// tasks last merged at merged. Too big stays too big until the spec changes.
+// One that needs another task is worth another look once one has merged that
+// they couldn't have seen. Any other reason was about the attempt, not about
+// the task, so it is theirs to take again: one person's agents would leave
+// it lying otherwise.
+func (r Release) withheld(merged time.Time) bool {
+	switch r.Why {
+	case WhyTooBig:
+		return true
+	case WhyNeedsOtherTask:
+		return !merged.After(r.began())
+	}
+	return false
+}
+
+// lastMerged is when the last of a problem's tasks to be done was marked
+// done, by the log's clock, or the zero time while none is.
+func lastMerged(tasks iter.Seq[dataapi.Doc]) time.Time {
+	var last time.Time
+	for t := range tasks {
+		if str(t.Data, "status") == "done" && t.UpdateTime != nil && t.UpdateTime.After(last) {
+			last = *t.UpdateTime
+		}
+	}
+	return last
+}
+
 // spent is what a problem's attempts have spent, by their holders' own
 // counts: each release's tokens, and the tokens of each lease, lapsed or
 // not, that hasn't ended in one of the releases. The projection can show
@@ -359,10 +395,11 @@ func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]d
 // that have a locked spec and that nobody holds, the one with the fewest
 // attempts on that spec, then the oldest. It skips a task with a hand-in
 // on that spec that passed or waits for its verdict, one someone said has
-// a wrong spec until a new spec is locked, one the caller already gave up
-// on, and one whose locked spec has had the problem's maxAttempts, which
-// needs a person. A lapsed lease is released first, and the attempt is
-// kept. Once the problem's attempts have spent its budget, it hands out no
+// a wrong spec until a new spec is locked, one the caller gave back as too
+// big, or until another task merges, and one whose locked spec has had the
+// problem's maxAttempts, which needs a person. When none is left it says
+// what keeps each of them. A lapsed lease is released first, and the attempt
+// is kept. Once the problem's attempts have spent its budget, it hands out no
 // new task, though a lease already held runs on.
 func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, error) {
 	p, err := d.member(ctx, c, problemID)
@@ -410,9 +447,12 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 	if n := spent(slices.Collect(maps.Values(held)), releases); p.budget > 0 && n >= p.budget {
 		return Lease{}, fmt.Errorf("%w: problem %s has spent %d of its %d tokens; its owner can raise its budget", ErrOverBudget, problemID, n, p.budget)
 	}
-	cands, err := d.candidates(ctx, c, p, held, releases, now)
+	cands, kept, err := d.candidates(ctx, c, p, held, releases, now)
 	if err != nil {
 		return Lease{}, err
+	}
+	if len(cands) == 0 {
+		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoTask, problemID, kept.why(p.maxAttempts))
 	}
 	for i, cd := range cands {
 		if i == 5 {
@@ -439,7 +479,41 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 			return Lease{}, err
 		}
 	}
-	return Lease{}, fmt.Errorf("%w on problem %s for %s", ErrNoTask, problemID, c)
+	return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that were; ask again", ErrNoTask, problemID)
+}
+
+// kept counts what keeps a problem's open tasks from a caller.
+type kept struct {
+	noLock, held, checking, verified, wrongSpec, attempts, tooBig, needsOther int
+}
+
+// why says it in a sentence's second half.
+func (k kept) why(maxAttempts int) string {
+	var out []string
+	say := func(n int, one, many string) {
+		switch {
+		case n == 1:
+			out = append(out, "1 "+one)
+		case n > 1:
+			out = append(out, fmt.Sprintf("%d %s", n, many))
+		}
+	}
+	say(k.noLock, "waits for a person to lock its tests", "wait for a person to lock their tests")
+	say(k.held, "is being worked on", "are being worked on")
+	say(k.checking, "is being checked", "are being checked")
+	say(k.verified, "passed and waits for its merge", "passed and wait for their merge")
+	say(k.wrongSpec, "needs a new spec, since an attempt found its spec wrong", "need a new spec, since an attempt found their spec wrong")
+	attempts := fmt.Sprintf("%d attempts", maxAttempts)
+	if maxAttempts == 1 {
+		attempts = "1 attempt"
+	}
+	say(k.attempts, "had its "+attempts+" and needs a person", "had their "+attempts+" and need a person")
+	say(k.tooBig, "you gave back as too big", "you gave back as too big")
+	say(k.needsOther, "you gave back until another task merges", "you gave back until another task merges")
+	if len(out) == 0 {
+		return "it has no open tasks"
+	}
+	return "of its open tasks, " + strings.Join(out, ", ")
 }
 
 type candidate struct {
@@ -448,55 +522,76 @@ type candidate struct {
 	created        time.Time
 }
 
-func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[string]Lease, releases []Release, now time.Time) ([]candidate, error) {
-	tasks, err := d.Data.Query(ctx, query.Query{Collection: "tasks", Where: []query.Filter{
-		{Field: "problem", Op: "==", Value: p.id}, {Field: "status", Op: "==", Value: "open"}}})
+// candidates are the open tasks that the caller may take, the one to take
+// first in front, and what keeps the others.
+func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[string]Lease, releases []Release, now time.Time) ([]candidate, kept, error) {
+	var k kept
+	tasks, err := d.byProblem(ctx, "tasks", p.id)
 	if err != nil {
-		return nil, err
+		return nil, k, err
 	}
 	locks, err := d.byProblem(ctx, "locks", p.id)
 	if err != nil {
-		return nil, err
+		return nil, k, err
 	}
 	handins, verdicts, err := d.handins(ctx, p.id)
 	if err != nil {
-		return nil, err
+		return nil, k, err
 	}
-	locked := latestLocks(locks)
+	locked, merged := latestLocks(locks), lastMerged(slices.Values(tasks))
 	var cands []candidate
 	for _, t := range tasks {
+		if str(t.Data, "status") != "open" {
+			continue
+		}
 		id := lastSegment(t.Path)
 		hash, ok := locked[id]
 		if !ok {
-			continue // nobody has locked a spec for it yet
+			k.noLock++
+			continue
 		}
-		if judged(hash, handins[id], verdicts) != "" {
-			continue // done, or the checker is about to say
+		switch judged(hash, handins[id], verdicts) {
+		case StateVerified:
+			k.verified++
+			continue
+		case StateChecking:
+			k.checking++
+			continue
 		}
 		if l, ok := held[id]; ok {
 			if lapsed, _ := l.lapsed(now, d.lease()); !lapsed {
+				k.held++
 				continue
 			}
 		}
 		cd := candidate{task: id, specHash: hash, created: taskCreated(t)}
-		skip := false
+		keeps := "" // why someone gave it back, if that keeps it from the caller
 		for _, r := range releases {
 			if r.Task != id || r.SpecHash != hash {
 				continue
 			}
 			cd.attempts++
-			if r.Why == WhySpecSeemsWrong || (r.Reason == ReasonGaveUp && r.Holder == c.holder()) {
-				skip = true
+			if r.Why == WhySpecSeemsWrong || r.Holder == c.holder() && r.withheld(merged) {
+				keeps = r.Why
 			}
 		}
-		if !skip && cd.attempts < p.maxAttempts {
+		switch {
+		case keeps == WhySpecSeemsWrong:
+			k.wrongSpec++
+		case cd.attempts >= p.maxAttempts:
+			k.attempts++
+		case keeps == WhyTooBig:
+			k.tooBig++
+		case keeps == WhyNeedsOtherTask:
+			k.needsOther++
+		default:
 			cands = append(cands, cd)
 		}
 	}
 	slices.SortFunc(cands, func(a, b candidate) int {
 		return cmp.Or(cmp.Compare(a.attempts, b.attempts), a.created.Compare(b.created), strings.Compare(a.task, b.task))
 	})
-	return cands, nil
+	return cands, k, nil
 }
 
 // taskCreated is when a task was created, as its document says, or else as

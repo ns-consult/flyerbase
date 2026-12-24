@@ -580,7 +580,7 @@ func TestStatusAttention(t *testing.T) {
 	}
 	t1 := get("t1", func(ts TaskStatus) bool { return len(ts.Attention) == 2 })
 	if reasons(t1) != NeedsSpecFix+" "+NeedsOverAttempts || t1.State != StateOpen ||
-		!strings.Contains(t1.Attention[0].Detail, "alice gave it back saying its spec seems wrong: TestDouble can't fail") ||
+		!strings.Contains(t1.Attention[0].Detail, "An attempt gave it back saying its spec seems wrong: TestDouble can't fail") ||
 		!strings.Contains(t1.Attention[1].Detail, "has had 1 attempt, and the problem allows 1") {
 		t.Fatalf("t1 %+v", t1.Attention)
 	}
@@ -625,7 +625,7 @@ func TestStatusAttention(t *testing.T) {
 	}
 	// t3's newer spec has a card that blocks locking, so it is no fix.
 	t3 := get("t3", func(ts TaskStatus) bool { return len(ts.Attention) == 2 })
-	if reasons(t3) != NeedsSpecFix+" "+NeedsOverAttempts || t3.Attention[0].Detail != "agent:house gave it back saying its spec seems wrong." {
+	if reasons(t3) != NeedsSpecFix+" "+NeedsOverAttempts || t3.Attention[0].Detail != "An attempt gave it back saying its spec seems wrong." {
 		t.Fatalf("t3 %+v", t3.Attention)
 	}
 	if _, err := w.desk.Next(ctx, bob, "p1"); !errors.Is(err, ErrNoTask) {

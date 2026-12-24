@@ -1,0 +1,248 @@
+package desk
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// giveBack has a caller take their next task, which has to be task, and give
+// it back.
+func (w *world) giveBack(c Caller, task, why, note string) {
+	w.t.Helper()
+	l := w.next(c)
+	if l.Task != task {
+		w.t.Fatalf("%s got %s, want %s", c, l.Task, task)
+	}
+	if err := w.desk.Release(context.Background(), c, task, why, note, 0); err != nil {
+		w.t.Fatal(err)
+	}
+	w.written("releases/" + l.attemptID())
+	w.advance(time.Second)
+}
+
+// nothing checks that the desk has no task for c, and what it says keeps the
+// open ones.
+func (w *world) nothing(c Caller, kept string) {
+	w.t.Helper()
+	l, err := w.desk.Next(context.Background(), c, "p1")
+	if !errors.Is(err, ErrNoTask) {
+		w.t.Fatalf("%s got %s, %v", c, l.Task, err)
+	}
+	if _, says, _ := strings.Cut(err.Error(), " on problem p1: "); says != kept {
+		w.t.Fatalf("the desk tells %s %q, want %q", c, err, kept)
+	}
+}
+
+// done has olivia mark a task done, as the checker does once it merged.
+func (w *world) done(task string) {
+	w.t.Helper()
+	w.write(olivia, update("tasks/"+task, map[string]any{"status": "done"}))
+}
+
+// Whoever gives a task back is offered it again when the reason was about
+// their attempt, so one person's agents take over from each other. One given
+// back as too big, or because it needs another task, is kept from all of that
+// person's agents, and from nobody else.
+func TestNextAfterGivingBack(t *testing.T) {
+	w := newWorld(t)
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 20}))
+	second := Caller{Person: "alice", Agent: "second"}
+	if l := w.next(Caller{Agent: "house"}); l.Task != "t1" {
+		t.Fatalf("house holds %s", l.Task)
+	}
+	const rest = "of its open tasks, 1 waits for a person to lock its tests, 1 is being worked on, "
+
+	w.giveBack(alice, "t3", WhyOutOfTime, "the session ended")
+	w.giveBack(second, "t3", WhyOther, "")
+	w.giveBack(alice, "t3", WhyNeedsOtherTask, "it needs t1's parser")
+	for _, c := range []Caller{alice, second} {
+		w.nothing(c, rest+"1 you gave back until another task merges")
+	}
+	w.giveBack(bob, "t3", WhyOther, "")
+	w.write(olivia, update("tasks/t2", map[string]any{"title": "A new title"}))
+	w.nothing(alice, rest+"1 you gave back until another task merges")
+
+	// t1 merges, so t3 is worth another look. A merge from before an attempt
+	// is one that the attempt could build on.
+	w.done("t1")
+	const alone = "of its open tasks, 1 waits for a person to lock its tests, "
+	w.giveBack(second, "t3", WhyNeedsOtherTask, "it needs t2 too")
+	w.nothing(alice, alone+"1 you gave back until another task merges")
+
+	// One that merged while the attempt went on is news to it.
+	w.spec("p1", "t2", "s-t2-2", specBody("p1", "t2")+"# v2\n")
+	w.lock("p1", "t2", "s-t2-2", specBody("p1", "t2")+"# v2\n", 0)
+	w.giveBack(bob, "t2", WhyTooBig, "split the parser out first")
+	l := w.next(bob)
+	if l.Task != "t3" {
+		t.Fatalf("bob got %s", l.Task)
+	}
+	w.advance(4 * time.Minute)
+	w.done("t2")
+	if err := w.desk.Release(context.Background(), bob, "t3", WhyNeedsOtherTask, "it needs t2", 0); err != nil {
+		t.Fatal(err)
+	}
+	w.written("releases/" + l.attemptID())
+	w.giveBack(bob, "t3", WhyTooBig, "")
+
+	// Too big stays too big until the spec changes, whatever merges.
+	w.nothing(Caller{Person: "bob", Agent: "other"}, "of its open tasks, 1 you gave back as too big")
+	w.giveBack(alice, "t3", WhyOutOfTime, "")
+	smaller := specBody("p1", "t3") + "# smaller\n"
+	w.spec("p1", "t3", "s-t3-2", smaller)
+	w.lock("p1", "t3", "s-t3-2", smaller, 5)
+	if l := w.next(bob); l.Task != "t3" || l.SpecHash != sum(smaller) {
+		t.Fatalf("bob got %+v after a new lock", l)
+	}
+}
+
+// When others claim every task that was ready first, the caller hears that
+// it is worth asking again.
+func TestNextInACrowd(t *testing.T) {
+	w := newWorld(t)
+	crowd := w.through(&tap{answer: http.StatusConflict, refuse: func(r *http.Request, _ []byte) bool { return r.URL.Path == "/v1/batch" }})
+	_, err := crowd.Next(context.Background(), alice, "p1")
+	if !errors.Is(err, ErrNoTask) || !strings.HasSuffix(err.Error(), ": others took the ones that were; ask again") {
+		t.Fatalf("in a crowd, the desk says %v", err)
+	}
+}
+
+// When no task is ready, the desk says what keeps each open one.
+func TestNothingReady(t *testing.T) {
+	w := newWorld(t)
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 1, "maxLeases": 5}))
+	for _, id := range []string{"t4", "t5", "t6"} {
+		w.write(olivia, create("tasks/"+id, map[string]any{"problem": "p1", "title": "Task " + id, "contentHash": sum(id),
+			"status": "open", "createdAt": stamp(w.now())}))
+		w.spec("p1", id, "s-"+id, specBody("p1", id))
+		w.lock("p1", id, "s-"+id, specBody("p1", id), 0)
+	}
+	whys := map[string]string{"t4": WhySpecSeemsWrong, "t5": WhyTooBig}
+	for _, want := range []string{"t1", "t4", "t5", "t6", "t3"} {
+		l := w.next(alice)
+		if l.Task != want {
+			t.Fatalf("alice got %s, want %s", l.Task, want)
+		}
+		ended := "releases/" + l.attemptID()
+		switch want {
+		case "t1", "t6":
+			id := w.handIn(caller.Claims{Sub: "alice"}, alice, l, "https://github.com/o/r/pull/7")
+			if want == "t6" {
+				w.verdict(l, id, "pass")
+			}
+		case "t3":
+			ended = "leases/t3"
+		default:
+			if err := w.desk.Release(context.Background(), alice, want, whys[want], "", 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.written(ended)
+		w.advance(time.Second)
+	}
+	w.nothing(bob, "of its open tasks, 1 waits for a person to lock its tests, 1 is being worked on, 1 is being checked, "+
+		"1 passed and waits for its merge, 1 needs a new spec, since an attempt found its spec wrong, "+
+		"1 had its 1 attempt and needs a person")
+
+	for _, id := range []string{"t1", "t2", "t3", "t4", "t5", "t6"} {
+		w.done(id)
+	}
+	w.nothing(bob, "it has no open tasks")
+}
+
+func TestLastMerged(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	task := func(status string, minutes int) dataapi.Doc {
+		at := start.Add(time.Duration(minutes) * time.Minute)
+		return dataapi.Doc{Data: map[string]any{"status": status}, UpdateTime: &at}
+	}
+	tasks := []dataapi.Doc{task("done", 3), task("done", 7), task("open", 9), task("closed", 8), task("done", 5)}
+	if got := lastMerged(slices.Values(tasks)); !got.Equal(start.Add(7 * time.Minute)) {
+		t.Errorf("the last one merged at %s", got)
+	}
+	if got := lastMerged(slices.Values(tasks[2:4])); !got.IsZero() {
+		t.Errorf("with none merged, the last one merged at %s", got)
+	}
+}
+
+func TestKeptWhy(t *testing.T) {
+	for want, k := range map[string]kept{
+		"it has no open tasks": {},
+		"of its open tasks, 3 wait for a person to lock their tests, 2 are being worked on, 4 are being checked, " +
+			"5 passed and wait for their merge": {noLock: 3, held: 2, checking: 4, verified: 5},
+		"of its open tasks, 2 need a new spec, since an attempt found their spec wrong, 3 had their 5 attempts and need a person, " +
+			"4 you gave back as too big, 5 you gave back until another task merges": {wrongSpec: 2, attempts: 3, tooBig: 4, needsOther: 5},
+	} {
+		if got := k.why(5); got != want {
+			t.Errorf("%+v: %q, want %q", k, got, want)
+		}
+	}
+}
+
+// The board asks for a person once the desk keeps an open task from whoever
+// gave it back and nothing on the board will change that.
+func TestStatusGivenBack(t *testing.T) {
+	w := newWorld(t)
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 10}))
+	needs := func(when, reason, detail string) {
+		t.Helper()
+		var ts TaskStatus
+		w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool {
+			ts = taskIn(t, st, "t1")
+			return reasons(ts) == reason
+		})
+		if ts.State != StateOpen {
+			t.Fatalf("%s, t1 is %s", when, ts.State)
+		}
+		if reason != "" && (ts.Attention[0].Detail != detail || ts.Attention[0].Fix == "") {
+			t.Fatalf("%s, t1 needs %+v, want %q", when, ts.Attention, detail)
+		}
+	}
+	w.giveBack(alice, "t1", WhyOutOfTime, "the session ended")
+	needs("out of time", "", "")
+	w.done("t2")
+	w.giveBack(bob, "t3", WhyOther, "")
+	w.giveBack(alice, "t1", WhyNeedsOtherTask, "it needs t3's parser")
+	needs("while another is open", "", "")
+
+	// t3 merges, so alice is offered t1 again. It still needs something, and
+	// nothing else is left to merge.
+	w.done("t3")
+	needs("after a merge", "", "")
+	w.giveBack(alice, "t1", WhyNeedsOtherTask, "it needs a parser")
+	needs("with no other left", NeedsOtherTask, "An attempt gave it back because it needs another task first, and no other is left to merge: it needs a parser")
+
+	w.giveBack(bob, "t1", WhyTooBig, "")
+	needs("too big", NeedsSplit, "An attempt gave it back as too big.")
+	w.giveBack(Caller{Agent: "house"}, "t1", WhyOther, "")
+	needs("whatever another says", NeedsSplit, "An attempt gave it back as too big.")
+
+	smaller := specBody("p1", "t1") + "# smaller\n"
+	w.spec("p1", "t1", "s-t1-2", smaller)
+	w.card(testCard("p1", "t1", smaller, true, problems.RiskHigh), "s-t1-2", w.now())
+	needs("with a new spec to lock", NeedsLock, "Its spec s-t1-2 is ready to lock, at high risk.")
+	w.lock("p1", "t1", "s-t1-2", smaller, 5)
+	needs("after a new lock", "", "")
+}
+
+// Out of attempts says more than why the last one gave it back.
+func TestStatusGivenBackTooOften(t *testing.T) {
+	w := newWorld(t)
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 2}))
+	w.giveBack(alice, "t1", WhyTooBig, "")
+	w.giveBack(bob, "t3", WhyOther, "")
+	w.giveBack(bob, "t1", WhyTooBig, "")
+	st := w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool { return st.NeedYou > 0 })
+	if got := reasons(taskIn(t, st, "t1")); got != NeedsOverAttempts {
+		t.Fatalf("t1 needs %q", got)
+	}
+}
