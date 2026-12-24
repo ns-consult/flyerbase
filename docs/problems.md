@@ -426,7 +426,8 @@ git and GitHub write:
   brought in, and not when only some of them were;
 - `Reverts #12` or `Reverts acme/shop#12` on a line of its own, about the
   checker's own repository;
-- a subject such as `Revert "Fix the total"`, when the message has neither.
+- a subject such as `Revert "Fix the total"`, when the message has neither, or
+  names a commit that the branch doesn't have.
 
 If that revert was reverted in turn, the work is back, and its task is done.
 
