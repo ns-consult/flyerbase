@@ -46,7 +46,7 @@ function readyBox() {
   if (!list.length) return null;
   const chosen = list.filter((c) => picked.get(c.card) !== false && !c.yours);
   const head = el("div", { class: "cardhead" },
-    el("div", {}, el("h2", { text: "Ready to lock together" }), el("span", { class: "muted", text: "low risk, no findings" })),
+    el("div", {}, el("h2", { text: "Ready to lock together" }), el("span", { class: "muted", text: "low risk, and nothing found that blocks the lock" })),
     canLock() ? el("button", { class: "btn pri", type: "button", disabled: busy || !chosen.length,
       text: chosen.length ? `Lock ${chosen.length} spec${chosen.length > 1 ? "s" : ""}` : "Pick specs to lock",
       onclick: () => confirm(chosen.map((c) => ({ card: c.card, cardHash: c.hash }))) }) : el("span", { class: "chip", text: "Only a signed-in person locks" }));
@@ -123,6 +123,31 @@ function runsOf(results) {
   return el("span", { class: "runs", "aria-label": results.join(", ") }, results.map((r) => el("span", { class: "r-" + r, title: r })));
 }
 
+// The spec check's findings, by its names for them.
+const findingText = {
+  "no-such-test": "a test isn't there", "passes-on-base": "a test passes already", flaky: "a test isn't steady", "base-fails": "main fails another test",
+  "changes-files": "the tests change the repository's files", "rerun-differs": "a test comes out differently when made to fail",
+  "fake-passes": "a wrong fix gets past the tests", "same-family": "attacked by the writer's own model family",
+  "skips-on-base": "a test skips on main", "no-build-on-base": "doesn't build on main", "unlisted-test": "a failing test isn't on the list",
+  "fake-passes-must-pass": "a wrong fix was caught only by other tests", "fake-untested": "a wrong fix couldn't be tested", "no-fakes": "no wrong fixes were tried",
+  "no-clauses": "nothing says when it is done", "unmapped-clause": "a clause has no test", "clause-test-not-must-pass": "a clause's test needn't pass",
+  "unmapped-test": "a test checks no clause", "family-unknown": "model family not known", "assistant-flag": "a lock assistant's doubt",
+};
+
+// findingRow is one finding with its fix.
+function findingRow(f) {
+  return el("div", { class: "finding" },
+    el("div", {}, el("span", { class: f.blocks ? "chip warn" : "chip", text: findingText[f.kind] || f.kind }), f.subject ? el("span", { class: "mono", text: " " + named(f.subject) }) : null),
+    el("span", { text: named(f.detail) }), f.fix ? el("span", { class: "fix" }, el("b", { text: "Fix:" }), named(f.fix)) : null);
+}
+
+// notesBox lists what the spec check found that doesn't block the lock, for
+// whoever decides on it.
+function notesBox(b) {
+  const fs = (b.findings || []).filter((f) => !f.blocks);
+  return fs.length ? el("div", {}, el("b", { text: "Worth knowing, though it doesn't block the lock" }), fs.map(findingRow)) : null;
+}
+
 // earlierLine says what became of the wrong fixes that got past earlier
 // versions of a spec.
 function earlierLine(c) {
@@ -187,7 +212,7 @@ function gapBox(c) {
   return el("section", { class: "card gap" }, head(btn),
     b.objective ? el("p", { text: b.objective }) : null,
     el("p", { text: `An agent could hand in ${n > 1 ? "one of these wrong fixes" : "this wrong fix"} and pass. If one could plausibly write it, a new version of the tests is the better answer. If it is too far-fetched to wait for, a person can accept it here, on the record.` }),
-    facts(b), earlierLine(c), recordsBox(v),
+    facts(b), notesBox(b), earlierLine(c), recordsBox(v),
     el("b", { text: n > 1 ? "The wrong fixes" : "The wrong fix" }),
     fixes.map((f) => el("span", { class: "muted", text: f.label + (kindLabel[f.kind] ? ": " + kindLabel[f.kind] : "") })),
     tabs(c.card, "Wrong fixes", fixes, mine ? seenFixes : null, (k) => remember(fixesRead, c.card, k)),
@@ -223,6 +248,7 @@ function readFirstBox(c) {
     (b.risk && b.risk.reasons || []).length ? el("ul", {}, b.risk.reasons.map((r) => el("li", { text: r }))) : null,
     b.objective ? el("p", { text: b.objective }) : null,
     facts(b),
+    notesBox(b),
     recordsBox(v),
     earlierLine(c),
     ...tabs(c.card, "Test files", fileItems(v), seen, (k) => remember(opened, c.card, k)),
@@ -245,9 +271,7 @@ function blockedBox() {
       return el("div", { class: "row" }, el("div", { class: "body" },
         el("b", { text: c.taskTitle || c.task }),
         v ? null : el("span", { class: "muted", text: `${c.blocking} blocking finding${c.blocking > 1 ? "s" : ""}` }),
-        fs.map((f) => el("div", { class: "finding" },
-          el("div", {}, el("span", { class: f.blocks ? "chip warn" : "chip", text: f.kind }), f.subject ? el("span", { class: "mono", text: " " + named(f.subject) }) : null),
-          el("span", { text: named(f.detail) }), el("span", { class: "fix" }, el("b", { text: "Fix:" }), f.fix))),
+        fs.map(findingRow),
         earlierLine(c),
         v && fixItems(v).length ? [el("span", { class: "muted", text: "Wrong fixes that got past its tests, for the next version to catch:" }), ...tabs(c.card, "Wrong fixes", fixItems(v))] : null,
         tests.map((t) => el("div", { class: "muted" }, `${t.test} on main (green: failed, as it should)`, runsOf(t.results || []))),

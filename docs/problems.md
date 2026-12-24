@@ -1568,6 +1568,10 @@ included on a public one:
   model, what it is doing and when its lease ends) and every try so far,
   with how it ended, why, and the tokens it spent. Unpicked, the
   panel lists who is helping.
+- A task whose pull request waits for its merge shows, picked, how much of the
+  new code the tests run, and the
+  [places to read first](#what-a-reviewer-reads-first) with links into its
+  diff. Nothing there looks like a failure, since none of it is one.
 - A task locked with a [known gap](#accepting-a-fake) says so on its tile
   until it is merged. Picked, it tells who accepted which wrong fixes and why,
   and shows them, for whoever reviews its pull request.
@@ -1599,12 +1603,12 @@ problem page, for people who would rather click than type. It calls `desk_locks`
 `desk_confirm` itself, as plain JSON-RPC posts to the desk's `/mcp`, so it
 can do nothing the tools can't, and the rules still decide every lock.
 
-- **Ready to lock together** lists the low-risk cards with no findings,
+- **Ready to lock together** lists the low-risk cards with no blocking findings,
   all ticked. Untick any you'd rather leave, then lock the rest in one
   go. A spec you wrote, or your agent did, has no tick: someone else locks it.
 - **Read first** cards show why they are risky, what the spec check
-  proved (fails on main, fake fixes caught, clauses with a test) and a tab
-  for each test file. Lock stays off until you have opened every file, and
+  proved (fails on main, fake fixes caught, clauses with a test), the findings
+  that don't block the lock, and a tab for each test file. Lock stays off until you have opened every file, and
   the page sends exactly those files as `opened`.
 - **Wrong fixes get past its tests** marks a card that only such fixes keep
   from being locked (`acceptable`). A new version of the tests is the better
