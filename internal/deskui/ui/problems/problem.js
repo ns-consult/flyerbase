@@ -74,7 +74,29 @@ function howEnded(a) {
   if (a.rejected) return a.rejected.conflictsWith ? ["stopped merging", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
   if (a.verified) return ["verified", "verified"];
   if (a.outcome === "done") return a.verdict === "fail" ? ["failed its check", "failed"] : ["handed in", "handed-in"];
-  return [outcomes[a.outcome] || a.outcome, a.outcome];
+  return [silent(a) ? "went quiet" : outcomes[a.outcome] || a.outcome, a.outcome];
+}
+
+// silent says that a try ended since the desk no longer heard from its agent,
+// not because the time for the task was up.
+const silent = (a) => a.outcome === "expired" && /^no heartbeat/.test(a.note || "");
+
+// idleBox says when tasks could be taken and nobody is on any, which a board
+// full of open tiles doesn't tell by itself. A spent budget has its own line.
+function idleBox(s) {
+  const c = s.counts || {};
+  if (!c.open || c.leased || c.checking || (s.attention || []).some((a) => a.reason === "budget-spent")) return null;
+  if (agentsNow(s).some((a) => a.doing === "working" || a.doing === "waiting-for-task")) return null;
+  const free = s.tasks.filter((t) => t.state === "open" && !forPerson(t).length && !forPlanner(t).length);
+  if (!free.length) return null;
+  // Whoever went quiet last may only need its connection back.
+  const last = free.flatMap((t) => (t.attempts || []).slice(-1).filter(silent).map((a) => ({ ...a, title: t.title || t.task })))
+    .sort((x, y) => new Date(y.ended) - new Date(x.ended))[0];
+  const p = problems.find((x) => x.id === problem);
+  return el("div", { class: "banner info idle" },
+    el("b", { text: `Nobody is working on this right now. ${free.length === 1 ? "One task is" : free.length + " tasks are"} free to take.` }),
+    last ? el("div", { text: `${begin(who(last))} was on "${last.title}" until the desk stopped hearing from it, ${ago(last.ended)}. It may have lost its connection.` }) : null,
+    p && p.works ? el("div", {}, el("a", { href: "../join/", text: "How to start one of your agents" })) : null);
 }
 
 function summary(s) {
@@ -432,7 +454,7 @@ function attemptRow(a, n, t) {
   return el("div", { class: "attempt o-" + kind },
     el("div", {}, el("b", { text: `Try ${n}: ${how}` }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
     el("span", { class: "muted", text: [who(a), a.model, a.tokens ? tok(a.tokens) + " tokens" : "", at].filter(Boolean).join(" · ") }),
-    a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
+    a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : silent(a) ? el("span", { text: "The desk stopped hearing from it, so the task went back to the others." }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
@@ -558,6 +580,7 @@ function draw() {
     !problem && !error ? noProblem("Its live map shows here") : null,
     s ? el("p", { class: "intro", text: summary(s) }) : null,
     s ? bar(s) : null,
+    s ? idleBox(s) : null,
     s ? said(s) : null,
     s ? outlook(s) : null,
     s ? agentsBox(s) : null,
