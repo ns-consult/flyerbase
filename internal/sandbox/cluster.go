@@ -31,29 +31,35 @@ var ErrNoNamespace = errors.New("not running in a pod, so name the namespace")
 // namespaceFile holds a pod's namespace. Tests change it.
 var namespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
-// Claims connects to the cluster and returns the claims of the warm pool.
-func (c Cluster) Claims() (*Claims, error) {
-	var cfg *rest.Config
-	var err error
+// Connect says how to reach the cluster, and in which namespace.
+func (c Cluster) Connect() (cfg *rest.Config, namespace string, err error) {
 	if c.Kubeconfig != "" {
 		cfg, err = clientcmd.BuildConfigFromFlags("", c.Kubeconfig)
 	} else {
 		cfg, err = rest.InClusterConfig()
 	}
 	if err != nil {
-		return nil, fmt.Errorf("kubernetes config: %w", err)
+		return nil, "", fmt.Errorf("kubernetes config: %w", err)
+	}
+	if c.Namespace != "" {
+		return cfg, c.Namespace, nil
+	}
+	b, err := os.ReadFile(namespaceFile)
+	if err != nil {
+		return nil, "", ErrNoNamespace
+	}
+	return cfg, strings.TrimSpace(string(b)), nil
+}
+
+// Claims connects to the cluster and returns the claims of the warm pool.
+func (c Cluster) Claims() (*Claims, error) {
+	cfg, ns, err := c.Connect()
+	if err != nil {
+		return nil, err
 	}
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
-	}
-	ns := c.Namespace
-	if ns == "" {
-		b, err := os.ReadFile(namespaceFile)
-		if err != nil {
-			return nil, ErrNoNamespace
-		}
-		ns = strings.TrimSpace(string(b))
 	}
 	return &Claims{Client: dyn, Namespace: ns, WarmPool: c.WarmPool, Port: c.Port, ReadyTimeout: c.ReadyTimeout}, nil
 }

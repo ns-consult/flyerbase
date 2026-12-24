@@ -45,6 +45,8 @@ subjects:
     name: lock-assistant
     namespace: {{ .Release.Namespace }}
 ---
+{{ include "fb.turnsRights" (merge (dict "account" "lock-assistant") $ctx) }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -52,12 +54,9 @@ metadata:
   labels:
     {{- include "fb.labels" $ctx | nindent 4 }}
 spec:
-  # One, and never two at once: each would pay for its own attack on a spec.
-  replicas: 1
-  strategy:
-    type: Recreate
-  # The next one waits until this one is done with the spec it is on.
-  progressDeadlineSeconds: {{ add (int64 .Values.lockAssistant.graceSeconds) 600 }}
+  # One at work and never two, since each would pay for its own attack on a
+  # spec: the next one stands by until this one is done with the spec it is on.
+  {{- include "fb.turnsStrategy" . | nindent 2 }}
   selector:
     matchLabels:
       {{- include "fb.selector" $ctx | nindent 6 }}
@@ -97,6 +96,7 @@ spec:
             - -sandbox-ready-timeout={{ .Values.checker.readyTimeout }}
             - -poll={{ .Values.lockAssistant.poll }}
             - -grace={{ int64 .Values.lockAssistant.graceSeconds }}s
+            - -lease=flyerbase-lock-assistant
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-lock-assistant") .) | trim | nindent 12 }}
           ports:

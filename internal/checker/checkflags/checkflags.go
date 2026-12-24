@@ -1,13 +1,16 @@
 // Package checkflags is what the commands that run checks have in common,
 // flyerbase-checker and flyerbase-lock-assistant: the flags that name the
-// repository the checks are about, and say where they run.
+// repository the checks are about, say where they run and have the command's
+// pods take turns, and how the command works in a pod.
 package checkflags
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,12 +18,16 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/checker"
+	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/sandbox"
+	"github.com/ns-consult/flyerbase/internal/standby"
+	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
-// WrapUp is how long a command that stops gets to end the check in progress
-// once its grace is over, and to give back the sandbox pods it holds.
-const WrapUp = 10 * time.Second
+// wrapUp is how long a command that stops gets to end the check in progress
+// once its grace is over, and to give back the sandbox pods and the lease it
+// holds.
+const wrapUp = 10 * time.Second
 
 // Flags are the flags' values.
 type Flags struct {
@@ -29,6 +36,9 @@ type Flags struct {
 	// claims, or "local", in this process.
 	Where   string
 	Sandbox sandbox.Cluster
+	// Lease is the Lease in Sandbox's namespace by which the command's pods
+	// take turns, if they do.
+	Lease string
 }
 
 // Runner runs every kind of check.
@@ -47,10 +57,11 @@ func (f *Flags) Add(fs *flag.FlagSet) {
 	fs.StringVar(&f.Repo.Dir, "mirror", filepath.Join(os.TempDir(), fs.Name(), "mirror"), "directory for the repository's local mirror")
 	fs.StringVar(&f.Where, "runner", "", `where checks run: "sandbox", in fresh sandbox pods, or "local", in this process (local development only)`)
 	fs.StringVar(&f.Sandbox.WarmPool, "sandbox-warm-pool", "", "with -runner sandbox: the SandboxWarmPool of check executor pods to claim from")
-	fs.StringVar(&f.Sandbox.Namespace, "sandbox-namespace", "", "namespace of the warm pool and its claims (default: this pod's)")
+	fs.StringVar(&f.Sandbox.Namespace, "sandbox-namespace", "", "namespace of the warm pool, its claims and -lease (default: this pod's)")
 	fs.IntVar(&f.Sandbox.Port, "sandbox-port", 8888, "the check executor's port in its pod")
 	fs.DurationVar(&f.Sandbox.ReadyTimeout, "sandbox-ready-timeout", 5*time.Minute, "how long to wait for a claimed pod")
-	fs.StringVar(&f.Sandbox.Kubeconfig, "kubeconfig", "", "kubeconfig file for claiming pods (default: in-cluster config)")
+	fs.StringVar(&f.Sandbox.Kubeconfig, "kubeconfig", "", "kubeconfig file for claiming pods and for -lease (default: in-cluster config)")
+	fs.StringVar(&f.Lease, "lease", "", "work only while this pod holds the Kubernetes Lease of this name, and stand by while another does; empty works at once, whoever else does")
 }
 
 // Check says what is wrong with the flags, if anything is.
@@ -77,14 +88,61 @@ func (f *Flags) Runner() (Runner, error) {
 		return checker.Local{}, nil
 	}
 	claims, err := f.Sandbox.Claims()
-	if errors.Is(err, sandbox.ErrNoNamespace) {
-		return nil, fmt.Errorf("set -sandbox-namespace: %w", err)
-	}
 	if err != nil {
-		return nil, err
+		return nil, flagFor(err)
 	}
 	slog.Info("checking in sandbox pods", "namespace", claims.Namespace, "warmPool", claims.WarmPool)
 	return &checker.Sandbox{Pods: claims}, nil
+}
+
+// Turns are the turns that the command's pods take by -lease, each under its
+// pod's name. Without -lease there are none, which is nil.
+func (f *Flags) Turns() (*standby.Turns, error) {
+	if f.Lease == "" {
+		return nil, nil
+	}
+	cluster, namespace, err := f.Sandbox.Connect()
+	if err != nil {
+		return nil, fmt.Errorf("-lease %s: %w", f.Lease, flagFor(err))
+	}
+	pod, err := os.Hostname()
+	if err != nil {
+		return nil, fmt.Errorf("-lease %s: this pod's name: %w", f.Lease, err)
+	}
+	return standby.New(cluster, namespace, f.Lease, pod)
+}
+
+// Serve has the command work whenever it is its pod's turn, until ctx ends.
+// What it has begun then may go on for up to grace. Next to it, addr serves
+// /metrics, and /healthz for the pod's readiness.
+func (f *Flags) Serve(ctx context.Context, addr string, grace time.Duration, work func(context.Context)) error {
+	turns, err := f.Turns()
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Addr: addr, Handler: handler(turns.Ready), ReadHeaderTimeout: 5 * time.Second}
+	return drain.Serve(ctx, srv, grace+wrapUp, func() { turns.Run(ctx, work) })
+}
+
+func handler(ready func() bool) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if !ready() {
+			http.Error(w, "the pod doesn't know yet whose turn it is", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.Handle("GET /metrics", telemetry.MetricsHandler())
+	return mux
+}
+
+// flagFor names the flag that would have prevented an error, if one would.
+func flagFor(err error) error {
+	if errors.Is(err, sandbox.ErrNoNamespace) {
+		return fmt.Errorf("set -sandbox-namespace: %w", err)
+	}
+	return err
 }
 
 // List is the names in a comma-separated list, without the empty ones.

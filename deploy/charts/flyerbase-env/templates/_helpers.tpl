@@ -90,6 +90,55 @@ cover the grace. */}}
 {{- max 3600 (mul 6 (add (int64 .) 30)) -}}
 {{- end -}}
 
+{{/* The Deployment of a program whose pods take turns (internal/standby).
+In a rollout the new version's pod starts first, and the old one is told to
+stop only once the new one is ready. So a version that can't start leaves the
+old one at work, and one that can stands by until the old one is done. */}}
+{{- define "fb.turnsStrategy" -}}
+replicas: 1
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+{{- end -}}
+
+{{/* The rights those pods need: to the Lease of the program's name, for the
+ServiceAccount named account. The first pod creates the Lease, which RBAC
+can't hold to a name. It isn't part of the chart, since a sync would undo what
+the pods write in it. */}}
+{{- define "fb.turnsRights" -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .name }}-turns
+  labels:
+    {{- include "fb.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: [{{ .name | quote }}]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .name }}-turns
+  labels:
+    {{- include "fb.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .name }}-turns
+subjects:
+  - kind: ServiceAccount
+    name: {{ .account }}
+    namespace: {{ .root.Release.Namespace }}
+{{- end -}}
+
 {{/* Pod annotations for Prometheus (deploy/observability/prometheus): the
 port that serves /metrics. */}}
 {{- define "fb.scrape" -}}

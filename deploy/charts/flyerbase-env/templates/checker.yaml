@@ -27,7 +27,8 @@ metadata:
   labels:
     {{- include "fb.labels" $ctx | nindent 4 }}
 ---
-# The checker only makes, reads and deletes claims in this namespace.
+# Besides taking turns, the checker only makes, reads and deletes claims in
+# this namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -54,6 +55,8 @@ subjects:
     name: flyerbase-checker
     namespace: {{ .Release.Namespace }}
 ---
+{{ include "fb.turnsRights" (merge (dict "account" "flyerbase-checker") $ctx) }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -61,12 +64,9 @@ metadata:
   labels:
     {{- include "fb.labels" $ctx | nindent 4 }}
 spec:
-  # One, and never two at once: both would run the same checks. The next one
-  # waits until this one is done with the check it is on.
-  replicas: 1
-  strategy:
-    type: Recreate
-  progressDeadlineSeconds: {{ add (int64 .Values.checker.graceSeconds) 600 }}
+  # One at work and never two, since both would run the same checks: the next
+  # one stands by until this one is done with the check it is on.
+  {{- include "fb.turnsStrategy" . | nindent 2 }}
   selector:
     matchLabels:
       {{- include "fb.selector" $ctx | nindent 6 }}
@@ -102,6 +102,7 @@ spec:
             - -sandbox-ready-timeout={{ .Values.checker.readyTimeout }}
             - -poll={{ .Values.checker.poll }}
             - -grace={{ int64 .Values.checker.graceSeconds }}s
+            - -lease=flyerbase-checker
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-checker") .) | trim | nindent 12 }}
           ports:

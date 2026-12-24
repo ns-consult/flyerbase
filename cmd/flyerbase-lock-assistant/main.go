@@ -100,6 +100,8 @@ func parse(args []string) (config, error) {
 			c.rounds, c.specTokens, c.answerTokens, c.codeBytes, c.parallel, c.poll)
 	case c.grace < 0:
 		return c, fmt.Errorf("-grace %s can't be negative", c.grace)
+	case c.once && c.checks.Lease != "":
+		return c, errors.New("-once does its work now, so it can't wait for its turn: leave out -lease")
 	}
 	if len(c.tasks) == 1 && c.tasks[0] == "all" {
 		c.tasks = nil
@@ -150,13 +152,6 @@ func assistant(c config, r checker.FakeRunner) *lockassist.Assistant {
 	}
 }
 
-func handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	mux.Handle("GET /metrics", telemetry.MetricsHandler())
-	return mux
-}
-
 func run(args []string, stdout io.Writer) error {
 	c, err := parse(args)
 	if err != nil {
@@ -183,8 +178,7 @@ func run(args []string, stdout io.Writer) error {
 		return fmt.Errorf("telemetry: %w", err)
 	}
 	defer func() { _ = shutdown(context.Background()) }()
-	srv := &http.Server{Addr: c.addr, Handler: handler(), ReadHeaderTimeout: 5 * time.Second}
 	slog.Info("attacking specs", "addr", c.addr, "desk", c.deskURL, "problems", c.problems, "tasks", c.tasks, "model", c.model,
-		"specTokens", c.specTokens, "repository", c.checks.Repo.URL, "branch", c.checks.Repo.Branch, "poll", c.poll, "grace", c.grace)
-	return drain.Serve(ctx, srv, c.grace+checkflags.WrapUp, func() { a.Run(ctx, c.poll) })
+		"specTokens", c.specTokens, "repository", c.checks.Repo.URL, "branch", c.checks.Repo.Branch, "poll", c.poll, "grace", c.grace, "lease", c.checks.Lease)
+	return c.checks.Serve(ctx, c.addr, c.grace, func(ctx context.Context) { a.Run(ctx, c.poll) })
 }

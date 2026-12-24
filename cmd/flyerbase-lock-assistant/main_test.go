@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,6 +51,7 @@ func TestParse(t *testing.T) {
 		{args("-parallel", "0"), "-parallel 0 and"},
 		{args("-poll", "0s"), "-poll 0s must be positive"},
 		{args("-grace", "-1s"), "-grace -1s can't be negative"},
+		{args("-once", "-lease", "assistant"), "leave out -lease"},
 		{args("-repository", "http://github.com/acme/calc"), "want the https address"},
 		{args("extra"), "unexpected arguments"},
 		{args("-no-such-flag"), "not defined"},
@@ -78,8 +80,8 @@ func TestParse(t *testing.T) {
 	}
 
 	c, err = parse(args("-problems", "p1,p2", "-tasks", "all", "-model", "m", "-session", "s", "-rounds", "3", "-spec-tokens", "4", "-answer-tokens", "5",
-		"-code-bytes", "6", "-parallel", "7", "-poll", "8s", "-grace", "9s", "-desk", "https://desk/mcp", "-modelgw", "http://gw", "-branch", "next"))
-	if err != nil || c.poll != 8*time.Second {
+		"-code-bytes", "6", "-parallel", "7", "-poll", "8s", "-grace", "9s", "-desk", "https://desk/mcp", "-modelgw", "http://gw", "-branch", "next", "-lease", "assistant"))
+	if err != nil || c.poll != 8*time.Second || c.checks.Lease != "assistant" {
 		t.Fatalf("%+v, %v", c, err)
 	}
 	a = assistant(c, checker.Local{})
@@ -199,11 +201,33 @@ func TestTokenStaysWithTheDesk(t *testing.T) {
 	}
 }
 
+// logs keeps what the program logs.
+type logs struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // Without -once it goes on until it is told to stop.
 func TestRun(t *testing.T) {
+	var said logs
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
 	p := newPlatform(t)
 	ended := make(chan error, 1)
-	go func() { ended <- run(p.args(t, "-addr", "127.0.0.1:0"), &strings.Builder{}) }()
+	go func() { ended <- run(p.args(t, "-addr", "127.0.0.1:0", "-grace", "1m"), &strings.Builder{}) }()
 	select {
 	case <-p.seen:
 	case err := <-ended:
@@ -227,19 +251,17 @@ func TestRun(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("it didn't stop")
 	}
+	// It waits for what it has begun, and then has ten seconds to put things
+	// away.
+	if s := said.String(); !strings.Contains(s, "grace=1m10s") {
+		t.Errorf("its log doesn't say how long it may still take: %s", s)
+	}
 	if err := run(p.args(t, "-addr", "not an address"), &strings.Builder{}); err == nil {
 		t.Error("an address it can't listen on, no error")
 	}
-}
-
-func TestHandler(t *testing.T) {
-	srv := httptest.NewServer(handler())
-	t.Cleanup(srv.Close)
-	for path, want := range map[string]int{"/healthz": http.StatusNoContent, "/metrics": http.StatusOK, "/": http.StatusNotFound} {
-		res, err := http.Get(srv.URL + path)
-		if err != nil || res.StatusCode != want {
-			t.Fatalf("%s: %v, %v", path, res, err)
-		}
-		_ = res.Body.Close()
+	// It takes turns only on a cluster.
+	if err := run(p.args(t, "-lease", "assistant", "-kubeconfig", filepath.Join(t.TempDir(), "missing")), &strings.Builder{}); err == nil ||
+		!strings.Contains(err.Error(), "-lease assistant") {
+		t.Errorf("a lease with no cluster: %v", err)
 	}
 }

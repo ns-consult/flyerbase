@@ -169,9 +169,27 @@ check <<<"$(render "${CHK[@]}")"
 CK=$(render "${CHK[@]}" -s templates/checker.yaml)
 for want in '- -runner=sandbox' '- -sandbox-warm-pool=demo-dev-checker' '- -problems=roadmap,docs' '- -repository=https://github.com/acme/app' \
   'runtimeClassName: gvisor' 'automountServiceAccountToken: false' 'egress: []' 'audience: flyerbase-auth' \
-  'type: Recreate' '- -grace=3600s' 'terminationGracePeriodSeconds: 3630' 'progressDeadlineSeconds: 4200' 'expirationSeconds: 21780'; do
+  '- -grace=3600s' 'terminationGracePeriodSeconds: 3630' 'expirationSeconds: 21780'; do
   grep -qF -- "$want" <<<"$CK" || { echo "checker lacks: $want" >&2; exit 1; }
 done
+# In a rollout the new pod starts before the old one stops, and they take
+# turns by a lease. Each program has rights to its own only.
+doc() { awk -v head="apiVersion: $1\nkind: $2\nmetadata:\n  name: $3\n" 'BEGIN { RS = "\n---\n" } index($0 "\n", head)'; }
+turns() { # turns PROGRAM SERVICEACCOUNT MANIFESTS
+  local d want
+  d=$(doc apps/v1 Deployment "$1" <<<"$3")
+  for want in 'replicas: 1' 'type: RollingUpdate' 'maxSurge: 1' 'maxUnavailable: 0' "- -lease=$1"; do
+    grep -qF -- "$want" <<<"$d" || { echo "$1's pods don't take turns: no $want" >&2; exit 1; }
+  done
+  d=$(doc rbac.authorization.k8s.io/v1 Role "$1-turns" <<<"$3")
+  for want in 'apiGroups: ["coordination.k8s.io"]' 'verbs: ["create"]' "resourceNames: [\"$1\"]" 'verbs: ["get", "update"]'; do
+    grep -qF -- "$want" <<<"$d" || { echo "$1 lacks a right to its lease: $want" >&2; exit 1; }
+  done
+  d=$(doc rbac.authorization.k8s.io/v1 RoleBinding "$1-turns" <<<"$3")
+  grep -qF "name: $1-turns" <<<"${d#*roleRef:}" && grep -qxF "    name: $2" <<<"${d#*subjects:}" || { echo "$2 isn't bound to $1-turns" >&2; exit 1; }
+  [ "$(grep -cF 'resources: ["leases"]' <<<"$3")" = 2 ] || { echo "$1 has rights to other leases" >&2; exit 1; }
+}
+turns flyerbase-checker flyerbase-checker "$CK"
 [ "$(grep -cF 'readOnlyRootFilesystem: true' <<<"$CK")" = 2 ] || { echo "the checker and its executor pods need read-only roots" >&2; exit 1; }
 # Turning the checker on keeps no executor pod waiting unless warmPool says.
 pool() { awk 'BEGIN { RS = "\n---\n" } /kind: SandboxWarmPool/ && /name: demo-dev-checker\n/'; }
@@ -190,10 +208,11 @@ check <<<"$(render "${LA[@]}")"
 AS=$(render "${LA[@]}" -s templates/lockassistant.yaml)
 for want in 'command: ["/usr/local/bin/flyerbase-lock-assistant"]' '- -problems=roadmap,docs' '- -tasks=t1,t2' '- -model=lock-assistant' '- -spec-tokens=200000' \
   '- -repository=https://github.com/acme/app' '- -runner=sandbox' '- -sandbox-warm-pool=demo-dev-checker' 'serviceAccountName: lock-assistant' \
-  'name: flyerbase-checker' 'audience: flyerbase-auth' 'readOnlyRootFilesystem: true' 'type: Recreate' \
-  '- -grace=3600s' 'terminationGracePeriodSeconds: 3630' 'progressDeadlineSeconds: 4200' 'expirationSeconds: 21780'; do
+  'name: flyerbase-checker' 'audience: flyerbase-auth' 'readOnlyRootFilesystem: true' \
+  '- -grace=3600s' 'terminationGracePeriodSeconds: 3630' 'expirationSeconds: 21780'; do
   grep -qF -- "$want" <<<"$AS" || { echo "the lock assistant lacks: $want" >&2; exit 1; }
 done
+turns flyerbase-lock-assistant lock-assistant "$AS"
 if grep -qE 'iam.gke.io|gcp-service-account' <<<"$AS"; then echo "the lock assistant got cloud credentials" >&2; exit 1; fi
 # All its specs together are held to lockAssistant.tokens at the gateway, beside other agents' budgets.
 grep -qF -- '"-budgets={\"lock-assistant\":600000,\"other\":5}"' <<<"$(render "${LA[@]}" --set modelgw.budgets.other=5 -s templates/modelgw.yaml)" ||
