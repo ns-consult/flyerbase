@@ -233,11 +233,14 @@ func (b Brief) text() string {
 	if earlier := b.onSpec(); len(earlier) > 0 {
 		fmt.Fprintf(&w, "Earlier attempts on this spec: %d\n", len(earlier))
 		for _, a := range earlier {
-			why := a.Reason
-			if a.Why != "" {
-				why += ", " + a.Why
+			ended := a.Reason
+			switch {
+			case a.Reason == ReasonDone:
+				ended = "handed in"
+			case a.Why != "":
+				ended += ", " + a.Why
 			}
-			fmt.Fprintf(&w, "- %s (%s)", why, a.At.Format("2006-01-02 15:04Z"))
+			fmt.Fprintf(&w, "- %s (%s)", ended, a.At.Format("2006-01-02 15:04Z"))
 			if a.Note != "" {
 				fmt.Fprintf(&w, ": %s", a.Note)
 			}

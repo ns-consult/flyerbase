@@ -317,7 +317,7 @@ func TestMCPMember(t *testing.T) {
 		t.Fatalf("hand-in %s: %v", h.Handin, d)
 	}
 	r := releaseOf(w.waitFor(w.desk.Data, "releases", "task", "t1", 1)[0])
-	if r.Reason != ReasonDone || r.Note != "handed in as "+h.Handin+": first try" {
+	if r.Reason != ReasonDone || r.Note != "first try" {
 		t.Fatalf("release %+v", r)
 	}
 	refused(t, cs, "desk_handin", HandinIn{Task: "t1", PullRequest: pr}, "nobody holds task t1")
@@ -439,17 +439,18 @@ func TestMCPBriefSaysWhatFailed(t *testing.T) {
 	var h HandinOut
 	must(t, cc, ToolHandin, HandinIn{Task: "t1", PullRequest: "https://github.com/o/r/pull/4", Note: "first try"}, &h)
 	w.waitFor(w.desk.Data, "releases", "task", "t1", 1)
-	if text := brief(ccForAlice, "t1"); strings.Contains(text, "pull/4") || !strings.Contains(text, h.Handin+": first try\n") {
+	tried := "- handed in (" + w.now().Format("2006-01-02 15:04Z") + ")"
+	if text := brief(ccForAlice, "t1"); strings.Contains(text, "pull/4") || !strings.Contains(text, tried+": first try\n") {
 		t.Fatalf("while the checker looks at it:\n%s", text)
 	}
 	w.verdict(n.Lease, lastSegment(h.Handin), "fail")
 	for _, c := range []caller.Claims{{Sub: "bob"}, bobsClaude, house, olivia} {
-		if text := brief(c, "t1"); strings.Contains(text, "pull/4") || strings.Contains(text, "want 4") || !strings.Contains(text, h.Handin+": first try\n") {
+		if text := brief(c, "t1"); strings.Contains(text, "pull/4") || strings.Contains(text, "want 4") || !strings.Contains(text, tried+": first try\n") {
 			t.Fatalf("%s reads why alice's hand-in failed:\n%s", c.Sub, text)
 		}
 	}
 	for _, c := range []caller.Claims{{Sub: "alice"}, alicesDesk, readOnlyCC} {
-		if text := brief(c, "t1"); !strings.Contains(text, h.Handin+": first try\n"+refused) {
+		if text := brief(c, "t1"); !strings.Contains(text, tried+": first try\n"+refused) {
 			t.Fatalf("%s doesn't read why alice's hand-in failed:\n%s", c.Sub, text)
 		}
 	}
@@ -466,7 +467,7 @@ func TestMCPBriefSaysWhatFailed(t *testing.T) {
 	must(t, cc, ToolHandin, HandinIn{Task: "t3", PullRequest: "https://github.com/o/r/pull/5"}, &h)
 	w.waitFor(w.desk.Data, "releases", "task", "t3", 1)
 	w.verdict(t3.Lease, lastSegment(h.Handin), "pass")
-	if text := brief(ccForAlice, "t3"); strings.Contains(text, "pull/5") || !strings.Contains(text, h.Handin+"\n") {
+	if text := brief(ccForAlice, "t3"); strings.Contains(text, "pull/5") || !strings.Contains(text, tried+"\n") {
 		t.Fatalf("after a hand-in that passed:\n%s", text)
 	}
 

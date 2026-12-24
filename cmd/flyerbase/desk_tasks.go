@@ -198,6 +198,8 @@ func forecastLine(f desk.Forecast) string {
 	switch {
 	case f.Left == 0:
 		return ""
+	case f.Need >= f.Left:
+		return fmt.Sprintf("Forecast: %s left, too few to forecast.", tasksWord(f.Left))
 	case f.Need > 0:
 		return fmt.Sprintf("Forecast: %s left; a forecast comes once %d more %s done.", tasksWord(f.Left), f.Need, plural(f.Need, "is", "are"))
 	}

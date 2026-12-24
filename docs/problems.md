@@ -1627,7 +1627,7 @@ an agent off the problem's `houseAgents`, the feed skips its summaries.
 ```console
 $ flyerbase desk tasks -problem roadmap
 Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 1 needs a person. 41,200 of 50,000 tokens spent.
-Forecast: 3 tasks left; a forecast comes once 3 more are done.
+Forecast: 3 tasks left, too few to forecast.
 Summary by house, claude-opus-5, 25m ago:
   The status feed is under way. The sandbox runner can start once its spec is locked.
 
