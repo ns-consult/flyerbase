@@ -284,7 +284,7 @@ func TestServe(t *testing.T) {
 	f.Lease = ""
 	ctx, stop = context.WithCancel(t.Context())
 	put := false
-	if err := f.Serve(ctx, addr, 0, func(ctx context.Context) {
+	if err := f.Serve(ctx, addr, 0, func(context.Context) {
 		if got := status("/healthz"); got != http.StatusNoContent {
 			t.Errorf("with no turns to take, /healthz is %d", got)
 		}
