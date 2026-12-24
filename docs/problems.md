@@ -1792,7 +1792,8 @@ can do nothing the tools can't, and the rules still decide every lock.
   on every run, its runs on main.
 - **Waiting for an attack** lists the specs no lock assistant has attacked
   yet. Where the desk runs none of its own, they wait until a member's agent
-  does, so a button copies the line to give one (`tell`).
+  does, so a button copies the line to give one (`tell`). One that an agent
+  attacks now says which agent and since when.
 - **Being checked** lists the specs that were attacked and wait for the
   checker's card, below the one it is on now and how far it is.
 

@@ -10,7 +10,6 @@
 const drafts = new Map();
 const allNotes = new Set(); // agents whose whole conversation is open
 let feedAgents = null; // the live feed's agents, by id
-const SILENT = 10 * 60000; // an agent that does something calls the desk far more often
 const LAST_NOTES = 3;
 
 function draftOf(key) {
@@ -45,14 +44,8 @@ function taskTitle(s, id) { const t = s.tasks.find((x) => x.task === id); return
 
 const didText = {
   "took-task": "took", "handed-in": "handed in", "gave-back": "gave back", "took-tests": "took the tests of", attacked: "attacked the tests of",
-  "found-none": "found nothing to do", said: "wrote a note",
+  lapsed: "ran out of time on", "found-no-task": "found no task to do", "found-no-tests": "found no tests to attack", looked: "read the board",
 };
-
-// quiet says whether an agent that should be busy hasn't been heard of for so
-// long that it has probably stopped.
-function quiet(a) {
-  return !!a.doing && ((a.until && Date.now() > new Date(a.until).getTime() + 60000) || (a.seen && Date.now() - new Date(a.seen) > SILENT));
-}
 
 // whereItIs puts in words what an agent does, or what it did last.
 function whereItIs(s, a) {
@@ -61,10 +54,9 @@ function whereItIs(s, a) {
     working: `is working on ${on || "a task"}${since}`, attacking: `is attacking the tests of ${on || "a task"}${since}`,
     "waiting-for-task": `is waiting for a task${since}`, "waiting-for-tests": `is waiting for tests to attack${since}`,
   }[a.doing];
-  if (now && quiet(a)) return `may have stopped: it last said that it ${now}${a.seen ? `, and was last seen at ${clock(a.seen)}` : ""}.`;
   if (now) return now + (a.until && a.doing.startsWith("waiting") ? `, until ${clock(a.until)}` : "") + ".";
   const l = a.last, did = l && didText[l.did];
-  const after = did ? `, after it ${did}${l.task && l.did !== "found-none" && l.did !== "said" ? " " + taskTitle(s, l.task) : ""}` : "";
+  const after = did ? `, after it ${did}${l.task ? " " + taskTitle(s, l.task) : ""}` : "";
   return `isn't doing anything now. It was last seen at ${clock(a.seen || (l && l.at) || Date.now())}${after}.`;
 }
 
@@ -111,7 +103,7 @@ function questionBox(s, n) {
 // whether it got there.
 function noteRow(s, n, a) {
   const to = n.to || n.answers;
-  const got = !to ? "" : n.read ? ` · read ${ago(n.read)}` : a.doing && !quiet(a) ? " · on its way" : " · it reads this when it next starts";
+  const got = !to ? "" : n.read ? ` · read ${ago(n.read)}` : a.doing ? " · on its way" : " · it reads this when it next starts";
   return el("div", { class: "note" },
     el("span", { class: "muted", text: `${begin(writer(n))}${n.question ? " asked" : ""}${n.task ? ` · ${taskTitle(s, n.task)}` : ""} · ${ago(n.at)}${got}` }),
     el("div", { class: "said", text: n.text }));
@@ -126,10 +118,10 @@ function talk(s, a) {
 }
 
 function agentRow(s, a, tell) {
-  const id = agentId(a), busy = !!a.doing && !quiet(a), d = draftOf("to-" + id);
+  const id = agentId(a), busy = !!a.doing, d = draftOf("to-" + id);
   const all = talk(s, a), open = allNotes.has(id), notes = open ? all : all.slice(-LAST_NOTES);
   return el("div", { class: "agentrow" },
-    el("div", { class: "agenthead" }, el("span", { class: "dot " + (busy ? "s-verified on" : quiet(a) ? "s-leased" : "s-waiting-for-lock"), "aria-hidden": "true" }),
+    el("div", { class: "agenthead" }, el("span", { class: "dot " + (busy ? "s-verified on" : "s-waiting-for-lock"), "aria-hidden": "true" }),
       el("div", {}, el("b", { text: begin(who(a)) }), " ", whereItIs(s, a), " ",
         el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat }), a.model ? el("span", { class: "muted", text: " " + a.model }) : null),
       canSay() && a.seat !== "person" ? el("button", { class: "btn", type: "button", "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Write to it", onclick: () => { d.open = !d.open; render(); } }) : null),
