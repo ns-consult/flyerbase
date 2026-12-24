@@ -28,7 +28,7 @@ const states = [
 ];
 const stateName = Object.fromEntries(states);
 const reasonText = {
-  "no-spec": "The planner drafts its tests next", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
+  "no-spec": "An agent writes its tests next", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
   "spec-seems-wrong": "The spec seems wrong", "too-big": "Too big for one task", "needs-other-task": "Needs another task first",
   "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
@@ -259,7 +259,7 @@ function mapBox(s) {
         el("span", { text: t.title || t.task }),
         gapMatters(t) ? el("span", { class: "gapmark", text: "known gap" }) : null,
         el("span", { class: "who2", text: s.checking && s.checking.task === t.task ? "being checked" + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
-          : t.holder ? who(t.holder) : (drawnName[st] || st).toLowerCase() }));
+          : t.holder ? who(t.holder) : (st === "to-draft" && t.wants && !t.spec ? "waits for its tests" : (drawnName[st] || st).toLowerCase()) }));
     })))));
 }
 
@@ -533,12 +533,13 @@ function panel(s) {
   const tries = (t.attempts || []).filter((a) => a.specHash === t.specHash && !(a.rejected && (a.rejected.conflictsWith || a.rejected.broke))).length;
   return el("aside", { class: "card panel" },
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
-    el("div", { class: "chips" }, el("span", { class: "chip", text: waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
+    el("div", { class: "chips" }, el("span", { class: "chip", text: t.wants && !t.spec ? "Waits for its tests" : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
+    wantsNote(t),
     gapNote(t),
     t.lockedAfterAttacks && !t.gap ? el("p", { class: "muted", text: `The problem's rules locked its tests after ${rounds(t.lockedAfterAttacks)}: nothing gets past them.` }) : null,
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),
@@ -574,16 +575,17 @@ function draw() {
   const rl = document.getElementById("torelease");
   if (rl && problem) rl.href = "../release/?problem=" + encodeURIComponent(problem);
   const main = document.getElementById("main");
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; seen.clear(); load().then(() => { render(); followFeed(); checkFile(); }); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; adding = null; added = null; seen.clear(); load().then(() => { render(); followFeed(); checkFile(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const s = status;
   main.replaceChildren(...[
     el("div", { class: "row0" }, s ? el("span", { class: "chip", text: s.visibility === "public" ? "Public" : "Members only" }) : null, " ", pick),
-    el("h1", { text: s ? s.title || s.problem : "Shared problem" }),
+    el("div", { class: "cardhead" }, el("h1", { text: s ? s.title || s.problem : "Shared problem" }), s ? addButton() : null),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Its live map shows here") : null,
     s ? el("p", { class: "intro", text: summary(s) }) : null,
     s ? bar(s) : null,
+    s ? addBox() : null,
     s ? fileBox() : null,
     s ? idleBox(s) : null,
     s ? said(s) : null,

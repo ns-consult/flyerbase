@@ -199,6 +199,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .link:hover { text-decoration: underline; }
 .livedot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ok); animation: pulse 1.2s ease-in-out infinite alternate; }
 .gapmark { align-self: flex-start; font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 99px; background: #fffaeb; color: var(--warn); }
+.additem { gap: 12px; }
+.additem label { display: flex; flex-direction: column; gap: 4px; }
+.additem input { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid #d0d5dd; border-radius: 8px; }
+.additem p { margin: 0; }
+.fact .words { white-space: pre-wrap; overflow-wrap: anywhere; }
 .gapnote, .refuse { display: flex; flex-direction: column; gap: 8px; }
 .flying { position: fixed; z-index: 10; pointer-events: none; box-shadow: 0 0 12px #f79009aa; }
 @media (prefers-reduced-motion: reduce) { .moves li.in, .livedot { animation: none; } }

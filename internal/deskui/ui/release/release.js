@@ -67,6 +67,7 @@ function changeCard(c) {
       el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
         !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
+    wantsNote(c),
     demoBox(c),
     (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,
     needs.length ? el("div", { class: "banner info", text: `It can only go out together with ${needs.map((t) => `"${titleOf(t)}"`).join(" and ")}.` }) : null,

@@ -45,6 +45,7 @@ function taskTitle(s, id) { const t = s.tasks.find((x) => x.task === id); return
 const didText = {
   "took-task": "took", "handed-in": "handed in", "gave-back": "gave back", "took-tests": "took the tests of", attacked: "attacked the tests of",
   lapsed: "ran out of time on", "found-no-task": "found no task to do", "found-no-tests": "found no tests to attack", looked: "read the board",
+  "took-item": "started on the tests of", published: "wrote the tests of",
 };
 
 // whereItIs puts in words what an agent does, or what it did last.
@@ -52,6 +53,7 @@ function whereItIs(s, a) {
   const on = a.task ? taskTitle(s, a.task) : "", since = a.since ? ` since ${clock(a.since)}` : "";
   const now = {
     working: `is working on ${on || "a task"}${since}`, attacking: `is attacking the tests of ${on || "a task"}${since}`,
+    "writing-tests": `is writing the tests of ${on || "an item"}${since}`,
     "waiting-for-task": `is waiting for a task${since}`, "waiting-for-tests": `is waiting for tests to attack${since}`,
   }[a.doing];
   if (now) return now + (a.until && a.doing.startsWith("waiting") ? `, until ${clock(a.until)}` : "") + ".";
