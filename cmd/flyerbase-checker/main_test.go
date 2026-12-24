@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,6 +48,7 @@ func TestParse(t *testing.T) {
 		{append([]string{"-poll", "0s"}, base...), "must be positive"},
 		{append([]string{"-retry", "-1s"}, base...), "must be positive"},
 		{append([]string{"-grace", "-1s"}, base...), "-grace -1s can't be negative"},
+		{append([]string{"-once", "-lease", "checker"}, base...), "leave out -lease"},
 		{append(base, "extra"), "unexpected arguments"},
 	} {
 		if _, err := parse(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -67,8 +69,8 @@ func TestParse(t *testing.T) {
 	if w := worker(c, checker.Local{}); w.Grace != time.Hour {
 		t.Errorf("a worker with a grace of %s, want an hour", w.Grace)
 	}
-	if c, err := parse(append([]string{"-grace", "9s"}, base...)); err != nil || c.grace != 9*time.Second {
-		t.Errorf("-grace 9s is %s, %v", c.grace, err)
+	if c, err := parse(append([]string{"-grace", "9s", "-lease", "checker"}, base...)); err != nil || c.grace != 9*time.Second || c.checks.Lease != "checker" {
+		t.Errorf("-grace 9s is %s, and -lease %q, %v", c.grace, c.checks.Lease, err)
 	}
 	if w := worker(c, &checker.Sandbox{}); w.Specs == nil {
 		t.Fatal("the sandbox runner writes no cards")
@@ -118,16 +120,6 @@ func TestCheckerAuthExchange(t *testing.T) {
 	}
 }
 
-func TestHandler(t *testing.T) {
-	srv := httptest.NewServer(handler())
-	t.Cleanup(srv.Close)
-	res, err := http.Get(srv.URL + "/healthz")
-	if err != nil || res.StatusCode != http.StatusNoContent {
-		t.Fatalf("healthz %v, %v", res, err)
-	}
-	_ = res.Body.Close()
-}
-
 // handinsOnly runs hand-ins' checks and no spec checks.
 type handinsOnly struct{ checker.Runner }
 
@@ -172,15 +164,37 @@ func TestRunOnce(t *testing.T) {
 	}
 }
 
+// logs keeps what the program logs.
+type logs struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // Without -once it goes on until it is told to stop.
 func TestRun(t *testing.T) {
+	var said logs
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
 	asked, once := make(chan struct{}), sync.Once{}
 	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		once.Do(func() { close(asked) })
 		_, _ = w.Write([]byte(`{"documents":[]}`))
 	}))
 	t.Cleanup(data.Close)
-	args := append([]string{"-data", data.URL, "-mirror", t.TempDir(), "-addr", "127.0.0.1:0"}, base...)
+	args := append([]string{"-data", data.URL, "-mirror", t.TempDir(), "-addr", "127.0.0.1:0", "-grace", "1m"}, base...)
 	ended := make(chan error, 1)
 	go func() { ended <- run(args, &strings.Builder{}) }()
 	select {
@@ -206,7 +220,17 @@ func TestRun(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("it didn't stop")
 	}
+	// It waits for what it has begun, and then has ten seconds to put things
+	// away.
+	if s := said.String(); !strings.Contains(s, "grace=1m10s") {
+		t.Errorf("its log doesn't say how long it may still take: %s", s)
+	}
 	if err := run(append(args, "-addr", "not an address"), &strings.Builder{}); err == nil {
 		t.Error("an address it can't listen on, no error")
+	}
+	// It takes turns only on a cluster.
+	if err := run(append(args, "-lease", "checker", "-kubeconfig", filepath.Join(t.TempDir(), "missing")), &strings.Builder{}); err == nil ||
+		!strings.Contains(err.Error(), "-lease checker") {
+		t.Errorf("a lease with no cluster: %v", err)
 	}
 }

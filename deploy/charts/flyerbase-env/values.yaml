@@ -433,7 +433,7 @@ checker:
   # Time between looks for hand-ins with no verdict.
   poll: 30s
   # How long the check in progress may go on once the pod is told to stop, as
-  # in a rollout. The new version starts after it.
+  # in a rollout. The new version's pod stands by until then.
   graceSeconds: 3600
   # Disk for one check (the base's checkouts, the Go build cache and test
   # binaries) and for the checker's mirror of the repository.

@@ -486,11 +486,26 @@ own token, which needs the `checker` role in the Auth API's config.
 
 A rollout doesn't cut a check short. Told to stop, the checker finishes the
 hand-in or the spec check it is on, for up to `checker.graceSeconds`, an hour
-unless set, and takes no other. The new version starts once the old one has
-ended, so no check runs twice. The kubelet renews no token of a pod that is
+unless set, and takes no other. The kubelet renews no token of a pod that is
 stopping, so the chart asks for a service account token that lasts through
 the grace: 6 times as long, since the one it has may have only a fifth of its
 life left.
+
+The new version's pod starts before the old one is told to stop, and has to
+be ready first. So a version that can't start changes nothing, and the old one
+goes on checking. The two take turns, so that no check runs twice: only the
+pod that holds the Kubernetes Lease `flyerbase-checker` works, and the other
+stands by.
+
+- **A turn ends with the work.** The old pod gives the lease up when it is
+  done with the check it was on, and the new one starts within seconds.
+- **A pod that is gone loses its turn after a minute**, for example with its
+  node. A container that starts again in the same pod goes on at once.
+- **A pod that can't reach the cluster's API takes nothing new on after 40
+  seconds.** By then it can't claim sandbox pods either. It finishes the check
+  it is on, and waits for its next turn.
+- **A pod is ready once it knows whose turn it is.** One that may not use the
+  lease never is, and its log says why.
 
 - **A pod gets only what the check needs.** The base commit comes as a pack
   of its tree, with none of the repository's history. The hand-in comes as
@@ -545,7 +560,8 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
 | `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards, and at whether the spec it is checking still waits (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
 | `-grace` | How long the check in progress may go on once the checker is told to stop with SIGTERM or SIGINT (default 0: it is cut off). A second signal ends it at once. |
-| `-once` | Check the hand-ins and write the cards waiting now, mark the tasks whose work has merged, take back the ones whose work was reverted, then exit. |
+| `-lease` | Work only while this pod holds the Kubernetes Lease of this name, in the namespace of `-sandbox-namespace`, and stand by while another does. Empty, the default, works at once. |
+| `-once` | Check the hand-ins and write the cards waiting now, mark the tasks whose work has merged, take back the ones whose work was reverted, then exit. It takes no `-lease`. |
 | `-mirror` | The directory for the repository's local mirror. |
 
 ## What a local check doesn't isolate
@@ -1290,7 +1306,8 @@ checker's sandbox pods, with no network and no credentials.
   after twice as long each time, up to a day, while it has tokens left. A
   restart forgets what a spec has cost so far, so a rollout lets the
   assistant finish the spec it is on, for up to `lockAssistant.graceSeconds`,
-  an hour unless set. The new version starts after that.
+  an hour unless set. The new version's pod stands by until then, by the lease
+  `flyerbase-lock-assistant`, as [the checker's](#the-platforms-checker) does.
 - The [model gateway](agents.md#model-gateway)'s budget for the agent is the
   most they may all cost. The assistant makes every call under one session,
   so that the gateway counts them together. It starts to count anew after a
@@ -1327,6 +1344,7 @@ limits, and `lockAssistant.tokens` becomes the gateway's budget. It needs:
 | `-rounds`, `-parallel` | How many times to ask for fakes on a spec (default 2), and how many fakes to try at a time (default 1). |
 | `-repository`, `-runner` | The repository and where the fakes run, with the same flags as [the checker](#the-platforms-checker). |
 | `-poll`, `-once` | How often to look for specs (default 1m), or attack those waiting now and exit. |
+| `-lease` | Work only while this pod holds the Kubernetes Lease of this name, as with the checker. |
 | `-grace` | How long the spec in progress may go on once the assistant is told to stop with SIGTERM or SIGINT (default 0: it is cut off). A second signal ends it at once. |
 
 ### Turning a hand-in down
