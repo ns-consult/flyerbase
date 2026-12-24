@@ -227,6 +227,7 @@ function gapBox(c) {
   const step = (k, title, items, seen) => el("b", { class: "gapstep" }, mine && !hidden ? `${k}. ` : "", title,
     mine && !hidden && seen ? el("span", { class: "muted", text: ` · ${items.filter((f) => seen.has(f.key)).length} of ${items.length} opened` }) : null);
   return el("section", { class: "card gap" }, head(),
+    wantsNote(v),
     b.objective ? el("p", { text: b.objective }) : null,
     reasonsBox(b), facts(b), notesBox(b), earlierLine(c), recordsBox(v),
     step(1, mine && !hidden ? (n > 1 ? "Open each wrong fix" : "Open the wrong fix") : n > 1 ? "The wrong fixes" : "The wrong fix", fixes, seenFixes),
@@ -263,6 +264,7 @@ function readFirstBox(c) {
   const b = v.body || {};
   box.append(...[
     reasonsBox(b),
+    wantsNote(v),
     b.objective ? el("p", { text: b.objective }) : null,
     facts(b),
     notesBox(b),

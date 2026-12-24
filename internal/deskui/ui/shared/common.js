@@ -260,3 +260,8 @@ function coverageBar(c) {
   bar.firstChild.style.width = (100 * c.run) / c.statements + "%";
   return bar;
 }
+
+// wantsNote shows what a person asked for, in their words.
+function wantsNote(t) {
+  return t.wants ? el("div", { class: "fact" }, el("b", { text: "What was asked for" }), el("div", { class: "words", text: t.wants })) : null;
+}

@@ -8,7 +8,7 @@
 
 // What the reader is adding: {title, wants, busy, error}, or null. It is kept
 // while the page draws itself again.
-let adding = null, added = null; // added: {task, title} of the last one
+let adding = null, added = null; // added: {title, had} of the last one
 
 function mayAdd() {
   const p = problems.find((x) => x.id === problem) || {};
@@ -30,7 +30,7 @@ async function sendItem() {
   a.busy = true; a.error = ""; render();
   try {
     const r = await call("desk_add", { problem, title, wants });
-    adding = null; added = { task: r.task || "", title };
+    adding = null; added = { title: r.title || title, had: !r.new };
     if (r.task) picked = r.task;
     await reload();
   } catch (e) { a.error = "It wasn't added: " + e.message; a.busy = false; }
@@ -38,7 +38,7 @@ async function sendItem() {
 }
 
 function addBox() {
-  if (added) return el("div", { class: "banner ok", role: "status", text: `Added "${added.title}". An agent writes its tests next, and you see it on the release page once it is built.` });
+  if (added) return el("div", { class: "banner ok", role: "status", text: added.had ? `"${added.title}" is on the board already, in the same words.` : `Added "${added.title}". An agent writes its tests next, and you see it on the release page once it is built.` });
   const a = adding;
   if (!a || !mayAdd()) return null;
   const go = el("button", { class: "btn pri", type: "submit", text: a.busy ? "Adding…" : "Add it" });
@@ -50,12 +50,7 @@ function addBox() {
       oninput: (e) => { a.title = e.target.value; ready(); } })),
     el("label", {}, el("b", { text: "What should be true once it is done?" }), el("textarea", { rows: 4, maxlength: 4000, "data-keep": "add-wants", disabled: a.busy, text: a.wants, placeholder: "Someone who searches for cafe also finds café. Exact matches still come first.",
       oninput: (e) => { a.wants = e.target.value; ready(); } })),
-    el("p", { class: "muted", text: "The words stay as you write them, and everyone who can see this board can read them." }),
+    el("p", { class: "muted", text: "You can't change the words later, and " + (status.visibility === "public" ? "anyone can read them, signed in or not." : "every member of this problem can read them.") }),
     a.error ? el("div", { class: "banner err", role: "alert", text: a.error }) : null,
     el("div", { class: "chips" }, go, el("button", { class: "btn", type: "button", disabled: a.busy, text: "Cancel", onclick: () => { adding = null; render(); } })));
-}
-
-// wantsNote shows what a person asked for, in their words.
-function wantsNote(t) {
-  return t.wants ? el("div", { class: "fact" }, el("b", { text: "What was asked for" }), el("div", { class: "words", text: t.wants })) : null;
 }

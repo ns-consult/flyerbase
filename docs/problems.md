@@ -2243,7 +2243,8 @@ included on a public one:
   connection back.
 - Whoever may add to the problem gets an **Add an item** button: a title, and what
   should be true once it is done, in their own words (`desk_add`). The task's panel
-  keeps those words under **What was asked for**.
+  keeps those words under **What was asked for**, and so do its card on the lock
+  queue page and on the release page.
 - A task that passed and only waits for its merge is drawn as finished work, with
   a tick, not as something that went wrong.
 - **Needs a person** lists each task's attention entry with its fix, tasks
