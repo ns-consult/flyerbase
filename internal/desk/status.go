@@ -197,6 +197,9 @@ type Attempt struct {
 	Patch    string `json:"patch,omitempty"`
 	Verdict  string `json:"verdict,omitempty"`
 	Verified bool   `json:"verified,omitempty"`
+	// Rejected says who turned it down after it had passed: it is verified,
+	// and doesn't count any more.
+	Rejected *Rejected `json:"rejected,omitempty"`
 	// Failed are the checks it didn't pass.
 	Failed []FailedCheck `json:"failed,omitempty"`
 }
@@ -322,7 +325,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		case StateOpen, StateNoLock:
 			ts.Attention = b.attention(ts, releases[id], p.maxAttempts)
 		case StateVerified:
-			ts.Attention = toMerge(ts, handins[id], verdicts)
+			ts.Attention = toMerge(ts, p.id, handins[id], verdicts)
 		}
 		ts.by, ts.at = ts.lastMove(p, t, lock, releases[id], handins[id], verdicts)
 		out = append(out, ts)
@@ -340,6 +343,8 @@ type verdict struct {
 	outcome string
 	at      time.Time
 	failed  []FailedCheck
+	// rejected is a person's no to a hand-in that passed.
+	rejected *Rejected
 }
 
 func verdictOf(doc dataapi.Doc) verdict {
@@ -374,8 +379,9 @@ func tail(s string, n int) string {
 	return s
 }
 
-// handins reads a problem's hand-ins, by task, and the checker's verdict
-// on each that has one, by the hand-in's id.
+// handins reads a problem's hand-ins, by task, and what became of each, by
+// the hand-in's id: the checker's verdict, and whether a person turned it
+// down after that.
 func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string][]dataapi.Doc, verdicts map[string]verdict, err error) {
 	docs, err := d.byProblem(ctx, "handins", problemID)
 	if err != nil {
@@ -391,6 +397,15 @@ func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string
 	}
 	for _, doc := range verdictDocs {
 		verdicts[str(doc.Data, "handin")] = verdictOf(doc)
+	}
+	rejections, err := d.byProblem(ctx, "rejections", problemID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, doc := range rejections {
+		v := verdicts[str(doc.Data, "handin")]
+		v.rejected = rejectedOf(doc)
+		verdicts[str(doc.Data, "handin")] = v
 	}
 	return byTask, verdicts, nil
 }
@@ -518,17 +533,24 @@ type Forecast struct {
 
 // doneAt is when a verified or merged task was done: when a hand-in on its
 // locked spec first passed the checker, or the zero time if none did, as
-// for a task someone marked done by hand.
+// for a task someone marked done by hand. One that a person turned down
+// counts only if nothing else passed and the task is merged all the same.
 func doneAt(ts TaskStatus, hs []dataapi.Doc, verdicts map[string]verdict) time.Time {
 	if ts.State != StateVerified && ts.State != StateMerged {
 		return time.Time{}
 	}
-	var at time.Time
+	var at, rejected time.Time
 	for _, h := range hs {
-		v := verdicts[lastSegment(h.Path)]
-		if v.outcome == "pass" && str(h.Data, "specHash") == ts.SpecHash && (at.IsZero() || v.at.Before(at)) {
-			at = v.at
+		v, first := verdicts[lastSegment(h.Path)], &at
+		if v.rejected != nil {
+			first = &rejected
 		}
+		if v.outcome == "pass" && str(h.Data, "specHash") == ts.SpecHash && (first.IsZero() || v.at.Before(*first)) {
+			*first = v.at
+		}
+	}
+	if ts.State == StateMerged {
+		return cmp.Or(at, rejected)
 	}
 	return at
 }
@@ -672,24 +694,25 @@ func (a *Attempt) handIn(id string, h dataapi.Doc, v verdict, c Caller) bool {
 		return false
 	}
 	a.Handin, a.Patch, a.Verdict, a.Verified, a.Failed = id, str(h.Data, "patch"), v.outcome, verified, v.failed
+	a.Rejected = v.rejected
 	return true
 }
 
 // judged is where a task's hand-ins on its locked spec leave it: verified
 // once the checker passed one, checking while one waits for its verdict,
 // and nowhere otherwise. One on a spec that a newer lock replaced doesn't
-// count.
+// count, and neither does one that a person turned down.
 func judged(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) string {
 	state := ""
 	for _, h := range hs {
-		if str(h.Data, "specHash") != specHash {
+		v := verdicts[lastSegment(h.Path)]
+		if str(h.Data, "specHash") != specHash || v.rejected != nil {
 			continue
 		}
-		v := verdicts[lastSegment(h.Path)].outcome
-		if verified, _ := h.Data["verified"].(bool); verified || v == "pass" {
+		if verified, _ := h.Data["verified"].(bool); verified || v.outcome == "pass" {
 			return StateVerified
 		}
-		if v == "" {
+		if v.outcome == "" {
 			state = StateChecking
 		}
 	}
@@ -784,14 +807,15 @@ func (b *board) gap(lock dataapi.Doc) *Gap {
 
 // toMerge is what a verified task needs: a merge of the pull request that
 // passed on its locked spec, the first of them if several did, once a review
-// has looked for what the tests are known to let through.
-func toMerge(ts TaskStatus, hs []dataapi.Doc, verdicts map[string]verdict) []Attention {
+// has looked for what the tests are known to let through. A person who finds
+// that it only suits the tests turns it down.
+func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[string]verdict) []Attention {
 	pull, at := "", time.Time{}
 	for _, h := range hs {
-		if str(h.Data, "specHash") != ts.SpecHash {
+		v := verdicts[lastSegment(h.Path)]
+		if str(h.Data, "specHash") != ts.SpecHash || v.rejected != nil {
 			continue
 		}
-		v := verdicts[lastSegment(h.Path)]
 		if verified, _ := h.Data["verified"].(bool); !verified && v.outcome != "pass" {
 			continue
 		}
@@ -806,8 +830,9 @@ func toMerge(ts TaskStatus, hs []dataapi.Doc, verdicts map[string]verdict) []Att
 			names = append(names, cmp.Or(f.Name, short(f.Patch)))
 		}
 		a.Detail += fmt.Sprintf(" But its tests are known to let wrong fixes through (%s). Whoever locked them accepted that: %s", strings.Join(names, ", "), g.Why)
-		a.Fix = fmt.Sprintf("Check that %s is no fix like those, then merge it. See them with flyerbase desk card -card %s", pull, g.Card)
+		a.Fix = fmt.Sprintf("Check that %s is no fix like those, which flyerbase desk card -card %s shows, then merge it", pull, g.Card)
 	}
+	a.Fix += fmt.Sprintf(". If it only suits the tests, turn it down: flyerbase desk reject -problem %s -task %s -why REASON", problemID, ts.Task)
 	return []Attention{a}
 }
 

@@ -10,10 +10,10 @@ import (
 
 // Records of lock assistants and lockers (#344). A locked spec let a wrong
 // hand-in through if one passed every visible gate on it and then failed
-// the hidden tests. That counts against the assistants that attacked the
-// spec and the person who locked it. A record gives numbers alone, never
-// the spec, the hand-in or its author: a failing verdict stays with its
-// author.
+// the hidden tests, or passed those too and a person turned it down. That
+// counts against the assistants that attacked the spec and the person who
+// locked it. A record gives numbers alone, never the spec, the hand-in or
+// its author: a failing verdict stays with its author.
 
 // Record is how many of a problem's locked specs somebody attacked, or
 // locked, and how many of those let a wrong hand-in through.
@@ -34,16 +34,21 @@ type AssistantRecord struct {
 // escapes says of each of a problem's locked specs, by id, whether it let
 // a wrong hand-in through. The checker gives a verdict its holdout's
 // outcome only when the hidden tests ran, which they do only once every
-// visible gate passed. A spec's hash names one version of one task's spec.
+// visible gate passed, and a person turns down only a hand-in that passed
+// them all. A spec's hash names one version of one task's spec.
 func (d *Desk) escapes(ctx context.Context, b *board, problemID string) (map[string]bool, error) {
 	failed, err := d.Data.Query(ctx, query.Query{Collection: "verdicts", Where: []query.Filter{
 		{Field: "problem", Op: query.OpEq, Value: problemID}, {Field: "holdout.passed", Op: query.OpEq, Value: false}}})
 	if err != nil {
 		return nil, err
 	}
+	rejected, err := d.byProblem(ctx, "rejections", problemID)
+	if err != nil {
+		return nil, err
+	}
 	hashes := map[string]bool{}
-	for _, v := range failed {
-		hashes[str(v.Data, "specHash")] = true
+	for _, doc := range slices.Concat(failed, rejected) {
+		hashes[str(doc.Data, "specHash")] = true
 	}
 	out := map[string]bool{}
 	for id := range b.locked {

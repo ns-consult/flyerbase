@@ -241,7 +241,7 @@ func TestStatus(t *testing.T) {
 			a.Handin != id3 || a.Patch != "https://github.com/o/r/pull/8" || a.Verdict != "pass" || !a.Verified {
 			t.Fatalf("%s sees %+v", who.c.Person, a)
 		}
-		if reasons(t3) != NeedsMerge || t3.Attention[0].Fix != "Review and merge https://github.com/o/r/pull/8" {
+		if reasons(t3) != NeedsMerge || !strings.HasPrefix(t3.Attention[0].Fix, "Review and merge https://github.com/o/r/pull/8. ") {
 			t.Fatalf("%s sees that t3 needs %+v", who.c.Person, t3.Attention)
 		}
 		// It was done when it passed; t1's failing verdict doesn't make it
@@ -476,6 +476,25 @@ func TestDoneAt(t *testing.T) {
 	if got := doneAt(TaskStatus{State: StateMerged, SpecHash: "other"}, hs, verdicts); !got.IsZero() {
 		t.Errorf("done by hand: %v", got)
 	}
+	// A person turned down the one that passed first, and then the other: a
+	// task that is merged all the same was done when the first of them passed.
+	no := func(id string) {
+		v := verdicts[id]
+		v.rejected = &Rejected{By: "olivia"}
+		verdicts[id] = v
+	}
+	no("t1-3")
+	for _, state := range []string{StateVerified, StateMerged} {
+		if got := doneAt(TaskStatus{State: state, SpecHash: "new"}, hs, verdicts); !got.Equal(at.Add(2 * time.Hour)) {
+			t.Errorf("%s after a no: %v", state, got)
+		}
+	}
+	no("t1-2")
+	for state, want := range map[string]time.Time{StateVerified: {}, StateMerged: at.Add(time.Hour)} {
+		if got := doneAt(TaskStatus{State: state, SpecHash: "new"}, hs, verdicts); !got.Equal(want) {
+			t.Errorf("%s with none left: %v, want %v", state, got, want)
+		}
+	}
 }
 
 // Of the pull requests that passed on a task's locked spec, the first to
@@ -486,14 +505,15 @@ func TestToMerge(t *testing.T) {
 		return dataapi.Doc{Path: "handins/" + id, Data: map[string]any{"specHash": spec, "patch": "pull " + id, "verified": verified}}
 	}
 	verdicts := map[string]verdict{"failed": {outcome: "fail", at: at}, "second": {outcome: "pass", at: at.Add(2 * time.Minute)},
-		"first": {outcome: "pass", at: at.Add(time.Minute)}, "third": {outcome: "pass", at: at.Add(3 * time.Minute)}, "old": {outcome: "pass", at: at}}
+		"first": {outcome: "pass", at: at.Add(time.Minute)}, "third": {outcome: "pass", at: at.Add(3 * time.Minute)}, "old": {outcome: "pass", at: at},
+		"rejected": {outcome: "pass", at: at, rejected: &Rejected{By: "olivia"}}}
 	for want, hs := range map[string][]dataapi.Doc{
 		"first": {handin("old", "s1", true), handin("failed", "s2", false), handin("waits", "s2", false), handin("second", "s2", true),
-			handin("first", "s2", false), handin("third", "s2", true)},
+			handin("rejected", "s2", true), handin("first", "s2", false), handin("third", "s2", true)},
 		"marked": {handin("marked", "s2", true)}, // its verdict doesn't show yet
 	} {
-		got := toMerge(TaskStatus{SpecHash: "s2"}, hs, verdicts)
-		if len(got) != 1 || got[0].Reason != NeedsMerge || got[0].Fix != "Review and merge pull "+want {
+		got := toMerge(TaskStatus{SpecHash: "s2"}, "p1", hs, verdicts)
+		if len(got) != 1 || got[0].Reason != NeedsMerge || !strings.HasPrefix(got[0].Fix, "Review and merge pull "+want+". ") {
 			t.Errorf("%+v, want %s merged", got, want)
 		}
 	}

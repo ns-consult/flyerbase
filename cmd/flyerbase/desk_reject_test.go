@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+)
+
+// reviewedTasks are the tasks of the stand-in desk's problem reviewed: v1
+// has one hand-in to merge or turn down, v2 has two, and v3 and v4 none.
+func reviewedTasks() []desk.TaskStatus {
+	at := func(id, spec, pr string, verified bool, no *desk.Rejected) desk.Attempt {
+		a := desk.Attempt{Holder: "alice", Model: "claude-\x1bopus-5", Seat: desk.SeatOwn, Outcome: desk.ReasonDone, SpecHash: spec, Handin: id,
+			Patch: "https://github.com/o/r/pull/" + pr, Verdict: "fail"}
+		if verified {
+			a.Verified, a.Verdict, a.Rejected = true, "pass", no
+		}
+		return a
+	}
+	no := func(by, reason string) *desk.Rejected { return &desk.Rejected{By: by, Reason: reason} }
+	return []desk.TaskStatus{
+		{Task: "v1", Title: "One \x1b[2J", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{
+			at("h0", "old", "0", true, nil), at("h1", "new", "1", false, nil), at("h2", "new", "2", true, nil)}},
+		{Task: "v2", Title: "Two", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{
+			at("h3", "new", "3", true, no("carol", "no")), at("h4", "new", "4", true, nil), at("h5", "new", "5", true, nil)}},
+		{Task: "v3", Title: "Three", State: desk.StateLeased, SpecHash: "new", Attempts: []desk.Attempt{
+			at("h6", "new", "6", true, no("olivia", "it only suits\nthe \x1b[2Jtests")), at("h7", "old", "7", true, no("olivia", "an older spec"))}},
+		{Task: "v4", Title: "Four", State: desk.StateMerged, SpecHash: "new", Attempts: []desk.Attempt{
+			at("h8", "new", "8", true, no("olivia", "before it merged")), at("h9", "new", "9", true, nil)}},
+	}
+}
+
+// rejectTool gives a stand-in desk server desk_reject. The reason "late"
+// gets the desk's refusal.
+func (w *deskWorld) rejectTool(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolReject}, func(_ context.Context, req *mcp.CallToolRequest, in desk.RejectIn) (*mcp.CallToolResult, desk.TurnedDown, error) {
+		who := w.record(req, desk.ToolReject, in)
+		if in.Reason == "late" {
+			return nil, desk.TurnedDown{}, fmt.Errorf("hand-in %s has been turned down already", in.Handin)
+		}
+		for _, ts := range reviewedTasks() {
+			for _, a := range ts.Attempts {
+				if a.Handin == in.Handin {
+					return nil, desk.TurnedDown{Handin: a.Handin, Task: ts.Task, Patch: a.Patch,
+						Rejected: desk.Rejected{By: who, Reason: in.Reason, At: time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC)}}, nil
+				}
+			}
+		}
+		return nil, desk.TurnedDown{}, errors.New("no such hand-in")
+	})
+}
+
+// reject shows a person the hand-in that waits for their merge, asks, and
+// turns it down as them, with what is wrong with it.
+func TestDeskReject(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	olivia := w.userToken("olivia")
+	args := func(more ...string) []string {
+		return append([]string{"reject", "-problem", "reviewed", "-token-file", olivia}, more...)
+	}
+
+	out, errOut, err := w.runIn("n\n", args("-task", "v1", "-why", "it only suits the tests")...)
+	if err != nil || out != "Turned down nothing.\n" || w.callsTo(desk.ToolReject) != 0 {
+		t.Fatalf("a no: %v %q, %d calls", err, out, w.callsTo(desk.ToolReject))
+	}
+	if want := "Turn down the hand-in of task v1 of problem reviewed (One \uFFFD[2J) as olivia:\n" +
+		"  https://github.com/o/r/pull/2, by alice (own, claude-\uFFFDopus-5)\n  Why: it only suits the tests\nTurn it down? [y/N] "; errOut != want {
+		t.Fatalf("asked %q, want %q", errOut, want)
+	}
+	out, errOut, err = w.runIn("y\n", args("-task", "v1", "-why", " it only suits\nthe tests \n")...)
+	if err != nil || !strings.Contains(errOut, "\n  Why: it only suits\n  the tests\nTurn it down?") {
+		t.Fatalf("a yes: %v, asked %q", err, errOut)
+	}
+	if want := "Turned down. Task v1 goes back to the agents, and the next one reads why.\n" +
+		"The desk doesn't close pull requests, and merging this one would still finish the task, so close it: https://github.com/o/r/pull/2\n"; out != want {
+		t.Fatalf("said %q, want %q", out, want)
+	}
+	if c := w.lastCall(); c.tool != desk.ToolReject || c.who != "olivia" || c.in != (desk.RejectIn{Problem: "reviewed", Handin: "h2", Reason: "it only suits\nthe tests"}) {
+		t.Fatalf("call %+v", c)
+	}
+
+	// With two that passed, the person says which. -yes doesn't ask.
+	if out, errOut, err := w.run(args("-task", "v2", "-handin", "h5", "-why", "no", "-yes")...); err != nil || strings.Contains(errOut, "[y/N]") ||
+		!strings.HasPrefix(out, "Turned down. Task v2 has 1 more hand-in that passed, so it still waits for a merge.\n") || !strings.HasSuffix(out, "pull/5\n") {
+		t.Fatalf("one of two: %v %q, asked %q", err, out, errOut)
+	}
+	if in := w.lastCall().in.(desk.RejectIn); in.Handin != "h5" {
+		t.Fatalf("turned down %+v", in)
+	}
+	var got desk.TurnedDown
+	if err := json.Unmarshal([]byte(w.must(args("-task", "v1", "-why", "no", "-yes", "-json")...)), &got); err != nil ||
+		got.Handin != "h2" || got.By != "olivia" || got.Reason != "no" {
+		t.Fatalf("as JSON %+v, %v", got, err)
+	}
+	if _, _, err := w.run(args("-task", "v1", "-why", "late", "-yes")...); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "turned down already") {
+		t.Fatalf("the desk's refusal: %v", err)
+	}
+}
+
+func TestDeskRejectRefuses(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	olivia, agent := w.userToken("olivia"), w.file("agent", w.saved().AccessToken)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-task", "v1", "-why", "no"}, "-problem is required"},
+		{[]string{"-problem", "reviewed", "-why", "no"}, "-task is required"},
+		{[]string{"-problem", "reviewed", "-task", "v1", "-why", " \n"}, "say what is wrong with it, with -why"},
+		{[]string{"-problem", "reviewed", "-task", "v1", "-why", "no", "more"}, `unexpected argument "more"`},
+		{[]string{"-problem", "reviewed", "-task", "v1", "-why", "no", "-token-file", agent}, "only a person does this"},
+		{[]string{"-problem", "reviewed", "-task", "v9", "-why", "no"}, "problem reviewed has no task v9"},
+		{[]string{"-problem", "reviewed", "-task", "v3", "-why", "no"}, "task v3 is leased, so no hand-in of it waits for a merge"},
+		{[]string{"-problem", "reviewed", "-task", "v4", "-why", "no"}, "task v4 is merged, so no hand-in of it waits for a merge; to take merged work back, revert its pull request"},
+		{[]string{"-problem", "reviewed", "-task", "v2", "-why", "no"}, "2 hand-ins of task v2 passed, and say which one with -handin:\n" +
+			"  h4  https://github.com/o/r/pull/4, by alice (own, claude-\uFFFDopus-5)\n  h5  https://github.com/o/r/pull/5, by"},
+		{[]string{"-problem", "reviewed", "-task", "v1", "-handin", "h0", "-why", "no"}, "1 hand-in of task v1 passed, and none of them is h0:\n  h2  "},
+	} {
+		// A later -token-file wins, so olivia's is only the default.
+		_, _, err := w.run(append([]string{"reject", "-yes", "-token-file", olivia}, c.args...)...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("reject %q: %v, want %q", c.args, err, c.want)
+		}
+	}
+	if n := w.callsTo(desk.ToolReject); n != 0 {
+		t.Fatalf("%d calls to %s", n, desk.ToolReject)
+	}
+}

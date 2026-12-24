@@ -51,6 +51,9 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 				{Task: "r3", Title: "Three", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{at("fail", "new", "5", why), at("pass", "new", "6")}},
 			}
 			return nil, st, nil
+		case "reviewed":
+			st.Tasks = reviewedTasks()
+			return nil, st, nil
 		default:
 			return nil, st, nil
 		}
@@ -123,6 +126,11 @@ func TestDeskTasks(t *testing.T) {
 		"  r1  https://github.com/o/r/pull/2\n      keep-passing: ./calc didn't build:\n        \uFFFD[2Jdouble.go:3: no\n"+
 		"  r1  https://github.com/o/r/pull/3\n") {
 		t.Fatalf("hand-ins that failed:\n%s", out)
+	}
+	if out := w.must("tasks", "-problem", "reviewed"); !strings.HasSuffix(out, "  Four\n\nPassed their check, and then turned down:\n"+
+		"  v2  https://github.com/o/r/pull/3\n      carol: no\n"+
+		"  v3  https://github.com/o/r/pull/6\n      olivia: it only suits\n        the \uFFFD[2Jtests\n") {
+		t.Fatalf("hand-ins that were turned down:\n%s", out)
 	}
 	if out := w.must("tasks", "-problem", "quiet"); out != "Problem quiet has no tasks yet.\n" {
 		t.Fatalf("no tasks: %q", out)

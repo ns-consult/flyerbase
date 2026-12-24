@@ -1,0 +1,210 @@
+package desk
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+)
+
+// passed has alice hand in a pull request for l's task, and the checker
+// pass it a minute later. It returns the hand-in's id once it shows.
+func (w *world) passed(l Lease, pull string) string {
+	w.t.Helper()
+	id := w.handIn(asAlice, alice, l, pull)
+	w.advance(time.Minute)
+	w.verdict(l, id, "pass")
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs(l.Task, StateVerified))
+	return id
+}
+
+// A review can turn down a hand-in that passed. Its task goes back on the
+// desk, whoever takes it next reads why, and a later hand-in that passes is
+// the one that waits for a merge.
+func TestRejectSendsTheTaskBack(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	const why = "it only suits the tests:\nDouble(3) is 0"
+	l := w.next(alice)
+	id := w.passed(l, "https://github.com/o/r/pull/7")
+	w.track()
+	st := w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", nil)
+	if t1 := taskIn(t, st, l.Task); reasons(t1) != NeedsMerge || st.NeedYou != 1 || t1.Attention[0].Fix !=
+		"Review and merge https://github.com/o/r/pull/7. If it only suits the tests, turn it down: flyerbase desk reject -problem p1 -task t1 -why REASON" {
+		t.Fatalf("%d need olivia, t1 for %+v", st.NeedYou, t1.Attention)
+	}
+
+	w.advance(time.Minute)
+	got, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", id, " "+why+"\n")
+	if want := (TurnedDown{Handin: id, Task: "t1", Patch: "https://github.com/o/r/pull/7", Rejected: Rejected{By: "olivia", Reason: why, At: w.now()}}); err != nil || got != want {
+		t.Fatalf("turned down %+v, %v; want %+v", got, err, want)
+	}
+	doc := w.written("rejections/" + id)
+	checkSchema(t, "rejections", doc.Data)
+	if str(doc.Data, "specHash") != l.SpecHash {
+		t.Fatalf("the rejection %+v", doc.Data)
+	}
+	no := &Rejected{By: "olivia", Reason: why, At: *doc.CreateTime}
+	// Everyone who reads the problem reads it, on the hand-in it is about.
+	for _, who := range []string{"olivia", "alice", "bob"} {
+		st = w.feed(&caller.Claims{Sub: who}, Caller{Person: who}, "p1", nil)
+		t1 := taskIn(t, st, "t1")
+		if t1.State != StateOpen || len(t1.Attention) != 0 || st.NeedYou != 0 || !t1.DoneAt.IsZero() || st.Forecast.Done != 0 || len(t1.Attempts) != 1 {
+			t.Fatalf("%s sees t1 as %+v, and %d done", who, t1, st.Forecast.Done)
+		}
+		if a := t1.Attempts[0]; a.Handin != id || !a.Verified || a.Verdict != "pass" || !reflect.DeepEqual(a.Rejected, no) {
+			t.Fatalf("%s sees the attempt %+v, turned down %+v", who, a, a.Rejected)
+		}
+	}
+	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateOpen, From: StateVerified, By: &Mover{Holder: "olivia", Seat: SeatPerson}, At: no.At}) {
+		t.Fatalf("the live feed has t1 as %+v by %+v", f.Tasks["t1"], f.Tasks["t1"].By)
+	}
+
+	l = w.waitUntilNext(t, "t1")
+	b, err := w.desk.Brief(ctx, as(w.url, asBob), "p1", "t1")
+	if want := "\nTurned down in review, though each passed every check:\n- https://github.com/o/r/pull/7: it only suits the tests:\n    Double(3) is 0\n\nSpec file"; err != nil || !strings.Contains(b.Render(), want) {
+		t.Fatalf("t1's brief: %v\n%s", err, b.Render())
+	}
+	if b, err := w.desk.Brief(ctx, as(w.url, asBob), "p1", "t3"); err != nil || strings.Contains(b.Render(), "Turned down") {
+		t.Fatalf("t3's brief: %v\n%s", err, b.Render())
+	}
+
+	again := w.passed(l, "https://github.com/o/r/pull/8")
+	t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", nil), "t1")
+	if reasons(t1) != NeedsMerge || !strings.HasPrefix(t1.Attention[0].Fix, "Review and merge https://github.com/o/r/pull/8.") || !t1.DoneAt.Equal(w.logged("verdicts/"+again)) {
+		t.Fatalf("t1 needs %+v, done at %v", t1.Attention, t1.DoneAt)
+	}
+	// The branch has the last word, so the checker looks for both merges.
+	un, err := w.desk.Unmerged(ctx, "p1")
+	if err != nil || len(un) != 2 {
+		t.Fatalf("%d hand-ins can merge, %v", len(un), err)
+	}
+
+	// The brief has every no on its spec, the oldest first, and none on an
+	// earlier version of it.
+	w.advance(time.Minute)
+	if _, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", again, "so does this one"); err != nil {
+		t.Fatal(err)
+	}
+	w.written("rejections/" + again)
+	b, err = w.desk.Brief(ctx, as(w.url, asBob), "p1", "t1")
+	if want := "/pull/7: it only suits the tests:\n    Double(3) is 0\n- https://github.com/o/r/pull/8: so does this one\n\n"; err != nil || !strings.Contains(b.Render(), want) {
+		t.Fatalf("t1's brief after two: %v\n%s", err, b.Render())
+	}
+	next := specBody("p1", "t1") + "# v2\n"
+	w.spec("p1", "t1", "s-t1b", next)
+	w.lock("p1", "t1", "s-t1b", next, 1)
+	w.written("locks/l-s-t1b")
+	if b, err := w.desk.Brief(ctx, as(w.url, asBob), "p1", "t1"); err != nil || b.SpecHash != sum(next) || strings.Contains(b.Render(), "Turned down") {
+		t.Fatalf("t1's brief on its new spec: %v\n%s", err, b.Render())
+	}
+}
+
+// Only a person who owns the problem or locks its specs turns a hand-in
+// down, with a reason, and only one that passed while its task is open.
+func TestRejectRefuses(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.write(olivia, update("problems/p1", map[string]any{"lockers": []any{"lena"}}))
+	l := w.next(alice)
+	waits := w.handIn(asAlice, alice, l, "https://github.com/o/r/pull/6")
+	w.advance(time.Minute)
+	l3 := w.next(alice)
+	id := w.passed(l3, "https://github.com/o/r/pull/7")
+	reject := func(claims caller.Claims, person, problem, handin, reason string) error {
+		_, err := w.desk.Reject(ctx, as(w.url, claims), person, problem, handin, reason)
+		return err
+	}
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"an agent", reject(house, "", "p1", id, "no"), "a person's act"},
+		{"a member", reject(asBob, "bob", "p1", id, "no"), "only the owner of problem p1 and its lockers"},
+		{"its author, who is no locker", reject(asAlice, "alice", "p1", id, "no"), "only the owner of problem p1 and its lockers"},
+		{"no reason", reject(asOlivia, "olivia", "p1", id, " \n"), "say why"},
+		{"a long reason", reject(asOlivia, "olivia", "p1", id, strings.Repeat("é", maxWhy+1)), "1001 characters, and at most 1000 fit"},
+		{"another problem", reject(asOlivia, "olivia", "pub", id, "no"), "is for problem p1, not pub"},
+		{"no such hand-in", reject(asOlivia, "olivia", "p1", "nope", "no"), "hand-in nope: "},
+		{"one of alice's that waits", reject(asAlice, "alice", "p1", waits, "no"), "hasn't passed the checker"},
+	} {
+		if c.err == nil || !strings.Contains(c.err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, c.err, c.want)
+		}
+	}
+	if err := reject(asBob, "bob", "p1", id, "no"); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("a member's no: %v", err)
+	}
+	if err := reject(asLena, "lena", "p1", id, strings.Repeat("é", maxWhy)); err != nil {
+		t.Fatalf("a locker who isn't a member: %v", err)
+	}
+	if err := reject(asOlivia, "olivia", "p1", id, "me too"); err == nil || !strings.Contains(err.Error(), "turned down already") {
+		t.Errorf("a second no: %v", err)
+	}
+
+	// Once its work has merged, a task is done.
+	w.advance(time.Minute)
+	l = w.waitUntilNext(t, "t3")
+	id = w.passed(l, "https://github.com/o/r/pull/8")
+	w.write(checkerClaims, update("tasks/t3", map[string]any{"status": "done"}))
+	if err := reject(asOlivia, "olivia", "p1", id, "no"); err == nil || !strings.Contains(err.Error(), "task t3 is done, so its hand-ins stand") {
+		t.Errorf("a no to merged work: %v", err)
+	}
+}
+
+// A hand-in that a person turned down got through its spec's tests, which
+// counts against whoever locked the spec and the assistants that attacked
+// it.
+func TestRejectionsCountInRecords(t *testing.T) {
+	w, open := recordWorld(t)
+	w.write(checkerClaims, update("handins/h4", map[string]any{"verified": true}))
+	w.written("verdicts/h4")
+	if _, err := w.desk.Reject(context.Background(), as(w.url, asOlivia), "olivia", "p1", "h4", "it only suits the tests"); err != nil {
+		t.Fatal(err)
+	}
+	w.written("rejections/h4")
+	for person, want := range map[string]Record{"olivia": {Specs: 3, Escaped: 2}, "lena": {Specs: 2, Escaped: 1}} {
+		if got := w.queue(caller.Claims{Sub: person}, person).YourLocks; got == nil || *got != want {
+			t.Errorf("%s's locks: %+v, want %+v", person, got, want)
+		}
+	}
+	v, err := w.desk.Card(context.Background(), as(w.url, asOlivia), "olivia", open)
+	if want := []AssistantRecord{{Agent: alicesAssistant.Agent, Model: alicesAssistant.Model, Record: Record{Specs: 2, Escaped: 1}},
+		{Agent: bobsAssistant.Agent, Model: bobsAssistant.Model, Record: Record{Specs: 2, Escaped: 2}}}; err != nil || !slices.Equal(v.Records, want) {
+		t.Fatalf("records on s-t5's card: %+v, %v; want %+v", v.Records, err, want)
+	}
+}
+
+// A person turns a hand-in down at the desk's endpoint; an agent isn't
+// offered it.
+func TestMCPReject(t *testing.T) {
+	w := newWorld(t)
+	id := w.passed(w.next(alice), "https://github.com/o/r/pull/7")
+	url := w.mcpURL()
+	person, no := connect(t, url, &caller.Claims{Sub: "olivia"}), RejectIn{Problem: "p1", Handin: id, Reason: "it only suits the tests"}
+	list, err := person.ListTools(context.Background(), nil)
+	if err != nil || !slices.ContainsFunc(list.Tools, func(tl *mcp.Tool) bool {
+		return tl.Name == ToolReject && (tl.Annotations == nil || !tl.Annotations.ReadOnlyHint)
+	}) {
+		t.Fatalf("a person's tools %+v, %v", list, err)
+	}
+	// TestMCPToolList holds that an agent's list doesn't have it.
+	if res, err := connect(t, url, &bobsClaude).CallTool(context.Background(), &mcp.CallToolParams{Name: ToolReject, Arguments: no}); err == nil && !res.IsError {
+		t.Fatal("an agent called desk_reject")
+	}
+	refused(t, person, ToolReject, RejectIn{Problem: "p1", Handin: id}, "say why")
+	var got TurnedDown
+	must(t, person, ToolReject, no, &got)
+	if got.Handin != id || got.Task != "t1" || got.Patch != "https://github.com/o/r/pull/7" || got.By != "olivia" || got.Reason != no.Reason || !got.At.Equal(w.now()) {
+		t.Fatalf("turned down %+v", got)
+	}
+	refused(t, person, ToolReject, no, "turned down already")
+}

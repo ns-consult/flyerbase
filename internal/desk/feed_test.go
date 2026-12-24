@@ -479,6 +479,21 @@ func TestMoved(t *testing.T) {
 	did("the same task again", "", publish(specBody("p1", "half")))
 	did("a new version", "p1", publish(specBody("p1", "half")+"# v2\n"))
 	did("a problem looked at", "", func() error { _, err := w.open(opener, problemFile("maps"), true); return err })
+
+	w.verdict(l, l.attemptID(), "pass")
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs(l.Task, StateVerified))
+	reject := func() error {
+		_, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", l.attemptID(), "it only suits the tests")
+		return err
+	}
+	did("a hand-in turned down", "p1", reject)
+	did("the same one again", "", func() error {
+		if reject() == nil {
+			return errors.New("turned down twice")
+		}
+		return nil
+	})
+
 	did("a problem opened", "maps", func() error { _, err := w.open(opener, problemFile("maps"), false); return err })
 	did("the same problem again", "", func() error { _, err := w.open(opener, problemFile("maps"), false); return err })
 }

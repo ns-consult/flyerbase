@@ -147,7 +147,8 @@ func TestBoardSaysWhatWasAccepted(t *testing.T) {
 	ts = feed(func(ts TaskStatus) bool { return ts.State == StateVerified })
 	if reasons(ts) != NeedsMerge || !reflect.DeepEqual(*ts.Gap, gap) ||
 		ts.Attention[0].Detail != "Its pull request passed every check, and hasn't been merged yet. But its tests are known to let wrong fixes through (stub, special). Whoever locked them accepted that: a review sees both at once" ||
-		ts.Attention[0].Fix != "Check that https://github.com/o/r/pull/9 is no fix like those, then merge it. See them with flyerbase desk card -card "+t2.Card {
+		ts.Attention[0].Fix != "Check that https://github.com/o/r/pull/9 is no fix like those, which flyerbase desk card -card "+t2.Card+
+			" shows, then merge it. If it only suits the tests, turn it down: flyerbase desk reject -problem p1 -task t2 -why REASON" {
 		t.Fatalf("t2 needs %+v, with %+v", ts.Attention, ts.Gap)
 	}
 }
@@ -166,7 +167,7 @@ func TestGapWithoutItsCard(t *testing.T) {
 	if want := (Gap{By: "olivia", Why: "w", Card: "gone", Fakes: []PassingFake{{Patch: sum("a")}, {Patch: sum("b")}}}); g == nil || !reflect.DeepEqual(*g, want) {
 		t.Fatalf("%+v, want %+v", g, want)
 	}
-	a := toMerge(TaskStatus{Gap: g}, nil, nil)
+	a := toMerge(TaskStatus{Gap: g}, "p1", nil, nil)
 	if want := "(" + sum("a")[:12] + ", " + sum("b")[:12] + ")"; !strings.Contains(a[0].Detail, want) {
 		t.Fatalf("%q doesn't say %q", a[0].Detail, want)
 	}

@@ -124,3 +124,55 @@ func TestCheckerRefusesKnownFakes(t *testing.T) {
 		t.Errorf("nameless's verdict %v", v)
 	}
 }
+
+// A hand-in that makes the change of one which passed on the same spec, and
+// which a person turned down since, fails with their reason. The same change
+// on another version of the spec is judged by that version's tests.
+func TestCheckerRefusesRejectedChanges(t *testing.T) {
+	w := newWorld(t, map[int]string{1: rightDouble, 2: fakeDouble, 3: otherRight})
+	w.write(olivia, create("tasks/t2", map[string]any{"problem": "p1", "title": "Double again", "contentHash": sha("t2"),
+		"status": "open", "createdAt": w.stamp(0)}))
+	body := specBody("t2", "")
+	next := strings.Replace(body, "timeout: 2m", "timeout: 3m", 1)
+	w.spec("t2", "s2", body)
+	w.lock("t2", "s2", body)
+	reject := func(id string) {
+		t.Helper()
+		w.write(olivia, create("rejections/"+id, map[string]any{"problem": "p1", "task": "t2", "handin": id, "specHash": sha(body),
+			"by": "olivia", "reason": "it only suits the tests", "createdAt": w.stamp(20)}))
+	}
+	outcome := func(id, want string) map[string]any {
+		t.Helper()
+		w.once(1)
+		v := w.get("verdicts/" + id)
+		if v["outcome"] != want {
+			t.Fatalf("%s's verdict %v, want a %s", id, v, want)
+		}
+		return v
+	}
+	// A verdict from before changes had ids names none, so turning its
+	// hand-in down says nothing of the next one, whose verdict may have
+	// none either.
+	w.runner.after = func(res Result) { res.Verdict.Patch.ChangeID = "" }
+	w.handin(alice, "nameless", "t2", body, pr(2), 8)
+	outcome("nameless", "pass")
+	reject("nameless")
+	w.handin(alice, "another", "t2", body, pr(3), 9)
+	outcome("another", "pass")
+	w.runner.after = nil
+	w.handin(alice, "fake", "t2", body, pr(2), 11)
+	outcome("fake", "pass")
+	reject("fake")
+
+	w.handin(bob, "copied", "t2", body, pr(2), 21)
+	passed, detail := checks(t, outcome("copied", "fail"))
+	if len(passed) != 6 || passed[CheckKnownFake] || detail[CheckKnownFake] != "a person turned this change down after it had passed: it only suits the tests" {
+		t.Fatalf("copied's checks %v, %v", passed, detail)
+	}
+	w.handin(bob, "right", "t2", body, pr(1), 22)
+	outcome("right", "pass")
+	w.spec("t2", "s2b", next)
+	w.lock("t2", "s2b", next)
+	w.handin(alice, "later", "t2", next, pr(2), 23)
+	outcome("later", "pass")
+}

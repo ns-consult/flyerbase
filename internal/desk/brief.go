@@ -55,6 +55,9 @@ type Brief struct {
 	// refused are the hand-ins on this spec that failed their check, for a
 	// caller who made them, by their attempt's id.
 	refused map[string]refusal
+	// rejected are the ones that passed and that a person turned down, for
+	// everyone.
+	rejected []TurnedDown
 }
 
 // refusal is what the checker said of a hand-in that failed: its pull
@@ -168,6 +171,9 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 		return Brief{}, err
 	}
 	b.refused = b.refusals(ctx, as)
+	if b.rejected, err = d.rejections(ctx, task, b.SpecHash); err != nil {
+		return Brief{}, err
+	}
 	return b, nil
 }
 
@@ -239,6 +245,12 @@ func (b Brief) text() string {
 			if r, ok := b.refused[a.id]; ok {
 				w.WriteString(r.text())
 			}
+		}
+	}
+	if len(b.rejected) > 0 {
+		w.WriteString("Turned down in review, though each passed every check:\n")
+		for _, r := range b.rejected {
+			fmt.Fprintf(&w, "- %s: %s\n", r.Patch, indent(r.Reason))
 		}
 	}
 	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", SpecFile, b.Body)

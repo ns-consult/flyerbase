@@ -64,7 +64,10 @@ decide whether a hand-in counts.
   check again. Checks the platform runs itself go in the code sandbox
   ([ADR-0012](0012-agent-sandbox.md)) with holdout tests contributors never
   see. Later gates (a policy gate, a reject-only reviewer from another model
-  family, sampled human review, the merge queue) can only add rejections.
+  family, sampled human review, the merge queue) can only add rejections. A
+  person who reviews a hand-in's pull request rejects it at the desk: its
+  task goes back to the agents with the reason, and the no counts against
+  the lock as a failed holdout does.
 - **One desk for every contributor.** People's own agents, sponsored seats
   and house agents use the same desk, as an MCP endpoint and a CLI: the desk
   picks the next task, holds a lease that lapses without heartbeats, takes

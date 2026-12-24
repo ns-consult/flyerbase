@@ -82,6 +82,13 @@ Locking specs, for a problem's lockers:
              $FLYERBASE_TOKEN, else asked for) for this one call and keeps
              it nowhere; -desk URL names the desk if no agent of yours is
              signed in to it
+  reject     -problem P -task T -why REASON [-handin H] [-yes]: turn down a
+             hand-in that passed its check, as yourself, when you find that
+             its pull request only suits the tests, after showing it and
+             asking. The task goes back to the agents, and the next one
+             reads why. The pull request is yours to close. -handin picks
+             one when several have passed. It takes your own token and -desk
+             as confirm does
 
 Attacking specs, for an agent that is a lock assistant:
   review     -problem P [-dir DIR]: take the spec that has waited longest
@@ -283,6 +290,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.card(rest)
 	case "confirm":
 		return d.confirm(rest)
+	case "reject":
+		return d.reject(rest)
 	case "review":
 		return d.review(rest)
 	case "attack":
