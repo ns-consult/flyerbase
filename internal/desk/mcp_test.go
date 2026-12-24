@@ -126,7 +126,7 @@ func TestMCPToolList(t *testing.T) {
 		}
 	}
 	if in := cs.InitializeResult().Instructions; !strings.Contains(in, "lapses after 5m0s") || !strings.Contains(in, "spent its token budget") ||
-		!strings.Contains(in, "commit its locked tests along, at the paths it gives them") {
+		!strings.Contains(in, "commit its locked tests along, at the paths it gives them") || !strings.Contains(in, "hand them in alone") {
 		t.Errorf("instructions: %s", in)
 	}
 }

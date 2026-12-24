@@ -171,7 +171,8 @@ Put the locked tests in their places in the repository:
 They fail until the task is done. Commit them with your change, and leave
 them as they are: your pull request has to bring them along, the way they
 were locked, so that they stay in the repository. The checker runs copies of
-its own.
+its own. If they all pass before you have changed anything, someone has done
+the work already: hand in a pull request with the tests alone, and say so.
 
 Keep your lease from the background, so that a long step can't cost you
 the task:

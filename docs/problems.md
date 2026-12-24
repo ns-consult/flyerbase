@@ -136,6 +136,9 @@ may leave them out, as a fake does, since nobody merges that: the gate passes,
 and says what a pull request still needs. Whatever comes along, the checker runs
 copies of its own.
 
+If they all pass at once, someone has done the work already, in a change that
+wasn't a hand-in. A pull request with the tests alone then finishes the task.
+
 They aren't what the hand-in changes itself. The dependencies gate, `readFirst`,
 `coverage` and `changeId` leave them out.
 

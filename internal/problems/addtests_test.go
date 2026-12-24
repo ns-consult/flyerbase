@@ -157,6 +157,24 @@ func TestCheckLeavesTheLockedTestsAside(t *testing.T) {
 	}
 }
 
+// Where someone has done the work already, the locked tests alone finish the
+// task, and stay in the repository.
+func TestCheckTestsAlone(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	alone := f.withLocked(func(string) {})
+	in := Input{Head: f.branch("early", alone), PullRequest: true, Coverage: true}
+	if v := f.check(in); v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing" || gate(t, v, GateMustPass).Passed {
+		t.Fatalf("before the work is done: %+v", v.Gates)
+	}
+	writeFiles(t, f.repo, map[string]string{"calc/calc.go": fixedCalc})
+	git(t, f.repo, "commit", "-q", "-am", "Add adds")
+	in.Head = f.branch("tests", alone)
+	if v := f.check(in); !v.Passed || len(v.Patch.Changed) != 1 || v.Coverage == nil || *v.Coverage != (Coverage{}) || len(v.ReadFirst) != 0 {
+		t.Fatalf("once it is: %+v, coverage %+v", v, v.Coverage)
+	}
+}
+
 // A locked path is one file, whatever its name would mean to git.
 func TestCheckTakesLockedPathsLiterally(t *testing.T) {
 	t.Parallel()

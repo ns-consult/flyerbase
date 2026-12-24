@@ -128,18 +128,31 @@ jobs:
           version: v2.16.0
 
   # A hand-in brings its task's locked tests along and may not change them, so
-  # the linter has to take them before anyone locks them.
+  # the linter has to take them before anyone locks them. That takes minutes,
+  # so a pull request that changes no spec and not the linter goes without.
   locked-tests:
     name: Locked tests lint
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - name: See whether a spec or the linter changed
+        id: specs
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+          if git diff --quiet FETCH_HEAD HEAD -- problems .golangci.yml hack/place-locked-tests.sh .github/workflows/ci.yml; then
+            echo "Neither did." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v7
+        if: steps.specs.outputs.changed == 'true'
         with:
           go-version-file: go.mod
       - name: Put the tasks' locked tests in their places
         id: place
+        if: steps.specs.outputs.changed == 'true'
         run: hack/place-locked-tests.sh
       - uses: golangci/golangci-lint-action@v9
         if: steps.place.outputs.packages != ''
