@@ -74,8 +74,10 @@ spec:
 | `spec.timeout` | How long each test binary may run (`go test -timeout`), 10m by default and at most 1h. |
 
 Every test file (`**/*_test.go`), every `testdata` directory and `.github` are
-protected whatever the spec allows, and so is each locked file's path. A spec
-with an unknown field doesn't load, so a typo can't quietly loosen a check.
+protected whatever the spec allows, and so is each locked file's path: a hand-in
+[brings the locked tests along](#the-locked-tests-come-along) as they are, and
+changes none. A spec with an unknown field doesn't load, so a typo can't quietly
+loosen a check.
 
 ## Checking a hand-in
 
@@ -115,6 +117,36 @@ than the spec does, `-markdown FILE` adds a summary of the verdict to a file
 such as `$GITHUB_STEP_SUMMARY`, and `-annotate` prints a GitHub Actions error
 for each failed gate. `-holdout FILE` runs the spec's [holdout](#holdouts) too,
 and `-holdout-report FILE` writes what its hidden tests did.
+
+### The locked tests come along
+
+A pull request that finishes a task brings the task's locked tests with it: each
+at its `path`, byte for byte as it was locked. So once it has merged, the
+repository's own CI runs them on every later change, and none can quietly break
+what people agreed on. This puts them in their places in a checkout:
+
+```sh
+flyerbase problems add-tests -spec task.yaml
+```
+
+They fail until the task is done. Commit them with the change. The scope gate
+fails a hand-in that has another version of one, and a pull request or a `-head`
+that leaves one out, unless the base has it as it was locked. A diff (`-patch`)
+may leave them out, as a fake does, since nobody merges that: the gate passes,
+and says what a pull request still needs. Whatever comes along, the checker runs
+copies of its own.
+
+They aren't what the hand-in changes itself. The dependencies gate, `readFirst`,
+`coverage` and `changeId` leave them out.
+
+A [holdout](#holdouts)'s hidden tests don't come along, since nobody who hands in
+gets to see them.
+
+**The repository's own CI has to take the tests as they are.** Whoever hands in
+may not change them, so a locked test that the repository's linter refuses leaves
+every pull request for its task red. Put them in their places and run the linter
+before anyone locks the spec. In this repository, CI does so with the tasks in
+`problems/`.
 
 ## Hand-ins as pull requests
 
@@ -187,9 +219,10 @@ it.
 1. **apply**: the hand-in applies cleanly to a fresh checkout of the base
    (a detached git worktree, with the repository's hooks turned off) and
    changes something.
-2. **scope**: every changed path is allowed and none is protected, and the
-   hand-in adds no symlink and changes no submodule. Nothing the hand-in
-   brought has run yet.
+2. **scope**: every changed path is allowed and none is protected, the hand-in
+   adds no symlink and changes no submodule, and the locked tests
+   [come along](#the-locked-tests-come-along) as they were locked. Nothing the
+   hand-in brought has run yet.
 3. **dependencies**: in each `go.mod` the hand-in changes, it adds or changes
    no requirement, replacement or exclusion of a module the spec's
    `allowDependencies` doesn't name, and ignores no directory: an `ignore`
@@ -200,8 +233,8 @@ it.
    fails the gate. Lock files aren't read: keep them out of `allowedPaths`
    unless the task is to change dependencies. Still nothing the hand-in
    brought has run.
-4. The locked test files are written into the checkout, without following a
-   symlink on the way.
+4. The locked test files are written into the checkout, over the hand-in's
+   copies and without following a symlink on the way.
 5. **must-pass**: each must-pass test reports passed. A failure, a skip, a
    timeout, a build failure or no result at all fails the hand-in. A skip
    doesn't count: a test that skips for want of a database the check didn't
@@ -296,8 +329,9 @@ it again and get the same answer:
 ```
 
 `changeId` identifies what the patch changes, once it applied. Two patches
-that make the same change have the same one, however each was written and
-though their files changed elsewhere in between.
+that make the same change have the same one, however each was written, though
+their files changed elsewhere in between, and whether or not they bring the
+locked tests along.
 
 A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
 reported), `timeout` or `build-failed`, and its output is kept for anything
@@ -1047,7 +1081,7 @@ refuses.
 | `headers`, `token` | Print the agent's header as JSON, or its token alone, renewed when it lapses within a minute. |
 | `mcp-json` | Prints the desk's MCP server entry for Claude Code. |
 | `logout` | Forgets the agent's tokens on this machine. |
-| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems check -spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. `next -wait` and `heartbeat -keep` [keep an agent at work](#keeping-an-agent-at-work). |
+| `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems add-tests` and `flyerbase problems check` with `-spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. `next -wait` and `heartbeat -keep` [keep an agent at work](#keeping-an-agent-at-work). |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `reject` | Turns down a hand-in that passed its check, as yourself ([turning a hand-in down](#turning-a-hand-in-down)). |
 | `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). |

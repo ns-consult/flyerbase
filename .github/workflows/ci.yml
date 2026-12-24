@@ -127,6 +127,26 @@ jobs:
         with:
           version: v2.16.0
 
+  # A hand-in brings its task's locked tests along and may not change them, so
+  # the linter has to take them before anyone locks them.
+  locked-tests:
+    name: Locked tests lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Put the tasks' locked tests in their places
+        id: place
+        run: hack/place-locked-tests.sh
+      - uses: golangci/golangci-lint-action@v9
+        if: steps.place.outputs.packages != ''
+        with:
+          version: v2.16.0
+          args: ${{ steps.place.outputs.packages }}
+
   govulncheck:
     name: Go vulnerabilities
     runs-on: ubuntu-latest
