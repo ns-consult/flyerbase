@@ -341,7 +341,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, st, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolChanges, Annotations: ro,
-		Description: "List what passed every check on a problem and isn't on its repository's main branch yet, in the order it passed: for each change its task and what that asks for, its pull request, who made it, the tests that it passed and what those are known to let through, and where a review starts. Where the problem's work collects on a branch first, onBranch says which of them the next release can bring, needs which others one doesn't merge without, and last what the newest release brought. Needs no sign-in for a public problem."},
+		Description: "List what passed every check on a problem and isn't on its repository's main branch yet, in the order it passed: for each change its task and what that asks for, its pull request, who made it, the tests that it passed and what those are known to let through, and where a review starts. Where the problem's work collects on a branch first, onBranch says which of them the next release can bring, needs which others one doesn't merge without, request where a person opens the pull request that releases them, or finds the open one, and last what the newest release brought. Needs no sign-in for a public problem."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Changes, error) {
 			c := s.viewer(ctx, req)
 			out, err := s.Desk.Changes(ctx, s.as(req), c, in.Problem)

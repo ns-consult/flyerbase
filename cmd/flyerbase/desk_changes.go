@@ -71,6 +71,9 @@ func (d *deskCLI) printChanges(out desk.Changes) error {
 			return err
 		}
 	}
+	if out.Request != "" {
+		_, _ = fmt.Fprintf(d.stdout, "\nTo release what is on %s, open this pull request, or merge it if it is open:\n%s\n", branch, printable(out.Request, false))
+	}
 	return nil
 }
 

@@ -160,6 +160,9 @@ type Changes struct {
 	ReadAt time.Time `json:"readAt,omitzero"`
 	// Changes are in the order in which they passed, one for each task.
 	Changes []Change `json:"changes"`
+	// Request is where a person opens the pull request that releases those on the
+	// branch, or finds it if it is open.
+	Request string `json:"request,omitempty"`
 	// Last is the newest release, if the checker has found one.
 	Last *LastRelease `json:"last,omitempty"`
 	// At is when the desk read it.
@@ -254,6 +257,9 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 	}
 	for _, ts := range p.unreleased(tasks) {
 		out.Changes = append(out.Changes, b.change(ts))
+	}
+	if slices.ContainsFunc(out.Changes, func(c Change) bool { return c.OnBranch }) {
+		out.Request = problems.ReleaseLink(out.Repository, "", p.branch)
 	}
 	return out, nil
 }
