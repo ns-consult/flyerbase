@@ -37,6 +37,27 @@ helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.
   -n cnpg-system --create-namespace --wait
 ```
 
+### Build the images
+
+The project's own images are private, so build the three services this profile
+runs and push them to a registry your cluster can pull from:
+
+```sh
+REGISTRY=registry.example.com/flyerbase
+mkdir -p build
+for svc in flyerbase-auth flyerbase-data flyerbase-rules; do
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o build/$svc ./cmd/$svc
+  docker build --platform linux/amd64 --build-arg CMD=$svc -t $REGISTRY/$svc:main \
+    -f hack/e2e/Dockerfile build
+  docker push $REGISTRY/$svc:main
+done
+```
+
+Use `arm64` if your nodes do. Other components need their own image, built the
+same way from `cmd/`.
+
+### Install an env
+
 Then one project env. The Auth API runs in the release, so it needs a
 signing key that survives restarts, and the rules engine needs your rules
 ([rules](rules.md)); the quickstart's rules are a start:
@@ -49,6 +70,7 @@ kubectl -n fb-demo-dev create configmap rules --from-file=examples/quickstart/ru
 
 helm upgrade --install demo-dev deploy/charts/flyerbase-env -n fb-demo-dev \
   -f deploy/charts/flyerbase-env/values-minimal.yaml \
+  --set images.repository=$REGISTRY \
   --set auth.keysSecret=auth-keys --set rules.existingConfigMap=rules \
   --set data.types.notes=Note --wait
 ```
