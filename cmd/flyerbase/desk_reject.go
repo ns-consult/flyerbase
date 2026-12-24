@@ -85,7 +85,9 @@ func (d *deskCLI) reject(args []string) error {
 		return d.printJSON(out)
 	}
 	next := fmt.Sprintf("Task %s goes back to the agents, and the next one reads why.", name)
-	if n := len(waiting) - 1; n > 0 {
+	if a.Rejected != nil {
+		next = fmt.Sprintf("Task %s was back with the agents already. The next one reads why, instead of starting from it.", name)
+	} else if n := len(waiting) - 1; n > 0 {
 		next = fmt.Sprintf("Task %s has %d more %s that passed, so it still waits for a merge.", name, n, plural(n, "hand-in", "hand-ins"))
 	}
 	_, err = fmt.Fprintf(d.stdout, "Turned down. %s\nThe desk doesn't close pull requests, and merging this one would still finish the task, so close it: %s\n",
@@ -94,7 +96,8 @@ func (d *deskCLI) reject(args []string) error {
 }
 
 // waitingHandins finds a task in a problem's status, and its hand-ins that
-// have passed and wait for a person to merge them or turn them down.
+// have passed and wait for a person to merge them or turn them down. If its
+// next try starts from one that no longer merges, it is that one instead.
 func waitingHandins(st desk.Status, task string) (desk.TaskStatus, []desk.Attempt, error) {
 	for _, ts := range st.Tasks {
 		if ts.Task != task {
@@ -102,11 +105,12 @@ func waitingHandins(st desk.Status, task string) (desk.TaskStatus, []desk.Attemp
 		}
 		var waiting []desk.Attempt
 		for _, a := range ts.Attempts {
-			if a.Verified && a.Rejected == nil && a.SpecHash == ts.SpecHash {
+			counts := ts.State == desk.StateVerified && a.Verified && a.Rejected == nil && a.SpecHash == ts.SpecHash
+			if counts || ts.StartsFrom != "" && a.Handin == ts.StartsFrom {
 				waiting = append(waiting, a)
 			}
 		}
-		if ts.State != desk.StateVerified || len(waiting) == 0 {
+		if len(waiting) == 0 {
 			fix := ""
 			if ts.State == desk.StateMerged {
 				fix = "; to take merged work back, revert its pull request, and the checker puts the task back"
@@ -146,8 +150,8 @@ func madeBy(a desk.Attempt) string {
 }
 
 // turnedDownLines say which hand-ins on a task's locked spec people turned
-// down after they had passed, or were merged and reverted, and why, until
-// the task is done.
+// down after they had passed, or were merged and reverted, or stopped
+// merging, and why, until the task is done.
 func turnedDownLines(ts desk.TaskStatus) []string {
 	if ts.State == desk.StateMerged || ts.State == desk.StateClosed {
 		return nil
@@ -156,8 +160,13 @@ func turnedDownLines(ts desk.TaskStatus) []string {
 	for _, a := range ts.Attempts {
 		if r := a.Rejected; r != nil && a.SpecHash == ts.SpecHash {
 			who := r.By
-			if r.Commit != "" {
+			switch {
+			case r.Commit != "":
 				who = "reverted in " + r.Commit[:min(len(r.Commit), 12)]
+			case r.ConflictsWith != "" && a.Handin != ts.StartsFrom:
+				continue // something came of it since
+			case r.ConflictsWith != "":
+				who = "stopped merging"
 			}
 			out = append(out, "  "+printable(ts.Task, false)+"  "+printable(a.Patch, false),
 				"      "+printable(who, false)+": "+strings.ReplaceAll(printable(r.Reason, true), "\n", "\n        "))

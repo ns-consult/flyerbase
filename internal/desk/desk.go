@@ -392,15 +392,16 @@ func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]d
 // Next gives the caller a task and a lease on it. A caller that already
 // holds a live lease gets that one back: finish it, or give it back,
 // before taking another. Otherwise the desk picks, from the open tasks
-// that have a locked spec and that nobody holds, the one with the fewest
-// attempts on that spec, then the oldest. It skips a task with a hand-in
-// on that spec that passed or waits for its verdict, one someone said has
-// a wrong spec until a new spec is locked, one the caller gave back as too
-// big, or until another task merges, and one whose locked spec has had the
-// problem's maxAttempts, which needs a person. When none is left it says
-// what keeps each of them. A lapsed lease is released first, and the attempt
-// is kept. Once the problem's attempts have spent its budget, it hands out no
-// new task, though a lease already held runs on.
+// that have a locked spec and that nobody holds, one whose pull request
+// passed and then stopped merging, unless someone has had it since, or else
+// the one with the fewest attempts on that spec, then the oldest. It skips a
+// task with a hand-in on that spec that passed or waits for its verdict, one
+// someone said has a wrong spec until a new spec is locked, one the caller
+// gave back as too big, or until another task merges, and one whose locked
+// spec has had the problem's maxAttempts, which needs a person. When none is
+// left it says what keeps each of them. A lapsed lease is released first, and
+// the attempt is kept. Once the problem's attempts have spent its budget, it
+// hands out no new task, though a lease already held runs on.
 func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, error) {
 	p, err := d.member(ctx, c, problemID)
 	if err != nil {
@@ -518,8 +519,11 @@ func (k kept) why(maxAttempts int) string {
 
 type candidate struct {
 	task, specHash string
-	attempts       int
-	created        time.Time
+	// finished says that a hand-in on it passed and then stopped merging, and
+	// that nobody has taken it on since.
+	finished bool
+	attempts int
+	created  time.Time
 }
 
 // candidates are the open tasks that the caller may take, the one to take
@@ -565,9 +569,18 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			}
 		}
 		cd := candidate{task: id, specHash: hash, created: taskCreated(t)}
-		keeps := "" // why someone gave it back, if that keeps it from the caller
+		// keeps is why someone gave it back, if that keeps it from the caller,
+		// and last when a lease on it last ended.
+		var keeps string
+		var last time.Time
 		for _, r := range releases {
 			if r.Task != id || r.SpecHash != hash {
+				continue
+			}
+			if r.logged.After(last) {
+				last = r.logged
+			}
+			if verdicts[r.id].rejected.conflicts() {
 				continue
 			}
 			cd.attempts++
@@ -575,6 +588,8 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 				keeps = r.Why
 			}
 		}
+		r := verdicts[startsFrom(hash, handins[id], verdicts)].rejected
+		cd.finished = r != nil && r.At.After(last)
 		switch {
 		case keeps == WhySpecSeemsWrong:
 			k.wrongSpec++
@@ -589,6 +604,12 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 		}
 	}
 	slices.SortFunc(cands, func(a, b candidate) int {
+		if a.finished != b.finished {
+			if a.finished {
+				return -1
+			}
+			return 1
+		}
 		return cmp.Or(cmp.Compare(a.attempts, b.attempts), a.created.Compare(b.created), strings.Compare(a.task, b.task))
 	})
 	return cands, k, nil

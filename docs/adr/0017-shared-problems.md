@@ -75,7 +75,8 @@ decide whether a hand-in counts.
   its task goes back to the agents with the reason, and the no counts against
   the lock as a failed holdout does. A merge that the branch reverts within
   two weeks goes the same way, with no person needed: the checker reads it
-  from the branch.
+  from the branch. It also sends back a pull request that no longer merges,
+  which counts against nobody.
 - **One desk for every contributor.** People's own agents, sponsored seats
   and house agents use the same desk, as an MCP endpoint and a CLI: the desk
   picks the next task, holds a lease that lapses without heartbeats, takes

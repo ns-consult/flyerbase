@@ -1,6 +1,7 @@
 package desk
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,23 +22,40 @@ import (
 // through. Their no takes the task back to the desk, with the reason.
 
 // Rejected says why a hand-in that had passed doesn't count any more: a
-// person turned it down, or its work merged and was reverted.
+// person turned it down, its work merged and was reverted, or its pull
+// request no longer merges.
 type Rejected struct {
-	// By is the person, and Commit the commit that reverted it. One of the
-	// two is set.
-	By     string    `json:"by,omitempty"`
-	Commit string    `json:"commit,omitempty"`
-	Reason string    `json:"reason"`
-	At     time.Time `json:"at,omitzero"`
+	// By is the person, Commit the commit that reverted it, and
+	// ConflictsWith the commit of the branch that it conflicts with. One of
+	// them is set.
+	By            string    `json:"by,omitempty"`
+	Commit        string    `json:"commit,omitempty"`
+	ConflictsWith string    `json:"conflictsWith,omitempty"`
+	Reason        string    `json:"reason"`
+	At            time.Time `json:"at,omitzero"`
 }
 
-func rejectedOf(doc dataapi.Doc) *Rejected {
-	return &Rejected{By: str(doc.Data, "by"), Commit: str(doc.Data, "commit"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
+// conflicts says that the hand-in only stopped merging. Nothing was wrong
+// with it, so it isn't one of the tries that a task has.
+func (r *Rejected) conflicts() bool { return r != nil && r.ConflictsWith != "" }
+
+// rejectedBy is why each hand-in that had passed doesn't count any more, by
+// its id. One in conflict can be turned down as well, or merge all the same
+// and be reverted: then that is why.
+func rejectedBy(rejections []dataapi.Doc) map[string]*Rejected {
+	out := map[string]*Rejected{}
+	for _, doc := range rejections {
+		if id := str(doc.Data, "handin"); out[id] == nil || out[id].conflicts() {
+			out[id] = &Rejected{By: str(doc.Data, "by"), Commit: str(doc.Data, "commit"), ConflictsWith: str(doc.Data, "conflictsWith"),
+				Reason: str(doc.Data, "reason"), At: bornAt(doc)}
+		}
+	}
+	return out
 }
 
 // mover is who took the hand-in's task back to the desk.
 func (r *Rejected) mover() *Mover {
-	if r.Commit != "" {
+	if r.By == "" {
 		return &Mover{Holder: MovedByChecker}
 	}
 	return mover(r.By, "")
@@ -108,18 +126,15 @@ func (d *Desk) rejections(ctx context.Context, task, specHash string) ([]TurnedD
 	if err != nil {
 		return nil, err
 	}
+	docs = slices.DeleteFunc(docs, func(doc dataapi.Doc) bool { return str(doc.Data, "specHash") != specHash })
 	var out []TurnedDown
-	for _, doc := range docs {
-		if str(doc.Data, "specHash") != specHash {
-			continue
-		}
-		id := str(doc.Data, "handin")
+	for id, r := range rejectedBy(docs) {
 		h, err := d.Data.Get(ctx, "handins/"+id)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, TurnedDown{Handin: id, Task: task, Patch: str(h.Data, "patch"), Rejected: *rejectedOf(doc)})
+		out = append(out, TurnedDown{Handin: id, Task: task, Patch: str(h.Data, "patch"), Rejected: *r})
 	}
-	slices.SortFunc(out, func(x, y TurnedDown) int { return x.At.Compare(y.At) })
+	slices.SortFunc(out, func(x, y TurnedDown) int { return cmp.Or(x.At.Compare(y.At), strings.Compare(x.Handin, y.Handin)) })
 	return out, nil
 }

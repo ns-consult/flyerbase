@@ -291,9 +291,14 @@ func whyReverted(message string) string {
 		lines = append(lines, strings.TrimRight(line, " \t\r"))
 	}
 	lines = slices.DeleteFunc(lines, noReason.MatchString)
-	why := []rune(strings.TrimSpace(blankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n")))
-	if len(why) > maxReason {
-		return strings.TrimSpace(string(why[:maxReason-1])) + "…"
+	return reason(blankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
+}
+
+// reason is why, cut to what a rejection's reason may have.
+func reason(why string) string {
+	r := []rune(strings.TrimSpace(why))
+	if len(r) > maxReason {
+		return strings.TrimSpace(string(r[:maxReason-1])) + "…"
 	}
-	return string(why)
+	return string(r)
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -818,6 +819,14 @@ func reverted(props map[string]any) rules.Ref {
 	return doc("Rejection", "rr", p)
 }
 
+// conflicting is a rejection of work that no longer merges, which names no
+// person either.
+func conflicting(props map[string]any) rules.Ref {
+	p := map[string]any{"task": "t1", "handin": "hi3", "commit": nil, "conflictsWith": strings.Repeat("d", 40), "reason": "it conflicts with main"}
+	maps.Copy(p, props)
+	return reverted(p)
+}
+
 func TestRejections(t *testing.T) {
 	no, pub := rejection("olivia", nil), rejection("olivia", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "specHash": "hp1"})
 	run(t, []check{
@@ -858,6 +867,23 @@ func TestRejections(t *testing.T) {
 		{"nor a person", olivia, create(reverted(nil)), false},
 		{"who names a commit for their own no", olivia, create(rejection("olivia", map[string]any{"commit": strings.Repeat("c", 40)})), false},
 		{"nor a house agent", houseAgent("house", 1), create(reverted(nil)), false},
+
+		{"the checker puts back work that no longer merges", checker, create(conflicting(nil)), true},
+		{"but not when its task is done", checker, create(conflicting(map[string]any{"handin": "hi4", "task": "t2"})), false},
+		{"or closed", checker, create(conflicting(map[string]any{"handin": "hi5", "task": "tc"})), false},
+		{"naming no person", checker, create(conflicting(map[string]any{"by": "olivia"})), false},
+		{"nor a commit that reverted it", checker, create(conflicting(map[string]any{"commit": strings.Repeat("c", 40)})), false},
+		{"only the branch's commit", checker, create(conflicting(map[string]any{"conflictsWith": nil})), false},
+		{"which has an id", checker, create(conflicting(map[string]any{"conflictsWith": ""})), false},
+		{"and why", checker, create(conflicting(map[string]any{"reason": ""})), false},
+		{"of a hand-in that passed", checker, create(conflicting(map[string]any{"handin": "hi2"})), false},
+		{"of that task", checker, create(conflicting(map[string]any{"task": "tl"})), false},
+		{"and problem", checker, create(conflicting(map[string]any{"problem": "pub"})), false},
+		{"and spec", checker, create(conflicting(map[string]any{"specHash": "h2"})), false},
+		{"the desk cannot", desk, create(conflicting(nil)), false},
+		{"nor a person", olivia, create(conflicting(nil)), false},
+		{"who names the branch's commit for their own no", olivia, create(rejection("olivia", map[string]any{"conflictsWith": strings.Repeat("d", 40)})), false},
+		{"nor a house agent", houseAgent("house", 1), create(conflicting(nil)), false},
 
 		{"the owner reads it", olivia, get(no), true},
 		{"a member reads it", bob, get(no), true},

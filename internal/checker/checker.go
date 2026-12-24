@@ -18,9 +18,10 @@
 //
 // And it marks a task done once the pull request of a hand-in that passed
 // has merged into the branch, so nobody has to (issue #347), and takes the
-// task back if the branch reverts that soon after (issue #344). After each
-// of these it brings the problem's live feed up to date, which also says
-// what the checker is on while it is on it (issue #364).
+// task back if the branch reverts that soon after (issue #344), or if the
+// pull request no longer merges (issue #646). After each of these it brings
+// the problem's live feed up to date, which also says what the checker is on
+// while it is on it (issue #364).
 package checker
 
 import (
@@ -75,9 +76,10 @@ const CheckKnownFake = "known-fake"
 // it back if the branch reverts its work.
 const Warranty = 14 * 24 * time.Hour
 
-// revertsEvery is how often Run looks for reverted work. It fetches the
-// branch as long as any task has work under warranty.
-const revertsEvery = 10 * time.Minute
+// looksEvery is how often Run looks for reverted work, and for pull requests
+// that no longer merge. It fetches the branch as long as any task has work
+// under warranty, and every pull request that waits for its merge.
+const looksEvery = 10 * time.Minute
 
 // markDelay is more than the time between the checker's look at the branch
 // and its mark on a task whose work merged. A revert may land in between.
@@ -121,6 +123,10 @@ type Worker struct {
 
 	mu    sync.Mutex
 	later map[string]retry
+
+	// conflicts are the hand-ins whose pull request conflicted at the last
+	// look, by path, with its head then. Only Conflicting uses it.
+	conflicts map[string]string
 }
 
 // retry is when a hand-in that couldn't be checked is tried again.
@@ -174,10 +180,10 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 // Run checks hand-ins, marks the tasks whose work has merged and writes the
 // lock cards specs wait for, every interval until ctx ends and the check it
 // is on then is done, or Grace is over. Now and then it also looks for
-// merged work that was reverted. A card takes minutes and a hand-in's check
-// much less, so before the next card come the hand-ins and merges that
-// didn't wait for this one: agents don't stand still while a whole
-// roadmap's specs wait for their cards.
+// merged work that was reverted, and for pull requests that no longer merge.
+// A card takes minutes and a hand-in's check much less, so before the next
+// card come the hand-ins and merges that didn't wait for this one: agents
+// don't stand still while a whole roadmap's specs wait for their cards.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	var looked time.Time
 	handins := func() {
@@ -187,10 +193,13 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		if n, err := w.Merged(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "looking for merged pull requests", "err", err, "marked", n)
 		}
-		if now := w.now(); now.Sub(looked) >= revertsEvery {
+		if now := w.now(); now.Sub(looked) >= looksEvery {
 			looked = now
 			if n, err := w.Reverted(ctx); err != nil && ctx.Err() == nil {
 				w.log().WarnContext(ctx, "looking for reverted work", "err", err, "found", n)
+			}
+			if n, err := w.Conflicting(ctx); err != nil && ctx.Err() == nil {
+				w.log().WarnContext(ctx, "looking for pull requests that no longer merge", "err", err, "found", n)
 			}
 		}
 	}
@@ -524,7 +533,7 @@ func (w *Worker) reverted(ctx context.Context, passed []desk.Passed, branch stri
 			stands = stands || l != nil
 			continue
 		}
-		if h.Rejected {
+		if no := h.Rejected; no != nil && no.ConflictsWith == "" {
 			// Whoever marked the task done after this revert knew of it.
 			news = news || marked && l.Revert.At.After(task.UpdateTime.Add(-markDelay))
 			continue
@@ -833,14 +842,15 @@ func (c *handinCheck) knowAccepted(ctx context.Context, card string, patches []a
 }
 
 // knowRejected adds the changes of the hand-ins on the spec that passed and
-// that a person turned down or the branch reverted.
+// that a person turned down or the branch reverted. Nothing was wrong with
+// one that only stopped merging.
 func (c *handinCheck) knowRejected(ctx context.Context) error {
 	rejections, err := c.w.byTask(ctx, "rejections", c.task)
 	if err != nil {
 		return err
 	}
 	for _, r := range rejections {
-		if str(r.Data, "specHash") != c.specHash {
+		if str(r.Data, "specHash") != c.specHash || str(r.Data, "conflictsWith") != "" {
 			continue
 		}
 		id := str(r.Data, "handin")

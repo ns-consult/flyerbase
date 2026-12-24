@@ -56,7 +56,7 @@ type Brief struct {
 	// caller who made them, by their attempt's id.
 	refused map[string]refusal
 	// rejected are the ones that passed and don't count any more, for
-	// everyone.
+	// everyone, oldest first.
 	rejected []TurnedDown
 }
 
@@ -251,19 +251,26 @@ func (b Brief) text() string {
 		}
 	}
 	for _, k := range []struct {
-		head     string
-		reverted bool
+		head string
+		is   func(TurnedDown) bool
 	}{
-		{"Turned down in review, though each passed every check:\n", false},
-		{"Merged after passing every check, and then reverted:\n", true},
+		{"Turned down in review, though each passed every check:\n", func(r TurnedDown) bool { return r.By != "" }},
+		{"Merged after passing every check, and then reverted:\n", func(r TurnedDown) bool { return r.Commit != "" }},
 	} {
 		head := k.head
 		for _, r := range b.rejected {
-			if (r.Commit != "") == k.reverted {
+			if k.is(r) {
 				fmt.Fprintf(&w, "%s- %s: %s\n", head, r.Patch, indent(r.Reason))
 				head = ""
 			}
 		}
+	}
+	// Only the newest of them: what came after an older one took its place.
+	if n := len(b.rejected); n > 0 && b.rejected[n-1].conflicts() {
+		r := b.rejected[n-1]
+		fmt.Fprintf(&w, "Finished, but for a conflict: %s passed every check, and then the branch changed. %s\n"+
+			"Start from it instead of from nothing: bring it up to date with the branch, keep what both of them do, and hand it in\n"+
+			"again. If you can't push to its branch, open a pull request of your own with its commits.\n", r.Patch, indent(r.Reason))
 	}
 	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", SpecFile, b.Body)
 	if !strings.HasSuffix(b.Body, "\n") {

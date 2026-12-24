@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 )
 
 // passed has alice hand in a pull request for l's task, and the checker
@@ -160,6 +161,149 @@ func TestRevertSendsTheTaskBack(t *testing.T) {
 	b, err = w.desk.Brief(ctx, as(w.url, asBob), "p1", "t1")
 	if want := "\nTurned down in review, though each passed every check:\n- https://github.com/o/r/pull/8: it only suits the tests\n" + reverted; err != nil || !strings.Contains(b.Render(), want) {
 		t.Fatalf("t1's brief after a no: %v\n%s", err, b.Render())
+	}
+}
+
+// Work whose pull request no longer merges goes back as well. Nothing else
+// is wrong with it, so whoever asks first gets it, whatever else is open, and
+// starts from it. It is neither a try too many nor a mark against its lock.
+func TestConflictSendsTheTaskBack(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	// Two tries at t1 and one at t3, which bob doesn't get again: bob
+	// finishes t1, and by the number of tries t3 would be next.
+	w.next(alice)
+	w.giveBack(bob, "t3", WhyTooBig, "")
+	w.giveBack(alice, "t1", WhyOther, "")
+	w.giveBack(alice, "t1", WhyOther, "")
+	l := w.next(bob)
+	id := w.handIn(asBob, bob, l, "https://github.com/o/r/pull/7")
+	w.advance(time.Minute)
+	w.verdict(l, id, "pass")
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs("t1", StateVerified))
+	w.track()
+	w.advance(time.Minute)
+	branch, reason := strings.Repeat("5c", 20), "It conflicts with main in calc/double.go."
+	conflicts := func(l Lease, id string) *Rejected {
+		t.Helper()
+		w.write(checkerClaims, create("rejections/"+id+"-conflict", map[string]any{"problem": "p1", "task": l.Task, "handin": id, "specHash": l.SpecHash,
+			"conflictsWith": branch, "reason": reason, "createdAt": w.now().Format(time.RFC3339Nano)}))
+		doc := w.written("rejections/" + id + "-conflict")
+		checkSchema(t, "rejections", doc.Data)
+		return &Rejected{ConflictsWith: branch, Reason: reason, At: *doc.CreateTime}
+	}
+	no := conflicts(l, id)
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 3}))
+	st := w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", func(s Status) bool { return s.MaxAttempts == 3 })
+	t1 := taskIn(t, st, "t1")
+	if t1.State != StateOpen || t1.StartsFrom != id || len(t1.Attention) != 0 || !t1.DoneAt.IsZero() || len(t1.Attempts) != 3 || !reflect.DeepEqual(t1.Attempts[2].Rejected, no) {
+		t.Fatalf("t1 is %+v", t1)
+	}
+	if b, err := json.Marshal(t1.Attempts[2].Rejected); err != nil || strings.Contains(string(b), `"by"`) || strings.Contains(string(b), `"commit"`) {
+		t.Fatalf("a conflict names more than the commit it conflicts with: %s, %v", b, err)
+	}
+	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateOpen, From: StateVerified, By: &Mover{Holder: MovedByChecker}, At: no.At}) {
+		t.Fatalf("the live feed has t1 as %+v by %+v", f.Tasks["t1"], f.Tasks["t1"].By)
+	}
+	if got := w.queue(asOlivia, "olivia").YourLocks; got == nil || *got != (Record{Specs: 2}) {
+		t.Fatalf("olivia's locks: %+v", got)
+	}
+
+	brief := func() string {
+		t.Helper()
+		b, err := w.desk.Brief(ctx, as(w.url, asBob), "p1", "t1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Render()
+	}
+	const finished = "\nFinished, but for a conflict: https://github.com/o/r/pull/7 passed every check, and then the branch changed. " +
+		"It conflicts with main in calc/double.go.\nStart from it instead of from nothing: "
+	if b := brief(); !strings.Contains(b, finished) || strings.Contains(b, "Turned down") || strings.Contains(b, "reverted") {
+		t.Fatalf("t1's brief:\n%s", b)
+	}
+	// Once someone gave it back, it takes its turn like any other.
+	w.giveBack(alice, "t1", WhyOther, "")
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 9}))
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", func(s Status) bool { return s.MaxAttempts == 9 })
+	w.giveBack(alice, "t3", WhyOther, "")
+
+	// Brought up to date, the same pull request waits for its merge again.
+	again := w.passed(w.waitUntilNext(t, "t1"), "https://github.com/o/r/pull/7")
+	t1 = taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", nil), "t1")
+	if reasons(t1) != NeedsMerge || t1.StartsFrom != "" || t1.Attention[0].Pull != "https://github.com/o/r/pull/7" || !t1.DoneAt.Equal(w.logged("verdicts/"+again)) {
+		t.Fatalf("t1 needs %+v, done at %v", t1.Attention, t1.DoneAt)
+	}
+	un, err := w.desk.Unmerged(ctx, "p1")
+	if err != nil || len(un) != 2 || un[0].Rejected == nil || un[1].Rejected != nil {
+		t.Fatalf("%d hand-ins can merge, %+v, %v", len(un), un, err)
+	}
+	// What a person said of it later is what counts, until it conflicts again.
+	w.advance(time.Minute)
+	if _, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", again, "too slow"); err != nil {
+		t.Fatal(err)
+	}
+	w.written("rejections/" + again)
+	const no2 = "\nTurned down in review, though each passed every check:\n- https://github.com/o/r/pull/7: too slow\n"
+	if b := brief(); !strings.Contains(b, no2) || strings.Contains(b, "Finished") {
+		t.Fatalf("t1's brief after a no:\n%s", b)
+	}
+	w.giveBack(alice, "t3", WhyOther, "")
+	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", nil), "t1"); t1.StartsFrom != "" {
+		t.Fatalf("t1 starts from %s, with %+v", t1.StartsFrom, t1.Attempts)
+	}
+	again = w.passed(w.waitUntilNext(t, "t1"), "https://github.com/o/r/pull/7")
+	w.advance(time.Minute)
+	conflicts(l, again)
+	if b := brief(); !strings.Contains(b, no2+finished[1:]) {
+		t.Fatalf("t1's brief after another conflict:\n%s", b)
+	}
+	// Someone who reads it all the same can still find it wrong. Then nobody
+	// starts from it, and it is a try like any other.
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 5}))
+	five := func(s Status) bool { return s.MaxAttempts == 5 }
+	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); len(t1.Attention) != 0 || t1.StartsFrom != again {
+		t.Fatalf("t1 needs %+v and starts from %q", t1.Attention, t1.StartsFrom)
+	}
+	w.advance(time.Minute)
+	if _, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", again, "too slow again"); err != nil {
+		t.Fatal(err)
+	}
+	w.written("rejections/" + again)
+	if b := brief(); !strings.Contains(b, no2+"- https://github.com/o/r/pull/7: too slow again\n") || strings.Contains(b, "Finished") {
+		t.Fatalf("t1's brief after a no to one in conflict:\n%s", b)
+	}
+	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); reasons(t1) != NeedsOverAttempts || t1.StartsFrom != "" || t1.Attempts[len(t1.Attempts)-1].Rejected.By != "olivia" {
+		t.Fatalf("t1 needs %+v, and starts from %q after %+v", t1.Attention, t1.StartsFrom, t1.Attempts)
+	}
+
+	// A new spec asks for new work, so nobody starts from what conflicted on
+	// the old one: an older task goes first.
+	l3 := w.next(alice)
+	id3 := w.passed(l3, "https://github.com/o/r/pull/9")
+	w.advance(time.Minute)
+	conflicts(l3, id3)
+	next := specBody("p1", "t3") + "# v2\n"
+	w.spec("p1", "t3", "s-t3b", next)
+	w.lock("p1", "t3", "s-t3b", next, 1)
+	w.lock("p1", "t2", "s-t2", specBody("p1", "t2"), 1)
+	w.written("locks/l-s-t2")
+	if l := w.next(bob); l3.Task != "t3" || l.Task != "t2" {
+		t.Fatalf("alice got %s, and then bob %s", l3.Task, l.Task)
+	}
+}
+
+// Whatever is said of a hand-in after it stopped merging is what counts, in
+// whichever order the records come.
+func TestRejectedBy(t *testing.T) {
+	doc := func(handin, field, reason string) dataapi.Doc {
+		return dataapi.Doc{Data: map[string]any{"handin": handin, field: "x", "reason": reason}}
+	}
+	got := rejectedBy([]dataapi.Doc{doc("h1", "by", "no"), doc("h1", "conflictsWith", "a.go"), doc("h2", "conflictsWith", "b.go"),
+		doc("h2", "commit", "reverted"), doc("h3", "conflictsWith", "c.go")})
+	want := map[string]*Rejected{"h1": {By: "x", Reason: "no"}, "h2": {Commit: "x", Reason: "reverted"}, "h3": {ConflictsWith: "x", Reason: "c.go"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v, want %+v", got, want)
 	}
 }
 

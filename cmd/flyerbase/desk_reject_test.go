@@ -30,7 +30,8 @@ func reviewedTasks() []desk.TaskStatus {
 	no := func(by, reason string) *desk.Rejected { return &desk.Rejected{By: by, Reason: reason} }
 	return []desk.TaskStatus{
 		{Task: "v1", Title: "One \x1b[2J", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{
-			at("h0", "old", "0", true, nil), at("h1", "new", "1", false, nil), at("h2", "new", "2", true, nil)},
+			at("h0", "old", "0", true, nil), at("h1", "new", "1", false, nil),
+			at("h14", "new", "14", true, &desk.Rejected{ConflictsWith: "5762dea0c1b2", Reason: "It conflicts with main."}), at("h2", "new", "2", true, nil)},
 			Attention: []desk.Attention{{Reason: desk.NeedsMerge, Detail: "It hasn't been merged yet.", Fix: "Review and merge it.",
 				ReadFirst: placesToRead("calc.go", 2)}}},
 		{Task: "v2", Title: "Two", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{
@@ -38,12 +39,15 @@ func reviewedTasks() []desk.TaskStatus {
 			Attention: []desk.Attention{{Reason: desk.NeedsMerge, Detail: "It hasn't been merged yet.", Fix: "Review and merge it.",
 				ReadFirst: placesToRead("two \x1b[2J.go", 8)}}},
 		{Task: "v3", Title: "Three", State: desk.StateLeased, SpecHash: "new", Attempts: []desk.Attempt{
-			at("h6", "new", "6", true, no("olivia", "it only suits\nthe \x1b[2Jtests")), at("h7", "old", "7", true, no("olivia", "an older spec"))}},
+			at("h6", "new", "6", true, no("olivia", "it only suits\nthe \x1b[2Jtests")), at("h7", "old", "7", true, no("olivia", "an older spec")),
+			{Holder: "bob", Outcome: desk.ReasonGaveUp, SpecHash: "new"}}},
 		{Task: "v4", Title: "Four", State: desk.StateMerged, SpecHash: "new", Attempts: []desk.Attempt{
-			at("h8", "new", "8", true, no("olivia", "before it merged")), at("h9", "new", "9", true, nil)}},
-		{Task: "v5", Title: "Five", State: desk.StateOpen, SpecHash: "new", Attempts: []desk.Attempt{
+			at("h8", "new", "8", true, no("olivia", "before it merged")), at("h9", "new", "9", true, nil),
+			at("h13", "new", "13", true, &desk.Rejected{ConflictsWith: "5762dea0c1b2", Reason: "It conflicts with main."})}},
+		{Task: "v5", Title: "Five", State: desk.StateOpen, SpecHash: "new", StartsFrom: "h12", Attempts: []desk.Attempt{
 			at("h10", "new", "10", true, &desk.Rejected{Commit: "5762dea0c1b2a39485f6e7d8c9b0a1f2e3d4c5b6", Reason: "it broke\nsign-in"}),
-			at("h11", "new", "11", true, &desk.Rejected{Commit: "5762dea", Reason: "it did again"})}},
+			at("h11", "new", "11", true, &desk.Rejected{Commit: "5762dea", Reason: "it did again"}),
+			at("h12", "new", "12", true, &desk.Rejected{ConflictsWith: "5762dea0c1b2", Reason: "It conflicts with main in \x1b[2Jcalc.go."})}},
 	}
 }
 
@@ -115,6 +119,11 @@ func TestDeskReject(t *testing.T) {
 	if in := w.lastCall().in.(desk.RejectIn); in.Handin != "h5" {
 		t.Fatalf("turned down %+v", in)
 	}
+	// One that no longer merges can be wrong besides.
+	if out, _, err := w.run(args("-task", "v5", "-why", "no", "-yes")...); err != nil ||
+		!strings.HasPrefix(out, "Turned down. Task v5 was back with the agents already. The next one reads why, instead of starting from it.\n") || !strings.HasSuffix(out, "pull/12\n") {
+		t.Fatalf("one in conflict: %v %q", err, out)
+	}
 	var got desk.TurnedDown
 	if err := json.Unmarshal([]byte(w.must(args("-task", "v1", "-why", "no", "-yes", "-json")...)), &got); err != nil ||
 		got.Handin != "h2" || got.By != "olivia" || got.Reason != "no" {
@@ -140,6 +149,7 @@ func TestDeskRejectRefuses(t *testing.T) {
 		{[]string{"-problem", "reviewed", "-task", "v1", "-why", "no", "-token-file", agent}, "only a person does this"},
 		{[]string{"-problem", "reviewed", "-task", "v9", "-why", "no"}, "problem reviewed has no task v9"},
 		{[]string{"-problem", "reviewed", "-task", "v3", "-why", "no"}, "task v3 is leased, so no hand-in of it waits for a merge"},
+		{[]string{"-problem", "reviewed", "-task", "v5", "-handin", "h10", "-why", "no"}, "1 hand-in of task v5 passed, and none of them is h10:\n  h12  "},
 		{[]string{"-problem", "reviewed", "-task", "v4", "-why", "no"}, "task v4 is merged, so no hand-in of it waits for a merge; to take merged work back, revert its pull request"},
 		{[]string{"-problem", "reviewed", "-task", "v2", "-why", "no"}, "2 hand-ins of task v2 passed, and say which one with -handin:\n" +
 			"  h4  https://github.com/o/r/pull/4, by alice (own, claude-\uFFFDopus-5)\n  h5  https://github.com/o/r/pull/5, by"},

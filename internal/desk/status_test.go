@@ -1079,7 +1079,7 @@ func TestPassed(t *testing.T) {
 			if u.Verdict.Path != "verdicts/"+id || u.Task.Path != "tasks/"+str(u.Handin.Data, "task") {
 				t.Fatalf("%s: %+v", when, u)
 			}
-			if u.Rejected {
+			if u.Rejected != nil {
 				id += " no"
 			}
 			ids = append(ids, id)
@@ -1111,7 +1111,7 @@ func TestAttentionNewerSpecLocked(t *testing.T) {
 	b := &board{newest: map[string]dataapi.Doc{"t1": {Path: "specs/s2"}}, locked: map[string][]string{"s1": {"olivia"}, "s2": {"olivia"}},
 		cards: map[string][]card{"s2": {{lockable: true, risk: problems.RiskLow}}}}
 	ts := TaskStatus{Task: "t1", Spec: "s1", SpecHash: "h1"}
-	got := b.attention(ts, []Release{{Holder: "bob", SpecHash: "h1", Why: WhySpecSeemsWrong}}, 5, time.Now())
+	got := b.attention(ts, []Release{{Holder: "bob", SpecHash: "h1", Why: WhySpecSeemsWrong}}, nil, 5, time.Now())
 	if reasons(TaskStatus{Attention: got}) != NeedsSpecFix {
 		t.Fatalf("%+v", got)
 	}

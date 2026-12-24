@@ -2,7 +2,8 @@
 // only say that a hand-in passes its task's tests. Whoever reviews the pull
 // request may find that it suits the tests and doesn't do what the task
 // asks for. This is where they say so, and why, and the desk hands the task
-// out again. When its work merged and was reverted, the checker does.
+// out again. When its work merged and was reverted, the checker does, and
+// also when it can't merge any more (issue #646).
 
 @id("rejection-read")
 permit (
@@ -37,6 +38,7 @@ permit (
 )
 when {
   resource has by && resource.by == principal && !(resource has commit) &&
+  !(resource has conflictsWith) &&
   (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
@@ -58,11 +60,33 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has commit && resource.commit != "" && !(resource has by) &&
+  !(resource has conflictsWith) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
   resource.handin has verified && resource.handin.verified &&
   resource.task.status != "closed" &&
+  resource.reason != ""
+};
+
+// And one for a hand-in whose pull request no longer merges, because the
+// branch has changed since. It names the branch's commit, and nobody. One
+// whose task is done or closed needs none.
+@id("rejection-create-conflicts")
+permit (
+  principal is Workload,
+  action == Action::"create",
+  resource is Rejection
+)
+when {
+  principal.roles.contains("checker") &&
+  resource has conflictsWith && resource.conflictsWith != "" &&
+  !(resource has by) && !(resource has commit) &&
+  resource.handin.problem == resource.problem &&
+  resource.handin.task == resource.task &&
+  resource.handin.specHash == resource.specHash &&
+  resource.handin has verified && resource.handin.verified &&
+  resource.task.status == "open" &&
   resource.reason != ""
 };
 
