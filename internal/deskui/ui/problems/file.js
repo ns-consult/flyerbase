@@ -52,6 +52,7 @@ function changeText(text, field) {
     case "lockAfterAttacks":
       if (gone) return "People lock the tests again. The rules no longer do.";
       return num ? `Nobody has to lock tests any more. The problem's rules lock them once an attack finds nothing that gets past them, or after ${n} attacked version${n === 1 ? "" : "s"} at most, whatever still does.` : "The rules for locking tests change.";
+    case "branch": return gone ? "What passes no longer collects on a branch of its own: a person merges each pull request." : v ? `What passes collects on the branch ${v} by itself, and goes to the main branch in releases.` : "The branch for finished work changes.";
     case "budget": return gone ? "The token budget is lifted: there is no limit." : num ? `The token budget becomes ${tok(n)}.` : "The token budget changes.";
     case "maxAttempts": return num ? `A task needs a person after ${n} failed tr${n === 1 ? "y" : "ies"}.` : "The number of tries for a task changes.";
     case "maxLeases": return num ? `One person can hold ${n} task${n === 1 ? "" : "s"} at once.` : "The number of tasks one person holds at once changes.";

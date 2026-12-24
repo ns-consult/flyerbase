@@ -1,0 +1,131 @@
+// The release page: what passed on a problem and isn't on the main branch
+// yet, one card per change, in words for someone who doesn't read code first
+// and with what a reviewer needs behind a fold. It reads desk_changes
+// (docs/problems.md, "What a release would bring").
+"use strict";
+
+let problems = [], problem = "", got = null; // desk_changes' answer
+let live = false, stopFeed = null, following = "", heardFeed = "", lastRead = 0;
+const unfolded = new Set(); // tasks whose checks are open
+
+const titleOf = (task) => { const c = got.changes.find((x) => x.task === task); return c ? c.title || task : task; };
+const mapHref = (task) => "../problems/?" + new URLSearchParams({ problem, task });
+
+function maker(by) {
+  const kin = got.changes.some((c) => c.by.agent && c.by.agent !== by.agent && agentName(c.by.agent) === agentName(by.agent));
+  return by.agent ? agentName(by.agent, kin) : by.holder.startsWith("agent:") ? by.holder.slice(6) : personName(by.holder);
+}
+
+// checksOf is what stands behind a change's pass: its tests, how much of the
+// new code they run, what they are known to miss and where to read first.
+function checksOf(c) {
+  const c0 = c.coverage, fakes = c.gap ? once(c.gap.fakes || [], (f) => f.patch) : [], places = c.readFirst || [];
+  const tests = (c.tests || []).flatMap((p) => p.tests || []);
+  return el("div", { class: "checked" },
+    tests.length ? el("div", {}, el("b", { text: `It passed ${tests.length === 1 ? "its locked test" : `its ${tests.length} locked tests`}` }),
+      (c.tests || []).map((p) => el("div", { class: "mono", text: `${p.package}: ${(p.tests || []).join(", ")}` }))) : null,
+    c0 && c0.statements > 0 ? el("div", {}, el("div", { text: `The tests run ${c0.run} of its ${c0.statements} new statements.` }), coverageBar(c0)) : null,
+    fakes.length ? el("div", { class: "banner info" }, el("b", { text: "What its tests don't notice. " }),
+      `${fakes.length === 1 ? "A wrong fix is" : fakes.length + " wrong fixes are"} known to pass them (${fakes.map((f) => f.name).filter(Boolean).join(", ")}). Check that this isn't one like ${fakes.length === 1 ? "it" : "them"}.`) : null,
+    places.length ? el("div", { class: "places" }, el("b", { text: "Where to look first" }),
+      el("span", { class: "muted", text: "The tests can't say whether these places are right. None is a fault by itself." }),
+      Object.keys(placeText).concat([...new Set(places.map((p) => p.kind))].filter((k) => !placeText[k])).map((k) => {
+        const list = places.filter((p) => p.kind === k);
+        return list.length ? el("div", { class: "places" }, el("span", { class: "kind", text: placeText[k] || k }), list.map(placeRow)) : null;
+      })) : null);
+}
+
+function changeCard(c) {
+  const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
+  return el("section", { class: "card change" },
+    el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: c.title || c.task }),
+      el("span", { class: "muted", text: [`by ${maker(c.by)}`, c.by.model, c.passedAt ? "passed " + ago(c.passedAt) : ""].filter(Boolean).join(" · ") })),
+      el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
+        !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
+    c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
+    (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,
+    needs.length ? el("div", { class: "banner info", text: `It can only go out together with ${needs.map((t) => `"${titleOf(t)}"`).join(" and ")}.` }) : null,
+    el("details", { open, ontoggle: (e) => { if (e.target.open) unfolded.add(c.task); else unfolded.delete(c.task); } },
+      el("summary", { text: "How it was checked" + (look ? ", and where to look first" : "") }), checksOf(c)),
+    el("div", { class: "links" }, safeLink(c.pull, "Open its pull request"), el("a", { href: mapHref(c.task), text: "Its tries, and turning it down" })));
+}
+
+function standing() {
+  const n = got.changes.length, b = got.branch, off = b ? got.changes.filter((c) => !c.onBranch).length : 0;
+  const one = n === 1 ? "One change has" : `${n} changes have`;
+  if (!n) return "Nothing waits: all that passed is on the main branch.";
+  if (!b) return `${one} passed and ${n === 1 ? "waits" : "wait"} for a person to merge ${n === 1 ? "its pull request" : "their pull requests"}.`;
+  return `${one} passed and ${n === 1 ? "isn't" : "aren't"} on the main branch yet. ` + (off ? `${n - off} of them ${n - off === 1 ? "is" : "are"} on ${b}, where the next release starts from.` : `The next release can bring ${n === 1 ? "it" : "them all"} from ${b}.`);
+}
+
+function lastLine() {
+  const l = got.last;
+  if (!l) return null;
+  const n = (l.tasks || []).length;
+  return el("p", { class: "muted" }, `The last release went out ${ago(l.at)} with ${n === 1 ? "one change" : n + " changes"}: `,
+    (l.tasks || []).flatMap((t, i) => [i ? ", " : "", el("a", { href: mapHref(t), text: t })]), ".");
+}
+
+function render() {
+  renderWho();
+  const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
+  document.getElementById("tomap").href = "../problems/" + q;
+  document.getElementById("tolocks").href = "../locks/" + q;
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
+    problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
+  const title = (problems.find((p) => p.id === problem) || {}).title || problem;
+  document.getElementById("main").replaceChildren(...[
+    el("div", {}, el("span", { class: "muted", text: title }), " ", pick),
+    el("h1", { text: "What a release would bring" }),
+    error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
+    !problem && !error ? noProblem("Finished work shows here") : null,
+    problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
+    got ? [el("p", { class: "intro", text: standing() }), lastLine(), got.changes.map(changeCard)] : null,
+  ].flat(3).filter((x) => x != null && x !== false));
+}
+
+async function load() {
+  try {
+    if (!problem) ({ problems, problem } = await problemList());
+    if (!problem || !tools.has("desk_changes")) { error = ""; return; }
+    const asked = problem, r = await call("desk_changes", { problem });
+    if (asked !== problem) return; // another was picked meanwhile
+    got = r; error = ""; lastRead = Date.now();
+  } catch (e) { error = e.message; }
+}
+
+let reading = false, again = false;
+async function reread() {
+  if (reading) { again = true; return; }
+  reading = true;
+  // Drawing the page again would take the reader's place in it, so only for
+  // something new.
+  const seen = () => JSON.stringify([{ ...got, at: "" }, error, problem]);
+  do { again = false; const was = seen(); await load(); if (seen() !== was) render(); } while (again);
+  reading = false;
+}
+
+// onFeed reads the changes again when a task or the branch moved.
+function onFeed(f) {
+  const now = JSON.stringify([f.tasks, f.branch]);
+  if (heardFeed && now !== heardFeed) { reread(); setTimeout(reread, 4000); } // what the desk reads can trail the feed
+  heardFeed = now;
+}
+
+function followFeed() {
+  const want = document.visibilityState === "visible" ? problem : "";
+  if (want === following) return;
+  if (stopFeed) stopFeed();
+  stopFeed = null; following = want; live = false; heardFeed = "";
+  if (want) stopFeed = follow("v1/listen?" + new URLSearchParams({ doc: "feeds/" + want }), onFeed, (on) => { live = !!on; });
+}
+
+page.signedIn = () => "Signed in.";
+
+addEventListener("DOMContentLoaded", async () => {
+  page.start = async () => { problems = []; problem = ""; got = null; error = ""; await load(); render(); followFeed(); };
+  await loadConfig();
+  await page.start();
+  setInterval(() => { if (document.visibilityState === "visible" && Date.now() - lastRead > (live ? 60000 : 15000)) reread(); }, 5000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reread(); followFeed(); });
+});

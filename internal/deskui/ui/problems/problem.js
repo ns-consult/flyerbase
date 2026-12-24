@@ -27,13 +27,13 @@ const states = [
   ["open", "Open"], ["waiting-for-lock", "Waiting for a lock"], ["closed", "Closed"],
 ];
 const stateName = Object.fromEntries(states);
-const seatName = { house: "house agent", own: "own agent", person: "person" };
 const reasonText = {
   "no-spec": "The planner drafts its tests next", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
   "spec-seems-wrong": "The spec seems wrong", "too-big": "Too big for one task", "needs-other-task": "Needs another task first",
   "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
   question: "An agent asks",
+  "release-waiting": "Finished work waits for a release", "branch-late": "The branch for finished work isn't keeping up",
 };
 
 // The checks a hand-in goes through, by the checker's names for them.
@@ -49,8 +49,11 @@ page.signedIn = () => "Signed in.";
 // planner's turn. Everything else in a task's attention is a person's.
 function forPerson(t) { return (t.attention || []).filter((a) => a.reason !== "no-spec"); }
 function forPlanner(t) { return (t.attention || []).filter((a) => a.reason === "no-spec"); }
-function stateOf(t) { return forPerson(t).length ? "attention" : forPlanner(t).length ? "to-draft" : t.state; }
-const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests" };
+function stateOf(t) { return forPerson(t).length ? "attention" : forPlanner(t).length ? "to-draft" : waitsToGoOut(t) ? "on-branch" : t.released ? "released" : t.state; }
+// waitsToGoOut says that a task's work is on the problem's branch for finished
+// work, and no release has taken it to the main one yet.
+function waitsToGoOut(t) { return t.state === "merged" && !!(status && status.branch) && !t.released; }
+const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests", "on-branch": "Waits for a release", released: "Released" };
 // who names a holder. A house agent holds a task itself, as agent:{name}.
 function who(h) {
   if (!h.agent) return h.holder.startsWith("agent:") ? h.holder.slice(6) : personName(h.holder);
@@ -71,7 +74,7 @@ function shared(id) {
 // which only its author sees when it failed.
 const outcomes = { "gave-up": "given back", expired: "ran out of time", revoked: "taken back" };
 function howEnded(a) {
-  if (a.rejected) return a.rejected.conflictsWith ? ["stopped merging", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
+  if (a.rejected) return a.rejected.broke ? ["broke something", "expired"] : a.rejected.conflictsWith ? ["stopped merging", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
   if (a.verified) return ["verified", "verified"];
   if (a.outcome === "done") return a.verdict === "fail" ? ["failed its check", "failed"] : ["handed in", "handed-in"];
   return [silent(a) ? "went quiet" : outcomes[a.outcome] || a.outcome, a.outcome];
@@ -106,6 +109,8 @@ function summary(s) {
   if (c.leased) parts.push(`${c.leased} being worked.`);
   if (c.checking) parts.push(`${c.checking} being checked.`);
   if (c.open) parts.push(`${c.open} open.`);
+  const out = s.tasks.filter(waitsToGoOut).length;
+  if (out) parts.push(`${out} on ${s.branch}, waiting for a release.`);
   if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for ${s.lockAfterAttacks ? "attacks on their tests" : "their tests to be locked"}.`);
   if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new task is handed out.");
   const draft = s.tasks.filter((t) => stateOf(t) === "to-draft").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
@@ -190,7 +195,7 @@ function budgetBar(s) {
 
 function bar(s) {
   const total = Math.max(1, s.tasks.length);
-  const segs = [...states.map(([k]) => k), "to-draft", "attention"].map((k) => [k, s.tasks.filter((t) => stateOf(t) === k).length]);
+  const segs = [...states.map(([k]) => k), "on-branch", "released", "to-draft", "attention"].map((k) => [k, s.tasks.filter((t) => stateOf(t) === k).length]);
   return el("div", {},
     el("div", { class: "bar", role: "img", "aria-label": summary(s) }, segs.filter(([, n]) => n > 0).map(([k, n]) => {
       const x = el("span", { class: "s-" + k }); x.style.width = (100 * n) / total + "%"; return x;
@@ -209,10 +214,10 @@ function needsBox(s) {
   const list = [...rows.values()];
   const open = (t) => { picked = t.task; render(); };
   const whole = (s.attention || []).filter((a) => !asked(s, a)).map((a) => el("div", { class: "need whole" },
-    el("span", { class: "glyph", "aria-hidden": "true", text: "$" }),
+    el("span", { class: "glyph", "aria-hidden": "true", text: a.reason.startsWith("budget") ? "$" : "!" }),
     el("div", {}, el("b", { text: `The whole problem: ${reasonText[a.reason] || a.reason}` }), el("div", { text: a.detail }),
       a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
-    el("span", {})));
+    a.reason === "release-waiting" && tools.has("desk_changes") ? el("a", { class: "btn", href: "../release/?problem=" + encodeURIComponent(s.problem), text: "See the changes" }) : el("span", {})));
   if (!list.length && !whole.length) return null;
   return el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Needs a person" }), el("span", { class: "muted", text: "the agents carry on with everything else" }))),
@@ -257,6 +262,7 @@ function mapBox(s) {
 // tell a no from a newer spec's lock; the task's attempts do, once read.
 function reopened(m, title, t, by) {
   const no = (t.attempts || []).map((a) => a.rejected).find((r) => r && new Date(r.at).getTime() === new Date(m.at).getTime());
+  if (no && no.broke) return `The work on ${title} broke something on the branch, so it is open again`;
   if (no && no.conflictsWith) return `The pull request for ${title} no longer merges, so it is open again`;
   if (no && no.commit) return `The work on ${title} was reverted, so it is open again`;
   if (m.by.holder === "checker") return `The work on ${title} no longer counts, so it is open again`;
@@ -271,7 +277,7 @@ function moveText(m, t) {
     case "leased": return by ? `${by} took ${title}` : `${title} is being worked`;
     case "checking": return by ? `${by} handed in ${title}` : `${title} is being checked`;
     case "verified": return `${by || "The checker"} verified ${title}`;
-    case "merged": return `${title} was merged`;
+    case "merged": return m.released ? `${title} went out in a release` : status && status.branch ? `${title} is on ${status.branch}, and waits for a release` : `${title} was merged`;
     // A newer version of its tests moves it within the same state.
     case "waiting-for-lock": return m.again ? `${title} has a new version of its tests` : `The tests for ${title} wait for a lock`;
     case "closed": return `${title} was closed`;
@@ -395,7 +401,7 @@ function followFeed() {
 
 // gapMatters says whether a task's known gap still needs watching: once it
 // is merged or closed, no review is left to catch anything.
-function gapMatters(t) { return !!t.gap && t.state !== "merged" && t.state !== "closed"; }
+function gapMatters(t) { return !!t.gap && (t.state !== "merged" || waitsToGoOut(t)) && t.state !== "closed"; }
 
 // gapNote tells of the wrong fixes a locker accepted: they pass the task's
 // tests, so only whoever reviews the pull request can stop one.
@@ -407,7 +413,7 @@ function gapNote(t) {
   const shown = v && v.fakePatches ? once(v.fakePatches, (p) => p.sha256).filter((p) => fakes.some((f) => f.patch === p.sha256)) : [];
   return el("div", { class: "banner info gapnote" },
     el("div", {}, el("b", { text: "Known gap. " }), `${n === 1 ? "A wrong fix passes" : n + " wrong fixes pass"} its tests${names ? ` (${names})` : ""}. ${g.by ? `${begin(personName(g.by))} accepted that when locking it: "${g.why}"` : `The problem's rules locked the tests all the same, after ${rounds(t.lockedAfterAttacks)}.`}`),
-    gapMatters(t) ? el("div", { text: `Before its pull request merges, check that it isn't a fix like ${n === 1 ? "that one" : "those"}.` }) : null,
+    gapMatters(t) ? el("div", { text: `Before ${waitsToGoOut(t) ? "a release takes it" : "its pull request merges"}, check that it isn't a fix like ${n === 1 ? "that one" : "those"}.` }) : null,
     v ? null : el("div", {}, el("button", { class: "btn", type: "button", text: n === 1 ? "Show the wrong fix" : "Show the wrong fixes", onclick: async () => {
       cards.set(g.card, { loading: true }); render();
       try { cards.set(g.card, await call("desk_card", { card: g.card })); } catch (e) { cards.set(g.card, { error: e.message }); }
@@ -422,7 +428,7 @@ function gapNote(t) {
 // it is what makes the task verified, or what its next try starts from. The
 // desk decides whether they may.
 function canRefuse(t, a) {
-  const counts = t.state === "verified" && a.verified && !a.rejected && a.specHash === t.specHash;
+  const counts = (t.state === "verified" || waitsToGoOut(t)) && a.verified && !a.rejected && a.specHash === t.specHash;
   return tools.has("desk_reject") && a.handin && (counts || a.handin === t.startsFrom);
 }
 
@@ -459,7 +465,7 @@ function attemptRow(a, n, t) {
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
-    no ? el("span", { text: no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${a.handin === t.startsFrom ? " Whoever takes the task next starts from it." : ""}`
+    no ? el("span", { text: no.broke ? `It passed its own tests, and then broke others on the branch ${ago(no.at)}: ${no.broke.join(", ")}. ${no.reason || ""}` : no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${a.handin === t.startsFrom ? " Whoever takes the task next starts from it." : ""}`
       : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
       : `It passed its tests, but ${personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
     canRefuse(t, a) ? refuseBox(t, a) : null);
@@ -476,18 +482,15 @@ function startWith(a) {
 // reviewBox helps whoever merges a finished pull request: how much of its new
 // code the tests run, and the places to read first. Neither says that
 // something is wrong, so nothing here looks like a failure.
-const placeText = { "fixed-value": "Compares with a fixed value", "rarely-needed": "Few fixes need this", "not-run": "No test runs this" };
 const allPlaces = new Set(); // tasks whose whole list is open
 const FIRST = 5;
 function reviewBox(t, a) {
-  const places = a.readFirst || [], c = a.coverage, open = allPlaces.has(t.task);
-  const bar = c && c.statements > 0 ? el("div", { class: "runbar", role: "img", "aria-label": `the tests run ${c.run} of ${c.statements} new statements` }, el("span", {})) : null;
-  if (bar) bar.firstChild.style.width = (100 * c.run) / c.statements + "%";
+  const places = a.readFirst || [], open = allPlaces.has(t.task);
   const kinds = [...new Set(places.map((p) => p.kind))];
   const shown = open ? places : places.slice(0, FIRST);
   return el("div", { class: "banner info review" },
     el("div", {}, el("b", { text: "Ready for a person to review and merge. " }), withoutIds(a.detail)),
-    bar,
+    coverageBar(a.coverage),
     el("div", {}, safeLink(a.pull, "Open " + pullName(a.pull))),
     places.length ? [el("b", { text: "Read these places first" }),
       el("span", { class: "muted", text: "The tests can't say whether they are right. None is a fault by itself." })] : null,
@@ -500,14 +503,6 @@ function reviewBox(t, a) {
     el("div", { text: "If it only suits its tests, turn it down instead of merging it." }));
 }
 
-// placeRow is one place: where, why, and its line of code. A place without
-// code is a whole file.
-function placeRow(p) {
-  const at = p.path + (p.code ? `:${p.line}` + (p.endLine > p.line ? `-${p.endLine}` : "") : "");
-  return el("div", { class: "place" }, p.link ? safeLink(p.link, at) : el("span", { class: "mono", text: at }),
-    p.why && p.kind !== "not-run" ? el("span", { text: p.why }) : null, p.code ? el("code", { text: p.code }) : null);
-}
-
 function panel(s) {
   const t = s.tasks.find((x) => x.task === picked);
   if (!t) {
@@ -516,7 +511,7 @@ function panel(s) {
     for (const x of s.tasks) {
       for (const a of x.attempts || []) {
         const k = who(a); const p = people.get(k) || { seat: a.seat, tries: 0, verified: 0, now: "" };
-        p.tries++; if (a.verified && (!a.rejected || a.rejected.conflictsWith)) p.verified++; people.set(k, p);
+        p.tries++; if (a.verified && (!a.rejected || a.rejected.conflictsWith || a.rejected.broke)) p.verified++; people.set(k, p);
       }
       if (x.holder) { const k = who(x.holder); const p = people.get(k) || { seat: x.holder.seat, tries: 0, verified: 0, now: "" }; p.now = x.title || x.task; people.set(k, p); }
     }
@@ -530,10 +525,10 @@ function panel(s) {
   const h = t.holder;
   // What the desk counts toward maxAttempts: tries at the locked spec, and
   // none that only stopped merging.
-  const tries = (t.attempts || []).filter((a) => a.specHash === t.specHash && !(a.rejected && a.rejected.conflictsWith)).length;
+  const tries = (t.attempts || []).filter((a) => a.specHash === t.specHash && !(a.rejected && (a.rejected.conflictsWith || a.rejected.broke))).length;
   return el("aside", { class: "card panel" },
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
-    el("div", { class: "chips" }, el("span", { class: "chip", text: stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
+    el("div", { class: "chips" }, el("span", { class: "chip", text: waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
@@ -571,6 +566,8 @@ function draw() {
   renderWho();
   const lk = document.getElementById("tolocks");
   if (lk && problem) lk.href = "../locks/?problem=" + encodeURIComponent(problem);
+  const rl = document.getElementById("torelease");
+  if (rl && problem) rl.href = "../release/?problem=" + encodeURIComponent(problem);
   const main = document.getElementById("main");
   const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; seen.clear(); load().then(() => { render(); followFeed(); checkFile(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;

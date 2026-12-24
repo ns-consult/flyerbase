@@ -91,7 +91,7 @@ main.wide { max-width: 1240px; }
 .bar span { transition: width .9s ease; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: #475467; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
-.s-verified, .s-merged { background: var(--ok); }
+.s-verified, .s-merged, .s-released { background: var(--ok); }
 .s-checking { background: var(--accent); }
 .s-leased { background: #f79009; }
 .s-open { background: #fff; box-shadow: inset 0 0 0 1px #d0d5dd; }
@@ -208,3 +208,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .said .words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80ch; }
 .records { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .records > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+
+/* The release page. */
+.s-on-branch { background: #7a5af8; }
+.change { display: flex; flex-direction: column; gap: 12px; }
+.change p { margin: 0; line-height: 1.55; }
+.change ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
+.change summary { cursor: pointer; font-weight: 600; }
+.change .checked { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.links { display: flex; gap: 16px; flex-wrap: wrap; }
