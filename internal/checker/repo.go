@@ -99,19 +99,11 @@ func (r *Repo) Head(ctx context.Context) (string, error) {
 }
 
 // Merged says whether the branch took in pull request n, whose head was
-// head when it was checked, between two of its commits, from and to. A pull
-// request rebased onto the branch leaves nothing to tell it by.
+// head when it was checked, between two of its commits, from and to, and
+// still has it.
 func (r *Repo) Merged(ctx context.Context, n int, head, from, to string) (bool, error) {
-	if into, err := r.mergedInto(ctx, n, head, from, to); err != nil || into != "" {
-		return into != "", err
-	}
-	// A fast-forward has head as well, and so does a merge that took in
-	// later commits of the pull request.
-	commits, err := r.git(ctx, "log", "--format=%H", from+".."+to)
-	if err != nil {
-		return false, err
-	}
-	return slices.Contains(strings.Fields(string(commits)), head), nil
+	l, err := r.Landed(ctx, n, head, from, to)
+	return l != nil && l.Revert == nil, err
 }
 
 // mergedInto is the commit that pull request n merged into: the one before

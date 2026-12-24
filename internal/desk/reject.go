@@ -20,18 +20,30 @@ import (
 // above all when the spec's locker knew that its tests let such fixes
 // through. Their no takes the task back to the desk, with the reason.
 
-// Rejected says who turned down a hand-in that had passed, and why.
+// Rejected says why a hand-in that had passed doesn't count any more: a
+// person turned it down, or its work merged and was reverted.
 type Rejected struct {
-	By     string    `json:"by"`
+	// By is the person, and Commit the commit that reverted it. One of the
+	// two is set.
+	By     string    `json:"by,omitempty"`
+	Commit string    `json:"commit,omitempty"`
 	Reason string    `json:"reason"`
 	At     time.Time `json:"at,omitzero"`
 }
 
 func rejectedOf(doc dataapi.Doc) *Rejected {
-	return &Rejected{By: str(doc.Data, "by"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
+	return &Rejected{By: str(doc.Data, "by"), Commit: str(doc.Data, "commit"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
 }
 
-// TurnedDown is a hand-in that a person has just turned down.
+// mover is who took the hand-in's task back to the desk.
+func (r *Rejected) mover() *Mover {
+	if r.Commit != "" {
+		return &Mover{Holder: MovedByChecker}
+	}
+	return mover(r.By, "")
+}
+
+// TurnedDown is a hand-in that passed and doesn't count any more.
 type TurnedDown struct {
 	Handin string `json:"handin"`
 	Task   string `json:"task"`
@@ -71,7 +83,7 @@ func (d *Desk) Reject(ctx context.Context, as Client, person, problemID, handin,
 		return TurnedDown{}, fmt.Errorf("task %s: %w", task, err)
 	}
 	if s := str(t.Data, "status"); s != "open" {
-		return TurnedDown{}, fmt.Errorf("task %s is %s, so its hand-ins stand: to take merged work back, revert its pull request", task, s)
+		return TurnedDown{}, fmt.Errorf("task %s is %s, so its hand-ins stand: to take merged work back, revert its pull request, and the checker puts the task back", task, s)
 	}
 	path := "rejections/" + handin
 	at := d.now()
@@ -89,8 +101,8 @@ func (d *Desk) Reject(ctx context.Context, as Client, person, problemID, handin,
 	return TurnedDown{Handin: handin, Task: task, Patch: str(h.Data, "patch"), Rejected: Rejected{By: person, Reason: reason, At: at}}, nil
 }
 
-// rejections are the hand-ins on a spec of a task that people turned down,
-// oldest first.
+// rejections are the hand-ins on a spec of a task that passed and don't
+// count any more, oldest first.
 func (d *Desk) rejections(ctx context.Context, task, specHash string) ([]TurnedDown, error) {
 	docs, err := d.Data.Query(ctx, query.Query{Collection: "rejections", Where: []query.Filter{{Field: "task", Op: "==", Value: task}}})
 	if err != nil {

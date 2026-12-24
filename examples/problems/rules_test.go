@@ -98,9 +98,12 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Spec", "s3"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h3", "writer": "bob", "agent": "helper"}, Parents: coll("specs")},
 		uid("Handin", "hi1"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/1", "author": "alice"}, Parents: coll("handins")},
 		uid("Handin", "hi2"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/3", "author": "bob"}, Parents: coll("handins")},
-		// hi3 has passed, and so has hi4, whose task is done.
+		// hi3 has passed, and so have hi4, whose task is done, and hi5, whose
+		// task its owner closed.
 		uid("Handin", "hi3"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/4", "author": "bob", "verified": true}, Parents: coll("handins")},
 		uid("Handin", "hi4"): {Attrs: map[string]any{"problem": "p1", "task": "t2", "specHash": "h1", "patch": "pr/5", "author": "bob", "verified": true}, Parents: coll("handins")},
+		uid("Handin", "hi5"): {Attrs: map[string]any{"problem": "p1", "task": "tc", "specHash": "h1", "patch": "pr/6", "author": "bob", "verified": true}, Parents: coll("handins")},
+		uid("Task", "tc"):    {Attrs: map[string]any{"problem": "p1", "title": "Dropped", "contentHash": "c6", "status": "closed"}, Parents: coll("tasks")},
 		// Cards: the checker's lock cards. c1 and c3 are low risk, c2 high
 		// risk with two test files. cx is blocked by something nobody can
 		// accept, and cp, low risk, only by two fakes that passed.
@@ -798,6 +801,20 @@ func rejection(by string, props map[string]any) rules.Ref {
 	return doc("Rejection", "rn", p)
 }
 
+// reverted is a rejection of work that merged and was reverted, which names
+// no person.
+func reverted(props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "p1", "task": "t2", "handin": "hi4", "specHash": "h1", "commit": strings.Repeat("c", 40), "reason": "it broke sign-in"}
+	for k, v := range props {
+		if v == nil {
+			delete(p, k)
+		} else {
+			p[k] = v
+		}
+	}
+	return doc("Rejection", "rr", p)
+}
+
 func TestRejections(t *testing.T) {
 	no, pub := rejection("olivia", nil), rejection("olivia", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "specHash": "hp1"})
 	run(t, []check{
@@ -822,6 +839,22 @@ func TestRejections(t *testing.T) {
 		{"nobody edits one", olivia, update(no, "reason"), false},
 		{"nobody deletes one", olivia, del(no), false},
 		{"the owner of a public problem turns one down", olivia, create(pub), true},
+
+		{"the checker takes back merged work that was reverted", checker, create(reverted(nil)), true},
+		{"and work whose task isn't marked done yet", checker, create(reverted(map[string]any{"handin": "hi3", "task": "t1"})), true},
+		{"but none of a task its owner closed", checker, create(reverted(map[string]any{"handin": "hi5", "task": "tc"})), false},
+		{"naming no person", checker, create(reverted(map[string]any{"by": "olivia"})), false},
+		{"only the commit", checker, create(reverted(map[string]any{"commit": nil})), false},
+		{"which has an id", checker, create(reverted(map[string]any{"commit": ""})), false},
+		{"and why", checker, create(reverted(map[string]any{"reason": ""})), false},
+		{"of a hand-in that passed", checker, create(reverted(map[string]any{"handin": "hi2", "task": "t1"})), false},
+		{"of that task", checker, create(reverted(map[string]any{"task": "tl"})), false},
+		{"and problem", checker, create(reverted(map[string]any{"problem": "pub"})), false},
+		{"and spec", checker, create(reverted(map[string]any{"specHash": "h2"})), false},
+		{"the desk cannot", desk, create(reverted(nil)), false},
+		{"nor a person", olivia, create(reverted(nil)), false},
+		{"who names a commit for their own no", olivia, create(rejection("olivia", map[string]any{"commit": strings.Repeat("c", 40)})), false},
+		{"nor a house agent", houseAgent("house", 1), create(reverted(nil)), false},
 
 		{"the owner reads it", olivia, get(no), true},
 		{"a member reads it", bob, get(no), true},

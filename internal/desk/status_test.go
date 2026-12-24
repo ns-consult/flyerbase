@@ -901,6 +901,50 @@ func TestUnmerged(t *testing.T) {
 	list("once t3 is done")
 }
 
+// Passed lists those of tasks marked done since a time as well, and says
+// which were turned down. A task its owner closed has none.
+func TestPassed(t *testing.T) {
+	w := newWorld(t)
+	checker := &Desk{Data: as(w.url, checkerClaims)}
+	list := func(when string, since time.Time, want ...string) {
+		t.Helper()
+		got, err := checker.Passed(context.Background(), "p1", since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, u := range got {
+			id := lastSegment(u.Handin.Path)
+			if u.Verdict.Path != "verdicts/"+id || u.Task.Path != "tasks/"+str(u.Handin.Data, "task") {
+				t.Fatalf("%s: %+v", when, u)
+			}
+			if u.Rejected {
+				id += " no"
+			}
+			ids = append(ids, id)
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("%s: %v, want %v", when, ids, want)
+		}
+	}
+	list("with no hand-in", time.Time{})
+	first := w.next(alice)
+	id1 := w.passed(first, "https://github.com/o/r/pull/7")
+	w.advance(time.Second)
+	id3 := w.passed(w.waitUntilNext(t, "t3"), "https://github.com/o/r/pull/8")
+	list("with both open", w.now().Add(time.Hour*24*365*10), id1, id3)
+	w.write(checkerClaims, create("rejections/"+id1, map[string]any{"problem": "p1", "task": "t1", "handin": id1, "specHash": first.SpecHash,
+		"commit": strings.Repeat("a", 40), "reason": "it broke sign-in", "createdAt": w.now().Format(time.RFC3339Nano)}))
+	w.written("rejections/" + id1)
+	w.write(checkerClaims, update("tasks/t3", map[string]any{"status": "done"}))
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs("t3", StateMerged))
+	done := *w.written("tasks/t3").UpdateTime
+	list("with t3 done", done, id1+" no", id3)
+	list("with t3 done for long", done.Add(time.Nanosecond), id1+" no")
+	w.write(olivia, update("tasks/t3", map[string]any{"status": "closed"}))
+	list("with t3 closed", time.Time{}, id1+" no")
+}
+
 // A stuck task's newer spec is its fix only if nobody has locked it yet.
 func TestAttentionNewerSpecLocked(t *testing.T) {
 	b := &board{newest: map[string]dataapi.Doc{"t1": {Path: "specs/s2"}}, locked: map[string][]string{"s1": {"olivia"}, "s2": {"olivia"}},

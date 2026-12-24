@@ -132,8 +132,8 @@ func TestHandler(t *testing.T) {
 type handinsOnly struct{ checker.Runner }
 
 // -once checks the hand-ins, writes the cards that are waiting, marks the
-// tasks whose work has merged, and exits; a Data API it can't read is an
-// error.
+// tasks whose work has merged, takes back the ones whose work was reverted,
+// and exits; a Data API it can't read is an error.
 func TestRunOnce(t *testing.T) {
 	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/query" && r.Header.Get(caller.PayloadHeader) != "" {
@@ -143,7 +143,7 @@ func TestRunOnce(t *testing.T) {
 		http.Error(w, `{"error":"no"}`, http.StatusForbidden)
 	}))
 	t.Cleanup(data.Close)
-	const nothing = "recorded 0 verdicts, wrote 0 cards, marked 0 tasks done\n"
+	const nothing = "recorded 0 verdicts, wrote 0 cards, marked 0 tasks done, found reverted work on 0 tasks\n"
 	var out strings.Builder
 	if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err != nil || out.String() != nothing {
 		t.Fatalf("%q, %v", out.String(), err)

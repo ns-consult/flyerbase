@@ -6,7 +6,6 @@
     "task",
     "handin",
     "specHash",
-    "by",
     "reason",
     "createdAt"
   ],
@@ -26,6 +25,10 @@
     },
     "by": {
       "type": "string"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$"
     },
     "reason": {
       "type": "string",

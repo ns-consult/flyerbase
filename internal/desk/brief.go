@@ -55,7 +55,7 @@ type Brief struct {
 	// refused are the hand-ins on this spec that failed their check, for a
 	// caller who made them, by their attempt's id.
 	refused map[string]refusal
-	// rejected are the ones that passed and that a person turned down, for
+	// rejected are the ones that passed and don't count any more, for
 	// everyone.
 	rejected []TurnedDown
 }
@@ -247,10 +247,19 @@ func (b Brief) text() string {
 			}
 		}
 	}
-	if len(b.rejected) > 0 {
-		w.WriteString("Turned down in review, though each passed every check:\n")
+	for _, k := range []struct {
+		head     string
+		reverted bool
+	}{
+		{"Turned down in review, though each passed every check:\n", false},
+		{"Merged after passing every check, and then reverted:\n", true},
+	} {
+		head := k.head
 		for _, r := range b.rejected {
-			fmt.Fprintf(&w, "- %s: %s\n", r.Patch, indent(r.Reason))
+			if (r.Commit != "") == k.reverted {
+				fmt.Fprintf(&w, "%s- %s: %s\n", head, r.Patch, indent(r.Reason))
+				head = ""
+			}
 		}
 	}
 	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", SpecFile, b.Body)

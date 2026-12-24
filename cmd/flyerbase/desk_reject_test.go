@@ -15,7 +15,7 @@ import (
 )
 
 // reviewedTasks are the tasks of the stand-in desk's problem reviewed: v1
-// has one hand-in to merge or turn down, v2 has two, and v3 and v4 none.
+// has one hand-in to merge or turn down, v2 has two, and v3 to v5 none.
 func reviewedTasks() []desk.TaskStatus {
 	at := func(id, spec, pr string, verified bool, no *desk.Rejected) desk.Attempt {
 		a := desk.Attempt{Holder: "alice", Model: "claude-\x1bopus-5", Seat: desk.SeatOwn, Outcome: desk.ReasonDone, SpecHash: spec, Handin: id,
@@ -35,6 +35,9 @@ func reviewedTasks() []desk.TaskStatus {
 			at("h6", "new", "6", true, no("olivia", "it only suits\nthe \x1b[2Jtests")), at("h7", "old", "7", true, no("olivia", "an older spec"))}},
 		{Task: "v4", Title: "Four", State: desk.StateMerged, SpecHash: "new", Attempts: []desk.Attempt{
 			at("h8", "new", "8", true, no("olivia", "before it merged")), at("h9", "new", "9", true, nil)}},
+		{Task: "v5", Title: "Five", State: desk.StateOpen, SpecHash: "new", Attempts: []desk.Attempt{
+			at("h10", "new", "10", true, &desk.Rejected{Commit: "5762dea0c1b2a39485f6e7d8c9b0a1f2e3d4c5b6", Reason: "it broke\nsign-in"}),
+			at("h11", "new", "11", true, &desk.Rejected{Commit: "5762dea", Reason: "it did again"})}},
 	}
 }
 

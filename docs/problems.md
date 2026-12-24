@@ -357,7 +357,7 @@ Some hand-ins can't be checked. Each fails on one check that says why:
 A hand-in that passes every gate can still fail on one more check,
 `known-fake`: it makes the same change as a fake that the spec's locker
 [accepted](#accepting-a-fake), or as an earlier hand-in on the same spec that
-a person [turned down](#turning-a-hand-in-down).
+a person [turned down](#turning-a-hand-in-down) or the branch reverted.
 
 A check that couldn't run, because a fetch or the runner failed, writes
 nothing. The hand-in is tried again a minute later, then twice as long after
@@ -415,6 +415,27 @@ if it merged first, and if it merged after, the problem's owner sets the
 task's `status` to `done`. A hand-in that failed, or whose spec a newer
 lock has replaced, never marks its task done, whether its pull request
 merges or not.
+
+**Reverted work.** If the branch takes the work back out within 14 days of its
+task being marked done, the checker puts the task back on the desk. It looks
+every 10 minutes, and reads a revert from the branch as well, by the words that
+git and GitHub write:
+
+- `This reverts commit <id>.`, in a commit of the branch or in one it merged.
+  A merge counts as reverted when the merge itself was, or every commit it
+  brought in, and not when only some of them were;
+- `Reverts #12` or `Reverts acme/shop#12` on a line of its own, about the
+  checker's own repository;
+- a subject such as `Revert "Fix the total"`, when the message has neither, or
+  names a commit that the branch doesn't have.
+
+If that revert was reverted in turn, the work is back, and its task is done.
+
+A revert does what a person's [no](#turning-a-hand-in-down) does, so say in its
+message what went wrong. The checker writes it to `rejections/{hand-in}`, with
+the commit and what its message says besides those words. The task stays done
+while the work of another of its hand-ins stands. And if someone marks it done
+again after the checker took it back, that stands too, until the next revert.
 
 **Holdouts on the platform.** A holdout lives in the `holdouts` collection
 ([the documents](../examples/problems/README.md)), which only the problem's
@@ -524,7 +545,7 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | `-auth`, `-sa-token` | The Auth API and service account token that give the checker its workload token, which needs the `checker` role. |
 | `-poll`, `-retry` | How often to look for hand-ins and specs waiting for their cards, and at whether the spec it is checking still waits (default 30s), and the first wait before a check that couldn't run is tried again (default 1m). |
 | `-grace` | How long the check in progress may go on once the checker is told to stop with SIGTERM or SIGINT (default 0: it is cut off). A second signal ends it at once. |
-| `-once` | Check the hand-ins and write the cards waiting now, mark the tasks whose work has merged, then exit. |
+| `-once` | Check the hand-ins and write the cards waiting now, mark the tasks whose work has merged, take back the ones whose work was reverted, then exit. |
 | `-mirror` | The directory for the repository's local mirror. |
 
 ## What a local check doesn't isolate
@@ -704,8 +725,8 @@ does.
   hand-in that failed its check, the brief names its pull request, the checks
   it failed and what its failing tests printed, so that the next attempt can
   start from there. It also names each hand-in on that spec that a person
-  [turned down](#turning-a-hand-in-down) after it had passed, with what they
-  found wrong with it.
+  [turned down](#turning-a-hand-in-down) after it had passed, or that was
+  merged and then reverted, with what was wrong with it.
 
 The task, its problem and its spec are read with the caller's credentials,
 so the rules decide who sees a brief: anyone, on a public problem. The
@@ -1314,7 +1335,8 @@ The checker can only say that a hand-in passes its task's tests. Whoever
 reviews its pull request may find that it suits the tests and doesn't do what
 the task asks for, above all where the tests have a
 [known gap](#accepting-a-fake). The problem's owner and its lockers can turn
-such a hand-in down, until its task is done:
+such a hand-in down, until its task is done. Once its work has merged, revert
+it instead: [the checker](#the-platforms-checker) then does the same.
 
 ```sh
 flyerbase desk reject -problem roadmap -task t5 -why "it looks the answers up in a table of the tests' inputs"
@@ -1350,10 +1372,11 @@ pull request.
 A hand-in that passes every locked test and then fails the
 [hidden ones](#holdouts) got through tests that were too weak, and so did one
 that passed every check and that a person then
-[turned down](#turning-a-hand-in-down). That counts against the lock
-assistants that attacked the spec and the person who locked it. The desk works
-these records out from the attacks, locks, verdicts and turned-down hand-ins
-each time someone asks:
+[turned down](#turning-a-hand-in-down), or whose merge was
+[reverted](#the-platforms-checker). That counts against the lock assistants
+that attacked the spec and the person who locked it. A revert counts whatever
+its reason, because nothing here can judge that. The desk works these records
+out from the attacks, locks, verdicts and rejections each time someone asks:
 
 - **An assistant's record** is how many of the problem's locked specs it
   attacked, and how many of those let a wrong hand-in through. `desk_card`
@@ -1365,8 +1388,7 @@ each time someone asks:
 `flyerbase desk card` and `flyerbase desk locks` print them. A spec counts
 once, however many wrong hand-ins it let through, and each version of a spec
 counts for itself. A record never names the spec, the hand-in or its author,
-whose failing verdict stays with them. Merged work that is reverted later
-will count too, once something records that.
+whose failing verdict stays with them.
 
 ### The problem page
 
@@ -1495,13 +1517,15 @@ task has:
   says which checks failed and why (`failed`). Until the checker verifies
   it, a hand-in and a failing verdict stay with their author, as the rules
   keep them, even from the problem's owner. One that a person turned down
-  says who that was, why and when (`rejected`).
+  says who that was, why and when (`rejected`). One whose work merged and was
+  [reverted](#the-platforms-checker) has the same, with the revert's `commit`
+  in place of who it was (`by`).
 - **`tokens`**, what its attempts spent, the holder's so far included,
   and a lapsed lease's until the sweep records it.
 - **`doneAt`**, for a verified or merged task, when a hand-in on its locked
-  spec first passed the checker. One that was turned down counts only if no
-  other passed and the task merged all the same. A task marked done by hand,
-  with no pass at all, has none.
+  spec first passed the checker. One that was turned down or reverted counts
+  only if no other passed and the task merged all the same. A task marked done
+  by hand, with no pass at all, has none.
 - **`attention`**, why the task needs a person, each reason with what
   would fix it.
 
@@ -1658,10 +1682,10 @@ a line.
 
 The desk writes it after each move of its own: a task handed out, given back,
 handed in or added, a lock, an attack. The checker does after a card, a
-verdict or a merge. Neither waits for it before it answers, and a feed that
-can't be written doesn't undo the move. The desk's sweep, once a minute,
-brings every live feed up to date, with what a failed write missed and with
-what moved without either of them, such as a task its owner closed. Each
+verdict, a merge or a revert. Neither waits for it before it answers, and a
+feed that can't be written doesn't undo the move. The desk's sweep, once a
+minute, brings every live feed up to date, with what a failed write missed and
+with what moved without either of them, such as a task its owner closed. Each
 write names the version it read, so two at once can't undo each other.
 
 ### Reads that lag

@@ -158,11 +158,18 @@ func (w *world) passed(who caller.Claims, task string, n int) {
 		"status": "open", "createdAt": w.stamp(4)}))
 	w.spec(task, "s-"+task, body)
 	w.lock(task, "s-"+task, body)
-	w.handin(who, "h-"+task, task, body, pr(n), 10+n)
-	w.write(checkerToken, create("verdicts/h-"+task, map[string]any{"problem": "p1", "task": task, "handin": "h-" + task,
+	w.passedAs(who, "h-"+task, task, n)
+}
+
+// passedAs records another hand-in on a task that passed made.
+func (w *world) passedAs(who caller.Claims, id, task string, n int) {
+	w.t.Helper()
+	body := specBody(task, "")
+	w.handin(who, id, task, body, pr(n), 10+n)
+	w.write(checkerToken, create("verdicts/"+id, map[string]any{"problem": "p1", "task": task, "handin": id,
 		"specHash": sha(body), "outcome": "pass", "author": who.Sub, "base": git(w.t, w.remote, "rev-parse", "main"),
 		"head": git(w.t, w.remote, "rev-parse", fmt.Sprintf("refs/pull/%d/head", n)), "createdAt": w.stamp(10 + n)}),
-		update("handins/h-"+task, map[string]any{"verified": true}))
+		update("handins/"+id, map[string]any{"verified": true}))
 }
 
 // Once a hand-in that passed has merged, the checker marks its task done.
