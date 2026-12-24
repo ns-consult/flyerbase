@@ -98,6 +98,9 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Spec", "s3"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h3", "writer": "bob", "agent": "helper"}, Parents: coll("specs")},
 		uid("Handin", "hi1"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/1", "author": "alice"}, Parents: coll("handins")},
 		uid("Handin", "hi2"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/3", "author": "bob"}, Parents: coll("handins")},
+		// hi3 has passed, and so has hi4, whose task is done.
+		uid("Handin", "hi3"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/4", "author": "bob", "verified": true}, Parents: coll("handins")},
+		uid("Handin", "hi4"): {Attrs: map[string]any{"problem": "p1", "task": "t2", "specHash": "h1", "patch": "pr/5", "author": "bob", "verified": true}, Parents: coll("handins")},
 		// Cards: the checker's lock cards. c1 and c3 are low risk, c2 high
 		// risk with two test files. cx is blocked by something nobody can
 		// accept, and cp, low risk, only by two fakes that passed.
@@ -176,7 +179,7 @@ func houseAgent(id string, hops int) caller.Principal {
 func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
-		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Holdout": "holdouts",
+		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
@@ -783,6 +786,56 @@ func pubHandin(props map[string]any) rules.Ref {
 		p[k] = v
 	}
 	return doc("Handin", "phn", p)
+}
+
+// rejection is by's no to a hand-in that passed, hi3 unless props say
+// another.
+func rejection(by string, props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "p1", "task": "t1", "handin": "hi3", "specHash": "h1", "by": by, "reason": "it only suits the tests"}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("Rejection", "rn", p)
+}
+
+func TestRejections(t *testing.T) {
+	no, pub := rejection("olivia", nil), rejection("olivia", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "specHash": "hp1"})
+	run(t, []check{
+		{"the owner turns down a hand-in that passed", olivia, create(no), true},
+		{"so does a locker", larry, create(rejection("larry", nil)), true},
+		{"and one who isn't a member", lena, create(rejection("lena", nil)), true},
+		{"in their own name", larry, create(no), false},
+		{"another member cannot", bob, create(rejection("bob", nil)), false},
+		{"nor an outsider", eve, create(rejection("eve", nil)), false},
+		{"nor a visitor", guest, create(no), false},
+		{"nor the owner's agent", agentFor("cc", "olivia", allScopes...), create(no), false},
+		{"nor a house agent", houseAgent("house", 1), create(no), false},
+		{"nor the desk", desk, create(no), false},
+		{"nor the checker", checker, create(no), false},
+		{"a hand-in that hasn't passed is the checker's", olivia, create(rejection("olivia", map[string]any{"handin": "hi2"})), false},
+		{"a made-up hand-in does not count", olivia, create(rejection("olivia", map[string]any{"handin": "nope"})), false},
+		{"merged work is reverted instead", olivia, create(rejection("olivia", map[string]any{"handin": "hi4", "task": "t2"})), false},
+		{"it names the hand-in's task", olivia, create(rejection("olivia", map[string]any{"task": "tl"})), false},
+		{"and its problem", olivia, create(rejection("olivia", map[string]any{"problem": "pub"})), false},
+		{"and the spec it used", olivia, create(rejection("olivia", map[string]any{"specHash": "h2"})), false},
+		{"it says why", olivia, create(rejection("olivia", map[string]any{"reason": ""})), false},
+		{"nobody edits one", olivia, update(no, "reason"), false},
+		{"nobody deletes one", olivia, del(no), false},
+		{"the owner of a public problem turns one down", olivia, create(pub), true},
+
+		{"the owner reads it", olivia, get(no), true},
+		{"a member reads it", bob, get(no), true},
+		{"a locker who isn't a member reads it", lena, get(no), true},
+		{"an outsider cannot", eve, get(no), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(no), true},
+		{"a house agent reads it", houseAgent("house", 1), get(no), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(no), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(no), false},
+		{"the desk reads it", desk, get(no), true},
+		{"and the checker", checker, get(no), true},
+		{"a visitor reads a public problem's", guest, get(pub), true},
+		{"but not a members-only problem's", guest, get(no), false},
+	})
 }
 
 func verdict(props map[string]any) rules.Ref {

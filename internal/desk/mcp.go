@@ -85,8 +85,9 @@ var forwarded = []string{"Authorization", caller.PayloadHeader,
 // expired, gets 401 before MCP sees it, so a client that fetches a fresh
 // token on 401 (Claude Code's headersHelper does) retries with it. A
 // request with no token is a guest's. Only a person signed in as
-// themselves is offered desk_confirm: agents never lock, so their tools
-// don't list it. People aren't offered the lock assistant's tools, or
+// themselves is offered desk_confirm, desk_reject and desk_open: agents
+// never lock, turn a hand-in down or open a problem, so their tools don't
+// list them. People aren't offered the lock assistant's tools, or
 // desk_summary, which is a house agent's.
 func (s *Server) Handler() http.Handler {
 	forAgents, forPeople := s.mcpServer(false), s.mcpServer(true)
@@ -117,6 +118,7 @@ const (
 	ToolLocks     = "desk_locks"
 	ToolCard      = "desk_card"
 	ToolConfirm   = "desk_confirm"
+	ToolReject    = "desk_reject"
 	ToolStatus    = "desk_status"
 	// The lock assistant's tools.
 	ToolReviewNext = "desk_review_next"
@@ -190,6 +192,13 @@ type ConfirmIn struct {
 	Problem string         `json:"problem"`
 	Cards   []Confirmation `json:"cards" jsonschema:"the cards to lock, each with the hash you read and, for a card that isn't low risk, every test file you opened (as desk_card's opened values)"`
 	Note    string         `json:"note,omitempty" jsonschema:"why, in a few words; it goes on each lock"`
+}
+
+// RejectIn is a person's no to a hand-in that passed.
+type RejectIn struct {
+	Problem string `json:"problem"`
+	Handin  string `json:"handin" jsonschema:"the hand-in's id, from desk_status"`
+	Reason  string `json:"reason" jsonschema:"what is wrong with it, in up to 1000 characters; whoever takes the task next reads it"`
 }
 
 // ReviewIn asks for a spec to attack.
@@ -421,6 +430,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, Confirmed{}, fmt.Errorf("%w: locking is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Confirm(ctx, s.as(req), p.ID, in.Problem, in.Cards, in.Note)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolReject,
+			Description: "Turn down a hand-in that passed every check, as yourself, when a review of its pull request finds that it only suits the tests and doesn't do what the task asks for. Say what is wrong with it. The task goes back on the desk, and whoever takes it next reads your reason. For the problem's owner and lockers, until the pull request has merged."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in RejectIn) (*mcp.CallToolResult, TurnedDown, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, TurnedDown{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, TurnedDown{}, fmt.Errorf("%w: turning a hand-in down is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Reject(ctx, s.as(req), p.ID, in.Problem, in.Handin, in.Reason)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolOpen,

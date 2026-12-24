@@ -25,9 +25,10 @@ var stateWords = map[string]string{
 
 // tasks prints a problem's status feed: each task's state on the map, who
 // holds it and what they're doing, how many attempts it has had, the
-// reader's own hand-ins that failed their check, what needs a person, and
-// the problem's newest summary. With -follow it goes on with each task's
-// moves as they happen. It works with the agent's token or as a guest.
+// reader's own hand-ins that failed their check, the ones that people turned
+// down after they had passed, what needs a person, and the problem's newest
+// summary. With -follow it goes on with each task's moves as they happen. It
+// works with the agent's token or as a guest.
 func (d *deskCLI) tasks(args []string) error {
 	set, cfgFlag := d.flags("tasks")
 	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
@@ -103,7 +104,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
-	var doing, failed, needs []string
+	var doing, failed, rejected, needs []string
 	for _, a := range st.Attention {
 		needs = append(needs, needLines("", a)...)
 	}
@@ -122,6 +123,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", printable(ts.State, false), task, cmpOr(printable(ts.Area, false), "-"),
 			holder, len(ts.Attempts), tokens, printable(ts.Title, false))
 		failed = append(failed, failedLines(ts)...)
+		rejected = append(rejected, turnedDownLines(ts)...)
 		for _, a := range ts.Attention {
 			needs = append(needs, needLines(task, a)...)
 		}
@@ -134,6 +136,9 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	}
 	if len(failed) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "\nYour hand-ins that failed their check:\n%s\n", strings.Join(failed, "\n"))
+	}
+	if len(rejected) > 0 {
+		_, _ = fmt.Fprintf(d.stdout, "\nPassed their check, and then turned down:\n%s\n", strings.Join(rejected, "\n"))
 	}
 	if len(needs) == 0 {
 		return nil

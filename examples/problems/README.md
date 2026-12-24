@@ -26,6 +26,7 @@ the checker decides.
 | `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
+| `rejections` | `Rejection` | A person's no to a hand-in that passed, with why, after a review of its pull request (id = the hand-in's id) | The problem's owner or a locker, while the task is open. Create-only |
 | `holdouts` | `Holdout` | A task's hidden tests: the holdout file, its test sources and the file's hash, which a spec pins | The problem's owner or a locker, or their own agent. Create-only |
 | `holdoutRuns` | `HoldoutRun` | What a holdout's hidden tests made of one hand-in, in one of the holdout's three slots (id `{task}-{hash}-{n}`) | The checker only, with the hand-in's verdict. Create-only |
 
@@ -40,10 +41,11 @@ cannot be edited, because a changed spec is a new spec with no lock.
 - **Anyone reads a public problem; the same people write it.** A problem
   with `visibility: public` can be read by anyone, signed in or not: the
   problem, its tasks, specs, locks, leases, releases, summaries and live
-  feed, its verified hand-ins and its passing verdicts (issue #375).
-  Unverified hand-ins, failing verdicts and holder counts stay where they were. Visibility never
-  widens who writes: tasks still need the owner, specs and hand-ins a member
-  or house agent, locks a locker.
+  feed, its verified hand-ins, their passing verdicts and the ones a review
+  turned down (issue #375). Unverified hand-ins, failing verdicts and holder
+  counts stay where they were. Visibility never widens who writes: tasks
+  still need the owner, specs and hand-ins a member or house agent, locks a
+  locker.
 - **A locker reads what a member reads.** The people an owner names in
   `lockers` needn't be members: they read the problem and all a member does,
   so they can work the lock queue, but they get no tasks and write no specs
@@ -76,6 +78,10 @@ cannot be edited, because a changed spec is a new spec with no lock.
   `acceptable`, by the sha256 of their patches. A lock on such a card names
   exactly those in `accepted`, says `why`, and has every test file in
   `opened`, whatever the risk. No other lock may name any.
+- **Only people turn a hand-in down** (issue #344). The problem's owner or a
+  locker writes the rejection as themselves, never an agent for them. It names
+  a hand-in that the checker marked `verified`, with its task and spec, while
+  the task is open, and says why. Nobody changes or deletes one.
 - **Nobody attacks their own side's spec** (issue #344). Only the desk records
   a lock assistant's attack, on the spec it names at that spec's hash, and
   never one by the agent that drafted the spec, by an agent acting for the

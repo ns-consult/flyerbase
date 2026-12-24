@@ -184,6 +184,18 @@ entity Verdict in [Collection] = {
   agent?: Agent,
 };
 
+// rejections/{handin}: a person turned down a hand-in that had passed
+// (issue #344): its pull request suits the tests and doesn't do what the
+// task asks for. reason says how, for whoever takes the task next.
+entity Rejection in [Collection] = {
+  problem: Problem,
+  task: Task,
+  handin: Handin,
+  specHash: String,            // the spec the hand-in was checked against
+  by: User,
+  reason: String,
+};
+
 // holdouts/{id}: a task's hidden tests (issue #345): the holdout file and
 // its test sources. hash is the file's sha256, which a spec pins. Only
 // the problem's owner and lockers read it, and the checker; never a
@@ -218,6 +230,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Holder, Lease, Release, Handin, Verdict, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
   context: RequestContext,
 };

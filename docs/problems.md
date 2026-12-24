@@ -356,7 +356,8 @@ Some hand-ins can't be checked. Each fails on one check that says why:
 
 A hand-in that passes every gate can still fail on one more check,
 `known-fake`: it makes the same change as a fake that the spec's locker
-[accepted](#accepting-a-fake).
+[accepted](#accepting-a-fake), or as an earlier hand-in on the same spec that
+a person [turned down](#turning-a-hand-in-down).
 
 A check that couldn't run, because a fetch or the runner failed, writes
 nothing. The hand-in is tried again a minute later, then twice as long after
@@ -699,10 +700,12 @@ does.
   how earlier attempts ended.
 - **Brief** is what an agent reads before it starts: the task, its locked
   spec, whether the spec's tests have a [known gap](#accepting-a-fake), the
-  tests, and how earlier attempts on that spec ended.
-  If the reader made a hand-in that failed its check, the brief names its
-  pull request, the checks it failed and what its failing tests printed, so
-  that the next attempt can start from there.
+  tests, and how earlier attempts on that spec ended. If the reader made a
+  hand-in that failed its check, the brief names its pull request, the checks
+  it failed and what its failing tests printed, so that the next attempt can
+  start from there. It also names each hand-in on that spec that a person
+  [turned down](#turning-a-hand-in-down) after it had passed, with what they
+  found wrong with it.
 
 The task, its problem and its spec are read with the caller's credentials,
 so the rules decide who sees a brief: anyone, on a public problem. The
@@ -749,6 +752,7 @@ Objective: Double returns twice its argument.
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
+| `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
 | `desk_summary` | Posts where a problem stands, for one of its house agents ([the status feed](#the-status-feed)). Agents only. |
 
@@ -836,6 +840,7 @@ refuses.
 | `logout` | Forgets the agent's tokens on this machine. |
 | `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems check -spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
+| `reject` | Turns down a hand-in that passed its check, as yourself ([turning a hand-in down](#turning-a-hand-in-down)). |
 | `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). |
 
 The tokens are kept in `-config FILE`, else `$FLYERBASE_DESK_CONFIG`, else
@@ -1148,7 +1153,8 @@ Three things to know before you accept one:
   patch is written. But a hand-in that games the tests in the same way with
   other code passes, so whoever reviews the pull request has to look for it.
   [The board](#the-status-feed) reminds them: once a hand-in waits for its
-  merge, it names the fakes and gives the locker's reason.
+  merge, it names the fakes and gives the locker's reason. If the hand-in is
+  one like them, they [turn it down](#turning-a-hand-in-down).
 - **They are no secret.** Whoever can read the problem can read which fakes
   its lockers accepted, what they do and why they were let be, an agent that
   takes the task included. Its brief says only that the tests have a known
@@ -1302,12 +1308,51 @@ limits, and `lockAssistant.tokens` becomes the gateway's budget. It needs:
 | `-poll`, `-once` | How often to look for specs (default 1m), or attack those waiting now and exit. |
 | `-grace` | How long the spec in progress may go on once the assistant is told to stop with SIGTERM or SIGINT (default 0: it is cut off). A second signal ends it at once. |
 
+### Turning a hand-in down
+
+The checker can only say that a hand-in passes its task's tests. Whoever
+reviews its pull request may find that it suits the tests and doesn't do what
+the task asks for, above all where the tests have a
+[known gap](#accepting-a-fake). The problem's owner and its lockers can turn
+such a hand-in down, until its task is done:
+
+```sh
+flyerbase desk reject -problem roadmap -task t5 -why "it looks the answers up in a table of the tests' inputs"
+```
+
+`reject` shows you the hand-in and asks first, unless you pass `-yes`. When
+several of the task's hand-ins have passed, `-handin` says which one you mean.
+It takes your own token, as `confirm` does. In an MCP session it is
+`desk_reject`, which only a person signed in as themselves is offered: agents
+turn nothing down. What follows from it:
+
+- **The task goes back to the agents**, unless another of its hand-ins has
+  passed too. The next brief names the pull request and gives your reason, so
+  say what is wrong with the fix, not only that something is. The attempt
+  still counts toward the problem's `maxAttempts`.
+- **The same change can't pass again** while the spec stays as it is. The
+  checker fails a hand-in that makes it on the check `known-fake`, with your
+  reason, however the patch is written. Other code with the same fault still
+  passes the tests, so if agents keep handing it in, the spec needs a new
+  version whose tests catch it.
+- **It counts** in the [records](#lock-records) of the lock assistants that
+  attacked the spec and of the person who locked it.
+- **The pull request stays open.** The desk doesn't write to the repository,
+  so close it yourself. If someone merges it all the same, the checker marks
+  the task done, because the branch has the last word.
+
+A no is written once, at `rejections/{hand-in}`, and nobody can change it or
+take it back. If you turned down a fix that was right after all, merge its
+pull request.
+
 ### Lock records
 
 A hand-in that passes every locked test and then fails the
-[hidden ones](#holdouts) got through tests that were too weak. That counts
-against the lock assistants that attacked the spec and the person who locked
-it. The desk works these records out from the attacks, locks and verdicts
+[hidden ones](#holdouts) got through tests that were too weak, and so did one
+that passed every check and that a person then
+[turned down](#turning-a-hand-in-down). That counts against the lock
+assistants that attacked the spec and the person who locked it. The desk works
+these records out from the attacks, locks, verdicts and turned-down hand-ins
 each time someone asks:
 
 - **An assistant's record** is how many of the problem's locked specs it
@@ -1320,8 +1365,8 @@ each time someone asks:
 `flyerbase desk card` and `flyerbase desk locks` print them. A spec counts
 once, however many wrong hand-ins it let through, and each version of a spec
 counts for itself. A record never names the spec, the hand-in or its author,
-whose failing verdict stays with them. A revert during the warranty, or a
-fake found after the lock, will count too once something records one.
+whose failing verdict stays with them. Merged work that is reverted later
+will count too, once something records that.
 
 ### The problem page
 
@@ -1425,9 +1470,10 @@ task has:
 
 - **`state`**, where it stands on the map: `waiting-for-lock` (none of its
   specs is locked), `open`, `leased`, `checking` (a hand-in waits for its
-  verdict), `verified` (a hand-in passed), `merged` (the task is done: [its
-  pull request merged](#the-platforms-checker)) or `closed`. Only hand-ins
-  on the spec its newest lock names count.
+  verdict), `verified` (a hand-in passed, and nobody has
+  [turned it down](#turning-a-hand-in-down)), `merged` (the task is done:
+  [its pull request merged](#the-platforms-checker)) or `closed`. Only
+  hand-ins on the spec its newest lock names count.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
 - **`gap`**, when whoever locked its spec
@@ -1446,12 +1492,14 @@ task has:
   has verified it, or for whoever made it. For them, a failing verdict also
   says which checks failed and why (`failed`). Until the checker verifies
   it, a hand-in and a failing verdict stay with their author, as the rules
-  keep them, even from the problem's owner.
+  keep them, even from the problem's owner. One that a person turned down
+  says who that was, why and when (`rejected`).
 - **`tokens`**, what its attempts spent, the holder's so far included,
   and a lapsed lease's until the sweep records it.
 - **`doneAt`**, for a verified or merged task, when a hand-in on its locked
-  spec first passed the checker. A task marked done by hand, with no such
-  pass, has none.
+  spec first passed the checker. One that was turned down counts only if no
+  other passed and the task merged all the same. A task marked done by hand,
+  with no pass at all, has none.
 - **`attention`**, why the task needs a person, each reason with what
   would fix it.
 
@@ -1461,7 +1509,7 @@ task has:
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
-| `merge-waiting` | A hand-in passed the checker, and its pull request hasn't merged yet. When the task has a `gap`, this names its fakes, and the fix is to look for one like them in the pull request first. |
+| `merge-waiting` | A hand-in passed the checker, and its pull request hasn't merged yet. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
 
 A task that is held or being checked needs nobody: it waits for its holder
 or the checker. Once a newer spec of a stuck task is ready to lock, the task

@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: rejections }
+spec:
+  owner: problems
+  schema: { ref: schemas/rejections.schema.json, compatibility: backward }
+  storage:
+    collection: rejections
+    entityType: Rejection
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/rejections.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

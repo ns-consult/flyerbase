@@ -1,0 +1,113 @@
+package desk
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/query"
+)
+
+// Turning a hand-in down (#344). The checker says that a hand-in passes its
+// task's tests, which is all it can say. Whoever reviews the pull request
+// may find that it suits the tests and doesn't do what the task asks for,
+// above all when the spec's locker knew that its tests let such fixes
+// through. Their no takes the task back to the desk, with the reason.
+
+// Rejected says who turned down a hand-in that had passed, and why.
+type Rejected struct {
+	By     string    `json:"by"`
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at,omitzero"`
+}
+
+func rejectedOf(doc dataapi.Doc) *Rejected {
+	return &Rejected{By: str(doc.Data, "by"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
+}
+
+// TurnedDown is a hand-in that a person has just turned down.
+type TurnedDown struct {
+	Handin string `json:"handin"`
+	Task   string `json:"task"`
+	// Patch is its pull request, which is still open unless someone closed
+	// it: the desk doesn't.
+	Patch string `json:"patch"`
+	Rejected
+}
+
+// Reject turns down a hand-in that passed, as person, whose credentials as
+// carries: the rules hold that they own the problem or are one of its
+// lockers, that the hand-in passed and that its task isn't done.
+func (d *Desk) Reject(ctx context.Context, as Client, person, problemID, handin, reason string) (TurnedDown, error) {
+	if person == "" {
+		return TurnedDown{}, fmt.Errorf("%w: turning a hand-in down is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+	}
+	reason = strings.TrimSpace(reason)
+	switch n := utf8.RuneCountInString(reason); {
+	case n == 0:
+		return TurnedDown{}, errors.New("say why you turn it down: whoever takes the task next reads it")
+	case n > maxWhy:
+		return TurnedDown{}, fmt.Errorf("the reason has %d characters, and at most %d fit", n, maxWhy)
+	}
+	h, err := as.Get(ctx, "handins/"+handin)
+	if err != nil {
+		return TurnedDown{}, fmt.Errorf("hand-in %s: %w", handin, err)
+	}
+	task := str(h.Data, "task")
+	switch verified, _ := h.Data["verified"].(bool); {
+	case str(h.Data, "problem") != problemID:
+		return TurnedDown{}, fmt.Errorf("hand-in %s is for problem %s, not %s", handin, str(h.Data, "problem"), problemID)
+	case !verified:
+		return TurnedDown{}, fmt.Errorf("hand-in %s hasn't passed the checker, so there is nothing to turn down", handin)
+	}
+	t, err := as.Get(ctx, "tasks/"+task)
+	if err != nil {
+		return TurnedDown{}, fmt.Errorf("task %s: %w", task, err)
+	}
+	if s := str(t.Data, "status"); s != "open" {
+		return TurnedDown{}, fmt.Errorf("task %s is %s, so its hand-ins stand: to take merged work back, revert its pull request", task, s)
+	}
+	path := "rejections/" + handin
+	at := d.now()
+	_, err = as.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: map[string]any{"problem": problemID, "task": task, "handin": handin,
+		"specHash": str(h.Data, "specHash"), "by": person, "reason": reason, "createdAt": stamp(at)}})
+	switch p, _ := conflict(err); {
+	case p == path:
+		return TurnedDown{}, fmt.Errorf("hand-in %s has been turned down already", handin)
+	case status(err) == http.StatusForbidden:
+		return TurnedDown{}, fmt.Errorf("%w: only the owner of problem %s and its lockers turn a hand-in down: %w", ErrNotAllowed, problemID, err)
+	case err != nil:
+		return TurnedDown{}, err
+	}
+	d.moved(problemID)
+	return TurnedDown{Handin: handin, Task: task, Patch: str(h.Data, "patch"), Rejected: Rejected{By: person, Reason: reason, At: at}}, nil
+}
+
+// rejections are the hand-ins on a spec of a task that people turned down,
+// oldest first.
+func (d *Desk) rejections(ctx context.Context, task, specHash string) ([]TurnedDown, error) {
+	docs, err := d.Data.Query(ctx, query.Query{Collection: "rejections", Where: []query.Filter{{Field: "task", Op: "==", Value: task}}})
+	if err != nil {
+		return nil, err
+	}
+	var out []TurnedDown
+	for _, doc := range docs {
+		if str(doc.Data, "specHash") != specHash {
+			continue
+		}
+		id := str(doc.Data, "handin")
+		h, err := d.Data.Get(ctx, "handins/"+id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, TurnedDown{Handin: id, Task: task, Patch: str(h.Data, "patch"), Rejected: *rejectedOf(doc)})
+	}
+	slices.SortFunc(out, func(x, y TurnedDown) int { return x.At.Compare(y.At) })
+	return out, nil
+}

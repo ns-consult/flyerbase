@@ -194,6 +194,20 @@ func TestCheckerMarksMerged(t *testing.T) {
 	}
 }
 
+// The branch has the last word: a hand-in that a person turned down leaves
+// its task open until its pull request merges all the same.
+func TestCheckerMarksMergedAfterANo(t *testing.T) {
+	w := newWorld(t, map[int]string{1: rightDouble})
+	w.passed(alice, "t2", 1)
+	w.write(olivia, create("rejections/h-t2", map[string]any{"problem": "p1", "task": "t2", "handin": "h-t2", "specHash": sha(specBody("t2", "")),
+		"by": "olivia", "reason": "it only suits the tests", "createdAt": w.stamp(20)}))
+	w.merged(0)
+	w.statusIs("t2", "open")
+	squash(t, w.remote, 1)
+	w.merged(1)
+	w.statusIs("t2", "done")
+}
+
 // A pull request that merged before its check is checked against the commit
 // it merged into, so work that is done isn't handed out again.
 func TestCheckerChecksWhatMerged(t *testing.T) {
