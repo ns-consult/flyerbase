@@ -150,3 +150,17 @@ func TestGitHub(t *testing.T) {
 		t.Errorf("asked %q", asked)
 	}
 }
+
+// GitHub doesn't say who opened a pull request once they have left. Git wants a name.
+func TestPullBy(t *testing.T) {
+	t.Parallel()
+	for answer, want := range map[string]person{
+		`{"user": {"login": "alice", "id": 7}}`: {"alice", "7+alice@users.noreply.github.com"},
+		`{"user": null}`:                        bot,
+	} {
+		var p pull
+		if err := json.Unmarshal([]byte(answer), &p); err != nil || p.by() != want {
+			t.Errorf("%s is by %+v, %v", answer, p.by(), err)
+		}
+	}
+}

@@ -580,7 +580,7 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 		return outcome{}, fmt.Errorf("reading go test output: %w", res.err)
 	}
 	o := outcome{
-		mod: mod, run: res.run, declared: declaredTests(files), stderr: stderr.String(),
+		mod: mod, run: res.run, declared: declaredTests(files), examples: examples(files), stderr: stderr.String(),
 		timeout: r.timeout, marks: r.marks,
 	}
 	if errors.Is(rctx.Err(), context.DeadlineExceeded) {
@@ -593,7 +593,8 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 type outcome struct {
 	mod      string
 	run      *goTestRun
-	declared map[string][]string // tests found in each package's test files
+	declared map[string][]string          // tests found in each package's test files
+	examples map[string]map[string]string // what examples print, by package and name
 	stderr   string
 	timeout  time.Duration
 	// killedAfter is set when go test as a whole ran out of time.
@@ -642,6 +643,7 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 			v.Tests = append(v.Tests, r)
 		}
 	}
+	v.Demo = o.shown(spec)
 
 	var notes []string
 	ips := make([]string, 0, len(o.run.pkgs)+len(o.declared))

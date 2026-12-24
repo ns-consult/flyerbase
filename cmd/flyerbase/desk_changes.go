@@ -86,8 +86,16 @@ func changeLines(c desk.Change, branch string, now time.Time) []string {
 	if len(c.Needs) > 0 {
 		add("Can't go without: %s.", printable(strings.Join(c.Needs, ", "), false))
 	}
-	if c.Objective != "" {
-		add("%s", strings.ReplaceAll(printable(strings.TrimSpace(c.Objective), true), "\n", "\n  "))
+	if says := cmpOr(c.Says, strings.TrimSpace(c.Objective)); says != "" {
+		add("%s", strings.ReplaceAll(printable(says, true), "\n", "\n  "))
+	}
+	if d := c.Demo; d != nil && d.After != nil {
+		add("Watch: %s", printable(d.Watch, false))
+		for _, side := range []struct{ name, text string }{{"Before", d.Before.Text()}, {"After", d.After.Text()}} {
+			if side.text != "" {
+				add("%s:\n    %s", side.name, strings.ReplaceAll(printable(side.text, true), "\n", "\n    "))
+			}
+		}
 	}
 	for _, w := range c.DoneWhen {
 		add("- %s", printable(strings.Join(strings.Fields(w), " "), false))

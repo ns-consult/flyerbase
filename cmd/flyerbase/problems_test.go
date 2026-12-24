@@ -597,3 +597,18 @@ func TestProblemsSpecCheckAttack(t *testing.T) {
 		}
 	}
 }
+
+// Whoever runs a check sees what its demo will show, which is the hand-in's to print: so
+// nothing of that reaches the terminal as anything but text.
+func TestSummarizeShowsTheDemo(t *testing.T) {
+	v := &problems.Verdict{Task: "t1", Passed: true, Demo: &problems.Shown{Result: "pass", Printed: "> double 3\n6\x1b[2J"}}
+	var passed, failed strings.Builder
+	summarize(&passed, v)
+	if want := "hand-in for t1 passed (base , patch )\nWhat its demo shows whoever approves it:\n  > double 3\n  6\uFFFD[2J\n"; passed.String() != want {
+		t.Errorf("printed\n%s\nwant\n%s", passed.String(), want)
+	}
+	v.Passed = false
+	if summarize(&failed, v); strings.Contains(failed.String(), "demo") {
+		t.Errorf("of one that failed\n%s", failed.String())
+	}
+}

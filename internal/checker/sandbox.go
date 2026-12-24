@@ -246,6 +246,8 @@ func matches(v *problems.Verdict, spec problems.Loaded, r problems.Resolved) err
 		return fmt.Errorf("the check executor's verdict is from runner %q", v.Runner.Kind)
 	case pin == "" && v.Holdout != nil, pin != "" && (v.Holdout == nil || v.Holdout.SHA256 != pin || v.Holdout.Ran):
 		return errors.New("the check executor's verdict doesn't say the spec's holdout is still to run")
+	case spec.Spec.Demo == nil && v.Demo != nil:
+		return errors.New("the check executor's verdict shows a demo, and the spec has none")
 	}
 	return nil
 }

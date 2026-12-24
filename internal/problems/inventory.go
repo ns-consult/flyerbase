@@ -36,6 +36,8 @@ type testFunc struct {
 	param   string
 	paramAt int
 	example bool
+	// prints is what an example prints, as its output comment says.
+	prints string
 }
 
 // testFiles lists the test files of each tested package, by import path. A
@@ -77,6 +79,22 @@ func declaredTests(files map[string][]testFile) map[string][]string {
 		for _, f := range fs {
 			for _, t := range f.tests {
 				out[ip] = append(out[ip], t.name)
+			}
+		}
+	}
+	return out
+}
+
+// examples are what the examples in each package's test files print, by name.
+func examples(files map[string][]testFile) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for ip, fs := range files {
+		out[ip] = map[string]string{}
+		for _, f := range fs {
+			for _, t := range f.tests {
+				if t.example {
+					out[ip][t.name] = t.prints
+				}
 			}
 		}
 	}
@@ -130,7 +148,7 @@ func readTestFile(name string) (testFile, error) {
 	}
 	for _, e := range doc.Examples(file) {
 		if name := "Example" + e.Name; e.Output != "" || e.EmptyOutput {
-			f.tests = append(f.tests, testFunc{name: name, body: bodies[name], example: true})
+			f.tests = append(f.tests, testFunc{name: name, body: bodies[name], example: true, prints: e.Output})
 		}
 	}
 	return f, nil

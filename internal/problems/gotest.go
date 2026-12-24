@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -45,10 +46,40 @@ func (t *tail) String() string {
 	return s
 }
 
+// headBytes bounds what is kept of how a test's output starts, which is more than
+// anyone gets to see of it.
+const headBytes = 4 * keepBytes
+
+// head keeps the start of what a test printed, without what go test adds.
+type head struct {
+	strings.Builder
+	cut bool // there was more
+}
+
+func (h *head) add(s string) {
+	if framework.MatchString(s) {
+		return
+	}
+	s = logged.ReplaceAllString(s, "")
+	if room := headBytes - h.Len(); len(s) > room {
+		s, h.cut = s[:room], true
+	}
+	h.WriteString(s)
+}
+
+// framework finds the lines that go test itself prints of a test, and logged what it puts
+// before what the test logs.
+var (
+	framework = regexp.MustCompile(`^(=== (RUN|PAUSE|CONT|NAME|ATTR|ARTIFACTS) | *--- (PASS|FAIL|SKIP|BENCH): )`)
+	logged    = regexp.MustCompile(`^ {4}[^\s:]+\.go:\d+: `)
+)
+
 type testRun struct {
 	result  string // pass, fail, skip, or "" if it started and never ended
 	elapsed float64
 	output  tail
+	// printed is how what it printed starts, its subtests' included.
+	printed head
 	// mark is the last of the run's marks that it printed. Its output
 	// leaves those lines out.
 	mark string
@@ -136,6 +167,16 @@ func parseGoTest(r io.Reader, m *marks) (*goTestRun, error) {
 				continue // every test fails in such a run
 			}
 			t.output.add(e.Output)
+			for name := e.Test; ; {
+				if in := p.tests[name]; in != nil {
+					in.printed.add(e.Output)
+				}
+				i := strings.LastIndexByte(name, '/')
+				if i < 0 {
+					break
+				}
+				name = name[:i]
+			}
 		case "pass", "fail", "skip":
 			t.result, t.elapsed = e.Action, e.Elapsed
 			last[p] = t

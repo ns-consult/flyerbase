@@ -37,6 +37,8 @@ type Verdict struct {
 	Gates []Gate `json:"gates"`
 	// Tests are the results of the tests that must pass.
 	Tests []TestResult `json:"tests,omitempty"`
+	// Demo is what the spec's demo printed with the hand-in, if the spec has one.
+	Demo *Shown `json:"demo,omitempty"`
 	// Skipped are the tests that skipped the first time, a skipped subtest as
 	// TestName/subtest. They say nothing about the hand-in.
 	Skipped []PackageTests `json:"skipped,omitempty"`

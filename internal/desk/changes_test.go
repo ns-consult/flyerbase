@@ -2,6 +2,7 @@ package desk
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"slices"
@@ -244,6 +245,55 @@ func TestChangesWithoutABranch(t *testing.T) {
 	}
 	if _, err := w.desk.Changes(context.Background(), as(w.url, caller.Claims{Sub: "mallory"}), Caller{Person: "mallory"}, "p1"); status(err) != http.StatusForbidden {
 		t.Fatalf("someone who may not read the problem: %v", err)
+	}
+}
+
+// Whoever approves a change gets what its locked spec has for them: a sentence, and what
+// a test printed before the change and with it.
+func TestChangesShowWhatTheyDo(t *testing.T) {
+	w := newWorld(t)
+	body := strings.Replace(specBody("p1", "t2"), "  brief:\n", `  says: Every number comes out twice as large.
+  demo:
+    watch: The 3 becomes a 6.
+    package: ./calc
+    test: TestDouble
+  brief:
+`, 1)
+	w.spec("p1", "t2", "s-t2b", body)
+	w.write(olivia, update("tasks/t1", map[string]any{"status": "closed"}), update("tasks/t3", map[string]any{"status": "closed"}))
+	check := func(minutes int, demo *problems.Shown) (string, map[string]any) {
+		t.Helper()
+		c := testCard("p1", "t2", body, true, problems.RiskLow)
+		c.Demo = demo
+		return w.card(c, "s-t2b", w.clock.Add(time.Duration(minutes)*time.Minute))
+	}
+	check(1, &problems.Shown{Result: "fail", Printed: "an earlier check"})
+	path, data := check(2, &problems.Shown{Result: "fail", Printed: "3"})
+	check(3, nil) // by a checker that didn't keep it yet
+	w.write(olivia, create("locks/l-t2b", map[string]any{"problem": "p1", "task": "t2", "spec": "s-t2b", "specHash": sum(body), "by": "olivia",
+		"card": lastSegment(path), "cardHash": data["hash"], "createdAt": stamp(w.clock.Add(4 * time.Minute))}))
+
+	w.advance(5 * time.Minute)
+	l := w.next(alice)
+	id := w.handIn(asAlice, alice, l, "https://github.com/o/r/pull/7")
+	v, err := json.Marshal(problems.Verdict{Task: "t2", Passed: true, Base: passedBase, Head: passedHead, Demo: &problems.Shown{Result: "pass", Printed: "6\n<b>", Cut: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.write(checkerClaims, create("verdicts/"+id, map[string]any{"problem": "p1", "task": "t2", "handin": id, "specHash": sum(body), "outcome": "pass",
+		"author": "alice", "body": string(v), "createdAt": stamp(w.now())}), update("handins/"+id, map[string]any{"verified": true}))
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs("t2", StateVerified))
+
+	want := &Demo{Watch: "The 3 becomes a 6.", Before: &problems.Shown{Result: "fail", Printed: "3"}, After: &problems.Shown{Result: "pass", Printed: "6\n<b>", Cut: true}}
+	var over Changes
+	must(t, connect(t, w.mcpURL(), &asOlivia), ToolChanges, ProblemIn{Problem: "p1"}, &over)
+	for how, got := range map[string]Changes{"read directly": w.changes(asOlivia, "olivia"), "over MCP": over} {
+		if len(got.Changes) != 1 || got.Changes[0].Handin != id || got.Changes[0].Says != "Every number comes out twice as large." || !reflect.DeepEqual(got.Changes[0].Demo, want) {
+			t.Errorf("%s: %s", how, mustJSON(t, got))
+		}
+	}
+	if s := mustJSON(t, over); !strings.Contains(s, `"before":{"result":"fail","printed":"3"}`) {
+		t.Errorf("as JSON it is %s", s)
 	}
 }
 

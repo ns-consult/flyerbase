@@ -266,8 +266,11 @@ type pull struct {
 }
 
 // by is who opened it, as GitHub writes them in a commit without giving away an
-// address.
+// address. Someone who has left GitHub since has no name there.
 func (p pull) by() person {
+	if p.User.Login == "" {
+		return bot
+	}
 	return person{p.User.Login, fmt.Sprintf("%d+%s@users.noreply.github.com", p.User.ID, p.User.Login)}
 }
 

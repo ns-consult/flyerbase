@@ -211,12 +211,15 @@ func CheckBranch(name string) error {
 }
 
 // checkTitle checks the title of a problem or a task.
-func checkTitle(title string) error {
-	if n := utf8.RuneCountInString(title); n > MaxTitle {
-		return fmt.Errorf("spec.title is %d characters: keep it to %d", n, MaxTitle)
+func checkTitle(title string) error { return checkField("spec.title", title, MaxTitle) }
+
+// checkField refuses a field's text that is longer than most characters or more than one line.
+func checkField(field, text string, most int) error {
+	if n := utf8.RuneCountInString(text); n > most {
+		return fmt.Errorf("%s is %d characters: keep it to %d", field, n, most)
 	}
-	if title != strings.TrimSpace(title) || strings.ContainsFunc(title, unicode.IsControl) {
-		return fmt.Errorf("spec.title %q must be one line, with no spaces around it", title)
+	if text != strings.TrimSpace(text) || strings.ContainsFunc(text, unicode.IsControl) {
+		return fmt.Errorf("%s %q must be one line, with no spaces around it", field, text)
 	}
 	return nil
 }

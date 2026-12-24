@@ -760,6 +760,7 @@ func TestFinishCard(t *testing.T) {
 		"another runner":  {base: func(b *Card) { b.Runner.Kind = "sandbox" }, want: `from runner "sandbox"`},
 		"fakes":           {base: func(b *Card) { b.Fakes = []FakeCheck{{Name: "stub", Caught: true}} }, want: "came back with fakes"},
 		"assistants":      {base: func(b *Card) { b.Assistants = []AssistantCheck{{Agent: "x"}} }, want: "came back with fakes or lock assistants"},
+		"a demo":          {base: func(b *Card) { b.Demo = &Shown{Result: "fail"} }, want: "came back with a demo, and the spec has none"},
 		"a fake's finding": {base: func(b *Card) { b.Findings = append(slices.Clone(b.Findings), Finding{Kind: FindFakeMustPass}) },
 			want: "came back with fakes or lock assistants"},
 		"no-fakes":          {base: func(b *Card) { b.Findings = append(slices.Clone(b.Findings), Finding{Kind: FindNoFakes}) }, want: "came back with"},

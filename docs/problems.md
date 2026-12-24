@@ -64,6 +64,7 @@ spec:
 | `metadata.name` | The task's name: lowercase letters, digits and dashes. |
 | `spec.problem`, `spec.area` | The problem it belongs to, and a short label that groups related tasks on the problem's map. |
 | `spec.title` | The task in a few words, at most 120 characters, for lists and the map. Without one, it is the objective, cut to that length. |
+| `spec.says`, `spec.demo` | What whoever approves the finished change gets to see of it: [a sentence, and a before and after](#showing-what-a-change-does). |
 | `spec.brief` | What the task asks for: an objective, and "done when" clauses, each with an id (lowercase letters, digits and dashes) and the must-pass tests that check it. The checker doesn't read it; [spec checks](#checking-a-spec-before-it-is-locked) map each clause to its tests. |
 | `spec.base` | The commit the spec was written against, used when a check names no base. |
 | `spec.allowedPaths` | The only paths a hand-in may change. Slash-separated globs where `*` matches within one segment and a `**` segment matches any number of directories. |
@@ -81,6 +82,101 @@ protected whatever the spec allows, and so is each locked file's path: a hand-in
 [brings the locked tests along](#the-locked-tests-come-along) as they are, and
 changes none. A spec with an unknown field doesn't load, so a typo can't quietly
 loosen a check.
+
+### Showing what a change does
+
+Whoever approves a finished change shouldn't have to read its code, or its tests. Two
+fields of the spec are for them. They are locked with the tests, so whoever makes the
+change can't rewrite them:
+
+```yaml
+spec:
+  says: A list in a document can hold null, and a query can look for it.
+  demo:
+    watch: The query finds the task that nobody owns yet. Before, saving it failed.
+    package: ./internal/query
+    test: TestDemoNullInLists
+  tests:
+    mustPass:
+    - package: ./internal/query
+      tests: [TestDemoNullInLists, TestNullInLists]
+```
+
+- `says` is one sentence on what people notice of the change. Without it, they read the
+  brief's objective, which is for whoever does the work.
+- `demo` names a must-pass test that prints what a person should see, and says in a
+  sentence what to `watch` in it.
+
+The [spec's check](#checking-a-spec-before-it-is-locked) keeps what the demo prints on the
+base, and the check of a hand-in what it prints with the change. Both run anyway, so a
+demo costs no run of its own. [The release request](#keeping-the-branch),
+[`flyerbase desk changes`](#what-a-release-would-bring) and `desk_changes` show one after
+the other:
+
+```text
+Watch: The query finds the task that nobody owns yet. Before, saving it failed.
+Before:
+  > PUT /v1/tasks/t1 {"owners": ["ana", null]}
+  400 a list can't hold null
+  the task isn't saved
+After:
+  > PUT /v1/tasks/t1 {"owners": ["ana", null]}
+  200
+  > GET /v1/tasks?owners=has:null
+  200 t1
+```
+
+They see up to 30 lines and 2,000 characters of each, in plain text and without what
+`go test` adds. If the test doesn't build on the base, because the change has to add what
+it uses, "before" says that it wasn't possible. A change whose spec has no demo names the
+tests that failed before it and pass with it.
+
+A good demo:
+
+- **shows it the way people meet it**: a request and its answer, a command and what it
+  prints, not the values inside;
+- **prints before it checks.** On the base the test fails, and what it printed until then
+  is the "before". The spec's check warns about a demo that prints nothing there;
+- **checks what it prints.** The hand-in's own code runs in the same process, so it could
+  print something better than what it does;
+- **prints the same each time**, without times or made-up names, so that the only
+  difference between the two is the change;
+- **tells one short story**, with names that a reader knows from the product. The odd
+  cases belong in the other tests.
+
+**For a function**, take an [example](https://go.dev/blog/examples). It passes only if it
+prints what its comment says, so "after" is what was locked:
+
+```go
+func ExampleParseAge() {
+    age, err := ParseAge("1d 4h")
+    fmt.Println(age, err)
+    // Output: 28h0m0s <nil>
+}
+```
+
+**For a service or a command**, take a test that prints each step and its answer. This one
+printed the text above:
+
+```go
+func TestDemoNullInLists(t *testing.T) {
+    srv := start(t)
+    show := func(method, path, body string) string {
+        answer := srv.call(method, path, body)
+        fmt.Printf("> %s %s %s\n%s\n", method, path, body, answer)
+        return answer
+    }
+    if show("PUT", "/v1/tasks/t1", `{"owners": ["ana", null]}`) != "200" {
+        t.Fatal("the task isn't saved")
+    }
+    if show("GET", "/v1/tasks?owners=has:null", "") != "200 t1" {
+        t.Fatal("nobody finds it")
+    }
+}
+```
+
+**For a screen**, a demo has no pictures yet. Print what is on it in words, such as the
+text of its rows, or leave the demo out.
 
 ## Checking a hand-in
 
@@ -336,6 +432,9 @@ it again and get the same answer:
   "finished": "2026-12-23T03:40:09Z"
 }
 ```
+
+If the spec has a [demo](#showing-what-a-change-does), `demo` is what it printed with the
+hand-in: `{"result": "pass", "printed": "…"}`, and `"cut": true` if there was more.
 
 `changeId` identifies what the patch changes, once it applied. Two patches
 that make the same change have the same one, however each was written, though
@@ -897,6 +996,7 @@ Each finding comes with a one-line suggested fix:
 | `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |
 | `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, or writes test results itself. |
 | `no-fakes` | no | No fakes were tried. |
+| `demo-prints-nothing` | no | The spec's [demo](#showing-what-a-change-does) prints nothing on the base, so nobody sees what it was like before the change. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |
 | `family-unknown` | no | The writer's model, or a lock assistant's, names no family the checker knows, so nothing shows they differ. |
 | `assistant-flag` | no | A lock assistant flags a test, a test file or a clause as weak; its fix is the assistant's. |
@@ -1834,8 +1934,9 @@ The branch follows the main one when it has something new to take, after a
 release or a revert there, when the two conflict, and when nothing is on it,
 which takes no test. Otherwise it follows once it is 6 hours old.
 
-**The release request** says what each change is for and which wrong fixes its
-tests are known to miss, with a box for each. It links to the CI's run on exactly
+**The release request** says what each change is for, shows it
+[before and after](#showing-what-a-change-does), and names the wrong fixes that its tests
+are known to miss, with a box for each. It links to the CI's run on exactly
 what it brings, because GitHub
 [shows no run that a job started](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 among a pull request's checks. Instead, it may ask you there to
@@ -1931,6 +2032,9 @@ Each change has:
 
 - the `task`, its `title` and `area`, and what its locked spec asks for
   (`objective`, `doneWhen`);
+- what its spec has for whoever approves it: a sentence (`says`), and the
+  [demo](#showing-what-a-change-does) (`demo`), with what to `watch` and what it printed
+  `before` and `after`;
 - the `handin`, its pull request (`pull`), the commits the checker passed (`head`
   on `base`), when (`passedAt`) and who made it (`by`);
 - **`onBranch`**, whether it is on the problem's branch, so that the next release
