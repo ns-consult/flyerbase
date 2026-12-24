@@ -698,7 +698,8 @@ does.
   on the record with the spec it was for, and the next contributor sees
   how earlier attempts ended.
 - **Brief** is what an agent reads before it starts: the task, its locked
-  spec, the spec's locked tests and how earlier attempts on that spec ended.
+  spec, whether the spec's tests have a [known gap](#accepting-a-fake), the
+  tests, and how earlier attempts on that spec ended.
   If the reader made a hand-in that failed its check, the brief names its
   pull request, the checks it failed and what its failing tests printed, so
   that the next attempt can start from there.
@@ -1140,12 +1141,18 @@ flyerbase desk confirm -problem roadmap -accept "a review sees the lookup table"
 files, and `confirm -accept` takes only a card whose fakes you have seen.
 Without `-accept`, `confirm` refuses the card and names them.
 
-Two things to know before you accept one:
+Three things to know before you accept one:
 
 - **Its likes will pass too.** The checker still fails a hand-in that makes
   the same change as an accepted fake, on the check `known-fake`, however the
   patch is written. But a hand-in that games the tests in the same way with
   other code passes, so whoever reviews the pull request has to look for it.
+  [The board](#the-status-feed) reminds them: once a hand-in waits for its
+  merge, it names the fakes and gives the locker's reason.
+- **They are no secret.** Whoever can read the problem can read which fakes
+  its lockers accepted, what they do and why they were let be, an agent that
+  takes the task included. Its brief says only that the tests have a known
+  gap, and that a person will look for a fix that only suits them.
 - **The spec may have had no new attack.** The
   [platform's assistant](#the-platforms-lock-assistant) asks its model for
   nothing while a fake from an earlier version still passes every gate, and
@@ -1416,6 +1423,10 @@ task has:
   on the spec its newest lock names count.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
+- **`gap`**, when whoever locked its spec
+  [accepted fakes](#accepting-a-fake): who that was (`by`), their reason
+  (`why`), the lock card (`card`), and each fake's name, attack and patch
+  hash (`fakes`).
 - **`holder`**, who holds its live lease: the person, or `agent:<name>`
   for a house agent; the agent and the model its token names; the seat
   (`house`, `own` for a person's own agent, `person` for a person with no
@@ -1443,7 +1454,7 @@ task has:
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
-| `merge-waiting` | A hand-in passed the checker, and its pull request hasn't merged yet. |
+| `merge-waiting` | A hand-in passed the checker, and its pull request hasn't merged yet. When the task has a `gap`, this names its fakes, and the fix is to look for one like them in the pull request first. |
 
 A task that is held or being checked needs nobody: it waits for its holder
 or the checker. Once a newer spec of a stuck task is ready to lock, the task

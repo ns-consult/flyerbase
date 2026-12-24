@@ -121,9 +121,11 @@ type TaskStatus struct {
 	// Area is the label its spec groups it under: its locked spec's, or
 	// its newest spec's while none is locked.
 	Area string `json:"area,omitempty"`
-	// Spec and SpecHash are the spec its newest lock names.
+	// Spec and SpecHash are the spec its newest lock names, and Gap what
+	// that lock's locker knew its tests let through, if anything.
 	Spec     string    `json:"spec,omitempty"`
 	SpecHash string    `json:"specHash,omitempty"`
+	Gap      *Gap      `json:"gap,omitempty"`
 	Holder   *Holder   `json:"holder,omitempty"`
 	Attempts []Attempt `json:"attempts,omitempty"`
 	// Tokens is what its attempts spent, the holder's so far included.
@@ -140,6 +142,18 @@ type TaskStatus struct {
 	// when: its last move in the live feed.
 	by *Mover
 	at time.Time
+}
+
+// Gap is the wrong fixes that the person who locked a spec accepted. They
+// pass its tests, so only a review of the pull request stops one like them.
+type Gap struct {
+	// By locked the spec, and Why is their reason to accept the fakes.
+	By  string `json:"by"`
+	Why string `json:"why"`
+	// Card is the lock card with the fakes and their patches. A fake has no
+	// name here while the board can't read that card.
+	Card  string        `json:"card"`
+	Fakes []PassingFake `json:"fakes"`
 }
 
 // Holder is who holds a task's live lease.
@@ -287,7 +301,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		spec, ok := b.newest[id]
 		lock, locked := locks[id]
 		if locked {
-			ts.Spec, ts.SpecHash = str(lock.Data, "spec"), str(lock.Data, "specHash")
+			ts.Spec, ts.SpecHash, ts.Gap = str(lock.Data, "spec"), str(lock.Data, "specHash"), b.gap(lock)
 			spec, ok = b.specs[ts.Spec]
 		}
 		if ok {
@@ -308,7 +322,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		case StateOpen, StateNoLock:
 			ts.Attention = b.attention(ts, releases[id], p.maxAttempts)
 		case StateVerified:
-			ts.Attention = toMerge(ts.SpecHash, handins[id], verdicts)
+			ts.Attention = toMerge(ts, handins[id], verdicts)
 		}
 		ts.by, ts.at = ts.lastMove(p, t, lock, releases[id], handins[id], verdicts)
 		out = append(out, ts)
@@ -747,12 +761,34 @@ func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int) []Attent
 	return out
 }
 
+// gap is what a lock's locker knew that the spec's tests let through, or
+// nil if they accepted no fakes.
+func (b *board) gap(lock dataapi.Doc) *Gap {
+	accepted := strs(lock.Data, "accepted")
+	if len(accepted) == 0 {
+		return nil
+	}
+	g := &Gap{By: str(lock.Data, "by"), Why: str(lock.Data, "why"), Card: str(lock.Data, "card")}
+	for _, c := range b.cards[str(lock.Data, "spec")] {
+		if c.id == g.Card {
+			g.Fakes = c.passing()
+		}
+	}
+	if len(g.Fakes) == 0 {
+		for _, p := range accepted {
+			g.Fakes = append(g.Fakes, PassingFake{Patch: p})
+		}
+	}
+	return g
+}
+
 // toMerge is what a verified task needs: a merge of the pull request that
-// passed on its locked spec, the first of them if several did.
-func toMerge(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) []Attention {
+// passed on its locked spec, the first of them if several did, once a review
+// has looked for what the tests are known to let through.
+func toMerge(ts TaskStatus, hs []dataapi.Doc, verdicts map[string]verdict) []Attention {
 	pull, at := "", time.Time{}
 	for _, h := range hs {
-		if str(h.Data, "specHash") != specHash {
+		if str(h.Data, "specHash") != ts.SpecHash {
 			continue
 		}
 		v := verdicts[lastSegment(h.Path)]
@@ -763,8 +799,16 @@ func toMerge(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) []A
 			pull, at = str(h.Data, "patch"), v.at
 		}
 	}
-	return []Attention{{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.",
-		Fix: "Review and merge " + pull}}
+	a := Attention{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.", Fix: "Review and merge " + pull}
+	if g := ts.Gap; g != nil {
+		var names []string
+		for _, f := range g.Fakes {
+			names = append(names, cmp.Or(f.Name, short(f.Patch)))
+		}
+		a.Detail += fmt.Sprintf(" But its tests are known to let wrong fixes through (%s). Whoever locked them accepted that: %s", strings.Join(names, ", "), g.Why)
+		a.Fix = fmt.Sprintf("Check that %s is no fix like those, then merge it. See them with flyerbase desk card -card %s", pull, g.Card)
+	}
+	return []Attention{a}
 }
 
 // toLock is what a spec nobody has locked needs: a lock, if the card on it

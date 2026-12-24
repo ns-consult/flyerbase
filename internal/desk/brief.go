@@ -40,6 +40,10 @@ type Brief struct {
 	Spec     string `json:"spec"`
 	SpecHash string `json:"specHash"`
 	LockedBy string `json:"lockedBy"`
+	// KnownGap says that the spec's locker knew its tests let some wrong
+	// fixes through. A contributor needs to know that a person looks for
+	// those, and not what they are.
+	KnownGap bool `json:"knownGap,omitempty"`
 	// Body is the spec file, and Files its locked test sources by their
 	// path relative to it, so a contributor can check a hand-in locally.
 	Body  string            `json:"body"`
@@ -131,6 +135,7 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 		return Brief{}, fmt.Errorf("task %s has no locked spec yet", task)
 	}
 	b.Spec, b.SpecHash, b.LockedBy = str(newest, "spec"), str(newest, "specHash"), str(newest, "by")
+	b.KnownGap = len(strs(newest, "accepted")) > 0
 	s, err := as.Get(ctx, "specs/"+b.Spec)
 	if err != nil {
 		return Brief{}, err
@@ -202,6 +207,9 @@ func (b Brief) text() string {
 	line("Task", strings.TrimSpace(b.Title+" ("+b.Task+")"))
 	line("Repository", b.Repository)
 	line("Spec", fmt.Sprintf("%s, locked by %s", short(b.SpecHash), b.LockedBy))
+	if b.KnownGap {
+		line("Known gap", "the locked tests let some wrong fixes through, so a person reviews each hand-in that passes for a fix that only suits the tests")
+	}
 	s := b.spec.Spec
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
