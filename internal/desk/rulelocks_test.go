@@ -77,16 +77,40 @@ func attackWith(names ...string) problems.Attack {
 }
 
 // checked has the checker write its card on a spec of problem auto, with
-// every attack on it. The tests catch every fake but the ones in how, each
-// name of which "passes" or is "untested".
+// every attack on it and the fakes that earlier versions let through. The
+// tests catch every fake but the ones in how, each name of which "passes" or
+// is "untested".
 func (w *world) checked(task, spec string, how map[string]string, more ...problems.Finding) string {
 	w.t.Helper()
 	ctx := context.Background()
+	waits, err := (&Desk{Data: as(w.url, checkerClaims)}).WaitingForCards(ctx, "auto")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	i := slices.IndexFunc(waits, func(cw CardWait) bool { return lastSegment(cw.Spec.Path) == spec })
+	if i < 0 {
+		w.t.Fatalf("%s doesn't wait for a card", spec)
+	}
 	docs, err := w.desk.Data.QueryLatest(ctx, query.Query{Collection: "attacks", Where: []query.Filter{{Field: "spec", Op: "==", Value: spec}}})
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	c := testCard("auto", task, specBody("auto", task)+"# "+spec+"\n", true, problems.RiskLow)
+	run := func(name, attack, patch string) {
+		fc := problems.FakeCheck{Name: name, Attack: attack, Patch: sum(patch)}
+		switch how[name] {
+		case "passes":
+			more = append(more, problems.Finding{Kind: problems.FindFakePasses, Blocks: true, Subject: name, Detail: "Fake " + name + " passes every gate."})
+		case "untested":
+			fc.Untested, fc.Gate, fc.Detail = true, problems.GateApply, "error: patch failed:\n  calc/calc.go:3"
+		default:
+			fc.Caught, fc.Gate = true, problems.GateMustPass
+		}
+		c.Fakes = append(c.Fakes, fc)
+	}
+	for _, f := range waits[i].Earlier {
+		run(f.Name, f.Attack, string(f.Patch))
+	}
 	for _, doc := range docs {
 		rec := attackOf(doc)
 		atk, err := rec.Open()
@@ -96,16 +120,7 @@ func (w *world) checked(task, spec string, how map[string]string, more ...proble
 		c.Assistants = append(c.Assistants, problems.AssistantCheck{Attack: rec.ID, Hash: rec.Hash, Agent: rec.Assistant, Person: rec.Person, Model: rec.Model,
 			Family: problems.ModelFamily(rec.Model), WriterModel: rec.WriterModel, WriterFamily: problems.ModelFamily(rec.WriterModel)})
 		for _, f := range atk.Fakes {
-			fc := problems.FakeCheck{Name: f.Name, Attack: rec.ID, Patch: sum(f.Patch)}
-			switch how[f.Name] {
-			case "passes":
-				more = append(more, problems.Finding{Kind: problems.FindFakePasses, Blocks: true, Subject: f.Name, Detail: "Fake " + f.Name + " passes every gate."})
-			case "untested":
-				fc.Untested, fc.Gate, fc.Detail = true, problems.GateApply, "error: patch failed:\n  calc/calc.go:3"
-			default:
-				fc.Caught, fc.Gate = true, problems.GateMustPass
-			}
-			c.Fakes = append(c.Fakes, fc)
+			run(f.Name, rec.ID, f.Patch)
 		}
 	}
 	for _, f := range more {
@@ -545,8 +560,47 @@ func TestRulesNeverLockABrokenSpec(t *testing.T) {
 	}
 }
 
+// What got past one version of the tests is tried on the next, though nobody
+// attacks that with it again. The rules make nothing of a card that doesn't
+// say what became of it, and know of it when they lock the tests all the same.
+func TestRulesTryEarlierFakes(t *testing.T) {
+	w := autoWorld(t)
+	w.draft("a1", "one")
+	first := w.tries(codex, "one", "a", "b", "c")
+	w.checked("a1", "one", map[string]string{"a": "passes"})
+	w.draft("a1", "two")
+	second := w.tries(codex, "two", "d", "e", "f")
+
+	c := covering(testCard("auto", "a1", specBody("auto", "a1")+"# two\n", true, problems.RiskLow), second)
+	c.Assistants[0].Family = "openai"
+	for _, n := range []string{"d", "e", "f"} {
+		c.Fakes = append(c.Fakes, problems.FakeCheck{Name: n, Attack: second.ID, Patch: sum(patchOf(n)), Caught: true, Gate: problems.GateMustPass})
+	}
+	w.advance(time.Minute)
+	w.card(c, "two", w.now())
+	if ts, e := w.auto("a1"); w.byRules() != 0 || e.State != CardUnchecked || e.Rules != "" || len(ts.Attention) != 0 {
+		t.Fatalf("a card that says nothing of a: %+v, %+v", ts, e)
+	}
+
+	two := w.checked("a1", "two", map[string]string{"a": "passes"}) // so it still waited for one
+	if _, e := w.auto("a1"); e.State != CardBlocked || e.Rules != RulesLock || !slices.Equal(e.Earlier, []EarlierFake{{"a", "one", EarlierPasses}}) {
+		t.Fatalf("a card that says it still gets past: %+v", e)
+	}
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	if ts, _ := w.auto("a1"); ts.Gap == nil || ts.Gap.Card != two || !slices.Equal(ts.Gap.Fakes, []PassingFake{{Name: "a", Attack: first.ID, Patch: sum(patchOf("a"))}}) {
+		t.Fatalf("once it is locked: %+v", ts.Gap)
+	}
+	b, err := w.desk.Brief(context.Background(), as(w.url, asAlice), "auto", "a1")
+	if err != nil || !strings.Contains(b.Render(), "\nWrong fix a (special-case), which passes the locked tests:\n"+patchOf("a")) {
+		t.Fatalf("its brief: %v\n%s", err, b.Render())
+	}
+}
+
 // A new version takes a locked one's place only while nobody works on that,
-// and while no work on it waits for its check or its merge.
+// and while no work on it waits for its check or its merge. Until then the
+// queue doesn't say that it will.
 func TestRulesWaitForTheTask(t *testing.T) {
 	w := autoWorld(t)
 	ctx := context.Background()
@@ -562,7 +616,7 @@ func TestRulesWaitForTheTask(t *testing.T) {
 	}
 	w.draft("a1", "two")
 	w.tries(codex, "two", "d", "e", "f")
-	w.checked("a1", "two", nil)
+	two := w.checked("a1", "two", nil)
 	stands := func(state string, locks int) {
 		t.Helper()
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -573,6 +627,14 @@ func TestRulesWaitForTheTask(t *testing.T) {
 				ts, _ := w.auto("a1")
 				t.Fatalf("a1 is %+v, want it %s", ts, state)
 			}
+		}
+		says := ""
+		if locks > 0 {
+			says = RulesLock
+		}
+		_, e := w.auto("a1")
+		if v, err := w.desk.Card(ctx, as(w.url, asOlivia), "olivia", two); err != nil || v.Rules != says || v.Round != 1 || e.Card != two || e.Rules != says || e.Round != 1 {
+			t.Fatalf("while a1 is %s: %v, %+v, %+v", state, err, v.QueueCard, e)
 		}
 		if n := w.byRules(); n != locks {
 			t.Fatalf("while a1 is %s the rules lock %d specs, want %d", state, n, locks)
@@ -593,10 +655,13 @@ func TestRulesWaitForTheTask(t *testing.T) {
 	// A task that is done takes no more.
 	w.draft("a2", "other")
 	w.tries(codex, "other", "a", "b", "c")
-	w.checked("a2", "other", nil)
+	other := w.checked("a2", "other", nil)
 	w.write(olivia, update("tasks/a2", map[string]any{"status": "closed"}))
 	if n := w.byRules(); n != 0 {
 		t.Fatalf("the rules locked %d specs of a closed task", n)
+	}
+	if v, err := w.desk.Card(ctx, as(w.url, asOlivia), "olivia", other); err != nil || v.State != CardReady || v.Rules != "" || v.Round != 0 {
+		t.Fatalf("the card on a closed task's tests: %+v, %v", v.QueueCard, err)
 	}
 }
 

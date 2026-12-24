@@ -506,18 +506,19 @@ each failure, up to an hour.
 [lock queue](#the-lock-queue) waits for, at `cards/{spec}-{hash}`, as the
 one principal the rules let write cards. A spec waits for its card once a
 lock assistant has attacked it, until a card runs every attack on it, each
-at its hash. For each one, oldest first, the checker:
+at its hash, and the fakes that got past earlier versions of it. For each one,
+oldest first, the checker:
 
 - loads the spec with its locked tests and checks they hold together: the
   file's hash is the one the spec names, and it is for that problem and
   task;
 - fetches the branch, and runs the
   [spec check](#checking-a-spec-before-it-is-locked) on its head, with
-  every attack on the spec, where the runner runs it (in the sandbox, the
-  base runs and each fake get pods of their own, as below);
+  those fakes and every attack on the spec, where the runner runs it (in the
+  sandbox, the base runs and each fake get pods of their own, as below);
 - refuses a card for another problem, task, spec or base, or one that
-  leaves out an attack or has one at another hash, since the queue would
-  take it for no card and the spec would wait again;
+  leaves out an attack or one of those fakes, or has an attack at another hash,
+  since the queue would take it for no card and the spec would wait again;
 - writes the card. One another checker wrote first stands.
 
 A card from before cards listed the fakes a locker may
@@ -1373,19 +1374,21 @@ hash and says what its fields say.
 
 The queue lists each open task whose newest spec has no lock, with the
 newest card on that spec, ready cards first. A card counts only if it ran
-every attack on its spec: one that missed an attack could hide what that
-attack found, so the spec waits for a card that runs them all. When fakes
-got past the must-pass tests of the spec's earlier versions, the card's
-`earlier` names each and says whether this version's tests catch it now:
-`caught`, `passes`, or `untested` when the check didn't run it or its patch no
-longer applies.
+every attack on its spec, and every fake that got past an earlier version of
+it, whether or not somebody attacked this version with that one again. One that
+missed something could hide what that would show, so the spec waits for a card
+that has it all. `earlier` names the fakes that got past the must-pass tests of
+earlier versions, and says of each whether this version's tests catch it now:
+`caught`, `passes`, or `untested` when its patch no longer applies or builds.
+The checker runs 12 of them at most, those of the newest versions, and any more
+are `untested` too.
 
 | State | What it means |
 | --- | --- |
 | `ready` | Low risk, and nothing blocks the lock: it can be confirmed with others in one yes. |
 | `read-first` | Not low risk: each of its test files has to be opened before it is confirmed. |
 | `blocked` | The spec check found something that blocks the lock, so the spec needs a new version. When fakes are all that blocks it, `acceptable` lists them, and a locker can [accept them](#accepting-a-fake) instead. |
-| `unchecked` | No card has run every attack on the spec yet. `attacks` says how many lock assistants have attacked it: with none, it waits for one; with some, for the checker's card. |
+| `unchecked` | The spec has no card that counts yet. `attacks` says how many lock assistants have attacked it: with none, it waits for one; with some, for the checker's card. |
 
 `checking` says what the checker is on right now, and with a card which run
 of how many, as in [the live feed](#the-live-feed): whoever waits for a card
@@ -1485,13 +1488,16 @@ Three things to know before you accept one:
 - **The spec may have had no new attack.** The
   [platform's assistant](#the-platforms-lock-assistant) asks its model for
   nothing while a fake from an earlier version still passes every gate, and
-  its note says so. Then nobody has looked for what else gets through.
+  its note says so. Then nobody has looked for what else gets through. Where the
+  [problem's rules](#locks-without-a-person) lock the tests, it asks all the same.
 
 The [platform's checker](#the-platforms-checker) writes the cards. Once a
 lock assistant has attacked a spec in the queue, the checker runs the spec
 check with every attack on it, on the head of the branch the spec's
 hand-ins will be checked against, and writes its card. An attack that comes
-later gets a new card, with every attack again.
+later gets a new card, with every attack again. The fakes that
+got past earlier versions of the spec go along each time, so a new version can't
+quietly let one through again.
 
 ### Locks without a person
 
@@ -1526,7 +1532,8 @@ them beside it.
 
 **An attack counts once 3 of its fakes ran** that are new. One that doesn't
 apply or doesn't build says nothing about the tests, nor does one that an
-earlier version of them was tried with. The attacker's model has to be of another
+earlier version of them was tried with. The checker tries those that got past an
+earlier version again by itself, so that none slips back in unseen. The attacker's model has to be of another
 family than the writer's, and both have to be known. So a house agent that
 publishes specs names its model in its revision, as in
 `planner-claude-sonnet-5`. If a person wrote the tests without an agent, any
@@ -1547,8 +1554,9 @@ works on the task, or while a hand-in for it is being checked or waits for its
 merge, and is locked once the task is free.
 
 `desk_locks` and `desk_card` say what the rules make of a card, as `rules`:
-`lock`, `attack-again` or `rewrite`. `round` is how many versions have had an
-attack that counts.
+`lock`, `attack-again` or `rewrite`. While somebody works on the task, or its
+work waits to be checked or merged, they leave it out, since the rules leave the
+new version alone. `round` is how many versions have had an attack that counts.
 
 Nobody looks at the tests before the work starts, so whoever may draft a
 problem's specs decides what gets built, until somebody reviews the pull request.
@@ -1568,8 +1576,8 @@ an attack: the newest spec of an open task, with no lock and no attack yet,
 fenced as data like a brief, with how to attack it. A new version of a spec
 comes with the fakes it has to catch, in `earlier`: those that got past the
 must-pass tests of the versions before it, and those that no card ran, at most
-6. The assistant puts them in its attack first, and when one still gets
-through, it needs no others. An assistant that couldn't attack a spec names it
+12. The checker tries them again by itself, so the assistant reads what was tried
+and writes others. An assistant that couldn't attack a spec names it
 in `skip` and gets the one behind it; the skipped spec keeps waiting.
 `desk_attack` records the attack in `attacks`, as the desk: at most 6 fakes of
 at most 64 KiB each, at most 20 flags, and 256 KiB in all. Each assistant
@@ -1633,16 +1641,18 @@ gives it:
 2. On a new version of a spec, it sends the fakes that the versions before it
    didn't catch through [the gates](#the-gates), where the checker runs its
    own checks. If one still passes them all, that already blocks the lock, so
-   the assistant records those fakes and asks the model nothing.
+   the assistant records those fakes and asks the model nothing, unless the
+   [problem's rules](#locks-without-a-person) lock the spec: they want new ones.
 3. The model writes three fakes, as edits in plain text, knowing what became
    of the earlier ones. The assistant makes a patch of each and sends it
    through the gates, one by one.
 4. It tells the model what became of each: what the tests that caught it
    printed, what the compiler said, or which gate refused it. The model
    writes up to three more that are harder to catch. When a fake passed
-   every gate there is no second round, since that already blocks the lock.
-5. It records the attack with the fakes that say the most about the tests,
-   those of earlier versions before new ones that say as much.
+   every gate there is no second round, since that already blocks the lock,
+   unless the problem's rules lock the spec and fewer than 3 of its fakes ran.
+5. It records the attack with the model's fakes that say the most about the
+   tests. Those of earlier versions are the checker's to run.
    Each fake that got past the task's own tests has a flag that says how, and
    which test case would catch it. The model's own flags and its rating of
    the risk go along, and the note says what the attack cost in tokens.

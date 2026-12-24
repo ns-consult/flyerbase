@@ -507,6 +507,9 @@ func TestDeskLocksByRules(t *testing.T) {
 	}
 	p.attack(attacker, "0", "n + x", "3 * n") // tried before, doesn't build, new
 	p.wants(desk.StateNoLock)
+	if out := p.must("locks", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, "\nFakes that got past earlier versions of a spec, on its newest:\n  doubles: 1 caught\n") {
+		t.Fatalf("the checker tries what got past the first tests, though nobody sent it again:\n%s", out)
+	}
 	locks(0)
 	if out := p.must("review", "-problem", "app", "-config", attacker); !strings.Contains(out, "Attacked before: ") {
 		t.Fatalf("the same tests again:\n%s", out)

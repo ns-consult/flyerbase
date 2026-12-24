@@ -245,12 +245,11 @@ func TestOlderCardIsWrittenAnew(t *testing.T) {
 	delete(data, "acceptable")
 	w.write(checkerClaims, create(path, data))
 
-	t2 := entry(w.queue(asOlivia, "olivia"), "t2")
-	if t2.Card != lastSegment(path) || t2.State != CardBlocked || t2.Acceptable != nil {
+	if t2 := entry(w.queue(asOlivia, "olivia"), "t2"); t2.State != CardUnchecked || t2.Card != "" || t2.Attacks != 1 {
 		t.Fatalf("t2 with an older card %+v", t2)
 	}
-	if _, err := w.desk.Confirm(context.Background(), as(w.url, asOlivia), "olivia", "p1", []Confirmation{{Card: t2.Card, CardHash: t2.Hash,
-		Opened: t2.TestFiles, Accepted: []string{sum(patchOf("stub"))}, Why: "it is far-fetched"}}, ""); err == nil || !strings.Contains(err.Error(), "blocks the lock") {
+	if _, err := w.desk.Confirm(context.Background(), as(w.url, asOlivia), "olivia", "p1", []Confirmation{{Card: lastSegment(path), CardHash: str(data, "hash"),
+		Accepted: []string{sum(patchOf("stub"))}, Why: "it is far-fetched"}}, ""); err == nil || !strings.Contains(err.Error(), "misses the list of fakes that a locker may accept: wait for the checker's card") {
 		t.Fatalf("confirming an older card: %v", err)
 	}
 	if got, want := w.waiting(), "s-t2:"+rec.ID; got != want {

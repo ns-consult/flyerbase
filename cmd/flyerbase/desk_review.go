@@ -79,14 +79,12 @@ func (d *deskCLI) review(args []string) error {
 		_, _ = fmt.Fprintf(d.stdout, "\nWrote the spec and its locked %s to %s. Check a fake with:\n  flyerbase problems check -spec %s -patch FAKE.diff\n",
 			plural(len(wrote)-1, "test", "tests"), *dir, spec)
 	}
-	fake := "stub:stub=stub.diff"
 	if len(earlier) > 0 {
-		_, _ = fmt.Fprintf(d.stdout, "Start with the %d in %s: earlier versions of the spec didn't catch %s.\n",
-			len(earlier), filepath.Dir(earlier[0]), plural(len(earlier), "it", "them"))
-		fake = printable(r.Earlier[0].Kind+":"+r.Earlier[0].Name, false) + "=" + earlier[0]
+		_, _ = fmt.Fprintf(d.stdout, "The %d %s in %s got past earlier versions of the spec. The checker tries %s again by itself, so write others.\n",
+			len(earlier), plural(len(earlier), "fake", "fakes"), filepath.Dir(earlier[0]), plural(len(earlier), "it", "them"))
 	}
-	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake %s -flag 'TEST | WHY | FIX' -risk low -why WHY%s\n",
-		printable(r.Problem, false), printable(r.Spec, false), fake, configArg(path, def))
+	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake stub:stub=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY%s\n",
+		printable(r.Problem, false), printable(r.Spec, false), configArg(path, def))
 	return err
 }
 

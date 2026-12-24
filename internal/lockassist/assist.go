@@ -289,7 +289,9 @@ type job struct {
 }
 
 // write has the model attack a spec: it asks for fakes, tries them and,
-// unless one got through, says what became of them and asks again.
+// unless one got through, says what became of them and asks again. Where the
+// problem's rules lock the spec, they count an attack by its new fakes that
+// ran, so it asks for those whatever else got through.
 func (a *Assistant) write(ctx context.Context, out desk.ReviewOut, st *state, log *slog.Logger) (*desk.AttackIn, error) {
 	r := out.Review
 	tmp, err := os.MkdirTemp(a.TempDir, "flyerbase-lock-assistant-")
@@ -329,7 +331,8 @@ func (a *Assistant) write(ctx context.Context, out desk.ReviewOut, st *state, lo
 	if len(tried) > 0 {
 		log.Info("tried the fakes that earlier versions didn't catch", "fakes", outcomes(tried))
 	}
-	if slices.ContainsFunc(tried, func(x attempt) bool { return x.rank() == passes }) {
+	through := func(x attempt) bool { return x.rank() == passes }
+	if r.LockAfterAttacks == 0 && slices.ContainsFunc(tried, through) {
 		return a.compose(r, j.spec, tried, said, t) // it can't be locked as it is
 	}
 	say := ask(out.Brief, src, tried)
@@ -352,7 +355,7 @@ func (a *Assistant) write(ctx context.Context, out desk.ReviewOut, st *state, lo
 		}
 		tried = append(tried, now...)
 		log.Info("tried a round of fakes", "round", t.rounds, "tokens", st.tokens, "fakes", outcomes(now))
-		if slices.ContainsFunc(now, func(x attempt) bool { return x.rank() == passes }) {
+		if slices.ContainsFunc(now, through) && (r.LockAfterAttacks == 0 || ran(tried) >= desk.MinFakes) {
 			break // it can't be locked as it is, so more fakes would only cost more
 		}
 		say = askAgain(results(now, got))

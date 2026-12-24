@@ -79,6 +79,9 @@ func madeUp(j SpecJob) *problems.Card {
 	for _, a := range j.Attacks {
 		c.Assistants = append(c.Assistants, problems.AssistantCheck{Attack: a.ID, Hash: a.Hash, Agent: a.Assistant, Model: a.Model})
 	}
+	for _, f := range j.Fakes {
+		c.Fakes = append(c.Fakes, problems.FakeCheck{Name: f.Name, Attack: f.Attack, Patch: sha(string(f.Patch)), Caught: true, Gate: problems.GateMustPass})
+	}
 	return c
 }
 
@@ -240,6 +243,53 @@ func TestCheckerWritesCards(t *testing.T) {
 	if newest.Lockable || !slices.Equal(got, ids) || len(newest.Fakes) != 2 ||
 		!slices.ContainsFunc(newest.Findings, func(f problems.Finding) bool { return f.Kind == problems.FindFakePasses && f.Blocks }) {
 		t.Fatalf("s2's card after critic's attack %+v", newest)
+	}
+	w.cards(0)
+}
+
+// A fake that got past a version of a spec is on the card of each later one,
+// whether or not somebody attacks that with it, and says whether the tests
+// catch it by now.
+func TestCardRunsEarlierFakes(t *testing.T) {
+	w, s := cardsWorld(t)
+	first := w.attack(critic, "s2", map[string]string{"inputs": fakeDouble, "plus-one": wrongDouble})
+	w.cards(1)
+
+	// The next version is no better, and its attacker doesn't say so.
+	w.spec("t2", "s2b", specBody("t2", "")+"# the same tests\n")
+	second := w.attack(reviewer, "s2b", map[string]string{"minus-one": strings.Replace(wrongDouble, "n + 1", "n - 1", 1)})
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		c := madeUp(j)
+		c.Fakes = nil
+		return c, nil
+	}
+	w.cards(0) // the runner's card says nothing of it
+	s.check = nil
+	w.advance(2 * time.Hour)
+	w.cards(1)
+	if fs := s.jobs[len(s.jobs)-1].Fakes; len(fs) != 1 || fs[0].Label() != first.ID+"/inputs" || string(fs[0].Patch) != w.patch(fakeDouble) {
+		t.Fatalf("the checker runs these besides the attack: %+v", fs)
+	}
+	c := w.cardsOn("s2b")[0]
+	if len(c.Fakes) != 2 || c.Fakes[0].Attack != first.ID || c.Fakes[0].Caught || !c.Fakes[1].Caught || c.Lockable || !slices.Equal(attackIDs(c), []string{second.ID}) {
+		t.Fatalf("the second version's card %+v", c)
+	}
+	if e := w.queued("t2"); e.State != desk.CardBlocked || !slices.Equal(e.Earlier, []desk.EarlierFake{{Name: "inputs", Spec: "s2", Now: desk.EarlierPasses}}) {
+		t.Fatalf("t2 with it %+v", e)
+	}
+
+	// The one after that catches it. What its attacker sends as well runs once.
+	strong := strings.Replace(lockedTest, "{2, 3}", "{2, 3, 1000}", 1)
+	body := strings.Replace(specBody("t2", ""), sha(lockedTest), sha(strong), 1)
+	w.specAs("t2", "s2c", sha(body), body, strong)
+	third := w.attack(reviewer, "s2c", map[string]string{"again": fakeDouble, "plus-one": wrongDouble})
+	w.cards(1)
+	c = w.cardsOn("s2c")[0]
+	if len(s.jobs[len(s.jobs)-1].Fakes) != 0 || len(c.Fakes) != 2 || c.Fakes[0].Attack != third.ID || !c.Lockable {
+		t.Fatalf("the third version's card %+v", c)
+	}
+	if e := w.queued("t2"); e.State != desk.CardReady || !slices.Equal(e.Earlier, []desk.EarlierFake{{Name: "inputs", Spec: "s2b", Now: desk.EarlierCaught}}) {
+		t.Fatalf("t2 with it %+v", e)
 	}
 	w.cards(0)
 }

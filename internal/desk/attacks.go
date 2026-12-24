@@ -64,8 +64,8 @@ type Review struct {
 	Files map[string]string `json:"files,omitempty"`
 	// Earlier are the fakes that this version has to catch: those that got
 	// past the must-pass tests of the versions before it, newest version
-	// first, and those of attacks that no card has run. There are at most as
-	// many as an attack holds.
+	// first, and those of attacks that no card has run. There are at most
+	// maxEarlier. The checker runs them for this version's card by itself.
 	Earlier []FakePatch `json:"earlier,omitempty"`
 	// LockAfterAttacks is set where the problem's rules lock the spec, and
 	// says after how many attacks they do so at the latest. Round is which of
@@ -181,7 +181,7 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 		}
 		r.Files[f.Source] = content
 	}
-	if r.Earlier, err = b.toCatch(ctx, as, listed); err != nil {
+	if r.Earlier, err = b.toCatch(listed, readingAs(ctx, as)); err != nil {
 		return Review{}, err
 	}
 	if b.lockAfter > 0 {
@@ -197,40 +197,65 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	return r, nil
 }
 
-// toCatch reads the fakes a review gives as Earlier, with the caller's
-// credentials. An attack that doesn't hold together gives none, so that it
-// can't hold up every later version of its spec.
-func (b *board) toCatch(ctx context.Context, as Client, spec dataapi.Doc) ([]FakePatch, error) {
-	var out []FakePatch
+// maxEarlier is how many fakes of a spec's earlier versions its review gives
+// and its card runs, those of the newest version first.
+const maxEarlier = 2 * problems.MaxAttackFakes
+
+// past lists the fakes that the versions of a spec before it let through, the
+// newest version's first: those that got past its must-pass tests, as its
+// newest card says, and those of attacks that no card has run. The same patch
+// comes once.
+func (b *board) past(spec dataapi.Doc) []problems.FakeCheck {
+	var out []problems.FakeCheck
+	add := func(f problems.FakeCheck) {
+		if !slices.ContainsFunc(out, func(o problems.FakeCheck) bool { return o.Patch == f.Patch }) {
+			out = append(out, f)
+		}
+	}
 	for _, s := range b.before(spec) {
 		id := lastSegment(s.Path)
 		var newest *card
-		var got []FakePatch
 		if cs := b.cards[id]; len(cs) > 0 {
-			var err error
 			newest = &cs[0]
-			if got, err = fakePatches(ctx, as, newest.body.Fakes); err != nil && !errors.Is(err, problems.ErrAttack) {
-				return nil, err
+			for _, f := range newest.body.Fakes {
+				if gotPast(f) {
+					add(f)
+				}
 			}
 		}
 		for _, a := range b.uncovered(id, newest) {
-			fakes, err := attackFakes(ctx, as, lastSegment(a.Path))
-			if err != nil && !errors.Is(err, problems.ErrAttack) {
-				return nil, err
-			}
+			fakes, _ := b.fakesOf(lastSegment(a.Path))
 			for _, f := range fakes {
-				sum := sha256.Sum256([]byte(f.Patch))
-				got = append(got, FakePatch{Name: f.Name, Attack: lastSegment(a.Path), Kind: f.Kind, Patch: f.Patch, SHA256: hex.EncodeToString(sum[:])})
-			}
-		}
-		for _, f := range got {
-			same := func(o FakePatch) bool { return o.Patch == f.Patch }
-			if len(out) < problems.MaxAttackFakes && !slices.ContainsFunc(out, same) {
-				out = append(out, f)
+				add(problems.FakeCheck{Name: f.Name, Attack: lastSegment(a.Path), Patch: patchHash(f)})
 			}
 		}
 	}
+	return out
+}
+
+// toCatch reads the fakes that a spec has to catch because a version before
+// it didn't. An attack that doesn't hold together gives none, so that it
+// can't hold up every later version of its spec.
+func (b *board) toCatch(spec dataapi.Doc, read readAttack) ([]FakePatch, error) {
+	var out []FakePatch
+	for _, f := range b.past(spec) {
+		got, err := fakePatches([]problems.FakeCheck{f}, read)
+		if err != nil && !errors.Is(err, problems.ErrAttack) {
+			return nil, err
+		}
+		if out = append(out, got...); len(out) == maxEarlier {
+			break
+		}
+	}
 	return out, nil
+}
+
+// toRun are the fakes that the card on a spec has to run besides those of the
+// attacks on it: the ones it has to catch. An attacker needn't send them
+// again, and one that leaves them out can't hide that they still get past.
+func (b *board) toRun(spec dataapi.Doc) []FakePatch {
+	out, _ := b.toCatch(spec, b.fakesOf) // which fails only for an attack that doesn't hold together
+	return out
 }
 
 // notIndependent says why an assistant may not attack a spec, or "" if
@@ -440,7 +465,7 @@ func (r Review) Render() string {
 
 // ReviewThen is what a lock assistant does with a review.
 const ReviewThen = `You are the lock assistant for this spec: break its tests before they are locked.
-1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. First try what a coding agent might hand in without meaning to cheat, such as a fix that does what the tests show and no more. Then try a hard-coded answer, a special case for the tests' inputs and a stub. If the review gives fakes written for an earlier version of the spec, put those in your attack first, and if one still passes, you need no new ones. The checker itself catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. An attack holds 1 to 6 fakes. Where the review says that the problem's rules lock the tests, at least 3 of them have to be new ones that apply, build and run, or your attack doesn't count.
+1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. First try what a coding agent might hand in without meaning to cheat, such as a fix that does what the tests show and no more. Then try a hard-coded answer, a special case for the tests' inputs and a stub. If the review gives fakes written for an earlier version of the spec, the checker tries those again by itself, so write others. The checker also catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. An attack holds 1 to 6 fakes. Where the review says that the problem's rules lock the tests, at least 3 of them have to be new ones that apply, build and run, or your attack doesn't count.
 2. If you can, check each one: put the spec file and its tests in a directory and run flyerbase problems check -spec DIR/task.yaml -patch FAKE.diff. A fake that passes means the tests can be gamed: that is a finding, not a failure.
 3. Flag each test that looks weak (it checks one input, can pass by luck, or tests how rather than what) with why and a one-line fix.
 4. Rate the risk: high if a wrong hand-in that passes these tests would do real harm.

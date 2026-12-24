@@ -60,6 +60,12 @@ func fresh(tried []attempt) []attempt {
 	return slices.DeleteFunc(slices.Clone(tried), func(x attempt) bool { return x.earlier })
 }
 
+// ran is how many of the attempts written for this version of the spec the
+// tests had a say on.
+func ran(tried []attempt) int {
+	return len(slices.DeleteFunc(fresh(tried), func(x attempt) bool { return x.rank() >= untested }))
+}
+
 // earlier tries the fakes that the versions of a spec before this one
 // didn't catch.
 func (a *Assistant) earlier(ctx context.Context, j job, fakes []desk.FakePatch) ([]attempt, error) {
@@ -199,6 +205,13 @@ func became(tried []attempt) string {
 				break
 			}
 			fmt.Fprintf(&w, "refused by the %s gate before any test ran: %s\n", x.check.Gate, clip(x.check.Detail, 1000))
+		case passes:
+			if x.check.Gate == problems.GateRerun {
+				fmt.Fprintf(&w, "passes the tests now and then: %s\n", clip(x.check.Detail, 1000))
+			} else {
+				w.WriteString("passes every gate.\n")
+			}
+			w.WriteString("That hole is known now, so look for another.\n")
 		case missed:
 			fmt.Fprintf(&w, "passes the task's own tests, but others caught it: %s\n", clip(x.check.Detail, 1000))
 		default:
@@ -244,14 +257,16 @@ func outcomes(tried []attempt) string {
 	return strings.Join(out, ", ")
 }
 
-// compose is the attack to record: the fakes that say the most about the
-// tests, those of earlier versions before new ones, the model's flags and
-// rating, and what the attack cost. With no answer from the model, it is
-// the earlier fakes alone.
+// compose is the attack to record: the model's fakes that say the most about
+// the tests, its flags and rating, and what the attack cost. The checker runs
+// those of earlier versions by itself, so they are left out, unless the model
+// wasn't asked: then they are the attack.
 func (a *Assistant) compose(r desk.Review, spec problems.Loaded, tried []attempt, said *review, t *talk) (*desk.AttackIn, error) {
 	usable := slices.DeleteFunc(slices.Clone(tried), func(x attempt) bool { return x.verdict == nil })
-	if t.rounds > 0 && len(fresh(usable)) == 0 {
-		return nil, fmt.Errorf("%s wrote no fake that could be tried in %d %s", t.model, t.rounds, plural(t.rounds, "answer", "answers"))
+	if t.rounds > 0 {
+		if usable = fresh(usable); len(usable) == 0 {
+			return nil, fmt.Errorf("%s wrote no fake that could be tried in %d %s", t.model, t.rounds, plural(t.rounds, "answer", "answers"))
+		}
 	}
 	slices.SortStableFunc(usable, func(x, y attempt) int { return cmp.Compare(x.rank(), y.rank()) })
 	if usable[0].rank() < untested {

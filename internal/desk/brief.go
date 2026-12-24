@@ -199,7 +199,7 @@ func knownFakes(ctx context.Context, as Client, id string) []FakePatch {
 	if err != nil {
 		return nil
 	}
-	fakes, _ := fakePatches(ctx, as, c.body.Acceptable())
+	fakes, _ := fakePatches(c.body.Acceptable(), readingAs(ctx, as))
 	return fakes
 }
 
