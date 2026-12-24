@@ -1,0 +1,65 @@
+// The map at the top of /roadmap/ (layouts/_partials/roadmap-map.html).
+$fr-done: #2fbf7a;
+$fr-task: #00c2ff;
+$fr-now: #a18bff;
+
+.fr {
+  padding-top: 3rem;
+  #{&}-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem;
+    h2 { margin: 0; text-align: left; } }
+  .fb-jump { margin-top: 1.75rem; a { background: transparent; color: #cfd8ec; border-color: #3a4a7c; } a:hover { color: #fff; border-color: $fr-task; } }
+}
+.fr-live {
+  display: inline-flex; align-items: center; gap: .5rem; font-size: .9rem; font-weight: 600; text-decoration: none;
+  color: #cfd8ec; border: 1px solid #3a4a7c; border-radius: 999px; padding: .3rem .9rem;
+  &:hover { color: #fff; border-color: $fr-task; }
+  &__dot { width: .55rem; height: .55rem; border-radius: 50%; background: #6a7896; }
+}
+.is-live .fr-live__dot { background: $fr-done; animation: fr-pulse 2s ease-out infinite; }
+.fr-legend {
+  list-style: none; padding: 0; margin: 1rem 0 0; display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; color: #b9c6e4; font-size: .92rem;
+  li { display: flex; align-items: center; gap: .45rem; } strong { color: #fff; }
+}
+.fr-key { width: .85rem; height: .85rem; border-radius: .2rem; border: 1.5px solid transparent;
+  &--done { background: $fr-done; }
+  &--task { background: rgba($fr-task, .25); border-color: $fr-task; }
+  &--now { background: rgba($fr-now, .25); border-color: $fr-now; }
+  &--backlog { border-color: #6d7eae; }
+  &--parked { border: 1.5px dashed #55648f; }
+}
+.fr-checker { margin: 1rem 0 0; color: #8fe3ff; font-size: .95rem; }
+.fr-rows { margin-top: 1.25rem; border-top: 1px solid rgba(255, 255, 255, .1); }
+.fr-row {
+  display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: .6rem 1rem; align-items: center;
+  padding: .7rem 0; border-bottom: 1px solid rgba(255, 255, 255, .1);
+  &[hidden] { display: none; }
+  h3 { margin: 0; font-size: .98rem; font-weight: 700; color: #fff; display: flex; align-items: center; gap: .6rem;
+    span { flex: 0 0 1.7rem; height: 1.7rem; border-radius: 50%; display: grid; place-items: center; font-size: .8rem; background: rgba(255, 255, 255, .1); } }
+  @media (max-width: 767.98px) { grid-template-columns: minmax(0, 1fr); }
+}
+.fr-tiles { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.fr-done {
+  width: 1.5rem; height: 1.5rem; border-radius: .35rem; background: $fr-done; opacity: .8; cursor: default; transition: transform .15s, opacity .15s;
+  &:hover { opacity: 1; transform: scale(1.18); }
+}
+.fr-tile {
+  a { display: block; max-width: 17rem; padding: .4rem .7rem; border-radius: .55rem; border: 1.5px solid #6d7eae; text-decoration: none; line-height: 1.25; }
+  a:hover { background: rgba(255, 255, 255, .08); }
+  a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  b { display: block; font-size: .85rem; font-weight: 600; color: #fff; }
+  small { font-size: .76rem; color: #b9c6e4; }
+  &--now a { border-color: $fr-now; background: rgba($fr-now, .14); }
+  &--parked a { border-style: dashed; border-color: #55648f; b { color: #b9c6e4; font-weight: 500; } }
+  &--task a { border-color: $fr-task; background: rgba($fr-task, .14); }
+  &--task small { color: #8fe3ff; }
+  &.is-busy a { animation: fr-glow 1.8s ease-in-out infinite alternate; }
+  &.is-moved { animation: fr-move .9s ease-out; }
+  &[data-state="merged"] a, &[data-state="verified"] a { border-color: $fr-done; background: rgba($fr-done, .22); small { color: #9be8c1; } }
+  &[data-state="closed"] { opacity: .5; }
+}
+.fr-say { position: sticky; bottom: 0; z-index: 1; margin: .5rem 0 0; padding: .5rem 0; background: $fb-navy; color: #9be8c1; font-weight: 600; }
+.fr-how { margin: .5rem 0 0; color: #b9c6e4; max-width: 46rem; font-size: .95rem; }
+@keyframes fr-pulse { from { box-shadow: 0 0 0 0 rgba($fr-done, .6); } to { box-shadow: 0 0 0 .5rem rgba($fr-done, 0); } }
+@keyframes fr-glow { to { box-shadow: 0 0 16px rgba($fr-task, .55); } }
+@keyframes fr-move { 0% { transform: scale(1); } 35% { transform: scale(1.1); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .fr *, .fr-tile { animation: none !important; transition: none !important; } }

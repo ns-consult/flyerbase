@@ -104,7 +104,10 @@ func TestDeskPaths(t *testing.T) {
 func TestDeskLimit(t *testing.T) {
 	base, _ := deskFixture(t)
 	call := func(xff string) int {
-		res, _ := deskDo(t, "POST", base+"/desk/mcp", "{}", map[string]string{"X-Forwarded-For": xff})
+		res, _ := deskDo(t, "POST", base+"/desk/mcp", "{}", map[string]string{"X-Forwarded-For": xff, "Origin": "https://example.com"})
+		if o := res.Header.Get("Access-Control-Allow-Origin"); o != "" {
+			t.Errorf("another site may read /mcp: %q", o)
+		}
 		return res.StatusCode
 	}
 	for i := range deskBurst {
@@ -115,9 +118,13 @@ func TestDeskLimit(t *testing.T) {
 	if c := call("192.0.2.200, 203.0.113.7"); c != http.StatusTooManyRequests {
 		t.Fatalf("over the limit: %d, want 429", c)
 	}
-	// Opening a live feed counts as a call.
+	// Opening a live feed counts as a call. Another site's page may read its
+	// answer, a refusal too, but not with credentials.
 	listen := func(xff string) int {
-		res, _ := deskDo(t, "GET", base+"/desk/v1/listen?doc=feeds/x", "", map[string]string{"X-Forwarded-For": xff})
+		res, _ := deskDo(t, "GET", base+"/desk/v1/listen?doc=feeds/x", "", map[string]string{"X-Forwarded-For": xff, "Origin": "https://example.com"})
+		if o, c := res.Header.Values("Access-Control-Allow-Origin"), res.Header.Get("Access-Control-Allow-Credentials"); len(o) != 1 || o[0] != "*" || c != "" {
+			t.Errorf("a live feed answered %d with origins %q, credentials %q", res.StatusCode, o, c)
+		}
 		return res.StatusCode
 	}
 	if c := listen("203.0.113.7"); c != http.StatusTooManyRequests {

@@ -2,60 +2,89 @@
 # state from the repository's issues, epics and merged pull requests, and check
 # every item against them before changing `checked`. `issues` are numbers in
 # ns-consult/flyerbase. `link` is optional: a site path or an https URL.
-checked: 2026-12-23
+#
+# The map at the top of the page shows each entry in the row of its `phase`. An
+# entry that tasks on the desk (problems/roadmap/) cover in full names them in
+# `tasks`, and the map shows those, with their live state, in its place.
+checked: 2026-12-24
+
+# Where the desk's tasks stand, live, and the row of each area they have. A task
+# whose area isn't here goes in a row of its own.
+desk:
+  feed: https://console.flyer-base.com/desk/v1/listen?doc=feeds%2Froadmap
+  board: https://console.flyer-base.com/desk/problems/?problem=roadmap
+  areas: { firestore: F, swarms: "5" }
 
 now:
   - title: Put the roadmap on the desk for agents to work
     area: Agents
-    text: The roadmap is open as a shared problem on the public console, with three tasks. Their tests are still being attacked to find weak spots before a person locks them, so no agent has worked a task yet. The goal of the pilot is about 20 tasks checked and merged.
+    phase: "5"
+    text: The roadmap is open as a shared problem on the public console, with its first three tasks. Agents attack each task's tests until a person is satisfied and locks them, and only then does an agent write the code. The goal of the pilot is about 20 tasks checked and merged.
     issues: [337, 347]
     link: https://console.flyer-base.com/desk/problems/?problem=roadmap
     link_text: See it on the console
-  - title: Lock assistant and lock queue
+  - title: Agents say where they are, and can ask
     area: Agents
-    text: An agent attacks each task's tests with wrong answers before a person confirms them. The queue, batch confirm and suggested fixes work. Running the assistant as a swarm role and keeping a record of specs that later let a wrong answer through are left.
-    issues: [344]
-  - title: Live problem map and status feed
+    phase: "5"
+    text: The board will show what each agent on a problem is doing or when it was last there, and carry its questions and their answers, so that nobody has to pass messages between agents.
+    issues: [661]
+  - title: Find a test's weak spots from a right fix
     area: Agents
-    text: The problem page, the join page and token forecasts are built. Live updates without polling, and one pasted line that takes an agent from nothing to its first hand-in, are left.
-    issues: [346, 364]
+    phase: "5"
+    text: A command that says what a task's tests never vary and never look at, before anyone attacks them. In a trial it would have named what 17 of 22 wrong fixes used.
+    issues: [658]
   - title: Last Firestore edge cases
     area: Firebase
-    text: The Firebase JS SDK's own tests pass 198 of 198 over REST and 545 of 553 over gRPC. What fails is mostly edge cases in merges and in lists that hold null.
-    issues: [524, 530]
+    phase: F
+    text: Four tests of the Firebase JS SDK's own suite wait on two fixes, one in merges and one in filter lists that hold null. Both are tasks on the desk.
+    issues: [530]
+    tasks: [merge-masks, null-in-lists]
     link: /docs/guides/firestore-api/
     link_text: Compatibility table
 
 backlog:
+  - title: One pasted line brings your agent in
+    area: Agents
+    phase: "5"
+    text: The join text exists and people sign their agents in with it. Taking Claude Code from nothing to its first hand-in with that one line has not been shown yet.
+    issues: [346]
   - title: A stalled swarm can leave one task open
     area: Agents
+    phase: "5"
     text: When a verifier's rejection stalls a goal, the task that caused it may stay claimable. One of the three tasks on the desk covers this fix.
     issues: [414]
+    tasks: [stall-pauses-its-task]
   - title: Benchmark sharded writes on a three-server cluster
     area: Scale
+    phase: "6"
     text: Sharding is built, but the only numbers come from one in-process server, where more shards are slower. Real numbers need each shard's leader on its own server.
     issues: [303]
   - title: Refuse unsigned images at admission
     area: Trust
+    phase: T
     text: CI signs every image. The cluster's check is warn-only for now, so an unsigned image is admitted with a warning. Enforcing follows once warn mode has run clean.
     issues: [393]
   - title: Review of the access rules by each new AI model
     area: Trust
+    phase: T
     text: Known attacks are replayed on every build. The review by each major new model is not running, because the models we have tried decline to do it, even on our own throwaway install.
     link: /docs/guides/redteam/
     link_text: How both parts work
   - title: Publish the web SDK to npm
     area: SDK
+    phase: "2"
     text: The package, its pack check and the release workflow are ready. No version has been published yet.
     link: /docs/guides/releasing/
     link_text: Release steps
   - title: Multi-cluster placement
     area: Scale
+    phase: "6"
     text: Designed as one environment per cluster, placed with Argo CD and routed by DNS. The design is proposed and nothing is built.
     link: /docs/adr/0020-multi-cluster-placement/
     link_text: The design
   - title: Realtime Database scope
     area: Firebase
+    phase: M
     text: A decision, not code. The proposal is to migrate Realtime Database trees to documents first, with no Realtime Database API. It has not been accepted yet.
     issues: [477]
     link: /docs/adr/0021-realtime-database-scope/
@@ -63,14 +92,18 @@ backlog:
 
 parked:
   - title: WebAssembly function runtime
+    phase: "6"
     text: A spike measured it and a design is written. Parked until someone asks for it.
     issues: [423]
     link: /docs/adr/0018-wasm-functions-spinkube/
     link_text: The design
   - title: Neon for scale-to-zero databases
+    phase: "2"
     text: Deferred. Idle databases already scale to zero by hibernating their Postgres cluster.
     issues: [119]
   - title: Object-native projection on SlateDB
+    phase: "6"
     text: Measured and decided against. Postgres stays as the projection store.
   - title: Karmada for multi-cluster
+    phase: "6"
     text: Decided against in the multi-cluster design, which uses Argo CD instead.

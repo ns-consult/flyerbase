@@ -10,7 +10,7 @@ name: website-image
 on:
   push:
     branches: [main]
-    paths: ["website/**", "docs/**", ".github/workflows/website-image.yml", ".github/actions/sign-and-scan/**"]
+    paths: ["website/**", "docs/**", "problems/roadmap/**", ".github/workflows/website-image.yml", ".github/actions/sign-and-scan/**"]
   workflow_dispatch:
 
 permissions:
