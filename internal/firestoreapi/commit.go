@@ -137,7 +137,12 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 			return fw, nil, false, nil
 		}
 		if mask != nil {
-			fw.UpdateMask = append([]string{}, mask.GetFieldPaths()...)
+			fw.UpdateMask = unstamped(mask.GetFieldPaths(), w.GetUpdateTransforms())
+			if len(fw.UpdateMask) == 0 {
+				// With no mask the Data API writes every field it is sent;
+				// Firestore writes none, so none is sent.
+				data = map[string]any{}
+			}
 			// The Data API takes types only for what the mask touches.
 			types = typesUnder(types, fw.UpdateMask)
 		}
@@ -161,6 +166,26 @@ func directWrite(w *pb.Write, db string) (fw fbWrite, kinds []string, ok bool, e
 		return fw, kinds, true, nil
 	}
 	return fw, nil, false, nil
+}
+
+// unstamped is mask without the fields that a transform sets to the server
+// time. Firestore lets a field be in both, as the SDKs' mergeFields does;
+// the Data API refuses that. The time replaces whatever the mask would
+// write to the field, so leaving it out of the mask changes nothing.
+func unstamped(mask []string, transforms []*pb.DocumentTransform_FieldTransform) []string {
+	stamped := map[string]bool{}
+	for _, tr := range transforms {
+		if tr.GetSetToServerValue() == pb.DocumentTransform_FieldTransform_REQUEST_TIME {
+			stamped[query.FormatFieldPath(fieldSegs(tr.GetFieldPath()))] = true
+		}
+	}
+	out := make([]string, 0, len(mask))
+	for _, f := range mask {
+		if !stamped[query.FormatFieldPath(fieldSegs(f))] {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // directTransform maps a field transform. typ is the sidecar type its
