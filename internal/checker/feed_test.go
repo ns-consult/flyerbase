@@ -104,7 +104,7 @@ func TestCheckerSaysWhatItIsOn(t *testing.T) {
 	w.worker.later = nil
 	w.cards(1)
 	is("once the card is written", "")
-	if got := w.live("t2"); got != " waiting-for-lock olivia lock-waiting" {
+	if got := w.live("t2"); got != " waiting-for-lock agent:house lock-waiting" {
 		t.Fatalf("t2 is %q", got)
 	}
 
@@ -173,7 +173,7 @@ func TestCheckerTracks(t *testing.T) {
 	w.advance(3 * time.Hour)
 	w.attack(reviewer, "s2", map[string]string{"stub": wrongDouble})
 	w.cards(1)
-	is("with its card", "t2", " waiting-for-lock olivia lock-waiting")
+	is("with its card", "t2", " waiting-for-lock agent:house lock-waiting")
 	is("while bob holds it", "t3", " leased bob")
 	is("untouched", "t1", " open olivia")
 

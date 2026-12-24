@@ -160,6 +160,7 @@ func TestReviewNextSkips(t *testing.T) {
 		{houseAssistant, []string{"s-t6"}, "no spec waits for a lock assistant on problem p1 that you may attack but the 1 you skipped: 4 wait, but you drafted them"},
 		// Its own specs aren't its to skip.
 		{houseAssistant, []string{"s-t2", "s-t6"}, "but the 1 you skipped: 4 wait, but you drafted them"},
+		{alicesAssistant, []string{"s-t2", "s-t4", "s-t5", "s-t7"}, "that you may attack but the 4 you skipped: 1 waits, but you drafted it, act for its writer"},
 	} {
 		if r, err := w.review(c.a, c.skip...); !errors.Is(err, ErrNoReview) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s skipping %q: %+v, %v; want %q", c.a.Agent, c.skip, r, err, c.want)

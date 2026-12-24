@@ -366,6 +366,7 @@ type board struct {
 	attacks map[string][]dataapi.Doc // spec id -> the lock assistants' attacks on it
 	locks   []dataapi.Doc            // the locks themselves
 	bad     []error                  // cards that don't hold together
+	joinURL string                   // the desk's join.txt
 }
 
 // board lists a problem's tasks, specs, cards, locks and attacks with the
@@ -374,7 +375,7 @@ type board struct {
 // can't filter a query.
 func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
 	b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
-		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}}
+		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL}
 	tasks, err := d.byProblem(ctx, "tasks", problemID)
 	if err != nil {
 		return nil, err

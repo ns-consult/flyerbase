@@ -39,7 +39,8 @@ type FeedTask struct {
 	State string `json:"state"`
 	// From is the state it moved from, once the feed has seen it move.
 	From string `json:"from,omitempty"`
-	// By is who moved it to State, and At when. Nothing says who marked a
+	// By is who moved it to State, and At when: a new version of the spec
+	// that waits for a lock moves it there again. Nothing says who marked a
 	// task done or closed it, so then By is empty.
 	By *Mover    `json:"by,omitempty"`
 	At time.Time `json:"at,omitzero"`
@@ -86,8 +87,8 @@ func mover(holder, agent string) *Mover {
 }
 
 // lastMove is who moved a task to where it stands, and when, from its
-// problem's records.
-func (ts TaskStatus) lastMove(p problem, task, lock dataapi.Doc, rs []Release, hs []dataapi.Doc, verdicts map[string]verdict) (*Mover, time.Time) {
+// problem's records. The spec is the one locked, or else its newest.
+func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Release, hs []dataapi.Doc, verdicts map[string]verdict) (*Mover, time.Time) {
 	var by *Mover
 	var at time.Time
 	last := func(who *Mover, when time.Time) {
@@ -97,7 +98,13 @@ func (ts TaskStatus) lastMove(p problem, task, lock dataapi.Doc, rs []Release, h
 	}
 	switch ts.State {
 	case StateNoLock:
-		// Only its owner adds a task without naming a lead.
+		// Its newest spec put it there, and a new version puts it there anew:
+		// the attacks and the card on the one before count no more.
+		if spec.Path != "" {
+			return mover(draftedBy(spec)), bornAt(spec)
+		}
+		// Nobody has drafted one, so the task itself did. Only its owner adds
+		// a task without naming a lead.
 		lead := str(task.Data, "lead")
 		if slices.Contains(p.houseAgents, lead) {
 			return mover("agent:"+lead, lead), ts.created

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 const (
 	// callTime is how long one call of a desk tool may take.
 	callTime = 2 * time.Minute
-	// askAgain is how often next -wait asks without a word from the live
-	// feed, for what the feed doesn't say, such as a raised budget. blindly
-	// is how often when it can't follow the feed.
+	// askAgain is how often a -wait asks without a word from the live feed,
+	// for what the feed doesn't say, such as a raised budget. blindly is how
+	// often when it can't follow the feed.
 	askAgain, blindly = 5 * time.Minute, time.Minute
 	// beatSoonest and beatLatest bound the time between two heartbeats of
 	// heartbeat -keep, which is a fifth of what is left of the lease.
@@ -27,21 +28,55 @@ const (
 // fresh one too.
 var errTokenRefused = errors.New("the desk refused the agent's token")
 
-// nextTask asks the desk for a task. While none is ready, it stays for up to
-// wait, and asks again each time the problem's live feed has a task move and
-// one stands open, and now and then besides. The agent spends no tokens
-// meanwhile, and has the task seconds after it is ready.
+// awaited is something that an agent asks the desk for, and may wait for.
+type awaited struct {
+	what    string // "a task"
+	tool    string
+	in      any
+	problem string
+	mayBe   func(desk.FeedTask) bool // whether a task on the live feed may have one
+	noneYet []error                  // the refusals that only mean there is none for now
+}
+
+// nextTask asks the desk for a task, and waits up to wait for one.
 func (d *deskCLI) nextTask(path, guest string, in desk.NextIn, wait time.Duration) (desk.NextOut, error) {
-	out, err := d.askNext(path, guest, in)
-	if wait <= 0 || !passes(err) {
+	return await[desk.NextOut](d, path, guest, wait, awaited{what: "a task", tool: desk.ToolNext, in: in, problem: in.Problem,
+		mayBe: func(t desk.FeedTask) bool { return t.State == desk.StateOpen },
+		// None is ready, or the caller's other agents hold as many as they may.
+		noneYet: []error{desk.ErrNoTask, desk.ErrAtLimit}})
+}
+
+// nextReview asks the desk for a spec to attack, and waits up to wait for one.
+func (d *deskCLI) nextReview(path string, in desk.ReviewIn, wait time.Duration) (desk.ReviewOut, error) {
+	return await[desk.ReviewOut](d, path, "", wait, awaited{what: "a spec to attack", tool: desk.ToolReviewNext, in: in, problem: in.Problem,
+		// A task may get a new spec wherever it stands.
+		mayBe:   func(desk.FeedTask) bool { return true },
+		noneYet: []error{desk.ErrNoReview}})
+}
+
+// await asks the desk for something. While there is none, it stays for up to
+// wait, and asks again each time the problem's live feed has a task move and
+// one may have it, and now and then besides. The agent spends no tokens
+// meanwhile, and has it seconds after it is there.
+func await[T any](d *deskCLI, path, guest string, wait time.Duration, a awaited) (T, error) {
+	// A call ends in its own time, not with a wait or a Ctrl-C: the desk may
+	// have given a lease by then, and nobody would know.
+	ask := func() (out T, err error) {
+		ctx, cancel := context.WithTimeout(context.Background(), callTime)
+		defer cancel()
+		err = d.callDesk(ctx, path, guest, a.tool, a.in, &out)
+		return out, err
+	}
+	out, err := ask()
+	if wait <= 0 || !saysOneOf(err, a.noneYet) {
 		return out, err
 	}
 	ctx, stop := d.interrupted()
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	_, _ = fmt.Fprintf(d.stderr, "Waiting for a task until %s: %s.\n", localTime(d.now().Add(wait)), refusal(err))
-	moved := d.openTasks(ctx, path, guest, in.Problem)
+	_, _ = fmt.Fprintf(d.stderr, "Waiting for %s until %s: %s.\n", a.what, localTime(d.now().Add(wait)), refusal(err))
+	moved := d.moves(ctx, path, guest, a.problem, a.mayBe)
 	for {
 		rest := askAgain
 		if moved == nil || unanswered(err) {
@@ -49,13 +84,13 @@ func (d *deskCLI) nextTask(path, guest string, in desk.NextIn, wait time.Duratio
 		}
 		blind := d.restOr(ctx, rest, moved)
 		if ctx.Err() != nil {
-			return desk.NextOut{}, err
+			return out, err
 		}
 		if blind {
 			moved = nil
 			continue
 		}
-		if out, err = d.askNext(path, guest, in); err == nil || !passes(err) && !unanswered(err) {
+		if out, err = ask(); err == nil || !saysOneOf(err, a.noneYet) && !unanswered(err) {
 			return out, err
 		}
 	}
@@ -79,21 +114,10 @@ func (d *deskCLI) restOr(ctx context.Context, rest time.Duration, moved <-chan s
 	}
 }
 
-// askNext calls desk_next once. The call ends in its own time, not with a
-// wait or a Ctrl-C: the desk may have given a lease by then, and nobody
-// would know.
-func (d *deskCLI) askNext(path, guest string, in desk.NextIn) (desk.NextOut, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), callTime)
-	defer cancel()
-	var out desk.NextOut
-	err := d.callDesk(ctx, path, guest, desk.ToolNext, in, &out)
-	return out, err
-}
-
-// openTasks says each time a task of a problem has moved, or the feed is
-// first read, while one stands open. Its channel closes when the desk has no
-// live feed to follow.
-func (d *deskCLI) openTasks(ctx context.Context, path, guest, problem string) <-chan struct{} {
+// moves says each time a task of a problem has moved, or the feed is first
+// read, while mayBe holds for one of them. Its channel closes when the desk
+// has no live feed to follow.
+func (d *deskCLI) moves(ctx context.Context, path, guest, problem string, mayBe func(desk.FeedTask) bool) <-chan struct{} {
 	moved := make(chan struct{}, 1)
 	go func() {
 		defer close(moved)
@@ -115,7 +139,7 @@ func (d *deskCLI) openTasks(ctx context.Context, path, guest, problem string) <-
 			}
 			stood = f.Tasks
 			for _, t := range f.Tasks {
-				if t.State == desk.StateOpen {
+				if mayBe(t) {
 					select {
 					case moved <- struct{}{}:
 					default: // it hasn't asked since the last one
@@ -183,11 +207,11 @@ func refusal(err error) string {
 	return said
 }
 
-// passes says that the desk refused a task for now only: none is ready, or
-// the caller's other agents hold as many as they may.
-func passes(err error) bool {
+// saysOneOf says whether the desk refused for one of these reasons, which it
+// gives in words.
+func saysOneOf(err error, reasons []error) bool {
 	said := refusal(err)
-	return strings.HasPrefix(said, desk.ErrNoTask.Error()) || strings.HasPrefix(said, desk.ErrAtLimit.Error())
+	return slices.ContainsFunc(reasons, func(r error) bool { return strings.HasPrefix(said, r.Error()) })
 }
 
 // unanswered says that a call failed on the way, or while the desk was

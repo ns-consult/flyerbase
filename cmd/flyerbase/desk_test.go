@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -53,10 +54,10 @@ type deskWorld struct {
 	sleepErr error           // what a wait ends with
 	// live, when set, answers the desk's live feed.
 	live http.HandlerFunc
-	// next and beat, when set, say what the desk answers to the nth call of
-	// desk_next and desk_heartbeat.
-	next func(n int) error
-	beat func(n int) (desk.Lease, error)
+	// next, review and beat, when set, say what the desk answers to the nth
+	// call of desk_next, desk_review_next and desk_heartbeat.
+	next, review func(n int) error
+	beat         func(n int) (desk.Lease, error)
 }
 
 type deskCall struct {
@@ -89,7 +90,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		TTL: 15 * time.Minute, RefreshTTL: time.Hour, Now: w.clock}
 	w.ci = ciPlatform(t, w.clock)
 	svc := &auth.Service{Project: "acme", Env: "dev", Issuer: w.issuer, Dir: dir, Config: &auth.Config{
-		Clients: []auth.Client{{Name: "claude-code"}},
+		Clients: []auth.Client{{Name: "claude-code"}, {Name: "antigravity"}},
 		Agents: []auth.Agent{{Name: "planner", Revision: "claude-planner-1", Workload: ciMain,
 			Scopes: []string{"problems:read", "problems:spec", "problems:plan"}}},
 	}, Upstream: &auth.Verifier{Now: w.clock, Upstreams: []auth.Upstream{{Issuer: w.ci.URL, Audience: w.ci.Audience, Kind: auth.KindWorkload}}}}
@@ -267,7 +268,7 @@ func (w *deskWorld) called(tool string, in any) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, c := range w.calls {
-		if c.tool == tool && c.in == in {
+		if c.tool == tool && reflect.DeepEqual(c.in, in) {
 			return true
 		}
 	}
@@ -602,7 +603,7 @@ func TestDeskBriefAndNextWriteTheSpec(t *testing.T) {
 	if got := read(dir); !maps.Equal(got, want) {
 		t.Fatalf("next -dir wrote %q", got)
 	}
-	if !strings.HasPrefix(out, "You hold task t1 of problem pilot.") || !strings.HasSuffix(out, "heartbeat, then hand in\n\nThis keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task t1 -keep\n"+check(dir)) {
+	if !strings.HasPrefix(out, "You hold task t1 of problem pilot.") || !strings.HasSuffix(out, "heartbeat, then hand in\n\nThis keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task t1 -keep -config '"+w.config+"'\n"+check(dir)) {
 		t.Fatalf("next -dir printed %q", out)
 	}
 
@@ -704,7 +705,7 @@ func TestDeskLogin(t *testing.T) {
 		// not for agents.
 		{[]string{"-refresh-token-file", w.file("user.refresh", mustRefresh(t, w.issuer, "bob"))}, "isn't a client agent's"},
 		{[]string{"-refresh-token-file", agentRefresh, "-model", "m"}, "leave out -model"},
-		{[]string{"-token-file", w.userToken("bob"), "-client", "codex"}, "codex is not a registered client"},
+		{[]string{"-token-file", w.userToken("bob"), "-client", "codex", "-config", filepath.Join(t.TempDir(), "codex.json")}, "codex is not a registered client"},
 		{[]string{"-token-file", w.userToken("nobody")}, "invalid_grant"},
 		{[]string{"-token-file", w.file("empty", "")}, "got no Flyerbase token"},
 		{[]string{"-token-file", w.userToken("bob"), "-desk", "http://desk.example.com"}, "want https"},
@@ -723,6 +724,75 @@ func TestDeskLogin(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(w.config); !bytes.Equal(before, after) {
 		t.Fatal("a refused login changed the saved tokens")
+	}
+}
+
+// Two agents on one machine each keep a sign-in of their own: the desk would
+// take one for the other otherwise, and its model for the other's.
+func TestDeskLoginTwoAgents(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login("-model", "claude-opus-5-5")
+	first := w.saved()
+	in := []string{"login", "-desk", w.desk.URL, "-auth", w.auth.URL}
+	own := filepath.Join(t.TempDir(), "it's mine.json")
+
+	// It says so before it asks for the person's token.
+	_, _, err := w.run(append(in, "-client", "antigravity", "-model", "gemini-3.8-pro", "-token-file", own)...)
+	for _, want := range []string{"another agent, claude-code, is signed in here (" + w.config + "), and antigravity would take its place.",
+		"add -config FILE to this command and to every flyerbase desk command that antigravity runs", "To replace claude-code, run flyerbase desk logout first"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("a second agent in the first one's place: %v; want %q", err, want)
+		}
+	}
+	// With a file of its own it is signed in beside the first one, and knows
+	// what to add to its commands.
+	out := w.must(append(in, "-client", "antigravity", "-model", "gemini-3.8-pro", "-token-file", w.userToken("bob"), "-config", own)...)
+	add := " -config '" + strings.ReplaceAll(own, "'", `'\''`) + "'"
+	if !strings.HasSuffix(out, "\nIt has to add this to every flyerbase desk command it runs:"+add+"\n") || strings.Contains(out, "Claude Code") {
+		t.Fatalf("signed in with a file of its own:\n%s", out)
+	}
+	if out := w.must("status", "-config", own); !strings.HasPrefix(out, "client:antigravity:bob is signed in for bob, with scope desk and model gemini-3.8-pro.") {
+		t.Fatalf("the second agent's status:\n%s", out)
+	}
+	if got := w.saved(); got != first {
+		t.Fatalf("the first agent's sign-in is now %+v", got)
+	}
+
+	// A refresh token says itself whose it is.
+	c, err := loadDeskConfig(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := w.file("antigravity.refresh", c.RefreshToken)
+	if _, _, err := w.run(append(in, "-refresh-token-file", refresh)...); err == nil || !strings.Contains(err.Error(), "antigravity would take its place") {
+		t.Fatalf("a second agent's refresh token in the first one's place: %v", err)
+	}
+	if got := w.saved(); got != first {
+		t.Fatalf("the first agent's sign-in is now %+v", got)
+	}
+
+	// The same agent signs in again as it likes, on another model too, and
+	// after a logout the place is free.
+	if out := w.login("-model", "claude-opus-5-6"); !strings.Contains(out, `Connect Claude Code with: claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json -config '`+w.config+`')"`) {
+		t.Fatalf("signed in again:\n%s", out)
+	}
+	w.must("logout")
+	w.login("-client", "antigravity")
+	if got := w.saved(); got.Agent != "client:antigravity:bob" {
+		t.Fatalf("after a logout: %+v", got)
+	}
+
+	// In the default place there is nothing to add.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if out := w.login("-config", ""); !strings.HasSuffix(out, ".\nConnect Claude Code with: claude mcp add-json flyerbase-desk \"$(flyerbase desk mcp-json)\"\n") || strings.Contains(out, "every flyerbase desk command") {
+		t.Fatalf("signed in in the default place:\n%s", out)
+	}
+	if got, _ := filepath.Glob(filepath.Join(home, "*", "flyerbase", "desk.json")); len(got) == 0 {
+		if got, _ = filepath.Glob(filepath.Join(home, "Library", "*", "flyerbase", "desk.json")); len(got) == 0 { // on a Mac
+			t.Fatal("nothing in the default place")
+		}
 	}
 }
 

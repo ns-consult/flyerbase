@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,6 +29,11 @@ const (
 func (w *deskWorld) reviewTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolReviewNext}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ReviewIn) (*mcp.CallToolResult, desk.ReviewOut, error) {
 		w.record(req, desk.ToolReviewNext, in)
+		if w.review != nil {
+			if err := w.review(w.count(desk.ToolReviewNext)); err != nil {
+				return nil, desk.ReviewOut{}, err
+			}
+		}
 		files := map[string]string{"tests/square_test.go": reviewTest}
 		switch in.Problem {
 		case "drained":
@@ -99,7 +105,7 @@ func TestDeskReview(t *testing.T) {
 	out = w.must("review", "-problem", "again", "-dir", again)
 	stub := filepath.Join(again, "fakes", "stub.diff")
 	for _, want := range []string{"\nStart with the 2 in " + filepath.Join(again, "fakes") + ": earlier versions of the spec didn't catch them.\n",
-		"\n  flyerbase desk attack -problem again -spec s-t2 -fake stub:stub=" + stub + " -flag "} {
+		"\n  flyerbase desk attack -problem again -spec s-t2 -fake stub:stub=" + stub + " -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("a review with earlier fakes lacks %q:\n%s", want, out)
 		}
@@ -122,6 +128,99 @@ func TestDeskReview(t *testing.T) {
 	}
 	if _, _, err := w.run("review"); err == nil || !strings.Contains(err.Error(), "-problem is required") {
 		t.Fatalf("no problem: %v", err)
+	}
+}
+
+// review -wait stays while no spec waits for an attack, asks again as soon as
+// a task moves on the live feed, and prints the spec as review does.
+func TestDeskReviewWaits(t *testing.T) {
+	none := errors.New("no spec waits for a lock assistant on problem followed that you may attack: 1 waits, but its writer runs a model like yours")
+	w := newDeskWorld(t)
+	w.login()
+	feed := w.liveFeed()
+	w.review = func(n int) error {
+		if n < 4 {
+			return none
+		}
+		return nil
+	}
+	dir := filepath.Join(t.TempDir(), "next")
+	s := w.seat("review", "-problem", "followed", "-dir", dir, "-skip", "s-t7", "-skip", "s-t8", "-wait", "1h")
+	feed.connection()
+	if got := s.rest(); got != 5*time.Minute {
+		t.Errorf("rests %s when the feed says nothing", got)
+	}
+	// Its first word may tell of one.
+	is := map[string]desk.FeedTask{"f1": {State: desk.StateOpen}, "f2": {State: desk.StateNoLock, At: w.clock()}}
+	feed.says("snapshot", is)
+	s.rest()
+	// The checker says how far it is, which is no new spec.
+	feed.checking = &desk.Checking{Task: "f2", For: desk.ForCard, Since: w.clock()}
+	feed.says("change", is)
+	select {
+	case <-s.done:
+		t.Fatal("it ended when no task had moved")
+	case <-s.rests:
+		t.Fatal("asked again when no task had moved")
+	case <-time.After(50 * time.Millisecond):
+	}
+	// A new version of a spec has its task wait anew, where it stood.
+	is["f2"] = desk.FeedTask{State: desk.StateNoLock, At: w.clock().Add(time.Second)}
+	feed.says("change", is)
+	s.rest()
+	if n := w.count(desk.ToolReviewNext); n != 3 {
+		t.Fatalf("asked %d times, want 3", n)
+	}
+	s.wake() // and it asks when the feed says nothing
+	if err := s.ends(); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.count(desk.ToolReviewNext); n != 4 {
+		t.Errorf("asked %d times, want 4", n)
+	}
+	if !w.called(desk.ToolReviewNext, desk.ReviewIn{Problem: "followed", Skip: []string{"s-t7", "s-t8"}}) {
+		t.Errorf("the desk got %+v", w.calls)
+	}
+	if !strings.HasPrefix(s.out.String(), "Attack spec s-t2 of task t2 (problem followed)") {
+		t.Errorf("printed %q", s.out.String())
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "task.yaml")); err != nil || string(b) != reviewSpec {
+		t.Errorf("wrote %q, %v", b, err)
+	}
+	if want := "Waiting for a spec to attack until " + localTime(w.clock().Add(time.Hour)) + ": " + none.Error() + ".\n"; s.log.String() != want {
+		t.Errorf("said %q, want %q", s.log.String(), want)
+	}
+}
+
+// Without one it ends as review does: when the time is up, and at once for
+// what no wait will change.
+func TestDeskReviewWaitEnds(t *testing.T) {
+	none := errors.New("no spec waits for a lock assistant on problem followed")
+	person := errors.New("not allowed: the lock assistant is an agent; people lock specs with desk_confirm")
+	for name, c := range map[string]struct {
+		wait string
+		says error
+		want bool // that it waits
+	}{
+		"the time is up": {wait: "50ms", says: none, want: true},
+		"no wait":        {wait: "0", says: none},
+		"not an agent":   {wait: "1h", says: person},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newDeskWorld(t) // without a live feed
+			w.login()
+			w.review = func(int) error { return c.says }
+			s := w.seat("review", "-problem", "followed", "-wait", c.wait)
+			if err := s.ends(); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), c.says.Error()) {
+				t.Errorf("ended with %v, want %q", err, c.says)
+			}
+			if n := w.count(desk.ToolReviewNext); n != 1 {
+				t.Errorf("asked %d times", n)
+			}
+			if waits := strings.HasPrefix(s.log.String(), "Waiting for a spec to attack until "); s.out.Len() > 0 || waits != c.want {
+				t.Errorf("printed %q, and said %q", s.out.String(), s.log.String())
+			}
+		})
 	}
 }
 

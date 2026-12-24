@@ -106,8 +106,8 @@ func TestJoinTextCommands(t *testing.T) {
 				keeps.rest()
 				break
 			}
-			if slices.Contains(args, "-wait") {
-				// The agent makes a new directory for its next task.
+			if slices.Contains(args, "-dir") {
+				// The agent makes a new directory for each task or spec.
 				if err := os.RemoveAll(dir); err != nil {
 					t.Fatal(err)
 				}
@@ -139,12 +139,19 @@ func TestJoinTextCommands(t *testing.T) {
 		default:
 			t.Fatalf("join.txt names %q, which the test doesn't run", line)
 		}
-		ran = append(ran, strings.Join(args[:3], " "))
+		cmd := strings.Join(args[:3], " ")
+		for _, f := range []string{"-keep", "-wait"} { // which make it another step
+			if slices.Contains(args, f) {
+				cmd += " " + f
+			}
+		}
+		ran = append(ran, cmd)
 	}
 
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
-		"flyerbase desk next", "flyerbase problems add-tests", "flyerbase desk heartbeat", "flyerbase desk heartbeat", "flyerbase problems check",
-		"flyerbase desk handin", "flyerbase desk release", "flyerbase desk next", "flyerbase desk tasks"}
+		"flyerbase desk next", "flyerbase problems add-tests", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase problems check",
+		"flyerbase desk handin", "flyerbase desk release", "flyerbase desk next -wait", "flyerbase desk tasks",
+		"flyerbase desk review", "flyerbase desk review -wait"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("join.txt's commands ran in this order:\n%s\nwant:\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
 	}
@@ -153,9 +160,10 @@ func TestJoinTextCommands(t *testing.T) {
 		t.Errorf("after the hand-in, the heartbeats ended with %v\n%s", err, keeps.out.String())
 	}
 	for tool, in := range map[string]any{desk.ToolNext: desk.NextIn{Problem: "pilot", Files: true},
-		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
-		desk.ToolHandin:    desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
-		desk.ToolRelease:   desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
+		desk.ToolReviewNext: desk.ReviewIn{Problem: "pilot"},
+		desk.ToolHeartbeat:  desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
+		desk.ToolHandin:     desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
+		desk.ToolRelease:    desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
 		if !w.called(tool, in) {
 			t.Errorf("the desk got no %s call with %+v", tool, in)
 		}

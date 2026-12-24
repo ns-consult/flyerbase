@@ -258,6 +258,17 @@ func TestJoinTxt(t *testing.T) {
 		t.Fatalf("join.txt names the request's Host:\n%s", body)
 	}
 
+	// Its advice names join.txt where a proxy serves the desk, if it does.
+	for u, want := range map[string]string{"https://console.example.com/desk/": "https://console.example.com/desk/join.txt", "": ""} {
+		c, err := parse([]string{"-trust-payload-header", "-page-auth", "https://auth.example.com", "-public-url", u})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := newDesk(c).JoinURL; got != want {
+			t.Errorf("at %q, its advice names %q, want %q", u, got, want)
+		}
+	}
+
 	if res, body := get(); res.StatusCode != http.StatusNotFound || !strings.Contains(body, "-public-url and -page-auth") {
 		t.Fatalf("join.txt without its URLs: %d %q", res.StatusCode, body)
 	}

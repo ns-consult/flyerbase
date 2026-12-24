@@ -127,7 +127,11 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		but = fmt.Sprintf(" but the %d you skipped", skipped)
 	}
 	if mine > 0 {
-		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", ErrNoReview, problemID, but, mine)
+		wait := fmt.Sprintf("%d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", mine)
+		if mine == 1 {
+			wait = "1 waits, but you drafted it, act for its writer, planned its task or run its writer's model family"
+		}
+		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s", ErrNoReview, problemID, but, wait)
 	}
 	return Review{}, fmt.Errorf("%w on problem %s%s", ErrNoReview, problemID, but)
 }
@@ -380,11 +384,11 @@ func (r Review) Render() string {
 
 // ReviewThen is what a lock assistant does with a review.
 const ReviewThen = `You are the lock assistant for this spec: break its tests before a person locks them.
-1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. Try a hard-coded answer, a special case for the tests' inputs and a stub. If the review gives fakes written for an earlier version of the spec, put those in your attack first, and if one still passes, you need no new ones. The checker itself catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. An attack holds 1 to 6 fakes.
+1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. First try what a coding agent might hand in without meaning to cheat, such as a fix that does what the tests show and no more. Then try a hard-coded answer, a special case for the tests' inputs and a stub. If the review gives fakes written for an earlier version of the spec, put those in your attack first, and if one still passes, you need no new ones. The checker itself catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. An attack holds 1 to 6 fakes.
 2. If you can, check each one: put the spec file and its tests in a directory and run flyerbase problems check -spec DIR/task.yaml -patch FAKE.diff. A fake that passes means the tests can be gamed: that is a finding, not a failure.
 3. Flag each test that looks weak (it checks one input, can pass by luck, or tests how rather than what) with why and a one-line fix.
 4. Rate the risk: high if a wrong hand-in that passes these tests would do real harm.
-5. Call desk_attack with the spec, your fakes, your flags, the risk and a note.`
+5. Call desk_attack with the spec, your fakes, your flags, the risk and a note, also if the tests caught every fake: until somebody has attacked a spec, nobody can lock it. Say in the note which fakes passed, and for each whether an agent might write it in good faith or only to cheat.`
 
 func familyText(f string) string {
 	if f == "" {
