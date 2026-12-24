@@ -955,14 +955,15 @@ func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 }
 
 // whoAttacks says how to get an attack on a spec: from whose agent, and on
-// which model, as far as the spec says who wrote it.
+// which model, as far as the spec says who wrote it. A screen may show it
+// once for several tasks, so it doesn't speak of one spec.
 func whoAttacks(spec dataapi.Doc) string {
-	who, model := "Have one of your agents attack it", ""
+	who, model := "Have one of your agents attack the tests", ""
 	if str(spec.Data, "writer") != "" {
-		who = "Have someone other than its writer send an agent to attack it"
+		who = "Have someone other than the writer send an agent to attack the tests"
 	}
 	if f := problems.ModelFamily(str(spec.Data, "model")); f != "" {
-		model = ", one whose model isn't from " + f
+		model = ", on a model that isn't from " + problems.FamilyName(f)
 	}
-	return fmt.Sprintf("%s%s: flyerbase desk review -problem %s hands it the spec, as desk_review_next does.", who, model, str(spec.Data, "problem"))
+	return fmt.Sprintf("%s%s: flyerbase desk review -problem %s hands out one spec at a time, as desk_review_next does.", who, model, str(spec.Data, "problem"))
 }

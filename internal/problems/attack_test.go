@@ -43,6 +43,21 @@ func TestModelFamily(t *testing.T) {
 	}
 }
 
+// Every family has a name to show people, and one that isn't known shows as
+// it is.
+func TestFamilyName(t *testing.T) {
+	for f := range familyWords {
+		if name := familyNames[f]; !strings.EqualFold(name, f) {
+			t.Errorf("the name of %s is %q", f, name)
+		}
+	}
+	for f, want := range map[string]string{"anthropic": "Anthropic", "openai": "OpenAI", "other": "other", "": ""} {
+		if got := FamilyName(f); got != want {
+			t.Errorf("FamilyName(%q) = %q, want %q", f, got, want)
+		}
+	}
+}
+
 func goodAttack() Attack {
 	return Attack{
 		Fakes: []AttackFake{{Name: "stub", Kind: FakeStub, Patch: "diff --git a/x b/x\n"}},

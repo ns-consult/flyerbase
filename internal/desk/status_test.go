@@ -707,7 +707,7 @@ func TestStatusNeedsAnAttack(t *testing.T) {
 	needs("t2", "")
 	after("s-t2", 15*time.Minute)
 	if a := needs("t2", NeedsAttack); a.Detail != "No agent has tried to cheat the tests of its newest spec, s-t2, yet. The checker writes the card that a lock needs once one has." ||
-		a.Fix != "Have one of your agents attack it: flyerbase desk review -problem p1 hands it the spec, as desk_review_next does." {
+		a.Fix != "Have one of your agents attack the tests: flyerbase desk review -problem p1 hands out one spec at a time, as desk_review_next does." {
 		t.Fatalf("t2 says %+v", a)
 	}
 	needs("t4", NeedsLock) // it has a card, though no attack
@@ -735,12 +735,12 @@ func TestStatusNeedsAnAttack(t *testing.T) {
 // The board says who can attack a spec: not its writer's agents, and none on
 // a model of the family that wrote it, as far as the spec says.
 func TestWhoAttacks(t *testing.T) {
-	const how = ": flyerbase desk review -problem roadmap hands it the spec, as desk_review_next does."
+	const how = ": flyerbase desk review -problem roadmap hands out one spec at a time, as desk_review_next does."
 	for _, c := range []struct{ writer, model, want string }{
-		{"", "house-1", "Have one of your agents attack it"},
-		{"", "roadmap-planner-claude-1", "Have one of your agents attack it, one whose model isn't from anthropic"},
-		{"alice", "", "Have someone other than its writer send an agent to attack it"},
-		{"alice", "gpt-5.1", "Have someone other than its writer send an agent to attack it, one whose model isn't from openai"},
+		{"", "house-1", "Have one of your agents attack the tests"},
+		{"", "roadmap-planner-claude-1", "Have one of your agents attack the tests, on a model that isn't from Anthropic"},
+		{"alice", "", "Have someone other than the writer send an agent to attack the tests"},
+		{"alice", "gpt-5.1", "Have someone other than the writer send an agent to attack the tests, on a model that isn't from OpenAI"},
 	} {
 		spec := dataapi.Doc{Path: "specs/s1", Data: map[string]any{"problem": "roadmap", "writer": c.writer, "model": c.model}}
 		if got := whoAttacks(spec); got != c.want+how {

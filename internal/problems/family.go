@@ -22,6 +22,20 @@ var familyWords = map[string][]string{
 	"zhipu":     {"glm", "chatglm"},
 }
 
+// familyNames are the families as people write them.
+var familyNames = map[string]string{
+	"anthropic": "Anthropic",
+	"openai":    "OpenAI",
+	"google":    "Google",
+	"meta":      "Meta",
+	"mistral":   "Mistral",
+	"xai":       "xAI",
+	"deepseek":  "DeepSeek",
+	"alibaba":   "Alibaba",
+	"moonshot":  "Moonshot",
+	"zhipu":     "Zhipu",
+}
+
 // ModelFamily is the family of the model a revision names, such as
 // anthropic for claude-sonnet-5 or openai for gpt-5.1-codex: the family of
 // the words in it that name a model or its vendor, where a word may run on
@@ -43,6 +57,9 @@ func ModelFamily(revision string) string {
 	}
 	return family
 }
+
+// FamilyName is a model family as people write it: OpenAI for openai.
+func FamilyName(family string) string { return firstOf(familyNames[family], family) }
 
 func familyOfWord(w string) string {
 	for f, names := range familyWords {
