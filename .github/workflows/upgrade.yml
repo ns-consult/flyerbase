@@ -3,8 +3,9 @@ name: upgrade
 # Upgrade test (#332, hack/upgrade.sh): install the older version on kind,
 # write known data, helm upgrade in place to the commit under test, and check
 # every write survived. Pull requests upgrade from their base; the nightly
-# run upgrades from the latest release tag, or from main a week ago until
-# there are tags, to catch changes that only break across several commits.
+# run upgrades from the latest release tag, or until there are tags from main
+# a week ago (at the earliest, from the version this test came with), to
+# catch changes that only break across several commits.
 on:
   pull_request:
     paths:
@@ -63,7 +64,12 @@ jobs:
           if [ -n "$INPUT" ]; then from=$INPUT
           elif [ -n "$BASE" ]; then from=$BASE
           elif tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null); then from=$tag
-          else from=$(git rev-list -1 --before='7 days ago' HEAD)
+          else
+            # Versions before the one that came with this test may lack what
+            # it needs, such as the chart.
+            first=$(git log --diff-filter=A --format=%H -- hack/upgrade.sh | tail -1)
+            from=$(git rev-list -1 --before='7 days ago' HEAD)
+            if [ -z "$from" ] || ! git merge-base --is-ancestor "$first" "$from"; then from=$first; fi
           fi
           echo "ref=$from" >> "$GITHUB_OUTPUT"
           echo "Upgrading from \`$from\` ($(git rev-parse --short "$from^{commit}")) to \`$(git rev-parse --short HEAD)\`" >> "$GITHUB_STEP_SUMMARY"
