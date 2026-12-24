@@ -269,7 +269,7 @@ func TestCheckFailsWithoutAFix(t *testing.T) {
 	if v.Passed || mp.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing" || !gate(t, v, GateKeepPassing).Passed {
 		t.Fatalf("verdict %+v", v)
 	}
-	if r := v.Tests[0]; r.Result != "fail" || !strings.Contains(r.Output, "Add(1, 2) = -1, want 3") {
+	if r := v.Tests[0]; r.Result != "fail" || !strings.Contains(r.Output, "Add(1, 2) = -1, want 3") || !strings.Contains(r.Output, "--- FAIL: TestAdd") {
 		t.Errorf("TestAdd %+v", r)
 	}
 	if !strings.Contains(mp.Detail, "./calc TestAdd failed") {

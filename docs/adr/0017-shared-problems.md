@@ -62,10 +62,11 @@ decide whether a hand-in counts.
   passed and everything else to keep passing. The hand-in's code runs in the
   same process as the tests, so the checker then runs them again with each
   made to fail: a result that isn't a failure came from the hand-in, and
-  fails it. The verdict names the base, the patch, the spec and every locked
-  test by hash, so anyone can run the check again. Checks the platform runs
-  itself go in the code sandbox ([ADR-0012](0012-agent-sandbox.md)), each run
-  of the tests in a fresh pod, with holdout tests contributors never see.
+  fails it. So does a test that skips with the hand-in and runs without it.
+  The verdict names the base, the patch, the spec and every locked test by
+  hash, so anyone can run the check again. Checks the platform runs itself go
+  in the code sandbox ([ADR-0012](0012-agent-sandbox.md)), each run of the
+  tests in a fresh pod, with holdout tests contributors never see.
   Later gates (a policy gate, a reject-only reviewer from another model
   family, sampled human review, the merge queue) can only add rejections. A
   person who reviews a hand-in's pull request rejects it at the desk: its

@@ -132,6 +132,9 @@ func parseGoTest(r io.Reader, m *marks) (*goTestRun, error) {
 				t.mark = w
 				continue
 			}
+			if m != nil && strings.HasPrefix(strings.TrimLeft(e.Output, " "), "--- FAIL: ") {
+				continue // every test fails in such a run
+			}
 			t.output.add(e.Output)
 		case "pass", "fail", "skip":
 			t.result, t.elapsed = e.Action, e.Elapsed
@@ -167,6 +170,20 @@ func (p *pkgRun) otherFailures(except map[string]bool) []string {
 			out = append(out, name)
 		}
 	}
+	return out
+}
+
+// skipped lists, sorted, the tests and subtests that skipped.
+func (p *pkgRun) skipped() []string {
+	var out []string
+	if p != nil {
+		for name, t := range p.tests {
+			if t.result == "skip" {
+				out = append(out, name)
+			}
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 

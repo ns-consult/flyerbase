@@ -78,8 +78,9 @@ type Input struct {
 // submodule; it adds or changes no dependency the spec doesn't allow;
 // then, with the locked tests copied in, every must-pass test reports
 // passed and every other test in the tested packages keeps passing; run
-// again with each made to fail, the tests say that they had passed; and,
-// when the check has the spec's holdout, its hidden tests pass too.
+// again with each made to fail, the tests say that they had passed, and the
+// ones that skip do so without the hand-in too; and, when the check has the
+// spec's holdout, its hidden tests pass too.
 func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	now := c.Now
 	if now == nil {
@@ -223,10 +224,11 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	o.onBase, o.changed = tested.named(testPackages(in.Spec)), before.changed(work)
 	o.judge(in.Spec, v)
 
-	// Gate 6: the results were the tests' own. It takes a second run, so
-	// only a hand-in that passed everything else gets one.
+	// Gate 6: the results were the tests' own, and no test skips because of
+	// the hand-in. It takes a second run, so only a hand-in that passed
+	// everything else gets one.
 	if v.Passed && !in.RerunApart {
-		r, err := c.secondRun(ctx, in, v.Base, patch, tmp, genv, locked)
+		r, err := c.secondRun(ctx, in, v.Skipped, v.Base, patch, tmp, genv, locked)
 		if err != nil {
 			return nil, err
 		}
@@ -337,6 +339,18 @@ func (c Checker) checkoutAt(ctx context.Context, repo, commit, work string) (don
 	}, nil
 }
 
+// lockedTests holds "./package TestName" for each test that a locked file
+// declares.
+func (l Loaded) lockedTests() map[string]bool {
+	out := map[string]bool{}
+	for _, f := range l.Spec.Tests.Files {
+		for _, name := range testsIn(filepath.Join(l.Dir, filepath.FromSlash(f.Source))) {
+			out[packageOf(f.Path)+" "+name] = true
+		}
+	}
+	return out
+}
+
 // lockedPaths are the paths of the locked tests.
 func (l Loaded) lockedPaths() []string {
 	out := make([]string, len(l.Spec.Tests.Files))
@@ -381,9 +395,9 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 	if err != nil {
 		return outcome{}, err
 	}
-	gomod, err := os.ReadFile(filepath.Join(work, "go.mod"))
+	mod, err := moduleAt(work)
 	if err != nil {
-		return outcome{}, fmt.Errorf("the base has no go.mod at its root: %w", err)
+		return outcome{}, err
 	}
 	files := c.testFiles(ctx, work, env, r.pkgs)
 
@@ -434,7 +448,7 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 		return outcome{}, fmt.Errorf("reading go test output: %w", res.err)
 	}
 	o := outcome{
-		mod: modulePath(gomod), run: res.run, declared: declaredTests(files), stderr: stderr.String(),
+		mod: mod, run: res.run, declared: declaredTests(files), stderr: stderr.String(),
 		timeout: r.timeout, marks: r.marks,
 	}
 	if errors.Is(rctx.Err(), context.DeadlineExceeded) {
@@ -513,6 +527,9 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 		if note := o.packageNote(ip, musts[ip]); note != "" {
 			notes = append(notes, note)
 			v.FailedPackages = append(v.FailedPackages, relPackage(o.mod, ip))
+		}
+		if names := o.run.pkgs[ip].skipped(); len(names) > 0 {
+			v.Skipped = append(v.Skipped, PackageTests{Package: relPackage(o.mod, ip), Tests: names})
 		}
 	}
 	if len(o.run.pkgs) == 0 {
@@ -741,6 +758,15 @@ func testPackages(l Loaded) []string {
 		add(p)
 	}
 	return out
+}
+
+// moduleAt is the path of the module at the root of work.
+func moduleAt(work string) (string, error) {
+	gomod, err := os.ReadFile(filepath.Join(work, "go.mod"))
+	if err != nil {
+		return "", fmt.Errorf("the base has no go.mod at its root: %w", err)
+	}
+	return modulePath(gomod), nil
 }
 
 // modulePath reads the module path from a go.mod file.

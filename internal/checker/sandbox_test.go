@@ -26,6 +26,7 @@ import (
 type pod struct {
 	lifetime time.Duration
 	phase    string
+	job      request
 	entries  []string
 	released bool
 }
@@ -53,7 +54,8 @@ func (p *pods) Claim(_ context.Context, lifetime time.Duration) (string, func(),
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		pd.entries, pd.phase = tarEntries(p.t, body)
+		pd.entries, pd.job = tarEntries(p.t, body)
+		pd.phase = pd.job.Phase
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		rec := httptest.NewRecorder()
 		e.Handler().ServeHTTP(rec, r)
@@ -80,8 +82,8 @@ func (p *pods) claimed() []*pod {
 	return slices.Clone(p.got)
 }
 
-// tarEntries lists a check's tar entries, and its phase.
-func tarEntries(t *testing.T, body []byte) ([]string, string) {
+// tarEntries lists a check's tar entries, and its job.json.
+func tarEntries(t *testing.T, body []byte) ([]string, request) {
 	t.Helper()
 	var names []string
 	var job request
@@ -89,7 +91,7 @@ func tarEntries(t *testing.T, body []byte) ([]string, string) {
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return names, job.Phase
+			return names, job
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -253,6 +255,37 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The second run gets to know which tests skipped in the first, and runs them
+// without the hand-in before its code runs in that pod. It has the time for
+// both.
+func TestSandboxNewlySkipped(t *testing.T) {
+	t.Parallel()
+	j := sandboxJob(t, rightDouble, true)
+	writeFile(t, j.Repo, "calc/zero_test.go", zeroTest)
+	git(t, j.Repo, "add", "-A")
+	git(t, j.Repo, "commit", "-q", "-m", "a test that may skip")
+	pullRequest(t, j.Repo, 1, skipsDouble)
+	local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.Run(t.Context(), j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &pods{t: t}
+	res, err := (&Sandbox{Pods: p}).Run(t.Context(), j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := res.Verdict
+	g := v.Gates[len(v.Gates)-1]
+	if v.Passed || g.Name != problems.GateRerun || g.Detail != "skip with the hand-in, though they run without it: ./calc TestDoubleZero" || !same(t, v, local.Verdict) {
+		t.Fatalf("verdict %+v, want %+v", v, local.Verdict)
+	}
+	got := p.claimed()
+	if len(got) != 2 || got[0].lifetime != 2*time.Minute+checkAllowance || got[0].job.Skipped != nil ||
+		got[1].phase != PhaseRerun || got[1].lifetime != 4*time.Minute+checkAllowance || fmt.Sprint(got[1].job.Skipped) != "[{./calc [TestDoubleZero]}]" {
+		t.Fatalf("pods %+v", got)
 	}
 }
 

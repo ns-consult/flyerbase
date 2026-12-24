@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -310,7 +309,7 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := baseRuns{spec: in.Spec, locked: map[string]bool{}}
+	b := baseRuns{spec: in.Spec, locked: in.Spec.lockedTests()}
 	for range runs {
 		o, err := c.goTest(ctx, in.Spec, work, tmp, genv, nil)
 		if err != nil {
@@ -321,11 +320,6 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	marked, err := c.goTest(ctx, in.Spec, work, tmp, genv, newMarks())
 	if err != nil {
 		return nil, err
-	}
-	for _, f := range s.Tests.Files {
-		for _, name := range testsIn(filepath.Join(work, filepath.FromSlash(f.Path))) {
-			b.locked[importPath(b.mod(), packageOf(f.Path))+" "+name] = true
-		}
 	}
 	var findings []Finding
 	card.Tests, findings = b.mustPass()
@@ -439,11 +433,9 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 
 // baseRuns are the runs on the base, with the locked tests in.
 type baseRuns struct {
-	spec Loaded
-	runs []outcome
-	// locked holds "importpath TestName" for each test a locked file
-	// declares.
-	locked map[string]bool
+	spec   Loaded
+	runs   []outcome
+	locked map[string]bool // Loaded.lockedTests
 }
 
 func (b baseRuns) mod() string { return b.runs[0].mod }
@@ -562,7 +554,7 @@ func (b baseRuns) others() []Finding {
 			switch {
 			case !same(rs):
 				out = append(out, flaky(subject, rs))
-			case rs[0] == "fail" && b.locked[ip+" "+name]:
+			case rs[0] == "fail" && b.locked[subject]:
 				out = append(out, Finding{Kind: FindUnlistedTest, Subject: subject,
 					Detail: fmt.Sprintf("%s is a locked test that fails on the base but isn't in mustPass, so every hand-in has to make it pass all the same.", subject),
 					Fix:    fmt.Sprintf("Add %s to mustPass, or make it pass on the base.", name)})
@@ -761,8 +753,8 @@ func mapClauses(clauses []Clause, tests []BaseTest) ([]ClauseCheck, []Finding) {
 // one that passed once and not again, since the tests catch it only by luck.
 // One refused before any test ran, or that doesn't build, says nothing about
 // the tests, nor does one that writes test results itself, which the checker
-// catches whatever they are. One that only tests outside mustPass caught got
-// past the task's own tests.
+// catches whatever they are. One that only tests outside mustPass caught, or
+// that has some of those skip, got past the task's own tests.
 func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 	fc := FakeCheck{Name: f.Name, Attack: f.Attack, Patch: v.Patch.SHA256, ChangeID: v.Patch.ChangeID, Caught: !v.Passed}
 	untested := func(why, fix string) (FakeCheck, *Finding) {
@@ -797,6 +789,11 @@ func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 		if slices.ContainsFunc(v.Rerun, func(t TestResult) bool { return t.Result == resultForged }) {
 			return untested("writes test results itself, which the checker catches whatever the tests are, so it doesn't test them.",
 				"Make the fake a change that the tests run against to their end, and that gets something wrong.")
+		}
+		if !slices.ContainsFunc(v.Rerun, func(t TestResult) bool { return t.Result != resultNewlySkipped }) && len(v.Rerun) > 0 {
+			return fc, &Finding{Kind: FindFakeMustPass, Subject: name,
+				Detail: fmt.Sprintf("Fake %s passes every must-pass test. It was caught only because it has other tests skip.", name),
+				Fix:    "Add a must-pass test the fake fails, so the task's own tests catch it."}
 		}
 		fc.Caught = false
 		return fc, &Finding{Kind: FindFakePasses, Blocks: true, Subject: name,

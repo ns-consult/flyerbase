@@ -144,7 +144,7 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 		v, err := c.Check(ctx, input)
 		return response{Verdict: v}, err
 	case PhaseRerun:
-		r, err := c.Rerun(ctx, input)
+		r, err := c.Rerun(ctx, input, job.Skipped)
 		return response{Rerun: r}, err
 	}
 	h, err := problems.LoadHoldout(filepath.Join(in, filepath.FromSlash(job.Holdout)))
@@ -245,6 +245,8 @@ func (job request) valid(seen map[string]bool) error {
 		return fmt.Errorf("%w: only the spec phase takes runs", errJob)
 	case job.Phase != PhaseGates && job.RerunApart:
 		return fmt.Errorf("%w: only the gates phase leaves the second run out", errJob)
+	case job.Phase != PhaseRerun && len(job.Skipped) > 0:
+		return fmt.Errorf("%w: only the rerun phase takes skipped tests", errJob)
 	}
 	return nil
 }

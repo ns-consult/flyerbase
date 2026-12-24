@@ -37,8 +37,11 @@ type Verdict struct {
 	Gates []Gate `json:"gates"`
 	// Tests are the results of the tests that must pass.
 	Tests []TestResult `json:"tests,omitempty"`
-	// Rerun are the tests that passed, and didn't when they ran a second
-	// time.
+	// Skipped are the tests that skipped the first time, a skipped subtest as
+	// TestName/subtest. They say nothing about the hand-in.
+	Skipped []PackageTests `json:"skipped,omitempty"`
+	// Rerun are the tests that failed the rerun gate: they passed, and didn't
+	// when they ran a second time, or they skip only with the hand-in.
 	Rerun []TestResult `json:"rerun,omitempty"`
 	// FailedPackages failed for some reason other than a must-pass test.
 	FailedPackages []string `json:"failedPackages,omitempty"`
@@ -95,8 +98,9 @@ type Gate struct {
 }
 
 // TestResult is one test's result: pass, fail, skip, missing (no result was
-// reported), timeout, build-failed or, when the checker made the test fail
-// and it reported something else, forged.
+// reported), timeout or build-failed. In the rerun gate it can also be
+// forged, when the checker made the test fail and it reported something else,
+// or newly-skipped, when it skips with the hand-in and runs without it.
 type TestResult struct {
 	Package string  `json:"package"`
 	Test    string  `json:"test"`

@@ -397,4 +397,7 @@ func summarize(w io.Writer, v *problems.Verdict) {
 		}
 		_, _ = fmt.Fprintf(w, "  %-13s %s\n", g.Name, line)
 	}
+	if s := v.SkippedText(); s != "" {
+		_, _ = fmt.Fprintf(w, "  %s\n", s)
+	}
 }
