@@ -1710,6 +1710,10 @@ included on a public one:
   `budget-spent` item and its fix.
 - **Where it stands** is the newest summary from one of the problem's house
   agents, in its own words, with who wrote it and when.
+- **Agents** says where each agent is: what it works on or waits for and since
+  when, or when it was last seen and after what. Its open questions stand
+  first. Whoever works on the problem answers them there, and can write to any
+  agent (`desk_say`); on a public problem anyone can read that.
 - **Needs a person** lists each task's attention entry with its fix, tasks
   that need the same thing in one row, and
   sends lock waits to the lock queue page. Where the fix is to tell an agent
@@ -1726,7 +1730,8 @@ included on a public one:
 - Pick a tile to see who holds it (person, own agent or house agent, the
   model, what it is doing and when its lease ends) and every try so far,
   with how it ended, why, and the tokens it spent. Unpicked, the
-  panel lists who is helping.
+  panel lists who is helping. A link opens a tile by its task's name:
+  `/problems/?problem=roadmap&task=merge-masks`.
 - A task whose pull request waits for its merge shows, picked, how much of the
   new code the tests run, and the
   [places to read first](#what-a-reviewer-reads-first) with links into its
@@ -1771,11 +1776,12 @@ can do nothing the tools can't, and the rules still decide every lock.
   proved (fails on main, fake fixes caught, clauses with a test), the findings
   that don't block the lock, and a tab for each test file. Lock stays off until you have opened every file, and
   the page sends exactly those files as `opened`.
-- **Wrong fixes get past its tests** marks a card that only such fixes keep
-  from being locked (`acceptable`). A new version of the tests is the better
+- **Needs a person's decision** lists the cards that only wrong fixes, which
+  get past the tests, keep from being locked (`acceptable`). A new version of the tests is the better
   answer when an agent could plausibly write one. When it is too far-fetched
   to wait for, a locker can accept it: open every wrong fix and every test
-  file, say in one sentence why it is no reason to wait, and lock. The page
+  file, say in one sentence why it is no reason to wait, and lock. The card
+  numbers these steps, and tells a visitor to sign in for them. The page
   sends the fixes as `accepted` and the sentence as `why`.
 - **Can't lock yet** shows each blocking finding with its one-line fix, the
   wrong fixes the next version has to catch, and for a test that didn't fail

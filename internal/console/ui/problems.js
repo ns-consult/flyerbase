@@ -118,10 +118,16 @@ function problemNeeds(p, o) {
       body: "It tries to break each item's tests before a person locks them. Until it runs, nothing gets ready to lock.",
       meta: "flyerbase-lock-assistant is down", href: "#/services", action: "See the services" });
   }
+  // An agent's question opens its answer box on the map.
+  const asks = (p.status.notes || []).filter((x) => x.question && !x.answered);
+  for (const x of asks) {
+    const t = (p.status.tasks || []).find((k) => k.task === x.task);
+    out.push({ kind: "task", rank: 0, title: `An agent asks${t ? " about " + (t.title || t.task) : ""}`, body: x.text, meta: title, href: problemHref(p) + "#q-" + encodeURIComponent(x.id), action: "Answer it" });
+  }
   // Items that need the same thing share one entry.
   const same = new Map();
   for (const t of p.status.tasks || []) {
-    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.reason !== "no-spec");
+    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.reason !== "no-spec" && (x.reason !== "question" || !asks.some((q) => q.id === x.note)));
     if (!a || (a.reason === "attack-waiting" && w.assistantDown)) continue;
     const key = a.reason + "\n" + (a.fix || "");
     same.set(key, [...(same.get(key) || []), { t, a }]);

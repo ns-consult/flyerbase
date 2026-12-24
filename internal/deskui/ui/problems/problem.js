@@ -11,6 +11,7 @@ const seen = new Map();
 // follows, its last word on each task, and the moves to tell of.
 let live = false, stopFeed = null, following = "", feed = null, moves = [];
 let checking = null; // what the checker is on, by the feed
+let feedRest = ""; // the feed's last word on everything else
 // Moves just heard of: desk_status may still trail the feed by a moment.
 const heard = new Map();
 const TRAIL = 8000, SHOWN = 6;
@@ -32,6 +33,7 @@ const reasonText = {
   "spec-seems-wrong": "The spec seems wrong", "too-big": "Too big for one task", "needs-other-task": "Needs another task first",
   "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
+  question: "An agent asks",
 };
 
 // The checks a hand-in goes through, by the checker's names for them.
@@ -60,7 +62,9 @@ function who(h) {
 // its name alone doesn't tell whose it is.
 function shared(id) {
   const kin = id.split(":").slice(0, 2).join(":") + ":";
-  return (status ? status.tasks : []).some((t) => [t.holder, ...(t.attempts || [])].some((h) => h && h.agent && h.agent.startsWith(kin) && h.agent !== id));
+  const other = (h) => h && h.agent && h.agent.startsWith(kin) && h.agent !== id;
+  return (status ? status.tasks : []).some((t) => [t.holder, ...(t.attempts || [])].some(other))
+    || (status ? [...(status.agents || []), ...(status.notes || [])] : []).some(other);
 }
 
 // A try's end in words. One that was handed in is judged by its verdict,
@@ -176,13 +180,13 @@ function bar(s) {
 function needsBox(s) {
   // Tasks that need the same thing from a person share a row.
   const rows = new Map();
-  for (const t of s.tasks) for (const a of forPerson(t)) {
+  for (const t of s.tasks) for (const a of forPerson(t).filter((x) => !asked(s, x))) {
     const key = a.reason + "\n" + (a.fix || "");
     rows.set(key, [...(rows.get(key) || []), { t, a }]);
   }
   const list = [...rows.values()];
   const open = (t) => { picked = t.task; render(); };
-  const whole = (s.attention || []).map((a) => el("div", { class: "need whole" },
+  const whole = (s.attention || []).filter((a) => !asked(s, a)).map((a) => el("div", { class: "need whole" },
     el("span", { class: "glyph", "aria-hidden": "true", text: "$" }),
     el("div", {}, el("b", { text: `The whole problem: ${reasonText[a.reason] || a.reason}` }), el("div", { text: a.detail }),
       a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
@@ -321,10 +325,11 @@ function overlay() {
 // it at once and then reads the rest from desk_status.
 function onFeed(f) {
   const was = feed, tasks = f.tasks || {}, fresh = [];
-  feed = tasks; checking = f.checking || null;
+  const { checking: on, ...rest } = f, all = JSON.stringify(rest), same = all === feedRest;
+  feed = tasks; checking = on || null; feedAgents = f.agents || null; feedRest = all;
   if (status) status.checking = checking;
-  // Only the checker got further: no task has more to tell.
-  if (was && JSON.stringify(was) === JSON.stringify(tasks)) { render(); return; }
+  // Only the checker got further: desk_status has no more to tell.
+  if (was && same) { render(); return; }
   const known = new Set(status ? status.tasks.map((t) => t.task) : []);
   for (const [task, t] of Object.entries(tasks)) {
     const old = was ? was[task] : null;
@@ -361,7 +366,7 @@ function followFeed() {
   const want = status && status.live && document.visibilityState === "visible" ? problem : "";
   if (want === following) return;
   if (stopFeed) stopFeed();
-  stopFeed = null; following = want; live = false; feed = null; moves = []; heard.clear();
+  stopFeed = null; following = want; live = false; feed = null; feedAgents = null; moves = []; heard.clear();
   if (want) stopFeed = follow(status.live, onFeed, (on) => { if (on !== live) { live = on; render(); } });
 }
 
@@ -535,6 +540,7 @@ function render() {
   draw();
   const box = keep && document.querySelector(`[data-keep="${CSS.escape(keep)}"]`);
   if (box && !box.disabled) { box.focus({ preventScroll: true }); box.setSelectionRange(from, to); }
+  showAsked();
 }
 
 function draw() {
@@ -554,6 +560,7 @@ function draw() {
     s ? bar(s) : null,
     s ? said(s) : null,
     s ? outlook(s) : null,
+    s ? agentsBox(s) : null,
     s ? needsBox(s) : null,
     s && following && live !== null ? movesBox(s) : s && s.checking ? checkerCard(s) : null,
     s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
@@ -587,6 +594,8 @@ async function start() {
 addEventListener("DOMContentLoaded", async () => {
   page.start = start;
   await loadConfig();
+  // A link can open one task: ?problem=…&task=….
+  picked = new URLSearchParams(location.search).get("task") || "";
   await start();
   // Without the live feed, read the status again every few seconds. With
   // it, only now and then, for what no move tells: tokens and what agents say.

@@ -97,6 +97,8 @@ function renderWho() {
     box.replaceChildren(el("span", { text: "Viewing as a guest." }), el("a", { class: "btn", href: config.siteAuth + "/login?return=" + back, text: "Sign in" }));
     return;
   }
+  // Not under someone's pasting: a live page draws itself again at any time.
+  if (box.querySelector("input:focus")) return;
   const paste = el("input", { type: "password", placeholder: "or paste your Flyerbase token", "aria-label": "Flyerbase token", autocomplete: "off" });
   paste.addEventListener("change", () => { if (paste.value.trim()) { sessionStorage.setItem(TOKEN, paste.value.trim()); page.start(); } });
   const g = el("div", { id: "gsi" });

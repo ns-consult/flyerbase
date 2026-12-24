@@ -16,7 +16,7 @@ let live = false, stopFeed = null, following = "", tasksHeard = "";
 page.signedIn = () => tools.has("desk_confirm") ? "Signed in. You can lock specs." : "Signed in with a token that can't lock (an agent's?).";
 
 // What the page shows for each queue state, in the queue's order.
-const stateLabel = { ready: "ready", "read-first": "read first", blocked: "can't lock yet", unchecked: "not checked yet" };
+const stateLabel = { ready: "ready", "read-first": "read first", gap: "to decide on", blocked: "can't lock yet", unchecked: "not checked yet" };
 
 function cardsIn(state) { return (queue ? queue.cards : []).filter((c) => c.state === state); }
 const canLock = () => tools.has("desk_confirm");
@@ -135,6 +135,13 @@ const findingText = {
   "unmapped-test": "a test checks no clause", "family-unknown": "model family not known", "assistant-flag": "a lock assistant's doubt",
 };
 
+// reasonsBox says why a spec is risky. A lock assistant's own verdict on the
+// tests is among them. What each one flagged has its own rows in notesBox.
+function reasonsBox(b) {
+  const rs = (b.risk && b.risk.reasons || []).filter((r) => !/^lock assistant \S+ flagged /.test(r));
+  return rs.length ? el("ul", {}, rs.map((r) => el("li", { text: named(r).replace(/^lock assistant/, "Lock assistant") }))) : null;
+}
+
 // findingRow is one finding with its fix.
 function findingRow(f) {
   return el("div", { class: "finding" },
@@ -186,12 +193,12 @@ function gapBox(c) {
   const v = views.get(c.card);
   if (!v) view(c.card).then(render).catch(() => {});
   const gaps = once(c.acceptable, (g) => g.patch), n = gaps.length;
-  const head = (btn) => el("div", { class: "cardhead" },
+  const head = () => el("div", { class: "cardhead" },
     el("div", {}, el("h2", { text: c.taskTitle || c.task }), el("div", { class: "chips" },
       el("span", { class: "chip warn", text: `${n} wrong fix${n > 1 ? "es get" : " gets"} past its tests` }),
       c.risk ? el("span", { class: "chip" + (c.risk === "low" ? "" : " high"), text: c.risk + " risk" }) : null,
-      c.yours ? el("span", { class: "chip yours", text: "You wrote this; someone else locks it" }) : null)), btn);
-  if (!v) return el("section", { class: "card gap" }, head(null), el("p", { class: "muted", text: "Reading the card…" }));
+      c.yours ? el("span", { class: "chip yours", text: "You wrote this; someone else locks it" }) : null)));
+  if (!v) return el("section", { class: "card gap" }, head(), el("p", { class: "muted", text: "Reading the card…" }));
 
   const files = fileItems(v), patches = fixItems(v);
   const fixes = gaps.map((g) => patches.find((p) => p.key === g.patch)).filter(Boolean);
@@ -201,29 +208,35 @@ function gapBox(c) {
   const why = () => (whys.get(c.card) || "").trim();
   const btn = mine && !hidden ? el("button", { class: "btn pri", type: "button",
     onclick: () => confirm([{ card: c.card, cardHash: v.hash, opened: files.map((f) => f.key), accepted: gaps.map((g) => g.patch), why: why() }]) }) : null;
+  const hint = el("span", { class: "hint" });
   // The button follows the reason as it is typed, without drawing the page
   // again under the cursor.
   const ready = () => {
     if (!btn) return;
     btn.disabled = busy || left > 0 || !why();
     btn.textContent = left ? `Open ${left} more to lock` : why() ? "Accept and lock" : "Say why to lock";
+    hint.textContent = left ? "The desk refuses this lock until you have opened every wrong fix and every test file." : "";
+    hint.hidden = !left;
   };
   ready();
   const b = v.body || {};
-  return el("section", { class: "card gap" }, head(btn),
+  // What is left to do, as numbered steps down to the button.
+  const step = (k, title, items, seen) => el("b", { class: "gapstep" }, mine && !hidden ? `${k}. ` : "", title,
+    mine && !hidden && seen ? el("span", { class: "muted", text: ` · ${items.filter((f) => seen.has(f.key)).length} of ${items.length} opened` }) : null);
+  return el("section", { class: "card gap" }, head(),
     b.objective ? el("p", { text: b.objective }) : null,
-    el("p", { text: `An agent could hand in ${n > 1 ? "one of these wrong fixes" : "this wrong fix"} and pass. If one could plausibly write it, a new version of the tests is the better answer. If it is too far-fetched to wait for, a person can accept it here, on the record.` }),
-    facts(b), notesBox(b), earlierLine(c), recordsBox(v),
-    el("b", { text: n > 1 ? "The wrong fixes" : "The wrong fix" }),
-    fixes.map((f) => el("span", { class: "muted", text: f.label + (kindLabel[f.kind] ? ": " + kindLabel[f.kind] : "") })),
+    reasonsBox(b), facts(b), notesBox(b), earlierLine(c), recordsBox(v),
+    step(1, mine && !hidden ? (n > 1 ? "Open each wrong fix" : "Open the wrong fix") : n > 1 ? "The wrong fixes" : "The wrong fix", fixes, seenFixes),
+    fixes.filter((f) => kindLabel[f.kind]).map((f) => el("span", { class: "muted", text: `${f.label} ${kindLabel[f.kind]}.` })),
     tabs(c.card, "Wrong fixes", fixes, mine ? seenFixes : null, (k) => remember(fixesRead, c.card, k)),
     hidden ? el("p", { class: "hint", text: `${hidden} of ${n} can't be shown to you, so you can't accept ${n > 1 ? "them" : "it"} here.` }) : null,
-    el("b", { text: "The tests" }),
+    step(2, mine && !hidden ? (files.length > 1 ? "Open each test file" : "Open the test file") : "The tests", files, seenFiles),
     tabs(c.card, "Test files", files, mine ? seenFiles : null, (k) => remember(opened, c.card, k)),
-    btn ? el("label", {}, el("b", { text: "Why is it fine to lock anyway?" }),
-      el("textarea", { rows: 2, maxlength: 300, placeholder: "One sentence, kept with the lock", disabled: busy, text: whys.get(c.card) || "",
+    btn ? el("label", {}, step(3, "Why is it fine to lock anyway?"),
+      el("textarea", { rows: 3, maxlength: 1000, placeholder: "Write or paste your reason here. It is kept with the lock.", disabled: busy, text: whys.get(c.card) || "",
         oninput: (e) => { whys.set(c.card, e.target.value); ready(); } })) : null,
-    btn && left ? el("p", { class: "hint", text: "The desk refuses this lock until you have opened every wrong fix and every test file." }) : null);
+    btn ? el("div", { class: "chips" }, btn, hint) : null,
+    canLock() ? null : el("p", { class: "banner info", text: "To accept this, sign in at the top right. A box for your reason and the lock button then show here." }));
 }
 
 function readFirstBox(c) {
@@ -246,7 +259,7 @@ function readFirstBox(c) {
   }
   const b = v.body || {};
   box.append(...[
-    (b.risk && b.risk.reasons || []).length ? el("ul", {}, b.risk.reasons.map((r) => el("li", { text: r }))) : null,
+    reasonsBox(b),
     b.objective ? el("p", { text: b.objective }) : null,
     facts(b),
     notesBox(b),
@@ -306,7 +319,9 @@ function render() {
   const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); reset(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const title = (problems.find((p) => p.id === problem) || {}).title || problem;
-  const counts = ["ready", "read-first", "blocked", "unchecked"].map((s) => [s, cardsIn(s).length]);
+  const gaps = (queue ? queue.cards : []).filter(hasGap);
+  const counts = ["ready", "read-first", "blocked", "unchecked"].map((s) => [s, cardsIn(s).length - (s === "blocked" ? gaps.length : 0)]);
+  counts.splice(2, 0, ["gap", gaps.length]);
   main.replaceChildren(...[
     el("div", {}, el("span", { class: "muted", text: title }), " ", pick),
     el("h1", { text: "Tests to lock" }),
@@ -319,7 +334,9 @@ function render() {
     queue && !queue.cards.length ? el("div", { class: "banner info", text: "Nothing is waiting for a lock." }) : null,
     canLock() && queue && queue.cards.some((c) => c.state === "ready" || c.state === "read-first") ?
       el("label", { class: "muted" }, "A note on each lock (optional)", el("textarea", { rows: 1, maxlength: 200, text: note, oninput: (e) => { note = e.target.value; } })) : null,
-    readyBox(), cardsIn("read-first").map(readFirstBox), (queue ? queue.cards : []).filter(hasGap).map(gapBox), blockedBox(), uncheckedBox()].flat().filter((x) => x != null && x !== false));
+    readyBox(), cardsIn("read-first").map(readFirstBox), gaps.length ? el("div", {}, el("h2", { text: "Needs a person's decision" }),
+      el("p", { class: "intro", text: "Wrong fixes get past these tests, so an agent could hand one in and pass. If one could plausibly write it, leave the card: a new version of the tests is the better answer. If it is too far-fetched to wait for, accept it below, with your reason on the record." })) : null,
+    gaps.map(gapBox), blockedBox(), uncheckedBox()].flat().filter((x) => x != null && x !== false));
 }
 
 function reset() { queue = null; done = ""; error = ""; views.clear(); }

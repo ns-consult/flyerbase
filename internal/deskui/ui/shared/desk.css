@@ -35,7 +35,7 @@ select { font: inherit; padding: 6px 9px; border-radius: 7px; border: 1px solid 
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; display: flex; gap: 8px; align-items: center; }
 .stat b { font-size: 18px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.d-ready { background: var(--ok); } .d-read-first { background: var(--bad); } .d-blocked { background: #f79009; } .d-unchecked { background: #98a2b3; }
+.d-ready { background: var(--ok); } .d-read-first { background: var(--bad); } .d-gap { background: var(--accent); } .d-blocked { background: #f79009; } .d-unchecked { background: #98a2b3; }
 .row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 6px; border-top: 1px solid #f2f4f7; border-radius: 6px; transition: background-color .6s; }
 .row .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row .meta { flex: none; font-size: 12px; color: var(--muted); text-align: right; }
@@ -163,6 +163,18 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .bbar .b-end { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--bad); }
 .need .link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); text-align: left; cursor: pointer; }
 .need .link:hover { text-decoration: underline; }
+/* where each agent is, and what it asks */
+.agents { display: flex; flex-direction: column; gap: 12px; }
+.agentrow { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid #f2f4f7; }
+.agenthead { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; line-height: 1.5; }
+.agenthead .dot { margin-top: 7px; }
+.agenthead .dot.on { animation: breathe 2s ease-in-out infinite; }
+.agentrow > :not(.agenthead) { margin-left: 18px; }
+.question { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px; background: #fffaeb; }
+.note { border-left: 3px solid #e4e7ec; padding-left: 10px; font-size: 13.5px; }
+.said { white-space: pre-wrap; overflow-wrap: anywhere; }
+@keyframes breathe { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .agenthead .dot.on { animation: none; } }
 /* a line to give an agent */
 .tell { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 .tell code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.5px; background: #fff; color: var(--ink); border: 1px solid #e4e7ec; border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; min-width: 0; }
