@@ -180,6 +180,13 @@ func (p Problem) validate() error {
 	return nil
 }
 
+// The job that keeps such a branch has two more next to it (issue #669): what it is
+// about to put there, while the CI tests that, and what the next release brings.
+const (
+	NextSuffix    = "-next"
+	ReleaseSuffix = "-release"
+)
+
 // CheckBranch checks the name of the branch that a problem's hand-ins collect
 // on: git takes it, and it reads as nothing but a name, since the desk writes
 // it into its instructions to an agent.
@@ -194,6 +201,11 @@ func CheckBranch(name string) error {
 	}
 	if name == "main" || name == "master" {
 		return fmt.Errorf("leave it out for the main branch: %s is where a release takes what collects on this one", name)
+	}
+	for _, s := range []string{NextSuffix, ReleaseSuffix} {
+		if strings.HasSuffix(name, s) {
+			return fmt.Errorf("%q could be a branch that belongs to another one, %s: the job that keeps that writes to it", name, strings.TrimSuffix(name, s))
+		}
 	}
 	return nil
 }

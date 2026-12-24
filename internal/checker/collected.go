@@ -117,6 +117,7 @@ func (w *Worker) collected(ctx context.Context, d *desk.Desk, problem, branch st
 
 	news := b.unread == nil
 	if news {
+		b.changes = append(b.changes, w.still(ctx, b, passed, stuck)...)
 		if news, err = b.note(ctx, d, problem, was, stuck); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "what is on the branch isn't written down", "problem", problem, "branch", branch, "err", err)
 		}
@@ -174,6 +175,36 @@ func (b branches) leftOut(h desk.Passed) *beta.Out {
 
 func names(c beta.Change, h desk.Passed) bool {
 	return c.Handin == path.Base(h.Handin.Path) && c.Head == str(h.Verdict.Data, "head")
+}
+
+// still are the changes that the main branch took back and that the problem's branch
+// has all the same, for as long as it is built on a commit from before that. The next
+// try would start from what didn't hold, so their tasks wait until it isn't there. A
+// task that it can't tell this of is stuck.
+func (w *Worker) still(ctx context.Context, b branches, passed []desk.Passed, stuck map[string]bool) []beta.Change {
+	var out []beta.Change
+	for _, h := range passed {
+		task, id := path.Base(h.Task.Path), path.Base(h.Handin.Path)
+		if b.into == "" || stuck[task] {
+			continue
+		}
+		l, err := w.landed(ctx, b, h)
+		if err == nil && (l == nil || l.Revert == nil || l.Revert.Changes > 1 && h.Rejected == nil) {
+			continue
+		}
+		var at *Landing
+		if err == nil {
+			at, err = w.cached(h.Handin.Path+" on "+b.name, b.into, func() (*Landing, error) { return w.Repo.Stands(ctx, l.Commit, b.into) })
+		}
+		switch {
+		case err != nil:
+			stuck[task] = true
+			w.log().WarnContext(ctx, "can't tell whether reverted work is still on the branch", "handin", h.Handin.Path, "branch", b.name, "err", err)
+		case at != nil && at.Revert == nil:
+			out = append(out, beta.Change{Task: task, Handin: id, Head: b.works[id].Head})
+		}
+	}
+	return out
 }
 
 // note writes down what is on the branch, in place of was, and reports whether
@@ -236,7 +267,10 @@ func (w *Worker) follow(ctx context.Context, b branches, was *desk.Branch, passe
 			return false, err
 		}
 	}
-	came := slices.ContainsFunc(passed, func(h desk.Passed) bool { return was.Has(path.Base(h.Handin.Path)) })
+	came := slices.ContainsFunc(passed, func(h desk.Passed) bool {
+		// One that was reverted is there only until the branch is built anew.
+		return was.Has(path.Base(h.Handin.Path)) && (h.Rejected == nil || h.Rejected.Commit == "")
+	})
 
 	var writes []dataapi.BatchWrite
 	note := []any{"task", task.Path, "branch", b.name, "commit", b.commit}

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"path"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/beta"
@@ -112,17 +110,6 @@ func (w *Worker) conflicting(ctx context.Context, h desk.Passed, before string) 
 }
 
 // conflictsIn says in which files a pull request conflicts with the branch.
-// It names the first few: whoever merges the two sees them all.
 func conflictsIn(branch string, files []string) string {
-	const most = 5
-	if n := len(files) - most; n > 1 {
-		files = append(slices.Clone(files[:most]), fmt.Sprintf("%d other files", n))
-	}
-	text := "It conflicts with " + branch
-	if n := len(files) - 1; n > 0 {
-		text += " in " + strings.Join(files[:n], ", ") + " and " + files[n]
-	} else if n == 0 {
-		text += " in " + files[0]
-	}
-	return reason(text + ".")
+	return reason("It conflicts with " + branch + beta.Where(files) + ".")
 }

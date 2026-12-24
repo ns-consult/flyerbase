@@ -1,0 +1,30 @@
+Release 3 changes from beta
+
+**3 changes passed every check and are on `beta`.** Merging this puts them on `main`. Nothing else does. The tests [passed](https://github.com/acme/app/actions/runs/7) on exactly this.
+
+[See what they do](https://desk.example/release/?problem=roadmap) on the release page: what each makes true, who made it and how it was checked.
+
+### What it brings
+
+- [x] **Null in a filter list never matches** (#101) <!-- change:null-in-lists-1 -->
+
+  A query with null in an \`in\` list skips it, as SQL does. Until now it failed.
+
+- [x] **Merges take server timestamps and empty masks** (#102) <!-- change:masks-2 -->
+
+- [x] **A stalled goal pauses its rejected task** (#103) <!-- change:stall-3 -->
+
+  The task goes on once a person has looked.
+
+  Its tests are known to miss 2 wrong fixes (only-done-tasks, raw\_sql), so look whether this is one like them.
+
+- [ ] **Lists sort \<b\>null\</b\> first** (#104) <!-- change:lists-4 -->
+
+  Ask @<!-- -->nick, see \#<!-- -->12.
+
+### Your part
+
+1. Take the tick off a change that should wait for the next release. Don't merge right after that: this has the change until its title says “Not ready”. It is ready again once the tests have passed without it, which takes as long as the CI does.
+2. Approve it if GitHub asks for a review, and merge it. Any way that GitHub offers works. With **Rebase and merge** each change stays a commit of its own, which is easiest to take back. If GitHub says that workflows wait for an approval here, leave them. The tests that count are the ones linked above.
+
+A job keeps this request up to date with `beta` and writes this text, so comments last and edits don't. Leave its branch alone too.

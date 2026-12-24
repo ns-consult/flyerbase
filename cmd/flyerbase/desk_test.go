@@ -58,6 +58,8 @@ type deskWorld struct {
 	// call of desk_next, desk_review_next and desk_heartbeat.
 	next, review func(n int) error
 	beat         func(n int) (desk.Lease, error)
+	// kept is what desk_changes says of the problem kept.
+	kept desk.Changes
 }
 
 type deskCall struct {
@@ -340,11 +342,15 @@ func (w *deskWorld) run(args ...string) (string, string, error) {
 
 // runIn runs flyerbase desk with stdin.
 func (w *deskWorld) runIn(stdin string, args ...string) (string, string, error) {
+	return w.cli(stdin, func(d *deskCLI) error { return d.run(append([]string{args[0], "-config", w.config}, args[1:]...)) })
+}
+
+// cli runs a command with the world's environment.
+func (w *deskWorld) cli(stdin string, run func(*deskCLI) error) (string, string, error) {
 	var out, errOut bytes.Buffer
-	d := &deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
+	err := run(&deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
 		sleep: w.sleep, getenv: func(k string) string { return w.env[k] },
-		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }}
-	err := d.run(append([]string{args[0], "-config", w.config}, args[1:]...))
+		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }})
 	return out.String(), errOut.String(), err
 }
 

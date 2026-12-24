@@ -345,7 +345,7 @@ func newWorld(t *testing.T, pulls map[int]string) *world {
 	w.worker = &Worker{Data: as(w.url, checkerToken), Runner: w.runner, Problems: []string{"p1"}, TempDir: t.TempDir(),
 		Repo: &Repo{URL: repoURL, Remote: w.remote, Dir: filepath.Join(t.TempDir(), "mirror")},
 		Now:  w.now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	w.write(olivia, create("problems/p1", map[string]any{"owner": "olivia", "title": "Pilot", "members": []any{"alice", "bob"},
+	w.write(olivia, create("problems/p1", map[string]any{"owner": "olivia", "title": "Pilot", "repository": repoURL, "members": []any{"alice", "bob"},
 		"lockers": []any{"olivia"}, "houseAgents": []any{"house"}}))
 	w.write(olivia, create("tasks/t1", map[string]any{"problem": "p1", "title": "Double", "contentHash": sha("t1"),
 		"status": "open", "createdAt": w.stamp(0)}))

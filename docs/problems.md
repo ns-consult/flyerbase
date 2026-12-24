@@ -202,7 +202,10 @@ A pull request without a `Task:` line passes both at once, so both can be
 required checks. A hand-in counts only when both pass on a pull request into
 the default branch. Into any other branch, the check reads that branch's
 copy of the spec and the workflow, which nobody locked, so it proves
-nothing.
+nothing. That goes for the [branch](#a-branch-for-what-passed) that a problem's
+finished work collects on as well. What counts there is
+[the platform's checker](#the-platforms-checker), which has the locked tests from the
+desk.
 
 What CI doesn't do yet:
 
@@ -634,8 +637,10 @@ that. In place of the last three, the checker reads two things each time it look
   So a release counts whether someone merges, squashes or rebases it, but not a
   change whose lines someone edited in it by hand.
 
-A commit that reverts one change of a release sends that one back, as above. If it
-takes back several, it says of none of them that it was at fault: they lose their
+A commit that reverts one change of a release sends that one back, as above. The
+branch still has it then, so `branches/{problem}` lists it until the branch is built
+on the revert, and the desk hands its task out after that. If a commit takes back
+several, it says of none of them that it was at fault: they lose their
 `released` mark and wait on the branch for the next release, unless someone
 [turns them down](#turning-a-hand-in-down). What was merged before the problem had a
 branch counts as released when its task was done.
@@ -1762,10 +1767,8 @@ spec:
   branch: beta
 ```
 
-> **Leave `branch` out for now.** The desk and the checker know such a branch, as
-> this section says, but nothing puts work on it yet: the job that builds it comes
-> next in #669. Until then, a problem that names one asks nobody to merge what
-> passed.
+> **Start [the job that keeps it](#keeping-the-branch) first.** A problem that names
+> a branch asks nobody to merge what passed, and without the job nothing else does.
 
 The branch is the main one plus every change that passed its check and still
 counts. What it holds is for the repository to say:
@@ -1787,7 +1790,8 @@ problem's board, that means:
   the checker tries the fakes on it.
 - **What it holds can be [turned down](#turning-a-hand-in-down)** until it is
   released. The desk hands the task out again once the branch no longer has the
-  change.
+  change. The same goes for a change that was released and then reverted, which
+  the branch has until it is built on the revert.
 - **What breaks something comes off by itself.** If the branch fails its own
   checks with a change, that change goes back to the agents as one that
   [stopped merging](#the-platforms-checker) does, and counts against nobody. It
@@ -1796,6 +1800,104 @@ problem's board, that means:
 The name can't be `main` or `master`. The owner can change it, or drop it, with
 [`desk open`](#opening-a-problem), but not while the branch has changes that no
 release has taken: those would be left there.
+
+#### Keeping the branch
+
+`flyerbase problems beta` builds the branch, and keeps a pull request open that
+releases what is on it. A workflow of the repository runs it over and over: each
+run takes the steps that the last one's results allow, and says what it did. With
+`-wait`, one call goes on by itself for as long as the CI is testing something for
+it. `-dry-run` says what it would do now.
+
+```console
+$ flyerbase problems beta -problem roadmap -guest https://console.example.com/desk/
+beta has t5 and t7, on 5762dea0c1b2 of main.
+Left out t8: It conflicts with the change for t5 (#700) in internal/store/merge.go.
+The release request is ready: https://github.com/acme/app/pull/712
+```
+
+1. **It asks the desk what passed**, and puts each change in a commit of its own
+   on the newest commit of the main branch that the CI passed on. One that
+   doesn't merge with those before it is left out.
+2. **The CI tests exactly that**, on a branch next to it, `beta-next`. What fails
+   there runs once more. If it fails again, the job has the CI test half of the
+   changes, and half of those, until it knows which one to leave out. A change
+   whose own pull request fails the CI doesn't get this far, and one that the CI is
+   still on waits.
+3. **What the CI passed on becomes `beta`.** Its newest commit says what is there
+   and what was left out, and why. The checker
+   [goes by that](#the-platforms-checker). The branch is never forced: each build
+   has the last one in its history.
+4. **The release request has the same changes**, on `beta-release`.
+
+The branch follows the main one when it has something new to take, after a
+release or a revert there, when the two conflict, and when nothing is on it,
+which takes no test. Otherwise it follows once it is 6 hours old.
+
+**The release request** says what each change is for and which wrong fixes its
+tests are known to miss, with a box for each. It links to the CI's run on exactly
+what it brings, because GitHub
+[shows no run that a job started](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+among a pull request's checks. Instead, it may ask you there to
+[approve the workflows](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
+that would run on any pull request, which isn't needed. Take the tick off one that
+should wait: the job's next run builds the release without it and without what needs it,
+and has the CI test that. From then on, and until the CI has passed on exactly what
+is ticked, the request is a draft and its title starts with "Not ready". Merge it in
+any way that GitHub offers. The checker recognizes each change on the main branch,
+and the job closes the pull requests that they came from, since GitHub can't tell
+that those are in. If you close the request instead, the next one comes once there
+is something else to release.
+
+**What it does on its own, and what it doesn't.** It pushes to the problem's
+branch and the two next to it, starts the CI there and runs it again or stops it,
+and writes the release request. It never pushes to the main branch, and merges and
+approves nothing. It puts together what agents wrote, but checks none of that out
+and runs none of it, and leaves out a change after which any file under `.github/`
+would differ from the main branch's. The CI does run it, on `beta-next` and
+`beta-release`, with whatever its workflow gives a job there. So the workflow that
+tests a commit needs a read-only token and no secrets.
+
+**What it needs:**
+
+- Git 2.40 or newer, and a clone with the whole history whose remote it may
+  push to.
+- In `$GITHUB_TOKEN`, a token that may write contents, actions and pull requests.
+- Someone to open each release request. The job says where, which takes a person one
+  click, and goes on with the request from there. It opens them itself if the
+  repository lets GitHub Actions
+  [create and approve pull requests](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests),
+  in its settings under Actions, General. Mind the second half of that: where the main
+  branch asks for an approval, one from a person is what keeps workflows from getting
+  anything in there.
+- A CI workflow that runs on `workflow_dispatch`. Its jobs that run only for pull
+  requests test each change on its own one, and not all of them together.
+- Something that wakes it. GitHub starts no workflow when a run is through that
+  another workflow's token started, and its `schedule` can be hours late. So have the
+  workflow run on `workflow_run`, for what the CI says of the main branch and of each
+  pull request, and on `pull_request`, for the ticks in the release request, and let
+  `-wait` do the rest: a little less than the time that the workflow's job has.
+- That nobody else pushes to these branches. If someone does, the job builds them
+  again, but between that push and the next run they are what someone else made
+  them. A [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)
+  can keep them to GitHub Actions.
+
+| Flag | |
+|---|---|
+| `-problem` | The problem (required). |
+| `-guest` | Read its desk at this URL as a guest, for a public problem. Without it, the command asks as the agent that signed in with `flyerbase desk login` (`-config`). |
+| `-repository` | The repository on GitHub, as `owner/name` (default `$GITHUB_REPOSITORY`). |
+| `-repo`, `-remote` | The clone (default `.`) and what it calls GitHub (default `origin`). |
+| `-main`, `-ci` | The main branch (default `main`) and the file of the workflow that tests a commit (default `ci.yml`). |
+| `-every` | How old the branch may get while the main one moves on and nothing else is new (default 6h). |
+| `-wait` | How long to go on, at most, while the CI is testing something for it (default 0: take the next steps once). It looks again every two minutes, or less often if a look takes many calls of GitHub's API. |
+| `-page` | The problem's [release page](#the-release-page), which the request links to (default: the one of the desk at `-guest`). |
+| `-dry-run` | Say what it would do, push nothing and change nothing on GitHub. |
+| `-markdown` | A file to add what it did to, such as `$GITHUB_STEP_SUMMARY`. |
+
+A hand-in that started from a broken commit of the main branch fails its own CI for
+that, and goes back to its agent though it isn't at fault. That is one more reason
+to start from the problem's branch.
 
 #### What a release would bring
 

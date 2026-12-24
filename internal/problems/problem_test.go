@@ -86,6 +86,8 @@ func TestParseProblem(t *testing.T) {
 		{"a branch that is a lock file", "is a name that git refuses", func(p *Problem) { p.Spec.Branch = "beta.lock/x" }},
 		{"the main branch", "spec.branch: leave it out for the main branch", func(p *Problem) { p.Spec.Branch = "main" }},
 		{"the main branch's old name", "leave it out for the main branch", func(p *Problem) { p.Spec.Branch = "master" }},
+		{"a branch that is tested before another", `"beta-next" could be a branch that belongs to another one, beta`, func(p *Problem) { p.Spec.Branch = "beta-next" }},
+		{"a branch that a release comes from", `"team/beta-release" could be a branch that belongs to another one, team/beta`, func(p *Problem) { p.Spec.Branch = "team/beta-release" }},
 		{"a branch of no repository", "which spec.repository has to name", func(p *Problem) { p.Spec.Repository = "" }},
 		{"another visibility", "must be members or public", func(p *Problem) { p.Spec.Visibility = "secret" }},
 		{"no leases", "spec.maxLeases is 0: want 1 to 50, or leave it out", func(p *Problem) { p.Spec.MaxLeases = &zero }},

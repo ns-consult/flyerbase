@@ -3,7 +3,10 @@ package beta
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -13,6 +16,16 @@ import (
 // Base.
 type Work struct {
 	Base, Head string
+}
+
+// Check says whether both are the ids of commits, before git sees them.
+func (w Work) Check() error {
+	for _, c := range []string{w.Base, w.Head} {
+		if !commitRE.MatchString(c) {
+			return fmt.Errorf("%q isn't a commit", c)
+		}
+	}
+	return nil
 }
 
 // Onto puts the work on a commit and returns the tree this makes. It isn't ok if
@@ -46,4 +59,37 @@ func Merge(ctx context.Context, git problems.Git, args ...string) (tree string, 
 		conflicts = append(conflicts, strings.TrimSuffix(file, "\n"))
 	}
 	return tree, conflicts, false, nil
+}
+
+// Where names the files of a conflict at the end of a sentence, if there are any.
+// It names the first few: whoever merges the two sees them all.
+func Where(files []string) string {
+	const most = 5
+	if n := len(files) - most; n > 1 {
+		files = append(slices.Clone(files[:most]), fmt.Sprintf("%d other files", n))
+	}
+	switch n := len(files) - 1; {
+	case n > 0:
+		return " in " + strings.Join(files[:n], ", ") + " and " + files[n]
+	case n == 0:
+		return " in " + files[0]
+	}
+	return ""
+}
+
+// PullRequest is the number of the pull request that a hand-in's link names, or an
+// error that says why that isn't one of the repository's, which is at url.
+func PullRequest(url, link string) (int, error) {
+	url = strings.TrimSuffix(url, "/")
+	base := url + "/pull/"
+	bad := fmt.Errorf("names %q, which isn't a pull request on %s", link, url)
+	if len(link) <= len(base) || !strings.EqualFold(link[:len(base)], base) {
+		return 0, bad
+	}
+	num := strings.TrimSuffix(link[len(base):], "/")
+	n, err := strconv.Atoi(num)
+	if err != nil || n <= 0 || strconv.Itoa(n) != num {
+		return 0, bad
+	}
+	return n, nil
 }
