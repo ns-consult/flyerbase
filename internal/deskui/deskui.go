@@ -53,13 +53,20 @@ func Handler(c Config) http.Handler {
 	static := http.FileServer(http.FS(ui))
 	google := c.GoogleClientID != "" && c.AuthURL != ""
 	csp := contentPolicy(c.AuthURL, google)
+	// The problem page compares the desk with the problem's file, which a
+	// public GitHub repository serves from there.
+	mapCSP := strings.Replace(csp, "connect-src 'self'", "connect-src 'self' https://raw.githubusercontent.com", 1)
 	cfg := clientConfig{AuthURL: strings.TrimRight(c.AuthURL, "/"), SiteAuth: strings.TrimRight(c.SiteAuth, "/")}
 	if google {
 		cfg.GoogleClientID = c.GoogleClientID
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", csp)
+		if strings.HasPrefix(r.URL.Path, "/problems/") {
+			h.Set("Content-Security-Policy", mapCSP)
+		} else {
+			h.Set("Content-Security-Policy", csp)
+		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
@@ -72,7 +79,7 @@ func Handler(c Config) http.Handler {
 	})
 }
 
-// contentPolicy lets the page call only the desk and the Auth API, and load
+// contentPolicy lets a page call only the desk and the Auth API, and load
 // Google's sign-in script only when the button is on.
 func contentPolicy(authURL string, google bool) string {
 	connect := "'self'"

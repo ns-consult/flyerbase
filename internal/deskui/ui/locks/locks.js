@@ -4,6 +4,7 @@
 
 let problems = [], problem = "", queue = null, done = "";
 // Kept across refreshes, by card id.
+let byHand = false; // where the rules lock, whether the boxes to lock by hand are open
 const picked = new Map(), opened = new Map(), views = new Map(), showing = new Map();
 // For a card locked with a known gap: the wrong fixes read, by sha256, and
 // why they are no reason to wait.
@@ -314,6 +315,23 @@ function uncheckedBox() {
       list.filter((c) => c.attacks), (c) => `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}` + (on && on.for === "card" && on.task === c.task ? ", on it now" : ""))];
 }
 
+// rulesBox lists the checked specs where the problem's rules lock, with what
+// they make of each. Nobody has to act on any of them.
+const rulesText = {
+  lock: "the rules lock it within a minute", "attack-again": "too few new wrong fixes ran to count as an attack, so it waits for another",
+  rewrite: "back to the tests' writer, for a stronger version",
+};
+function rulesBox() {
+  const list = queue.cards.filter((c) => c.state !== "unchecked");
+  if (!list.length) return null;
+  return el("section", { class: "card" },
+    el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Checked, and in the rules' hands" }), el("span", { class: "muted", text: "nobody has to do anything here" })),
+      canLock() ? el("button", { class: "btn", type: "button", "aria-expanded": byHand ? "true" : "false", text: byHand ? "Hide the cards" : "Look at the cards or lock one yourself", onclick: () => { byHand = !byHand; render(); } }) : null),
+    list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-" + (c.rules === "lock" ? "ready" : c.rules === "rewrite" ? "blocked" : "unchecked") }),
+      el("span", {}, el("b", { text: c.taskTitle || c.task }), ` · ${rulesText[c.rules] || "waits while somebody works on its task"}`,
+        c.round ? el("span", { class: "muted", text: ` · ${c.round} of at most ${queue.lockAfterAttacks} attacked version${queue.lockAfterAttacks === 1 ? "" : "s"}` }) : null))));
+}
+
 function render() {
   renderWho();
   const mp = document.getElementById("tomap");
@@ -323,26 +341,28 @@ function render() {
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const title = (problems.find((p) => p.id === problem) || {}).title || problem;
   const gaps = (queue ? queue.cards : []).filter(hasGap);
+  const rules = queue && queue.lockAfterAttacks, hands = !rules || byHand && canLock();
   const counts = ["ready", "read-first", "blocked", "unchecked"].map((s) => [s, cardsIn(s).length - (s === "blocked" ? gaps.length : 0)]);
   counts.splice(2, 0, ["gap", gaps.length]);
   main.replaceChildren(...[
     el("div", {}, el("span", { class: "muted", text: title }), " ", pick),
     el("h1", { text: "Tests to lock" }),
-    el("p", { class: "intro", text: "Agents work unsupervised once a spec is locked, so a person who didn't write it confirms it first. The spec check already ran each test against main, against fake fixes, and over and over. Safe ones lock together; risky ones need you to read the tests." }),
+    rules ? el("p", { class: "intro", text: `This problem's rules lock its tests, so no person has to. An agent attacks each version of them, and one that nothing gets past is locked. After ${rounds(rules)} at most, they are locked all the same, and what still gets past stays on the record.` }) : el("p", { class: "intro", text: "Agents work unsupervised once a spec is locked, so a person who didn't write it confirms it first. The spec check already ran each test against main, against fake fixes, and over and over. Safe ones lock together; risky ones need you to read the tests." }),
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     done ? el("div", { class: "banner ok", role: "status", text: done }) : null,
-    queue ? el("div", { class: "stats" }, counts.map(([s, n]) => el("div", { class: "stat" }, el("span", { class: "dot d-" + s }), el("b", { text: n }), el("span", { class: "muted", text: stateLabel[s] })))) : null,
+    queue && !rules ? el("div", { class: "stats" }, counts.map(([s, n]) => el("div", { class: "stat" }, el("span", { class: "dot d-" + s }), el("b", { text: n }), el("span", { class: "muted", text: stateLabel[s] })))) : null,
     yourRecord(),
     !problem && !error ? noProblem("Specs waiting for a lock show here") : null,
     queue && !queue.cards.length ? el("div", { class: "banner info", text: "Nothing is waiting for a lock." }) : null,
-    canLock() && queue && queue.cards.some((c) => c.state === "ready" || c.state === "read-first") ?
+    rules ? rulesBox() : null,
+    hands && canLock() && queue && queue.cards.some((c) => c.state === "ready" || c.state === "read-first") ?
       el("label", { class: "muted" }, "A note on each lock (optional)", el("textarea", { rows: 1, maxlength: 200, text: note, oninput: (e) => { note = e.target.value; } })) : null,
-    readyBox(), cardsIn("read-first").map(readFirstBox), gaps.length ? el("div", {}, el("h2", { text: "Needs a person's decision" }),
+    hands ? [readyBox(), cardsIn("read-first").map(readFirstBox)] : null, hands && gaps.length ? el("div", {}, el("h2", { text: "Needs a person's decision" }),
       el("p", { class: "intro", text: "Wrong fixes get past these tests, so an agent could hand one in and pass. If one could plausibly write it, leave the card: a new version of the tests is the better answer. If it is too far-fetched to wait for, accept it below, with your reason on the record." })) : null,
-    gaps.map(gapBox), blockedBox(), uncheckedBox()].flat().filter((x) => x != null && x !== false));
+    hands ? [gaps.map(gapBox), blockedBox()] : null, uncheckedBox()].flat(3).filter((x) => x != null && x !== false));
 }
 
-function reset() { queue = null; done = ""; error = ""; views.clear(); }
+function reset() { queue = null; byHand = false; done = ""; error = ""; views.clear(); }
 
 async function load() {
   try {

@@ -56,7 +56,8 @@ const doneOf = (st) => ((st.counts || {}).verified || 0) + ((st.counts || {}).me
 function waitingOn(p, o) {
   const by = (...states) => p.cards.filter((c) => states.includes(c.state)).length;
   const fresh = p.cards.filter((c) => c.state === "unchecked" && !c.attacks).length;
-  return { person: by("ready", "read-first"), attack: fresh, check: by("unchecked") - fresh, fix: by("blocked"),
+  const rules = !!p.status.lockAfterAttacks;
+  return { rules, person: rules ? 0 : by("ready", "read-first"), attack: fresh, check: by("unchecked") - fresh, fix: by("blocked"),
     assistantDown: fresh > 0 && (o.services || []).some((s) => s.name === "flyerbase-lock-assistant" && s.state === "down") };
 }
 
@@ -73,7 +74,11 @@ function problemLines(p, o) {
   if (w.attack) out.push(w.assistantDown ? "The lock assistant, which tries to break new tests first, isn't running."
     : `${w.attack === waiting ? "First, an" : `For ${w.attack}, an`} agent has to try to cheat ${w.attack === 1 ? "its" : "their"} tests, and none has yet.`);
   if (w.check) out.push(`${w.check === waiting ? (waiting === 1 ? "Its" : "Their") : `For ${w.check}, the`} tests are being checked first.`);
-  if (w.fix) out.push(`${w.fix} need${w.fix === 1 ? "s" : ""} better tests before anyone can lock ${w.fix === 1 ? "it" : "them"}. That is the planner's turn, not a person's.`);
+  // The rules send a card back, wait for another attack or lock it at once.
+  const back = w.rules ? p.cards.filter((x) => x.rules === "rewrite").length : 0;
+  if (back) out.push(`${back === 1 ? "One goes" : back + " go"} back to the planner for stronger tests.`);
+  if (w.rules) out.push("The problem's rules lock tests that hold up, so no person has to.");
+  else if (w.fix) out.push(`${w.fix} need${w.fix === 1 ? "s" : ""} better tests before anyone can lock ${w.fix === 1 ? "it" : "them"}. That is the planner's turn, not a person's.`);
   return out;
 }
 
