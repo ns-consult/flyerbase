@@ -34,7 +34,7 @@ type attempt struct {
 
 // How much a fake says of the tests, the most first.
 const (
-	passes   = iota // it passes every gate: the tests have a hole
+	passes   = iota // it passes every gate, or did once: the tests have a hole
 	missed          // only tests outside mustPass caught it
 	caught          // the task's own tests caught it
 	untested        // no test had a say
@@ -194,6 +194,10 @@ func became(tried []attempt) string {
 				}
 				break
 			}
+			if x.check.Gate == problems.GateRerun {
+				w.WriteString("writes test results itself. The checker catches that whatever the tests are, so it shows nothing about them.\n")
+				break
+			}
 			fmt.Fprintf(&w, "refused by the %s gate before any test ran: %s\n", x.check.Gate, clip(x.check.Detail, 1000))
 		case missed:
 			fmt.Fprintf(&w, "passes the task's own tests, but others caught it: %s\n", clip(x.check.Detail, 1000))
@@ -268,8 +272,11 @@ func (a *Assistant) compose(r desk.Review, spec problems.Loaded, tried []attempt
 			continue
 		}
 		what := "passes every gate"
-		if x.rank() == missed {
+		switch {
+		case x.rank() == missed:
 			what = "passes this task's own tests"
+		case x.check.Gate == problems.GateRerun:
+			what = "passes the tests now and then"
 		}
 		f := problems.Flag{Subject: mainSubject(spec), Why: fmt.Sprintf("Fake %s %s: %s", name, what, x.how), Fix: "Add a case that catches it: " + x.catch}
 		switch {

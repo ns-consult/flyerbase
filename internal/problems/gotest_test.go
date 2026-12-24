@@ -18,7 +18,7 @@ func TestParseGoTest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	run, err := parseGoTest(f)
+	run, err := parseGoTest(f, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +53,24 @@ func TestParseGoTest(t *testing.T) {
 	d := run.pkgs["example.com/gtj/d"]
 	if d == nil || d.result != "pass" || len(d.tests) != 0 {
 		t.Fatalf("package d = %+v", d)
+	}
+}
+
+// When a test binary ends in the middle of a test, with status 0, go puts the
+// package's own pass under that test's name. It isn't the test's.
+func TestParseTestThatNeverEnded(t *testing.T) {
+	const ran = `{"Action":"start","Package":"p"}` + "\n" + `{"Action":"run","Package":"p","Test":"TestA"}` + "\n"
+	const passed = `{"Action":"pass","Package":"p","Test":"TestA","Elapsed":0.1}` + "\n"
+	for name, c := range map[string]struct{ events, want string }{
+		"nothing after it":  {ran + passed, ""},
+		"the package after": {ran + passed + `{"Action":"pass","Package":"p"}` + "\n", "pass"},
+		"output after":      {ran + passed + `{"Action":"output","Package":"p","Output":"more\n"}` + "\n", "pass"},
+		"another after":     {ran + passed + `{"Action":"run","Package":"p","Test":"TestB"}` + "\n", "pass"},
+	} {
+		run, err := parseGoTest(strings.NewReader(c.events), nil)
+		if err != nil || run.pkgs["p"].tests["TestA"].result != c.want {
+			t.Errorf("%s: %+v, %v; want %q", name, run.pkgs["p"].tests["TestA"], err, c.want)
+		}
 	}
 }
 

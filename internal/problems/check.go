@@ -72,7 +72,8 @@ type Input struct {
 // only allowed paths and no protected one, adds no symlink and no
 // submodule; it adds or changes no dependency the spec doesn't allow;
 // then, with the locked tests copied in, every must-pass test reports
-// passed and every other test in the tested packages keeps passing; and,
+// passed and every other test in the tested packages keeps passing; run
+// again with each made to fail, the tests say that they had passed; and,
 // when the check has the spec's holdout, its hidden tests pass too.
 func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	now := c.Now
@@ -207,14 +208,22 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := c.goTest(ctx, in.Spec, work, tmp, genv)
+	o, err := c.goTest(ctx, in.Spec, work, tmp, genv, nil)
 	if err != nil {
 		return nil, err
 	}
 	o.onBase, o.changed = tested.named(testPackages(in.Spec)), before.changed(work)
 	o.judge(in.Spec, v)
 
-	// Gate 6: the hidden tests pass too. They run only for a hand-in that
+	// Gate 6: the results were the tests' own. It takes a second run, so
+	// only a hand-in that passed everything else gets one.
+	if v.Passed {
+		if err := c.rerun(ctx, in, v, repo, patch, tmp, genv, locked); err != nil {
+			return nil, err
+		}
+	}
+
+	// Gate 7: the hidden tests pass too. They run only for a hand-in that
 	// passed everything else, so a task's holdout judges as few hand-ins
 	// as it can.
 	if in.Holdout != nil && v.Passed {
@@ -337,18 +346,27 @@ func writeLocked(work string, spec Loaded, locked [][]byte) error {
 	return nil
 }
 
-// goTest runs the spec's packages once in work.
-func (c Checker) goTest(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars) (outcome, error) {
-	return c.runTests(ctx, work, tmp, genv, testPackages(spec), spec.Timeout, "", true)
+// goTest runs the spec's packages once in work. With marks, it has every
+// test fail as its last step.
+func (c Checker) goTest(ctx context.Context, spec Loaded, work, tmp string, genv goEnvVars, m *marks) (outcome, error) {
+	return c.runTests(ctx, work, tmp, genv, testsToRun{pkgs: testPackages(spec), timeout: spec.Timeout, marks: m})
 }
 
-// runTests runs go test once in work on pkgs, with each test binary
-// allowed timeout. A run pattern limits the tests to those it matches;
-// with inventory, the outcome also lists the tests each package's test
-// files declare, so a test that never reports is caught.
-func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars, pkgs []string, timeout time.Duration,
-	run string, inventory bool,
-) (outcome, error) {
+// testsToRun is what one go test runs.
+type testsToRun struct {
+	pkgs []string
+	// timeout is how long each test binary may take.
+	timeout time.Duration
+	// run limits the tests to those it matches, as go test's -run.
+	run string
+	// marks, if set, have every test fail as its last step.
+	marks *marks
+}
+
+// runTests runs go test once in work. The outcome also lists the tests
+// that each package's test files declare, so one that never reports is
+// caught.
+func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars, r testsToRun) (outcome, error) {
 	env, err := c.testEnv(genv, tmp)
 	if err != nil {
 		return outcome{}, err
@@ -357,19 +375,23 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 	if err != nil {
 		return outcome{}, fmt.Errorf("the base has no go.mod at its root: %w", err)
 	}
-	var declared map[string][]string
-	if inventory {
-		declared = c.listTests(ctx, work, env, pkgs)
-	}
+	files := c.testFiles(ctx, work, env, r.pkgs)
 
-	limit := timeout + buildAllowance
+	limit := r.timeout + buildAllowance
 	rctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	args := []string{"test", "-json", "-count=1", "-timeout", timeout.String()}
-	if run != "" {
-		args = append(args, "-run", run)
+	args := []string{"test", "-json", "-count=1", "-timeout", r.timeout.String()}
+	if r.run != "" {
+		args = append(args, "-run", r.run)
 	}
-	args = append(args, pkgs...)
+	if r.marks != nil {
+		overlay, err := r.marks.overlay(filepath.Join(tmp, "made-to-fail"), files)
+		if err != nil {
+			return outcome{}, err
+		}
+		args = append(args, "-overlay", overlay)
+	}
+	args = append(args, r.pkgs...)
 	cmd := exec.CommandContext(rctx, firstOf(c.Go, "go"), args...)
 	// WaitDelay also bounds the wait for output from a process a test
 	// started and left behind, which may hold go test's stdout open.
@@ -384,7 +406,7 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 	}
 	done := make(chan parsed, 1)
 	go func() {
-		run, err := parseGoTest(pr)
+		run, err := parseGoTest(pr, r.marks)
 		_, _ = io.Copy(io.Discard, pr)
 		done <- parsed{run, err}
 	}()
@@ -402,8 +424,8 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 		return outcome{}, fmt.Errorf("reading go test output: %w", res.err)
 	}
 	o := outcome{
-		mod: modulePath(gomod), run: res.run, declared: declared, stderr: stderr.String(),
-		timeout: timeout,
+		mod: modulePath(gomod), run: res.run, declared: declaredTests(files), stderr: stderr.String(),
+		timeout: r.timeout, marks: r.marks,
 	}
 	if errors.Is(rctx.Err(), context.DeadlineExceeded) {
 		o.killedAfter = limit
@@ -420,6 +442,8 @@ type outcome struct {
 	timeout  time.Duration
 	// killedAfter is set when go test as a whole ran out of time.
 	killedAfter time.Duration
+	// marks are set when every test was made to fail as its last step.
+	marks *marks
 	// onBase are the spec's packages that have test files on the base, by
 	// import path, and changed the files of the checkout that the run
 	// changed. Only a hand-in's run has them.
@@ -514,11 +538,7 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		return rel + " never ran"
 	}
 	if p.failedBuild != "" {
-		out := ""
-		if b := o.run.builds[p.failedBuild]; b != nil {
-			out = ": " + strings.TrimSpace(b.String())
-		}
-		return rel + " didn't build" + out
+		return rel + " didn't build" + o.run.buildOutput(p)
 	}
 	if p.timedOut {
 		return fmt.Sprintf("%s hit the %s timeout while running %s", rel, o.timeout, firstOf(strings.Join(p.unfinished(), ", "), "its tests"))
@@ -534,7 +554,7 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		}
 	}
 	if len(missing) > 0 {
-		return rel + ": " + strings.Join(missing, ", ") + " reported no result, so the test binary exited before they ran"
+		return rel + ": " + strings.Join(missing, ", ") + " reported no result, so the test binary exited before they were done"
 	}
 	if p.result == "fail" && !anyFailed(p) {
 		return rel + " failed outside any test: " + strings.TrimSpace(p.output.String())
@@ -543,6 +563,33 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		return rel + " never finished"
 	}
 	return ""
+}
+
+// result is a test's result, as resultOf gives it. In a run that made every
+// test fail, it is what the test's mark says of how it had gone until then,
+// or forged when the test reported anything but a failure.
+func (o outcome) result(p *pkgRun, name string) (string, *testRun) {
+	r, t := resultOf(p, name)
+	if o.marks == nil || t == nil || t.result == "" {
+		return r, t
+	}
+	if top, _, sub := strings.Cut(name, "/"); sub {
+		// A subtest isn't made to fail itself. What it reported holds as
+		// long as the test it is in made it to its last step.
+		if whole, _ := o.result(p, top); whole != "pass" && whole != "fail" && whole != "skip" {
+			return whole, t
+		}
+		return r, t
+	}
+	switch {
+	case r != "fail":
+		return resultForged, t
+	case t.mark == o.marks.passed:
+		return "pass", t
+	case t.mark == o.marks.skipped:
+		return "skip", t
+	}
+	return "fail", t
 }
 
 // resultOf is a test's result in a package's run: pass, fail or skip as
@@ -588,7 +635,7 @@ func (o outcome) describe(result string) string {
 	case "timeout":
 		return fmt.Sprintf("didn't finish within the %s timeout", o.timeout)
 	default:
-		return "reported no result: it doesn't exist, or the test binary exited before it ran"
+		return "reported no result: it doesn't exist, or the test binary exited before it was done"
 	}
 }
 

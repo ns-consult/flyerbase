@@ -85,6 +85,10 @@ const (
 // go test's build allowance, the checkout and the load of the base.
 const checkAllowance = 15 * time.Minute
 
+// gateRuns is how many times the gates run a hand-in's tests: as they are,
+// and made to fail.
+const gateRuns = 2
+
 // Pods hands out fresh check executors: sandbox.Claims claims a pod from
 // a warm pool for each.
 type Pods interface {
@@ -125,7 +129,7 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 		return Result{}, fmt.Errorf("spec: %w", err)
 	}
 	req := request{Phase: PhaseGates, Base: r.Base, Spec: specFile, Protected: j.Protected}
-	res, err := s.call(ctx, j.Spec.Timeout, req, pack, r.Patch, files)
+	res, err := s.call(ctx, gateRuns*j.Spec.Timeout, req, pack, r.Patch, files)
 	if err != nil {
 		return Result{}, err
 	}
@@ -202,7 +206,8 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 		}
 	}
 	step(1)
-	res, err := s.call(ctx, time.Duration(runs)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files)
+	// The tests run once more, made to fail.
+	res, err := s.call(ctx, time.Duration(runs+1)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +263,7 @@ func (s *Sandbox) tryFakes(ctx context.Context, spec problems.Loaded, b specBase
 	verdicts := make([]*problems.Verdict, len(fakes))
 	for i, fk := range fakes {
 		before(i)
-		res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseGates, Base: b.commit, Spec: b.spec}, b.pack, fk.Patch, b.files)
+		res, err := s.call(ctx, gateRuns*spec.Timeout, request{Phase: PhaseGates, Base: b.commit, Spec: b.spec}, b.pack, fk.Patch, b.files)
 		if err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}

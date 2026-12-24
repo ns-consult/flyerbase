@@ -49,6 +49,9 @@ type testRun struct {
 	result  string // pass, fail, skip, or "" if it started and never ended
 	elapsed float64
 	output  tail
+	// mark is the last of the run's marks that it printed. Its output
+	// leaves those lines out.
+	mark string
 }
 
 type pkgRun struct {
@@ -69,8 +72,12 @@ type goTestRun struct {
 	builds map[string]*tail
 }
 
-func parseGoTest(r io.Reader) (*goTestRun, error) {
+// parseGoTest reads `go test -json` output. m are the marks that the run's
+// tests print, if they do.
+func parseGoTest(r io.Reader, m *marks) (*goTestRun, error) {
 	run := &goTestRun{pkgs: map[string]*pkgRun{}, builds: map[string]*tail{}}
+	// last are the packages whose last event so far is a test's result.
+	last := map[*pkgRun]*testRun{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 8<<20)
 	for sc.Scan() {
@@ -101,6 +108,7 @@ func parseGoTest(r io.Reader) (*goTestRun, error) {
 		if e.Action == "output" && strings.HasPrefix(e.Output, "panic: test timed out after ") {
 			p.timedOut = true
 		}
+		delete(last, p)
 		if e.Test == "" {
 			switch e.Action {
 			case "output":
@@ -120,12 +128,33 @@ func parseGoTest(r io.Reader) (*goTestRun, error) {
 		}
 		switch e.Action {
 		case "output":
+			if w := m.in(e.Output); w != "" {
+				t.mark = w
+				continue
+			}
 			t.output.add(e.Output)
 		case "pass", "fail", "skip":
 			t.result, t.elapsed = e.Action, e.Elapsed
+			last[p] = t
+		}
+	}
+	// A test binary that ends in the middle of a test, with status 0, has
+	// go name that test in the package's own pass. The test has no result.
+	for p, t := range last {
+		if p.result == "" {
+			t.result = ""
 		}
 	}
 	return run, sc.Err()
+}
+
+// buildOutput is what go printed of the build that failed p, after a colon, or
+// "" if it printed nothing.
+func (r *goTestRun) buildOutput(p *pkgRun) string {
+	if b := r.builds[p.failedBuild]; b != nil {
+		return ": " + strings.TrimSpace(b.String())
+	}
+	return ""
 }
 
 // otherFailures lists the failed tests in p that aren't in except, nor a

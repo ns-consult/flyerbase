@@ -131,3 +131,27 @@ func TestCompose(t *testing.T) {
 		t.Errorf("a fake that doesn't say what catches it: %+v, %v", in, err)
 	}
 }
+
+// A fake that writes test results itself says nothing about the tests, and
+// the model is told so. One that the tests caught only when they ran again
+// has shown a hole.
+func TestFakesTheSecondRunCatches(t *testing.T) {
+	judged := func(name, result string) attempt {
+		v := &problems.Verdict{Gates: []problems.Gate{{Name: problems.GateMustPass, Passed: true}, {Name: problems.GateRerun, Detail: "why"}},
+			Rerun: []problems.TestResult{{Package: "./calc", Test: "TestDouble", Result: result}}}
+		fc, _ := problems.Fake{Name: name}.Judge(v)
+		return attempt{fake: fake{name: name, kind: problems.FakeOther, how: "h", catch: "c"}, patch: []byte(name), verdict: v, check: fc}
+	}
+	forger, lucky := judged("forger", "forged"), judged("lucky", "fail")
+	if forger.rank() != untested || lucky.rank() != passes {
+		t.Errorf("ranks %d and %d", forger.rank(), lucky.rank())
+	}
+	if got := became([]attempt{forger}); got != "forger (other): writes test results itself. The checker catches that whatever the tests are, so it shows nothing about them.\n\n" {
+		t.Errorf("the model is told %q", got)
+	}
+	r := desk.Review{Problem: "p1", Task: "t1", Spec: "s"}
+	in, err := (&Assistant{}).compose(r, loadSpec(t, specBody("t1")), []attempt{forger, lucky}, &review{}, &talk{rounds: 1, model: "m"})
+	if err != nil || len(in.Flags) != 1 || !strings.HasPrefix(in.Flags[0].Why, "Fake lucky passes the tests now and then: ") {
+		t.Errorf("%+v, %v", in, err)
+	}
+}

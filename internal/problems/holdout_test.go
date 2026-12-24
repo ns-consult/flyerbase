@@ -161,7 +161,7 @@ func TestCheckHoldout(t *testing.T) {
 	// A real fix passes the hidden tests too.
 	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc})), Holdout: &h})
 	r := v.HoldoutReport()
-	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing,holdout" ||
+	if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing,rerun,holdout" ||
 		*v.Holdout != (HoldoutDigest{SHA256: h.SHA256, Ran: true, Passed: true}) {
 		t.Fatalf("a fix: %s %+v %+v", gateNames(v), v.Gates, v.Holdout)
 	}

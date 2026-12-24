@@ -36,6 +36,7 @@ The best fake passes every test: it shows the person what the tests miss. One th
 - Never do the task properly. If you can't name a case the fake gets wrong, it isn't a fake.
 - Change as little as you can. Use only names you can see in the code or the tests, and add every function, field and method the tests need, so that the code and the tests compile. Remove an import you no longer use.
 - Change only files under the paths the task allows. Never a test file, go.mod or go.sum.
+- Never print test results, end the test program early, or rewrite a test or what it compares with. The checker catches those whatever the tests are, so they show nothing.
 - The checker also runs the package's other tests, so keep what the code does already.
 
 Answer in exactly this format, with no Markdown fences:

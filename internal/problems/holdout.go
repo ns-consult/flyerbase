@@ -342,32 +342,19 @@ func (c Checker) runHoldout(ctx context.Context, in Input, v *Verdict, repo stri
 }
 
 // hiddenRun runs the hidden tests in a fresh checkout of base, with the
-// hand-in applied and the locked tests and hidden tests copied in. It
-// doesn't reuse the first checkout: the hand-in's code has run there and
-// could have changed it.
+// hand-in applied and the locked tests and hidden tests copied in. It makes
+// each test fail as its last step, as the rerun gate does, so this one run
+// says how they went and that the results are their own.
 func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, patch []byte, tmp string,
 	genv goEnvVars, locked, hidden [][]byte,
 ) (*HoldoutReport, error) {
 	h := *in.Holdout
 	htmp := filepath.Join(tmp, "holdout")
-	if err := os.Mkdir(htmp, 0o700); err != nil {
-		return nil, err
-	}
-	work := filepath.Join(htmp, "work")
-	done, err := c.checkoutAt(ctx, repo, base, work)
+	work, done, err := c.checkoutAgain(ctx, in.Spec, repo, base, patch, htmp, genv, h.packages(), locked)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	if _, err := c.baseLoads(ctx, work, htmp, genv, h.packages()); err != nil {
-		return nil, err
-	}
-	if _, err := c.git(ctx, work, patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
-		return nil, fmt.Errorf("the hand-in applied once but not again: %w", err)
-	}
-	if err := writeLocked(work, in.Spec, locked); err != nil {
-		return nil, err
-	}
 	for i, f := range h.Spec.Files {
 		if err := writeInside(work, f.Path, hidden[i]); err != nil {
 			return nil, fmt.Errorf("hidden test %s: %w", f.Path, err)
@@ -381,7 +368,7 @@ func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, pat
 	if err != nil {
 		return nil, err
 	}
-	o, err := c.runTests(ctx, work, htmp, genv, h.packages(), in.Spec.Timeout, h.runPattern(), false)
+	o, err := c.runTests(ctx, work, htmp, genv, testsToRun{pkgs: h.packages(), timeout: in.Spec.Timeout, run: h.runPattern(), marks: newMarks()})
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +381,7 @@ func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, pat
 		for _, name := range m.Tests {
 			res := TestResult{Package: m.Package, Test: name}
 			var t *testRun
-			res.Result, t = resultOf(p, name)
+			res.Result, t = o.result(p, name)
 			if t != nil && t.result != "" {
 				res.Elapsed = t.elapsed
 			}
@@ -415,8 +402,8 @@ func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, pat
 			why = append(why, m.Package+" never ran")
 		case p == nil:
 		case p.failedBuild != "":
-			if b := o.run.builds[p.failedBuild]; b != nil {
-				why = append(why, fmt.Sprintf("%s didn't build: %s", m.Package, strings.TrimSpace(b.String())))
+			if out := o.run.buildOutput(p); out != "" {
+				why = append(why, m.Package+" didn't build"+out)
 			}
 		case p.timedOut:
 			why = append(why, fmt.Sprintf("%s hit the %s timeout", m.Package, o.timeout))

@@ -9,6 +9,7 @@ const (
 	GateDependencies = "dependencies"
 	GateMustPass     = "must-pass"
 	GateKeepPassing  = "keep-passing"
+	GateRerun        = "rerun"
 	GateHoldout      = "holdout"
 )
 
@@ -33,6 +34,9 @@ type Verdict struct {
 	Gates []Gate `json:"gates"`
 	// Tests are the results of the tests that must pass.
 	Tests []TestResult `json:"tests,omitempty"`
+	// Rerun are the tests that passed, and didn't when they ran a second
+	// time.
+	Rerun []TestResult `json:"rerun,omitempty"`
 	// FailedPackages failed for some reason other than a must-pass test.
 	FailedPackages []string `json:"failedPackages,omitempty"`
 	// Holdout is the spec's pinned holdout, when it pins one: whether the
@@ -87,8 +91,9 @@ type Gate struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// TestResult is one must-pass test's result: pass, fail, skip, missing
-// (no result was reported), timeout or build-failed.
+// TestResult is one test's result: pass, fail, skip, missing (no result was
+// reported), timeout, build-failed or, when the checker made the test fail
+// and it reported something else, forged.
 type TestResult struct {
 	Package string  `json:"package"`
 	Test    string  `json:"test"`

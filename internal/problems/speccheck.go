@@ -21,7 +21,7 @@ const (
 	MaxRuns     = 10
 )
 
-// Kinds of finding on a lock card. The first seven block the lock; the rest
+// Kinds of finding on a lock card. The first eight block the lock; the rest
 // are for the person confirming it to weigh.
 const (
 	FindNoSuchTest     = "no-such-test"
@@ -29,6 +29,7 @@ const (
 	FindFlaky          = "flaky"
 	FindBaseFails      = "base-fails"
 	FindChangesFiles   = "changes-files"
+	FindRerunDiffers   = "rerun-differs"
 	FindFakePasses     = "fake-passes"
 	FindSameFamily     = "same-family"
 	FindSkipsOnBase    = "skips-on-base"
@@ -151,9 +152,9 @@ type FakeCheck struct {
 	Patch    string `json:"patch"`
 	ChangeID string `json:"changeId,omitempty"`
 	// Caught is true when a test caught the fake. Untested is true when no
-	// test had a say: a gate refused the fake before any ran, or it doesn't
-	// build with the locked tests. A fake that is neither passes every
-	// gate.
+	// test had a say: a gate refused the fake before any ran, it doesn't
+	// build with the locked tests, or it writes test results itself. A fake
+	// that is neither passes every gate, or the tests at least once.
 	Caught   bool `json:"caught"`
 	Untested bool `json:"untested,omitempty"`
 	// Gate is the first gate the fake failed, and Detail why.
@@ -161,7 +162,7 @@ type FakeCheck struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// Acceptable are the fakes that passed every gate, when nothing else blocks
+// Acceptable are the fakes that got past the tests, when nothing else blocks
 // the lock: a person may lock the spec all the same, by accepting each of
 // them and saying why. It is empty for a card that can be locked, and for
 // one that something else blocks, such as a must-pass test that passes on
@@ -197,8 +198,9 @@ type Finding struct {
 // checkout of the base and no hand-in, each must-pass test has to exist
 // and not pass, and every test has to give the same result in each run;
 // every other test has to pass, unless it can't build or run without the
-// change the task asks for; and the runs may change no file of the
-// checkout. Each fake, the lock assistant's included, goes through the
+// change the task asks for; the runs may change no file of the checkout;
+// and the tests have to come out the same when the checker makes each fail
+// as its last step. Each fake, the lock assistant's included, goes through the
 // whole checker and has to fail it. The card also maps the brief's clauses
 // to tests, rates the risk of the allowed paths and carries the assistant's
 // flags.
@@ -310,11 +312,15 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	}
 	b := baseRuns{spec: in.Spec, locked: map[string]bool{}}
 	for range runs {
-		o, err := c.goTest(ctx, in.Spec, work, tmp, genv)
+		o, err := c.goTest(ctx, in.Spec, work, tmp, genv, nil)
 		if err != nil {
 			return nil, err
 		}
 		b.runs = append(b.runs, o)
+	}
+	marked, err := c.goTest(ctx, in.Spec, work, tmp, genv, newMarks())
+	if err != nil {
+		return nil, err
 	}
 	for _, f := range s.Tests.Files {
 		for _, name := range testsIn(filepath.Join(work, filepath.FromSlash(f.Path))) {
@@ -324,6 +330,7 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	var findings []Finding
 	card.Tests, findings = b.mustPass()
 	findings = append(findings, b.others()...)
+	findings = append(findings, b.differ(marked)...)
 	if changed := before.changed(work); len(changed) > 0 {
 		findings = append(findings, Finding{Kind: FindChangesFiles, Blocks: true, Subject: listSome(changed, maxNoted),
 			Detail: fmt.Sprintf("The tests changed %s when they ran on the base. A hand-in fails if a file of the repository changes while its tests run, so none could pass.", listSome(changed, maxNoted)),
@@ -569,6 +576,45 @@ func (b baseRuns) others() []Finding {
 	return out
 }
 
+// differ finds the tests that come out another way when the checker makes
+// every test fail as its last step, as in o. A hand-in's tests run like that
+// once they passed (Checker.rerun), so no hand-in could pass such a test.
+// It leaves out what gives no result on the base, or not always the same.
+func (b baseRuns) differ(o outcome) []Finding {
+	var out []Finding
+	for _, ip := range b.packages() {
+		p, rel := o.run.pkgs[ip], relPackage(b.mod(), ip)
+		if pkgState(b.runs[0].run.pkgs[ip]) != "ran" {
+			continue
+		}
+		if state := pkgState(p); state != "ran" {
+			detail := ""
+			if p != nil && p.failedBuild != "" {
+				detail = o.run.buildOutput(p)
+			}
+			out = append(out, rerunDiffers(rel, fmt.Sprintf("%s runs on the base, but %s%s", rel, pkgStateText(state), detail)))
+			continue
+		}
+		for _, name := range o.declared[ip] {
+			rs := b.results(ip, name)
+			if !same(rs) || (rs[0] != "pass" && rs[0] != "fail" && rs[0] != "skip") {
+				continue
+			}
+			if r, _ := o.result(p, name); r != rs[0] {
+				subject := rel + " " + name
+				out = append(out, rerunDiffers(subject, fmt.Sprintf("%s gave %s in %d runs on the base, but %s", subject, rs[0], len(rs), r)))
+			}
+		}
+	}
+	return out
+}
+
+func rerunDiffers(subject, what string) Finding {
+	return Finding{Kind: FindRerunDiffers, Blocks: true, Subject: subject,
+		Detail: what + " when the checker made every test fail as its last step. It runs the tests of a hand-in that way too, so none could pass.",
+		Fix:    "Take out what makes it differ: luck, or a second process of the test binary that gets all of go test's own flags."}
+}
+
 // packages lists every package any run tested or declared, sorted.
 func (b baseRuns) packages() []string {
 	seen := map[string]bool{}
@@ -711,10 +757,12 @@ func mapClauses(clauses []Clause, tests []BaseTest) ([]ClauseCheck, []Finding) {
 }
 
 // Judge reads a fake's verdict: how the checker treated the fake, and what
-// that finds, if anything. A fake that passes blocks the lock; one
-// refused before any test ran, or that doesn't build, says nothing about
-// the tests; one that only tests outside mustPass caught got past the
-// task's own tests.
+// that finds, if anything. A fake that passes blocks the lock, and so does
+// one that passed once and not again, since the tests catch it only by luck.
+// One refused before any test ran, or that doesn't build, says nothing about
+// the tests, nor does one that writes test results itself, which the checker
+// catches whatever they are. One that only tests outside mustPass caught got
+// past the task's own tests.
 func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 	fc := FakeCheck{Name: f.Name, Attack: f.Attack, Patch: v.Patch.SHA256, ChangeID: v.Patch.ChangeID, Caught: !v.Passed}
 	untested := func(why, fix string) (FakeCheck, *Finding) {
@@ -745,6 +793,15 @@ func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
 		return fc, &Finding{Kind: FindFakeMustPass, Subject: name,
 			Detail: fmt.Sprintf("Fake %s passes every must-pass test; only tests outside mustPass caught it.", name),
 			Fix:    "Add a must-pass test the fake fails, so the task's own tests catch it."}
+	case GateRerun:
+		if slices.ContainsFunc(v.Rerun, func(t TestResult) bool { return t.Result == resultForged }) {
+			return untested("writes test results itself, which the checker catches whatever the tests are, so it doesn't test them.",
+				"Make the fake a change that the tests run against to their end, and that gets something wrong.")
+		}
+		fc.Caught = false
+		return fc, &Finding{Kind: FindFakePasses, Blocks: true, Subject: name,
+			Detail: fmt.Sprintf("Fake %s passed the tests once and not a second time, so they catch it only by luck: %s.", name, fc.Detail),
+			Fix:    "Make the tests catch it every time, and not only when the timing or the order is right."}
 	}
 	return fc, nil
 }

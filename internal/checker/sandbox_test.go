@@ -160,7 +160,7 @@ func same(t *testing.T, a, b *problems.Verdict) bool {
 	for i, v := range []*problems.Verdict{a, b} {
 		w := *v
 		w.Started, w.Finished, w.Runner.Kind = time.Time{}, time.Time{}, ""
-		w.Tests = untimed(v.Tests)
+		w.Tests, w.Rerun = untimed(v.Tests), untimed(v.Rerun)
 		j, err := json.Marshal(w)
 		if err != nil {
 			t.Fatal(err)
@@ -194,14 +194,16 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 		pull           string
 		holdout        bool
 		passed, hidden bool     // the verdict, and whether hidden tests ran
+		last           string   // the last gate it got to
 		protected      []string // paths no hand-in may change
 	}{
-		"a fix":                       {rightDouble, true, true, true, nil},
-		"a fake":                      {fakeDouble, true, false, true, nil},
-		"a wrong hand-in":             {wrongDouble, true, false, false, nil},
-		"a fix with no holdout":       {rightDouble, false, true, false, nil},
-		"a wrong one with no holdout": {wrongDouble, false, false, false, nil},
-		"a fix to a protected path":   {rightDouble, true, false, false, []string{"calc/**"}},
+		"a fix":                        {rightDouble, true, true, true, problems.GateHoldout, nil},
+		"a fake":                       {fakeDouble, true, false, true, problems.GateHoldout, nil},
+		"a wrong hand-in":              {wrongDouble, true, false, false, problems.GateKeepPassing, nil},
+		"one that writes its own pass": {forgedDouble, true, false, false, problems.GateRerun, nil},
+		"a fix with no holdout":        {rightDouble, false, true, false, problems.GateRerun, nil},
+		"a wrong one with no holdout":  {wrongDouble, false, false, false, problems.GateKeepPassing, nil},
+		"a fix to a protected path":    {rightDouble, true, false, false, problems.GateScope, []string{"calc/**"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -218,7 +220,7 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 			}
 			v := res.Verdict
 			head := git(t, j.Repo, "rev-parse", j.Head)
-			if v.Passed != c.passed || v.Runner.Kind != "sandbox" || v.Head != head || !same(t, v, local.Verdict) {
+			if v.Passed != c.passed || v.Gates[len(v.Gates)-1].Name != c.last || v.Runner.Kind != "sandbox" || v.Head != head || !same(t, v, local.Verdict) {
 				t.Fatalf("verdict %+v, want %+v", v, local.Verdict)
 			}
 			if (res.Hidden != nil) != c.hidden || !sameReport(t, res.Hidden, local.Hidden) || res.Hidden != v.HoldoutReport() {
@@ -237,7 +239,11 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 			}
 			for i, pd := range got {
 				hidden := slices.ContainsFunc(pd.entries, func(e string) bool { return strings.HasPrefix(e, dirHoldout+"/") })
-				if pd.phase != want[i] || hidden != (pd.phase == PhaseHoldout) || !pd.released || pd.lifetime != 2*time.Minute+checkAllowance {
+				lifetime := 2*2*time.Minute + checkAllowance // the gates run the tests twice
+				if hidden {
+					lifetime = 2*time.Minute + checkAllowance
+				}
+				if pd.phase != want[i] || hidden != (pd.phase == PhaseHoldout) || !pd.released || pd.lifetime != lifetime {
 					t.Errorf("pod %d: %+v", i, pd)
 				}
 				if !slices.Contains(pd.entries, "spec/tests/double_test.go") || !slices.Contains(pd.entries, "spec/task.yaml") ||
@@ -524,9 +530,9 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 		t.Fatalf("%d pods, want 3", len(got))
 	}
 	for i, pd := range got {
-		want, lifetime, entries := PhaseGates, 2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
-		if i == 0 {
-			want, lifetime, entries = PhaseSpec, 2*2*time.Minute+checkAllowance, entries[:2]
+		want, lifetime, entries := PhaseGates, 2*2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
+		if i == 0 { // twice as they are, and once made to fail
+			want, lifetime, entries = PhaseSpec, 3*2*time.Minute+checkAllowance, entries[:2]
 		}
 		if pd.phase != want || pd.lifetime != lifetime || !pd.released {
 			t.Errorf("pod %d: %+v", i, pd)
@@ -567,7 +573,7 @@ func TestTryFakes(t *testing.T) {
 		t.Fatalf("%d pods, want 2", len(claimed))
 	}
 	for i, pd := range claimed {
-		if pd.phase != PhaseGates || pd.lifetime != 2*time.Minute+checkAllowance || !pd.released {
+		if pd.phase != PhaseGates || pd.lifetime != 2*2*time.Minute+checkAllowance || !pd.released {
 			t.Errorf("pod %d: %+v", i, pd)
 		}
 	}
