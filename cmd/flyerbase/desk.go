@@ -67,6 +67,10 @@ Working tasks, through the desk's MCP tools:
              tokens, what needs a person, a forecast for the rest, and where
              the problem stands, in its newest summary; -follow then prints
              each task's moves as they happen, until you stop it
+  changes    -problem P: list what passed its check and isn't on the main
+             branch yet: what each change does, who made it, the tests that
+             show it, what to look at, and whether the next release can
+             bring it
 
 Locking specs, for a problem's lockers:
   locks      -problem P: list the specs that wait for a person to lock them,
@@ -296,6 +300,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.tool(cmd, rest)
 	case "tasks":
 		return d.tasks(rest)
+	case "changes":
+		return d.changes(rest)
 	case "locks":
 		return d.locks(rest)
 	case "card":
@@ -839,7 +845,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 		}
 		if !*asJSON {
 			_, err = fmt.Fprintln(d.stdout, printable(o.Brief, true))
-			return d.wroteSpec(*dir, err)
+			return d.wroteSpec(*dir, o.Branch, err)
 		}
 		out = o
 	case "next":
@@ -855,7 +861,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 			_, err = fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n\n"+
 				"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep%s\n",
 				task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task, configArg(path, def))
-			return d.wroteSpec(*dir, err)
+			return d.wroteSpec(*dir, o.Branch, err)
 		}
 		out = o
 	case "heartbeat":
@@ -899,9 +905,10 @@ func (d *deskCLI) writeSpec(dir string, files map[string]string) error {
 	return err
 }
 
-// wroteSpec says where the spec went and what to do with it, after err, the
-// brief's own printing, came out fine.
-func (d *deskCLI) wroteSpec(dir string, err error) error {
+// wroteSpec says where the spec went and what to do with it on branch, or on
+// the main one when it names none, after err, the brief's own printing, came
+// out fine.
+func (d *deskCLI) wroteSpec(dir, branch string, err error) error {
 	if err != nil || dir == "" {
 		return err
 	}
@@ -909,8 +916,8 @@ func (d *deskCLI) wroteSpec(dir string, err error) error {
 Wrote the spec file and its locked tests to %[1]s. Put the tests in their places in the repository, and commit them with your change as they are:
   flyerbase problems add-tests -spec %[2]s
 Check your hand-in with:
-  flyerbase problems check -spec %[2]s -base origin/main -head HEAD
-`, dir, filepath.Join(dir, desk.SpecFile))
+  flyerbase problems check -spec %[2]s -base origin/%[3]s -head HEAD
+`, dir, filepath.Join(dir, desk.SpecFile), cmp.Or(printable(branch, false), "main"))
 	return err
 }
 

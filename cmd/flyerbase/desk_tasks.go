@@ -102,8 +102,8 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		spent = fmt.Sprintf(" %s tokens spent.", count(st.Tokens))
 	}
 	_, _ = fmt.Fprintf(d.stdout, "Problem %s (%s): %s.%s%s\n", problem, printable(st.Title, false), strings.Join(counts, ", "), need, spent)
-	if f := forecastLine(st.Forecast); f != "" {
-		_, _ = fmt.Fprintln(d.stdout, f)
+	for _, line := range nonEmpty(branchLine(st), forecastLine(st.Forecast)) {
+		_, _ = fmt.Fprintln(d.stdout, line)
 	}
 	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
@@ -146,7 +146,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		_, _ = fmt.Fprintf(d.stdout, "\nYour hand-ins that failed their check:\n%s\n", strings.Join(failed, "\n"))
 	}
 	if len(rejected) > 0 {
-		_, _ = fmt.Fprintf(d.stdout, "\nPassed their check, and then turned down, reverted or in conflict:\n%s\n", strings.Join(rejected, "\n"))
+		_, _ = fmt.Fprintf(d.stdout, "\nPassed their check, and don't count any more:\n%s\n", strings.Join(rejected, "\n"))
 	}
 	if len(needs) == 0 {
 		return nil

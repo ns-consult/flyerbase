@@ -38,6 +38,7 @@ const (
 	MaxMaxAttempts   = 100
 	MaxBudget        = 1_000_000_000_000
 	MaxLockAfter     = 10
+	MaxBranch        = 100
 )
 
 // ErrProblem marks a problem file that the desk can't take.
@@ -60,6 +61,10 @@ type ProblemSpec struct {
 	// Repository is the https address of the repository its hand-ins are
 	// pull requests on. It never changes once the problem is open.
 	Repository string `json:"repository,omitempty"`
+	// Branch is the branch of the repository that the problem's hand-ins are
+	// checked on, and collect on until a release takes them to the main one.
+	// Unset, they go to the main one.
+	Branch string `json:"branch,omitempty"`
 	// Visibility is who may read the problem: its members, the default, or
 	// anyone with "public".
 	Visibility string `json:"visibility,omitempty"`
@@ -82,6 +87,7 @@ type ProblemSpec struct {
 
 var (
 	repositoryRE = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)+$`)
+	branchRE     = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._/-]*[A-Za-z0-9])?$`)
 	agentRE      = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._:-]*[A-Za-z0-9])?$`)
 )
 
@@ -152,6 +158,14 @@ func (p Problem) validate() error {
 			return fmt.Errorf("spec.%s is %d: want 1 to %d, or leave it out", l.field, *l.n, l.max)
 		}
 	}
+	if s.Branch != "" {
+		if err := CheckBranch(s.Branch); err != nil {
+			return fmt.Errorf("spec.branch: %w", err)
+		}
+		if s.Repository == "" {
+			return errors.New("spec.branch is a branch of the problem's repository, which spec.repository has to name")
+		}
+	}
 	if err := checkTitle(s.Title); err != nil {
 		return err
 	}
@@ -162,6 +176,24 @@ func (p Problem) validate() error {
 		if slices.Contains(s.HouseAgents[:i], a) {
 			return fmt.Errorf("spec.houseAgents names %s twice", a)
 		}
+	}
+	return nil
+}
+
+// CheckBranch checks the name of the branch that a problem's hand-ins collect
+// on: git takes it, and it reads as nothing but a name, since the desk writes
+// it into its instructions to an agent.
+func CheckBranch(name string) error {
+	if len(name) > MaxBranch || !branchRE.MatchString(name) || strings.HasPrefix(name, "refs/") {
+		return fmt.Errorf("%q is not a branch's name, such as beta: at most %d letters, digits, dots, dashes, underscores and slashes", name, MaxBranch)
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") || strings.Contains(part, "..") {
+			return fmt.Errorf("%q is a name that git refuses for a branch", name)
+		}
+	}
+	if name == "main" || name == "master" {
+		return fmt.Errorf("leave it out for the main branch: %s is where a release takes what collects on this one", name)
 	}
 	return nil
 }

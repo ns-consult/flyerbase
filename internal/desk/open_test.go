@@ -142,6 +142,69 @@ func TestOpenRefuses(t *testing.T) {
 	}
 }
 
+// A problem's file can name the branch that its work collects on, and another
+// one later, or none, but not while the branch has work that no release has
+// taken: it would be left there.
+func TestOpenNamesABranch(t *testing.T) {
+	w := newWorld(t)
+	w.write(olivia, update("problems/p1", map[string]any{"visibility": "members"}))
+	file := func(branch string) string {
+		f := problemFile("maps")
+		if branch != "" {
+			f += "  branch: " + branch + "\n"
+		}
+		return f
+	}
+	if _, err := w.open(opener, file("beta"), false); err != nil {
+		t.Fatal(err)
+	}
+	doc := w.get("problems/maps")
+	if doc["branch"] != "beta" {
+		t.Fatalf("the problem is %v", doc)
+	}
+	checkSchema(t, "problems", doc)
+	turn := func(branch, now string) {
+		t.Helper()
+		if o, err := w.open(opener, file(branch), false); err != nil || !reflect.DeepEqual(o.Changed, []string{"branch"}) {
+			t.Fatalf("%+v, %v", o, err)
+		}
+		if got := branchOf(w.get("problems/maps")); got != now {
+			t.Fatalf("its work collects on %q, want %q", got, now)
+		}
+	}
+	turn("", "")
+	turn("team/beta", "team/beta")
+	turn("beta", "beta")
+
+	holds := func(op string, changes ...any) {
+		t.Helper()
+		data := map[string]any{"problem": "maps", "branch": "beta", "commit": commitOf("b1"), "into": commitOf("e0"), "changes": changes, "at": stamp(w.now())}
+		wr := create("branches/maps", data)
+		if op == "update" {
+			delete(data, "problem")
+			wr = update("branches/maps", data)
+		}
+		w.write(checkerClaims, wr)
+	}
+	one := map[string]any{"task": "m1", "handin": "h1", "head": passedHead}
+	holds("create", one)
+	for branch, says := range map[string]string{"": "no branch", "next": "next"} {
+		for _, check := range []bool{true, false} {
+			o, err := w.open(opener, file(branch), check)
+			if want := "problem maps has 1 change on beta that no release has taken to the main branch yet, and its file says " + says + ": release or turn down what is on it first"; err == nil || err.Error() != want || !reflect.DeepEqual(o, Opened{}) {
+				t.Errorf("%q (check %v): %+v, %v, want %q", branch, check, o, err, want)
+			}
+		}
+	}
+	if o, err := w.open(opener, strings.Replace(file("beta"), "budget: 2000000", "budget: 3000000", 1), false); err != nil || !reflect.DeepEqual(o.Changed, []string{"budget"}) {
+		t.Fatalf("another change: %+v, %v", o, err)
+	}
+	holds("update")
+	if o, err := w.open(opener, file(""), false); err != nil || !reflect.DeepEqual(o.Changed, []string{"budget", "branch"}) {
+		t.Fatalf("once it is empty: %+v, %v", o, err)
+	}
+}
+
 // The projection can be behind the log, and someone can change the problem
 // while its file is applied: what they changed stays.
 func TestOpenBehindTheLog(t *testing.T) {

@@ -111,6 +111,12 @@ func (w *world) handInSpent(claims caller.Claims, c Caller, l Lease, pr string, 
 	return id
 }
 
+// The commits that verdict says a hand-in passed on.
+const (
+	passedBase = "ba5e0000ba5e0000ba5e0000ba5e0000ba5e0000"
+	passedHead = "c0de0000c0de0000c0de0000c0de0000c0de0000"
+)
+
 // verdict has the checker judge a hand-in: a pass also marks it verified,
 // and a fail says that its must-pass test failed.
 func (w *world) verdict(l Lease, id, outcome string, readFirst ...problems.Place) {
@@ -125,7 +131,7 @@ func (w *world) verdict(l Lease, id, outcome string, readFirst ...problems.Place
 	writes := []dataapi.BatchWrite{create("verdicts/"+id, v)}
 	if outcome == "pass" {
 		writes = append(writes, update("handins/"+id, map[string]any{"verified": true}))
-		body, err := json.Marshal(problems.Verdict{Task: l.Task, Passed: true, ReadFirst: readFirst})
+		body, err := json.Marshal(problems.Verdict{Task: l.Task, Passed: true, Base: passedBase, Head: passedHead, ReadFirst: readFirst})
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -523,7 +529,9 @@ func TestToMerge(t *testing.T) {
 			handin("rejected", "s2", true), handin("first", "s2", false), handin("third", "s2", true)},
 		"marked": {handin("marked", "s2", true)}, // its verdict doesn't show yet
 	} {
-		got := toMerge(TaskStatus{SpecHash: "s2"}, "p1", hs, verdicts)
+		ts := TaskStatus{SpecHash: "s2"}
+		ts.passing, ts.verdict = passing(ts.SpecHash, hs, verdicts)
+		got := toMerge(ts, "p1")
 		if len(got) != 1 || got[0].Reason != NeedsMerge || !strings.HasPrefix(got[0].Fix, "Review and merge pull "+want+". ") {
 			t.Errorf("%+v, want %s merged", got, want)
 		}
@@ -553,9 +561,11 @@ func TestReadFirst(t *testing.T) {
 		handin := func(id, pull string) dataapi.Doc {
 			return dataapi.Doc{Path: "handins/" + id, Data: map[string]any{"specHash": "s1", "patch": pull, "verified": true}}
 		}
-		got := toMerge(TaskStatus{Task: "t1", SpecHash: "s1"}, "p1", []dataapi.Doc{handin("later", "https://github.com/o/r/pull/9"), handin("h1", pull)},
+		ts := TaskStatus{Task: "t1", SpecHash: "s1"}
+		ts.passing, ts.verdict = passing(ts.SpecHash, []dataapi.Doc{handin("later", "https://github.com/o/r/pull/9"), handin("h1", pull)},
 			map[string]verdict{"h1": {outcome: "pass", at: at, body: body},
 				"later": {outcome: "pass", at: at.Add(time.Minute), body: `{"readFirst":[{"path":"later.go","line":1}],"coverage":{"statements":9,"run":9}}`}})
+		got := toMerge(ts, "p1")
 		if len(got) != 1 || got[0].Pull != pull {
 			t.Fatalf("needs %+v", got)
 		}

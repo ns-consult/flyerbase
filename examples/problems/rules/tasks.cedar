@@ -70,7 +70,26 @@ forbid (
   action == Action::"update",
   resource is Task
 )
-unless { context has updateMask && ["title", "status"].containsAll(context.updateMask) };
+unless { context has updateMask && ["title", "status", "released", "releasedAt"].containsAll(context.updateMask) };
+
+// Only the checker says in which commit of the main branch a task's work went
+// out, since it looks for it there (issue #671).
+@id("task-released")
+forbid (
+  principal,
+  action == Action::"update",
+  resource is Task
+)
+when { context has updateMask && context.updateMask.containsAny(["released", "releasedAt"]) }
+unless { principal is Workload && principal.roles.contains("checker") };
+
+@id("task-create-unreleased")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Task
+)
+when { resource has released };
 
 // Anyone reads a public problem's tasks.
 @id("public-read-task")

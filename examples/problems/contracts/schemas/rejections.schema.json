@@ -34,6 +34,17 @@
       "type": "string",
       "pattern": "^[0-9a-f]{40,64}$"
     },
+    "broke": {
+      "type": "array",
+      "description": "The checks or tests of the problem's branch that failed with it.",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
     "reason": {
       "type": "string",
       "minLength": 1,

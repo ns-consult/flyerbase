@@ -69,9 +69,9 @@ func (w *deskWorld) rejectTool(srv *mcp.Server) {
 		if in.Reason == "late" {
 			return nil, desk.TurnedDown{}, fmt.Errorf("hand-in %s has been turned down already", in.Handin)
 		}
-		for _, ts := range reviewedTasks() {
+		for _, ts := range append(reviewedTasks(), collectedTasks()...) {
 			for _, a := range ts.Attempts {
-				if a.Handin == in.Handin {
+				if a.Handin == in.Handin && (in.Problem == "collected") == strings.HasPrefix(ts.Task, "c") {
 					return nil, desk.TurnedDown{Handin: a.Handin, Task: ts.Task, Patch: a.Patch,
 						Rejected: desk.Rejected{By: who, Reason: in.Reason, At: time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC)}}, nil
 				}

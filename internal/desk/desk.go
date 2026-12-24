@@ -327,6 +327,9 @@ type problem struct {
 	// lockAfter is the most attacks on a task's tests before the problem's
 	// rules lock them, or 0 where only people do.
 	lockAfter int
+	// branch is the branch that its hand-ins collect on before a release, or
+	// "" where they go to the main one.
+	branch string
 }
 
 // NoProblem is the desk's answer for a problem that nobody has opened on
@@ -355,7 +358,7 @@ const DefaultMaxAttempts = 5
 
 func problemOf(id string, m map[string]any) problem {
 	p := problem{id: id, owner: str(m, "owner"), members: strs(m, "members"), lockers: strs(m, "lockers"),
-		houseAgents: strs(m, "houseAgents"), maxLeases: DefaultMaxLeases, maxAttempts: DefaultMaxAttempts}
+		houseAgents: strs(m, "houseAgents"), maxLeases: DefaultMaxLeases, maxAttempts: DefaultMaxAttempts, branch: branchOf(m)}
 	if n, ok := m["maxLeases"].(float64); ok && n >= 1 {
 		p.maxLeases = int(n)
 	}
@@ -404,13 +407,15 @@ func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]d
 // holds a live lease gets that one back: finish it, or give it back,
 // before taking another. Otherwise the desk picks, from the open tasks
 // that have a locked spec and that nobody holds, one whose pull request
-// passed and then stopped merging, unless someone has had it since, or else
-// the one with the fewest attempts on that spec, then the oldest. It skips a
-// task with a hand-in on that spec that passed or waits for its verdict, one
-// someone said has a wrong spec until a new spec is locked, one the caller
-// gave back as too big, or until another task merges, and one whose locked
-// spec has had the problem's maxAttempts, which needs a person. When none is
-// left it says what keeps each of them. A lapsed lease is released first, and
+// passed and then stopped merging, or broke something, unless someone has had
+// it since, or else the one with the fewest attempts on that spec, then the
+// oldest. It skips a task with a hand-in on that spec that passed or waits for
+// its verdict, one someone said has a wrong spec until a new spec is locked,
+// one the caller gave back as too big, or until another task merges, one whose
+// locked spec has had the problem's maxAttempts, which needs a person, and one
+// whose work was turned down but is still on the problem's branch, where the
+// next try would start from it. When none is left it says what keeps each of
+// them. A lapsed lease is released first, and
 // the attempt is kept. Once the problem's attempts have spent its budget, it
 // hands out no new task, though a lease already held runs on.
 func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, error) {
@@ -496,7 +501,7 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 
 // kept counts what keeps a problem's open tasks from a caller.
 type kept struct {
-	noLock, held, checking, verified, wrongSpec, attempts, tooBig, needsOther int
+	noLock, held, checking, verified, wrongSpec, attempts, tooBig, needsOther, leaving int
 }
 
 // why says it in a sentence's second half.
@@ -522,6 +527,7 @@ func (k kept) why(maxAttempts int) string {
 	say(k.attempts, "had its "+attempts+" and needs a person", "had their "+attempts+" and need a person")
 	say(k.tooBig, "you gave back as too big", "you gave back as too big")
 	say(k.needsOther, "you gave back until another task merges", "you gave back until another task merges")
+	say(k.leaving, "waits until its last change, which doesn't count any more, is off the branch", "wait until their last changes, which don't count any more, are off the branch")
 	if len(out) == 0 {
 		return "it has no open tasks"
 	}
@@ -530,8 +536,8 @@ func (k kept) why(maxAttempts int) string {
 
 type candidate struct {
 	task, specHash string
-	// finished says that a hand-in on it passed and then stopped merging, and
-	// that nobody has taken it on since.
+	// finished says that a hand-in on it passed and only stopped fitting in
+	// since, and that nobody has taken it on after that.
 	finished bool
 	attempts int
 	created  time.Time
@@ -550,6 +556,10 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 		return nil, k, err
 	}
 	handins, verdicts, err := d.handins(ctx, p.id)
+	if err != nil {
+		return nil, k, err
+	}
+	on, err := d.onBranch(ctx, p)
 	if err != nil {
 		return nil, k, err
 	}
@@ -579,6 +589,10 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 				continue
 			}
 		}
+		if _, ok := on.of(id); ok {
+			k.leaving++
+			continue
+		}
 		cd := candidate{task: id, specHash: hash, created: taskCreated(t)}
 		// keeps is why someone gave it back, if that keeps it from the caller,
 		// and last when a lease on it last ended.
@@ -591,7 +605,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			if r.logged.After(last) {
 				last = r.logged
 			}
-			if verdicts[r.id].rejected.conflicts() {
+			if verdicts[r.id].rejected.unfit() {
 				continue
 			}
 			cd.attempts++

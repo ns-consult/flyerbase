@@ -59,6 +59,11 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		case "reviewed":
 			st.Tasks = reviewedTasks()
 			return nil, st, nil
+		case "collected":
+			st.Branch, st.Tasks = "beta\x1b", collectedTasks()
+			st.Counts[desk.StateOpen], st.Counts[desk.StateVerified], st.Counts[desk.StateMerged] = 1, 1, 2
+			st.Attention = []desk.Attention{{Reason: desk.NeedsRelease, Detail: "1 change is on beta: c2.", Fix: "Release it."}}
+			return nil, st, nil
 		default:
 			return nil, st, nil
 		}
@@ -135,7 +140,7 @@ func TestDeskTasks(t *testing.T) {
 		"  r1  https://github.com/o/r/pull/3\n") {
 		t.Fatalf("hand-ins that failed:\n%s", out)
 	}
-	if out := w.must("tasks", "-problem", "reviewed"); !strings.HasSuffix(out, "  Five\n\nPassed their check, and then turned down, reverted or in conflict:\n"+
+	if out := w.must("tasks", "-problem", "reviewed"); !strings.HasSuffix(out, "  Five\n\nPassed their check, and don't count any more:\n"+
 		"  v2  https://github.com/o/r/pull/3\n      carol: no\n"+
 		"  v3  https://github.com/o/r/pull/6\n      olivia: it only suits\n        the \uFFFD[2Jtests\n"+
 		"  v5  https://github.com/o/r/pull/10\n      reverted in 5762dea0c1b2: it broke\n        sign-in\n"+
@@ -149,6 +154,14 @@ func TestDeskTasks(t *testing.T) {
 		"        two \uFFFD[2J.go:30-32  compares with \uFFFD\"2\"\n        two \uFFFD[2J.go:40-43  compares with \uFFFD\"3\"\n"+
 		"        two \uFFFD[2J.go:50-54  compares with \uFFFD\"4\"\n        and 3 more, which -json shows\n") {
 		t.Fatalf("hand-ins that don't count any more, and what to read first in those to merge:\n%s", out)
+	}
+	out = w.must("tasks", "-problem", "collected")
+	if want := "Problem collected (Flyerbase \uFFFD[2Jroadmap): 1 open, 1 verified, 2 merged.\n" +
+		"What passes collects on beta\uFFFD until a release. 1 of its 2 merged tasks are released.\n\n"; !strings.HasPrefix(out, want) ||
+		!strings.HasSuffix(out, "  Four\n\nPassed their check, and don't count any more:\n"+
+			"  c4  https://github.com/o/r/pull/4\n      broke TestSignIn, e2e\uFFFD: With it on beta,\n        two checks fail.\n"+
+			"\nNeeds a person:\n  release-waiting: 1 change is on beta: c2.\n      Release it.\n") {
+		t.Fatalf("a problem whose work collects on a branch:\n%s", out)
 	}
 	if out := w.must("tasks", "-problem", "quiet"); out != "Problem quiet has no tasks yet.\n" {
 		t.Fatalf("no tasks: %q", out)
