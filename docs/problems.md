@@ -1351,6 +1351,13 @@ included on a public one:
   model, what it is doing and when its lease ends) and every try so far,
   with why it ended, its verdict and the tokens it spent. Unpicked, the
   panel lists who is helping.
+- A task locked with a [known gap](#accepting-a-fake) says so on its tile
+  until it is merged. Picked, it tells who accepted which wrong fixes and why,
+  and shows them, for whoever reviews its pull request.
+- On a verified task, a person signed in as themselves can turn down a
+  hand-in that only suits the tests (`desk_reject`), with a reason. The page
+  says first that nobody can take that back. The attempt then shows who
+  turned it down and why.
 
 The page follows the live feed: a move shows as it happens, and the page then
 reads the status feed once for the rest, and every 30 seconds or so for what no

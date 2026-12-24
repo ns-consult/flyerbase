@@ -154,6 +154,17 @@ function withoutIds(s) {
   return String(s || "").replace(/[\w-]+-[0-9a-f]{16}\//g, "").replace(/,? [\w-]+-[0-9a-f]{16}\b,?/g, "");
 }
 
+// diffBox shows a patch with its added and removed lines colored.
+function diffBox(patch) {
+  return el("pre", { class: "code" }, patch.split("\n").map((l) => {
+    const kind = /^(\+\+\+|---|diff |index |@@)/.test(l) ? "d-meta" : l[0] === "+" ? "d-add" : l[0] === "-" ? "d-del" : "";
+    return el("span", { class: kind, text: l + "\n" });
+  }));
+}
+
+// Two assistants can write the same patch: it is one wrong fix to read.
+const once = (list, key) => list.filter((x, i) => list.findIndex((y) => key(y) === key(x)) === i);
+
 // safeLink is an https link from the desk, or nothing.
 function safeLink(u, text) {
   try { const x = new URL(u); if (x.protocol === "https:") return el("a", { href: x.href, rel: "noopener noreferrer", target: "_blank", text }); } catch { /* not a URL */ }

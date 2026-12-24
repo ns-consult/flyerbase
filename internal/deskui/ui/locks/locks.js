@@ -143,17 +143,7 @@ function tabs(card, label, items, seen, open) {
   shown ? (shown.diff ? diffBox(shown.content) : el("pre", { class: "code", text: shown.content })) : null];
 }
 
-// diffBox shows a patch with its added and removed lines colored.
-function diffBox(patch) {
-  return el("pre", { class: "code" }, patch.split("\n").map((l) => {
-    const kind = /^(\+\+\+|---|diff |index |@@)/.test(l) ? "d-meta" : l[0] === "+" ? "d-add" : l[0] === "-" ? "d-del" : "";
-    return el("span", { class: kind, text: l + "\n" });
-  }));
-}
-
 const fileItems = (v) => (v.files || []).map((f) => ({ key: f.opened, label: f.path, content: f.content }));
-// Two assistants can write the same patch: it is one wrong fix to read.
-const once = (list, key) => list.filter((x, i) => list.findIndex((y) => key(y) === key(x)) === i);
 // A patch without its sha256 (an older desk) is told apart by its attack and name.
 const fixItems = (v) => once((v.fakePatches || []).map((f) => ({ key: f.sha256 || f.attack + "/" + f.name, label: f.name, content: f.patch, diff: true, kind: f.kind })), (f) => f.key);
 
