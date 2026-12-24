@@ -2,6 +2,7 @@ package problems
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -14,28 +15,109 @@ import (
 // reported a pass or a skip: the hand-in's code wrote it.
 const resultForged = "forged"
 
-// rerun adds the rerun gate. It runs the spec's tests a second time, in a
-// fresh checkout, with each made to fail as its last step (marks). A test
-// that passed the first time now has to fail, and say that it had passed
-// until then.
-func (c Checker) rerun(ctx context.Context, in Input, v *Verdict, repo string, patch []byte, tmp string, genv goEnvVars, locked [][]byte) error {
-	dir := filepath.Join(tmp, "rerun")
-	work, done, err := c.checkoutAgain(ctx, in.Spec, repo, v.Base, patch, dir, genv, testPackages(in.Spec), locked)
+// RerunReport is what the second run of a hand-in's tests found: the rerun
+// gate, for a verdict that doesn't have it yet.
+type RerunReport struct {
+	Task    string `json:"task"`
+	Problem string `json:"problem,omitempty"`
+	// Spec and Patch are the sha256 of the spec and the hand-in; Base is the
+	// commit checked against.
+	Spec   string `json:"spec"`
+	Patch  string `json:"patch"`
+	Base   string `json:"base"`
+	Passed bool   `json:"passed"`
+	// Tests are the ones that passed the first time and not now, and Detail
+	// says why the gate failed.
+	Tests  []TestResult `json:"tests,omitempty"`
+	Detail string       `json:"detail,omitempty"`
+}
+
+// Rerun runs only the rerun gate, for a runner that keeps the hand-in's
+// second run away from its first. Code that ran once can leave a process
+// behind, or a changed build cache, that has a say in what comes after it.
+// So the sandbox runs Check with RerunApart in one sandbox and, once that
+// verdict passed, Rerun in a fresh one. It runs no other gate, so call it
+// only for a hand-in whose verdict passed them, and add its report to that
+// verdict with AddRerun.
+func (c Checker) Rerun(ctx context.Context, in Input) (*RerunReport, error) {
+	var report *RerunReport
+	err := c.apart(ctx, in, func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
+		var err error
+		report, err = c.secondRun(ctx, in, r.Base, r.Patch, tmp, genv, locked)
+		return err
+	})
+	return report, err
+}
+
+// apart sets up a run of a hand-in's tests in a place of its own, for the
+// gates that Check can leave to one.
+func (c Checker) apart(ctx context.Context, in Input, run func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error) error {
+	locked, _, err := in.Spec.lockedFiles()
 	if err != nil {
 		return err
+	}
+	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-check-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	genv, err := c.goEnv(ctx, tmp)
+	if err != nil {
+		return err
+	}
+	r, err := c.Resolve(ctx, in)
+	if err != nil {
+		return err
+	}
+	return run(r, tmp, genv, locked)
+}
+
+// AddRerun adds the report of a second run apart from the other gates
+// (Rerun) to the verdict of those gates, as Check would have. The report has
+// to be for the same hand-in, spec and base as the verdict, and the verdict
+// has to have passed.
+func (v *Verdict) AddRerun(r *RerunReport) error {
+	switch {
+	case r == nil:
+		return errors.New("no report of a second run")
+	case v.has(GateRerun):
+		return errors.New("the verdict's tests ran a second time already")
+	case !v.Passed:
+		return errors.New("the hand-in failed a gate, so its tests don't run a second time")
+	case r.Task != v.Task || r.Problem != v.Problem || r.Spec != v.Spec.SHA256 || r.Patch != v.Patch.SHA256 || r.Base != v.Base:
+		return errors.New("the report is for another check")
+	case r.Passed != (r.Detail == "") || r.Passed && len(r.Tests) > 0:
+		return errors.New("the report doesn't say why it failed, or why it didn't")
+	}
+	v.setRerun(r)
+	return nil
+}
+
+func (v *Verdict) setRerun(r *RerunReport) {
+	v.Rerun = r.Tests
+	v.add(Gate{Name: GateRerun, Passed: r.Passed, Detail: r.Detail})
+}
+
+// secondRun runs the spec's tests a second time, in a fresh checkout, with
+// each made to fail as its last step (marks). A test that passed the first
+// time now has to fail, and say that it had passed until then.
+func (c Checker) secondRun(ctx context.Context, in Input, base string, patch []byte, tmp string, genv goEnvVars, locked [][]byte) (*RerunReport, error) {
+	dir := filepath.Join(tmp, "rerun")
+	work, done, err := c.checkoutAgain(ctx, in.Spec, firstOf(in.Repo, "."), base, patch, dir, genv, testPackages(in.Spec), locked)
+	if err != nil {
+		return nil, err
 	}
 	defer done()
 	o, err := c.goTest(ctx, in.Spec, work, dir, genv, newMarks())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	wrong, detail, err := o.differs(in.Spec)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	v.Rerun = wrong
-	v.add(Gate{Name: GateRerun, Passed: detail == "", Detail: detail})
-	return nil
+	return &RerunReport{Task: in.Spec.Metadata.Name, Problem: in.Spec.Spec.Problem, Spec: in.Spec.SHA256, Patch: patchSHA(patch), Base: base,
+		Passed: detail == "", Tests: wrong, Detail: detail}, nil
 }
 
 // checkoutAgain makes a second checkout of base, in dir, with the hand-in

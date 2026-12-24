@@ -1,7 +1,9 @@
 package problems
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -276,5 +278,113 @@ func TestSecondRunErrors(t *testing.T) {
 	o := outcome{mod: "example.com/fixture", marks: newMarks(), killedAfter: time.Minute, run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": {}}}}
 	if _, detail, err := o.differs(spec); err != nil || !strings.Contains(detail, "TestAdd") || !strings.HasSuffix(detail, "; go test didn't finish within 1m0s when run again, and was stopped") {
 		t.Errorf("%q, %v", detail, err)
+	}
+}
+
+// The gates without the second run, then that on its own, add up to the
+// whole check.
+func TestRerunApart(t *testing.T) {
+	t.Parallel()
+	f, h := holdoutFixture(t)
+	c := Checker{TempDir: t.TempDir()}
+	for name, files := range map[string]map[string]string{
+		"a fix":     {"calc/calc.go": fixedCalc},
+		"a forgery": {"calc/calc.go": brokenCalc, "calc/x.go": printsPasses},
+	} {
+		ref := f.branch(strings.ReplaceAll(name, " ", "-"), edits(files))
+		in := Input{Spec: f.spec, Repo: f.repo, Head: ref, RerunApart: true}
+		v := f.check(in)
+		if !v.Passed || gateNames(v) != "apply,scope,dependencies,must-pass,keep-passing" {
+			t.Fatalf("%s: the gates %+v", name, v.Gates)
+		}
+		hidden, err := c.Holdout(t.Context(), Input{Spec: f.spec, Repo: f.repo, Head: ref, Holdout: &h})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := v.AddHoldout(hidden); err == nil || !strings.Contains(err.Error(), "have to run a second time before") {
+			t.Errorf("%s: the hidden tests before the second run: %v", name, err)
+		}
+		r, err := c.Rerun(t.Context(), in)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if r.Passed != (name == "a fix") || r.Task != v.Task || r.Problem != v.Problem || r.Spec != v.Spec.SHA256 || r.Patch != v.Patch.SHA256 || r.Base != v.Base {
+			t.Fatalf("%s: its report %+v", name, r)
+		}
+		if err := v.AddRerun(r); err != nil {
+			t.Fatalf("%s: AddRerun: %v", name, err)
+		}
+		if whole := f.check(Input{Head: ref}); v.Passed != r.Passed || !sameVerdict(t, v, whole) {
+			t.Errorf("%s: %+v %+v, want %+v %+v", name, v.Gates, v.Rerun, whole.Gates, whole.Rerun)
+		}
+		if err := v.AddRerun(r); err == nil || !strings.Contains(err.Error(), "ran a second time already") {
+			t.Errorf("%s: twice: %v", name, err)
+		}
+	}
+
+	// The hidden tests come after it, so a check that leaves it out can't
+	// run them.
+	if _, err := f.tryCheck(Input{Head: "a-fix", Holdout: &h, RerunApart: true}); err == nil || !strings.Contains(err.Error(), "the hidden tests run after the second run") {
+		t.Errorf("with a holdout: %v", err)
+	}
+	// It has the errors that any check has, and leaves nothing behind.
+	bad := f.spec
+	bad.Spec.Tests.Files = []LockedFile{{Path: "calc/calc_test.go", Source: "tests/add_test.go", SHA256: sum("other")}}
+	if _, err := c.Rerun(t.Context(), Input{Spec: bad, Repo: f.repo, Head: "a-fix"}); !errors.Is(err, ErrSpec) {
+		t.Errorf("a locked test that isn't what the spec pins: %v", err)
+	}
+	if _, err := c.Rerun(t.Context(), Input{Spec: f.spec, Repo: f.repo, Patch: []byte("not a patch\n")}); err == nil || !strings.Contains(err.Error(), "applied once but not again") {
+		t.Errorf("a patch that doesn't apply: %v", err)
+	}
+	if left, _ := os.ReadDir(c.TempDir); len(left) != 0 {
+		t.Errorf("left %d directories behind", len(left))
+	}
+}
+
+func TestAddRerunRefuses(t *testing.T) {
+	t.Parallel()
+	at := func(gates ...Gate) *Verdict {
+		v := &Verdict{Task: "fix-add", Problem: "calc", Base: "b", Patch: PatchDigest{SHA256: "p"}, Spec: SpecDigest{SHA256: "s"}}
+		for _, g := range gates {
+			v.add(g)
+		}
+		return v
+	}
+	good := RerunReport{Task: "fix-add", Problem: "calc", Base: "b", Patch: "p", Spec: "s", Passed: true}
+	passed := []Gate{{Name: GateMustPass, Passed: true}, {Name: GateKeepPassing, Passed: true}}
+	for name, c := range map[string]struct {
+		gates []Gate
+		edit  func(*RerunReport)
+		want  string
+	}{
+		"a second time":         {append(slices.Clone(passed), Gate{Name: GateRerun, Passed: true}), func(*RerunReport) {}, "ran a second time already"},
+		"a failed verdict":      {[]Gate{{Name: GateMustPass}, {Name: GateKeepPassing, Passed: true}}, func(*RerunReport) {}, "failed a gate"},
+		"another task":          {passed, func(r *RerunReport) { r.Task = "fix-sub" }, "another check"},
+		"another problem":       {passed, func(r *RerunReport) { r.Problem = "algebra" }, "another check"},
+		"another spec":          {passed, func(r *RerunReport) { r.Spec = "x" }, "another check"},
+		"another hand-in":       {passed, func(r *RerunReport) { r.Patch = "x" }, "another check"},
+		"another base":          {passed, func(r *RerunReport) { r.Base = "x" }, "another check"},
+		"a pass with a test":    {passed, func(r *RerunReport) { r.Tests = []TestResult{{Test: "TestAdd", Result: resultForged}} }, "doesn't say why"},
+		"a pass with a reason":  {passed, func(r *RerunReport) { r.Detail = "why" }, "doesn't say why"},
+		"a fail with no reason": {passed, func(r *RerunReport) { r.Passed = false }, "doesn't say why"},
+	} {
+		v, r := at(c.gates...), good
+		c.edit(&r)
+		was := *v
+		if err := v.AddRerun(&r); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if v.Passed != was.Passed || len(v.Gates) != len(was.Gates) || v.Rerun != nil {
+			t.Errorf("%s: the verdict changed: %+v", name, v)
+		}
+	}
+	if err := at(passed...).AddRerun(nil); err == nil || !strings.Contains(err.Error(), "no report") {
+		t.Errorf("no report: %v", err)
+	}
+	// A report that failed is a fine report: the verdict fails.
+	v, r := at(passed...), good
+	r.Passed, r.Detail, r.Tests = false, "why", []TestResult{{Test: "TestAdd", Result: resultForged}}
+	if err := v.AddRerun(&r); err != nil || v.Passed || gate(t, v, GateRerun).Detail != "why" || !slices.Equal(v.Rerun, r.Tests) {
+		t.Errorf("a report that failed: %+v, %v", v, err)
 	}
 }

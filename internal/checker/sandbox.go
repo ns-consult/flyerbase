@@ -26,11 +26,14 @@ const CheckPath = "/v1/check"
 
 // The phases of a check in the sandbox, each in a pod of its own.
 const (
-	// PhaseGates runs every gate but the holdout, in a pod that never gets
-	// the hidden tests.
+	// PhaseGates runs every gate up to the tests as they are.
 	PhaseGates = "gates"
+	// PhaseRerun runs the tests a second time, in a fresh pod, for a hand-in
+	// that passed the gates before: nothing that its code did in the first
+	// one, or left running there, has a say in this run.
+	PhaseRerun = "rerun"
 	// PhaseHoldout runs only the hidden tests, in a fresh pod, for a
-	// hand-in that passed the other gates.
+	// hand-in that passed the other gates. No other phase's pod gets them.
 	PhaseHoldout = "holdout"
 	// PhaseSpec runs a spec's tests on its base before the spec is
 	// locked, with no hand-in: the first step of a spec check.
@@ -59,6 +62,10 @@ type request struct {
 	Spec      string   `json:"spec"`
 	Holdout   string   `json:"holdout,omitempty"`
 	Protected []string `json:"protected,omitempty"`
+	// RerunApart has the gates phase leave the second run to a rerun phase.
+	// It is set on every such request, so that an executor from before there
+	// was one refuses it.
+	RerunApart bool `json:"rerunApart,omitempty"`
 	// Runs is how many times the spec phase runs the tests on the base.
 	Runs int `json:"runs,omitempty"`
 }
@@ -66,6 +73,7 @@ type request struct {
 // response is what a check executor answers.
 type response struct {
 	Verdict *problems.Verdict       `json:"verdict,omitempty"`
+	Rerun   *problems.RerunReport   `json:"rerun,omitempty"`
 	Report  *problems.HoldoutReport `json:"report,omitempty"`
 	// Card is the spec phase's: the runs on the base, not yet finished.
 	Card  *problems.Card `json:"card,omitempty"`
@@ -85,10 +93,6 @@ const (
 // go test's build allowance, the checkout and the load of the base.
 const checkAllowance = 15 * time.Minute
 
-// gateRuns is how many times the gates run a hand-in's tests: as they are,
-// and made to fail.
-const gateRuns = 2
-
 // Pods hands out fresh check executors: sandbox.Claims claims a pod from
 // a warm pool for each.
 type Pods interface {
@@ -101,10 +105,12 @@ type Pods interface {
 // network and no credentials, and a pod serves one check and is
 // discarded. Each pod gets the base commit as a pack of its tree with no
 // history, the hand-in as a patch, and the spec with its locked tests, and
-// nothing else of the repository or the checker. The gates run in one
-// pod, which never gets the holdout. Only a hand-in that passed them gets
-// a second, fresh pod for the hidden tests, so its code never runs where
-// the hidden tests are until they are what it is tested with.
+// nothing else of the repository or the checker. The gates run in one pod.
+// Only a hand-in that passed them gets a second, fresh pod for the second
+// run of its tests, and only one that passed that too gets a third for the
+// hidden tests. So its code never runs where it could have prepared
+// anything, nor where the hidden tests are until they are what it is tested
+// with.
 type Sandbox struct {
 	Pods Pods
 	// HTTP calls the executors; nil means a client that ignores any proxy,
@@ -128,13 +134,9 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("spec: %w", err)
 	}
-	req := request{Phase: PhaseGates, Base: r.Base, Spec: specFile, Protected: j.Protected}
-	res, err := s.call(ctx, gateRuns*j.Spec.Timeout, req, pack, r.Patch, files)
+	b := specBase{commit: r.Base, pack: pack, files: files, spec: specFile}
+	v, err := s.gates(ctx, j.Spec, b, r.Patch, j.Protected)
 	if err != nil {
-		return Result{}, err
-	}
-	v := res.Verdict
-	if err := matches(v, j.Spec, r); err != nil {
 		return Result{}, err
 	}
 	v.Head = r.Head
@@ -149,14 +151,40 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 	for k, b := range hidden {
 		files[k] = b
 	}
-	req.Phase, req.Holdout = PhaseHoldout, holdoutFile
-	if res, err = s.call(ctx, j.Spec.Timeout, req, pack, r.Patch, files); err != nil {
+	req := request{Phase: PhaseHoldout, Base: r.Base, Spec: specFile, Holdout: holdoutFile, Protected: j.Protected}
+	res, err := s.call(ctx, j.Spec.Timeout, req, pack, r.Patch, files)
+	if err != nil {
 		return Result{}, err
 	}
 	if err := v.AddHoldout(res.Report); err != nil {
 		return Result{}, fmt.Errorf("the hidden run's report: %w", err)
 	}
 	return Result{Verdict: v, Hidden: v.HoldoutReport()}, nil
+}
+
+// gates runs every gate but the holdout on a hand-in: up to the tests in
+// one pod and, if it passed, the second run of the tests in a fresh one.
+func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, protected []string) (*problems.Verdict, error) {
+	req := request{Phase: PhaseGates, Base: b.commit, Spec: b.spec, Protected: protected, RerunApart: true}
+	res, err := s.call(ctx, spec.Timeout, req, b.pack, patch, b.files)
+	if err != nil {
+		return nil, err
+	}
+	v := res.Verdict
+	if err := matches(v, spec, problems.Resolved{Base: b.commit, Patch: patch}); err != nil {
+		return nil, err
+	}
+	if !v.Passed {
+		return v, nil
+	}
+	req.Phase, req.RerunApart = PhaseRerun, false
+	if res, err = s.call(ctx, spec.Timeout, req, b.pack, patch, b.files); err != nil {
+		return nil, err
+	}
+	if err := v.AddRerun(res.Rerun); err != nil {
+		return nil, fmt.Errorf("the second run's report: %w", err)
+	}
+	return v, nil
 }
 
 // matches checks that the executor's verdict is for this hand-in, spec and
@@ -257,20 +285,17 @@ func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
 	return b, nil
 }
 
-// tryFakes runs each fake in a pod of its own, and calls before with its
+// tryFakes runs each fake in pods of its own, and calls before with its
 // index first.
 func (s *Sandbox) tryFakes(ctx context.Context, spec problems.Loaded, b specBase, fakes []problems.Fake, before func(i int)) ([]*problems.Verdict, error) {
 	verdicts := make([]*problems.Verdict, len(fakes))
 	for i, fk := range fakes {
 		before(i)
-		res, err := s.call(ctx, gateRuns*spec.Timeout, request{Phase: PhaseGates, Base: b.commit, Spec: b.spec}, b.pack, fk.Patch, b.files)
+		v, err := s.gates(ctx, spec, b, fk.Patch, nil)
 		if err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}
-		if err := matches(res.Verdict, spec, problems.Resolved{Base: b.commit, Patch: fk.Patch}); err != nil {
-			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
-		}
-		verdicts[i] = res.Verdict
+		verdicts[i] = v
 	}
 	return verdicts, nil
 }
@@ -312,15 +337,23 @@ func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, 
 	if hres.StatusCode != http.StatusOK {
 		return response{}, out.err(hres.Status)
 	}
-	switch {
-	case req.Phase == PhaseGates && (out.Verdict == nil || out.Report != nil || out.Card != nil):
-		return response{}, errors.New("the check executor's answer to the gates isn't a verdict")
-	case req.Phase == PhaseHoldout && (out.Report == nil || out.Verdict != nil || out.Card != nil):
-		return response{}, errors.New("the check executor's answer to the hidden run isn't a report")
-	case req.Phase == PhaseSpec && (out.Card == nil || out.Verdict != nil || out.Report != nil):
-		return response{}, errors.New("the check executor's answer to the runs on the base isn't a card")
+	if err := out.answers(req.Phase); err != nil {
+		return response{}, err
 	}
 	return out, nil
+}
+
+// answers checks that the response has what a phase answers with, and
+// nothing else.
+func (r response) answers(phase string) error {
+	want := map[string]string{PhaseGates: "gates isn't a verdict", PhaseRerun: "second run isn't its report",
+		PhaseHoldout: "hidden run isn't a report", PhaseSpec: "runs on the base isn't a card"}
+	for p, has := range map[string]bool{PhaseGates: r.Verdict != nil, PhaseRerun: r.Rerun != nil, PhaseHoldout: r.Report != nil, PhaseSpec: r.Card != nil} {
+		if has != (p == phase) {
+			return errors.New("the check executor's answer to the " + want[phase])
+		}
+	}
+	return nil
 }
 
 // remoteError is an error a check executor reported, of the kind its

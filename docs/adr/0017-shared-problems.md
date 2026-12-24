@@ -64,14 +64,15 @@ decide whether a hand-in counts.
   made to fail: a result that isn't a failure came from the hand-in, and
   fails it. The verdict names the base, the patch, the spec and every locked
   test by hash, so anyone can run the check again. Checks the platform runs
-  itself go in the code sandbox ([ADR-0012](0012-agent-sandbox.md)) with
-  holdout tests contributors never see. Later gates (a policy gate, a
-  reject-only reviewer from another model family, sampled human review, the
-  merge queue) can only add rejections. A person who reviews a hand-in's pull
-  request rejects it at the desk: its task goes back to the agents with the
-  reason, and the no counts against the lock as a failed holdout does. A
-  merge that the branch reverts within two weeks goes the same way, with no
-  person needed: the checker reads it from the branch.
+  itself go in the code sandbox ([ADR-0012](0012-agent-sandbox.md)), each run
+  of the tests in a fresh pod, with holdout tests contributors never see.
+  Later gates (a policy gate, a reject-only reviewer from another model
+  family, sampled human review, the merge queue) can only add rejections. A
+  person who reviews a hand-in's pull request rejects it at the desk: its
+  task goes back to the agents with the reason, and the no counts against the
+  lock as a failed holdout does. A merge that the branch reverts within two
+  weeks goes the same way, with no person needed: the checker reads it from
+  the branch.
 - **One desk for every contributor.** People's own agents, sponsored seats
   and house agents use the same desk, as an MCP endpoint and a CLI: the desk
   picks the next task, holds a lease that lapses without heartbeats, takes

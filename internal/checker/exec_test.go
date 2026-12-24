@@ -106,6 +106,12 @@ func TestExecRefusesBadRequests(t *testing.T) {
 			"the gates phase runs without the holdout"},
 		"gates naming a holdout": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Holdout: "holdout/h.yaml"}),
 			"the gates phase runs without the holdout"},
+		"a second run without a hand-in": {[]entry{{name: entryJob, body: jobJSON(t, request{Phase: PhaseRerun, Base: base, Spec: "spec/task.yaml"})}, ok[1], ok[3]},
+			"the rerun phase needs hand-in.patch"},
+		"a second run with a holdout": {append(job(request{Phase: PhaseRerun, Base: base, Spec: "spec/task.yaml"}), entry{name: "holdout/holdout.yaml"}),
+			"the rerun phase runs without the holdout"},
+		"a second run that is left out": {job(request{Phase: PhaseRerun, Base: base, Spec: "spec/task.yaml", RerunApart: true}),
+			"only the gates phase leaves the second run out"},
 		"gates with runs": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
 		"a hidden run without a hand-in": {[]entry{{name: entryJob, body: holdoutJob}, ok[1], ok[3], {name: "holdout/holdout.yaml"}},
 			"the holdout phase needs hand-in.patch"},
@@ -192,9 +198,19 @@ func TestExecErrors(t *testing.T) {
 		return m
 	}
 
-	// The real thing passes.
-	if status, res := run(gates, pack, files); status != http.StatusOK || res.Verdict == nil || !res.Verdict.Passed {
+	// The real thing passes. A checker that doesn't run the tests a second
+	// time in another pod gets both runs from this one.
+	last := func(v *problems.Verdict) string { return v.Gates[len(v.Gates)-1].Name }
+	if status, res := run(gates, pack, files); status != http.StatusOK || res.Verdict == nil || !res.Verdict.Passed || last(res.Verdict) != problems.GateRerun {
 		t.Fatalf("the gates: %d %+v", status, res)
+	}
+	first, second := gates, gates
+	first.RerunApart, second.Phase = true, PhaseRerun
+	if status, res := run(first, pack, files); status != http.StatusOK || res.Verdict == nil || !res.Verdict.Passed || last(res.Verdict) != problems.GateKeepPassing || res.Rerun != nil {
+		t.Fatalf("the gates without the second run: %d %+v", status, res)
+	}
+	if status, res := run(second, pack, files); status != http.StatusOK || res.Rerun == nil || !res.Rerun.Passed || res.Rerun.Base != r.Base || res.Verdict != nil {
+		t.Fatalf("the second run: %d %+v", status, res)
 	}
 	// The spec phase runs the tests on the base, with no hand-in and no
 	// holdout, as many times as asked, and answers with their card.

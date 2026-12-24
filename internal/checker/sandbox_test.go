@@ -227,10 +227,15 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 				t.Fatalf("report %+v, want %+v", res.Hidden, local.Hidden)
 			}
 
-			// The gates ran in a pod that never got the holdout, and the
-			// hidden tests in a fresh one, only for a hand-in that passed.
+			// The gates ran in a pod of their own. The second run of the
+			// tests had a fresh one, and so had the hidden tests, each only
+			// for a hand-in that had passed until then. No pod but the last
+			// got the holdout.
 			got := p.claimed()
 			want := []string{PhaseGates}
+			if c.last == problems.GateRerun || c.hidden {
+				want = append(want, PhaseRerun)
+			}
 			if c.hidden {
 				want = append(want, PhaseHoldout)
 			}
@@ -239,11 +244,7 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 			}
 			for i, pd := range got {
 				hidden := slices.ContainsFunc(pd.entries, func(e string) bool { return strings.HasPrefix(e, dirHoldout+"/") })
-				lifetime := 2*2*time.Minute + checkAllowance // the gates run the tests twice
-				if hidden {
-					lifetime = 2*time.Minute + checkAllowance
-				}
-				if pd.phase != want[i] || hidden != (pd.phase == PhaseHoldout) || !pd.released || pd.lifetime != lifetime {
+				if pd.phase != want[i] || hidden != (pd.phase == PhaseHoldout) || !pd.released || pd.lifetime != 2*time.Minute+checkAllowance {
 					t.Errorf("pod %d: %+v", i, pd)
 				}
 				if !slices.Contains(pd.entries, "spec/tests/double_test.go") || !slices.Contains(pd.entries, "spec/task.yaml") ||
@@ -302,6 +303,34 @@ func TestSandboxDistrustsTheExecutor(t *testing.T) {
 		}, "the report is for another check"},
 		"a hidden run that wasn't asked for": {gates(func(v *problems.Verdict) { v.Holdout.Ran, v.Holdout.Passed = true, true }),
 			"still to run"},
+		"a second run that wasn't asked for": {gates(func(v *problems.Verdict) {
+			v.Gates = append(v.Gates, problems.Gate{Name: problems.GateRerun, Passed: true})
+		}), "the second run's report: the verdict's tests ran a second time already"},
+		"no second run": {func(phase string, _ *int, res *response) {
+			if phase == PhaseRerun {
+				res.Rerun = nil
+			}
+		}, "answer to the second run isn't its report"},
+		"a verdict for the second run": {func(phase string, _ *int, res *response) {
+			if phase == PhaseRerun {
+				res.Verdict = &problems.Verdict{}
+			}
+		}, "answer to the second run isn't its report"},
+		"another hand-in's second run": {func(phase string, _ *int, res *response) {
+			if phase == PhaseRerun {
+				res.Rerun.Patch = sha("other")
+			}
+		}, "the second run's report: the report is for another check"},
+		"a second run for the hidden run": {func(phase string, _ *int, res *response) {
+			if phase == PhaseHoldout {
+				res.Rerun = &problems.RerunReport{}
+			}
+		}, "isn't a report"},
+		"a broken pod for the second run": {func(phase string, status *int, res *response) {
+			if phase == PhaseRerun {
+				*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
+			}
+		}, "the check executor: 500 Internal Server Error: out of memory"},
 		"a broken pod": {func(_ string, status *int, res *response) {
 			*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
 		}, "the check executor: 500 Internal Server Error: out of memory"},
@@ -408,10 +437,10 @@ func TestCheckerInTheSandbox(t *testing.T) {
 	if h := w.get("verdicts/h2")["holdout"].(map[string]any); h["ran"] != true || h["passed"] != false {
 		t.Errorf("h2's holdout %v", h)
 	}
-	// h1 and h2 each took a pod for the gates and one for the hidden tests;
-	// h3 failed the gates.
-	if got := len(p.claimed()); got != 5 {
-		t.Errorf("%d pods, want 5", got)
+	// h1 and h2 each took a pod for the gates, one for the second run and one
+	// for the hidden tests; h3 failed the gates.
+	if got := len(p.claimed()); got != 7 {
+		t.Errorf("%d pods, want 7", got)
 	}
 }
 
@@ -494,7 +523,8 @@ func sameCard(t *testing.T, a, b *problems.Card) bool {
 
 // A spec check in the sandbox makes the card the local runner does: the
 // tests run on the base in one pod, and each fake goes through the gates
-// in a pod of its own. None of them gets the holdout.
+// in a pod of its own, and in another if it passed the first time. None of
+// them gets the holdout.
 func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 	ctx := context.Background()
 	j := specJob(t)
@@ -519,22 +549,23 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"1 of 3 after 0 pods", "2 of 3 after 1 pods", "3 of 3 after 2 pods"}; !slices.Equal(steps, want) {
+	if want := []string{"1 of 3 after 0 pods", "2 of 3 after 1 pods", "3 of 3 after 3 pods"}; !slices.Equal(steps, want) {
 		t.Errorf("the sandbox tells steps %v, want %v", steps, want)
 	}
 	if card.Runner.Kind != "sandbox" || !sameCard(t, card, local) {
 		t.Fatalf("card %+v, want %+v", card, local)
 	}
 	got := p.claimed()
-	if len(got) != 3 {
-		t.Fatalf("%d pods, want 3", len(got))
+	want := []string{PhaseSpec, PhaseGates, PhaseRerun, PhaseGates}
+	if len(got) != len(want) {
+		t.Fatalf("%d pods, want %d", len(got), len(want))
 	}
 	for i, pd := range got {
-		want, lifetime, entries := PhaseGates, 2*2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
+		lifetime, entries := 2*time.Minute+checkAllowance, []string{entryJob, entryPack, entryPatch}
 		if i == 0 { // twice as they are, and once made to fail
-			want, lifetime, entries = PhaseSpec, 3*2*time.Minute+checkAllowance, entries[:2]
+			lifetime, entries = 3*2*time.Minute+checkAllowance, entries[:2]
 		}
-		if pd.phase != want || pd.lifetime != lifetime || !pd.released {
+		if pd.phase != want[i] || pd.lifetime != lifetime || !pd.released {
 			t.Errorf("pod %d: %+v", i, pd)
 		}
 		if !slices.Equal(pd.entries[:len(entries)], entries) || !slices.Contains(pd.entries, "spec/tests/double_test.go") ||
@@ -546,7 +577,7 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 
 // Trying fakes gives each its verdict, as its spec check will: the spec's
 // own fakes first, then each attack's. In the sandbox each has a pod of its
-// own, and nothing runs on the base.
+// own, and one that passed there a second, and nothing runs on the base.
 func TestTryFakes(t *testing.T) {
 	ctx := context.Background()
 	j := specJob(t)
@@ -568,14 +599,15 @@ func TestTryFakes(t *testing.T) {
 			t.Errorf("fake %d: the sandbox says otherwise", i)
 		}
 	}
-	claimed := p.claimed()
-	if len(claimed) != 2 {
-		t.Fatalf("%d pods, want 2", len(claimed))
-	}
-	for i, pd := range claimed {
-		if pd.phase != PhaseGates || pd.lifetime != 2*2*time.Minute+checkAllowance || !pd.released {
+	var phases []string
+	for i, pd := range p.claimed() {
+		phases = append(phases, pd.phase)
+		if pd.lifetime != 2*time.Minute+checkAllowance || !pd.released {
 			t.Errorf("pod %d: %+v", i, pd)
 		}
+	}
+	if !slices.Equal(phases, []string{PhaseGates, PhaseRerun, PhaseGates}) {
+		t.Errorf("pods for %v", phases)
 	}
 }
 
@@ -662,6 +694,11 @@ func TestSandboxSpecCheckDistrustsTheExecutor(t *testing.T) {
 				*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
 			}
 		}, "fake hard-coded: the check executor: 500 Internal Server Error: out of memory"},
+		"a fake's second run for another base": {func(phase string, _ *int, res *response) {
+			if phase == PhaseRerun {
+				res.Rerun.Base = strings.Repeat("0", 40)
+			}
+		}, "fake hard-coded: the second run's report: the report is for another check"},
 		"a broken pod for the attack's fake": {func(phase string, status *int, res *response) {
 			if phase == PhaseGates && res.Verdict.Patch.SHA256 != sha(string(j.Fakes[0].Patch)) {
 				*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}

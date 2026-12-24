@@ -217,8 +217,9 @@ it.
    neither. Files that are new don't count, since tests may leave some
    behind.
 7. **rerun**: when every gate before passed, the tests run a second time, in
-   a fresh checkout, and each is made to fail. The hand-in's code runs in the
-   same process as the tests, so it could print a pass for a test, or end the
+   a fresh checkout ([on the platform](#the-platforms-checker), in a fresh
+   pod), and each is made to fail. The hand-in's code runs in the same
+   process as the tests, so it could print a pass for a test, or end the
    process once it has. Now every test gets a last step that says how the
    test went until then, and fails it. A test that reports a pass or a skip
    all the same didn't report that itself, and the hand-in fails. It also
@@ -492,8 +493,8 @@ stores it with its sources, as `body` and `files`, the way a spec is stored.
 **Where the check runs.** `-runner sandbox` runs each check in pods it
 claims from a warm pool of check executors (`flyerbase-check-exec`), as the
 [code sandbox](agents.md#running-code) claims its own. A pod has no network
-and no credentials, serves one check, and is deleted after it. The pods
-and the checker run the checker image,
+and no credentials, serves one part of a check, and is deleted after it. The
+pods and the checker run the checker image,
 [`deploy/checker/Dockerfile`](../deploy/checker/Dockerfile): the Go
 toolchain, git and this repository's modules, since a check can't download
 any. A base whose `go.mod` needs a module the image lacks waits for the next
@@ -510,18 +511,24 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   package of those modules that the repository uses. Each check's own cache
   starts off with links to it, so a check compiles only the repository's own
   packages: seconds, where Go's library, gRPC and the like take minutes.
-- **The hidden tests get a pod of their own.** The gates run in a pod that
-  never gets the holdout. Only a hand-in that passed them gets a second,
-  fresh pod, which runs the hidden tests alone. So the hand-in's code never
-  runs where the hidden tests are, except as the code those tests test.
-- **The checker trusts a pod's verdict only so far.** Whatever runs in the
+- **The second run gets a pod of its own.** A hand-in that passed the gates
+  up to keep-passing gets a second, fresh pod for the
+  [rerun gate](#the-gates). Its code ran in the first one, and could have
+  left a process there that changes the tests of the second run, or a
+  changed build cache.
+- **So do the hidden tests.** Only a hand-in that passed the second run too
+  gets a third pod, which runs the hidden tests alone. No other pod ever gets
+  the holdout. So the hand-in's code never runs where the hidden tests are,
+  except as the code those tests test.
+- **The checker trusts a pod's answer only so far.** Whatever runs in the
   pod is the hand-in's, so the checker refuses a verdict for another task,
-  spec, base or patch, or one that says the hidden tests ran already. It
-  also refuses a hidden run's report for another hand-in.
-- **A spec check gives each fake a pod of its own.** In the sandbox, the
+  spec, base or patch, or one that says the second run or the hidden tests
+  are done already. It also refuses a report on either for another hand-in.
+- **A spec check gives each fake pods of its own.** In the sandbox, the
   [spec check](#checking-a-spec-before-it-is-locked) runs the spec's tests
   on the base in one pod, with no hand-in, and sends each fake through the
-  gates in another. So a fake's code can change only its own verdict, and
+  gates in another, and through the second run in one more if it got that
+  far. So a fake's code can change only its own verdict, and
   one lock assistant's fakes can't hide how another's did. The checker
   finishes the card outside the pods: it refuses runs on the base for
   another spec, base, number of runs or runner, or that come back with
@@ -530,10 +537,10 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   works out itself, since none of them needs code to run. No spec check's
   pod gets the holdout.
 - **The test binary still reports its own results.** The
-  [rerun gate](#the-gates) catches a hand-in that writes them, and the
-  sandbox stops its code from reaching anything outside the pod. What could
-  still get past both is the same as in a local check
-  ([what a local check doesn't isolate](#what-a-local-check-doesnt-isolate)).
+  [rerun gate](#the-gates) catches a hand-in that writes them, unless its
+  code finds out in the second run that the tests were changed, and how. That
+  takes code with no other purpose, in a diff that a person reviews before it
+  merges.
 
 The `flyerbase-env` chart runs the checker with `checker.enabled`, for the
 `checker.problems` whose hand-ins are pull requests on
@@ -611,11 +618,12 @@ for people you trust. It is not a sandbox:
 - **The test binary reports its own results.** The hand-in's code runs in
   the same process as the locked tests. The checker catches code that skips
   a test, ends the process early, changes a file or writes a result itself
-  ([the gates](#the-gates)). Code written against the checker could still get
-  through: it would have to find out in the second run that the tests were
-  changed, and how, or change the build cache, which both runs use. That
-  takes code with no other purpose, in a diff that a person reviews before
-  it merges, and [holdout tests](#holdouts) are ones it can't know.
+  ([the gates](#the-gates)). Code written against the checker can still get
+  through here, because both runs are on your machine: a process that the
+  first one left behind can change the tests of the second, or the build
+  cache they share. The platform's checks give the second run
+  [a pod of its own](#the-platforms-checker), and [holdout tests](#holdouts)
+  are ones that such code can't know.
 - **The toolchain is yours.** A local check records the spec's pinned image
   but uses the installed Go.
 - **Process groups are Unix only.** Elsewhere a timeout stops `go test`, and

@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,13 +26,12 @@ import (
 const DefaultMaxJob = 512 << 20
 
 // Exec is the check executor in a sandbox pod. It answers POST /v1/check
-// with one check at a time, each in a fresh directory under Dir: it
-// rebuilds the base from the pack it gets, then runs the gates with
-// Checker and answers with the verdict, or in the holdout phase runs only
-// the hidden tests and answers with their report, or in the spec phase
-// runs the spec's tests on the base and answers with the card of those
-// runs. It isolates nothing
-// beyond what Checker does: the pod is the boundary, and it serves one
+// with one phase of a check at a time, each in a fresh directory under Dir.
+// It rebuilds the base from the pack it gets, then runs with Checker the
+// gates and answers with the verdict, or the tests a second time, or only the
+// hidden tests, and answers with their report, or the spec's tests on the
+// base, and answers with the card of those runs. It isolates nothing beyond
+// what Checker does: the pod is the boundary, and it serves one phase of a
 // check before it is discarded.
 type Exec struct {
 	Dir string
@@ -138,10 +138,14 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 	if err != nil {
 		return response{}, err
 	}
-	input := problems.Input{Spec: spec, Repo: repo, Base: job.Base, Patch: patch, Runner: "sandbox", Protected: job.Protected}
-	if job.Phase == PhaseGates {
+	input := problems.Input{Spec: spec, Repo: repo, Base: job.Base, Patch: patch, Runner: "sandbox", Protected: job.Protected, RerunApart: job.RerunApart}
+	switch job.Phase {
+	case PhaseGates:
 		v, err := c.Check(ctx, input)
 		return response{Verdict: v}, err
+	case PhaseRerun:
+		r, err := c.Rerun(ctx, input)
+		return response{Rerun: r}, err
 	}
 	h, err := problems.LoadHoldout(filepath.Join(in, filepath.FromSlash(job.Holdout)))
 	if err != nil {
@@ -209,8 +213,11 @@ func readJob(r io.Reader, in string) (request, error) {
 	return job, job.valid(seen)
 }
 
-// valid checks job.json against the entries that came with it. The gates
-// and spec phases get no holdout file at all, so their pods never hold
+// phases are the ones the executor knows.
+var phases = []string{PhaseGates, PhaseRerun, PhaseHoldout, PhaseSpec}
+
+// valid checks job.json against the entries that came with it. Only the
+// holdout phase gets a holdout file at all, so no other pod ever holds
 // hidden tests, and the spec phase gets no hand-in.
 func (job request) valid(seen map[string]bool) error {
 	holdout := false
@@ -220,8 +227,8 @@ func (job request) valid(seen map[string]bool) error {
 	switch {
 	case !seen[entryJob] || !seen[entryPack]:
 		return fmt.Errorf("%w: a check needs %s and %s", errJob, entryJob, entryPack)
-	case job.Phase != PhaseGates && job.Phase != PhaseHoldout && job.Phase != PhaseSpec:
-		return fmt.Errorf("%w: phase %q: want %s, %s or %s", errJob, job.Phase, PhaseGates, PhaseHoldout, PhaseSpec)
+	case !slices.Contains(phases, job.Phase):
+		return fmt.Errorf("%w: phase %q: want one of %s", errJob, job.Phase, strings.Join(phases, ", "))
 	case job.Phase != PhaseSpec && !seen[entryPatch]:
 		return fmt.Errorf("%w: the %s phase needs %s", errJob, job.Phase, entryPatch)
 	case job.Phase == PhaseSpec && seen[entryPatch]:
@@ -236,6 +243,8 @@ func (job request) valid(seen map[string]bool) error {
 		return fmt.Errorf("%w: holdout %q is not one of the holdout's files", errJob, job.Holdout)
 	case job.Phase != PhaseSpec && job.Runs != 0:
 		return fmt.Errorf("%w: only the spec phase takes runs", errJob)
+	case job.Phase != PhaseGates && job.RerunApart:
+		return fmt.Errorf("%w: only the gates phase leaves the second run out", errJob)
 	}
 	return nil
 }
