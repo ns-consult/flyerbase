@@ -43,7 +43,8 @@ func reviewedTasks() []desk.TaskStatus {
 			at("h8", "new", "8", true, no("olivia", "before it merged")), at("h9", "new", "9", true, nil)}},
 		{Task: "v5", Title: "Five", State: desk.StateOpen, SpecHash: "new", Attempts: []desk.Attempt{
 			at("h10", "new", "10", true, &desk.Rejected{Commit: "5762dea0c1b2a39485f6e7d8c9b0a1f2e3d4c5b6", Reason: "it broke\nsign-in"}),
-			at("h11", "new", "11", true, &desk.Rejected{Commit: "5762dea", Reason: "it did again"})}},
+			at("h11", "new", "11", true, &desk.Rejected{Commit: "5762dea", Reason: "it did again"}),
+			at("h12", "new", "12", true, &desk.Rejected{ConflictsWith: "5762dea0c1b2", Reason: "It conflicts with main in \x1b[2Jcalc.go."})}},
 	}
 }
 

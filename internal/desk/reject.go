@@ -21,23 +21,27 @@ import (
 // through. Their no takes the task back to the desk, with the reason.
 
 // Rejected says why a hand-in that had passed doesn't count any more: a
-// person turned it down, or its work merged and was reverted.
+// person turned it down, its work merged and was reverted, or its pull
+// request no longer merges.
 type Rejected struct {
-	// By is the person, and Commit the commit that reverted it. One of the
-	// two is set.
-	By     string    `json:"by,omitempty"`
-	Commit string    `json:"commit,omitempty"`
-	Reason string    `json:"reason"`
-	At     time.Time `json:"at,omitzero"`
+	// By is the person, Commit the commit that reverted it, and
+	// ConflictsWith the commit of the branch that it conflicts with. One of
+	// them is set.
+	By            string    `json:"by,omitempty"`
+	Commit        string    `json:"commit,omitempty"`
+	ConflictsWith string    `json:"conflictsWith,omitempty"`
+	Reason        string    `json:"reason"`
+	At            time.Time `json:"at,omitzero"`
 }
 
 func rejectedOf(doc dataapi.Doc) *Rejected {
-	return &Rejected{By: str(doc.Data, "by"), Commit: str(doc.Data, "commit"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
+	return &Rejected{By: str(doc.Data, "by"), Commit: str(doc.Data, "commit"), ConflictsWith: str(doc.Data, "conflictsWith"),
+		Reason: str(doc.Data, "reason"), At: bornAt(doc)}
 }
 
 // mover is who took the hand-in's task back to the desk.
 func (r *Rejected) mover() *Mover {
-	if r.Commit != "" {
+	if r.By == "" {
 		return &Mover{Holder: MovedByChecker}
 	}
 	return mover(r.By, "")

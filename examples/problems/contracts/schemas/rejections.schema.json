@@ -30,6 +30,10 @@
       "type": "string",
       "pattern": "^[0-9a-f]{40,64}$"
     },
+    "conflictsWith": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$"
+    },
     "reason": {
       "type": "string",
       "minLength": 1,

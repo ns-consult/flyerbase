@@ -60,29 +60,35 @@ func (r *Repo) PullRequest(patch string) (int, error) {
 // fetches here, checking every object it receives, and runs no hook, so
 // nothing from the pull request runs.
 func (r *Repo) Fetch(ctx context.Context, n int) (base, head string, err error) {
+	branch, head, into, err := r.fetch(ctx, n)
+	return cmp.Or(into, branch), head, err
+}
+
+// fetch is Fetch, telling the branch's head from the commit that the pull
+// request merged into, which is empty while it hasn't.
+func (r *Repo) fetch(ctx context.Context, n int) (branch, head, into string, err error) {
 	if err := r.init(ctx); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	pull := "refs/flyerbase/pull/" + strconv.Itoa(n)
 	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(),
 		"+refs/heads/"+r.branch()+":refs/flyerbase/base",
 		"+refs/pull/"+strconv.Itoa(n)+"/head:"+pull); err != nil {
 		if strings.Contains(err.Error(), "couldn't find remote ref refs/pull/") {
-			return "", "", fmt.Errorf("%w: %s has no pull request %d", ErrNoPullRequest, strings.TrimSuffix(r.URL, "/"), n)
+			return "", "", "", fmt.Errorf("%w: %s has no pull request %d", ErrNoPullRequest, strings.TrimSuffix(r.URL, "/"), n)
 		}
-		return "", "", err
+		return "", "", "", err
 	}
-	if base, err = r.commit(ctx, "refs/flyerbase/base"); err != nil {
-		return "", "", err
+	if branch, err = r.commit(ctx, "refs/flyerbase/base"); err != nil {
+		return "", "", "", err
 	}
 	if head, err = r.commit(ctx, pull); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	into, err := r.mergedInto(ctx, n, head, head, base)
-	if err != nil {
-		return "", "", err
+	if into, err = r.mergedInto(ctx, n, head, head, branch); err != nil {
+		return "", "", "", err
 	}
-	return cmp.Or(into, base), head, nil
+	return branch, head, into, nil
 }
 
 // Head brings the branch into the mirror and returns its head: the base
@@ -272,7 +278,8 @@ func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
 	return r.gitWith(ctx, nil, nil, args...)
 }
 
-// gitWith is git with more environment, and with stdin as its input.
+// gitWith is git with more environment, and with stdin as its input. It
+// returns what git printed even when git failed.
 func (r *Repo) gitWith(ctx context.Context, env []string, stdin []byte, args ...string) ([]byte, error) {
 	bin := r.Git
 	if bin == "" {
@@ -290,7 +297,7 @@ func (r *Repo) gitWith(ctx context.Context, env []string, stdin []byte, args ...
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", sub, err, strings.TrimSpace(stderr.String()))
+		return out, fmt.Errorf("git %s: %w: %s", sub, err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }

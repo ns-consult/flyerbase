@@ -184,16 +184,19 @@ entity Verdict in [Collection] = {
   agent?: Agent,
 };
 
-// rejections/{handin}: a person turned down a hand-in that had passed
-// (issue #344): its pull request suits the tests and doesn't do what the
-// task asks for. reason says how, for whoever takes the task next.
+// rejections/{handin}: a hand-in that had passed doesn't count any more. A
+// person turned it down (issue #344): its pull request suits the tests and
+// doesn't do what the task asks for. Or the checker found that its work was
+// reverted, or that it no longer merges (issue #646). reason says how, for
+// whoever takes the task next.
 entity Rejection in [Collection] = {
   problem: Problem,
   task: Task,
   handin: Handin,
   specHash: String,            // the spec the hand-in was checked against
   by?: User,                   // who turned it down, or
-  commit?: String,             // the commit that reverted its work
+  commit?: String,             // the commit that reverted its work, or
+  conflictsWith?: String,      // the branch's commit that it conflicts with
   reason: String,
 };
 

@@ -388,7 +388,8 @@ func TestCardWriterCantRead(t *testing.T) {
 }
 
 // Run checks hand-ins, writes cards and marks tasks whose work has merged
-// until it is stopped. Every so often it looks for reverted work.
+// until it is stopped. Every so often it looks for reverted work, and for
+// pull requests that no longer merge.
 func TestWorkerRun(t *testing.T) {
 	w, s := cardsWorld(t)
 	pullRequest(t, w.remote, 1, rightDouble)
@@ -439,8 +440,17 @@ func TestWorkerRun(t *testing.T) {
 	if s := w.get("tasks/t1")["status"]; s != "done" {
 		t.Fatalf("t1 is %v right after the revert: it looks for one every time round", s)
 	}
-	w.advance(revertsEvery)
+	w.advance(looksEvery)
 	w.statusIs("t1", "open")
+	pullRequest(t, w.remote, 3, thirdRight)
+	w.handin(alice, "h3", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(3), 21)
+	wait("verdict on h3", judged("h3"))
+	onMain(t, w.remote, "calc/double.go", otherRight)
+	wait("second look at h3", func() bool {
+		w.advance(looksEvery)
+		_, err := w.reader.Get(context.Background(), "rejections/h3")
+		return err == nil
+	})
 	cancel()
 	<-done
 }

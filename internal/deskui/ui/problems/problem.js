@@ -67,7 +67,7 @@ function shared(id) {
 // which only its author sees when it failed.
 const outcomes = { "gave-up": "given back", expired: "ran out of time", revoked: "taken back" };
 function howEnded(a) {
-  if (a.rejected) return a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
+  if (a.rejected) return a.rejected.conflictsWith ? ["no longer merges", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
   if (a.verified) return ["verified", "verified"];
   if (a.outcome === "done") return a.verdict === "fail" ? ["failed its check", "failed"] : ["handed in", "handed-in"];
   return [outcomes[a.outcome] || a.outcome, a.outcome];
@@ -231,7 +231,9 @@ function mapBox(s) {
 // tell a no from a newer spec's lock; the task's attempts do, once read.
 function reopened(m, title, t, by) {
   const no = (t.attempts || []).map((a) => a.rejected).find((r) => r && new Date(r.at).getTime() === new Date(m.at).getTime());
-  if (m.by.holder === "checker" || (no && no.commit)) return `The work on ${title} was reverted, so it is open again`;
+  if (no && no.conflictsWith) return `The pull request for ${title} no longer merges, so it is open again`;
+  if (no && no.commit) return `The work on ${title} was reverted, so it is open again`;
+  if (m.by.holder === "checker") return `The work on ${title} no longer counts, so it is open again`;
   return no ? `${by} turned down the hand-in for ${title}, so it is open again` : `${by} put ${title} back on the board`;
 }
 
@@ -426,7 +428,8 @@ function attemptRow(a, n, t) {
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
-    no ? el("span", { text: no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
+    no ? el("span", { text: no.conflictsWith ? `It passed its tests, but no longer merges. ${no.reason} Whoever takes the task next starts from it.`
+      : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
       : `It passed its tests, but ${personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
     canRefuse(t, a) ? refuseBox(t, a) : null);
 }

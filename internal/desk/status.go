@@ -217,9 +217,9 @@ type Attempt struct {
 	Patch    string `json:"patch,omitempty"`
 	Verdict  string `json:"verdict,omitempty"`
 	Verified bool   `json:"verified,omitempty"`
-	// Rejected says who turned it down after it had passed, or which commit
-	// reverted it after it merged: it is verified, and doesn't count any
-	// more.
+	// Rejected says who turned it down after it had passed, which commit
+	// reverted it after it merged, or which one it conflicts with instead of
+	// merging: it is verified, and doesn't count any more.
 	Rejected *Rejected `json:"rejected,omitempty"`
 	// Failed are the checks it didn't pass.
 	Failed []FailedCheck `json:"failed,omitempty"`
@@ -363,7 +363,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
 		switch ts.State {
 		case StateOpen, StateNoLock:
-			ts.Attention = b.attention(ts, releases[id], p.maxAttempts, now)
+			ts.Attention = b.attention(ts, releases[id], verdicts, p.maxAttempts, now)
 		case StateVerified:
 			ts.Attention = toMerge(ts, p.id, handins[id], verdicts)
 		}
@@ -388,6 +388,10 @@ type verdict struct {
 	// rejected says why a hand-in that passed doesn't count any more.
 	rejected *Rejected
 }
+
+// conflicts says that the hand-in passed and then only stopped merging.
+// Nothing was wrong with it, so it isn't one of the tries that a task has.
+func (v verdict) conflicts() bool { return v.rejected != nil && v.rejected.ConflictsWith != "" }
 
 func verdictOf(doc dataapi.Doc) verdict {
 	v := verdict{outcome: str(doc.Data, "outcome"), at: bornAt(doc), body: str(doc.Data, "body")}
@@ -456,7 +460,8 @@ func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string
 // checker's verdict on it.
 type Passed struct {
 	Task, Handin, Verdict dataapi.Doc
-	// Rejected says that it was turned down since, or reverted.
+	// Rejected says that it was turned down since, or reverted, or that it
+	// no longer merges.
 	Rejected bool
 }
 
@@ -471,25 +476,10 @@ func (d *Desk) Unmerged(ctx context.Context, problemID string) ([]Passed, error)
 // Passed lists a problem's hand-ins that passed on tasks that are open, or
 // that were marked done since a time, oldest first, as Unmerged does.
 func (d *Desk) Passed(ctx context.Context, problemID string, since time.Time) ([]Passed, error) {
-	out, err := d.passed(ctx, problemID, func(t dataapi.Doc) bool {
+	return d.passed(ctx, problemID, func(t dataapi.Doc) bool {
 		s := str(t.Data, "status")
 		return s == "open" || s == "done" && t.UpdateTime != nil && !t.UpdateTime.Before(since)
 	})
-	if err != nil || len(out) == 0 {
-		return nil, err
-	}
-	rejections, err := d.byProblem(ctx, "rejections", problemID)
-	if err != nil {
-		return nil, err
-	}
-	no := map[string]bool{}
-	for _, r := range rejections {
-		no[str(r.Data, "handin")] = true
-	}
-	for i := range out {
-		out[i].Rejected = no[lastSegment(out[i].Handin.Path)]
-	}
-	return out, nil
 }
 
 // passed lists a problem's hand-ins that passed on the tasks wanted.
@@ -525,6 +515,20 @@ func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task da
 			return nil, err
 		}
 		out = append(out, Passed{Task: t, Handin: h, Verdict: v})
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	rejections, err := d.byProblem(ctx, "rejections", problemID)
+	if err != nil {
+		return nil, err
+	}
+	no := map[string]bool{}
+	for _, r := range rejections {
+		no[str(r.Data, "handin")] = true
+	}
+	for i := range out {
+		out[i].Rejected = no[lastSegment(out[i].Handin.Path)]
 	}
 	slices.SortFunc(out, func(x, y Passed) int {
 		return cmp.Or(bornAt(x.Handin).Compare(bornAt(y.Handin)), strings.Compare(x.Handin.Path, y.Handin.Path))
@@ -817,7 +821,7 @@ func (ts TaskStatus) state(hs []dataapi.Doc, verdicts map[string]verdict) string
 // now. A newer spec on its way to a lock fixes whatever its locked spec
 // needs, so then the task needs only what that spec waits for: an attack or
 // the lock, and nobody while the checker writes its card.
-func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int, now time.Time) []Attention {
+func (b *board) attention(ts TaskStatus, rs []Release, verdicts map[string]verdict, maxAttempts int, now time.Time) []Attention {
 	newest, drafted := b.newest[ts.Task]
 	if ts.SpecHash == "" {
 		if !drafted {
@@ -829,7 +833,7 @@ func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int, now time
 	var out []Attention
 	tries := 0
 	for _, r := range rs {
-		if r.SpecHash != ts.SpecHash {
+		if r.SpecHash != ts.SpecHash || verdicts[r.id].conflicts() {
 			continue
 		}
 		tries++
