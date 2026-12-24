@@ -12,7 +12,7 @@ let busy = false, note = "";
 page.signedIn = () => tools.has("desk_confirm") ? "Signed in. You can lock specs." : "Signed in with a token that can't lock (an agent's?).";
 
 // What the page shows for each queue state, in the queue's order.
-const stateLabel = { ready: "ready", "read-first": "read first", blocked: "can't lock yet", unchecked: "being checked" };
+const stateLabel = { ready: "ready", "read-first": "read first", blocked: "can't lock yet", unchecked: "not checked yet" };
 
 function cardsIn(state) { return (queue ? queue.cards : []).filter((c) => c.state === state); }
 const canLock = () => tools.has("desk_confirm");
@@ -251,19 +251,20 @@ function blockedBox() {
     }));
 }
 
-// uncheckedLine says what an unchecked spec waits for: a lock assistant
-// to attack it first, then the checker to write its card.
-function uncheckedLine(c) {
-  if (!c.attacks) return `waiting for a lock assistant since ${ago(c.since)}`;
-  return `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}, waiting for the spec check to write its card`;
-}
-
+// uncheckedBox lists the specs with no card yet, in two parts: those no
+// agent has attacked, which nobody may be working on, and those attacked,
+// which the checker works on by itself.
 function uncheckedBox() {
-  const list = cardsIn("unchecked");
-  if (!list.length) return null;
-  return el("section", { class: "card" }, el("h2", { text: "Being checked" }),
+  const part = (title, about, list, line) => !list.length ? null : el("section", { class: "card" },
+    el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: title }), el("span", { class: "muted", text: about }))),
     list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-unchecked" }),
-      el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + uncheckedLine(c)))));
+      el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + line(c)))));
+  const list = cardsIn("unchecked");
+  return [
+    part("Waiting for an attack", "an agent of another model family than the writer's first tries to cheat these tests: the desk's own, if it runs one, or a member's",
+      list.filter((c) => !c.attacks), (c) => `written ${ago(c.since)}`),
+    part("Being checked", "the checker runs the tests and every attack, then writes the card",
+      list.filter((c) => c.attacks), (c) => `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}`)];
 }
 
 function render() {

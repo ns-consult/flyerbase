@@ -1439,9 +1439,11 @@ can do nothing the tools can't, and the rules still decide every lock.
 - **Can't lock yet** shows each blocking finding with its one-line fix, the
   wrong fixes the next version has to catch, and for a test that didn't fail
   on every run, its runs on main.
-- **Being checked** lists specs with no card that ran every attack on them:
-  waiting for a lock assistant to attack them, or attacked and waiting for
-  the checker's card.
+- **Waiting for an attack** lists the specs no lock assistant has attacked
+  yet. Where the desk runs none of its own, they wait until a member's agent
+  does.
+- **Being checked** lists the specs that were attacked and wait for the
+  checker's card.
 
 A card also says what became of the wrong fixes that got past earlier
 versions of its spec: caught now, still not caught or not tested.
