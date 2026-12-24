@@ -3,6 +3,7 @@ package query
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -62,10 +63,15 @@ func nullListField() []string {
 	return segs
 }
 
-// nullListValue is a made-up string or number.
+// nullListValue is a made-up string, number, map or list.
 func nullListValue() any {
-	if rand.IntN(2) == 0 {
+	switch rand.IntN(4) {
+	case 0:
 		return nullListWord()
+	case 1:
+		return map[string]any{nullListWord(): nullListWord()}
+	case 2:
+		return []any{nullListWord(), float64(rand.IntN(1 << 40))}
 	}
 	return float64(1 + rand.IntN(1<<40))
 }
@@ -93,12 +99,17 @@ func madeUp(v any, names map[any]any) any {
 	return v
 }
 
-// longer is l with up to 20 more elements at made-up places: nulls, and
-// other made-up values unless l holds nothing but nulls.
-func longer(l []any) []any {
+// longer is l with more elements at made-up places: nulls, and other
+// made-up values unless l holds nothing but nulls. With full it is as long
+// as the list in a filter beside one other condition may be.
+func longer(l []any, full bool) []any {
 	l = slices.Clone(l)
 	onlyNulls := len(withoutNulls(l)) == 0
-	for range rand.IntN(21) {
+	more := MaxInValues - 1 - len(l)
+	if !full {
+		more = rand.IntN(more)
+	}
+	for range more {
 		var v any
 		if !onlyNulls && rand.IntN(3) > 0 {
 			v = nullListValue()
@@ -140,10 +151,11 @@ var nullListShapes = map[string]func(f Filter, beside string) []Filter{
 // The in-memory match, which realtime listeners use.
 func TestNullInListsMatch(t *testing.T) {
 	for _, c := range nullListCases {
-		for shape, where := range nullListShapes {
+		for i, shape := range slices.Repeat(slices.Sorted(maps.Keys(nullListShapes)), 2) {
+			where := nullListShapes[shape]
 			field, beside, coll, names := nullListField(), nullListWord(), nullListWord(), map[any]any{}
-			list, value := longer(madeUp(c.list, names).([]any)), madeUp(c.value, names)
-			if l, ok := value.([]any); ok && len(l) > 0 {
+			list, value := longer(madeUp(c.list, names).([]any), i%2 == 0), madeUp(c.value, names)
+			if l, ok := value.([]any); ok && len(l) > 0 && c.op == OpArrayContainsAny {
 				// More values that the list doesn't have, and nulls.
 				for range rand.IntN(10) {
 					l = slices.Insert(l, rand.IntN(len(l)+1), []any{nil, nullListValue()}[rand.IntN(2)])
@@ -156,6 +168,9 @@ func TestNullInListsMatch(t *testing.T) {
 			}
 			doc := Document{Path: coll + "/" + nullListWord(), Data: data.(map[string]any)}
 			doc.Data[beside] = 1.0
+			for range rand.IntN(4) {
+				doc.Data[nullListWord()] = nullListValue()
+			}
 			f := Filter{Field: FormatFieldPath(field), Op: c.op, Value: list}
 			q := normalized(t, Query{Collection: coll, Where: where(f, beside)})
 			if got := Match(q, doc); got != c.want {
@@ -170,7 +185,8 @@ func TestNullInListsMatch(t *testing.T) {
 // compiles, and compares with nothing.
 func TestNullInListsSQL(t *testing.T) {
 	for _, c := range nullListCases {
-		for shape, where := range nullListShapes {
+		for i, shape := range slices.Repeat(slices.Sorted(maps.Keys(nullListShapes)), 2) {
+			where := nullListShapes[shape]
 			field, beside, coll := FormatFieldPath(nullListField()), nullListWord(), nullListWord()
 			group := rand.IntN(2) == 0
 			compile := func(op string, value any) (string, []any) {
@@ -185,7 +201,7 @@ func TestNullInListsSQL(t *testing.T) {
 				}
 				return sql.SQL, sql.Args
 			}
-			list := longer(madeUp(c.list, map[any]any{}).([]any))
+			list := longer(madeUp(c.list, map[any]any{}).([]any), i%2 == 0)
 			text, args := compile(c.op, list)
 			if rest := withoutNulls(list); len(rest) > 0 {
 				wantText, wantArgs := compile(c.op, rest)
