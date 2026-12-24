@@ -135,6 +135,13 @@ const findingText = {
   "unmapped-test": "a test checks no clause", "family-unknown": "model family not known", "assistant-flag": "a lock assistant's doubt",
 };
 
+// reasonsBox says why a spec is risky. A lock assistant's own verdict on the
+// tests is among them. What each one flagged has its own rows in notesBox.
+function reasonsBox(b) {
+  const rs = (b.risk && b.risk.reasons || []).filter((r) => !/^lock assistant \S+ flagged /.test(r));
+  return rs.length ? el("ul", {}, rs.map((r) => el("li", { text: begin(named(r)) }))) : null;
+}
+
 // findingRow is one finding with its fix.
 function findingRow(f) {
   return el("div", { class: "finding" },
@@ -213,9 +220,9 @@ function gapBox(c) {
   return el("section", { class: "card gap" }, head(btn),
     b.objective ? el("p", { text: b.objective }) : null,
     el("p", { text: `An agent could hand in ${n > 1 ? "one of these wrong fixes" : "this wrong fix"} and pass. If one could plausibly write it, a new version of the tests is the better answer. If it is too far-fetched to wait for, a person can accept it here, on the record.` }),
-    facts(b), notesBox(b), earlierLine(c), recordsBox(v),
+    reasonsBox(b), facts(b), notesBox(b), earlierLine(c), recordsBox(v),
     el("b", { text: n > 1 ? "The wrong fixes" : "The wrong fix" }),
-    fixes.map((f) => el("span", { class: "muted", text: f.label + (kindLabel[f.kind] ? ": " + kindLabel[f.kind] : "") })),
+    fixes.filter((f) => kindLabel[f.kind]).map((f) => el("span", { class: "muted", text: `${f.label} ${kindLabel[f.kind]}.` })),
     tabs(c.card, "Wrong fixes", fixes, mine ? seenFixes : null, (k) => remember(fixesRead, c.card, k)),
     hidden ? el("p", { class: "hint", text: `${hidden} of ${n} can't be shown to you, so you can't accept ${n > 1 ? "them" : "it"} here.` }) : null,
     el("b", { text: "The tests" }),
@@ -246,7 +253,7 @@ function readFirstBox(c) {
   }
   const b = v.body || {};
   box.append(...[
-    (b.risk && b.risk.reasons || []).length ? el("ul", {}, b.risk.reasons.map((r) => el("li", { text: r }))) : null,
+    reasonsBox(b),
     b.objective ? el("p", { text: b.objective }) : null,
     facts(b),
     notesBox(b),
