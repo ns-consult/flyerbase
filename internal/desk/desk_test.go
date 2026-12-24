@@ -38,7 +38,10 @@ var (
 	deskClaims    = caller.Claims{Sub: "flyerbase-desk", Kind: "workload", Roles: []string{"desk"}}
 	checkerClaims = caller.Claims{Sub: "flyerbase-checker", Kind: "workload", Roles: []string{"checker"}}
 	olivia        = caller.Claims{Sub: "olivia", Roles: []string{"problem-owner"}}
-	house         = caller.Claims{Sub: "house", Kind: "agent", AgentRev: "house-1", Scope: "problems:read problems:spec problems:handin"}
+	// house is the house agent that takes tasks, and drafter the one that wrote
+	// their tests.
+	house   = caller.Claims{Sub: "house", Kind: "agent", AgentRev: "house-1", Scope: "problems:read problems:spec problems:handin"}
+	drafter = caller.Claims{Sub: "drafter", Kind: "agent", AgentRev: "drafter-1", Scope: "problems:read problems:spec"}
 )
 
 const lockedTest = "package calc\n\nimport \"testing\"\n\nfunc TestDouble(t *testing.T) {}\n"
@@ -120,8 +123,8 @@ func create(path string, data map[string]any) dataapi.BatchWrite {
 }
 
 // newWorld seeds problem p1 (members alice and bob, at most 2 leases each,
-// house agent "house") with open tasks t1 to t3, of which t1 and t3 have a
-// locked spec, and public problem pub with one locked task.
+// house agents "house" and "drafter") with open tasks t1 to t3, of which t1 and
+// t3 have a locked spec, and public problem pub with one locked task.
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	w := &world{t: t, url: desktest.DataAPI(t), clock: time.Date(2026, 12, 23, 4, 0, 0, 0, time.UTC)}
@@ -129,9 +132,9 @@ func newWorld(t *testing.T) *world {
 	at := func(m int) string { return stamp(w.clock.Add(time.Duration(m) * time.Minute)) }
 	w.write(olivia,
 		create("problems/p1", map[string]any{"owner": "olivia", "title": "Pilot", "members": []any{"alice", "bob"},
-			"lockers": []any{"olivia"}, "houseAgents": []any{"house"}, "maxLeases": 2}),
+			"lockers": []any{"olivia"}, "houseAgents": []any{"house", "drafter"}, "maxLeases": 2}),
 		create("problems/pub", map[string]any{"owner": "olivia", "title": "Public", "members": []any{},
-			"lockers": []any{"olivia"}, "houseAgents": []any{"house"}, "visibility": "public", "repository": pubRepo}))
+			"lockers": []any{"olivia"}, "houseAgents": []any{"house", "drafter"}, "visibility": "public", "repository": pubRepo}))
 	var tasks []dataapi.BatchWrite
 	for i, id := range []string{"t1", "t2", "t3"} {
 		tasks = append(tasks, create("tasks/"+id, map[string]any{"problem": "p1", "title": "Task " + id,
@@ -157,8 +160,8 @@ func (w *world) spec(problem, task, id, body string) {
 // specAs writes a spec whose hash field is hash, whatever its body.
 func (w *world) specAs(problem, task, id, hash, body string) {
 	w.t.Helper()
-	w.write(house, create("specs/"+id, map[string]any{"problem": problem, "task": task, "hash": hash, "agent": "house",
-		"model": house.AgentRev, "body": body, "files": map[string]any{"tests/double_test.go": lockedTest}}))
+	w.write(drafter, create("specs/"+id, map[string]any{"problem": problem, "task": task, "hash": hash, "agent": "drafter",
+		"model": drafter.AgentRev, "body": body, "files": map[string]any{"tests/double_test.go": lockedTest}}))
 }
 
 // lock has the checker write a low-risk card for spec, and olivia lock

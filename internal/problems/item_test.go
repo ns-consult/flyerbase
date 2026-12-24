@@ -135,6 +135,16 @@ func TestItemDirectories(t *testing.T) {
 	if it, err := LoadItem(repo, "problems/p/bad"); it != nil || !errors.Is(err, ErrItem) || !strings.HasPrefix(err.Error(), "problems/p/bad/item.md: ") {
 		t.Errorf("a file the desk can't take: %+v, %v", it, err)
 	}
+	for _, dir := range []string{"../p/item", "problems/p", "problems/p/item/more"} {
+		if it, err := LoadItem(repo, dir); it != nil || !errors.Is(err, ErrItem) || !strings.HasSuffix(err.Error(), "is not a task directory: want problems/<problem>/<task>") {
+			t.Errorf("%s: %+v, %v", dir, it, err)
+		}
+	}
+	name := strings.Repeat("a", 65)
+	put(name+"/item.md", "# A long name\n\nThe desk has no room for its directory's.\n")
+	if it, err := LoadItem(repo, "problems/p/"+name); it != nil || err == nil || !strings.Contains(err.Error(), name) {
+		t.Errorf("a directory whose name no task can have: %+v, %v", it, err)
+	}
 	put("dir/item.md/x", "")
 	if it, err := LoadItem(repo, "problems/p/dir"); it != nil || err == nil {
 		t.Errorf("a file that can't be read: %+v, %v", it, err)

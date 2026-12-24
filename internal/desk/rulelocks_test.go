@@ -43,14 +43,29 @@ func (w *world) draft(task, id string) {
 
 func (w *world) draftAs(c caller.Claims, task, id string) {
 	w.t.Helper()
-	body := specBody("auto", task) + "# " + id + "\n"
-	data := map[string]any{"problem": "auto", "task": task, "hash": sum(body), "body": body, "files": map[string]any{"tests/double_test.go": lockedTest}}
+	w.put(c, task, id, specBody("auto", task)+"# "+id+"\n")
+}
+
+// put writes a version of a task's spec to the Data API, past what the desk
+// refuses to publish.
+func (w *world) put(c caller.Claims, task, id, body string) {
+	w.t.Helper()
+	data := map[string]any{"problem": "auto", "task": task, "hash": sum(body), "body": body,
+		"files": map[string]any{"tests/double_test.go": lockedTest, "tests/more": lockedTest}}
+	person := c.Sub
 	if c.Kind == "agent" {
-		data["agent"], data["model"] = c.Sub, c.AgentRev
-	} else {
-		data["writer"] = c.Sub
+		data["agent"], data["model"], person = c.Sub, c.AgentRev, c.ActOnBehalf
+	}
+	if person != "" {
+		data["writer"] = person
 	}
 	w.write(c, create("specs/"+id, data))
+}
+
+// bringing is a spec's file with one more locked file, which the checker puts
+// at path. It has the same text as the test.
+func bringing(spec, path string) string {
+	return strings.Replace(spec, "    files:\n", "    files:\n    - path: "+path+"\n      source: tests/more\n      sha256: "+sum(lockedTest)+"\n", 1)
 }
 
 // tries has an assistant attack a spec on problem auto with a fake of each
@@ -95,7 +110,7 @@ func (w *world) checked(task, spec string, how map[string]string, more ...proble
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	c := testCard("auto", task, specBody("auto", task)+"# "+spec+"\n", true, problems.RiskLow)
+	c := testCard("auto", task, str(waits[i].Spec.Data, "body"), true, problems.RiskLow)
 	run := func(name, attack, patch string) {
 		fc := problems.FakeCheck{Name: name, Attack: attack, Patch: sum(patch)}
 		switch how[name] {
@@ -311,6 +326,7 @@ func TestRuling(t *testing.T) {
 		model   string
 		attacks []attack
 		finding string // one that blocks the lock and isn't a fake
+		brings  string // a locked file besides its test
 		locked  bool
 	}
 	claude := "writer-claude-2"
@@ -344,6 +360,12 @@ func TestRuling(t *testing.T) {
 		{"a version after a locked one starts anew", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d! e f"}}, locked: true},
 			{model: claude, attacks: []attack{{codex, "g! h i"}}}}, RulesRewrite, 1, ""},
 		{"one in between that nobody attacked", []version{{model: claude, attacks: past}, {model: claude}, {model: claude, attacks: []attack{{codex, "d! e f"}}}}, RulesLock, 2, ""},
+		{"it brings another Go test", []version{{model: claude, attacks: three, brings: "calc/more_test.go"}}, RulesLock, 1, ""},
+		{"it brings what a test reads", []version{{model: claude, attacks: three, brings: "calc/testdata/in.json"}}, RulesLock, 1, ""},
+		{"it brings a program", []version{{model: claude, attacks: three, brings: "calc/helper.go"}}, RulesRewrite, 1, ""},
+		{"it brings a script, after the last attack", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d e f!"}}, brings: "hack/run.sh"}}, RulesRewrite, 2, ""},
+		{"it brings one that nobody attacked yet", []version{{model: claude, brings: "hack/run.sh"}}, "", 0, ""},
+		{"the desk can't read it", []version{{model: claude, attacks: three, brings: "../up.sh"}}, "", 1, ""},
 	} {
 		b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{}, cards: map[string][]card{},
 			locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, lockAfter: 2}
@@ -351,7 +373,11 @@ func TestRuling(t *testing.T) {
 		for i, v := range c.versions {
 			id := fmt.Sprintf("v%d", i+1)
 			at := w.now().Add(time.Duration(i) * time.Hour)
-			spec = dataapi.Doc{Path: "specs/" + id, CreateTime: &at, Data: map[string]any{"task": "a1", "model": v.model}}
+			text := specBody("auto", "a1")
+			if v.brings != "" {
+				text = bringing(text, v.brings)
+			}
+			spec = dataapi.Doc{Path: "specs/" + id, CreateTime: &at, Data: map[string]any{"task": "a1", "model": v.model, "body": text}}
 			b.specs[id] = spec
 			if v.locked {
 				b.locked[id] = []string{""}
@@ -809,5 +835,47 @@ func TestPublishWhereRulesLock(t *testing.T) {
 	}
 	if _, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "p1", specBody("p1", "t2")+"# v2\n", files); !errors.Is(err, ErrNobodyLocks) {
 		t.Fatalf("where people lock: %v", err)
+	}
+
+	files["tests/more"] = lockedTest
+	publish := func(problem, task, brings string) error {
+		_, err := w.desk.Publish(context.Background(), as(w.url, writer), Caller{Agent: "writer", Model: writer.AgentRev}, problem, bringing(specBody(problem, task), brings), files)
+		return err
+	}
+	if err := publish("auto", "a2", "hack/run.sh"); !errors.Is(err, ErrRulesDont) || err.Error() != "the rules wouldn't lock it: problem auto's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings hack/run.sh; put what its tests need in a _test.go file or under testdata/" {
+		t.Errorf("a version with a script: %v", err)
+	}
+	if err := publish("auto", "a2", "calc/testdata/run.sh"); err != nil {
+		t.Errorf("the same script under testdata: %v", err)
+	}
+	w.write(olivia, update("problems/p1", map[string]any{"houseAgents": []any{"house", "writer"}}))
+	if err := publish("p1", "t2", "hack/run.sh"); err != nil {
+		t.Errorf("the script on a problem whose specs people lock: %v", err)
+	}
+}
+
+// The rules never lock a version that brings something else than tests, which
+// the desk published before they locked the problem's specs. A person who has
+// read it still can.
+func TestRulesLockTestsOnly(t *testing.T) {
+	w := autoWorld(t)
+	w.put(writer, "a1", "one", bringing(specBody("auto", "a1"), "calc/helper.go"))
+	w.tries(codex, "one", "a", "b", "c")
+	card := w.checked("a1", "one", nil)
+	ts, e := w.auto("a1")
+	want := Attention{Reason: NeedsSpec,
+		Detail: "The problem's rules lock Go tests and what is in a testdata directory, and nothing else. Its newest spec, one, also brings calc/helper.go.",
+		Fix:    "Publish a version with what the tests need in a _test.go file or under testdata/, or have a locker who has read it all lock this one."}
+	if w.byRules() != 0 || e.State != CardReady || e.Rules != RulesRewrite || ts.State != StateNoLock || len(ts.Attention) != 1 || !sameJSON(ts.Attention[0], want) {
+		t.Fatalf("%+v, %+v", ts, e)
+	}
+	if _, err := w.reviewOf(alicesAssistant); !errors.Is(err, ErrNoReview) {
+		t.Fatalf("it is up for another attack: %v", err)
+	}
+	if _, err := w.desk.Confirm(context.Background(), as(w.url, asOlivia), "olivia", "auto", []Confirmation{{Card: card, CardHash: e.Hash}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if ts, _ := w.auto("a1"); ts.State != StateOpen || len(ts.Attention) != 0 {
+		t.Fatalf("locked by a person: %+v", ts)
 	}
 }

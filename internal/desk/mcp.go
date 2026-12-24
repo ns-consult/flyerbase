@@ -368,7 +368,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, out, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolNext,
-		Description: "Take a task of a problem: you get a lease on it and its brief. If you already hold one, you get that one back."},
+		Description: "Take a task of a problem: you get a lease on it and its brief. If you already hold one, you get that one back. You don't get a task whose tests you wrote, or an agent of your person's, unless your person owns the problem and it was another of their agents."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in NextIn) (*mcp.CallToolResult, NextOut, error) {
 			out, err := s.next(ctx, req, in)
 			return nil, out, err
@@ -432,7 +432,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, out, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolPublish,
-		Description: "Put a task on a problem, or a new version of its spec: the spec file and the locked tests it names. The version waits for a lock assistant's attack, the checker's card and a lock, by a person or by the problem's rules, before anyone can take the task. Publishing the newest version again changes nothing. The problem's owner adds tasks, and so do its house agents that may plan; nobody locks a spec that they or their own agent wrote."},
+		Description: "Put a task on a problem, or a new version of its spec: the spec file and the locked tests it names. The version waits for a lock assistant's attack, the checker's card and a lock, by a person or by the problem's rules, before anyone can take the task. Publishing the newest version again changes nothing. Where the problem's rules lock its specs, every file it names has to be a Go test or in a testdata directory. The problem's owner adds tasks, and so do its house agents that may plan; nobody locks a spec that they or their own agent wrote."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in PublishIn) (*mcp.CallToolResult, Published, error) {
 			c, err := s.drafter(ctx, req)
 			if err != nil {
@@ -443,7 +443,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		})
 	if !people {
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolReviewNext, Annotations: ro,
-			Description: "As a lock assistant, take the spec that has waited longest for an attack: its tests, and how to attack them. You get only specs you didn't draft or write for, whose task you didn't plan, and whose writer ran another model family than yours."},
+			Description: "As a lock assistant, take the spec that has waited longest for an attack: its tests, and how to attack them. You get only specs you didn't draft, whose task you didn't plan, and whose writer ran another model family than yours; one that your person or another of their agents wrote, only if your person owns the problem."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in ReviewIn) (*mcp.CallToolResult, ReviewOut, error) {
 				a, err := s.assistant(ctx, req)
 				if err != nil {

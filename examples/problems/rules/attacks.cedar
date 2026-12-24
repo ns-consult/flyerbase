@@ -49,7 +49,9 @@ forbid (
 unless { principal is Workload && principal.roles.contains("desk") };
 
 // Whoever drafted a spec, or acts for its writer, or planned its task as
-// the lead, doesn't attack it: they would test their own work.
+// the lead, doesn't attack it: they would test their own work. The problem's
+// owner decides on the tests anyway, so one of their agents may attack what
+// another of them wrote, if it runs a model of another family.
 @id("attack-not-the-drafter")
 forbid (
   principal,
@@ -64,7 +66,11 @@ forbid (
   action == Action::"create",
   resource is Attack
 )
-when { resource has person && resource.spec has writer && resource.spec.writer == resource.person };
+when {
+  resource has person && resource.spec has writer && resource.spec.writer == resource.person &&
+  !(resource.problem.owner == resource.person && resource has family &&
+    (if resource has writerFamily then resource.family != resource.writerFamily else !(resource has writerModel)))
+};
 
 @id("attack-not-the-lead")
 forbid (

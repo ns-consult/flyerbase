@@ -125,9 +125,12 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Task", "tl"): {Attrs: map[string]any{"problem": "p1", "title": "Planned", "contentHash": "c5", "status": "open", "lead": "planner"}, Parents: coll("tasks")},
 		uid("Spec", "sl"): {Attrs: map[string]any{"problem": "p1", "task": "tl", "hash": "hl", "writer": "bob", "agent": "drafter", "model": "claude-x"}, Parents: coll("specs")},
 		// Specs: alice wrote s1; bob's agent wrote s3; the house agent drafted s2.
-		uid("Spec", "s1"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h1", "writer": "alice"}, Parents: coll("specs")},
-		uid("Spec", "s2"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h2", "agent": "house"}, Parents: coll("specs")},
-		uid("Spec", "s3"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h3", "writer": "bob", "agent": "helper"}, Parents: coll("specs")},
+		uid("Spec", "s1"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h1", "writer": "alice"}, Parents: coll("specs")},
+		uid("Spec", "s2"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h2", "agent": "house"}, Parents: coll("specs")},
+		uid("Spec", "s3"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "h3", "writer": "bob", "agent": "helper"}, Parents: coll("specs")},
+		// olivia, the owner, wrote so by hand, and her agent "olivias" soa.
+		uid("Spec", "so"):    {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "ho", "writer": "olivia"}, Parents: coll("specs")},
+		uid("Spec", "soa"):   {Attrs: map[string]any{"problem": "p1", "task": "t1", "hash": "hoa", "writer": "olivia", "agent": "olivias", "model": "claude-x"}, Parents: coll("specs")},
 		uid("Handin", "hi1"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/1", "author": "alice"}, Parents: coll("handins")},
 		uid("Handin", "hi2"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/3", "author": "bob"}, Parents: coll("handins")},
 		// hi3 has passed, and so have hi4, whose task is done, and hi5, whose
@@ -674,6 +677,18 @@ func attack(spec, hash, assistant, person string) rules.Ref {
 	return doc("Attack", "an", p)
 }
 
+// families is an attack with what the desk knows of its models: the family of
+// the assistant's, the one that wrote the spec, and that one's family. Each is
+// "" if there is none, or none that it knows.
+func families(a rules.Ref, assistants, writerModel, writers string) rules.Ref {
+	for k, v := range map[string]string{"family": assistants, "writerModel": writerModel, "writerFamily": writers} {
+		if v != "" {
+			a.Properties[k] = v
+		}
+	}
+	return a
+}
+
 func TestAttacks(t *testing.T) {
 	pub := doc("Attack", "pan", map[string]any{"problem": "pub", "task": "pt1", "spec": "ps1", "specHash": "hp1", "assistant": "cc", "person": "eve", "hash": "ha"})
 	run(t, []check{
@@ -685,6 +700,14 @@ func TestAttacks(t *testing.T) {
 		{"the agent that drafted a spec doesn't attack it", desk, create(attack("s2", "h2", "house", "")), false},
 		{"a person's other agent doesn't attack their spec", desk, create(attack("s1", "h1", "cc", "alice")), false},
 		{"the writer's own drafting agent doesn't either", desk, create(attack("s3", "h3", "helper", "bob")), false},
+		{"nor does another of theirs, on a model of another family", desk, create(families(attack("s3", "h3", "cc", "bob"), "google", "claude-x", "anthropic")), false},
+		{"the owner's Gemini agent attacks what their Claude agent wrote", desk, create(families(attack("soa", "hoa", "gemini", "olivia"), "google", "claude-x", "anthropic")), true},
+		{"not one on a model of the same family", desk, create(families(attack("soa", "hoa", "cc", "olivia"), "anthropic", "claude-x", "anthropic")), false},
+		{"nor on a model that the desk can't place", desk, create(families(attack("soa", "hoa", "cc", "olivia"), "", "claude-x", "anthropic")), false},
+		{"nor where it can't place the writer's", desk, create(families(attack("soa", "hoa", "gemini", "olivia"), "google", "model-7", "")), false},
+		{"nor the agent that wrote it, on another model since", desk, create(families(attack("soa", "hoa", "olivias", "olivia"), "google", "claude-x", "anthropic")), false},
+		{"the owner's agent attacks what they wrote by hand", desk, create(families(attack("so", "ho", "gemini", "olivia"), "google", "", "")), true},
+		{"not on a model that the desk can't place", desk, create(families(attack("so", "ho", "cc", "olivia"), "", "", "")), false},
 		{"the task's lead doesn't attack its specs", desk, create(attack("sl", "hl", "planner", "")), false},
 		{"another agent attacks the lead's task", desk, create(attack("sl", "hl", "cc", "alice")), true},
 		{"an agent doesn't record its own attack", agentFor("cc", "bob", "desk"), create(attack("s1", "h1", "cc", "bob")), false},

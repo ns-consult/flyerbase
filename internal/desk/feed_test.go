@@ -81,6 +81,7 @@ func TestTrack(t *testing.T) {
 	cc := Caller{Person: "alice", Agent: "cc"}
 	byAlices := &Mover{Holder: "alice", Agent: "cc", Seat: SeatOwn}
 	byHouse := &Mover{Holder: "agent:house", Agent: "house", Seat: SeatHouse}
+	byDrafter := &Mover{Holder: "agent:drafter", Agent: "drafter", Seat: SeatHouse}
 
 	want, version := w.track()
 	if len(want.Tasks) != 3 {
@@ -88,7 +89,7 @@ func TestTrack(t *testing.T) {
 	}
 	for id, first := range map[string]FeedTask{
 		"t1": {State: StateOpen, By: byOlivia, At: w.logged("locks/l-s-t1")},
-		"t2": {State: StateNoLock, By: byHouse, At: w.logged("specs/s-t2")}, // who drafted its spec, and when
+		"t2": {State: StateNoLock, By: byDrafter, At: w.logged("specs/s-t2")}, // who drafted its spec, and when
 		"t3": {State: StateOpen, By: byOlivia, At: w.logged("locks/l-s-t3")},
 	} {
 		if got := want.Tasks[id]; !reflect.DeepEqual(got, first) {
@@ -549,7 +550,7 @@ func TestMoved(t *testing.T) {
 
 	did("an attack", "p1", func() error { _, err := w.attack(bobsAssistant, "s-t4", sampleAttack()); return err })
 	did("an attack that isn't its to make", "", func() error {
-		if _, err := w.attack(houseAssistant, "s-t5", sampleAttack()); err == nil {
+		if _, err := w.attack(drafterAssistant, "s-t5", sampleAttack()); err == nil {
 			return errors.New("it was taken")
 		}
 		return nil

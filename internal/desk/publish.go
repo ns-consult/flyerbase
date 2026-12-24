@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -26,6 +27,9 @@ var (
 	ErrReplaced = errors.New("replaced already")
 	// ErrNobodyLocks means no locker of the problem could lock the spec.
 	ErrNobodyLocks = errors.New("nobody could lock it")
+	// ErrRulesDont means that the problem's rules, which lock its specs, never
+	// lock this one.
+	ErrRulesDont = errors.New("the rules wouldn't lock it")
 )
 
 // Published is a spec version on the desk.
@@ -102,6 +106,9 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 	}
 	// A spec can't be deleted, so one that nobody could ever lock would
 	// wait in the queue for good.
+	if extra := l.NotTests(); p.lockAfter > 0 && len(extra) > 0 {
+		return Published{}, fmt.Errorf("%w: problem %s's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings %s; put what its tests need in a _test.go file or under testdata/", ErrRulesDont, problemID, clip(strings.Join(extra, ", ")))
+	}
 	if p.lockAfter == 0 && len(p.lockers) > 0 && !slices.ContainsFunc(p.lockers, func(who string) bool { return who != c.Person }) {
 		return Published{}, fmt.Errorf("%w: you would be the spec's writer, and you are problem %s's only locker, and nobody locks a spec they wrote; publish it as one of the problem's house agents, or have its owner add a locker", ErrNobodyLocks, problemID)
 	}

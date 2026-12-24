@@ -1163,6 +1163,9 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
 	switch {
 	case r.say == RulesLock:
 		return nil
+	case len(r.extra) > 0:
+		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The problem's rules lock Go tests and what is in a testdata directory, and nothing else. Its newest spec, %s, also brings %s.", id, clip(strings.Join(r.extra, ", "))),
+			Fix: "Publish a version with what the tests need in a _test.go file or under testdata/, or have a locker who has read it all lock this one."}}
 	case r.say == RulesAttack:
 		if now.Sub(c.at) < AttackWithin || len(b.attackers[id]) > 0 {
 			return nil
@@ -1195,11 +1198,12 @@ func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
 // screen may show it once for several tasks, so it doesn't speak of one spec.
 func (b *board) whoAttacks(spec dataapi.Doc) (fix, tell string) {
 	who, model := "Have one of your agents attack the tests", ""
-	if str(spec.Data, "writer") != "" {
+	writer, family := str(spec.Data, "writer"), problems.ModelFamily(str(spec.Data, "model"))
+	if writer != "" && (writer != b.owner || family == "" && str(spec.Data, "model") != "") {
 		who = "Have someone other than the writer send an agent to attack the tests"
 	}
-	if f := problems.ModelFamily(str(spec.Data, "model")); f != "" {
-		model = ", on a model that isn't from " + problems.FamilyName(f)
+	if family != "" {
+		model = ", on a model that isn't from " + problems.FamilyName(family)
 	}
 	problem := str(spec.Data, "problem")
 	if b.joinURL == "" {

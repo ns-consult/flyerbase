@@ -20,8 +20,10 @@ import (
 // attack counts for that once MinFakes of its fakes ran that no version of
 // the tests had been tried with before, written by an agent on another model
 // than the tests' writer. Until the last attack, a fake that gets past the
-// tests sends them back to their writer. The lock is in nobody's name, and
-// anyone who may lock the problem's specs can still lock one themselves.
+// tests sends them back to their writer. The rules lock tests and what those
+// read, and nothing else: nobody reads what they lock before it gets into the
+// repository. The lock is in nobody's name, and anyone who may lock the
+// problem's specs can still lock one themselves.
 
 const (
 	// MinFakes is how many new fakes have to run before a problem's rules
@@ -48,12 +50,16 @@ const (
 type ruling struct {
 	// say is RulesLock, RulesAttack or RulesRewrite, or "" while the spec
 	// waits for its first attack, or for the checker's card with every
-	// attack and every fake on it that it has to catch.
+	// attack and every fake on it that it has to catch. They say nothing of a
+	// spec that the desk can't read.
 	say string
 	// round is how many versions of the task's tests have had an attack that
 	// counts since the last one that was locked, this one included.
 	round int
 	card  card
+	// extra are the files that keep them from locking it: neither Go tests nor
+	// in a testdata directory.
+	extra []string
 }
 
 func (b *board) ruling(spec dataapi.Doc) ruling {
@@ -63,9 +69,15 @@ func (b *board) ruling(spec dataapi.Doc) ruling {
 	if len(cs) == 0 || b.misses(cs[0]) != "" {
 		return r
 	}
-	r.card = cs[0]
+	extra, err := extraFiles(spec)
+	if err != nil {
+		return r
+	}
+	r.card, r.extra = cs[0], extra
 	counts := b.newFakes(r.card) >= MinFakes
 	switch {
+	case len(r.extra) > 0:
+		r.say = RulesRewrite
 	case !r.card.lockable && (len(r.card.acceptable) == 0 || !counts || r.round < b.lockAfter):
 		r.say = RulesRewrite
 	case counts:
@@ -76,6 +88,17 @@ func (b *board) ruling(spec dataapi.Doc) ruling {
 		r.say = RulesAttack
 	}
 	return r
+}
+
+// extraFiles are the files that a spec brings besides Go tests and what is in a
+// testdata directory. With a hand-in that passes they get into the repository,
+// its programs, scripts and all, so somebody has to have read them.
+func extraFiles(spec dataapi.Doc) ([]string, error) {
+	l, err := problems.Parse(SpecFile, []byte(str(spec.Data, "body")))
+	if err != nil {
+		return nil, err
+	}
+	return l.NotTests(), nil
 }
 
 // says is what the queue says of a spec that the problem's rules look at:
@@ -162,10 +185,16 @@ func (b *board) newFakes(c card) int {
 func change(f problems.FakeCheck) string { return cmp.Or(f.ChangeID, f.Patch) }
 
 // otherFamily says that a lock assistant's model is of another family than
-// the one that wrote the spec, for certain. A person who wrote a spec
-// themselves has no model.
+// the one that wrote the spec, for certain.
 func otherFamily(a problems.AssistantCheck) bool {
-	return a.Family != "" && a.Family != a.WriterFamily && (a.WriterFamily != "" || a.WriterModel == "")
+	return apart(a.Family, a.WriterFamily, a.WriterModel)
+}
+
+// apart says that an assistant's model family is another than that of the model
+// that wrote a spec, for certain. A person who wrote a spec themselves has no
+// model.
+func apart(family, writers, model string) bool {
+	return family != "" && family != writers && (writers != "" || model == "")
 }
 
 // writerUnknown says that the spec's writer runs a model of no known family,

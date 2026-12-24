@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -64,7 +65,7 @@ var (
 	ErrNotAllowed = errors.New("not allowed")
 	// ErrNoTask means no task is ready for the caller: every open task is
 	// unlocked, held, handed in, disputed, out of attempts or kept from the
-	// caller, who gave it back.
+	// caller, who gave it back or wrote its tests.
 	ErrNoTask = errors.New("no task is ready")
 	// ErrNotHolder means the caller doesn't hold the task's lease.
 	ErrNotHolder = errors.New("not the holder")
@@ -124,6 +125,8 @@ type Desk struct {
 	// JoinURL is where agents read the desk's join.txt, for advice that says
 	// what to tell one; empty when the desk serves none.
 	JoinURL string
+
+	authors sync.Map // spec id -> author, of the specs that authorOf has read
 }
 
 func (d *Desk) now() time.Time {
@@ -392,6 +395,31 @@ func (p problem) plans(c Caller) bool {
 	return c.Agent != "" && slices.Contains(p.houseAgents, c.Agent)
 }
 
+// author is who wrote a spec: the person who did, or whose agent, and the
+// agent. A house agent's has no person.
+type author struct{ person, agent string }
+
+// authorOf reads who wrote a spec. A spec never changes, so once is enough.
+func (d *Desk) authorOf(ctx context.Context, spec string) (author, error) {
+	if a, ok := d.authors.Load(spec); ok {
+		return a.(author), nil
+	}
+	doc, err := d.Data.Get(ctx, "specs/"+spec)
+	if err != nil {
+		return author{}, err
+	}
+	a := author{person: str(doc.Data, "writer"), agent: str(doc.Data, "agent")}
+	d.authors.Store(spec, a)
+	return a, nil
+}
+
+// theirs says that tests are c's own work, so that somebody else makes the
+// change they ask for: c wrote them, or acts for who did. The problem's owner
+// may have one agent write the tests and another make the change.
+func (p problem) theirs(c Caller, by author) bool {
+	return c.Agent != "" && c.Agent == by.agent || c.Person != "" && c.Person == by.person && c.Person != p.owner
+}
+
 // decides says whether person decides which specs get locked: the owner,
 // who names the lockers, or a locker. It is false for "", nobody.
 func (p problem) decides(person string) bool {
@@ -419,15 +447,16 @@ func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]d
 // that have a locked spec and that nobody holds, one whose pull request
 // passed and then stopped merging, or broke something, unless someone has had
 // it since, or else the one with the fewest attempts on that spec, then the
-// oldest. It skips a task with a hand-in on that spec that passed or waits for
-// its verdict, one someone said has a wrong spec until a new spec is locked,
-// one the caller gave back as too big, or until another task merges, one whose
-// locked spec has had the problem's maxAttempts, which needs a person, and one
-// whose work was turned down but is still on the problem's branch, where the
-// next try would start from it. When none is left it says what keeps each of
-// them. A lapsed lease is released first, and
-// the attempt is kept. Once the problem's attempts have spent its budget, it
-// hands out no new task, though a lease already held runs on.
+// oldest. It skips a task whose tests are the caller's own work, one with a
+// hand-in on that spec that passed or waits for its verdict, one someone said
+// has a wrong spec until a new spec is locked, one the caller gave back as too
+// big, or until another task merges, one whose locked spec has had the
+// problem's maxAttempts, which needs a person, and one whose work was turned
+// down but is still on the problem's branch, where the next try would start
+// from it. When none is left it says what keeps each of them. A lapsed lease is
+// released first, and the attempt is kept. Once the problem's attempts have
+// spent its budget, it hands out no new task, though a lease already held runs
+// on.
 func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, error) {
 	p, err := d.member(ctx, c, problemID)
 	if err != nil {
@@ -478,11 +507,17 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 	if err != nil {
 		return Lease{}, err
 	}
-	if len(cands) == 0 {
-		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoTask, problemID, kept.why(p.maxAttempts))
-	}
-	for i, cd := range cands {
-		if i == 5 {
+	tried := 0
+	for _, cd := range cands {
+		by, err := d.authorOf(ctx, cd.spec)
+		if err != nil {
+			return Lease{}, err
+		}
+		if p.theirs(c, by) {
+			kept.yours++
+			continue
+		}
+		if tried++; tried > 5 {
 			break // a crowd is claiming: let the caller ask again
 		}
 		if l, ok := held[cd.task]; ok {
@@ -506,12 +541,15 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 			return Lease{}, err
 		}
 	}
+	if tried == 0 {
+		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoTask, problemID, kept.why(p.maxAttempts))
+	}
 	return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that were; ask again", ErrNoTask, problemID)
 }
 
 // kept counts what keeps a problem's open tasks from a caller.
 type kept struct {
-	noLock, held, checking, verified, wrongSpec, attempts, tooBig, needsOther, leaving int
+	noLock, held, checking, verified, wrongSpec, attempts, tooBig, needsOther, leaving, yours int
 }
 
 // why says it in a sentence's second half.
@@ -538,6 +576,7 @@ func (k kept) why(maxAttempts int) string {
 	say(k.tooBig, "you gave back as too big", "you gave back as too big")
 	say(k.needsOther, "you gave back until another task merges", "you gave back until another task merges")
 	say(k.leaving, "waits until its last change, which doesn't count any more, is off the branch", "wait until their last changes, which don't count any more, are off the branch")
+	say(k.yours, "has tests that you or your person wrote, so somebody else makes its change", "have tests that you or your person wrote, so somebody else makes their changes")
 	if len(out) == 0 {
 		return "it has no open tasks"
 	}
@@ -545,7 +584,7 @@ func (k kept) why(maxAttempts int) string {
 }
 
 type candidate struct {
-	task, specHash string
+	task, spec, specHash string
 	// finished says that a hand-in on it passed and only stopped fitting in
 	// since, and that nobody has taken it on after that.
 	finished bool
@@ -573,18 +612,19 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 	if err != nil {
 		return nil, k, err
 	}
-	locked, merged := latestLocks(locks), lastMerged(slices.Values(tasks))
+	locked, merged := newestLocks(locks), lastMerged(slices.Values(tasks))
 	var cands []candidate
 	for _, t := range tasks {
 		if str(t.Data, "status") != "open" {
 			continue
 		}
 		id := lastSegment(t.Path)
-		hash, ok := locked[id]
+		lock, ok := locked[id]
 		if !ok {
 			k.noLock++
 			continue
 		}
+		hash := str(lock.Data, "specHash")
 		switch judged(hash, handins[id], verdicts) {
 		case StateVerified:
 			k.verified++
@@ -603,7 +643,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			k.leaving++
 			continue
 		}
-		cd := candidate{task: id, specHash: hash, created: taskCreated(t)}
+		cd := candidate{task: id, spec: str(lock.Data, "spec"), specHash: hash, created: taskCreated(t)}
 		// keeps is why someone gave it back, if that keeps it from the caller,
 		// and last when a lease on it last ended.
 		var keeps string

@@ -18,9 +18,10 @@ import (
 // it writes fakes that game the spec's tests, flags the tests it
 // thinks are weak, each with a one-line fix, and rates the risk. The desk
 // hands it specs to attack and records each attack, once it has checked
-// that the assistant didn't draft the spec, doesn't act for its writer,
-// didn't plan the task as its lead and, where both models are known, runs
-// a model of another family than the writer's. The checker then runs the
+// that the assistant didn't draft the spec, doesn't act for its writer unless
+// that is the problem's owner, didn't plan the task as its lead and, where both
+// models are known, runs a model of another family than the writer's. The
+// checker then runs the
 // attack's fakes in the spec check, and the card carries its flags.
 
 var (
@@ -107,14 +108,15 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		return Review{}, err
 	}
 	var waiting []dataapi.Doc
-	mine, skipped, barred := 0, 0, ""
+	mine, skipped, whyNot, barred := 0, 0, "", ""
 	for task, spec := range b.newest {
 		id := lastSegment(spec.Path)
 		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[id]) > 0 || !b.wantsAttack(spec) {
 			continue
 		}
-		if why := notIndependent(a, spec.Data, b.tasks[task].Data); why != "" {
+		if why := p.notIndependent(a, spec.Data, b.tasks[task].Data); why != "" {
 			mine++
+			whyNot = why
 			continue
 		}
 		if why := b.barred(a, id); why != "" {
@@ -149,9 +151,9 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s", ErrNoReview, problemID, but, barred)
 	}
 	if mine > 0 {
-		wait := fmt.Sprintf("%d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", mine)
-		if mine == 1 {
-			wait = "1 waits, but you drafted it, act for its writer, planned its task or run its writer's model family"
+		wait := "1 waits, but " + whyNot
+		if mine > 1 {
+			wait = fmt.Sprintf("%d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", mine)
 		}
 		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s", ErrNoReview, problemID, but, wait)
 	}
@@ -270,18 +272,24 @@ func (b *board) toRun(spec dataapi.Doc) []FakePatch {
 // notIndependent says why an assistant may not attack a spec, or "" if
 // it may: it drafted the spec, acts for its writer, planned its task as
 // the lead, or runs a model of the writer's family. Where either model's
-// family isn't known, it may, and the card says so.
-func notIndependent(a Assistant, spec, task map[string]any) string {
+// family isn't known, it may, and the card says so. One of the problem owner's
+// agents may attack what the owner or another of their agents wrote, since the
+// owner decides on the tests anyway, but only once their models are known to be
+// of different families.
+func (p problem) notIndependent(a Assistant, spec, task map[string]any) string {
+	forWriter := a.Person != "" && a.Person == str(spec, "writer")
+	family, writers := problems.ModelFamily(a.Model), problems.ModelFamily(str(spec, "model"))
 	switch {
 	case str(spec, "agent") == a.Agent:
 		return "you drafted it"
-	case a.Person != "" && str(spec, "writer") == a.Person:
+	case forWriter && a.Person != p.owner:
 		return "you act for its writer"
 	case str(task, "lead") == a.Agent:
 		return "you planned its task as the lead"
-	}
-	if f := problems.ModelFamily(a.Model); f != "" && f == problems.ModelFamily(str(spec, "model")) {
-		return fmt.Sprintf("you run a model of its writer's family (%s)", f)
+	case family != "" && family == writers:
+		return fmt.Sprintf("you run a model of its writer's family (%s)", family)
+	case forWriter && !apart(family, writers, str(spec, "model")):
+		return "you act for its writer, and nothing says that your model is of another family"
 	}
 	return ""
 }
@@ -341,7 +349,7 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 	case len(mine) > 0 && !b.wantsAttack(b.newest[task]):
 		return problems.AttackRecord{}, again
 	}
-	if why := notIndependent(a, m, t.Data); why != "" {
+	if why := p.notIndependent(a, m, t.Data); why != "" {
 		return problems.AttackRecord{}, fmt.Errorf("%w: you may not attack spec %s: %s", ErrNotIndependent, specID, why)
 	}
 	if why := b.barred(a, specID); why != "" {

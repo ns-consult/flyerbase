@@ -69,7 +69,7 @@ func recordWorld(t *testing.T) (*world, string) {
 	t.Helper()
 	w := attackWorld(t)
 	w.write(olivia, update("problems/p1", map[string]any{"members": []any{"alice", "bob", "lena"},
-		"lockers": []any{"olivia", "lena"}, "houseAgents": []any{"house", "house2"}}))
+		"lockers": []any{"olivia", "lena"}, "houseAgents": []any{"house", "house2", "drafter"}}))
 	b1, b2, b4, b5 := specBody("p1", "t1"), specBody("p1", "t2"), specBody("p1", "t4"), specBody("p1", "t5")
 	w.confirm(asOlivia, w.attacked("t2", "s-t2", b2, bobsAssistant))
 	w.confirm(asLena, w.attacked("t4", "s-t4", b4, bobsAssistant, alicesAssistant))

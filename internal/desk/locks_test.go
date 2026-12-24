@@ -80,7 +80,7 @@ func TestLockQueue(t *testing.T) {
 		t.Fatalf("queue %v", order)
 	}
 	t4 := entry(q, "t4")
-	if t4.Card == "" || len(t4.Hash) != 64 || t4.Agent != "house" || t4.Writer != "" || t4.TaskTitle != "Task t4" || t4.Risk != "low" ||
+	if t4.Card == "" || len(t4.Hash) != 64 || t4.Agent != "drafter" || t4.Writer != "" || t4.TaskTitle != "Task t4" || t4.Risk != "low" ||
 		len(t4.TestFiles) != 1 || t4.TestFiles[0] != "calc/double_test.go@"+sum(lockedTest) || !strings.Contains(t4.Summary, "t4 (problem p1): lockable, low risk") {
 		t.Fatalf("t4 %+v", t4)
 	}
@@ -556,7 +556,7 @@ func TestWaitingForCards(t *testing.T) {
 
 	// A second attack waits for a card with both, which lists them by id.
 	houseTwo := Assistant{Agent: "house2", Model: "extractor-r1"}
-	w.write(olivia, dataapi.BatchWrite{Op: "update", Path: "problems/p1", Data: map[string]any{"houseAgents": []any{"house", "house2"}},
+	w.write(olivia, dataapi.BatchWrite{Op: "update", Path: "problems/p1", Data: map[string]any{"houseAgents": []any{"house", "house2", "drafter"}},
 		UpdateMask: []string{"houseAgents"}})
 	a4b, err := w.attack(houseTwo, "s-t4", sampleAttack())
 	if err != nil {
