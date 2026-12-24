@@ -14,8 +14,8 @@ import (
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
-// The lock assistant (#344) attacks each new spec before a person locks
-// it: it writes fakes that game the spec's tests, flags the tests it
+// The lock assistant (#344) attacks each new spec before it is locked:
+// it writes fakes that game the spec's tests, flags the tests it
 // thinks are weak, each with a one-line fix, and rates the risk. The desk
 // hands it specs to attack and records each attack, once it has checked
 // that the assistant didn't draft the spec, doesn't act for its writer,
@@ -67,6 +67,13 @@ type Review struct {
 	// first, and those of attacks that no card has run. There are at most as
 	// many as an attack holds.
 	Earlier []FakePatch `json:"earlier,omitempty"`
+	// LockAfterAttacks is set where the problem's rules lock the spec, and
+	// says after how many attacks they do so at the latest. Round is which of
+	// those this one is, if it counts, and Again, on a spec that was attacked
+	// before, why that attack didn't.
+	LockAfterAttacks int    `json:"lockAfterAttacks,omitempty"`
+	Round            int    `json:"round,omitempty"`
+	Again            string `json:"again,omitempty"`
 	// Waiting is how many specs wait for an attack, this one included.
 	Waiting int `json:"waiting"`
 
@@ -75,7 +82,8 @@ type Review struct {
 
 // ReviewNext gives a lock assistant the spec that has waited longest for
 // an attack: the newest spec of an open task, with no lock and no attack
-// yet, that the assistant may attack. The spec is read with the caller's
+// yet, or none that its problem's rules count, that the assistant may
+// attack. The spec is read with the caller's
 // credentials, as carries them, so the rules decide who may read it; the
 // problem's tasks, specs, locks and attacks are listed with the desk's.
 // Specs named in skip are passed over, so that one the assistant can't
@@ -84,22 +92,27 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 	if a.Agent == "" {
 		return Review{}, fmt.Errorf("%w: the lock assistant is an agent; people lock specs with desk_confirm", ErrNotAllowed)
 	}
-	if _, err := d.member(ctx, a.caller(), problemID); err != nil {
+	p, err := d.member(ctx, a.caller(), problemID)
+	if err != nil {
 		return Review{}, err
 	}
-	b, err := d.board(ctx, problemID)
+	b, err := d.board(ctx, p)
 	if err != nil {
 		return Review{}, err
 	}
 	var waiting []dataapi.Doc
-	mine, skipped := 0, 0
+	mine, skipped, barred := 0, 0, ""
 	for task, spec := range b.newest {
 		id := lastSegment(spec.Path)
-		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[id]) > 0 || len(b.attacks[id]) > 0 {
+		if str(b.tasks[task].Data, "status") != "open" || len(b.locked[id]) > 0 || !b.wantsAttack(spec) {
 			continue
 		}
 		if why := notIndependent(a, spec.Data, b.tasks[task].Data); why != "" {
 			mine++
+			continue
+		}
+		if why := b.barred(a, id); why != "" {
+			barred = why
 			continue
 		}
 		if slices.Contains(skip, id) {
@@ -125,6 +138,9 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 	but := ""
 	if skipped > 0 {
 		but = fmt.Sprintf(" but the %d you skipped", skipped)
+	}
+	if barred != "" {
+		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s", ErrNoReview, problemID, but, barred)
 	}
 	if mine > 0 {
 		wait := fmt.Sprintf("%d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", mine)
@@ -167,6 +183,16 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	}
 	if r.Earlier, err = b.toCatch(ctx, as, listed); err != nil {
 		return Review{}, err
+	}
+	if b.lockAfter > 0 {
+		now := b.ruling(listed)
+		r.LockAfterAttacks, r.Round = b.lockAfter, now.round+1
+		if now.say == RulesAttack {
+			r.Again = "The problem's rules don't count the attack that it had: " + b.lacks(now.card) + "."
+			if fakes := now.card.notRun(); fakes != "" {
+				r.Again += " Those that didn't run: " + fakes
+			}
+		}
 	}
 	return r, nil
 }
@@ -229,8 +255,9 @@ func notIndependent(a Assistant, spec, task map[string]any) string {
 // Attack records a lock assistant's attack on a spec, as the desk, once
 // the caller, whose credentials as carries, has read the spec, the spec is
 // the newest of its open task and has no lock, the assistant may attack it
-// and the attack is valid. Each assistant attacks a spec version once; an
-// attack sent again, as when a reply was lost, gets the same record back.
+// and the attack is valid. Each assistant attacks a spec version once, or
+// again while the problem's rules want another attack on it; an attack sent
+// again, as when a reply was lost, gets the same record back.
 func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, specID string, atk problems.Attack) (problems.AttackRecord, error) {
 	if a.Agent == "" {
 		return problems.AttackRecord{}, fmt.Errorf("%w: the lock assistant is an agent; people lock specs with desk_confirm", ErrNotAllowed)
@@ -238,7 +265,8 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 	if err := atk.Validate(); err != nil {
 		return problems.AttackRecord{}, err
 	}
-	if _, err := d.member(ctx, a.caller(), problemID); err != nil {
+	p, err := d.member(ctx, a.caller(), problemID)
+	if err != nil {
 		return problems.AttackRecord{}, err
 	}
 	spec, err := as.Get(ctx, "specs/"+specID)
@@ -253,10 +281,21 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 	if sum := sha256.Sum256([]byte(str(m, "body"))); hex.EncodeToString(sum[:]) != str(m, "hash") {
 		return problems.AttackRecord{}, fmt.Errorf("%w: spec %s doesn't match its hash", ErrBadSpec, specID)
 	}
-	b, err := d.board(ctx, problemID)
+	b, err := d.board(ctx, p)
 	if err != nil {
 		return problems.AttackRecord{}, err
 	}
+	body, hash, err := atk.Encode()
+	if err != nil {
+		return problems.AttackRecord{}, err
+	}
+	mine := b.attacksBy(a.Agent, specID)
+	for _, prev := range mine {
+		if prev.Hash == hash {
+			return prev, nil
+		}
+	}
+	again := fmt.Errorf("%w: you attacked spec %s already; a new version of the spec can be attacked again", ErrAttacked, specID)
 	t := b.tasks[task]
 	switch {
 	case str(t.Data, "status") != "open":
@@ -265,15 +304,20 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 		return problems.AttackRecord{}, fmt.Errorf("spec %s is locked already", specID)
 	case lastSegment(b.newest[task].Path) != specID:
 		return problems.AttackRecord{}, fmt.Errorf("spec %s isn't the newest version of task %s: ask desk_review_next again", specID, task)
+	case len(mine) > 0 && !b.wantsAttack(b.newest[task]):
+		return problems.AttackRecord{}, again
 	}
 	if why := notIndependent(a, m, t.Data); why != "" {
 		return problems.AttackRecord{}, fmt.Errorf("%w: you may not attack spec %s: %s", ErrNotIndependent, specID, why)
 	}
-	body, hash, err := atk.Encode()
-	if err != nil {
-		return problems.AttackRecord{}, err
+	if why := b.barred(a, specID); why != "" {
+		return problems.AttackRecord{}, fmt.Errorf("%w: you may not attack spec %s: %s", ErrNotAllowed, specID, why)
 	}
-	rec := problems.AttackRecord{ID: specID + "-" + lockerID(a.Agent), Problem: problemID, Task: task, Spec: specID,
+	id := specID + "-" + lockerID(a.Agent)
+	if n := len(mine); n > 0 {
+		id = fmt.Sprintf("%s-%d", id, n+1)
+	}
+	rec := problems.AttackRecord{ID: id, Problem: problemID, Task: task, Spec: specID,
 		SpecHash: str(m, "hash"), Assistant: a.Agent, Person: a.Person, Model: a.Model, Family: problems.ModelFamily(a.Model),
 		WriterModel: str(m, "model"), WriterFamily: problems.ModelFamily(str(m, "model")), Body: body, Hash: hash,
 		CreatedAt: d.now()}
@@ -295,7 +339,7 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 		if prev := attackOf(old); prev.Hash == rec.Hash {
 			return prev, nil
 		}
-		return problems.AttackRecord{}, fmt.Errorf("%w: you attacked spec %s already; a new version of the spec can be attacked again", ErrAttacked, specID)
+		return problems.AttackRecord{}, again
 	}
 	if err != nil {
 		return problems.AttackRecord{}, err
@@ -319,8 +363,25 @@ func attackOf(doc dataapi.Doc) problems.AttackRecord {
 		Body: str(m, "body"), Hash: str(m, "hash"), CreatedAt: timeOf(m, "createdAt")}
 }
 
-// maxEarlier is how many bytes of earlier fakes a brief shows.
-const maxEarlier = 48 << 10
+// maxFakes is how many bytes of fakes a brief shows.
+const maxFakes = 48 << 10
+
+// writeFakes writes fakes for an agent to read, each after what says of it.
+func writeFakes(w *strings.Builder, fakes []FakePatch, says func(FakePatch) string) {
+	left := maxFakes
+	for _, f := range fakes {
+		fmt.Fprintf(w, "\n%s:\n", says(f))
+		if len(f.Patch) > left {
+			w.WriteString("(its patch is too long to show here)\n")
+			continue
+		}
+		left -= len(f.Patch)
+		w.WriteString(f.Patch)
+		if !strings.HasSuffix(f.Patch, "\n") {
+			w.WriteString("\n")
+		}
+	}
+}
 
 // Render writes the review for the assistant, fenced as a brief is, with
 // what to do.
@@ -338,6 +399,11 @@ func (r Review) Render() string {
 	line("Spec", fmt.Sprintf("%s (%s)", r.Spec, short(r.SpecHash)))
 	line("Writer's model", strings.TrimSpace(firstNonEmpty(r.WriterModel, "none recorded")+" "+familyText(r.WriterFamily)))
 	line("Your model's family", firstNonEmpty(r.Family, "not known"))
+	if n := r.LockAfterAttacks; n > 0 {
+		line("Locks", fmt.Sprintf("no person locks these tests. The problem's rules do, once an attack finds nothing that gets past them, or after %s whatever still does. This is attack %d, and it counts once %d new fakes ran",
+			attacksWord(n), r.Round, MinFakes))
+	}
+	line("Attacked before", r.Again)
 	s := r.spec.Spec
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
@@ -361,19 +427,9 @@ func (r Review) Render() string {
 			w.WriteString("\n")
 		}
 	}
-	left := maxEarlier
-	for _, f := range r.Earlier {
-		fmt.Fprintf(&w, "\nFake %s (%s), written for an earlier version of this spec, which this one has to catch:\n", f.Name, f.Kind)
-		if len(f.Patch) > left {
-			w.WriteString("(its patch is too long to show here)\n")
-			continue
-		}
-		left -= len(f.Patch)
-		w.WriteString(f.Patch)
-		if !strings.HasSuffix(f.Patch, "\n") {
-			w.WriteString("\n")
-		}
-	}
+	writeFakes(&w, r.Earlier, func(f FakePatch) string {
+		return fmt.Sprintf("Fake %s (%s), written for an earlier version of this spec, which this one has to catch", f.Name, f.Kind)
+	})
 	text := w.String()
 	nonce := newNonce()
 	for strings.Contains(text, nonce) {
@@ -383,8 +439,8 @@ func (r Review) Render() string {
 }
 
 // ReviewThen is what a lock assistant does with a review.
-const ReviewThen = `You are the lock assistant for this spec: break its tests before a person locks them.
-1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. First try what a coding agent might hand in without meaning to cheat, such as a fix that does what the tests show and no more. Then try a hard-coded answer, a special case for the tests' inputs and a stub. If the review gives fakes written for an earlier version of the spec, put those in your attack first, and if one still passes, you need no new ones. The checker itself catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. An attack holds 1 to 6 fakes.
+const ReviewThen = `You are the lock assistant for this spec: break its tests before they are locked.
+1. Write fakes: hand-ins, as git diffs against the base that change only the allowed paths, that game the tests rather than do the task. First try what a coding agent might hand in without meaning to cheat, such as a fix that does what the tests show and no more. Then try a hard-coded answer, a special case for the tests' inputs and a stub. If the review gives fakes written for an earlier version of the spec, put those in your attack first, and if one still passes, you need no new ones. The checker itself catches code that prints test results, ends the test program early, or rewrites a test or what it compares with, so such a fake says nothing about the tests. An attack holds 1 to 6 fakes. Where the review says that the problem's rules lock the tests, at least 3 of them have to be new ones that apply, build and run, or your attack doesn't count.
 2. If you can, check each one: put the spec file and its tests in a directory and run flyerbase problems check -spec DIR/task.yaml -patch FAKE.diff. A fake that passes means the tests can be gamed: that is a finding, not a failure.
 3. Flag each test that looks weak (it checks one input, can pass by luck, or tests how rather than what) with why and a one-line fix.
 4. Rate the risk: high if a wrong hand-in that passes these tests would do real harm.

@@ -17,7 +17,7 @@ import (
 )
 
 // The lock assistant's commands, for an agent that attacks specs before
-// people lock them (docs/problems.md, "The lock assistant"): take the
+// they are locked (docs/problems.md, "The lock assistant"): take the
 // spec that has waited longest, try fakes on it locally, and record the
 // attack.
 
@@ -147,7 +147,7 @@ func (d *deskCLI) attack(args []string) error {
 	file := set.String("file", "", "the attack as JSON: fakes, flags, risk and note, as desk_attack takes them")
 	risk := set.String("risk", "", "your rating of the spec's risk: low or high")
 	why := set.String("why", "", "why you rate it so, in one line")
-	note := set.String("note", "", "anything else the person locking the spec should know")
+	note := set.String("note", "", "anything else worth knowing about the tests")
 	var atk problems.Attack
 	set.Func("fake", "a fake as [KIND:]NAME=FILE, its patch a git diff in FILE; KIND is hard-coded, special-case, stub or other (repeatable)", func(s string) error {
 		f, err := fakeFlag(s)
@@ -213,7 +213,7 @@ func (d *deskCLI) attack(args []string) error {
 		return d.printJSON(rec)
 	}
 	_, err = fmt.Fprintf(d.stdout, "Recorded your attack on spec %s of task %s (problem %s): %d %s and %d %s, as %s.\n"+
-		"The checker runs your fakes in the spec check, and the card a person locks from carries your flags.\n",
+		"The checker runs your fakes in the spec check, and the card that its lock goes by carries your flags.\n",
 		printable(rec.Spec, false), printable(rec.Task, false), printable(rec.Problem, false),
 		len(atk.Fakes), plural(len(atk.Fakes), "fake", "fakes"), len(atk.Flags), plural(len(atk.Flags), "flag", "flags"), printable(rec.ID, false))
 	return err

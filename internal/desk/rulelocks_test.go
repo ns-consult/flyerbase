@@ -1,0 +1,748 @@
+package desk
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/query"
+)
+
+var (
+	// writer is the house agent that drafts problem auto's specs, on Claude,
+	// and codex attacks them for bob, on a model of another family.
+	writer = caller.Claims{Sub: "writer", Kind: "agent", AgentRev: "writer-claude-2", Scope: "problems:read problems:spec"}
+	codex  = Assistant{Agent: "client:codex:bob", Person: "bob", Model: "gpt-5.1"}
+)
+
+// autoWorld is newWorld with problem auto on its desk, whose rules lock a
+// task's tests after two attacks at most, and its open tasks a1 and a2.
+func autoWorld(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.write(olivia, create("problems/auto", map[string]any{"owner": "olivia", "title": "Runs itself", "members": []any{"alice", "bob"},
+		"lockers": []any{"olivia"}, "houseAgents": []any{"writer", "house"}, "lockAfterAttacks": 2}))
+	w.write(olivia, create("tasks/a1", map[string]any{"problem": "auto", "title": "Task a1", "contentHash": sum("a1"), "status": "open", "createdAt": stamp(w.now())}),
+		create("tasks/a2", map[string]any{"problem": "auto", "title": "Task a2", "contentHash": sum("a2"), "status": "open", "createdAt": stamp(w.now().Add(time.Minute))}))
+	return w
+}
+
+// draft has the writer publish a version of a task's spec on problem auto.
+func (w *world) draft(task, id string) {
+	w.t.Helper()
+	w.draftAs(writer, task, id)
+}
+
+func (w *world) draftAs(c caller.Claims, task, id string) {
+	w.t.Helper()
+	body := specBody("auto", task) + "# " + id + "\n"
+	data := map[string]any{"problem": "auto", "task": task, "hash": sum(body), "body": body, "files": map[string]any{"tests/double_test.go": lockedTest}}
+	if c.Kind == "agent" {
+		data["agent"], data["model"] = c.Sub, c.AgentRev
+	} else {
+		data["writer"] = c.Sub
+	}
+	w.write(c, create("specs/"+id, data))
+}
+
+// tries has an assistant attack a spec on problem auto with a fake of each
+// name, or for again=stub with stub's patch under the name again.
+func (w *world) tries(a Assistant, spec string, names ...string) problems.AttackRecord {
+	w.t.Helper()
+	rec, err := w.desk.Attack(context.Background(), as(w.url, bobsClaude), a, "auto", spec, attackWith(names...))
+	if err != nil {
+		w.t.Fatalf("%s attacks %s: %v", a.Agent, spec, err)
+	}
+	return rec
+}
+
+func attackWith(names ...string) problems.Attack {
+	var atk problems.Attack
+	for _, n := range names {
+		name, of, same := strings.Cut(n, "=")
+		if !same {
+			of = name
+		}
+		atk.Fakes = append(atk.Fakes, problems.AttackFake{Name: name, Kind: problems.FakeSpecialCase, Patch: patchOf(of)})
+	}
+	return atk
+}
+
+// checked has the checker write its card on a spec of problem auto, with
+// every attack on it. The tests catch every fake but the ones in how, each
+// name of which "passes" or is "untested".
+func (w *world) checked(task, spec string, how map[string]string, more ...problems.Finding) string {
+	w.t.Helper()
+	ctx := context.Background()
+	docs, err := w.desk.Data.QueryLatest(ctx, query.Query{Collection: "attacks", Where: []query.Filter{{Field: "spec", Op: "==", Value: spec}}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	c := testCard("auto", task, specBody("auto", task)+"# "+spec+"\n", true, problems.RiskLow)
+	for _, doc := range docs {
+		rec := attackOf(doc)
+		atk, err := rec.Open()
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		c.Assistants = append(c.Assistants, problems.AssistantCheck{Attack: rec.ID, Hash: rec.Hash, Agent: rec.Assistant, Person: rec.Person, Model: rec.Model,
+			Family: problems.ModelFamily(rec.Model), WriterModel: rec.WriterModel, WriterFamily: problems.ModelFamily(rec.WriterModel)})
+		for _, f := range atk.Fakes {
+			fc := problems.FakeCheck{Name: f.Name, Attack: rec.ID, Patch: sum(f.Patch)}
+			switch how[f.Name] {
+			case "passes":
+				more = append(more, problems.Finding{Kind: problems.FindFakePasses, Blocks: true, Subject: f.Name, Detail: "Fake " + f.Name + " passes every gate."})
+			case "untested":
+				fc.Untested, fc.Gate, fc.Detail = true, problems.GateApply, "error: patch failed:\n  calc/calc.go:3"
+			default:
+				fc.Caught, fc.Gate = true, problems.GateMustPass
+			}
+			c.Fakes = append(c.Fakes, fc)
+		}
+	}
+	for _, f := range more {
+		c.Lockable = c.Lockable && !f.Blocks
+	}
+	c.Findings = more
+	w.advance(time.Minute)
+	path, _ := w.card(c, spec, w.now())
+	return lastSegment(path)
+}
+
+// byRules has the desk lock what auto's rules lock now, and says how much
+// that was.
+func (w *world) byRules() int {
+	w.t.Helper()
+	n, err := w.desk.LockByRules(context.Background(), "auto")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// auto is a task of problem auto in the status feed, and its card in the
+// lock queue.
+func (w *world) auto(task string) (TaskStatus, QueueCard) {
+	w.t.Helper()
+	q, err := w.desk.Locks(context.Background(), as(w.url, asOlivia), "olivia", "auto")
+	if err != nil || q.LockAfterAttacks != 2 {
+		w.t.Fatalf("auto's queue: %+v, %v", q, err)
+	}
+	st := w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", nil)
+	if st.LockAfterAttacks != 2 {
+		w.t.Fatalf("auto's status: %+v", st)
+	}
+	return taskIn(w.t, st, task), entry(q, task)
+}
+
+func (w *world) reviewOf(a Assistant) (Review, error) {
+	return w.desk.ReviewNext(context.Background(), as(w.url, deskClaims), a, "auto")
+}
+
+// A task's tests are locked with nobody at the desk: a fake that gets past
+// the first version sends it back to its writer, the second attack is the
+// last, and what still gets past then goes along with the task.
+func TestLockedByRules(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	w.draft("a1", "one")
+	r, err := w.reviewOf(codex)
+	if err != nil || r.Spec != "one" || r.LockAfterAttacks != 2 || r.Round != 1 || r.Again != "" {
+		t.Fatalf("the first review: %+v, %v", r, err)
+	}
+	if text := r.Render(); !strings.Contains(text, "\nLocks: no person locks these tests. The problem's rules do, once an attack finds nothing that gets past them, or after 2 attacks whatever still does. This is attack 1, and it counts once 3 new fakes ran\n") ||
+		strings.Contains(text, "Attacked before") {
+		t.Fatalf("the first review says\n%s", text)
+	}
+
+	w.tries(codex, "one", "stub", "constant", "special")
+	if ts, e := w.auto("a1"); w.byRules() != 0 || e.State != CardUnchecked || e.Rules != "" || len(ts.Attention) != 0 {
+		t.Fatalf("while the checker checks: %+v, %+v", ts, e)
+	}
+	one := w.checked("a1", "one", map[string]string{"stub": "passes", "special": "passes"})
+	ts, e := w.auto("a1")
+	if w.byRules() != 0 || e.State != CardBlocked || e.Rules != RulesRewrite || e.Round != 1 || ts.State != StateNoLock {
+		t.Fatalf("after the first attack: %+v, %+v", ts, e)
+	}
+	if want := (Attention{Reason: NeedsSpec,
+		Detail: "2 wrong fixes get past the tests of its newest spec, one: stub, special. It has had 1 of the 2 attacks after which the problem's rules lock whatever still gets past.",
+		Fix:    "Publish a version whose tests catch them. The patches: flyerbase desk card -card " + one + " -fakes DIR"}); len(ts.Attention) != 1 || !sameJSON(ts.Attention[0], want) {
+		t.Fatalf("a1 needs %+v, want %+v", ts.Attention, want)
+	}
+	if _, err := w.reviewOf(codex); !errors.Is(err, ErrNoReview) {
+		t.Fatalf("a version that its writer has to change is up for an attack: %v", err)
+	}
+
+	w.draft("a1", "two")
+	if r, err := w.reviewOf(codex); err != nil || r.Spec != "two" || r.Round != 2 || len(r.Earlier) != 2 {
+		t.Fatalf("the second review: %+v, %v", r, err)
+	}
+	rec := w.tries(codex, "two", "fresh", "newer", "newest")
+	two := w.checked("a1", "two", map[string]string{"newer": "passes"})
+	if ts, e := w.auto("a1"); e.State != CardBlocked || e.Rules != RulesLock || e.Round != 2 || len(ts.Attention) != 0 {
+		t.Fatalf("after the last attack: %+v, %+v", ts, e)
+	}
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	doc, err := w.desk.Data.Get(ctx, "locks/"+two+"-rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSchema(t, "locks", doc.Data)
+	const why = "The problem's rules lock a task's tests after 2 attacks, whatever still gets past them."
+	if l := doc.Data; l["by"] != nil || l["spec"] != "two" || l["attacks"] != 2.0 || l["why"] != why || !slices.Equal(strs(l, "accepted"), []string{sum(patchOf("newer"))}) {
+		t.Fatalf("the lock: %+v", l)
+	}
+	if n := w.byRules(); n != 0 {
+		t.Fatalf("then they locked %d more", n)
+	}
+
+	ts, e = w.auto("a1")
+	gap := Gap{Why: why, Card: two, Fakes: []PassingFake{{Name: "newer", Attack: rec.ID, Patch: sum(patchOf("newer"))}}}
+	if ts.State != StateOpen || ts.LockedAfterAttacks != 2 || ts.Gap == nil || !sameJSON(ts.Gap, gap) || len(ts.Attention) != 0 || e.Task != "" {
+		t.Fatalf("once it is locked: %+v with %+v, %+v", ts, ts.Gap, e)
+	}
+	if err := w.desk.Track(ctx, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := w.live("auto"); f.Tasks["a1"].State != StateOpen || !sameJSON(f.Tasks["a1"].By, Mover{Holder: MovedByRules}) {
+		t.Fatalf("the live feed says %s", mustJSON(t, f.Tasks["a1"]))
+	}
+
+	if l, err := w.desk.Next(ctx, alice, "auto"); err != nil || l.Task != "a1" {
+		t.Fatalf("alice gets %+v, %v", l, err)
+	}
+	b, err := w.desk.Brief(ctx, as(w.url, asAlice), "auto", "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := b.Render()
+	for _, want := range []string{", locked by the problem's rules after 2 attacks\n", "\nKnown gap: the locked tests let wrong fixes through: newer. Get right what they get wrong, since",
+		"\nWrong fix newer (special-case), which passes the locked tests:\n" + patchOf("newer")} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the brief lacks %q:\n%s", want, text)
+		}
+	}
+	// Whoever can't read the card still learns that there are some.
+	c := as(w.url, asAlice)
+	c.HTTP = &http.Client{Transport: &tap{refuse: func(r *http.Request, _ []byte) bool { return strings.Contains(r.URL.Path, "/cards/") }, answer: http.StatusForbidden}}
+	if b, err := w.desk.Brief(ctx, c, "auto", "a1"); err != nil || !strings.Contains(b.Render(), "\nKnown gap: the locked tests let some wrong fixes through. Do what the objective asks for, and not only what the tests check") {
+		t.Errorf("without its card: %v\n%s", err, b.Render())
+	}
+}
+
+// Tests that catch every fake of an attack are locked after it, and nothing
+// is known to get past them.
+func TestLockedByRulesAtOnce(t *testing.T) {
+	w := autoWorld(t)
+	w.draft("a1", "one")
+	w.draft("a2", "other")
+	w.tries(codex, "one", "stub", "constant", "special")
+	card := w.checked("a1", "one", nil)
+	if ts, e := w.auto("a1"); e.State != CardReady || e.Rules != RulesLock || e.Round != 1 || len(ts.Attention) != 0 {
+		t.Fatalf("%+v, %+v", ts, e)
+	}
+	if v, err := w.desk.Card(context.Background(), as(w.url, asOlivia), "olivia", card); err != nil || v.Rules != RulesLock || v.Round != 1 {
+		t.Fatalf("its card: %+v, %v", v, err)
+	}
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	doc, err := w.desk.Data.Get(context.Background(), "locks/"+card+"-rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSchema(t, "locks", doc.Data)
+	if l := doc.Data; l["attacks"] != 1.0 || l["accepted"] != nil || l["why"] != nil {
+		t.Fatalf("the lock: %+v", l)
+	}
+	ts, _ := w.auto("a1")
+	if ts.State != StateOpen || ts.LockedAfterAttacks != 1 || ts.Gap != nil {
+		t.Fatalf("%+v", ts)
+	}
+	b, err := w.desk.Brief(context.Background(), as(w.url, asAlice), "auto", "a1")
+	if text := b.Render(); err != nil || !strings.Contains(text, ", locked by the problem's rules after an attack\n") || strings.Contains(text, "Known gap") {
+		t.Fatalf("the brief: %v\n%s", err, text)
+	}
+	if v, err := w.desk.Card(context.Background(), as(w.url, asOlivia), "olivia", card); err != nil || v.State != CardLocked || v.Rules != "" || v.Round != 0 {
+		t.Fatalf("its card once it is locked: %+v, %v", v, err)
+	}
+}
+
+// What the rules make of a card, by what its attacks were worth.
+func TestRuling(t *testing.T) {
+	w := autoWorld(t)
+	unknown := Assistant{Agent: "client:mystery:bob", Person: "bob", Model: "model-7"}
+	record := func(a Assistant, spec, writerModel string) problems.AttackRecord {
+		return problems.AttackRecord{ID: spec + "-" + a.Agent, Hash: sum(spec + a.Agent), Assistant: a.Agent, Model: a.Model, WriterModel: writerModel}
+	}
+	// A version's card, by its attacks, each an assistant with its fakes. A
+	// fake's name ends in what became of it: ! passes, ? didn't run, and the
+	// tests caught any other.
+	type attack struct {
+		by    Assistant
+		fakes string
+	}
+	type version struct {
+		model   string
+		attacks []attack
+		finding string // one that blocks the lock and isn't a fake
+		locked  bool
+	}
+	claude := "writer-claude-2"
+	three := []attack{{codex, "a b c"}}
+	past := []attack{{codex, "a! b c"}}
+	for _, c := range []struct {
+		name     string
+		versions []version // oldest first
+		say      string
+		round    int
+		lacks    string
+	}{
+		{"nobody attacked it", []version{{model: claude}}, "", 0, ""},
+		{"an attack finds nothing", []version{{model: claude, attacks: three}}, RulesLock, 1, ""},
+		{"a fake gets past the first version", []version{{model: claude, attacks: past}}, RulesRewrite, 1, ""},
+		{"and one past the second", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d e f!"}}}}, RulesLock, 2, ""},
+		{"nothing gets past the second", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "a d e f"}}}}, RulesLock, 2, ""},
+		{"two fakes ran", []version{{model: claude, attacks: []attack{{codex, "a b c? d?"}}}}, RulesAttack, 0, "it takes 3 new fakes that run, and only 2 of its did"},
+		{"none ran", []version{{model: claude, attacks: []attack{{codex, "a? b? c?"}}}}, RulesAttack, 0, "it takes 3 new fakes that run, and none of its did"},
+		{"two ran, and one got past", []version{{model: claude, attacks: []attack{{codex, "a! b"}}}}, RulesRewrite, 0, ""},
+		{"two of the same change", []version{{model: claude, attacks: []attack{{codex, "a b x=a"}}}}, RulesAttack, 0, "only 2 of its did"},
+		{"the first version's fakes again", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "a b c d e"}}}}, RulesAttack, 1, "only 2 of its did"},
+		{"one that didn't run on the first version", []version{{model: claude, attacks: []attack{{codex, "a! b? c"}}}, {model: claude, attacks: []attack{{codex, "a b d e"}}}}, RulesAttack, 0, "only 2 of its did"},
+		{"two assistants together", []version{{model: claude, attacks: []attack{{codex, "a b"}, {alicesAssistant, "c d"}}}}, RulesLock, 1, ""},
+		{"the attacker's family isn't known", []version{{model: claude, attacks: []attack{{unknown, "a b c"}}}}, RulesAttack, 0, "none of its did"},
+		{"one is known, and the other not", []version{{model: claude, attacks: []attack{{unknown, "a b c"}, {codex, "d e"}}}}, RulesAttack, 0, "only 2 of its did"},
+		{"the writer's family isn't known", []version{{model: "planner-1", attacks: three}}, RulesRewrite, 0, ""},
+		{"a person wrote it", []version{{attacks: three}}, RulesLock, 1, ""},
+		{"something else blocks it too", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d! e f"}}, finding: problems.FindFlaky}}, RulesRewrite, 2, ""},
+		{"nothing but something else", []version{{model: claude, attacks: three, finding: problems.FindPassesOnBase}}, RulesRewrite, 1, ""},
+		{"a version after a locked one starts anew", []version{{model: claude, attacks: past}, {model: claude, attacks: []attack{{codex, "d! e f"}}, locked: true},
+			{model: claude, attacks: []attack{{codex, "g! h i"}}}}, RulesRewrite, 1, ""},
+		{"one in between that nobody attacked", []version{{model: claude, attacks: past}, {model: claude}, {model: claude, attacks: []attack{{codex, "d! e f"}}}}, RulesLock, 2, ""},
+	} {
+		b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{}, cards: map[string][]card{},
+			locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, lockAfter: 2}
+		var spec dataapi.Doc
+		for i, v := range c.versions {
+			id := fmt.Sprintf("v%d", i+1)
+			at := w.now().Add(time.Duration(i) * time.Hour)
+			spec = dataapi.Doc{Path: "specs/" + id, CreateTime: &at, Data: map[string]any{"task": "a1", "model": v.model}}
+			b.specs[id] = spec
+			if v.locked {
+				b.locked[id] = []string{""}
+			}
+			if len(v.attacks) == 0 {
+				continue
+			}
+			body := testCard("auto", "a1", id, true, problems.RiskLow)
+			for _, a := range v.attacks {
+				rec := record(a.by, id, v.model)
+				b.attacks[id] = append(b.attacks[id], dataapi.Doc{Path: "attacks/" + rec.ID, Data: map[string]any{"hash": rec.Hash, "assistant": a.by.Agent}})
+				body.Assistants = append(body.Assistants, problems.AssistantCheck{Attack: rec.ID, Hash: rec.Hash, Agent: a.by.Agent, Model: a.by.Model,
+					Family: problems.ModelFamily(a.by.Model), WriterModel: v.model, WriterFamily: problems.ModelFamily(v.model)})
+				for _, f := range strings.Fields(a.fakes) {
+					name, of, _ := strings.Cut(strings.TrimRight(f, "!?"), "=")
+					fc := problems.FakeCheck{Name: name, Attack: rec.ID, Patch: sum(f), ChangeID: sum(firstNonEmpty(of, name))}
+					switch f[len(f)-1] {
+					case '!':
+						body.Lockable = false
+						body.Findings = append(body.Findings, problems.Finding{Kind: problems.FindFakePasses, Blocks: true, Subject: name})
+					case '?':
+						fc.Untested, fc.Gate = true, problems.GateApply
+					default:
+						fc.Caught, fc.Gate = true, problems.GateMustPass
+					}
+					body.Fakes = append(body.Fakes, fc)
+				}
+			}
+			if v.finding != "" {
+				body.Lockable = false
+				body.Findings = append(body.Findings, problems.Finding{Kind: v.finding, Blocks: true})
+			}
+			path, data, err := CardDoc(body, id, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			back := map[string]any{}
+			for k, x := range data {
+				back[k] = x
+			}
+			cd, err := cardOf(dataapi.Doc{Path: path, CreateTime: &at, Data: back})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.cards[id] = []card{cd}
+		}
+		r := b.ruling(spec)
+		if r.say != c.say || r.round != c.round {
+			t.Errorf("%s: %q after %d attacks, want %q after %d", c.name, r.say, r.round, c.say, c.round)
+		}
+		if got := b.lacks(r.card); c.lacks != "" && !strings.Contains(got, c.lacks) {
+			t.Errorf("%s: it says %q, want %q", c.name, got, c.lacks)
+		}
+	}
+}
+
+// An attack too few of whose fakes ran doesn't lock anything: the desk asks
+// for another, says what was wrong with the last one, and takes it from the
+// same agent too, up to three times.
+func TestAttackAgain(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	attack := func(a Assistant, names ...string) (problems.AttackRecord, error) {
+		return w.desk.Attack(ctx, as(w.url, bobsClaude), a, "auto", "one", attackWith(names...))
+	}
+	w.draft("a1", "one")
+	first := w.tries(codex, "one", "a", "b", "c")
+	if _, err := w.reviewOf(alicesAssistant); !errors.Is(err, ErrNoReview) {
+		t.Fatalf("before its card: %v", err)
+	}
+	if _, err := attack(codex, "d", "e", "f"); !errors.Is(err, ErrAttacked) {
+		t.Fatalf("codex attacks again before it: %v", err)
+	}
+	card := w.checked("a1", "one", map[string]string{"b": "untested", "c": "untested"})
+	if ts, e := w.auto("a1"); w.byRules() != 0 || e.State != CardReady || e.Rules != RulesAttack || e.Round != 0 || len(ts.Attention) != 0 {
+		t.Fatalf("after an attack that doesn't count: %+v, %+v", ts, e)
+	}
+
+	r, err := w.reviewOf(codex)
+	const again = "The problem's rules don't count the attack that it had: it takes 3 new fakes that run, and only 1 of its did. " +
+		"Those that didn't run: b (apply: error: patch failed: calc/calc.go:3); c (apply: error: patch failed: calc/calc.go:3)"
+	if err != nil || r.Spec != "one" || r.Round != 1 || r.Again != again || !strings.Contains(r.Render(), "\nAttacked before: "+again+"\n") {
+		t.Fatalf("codex's next review: %+v, %v", r, err)
+	}
+	// Nobody took it up in a while, so somebody has to send their agent.
+	w.clock = w.logged("cards/" + card).Add(AttackWithin)
+	w.desk.JoinURL = "https://desk.example/join.txt"
+	ts, _ := w.auto("a1")
+	if len(ts.Attention) != 1 || ts.Attention[0].Reason != NeedsAttack || ts.Attention[0].Tell != "Read https://desk.example/join.txt and attack the tests of problem auto." ||
+		ts.Attention[0].Detail != "The attack on its newest spec, one, doesn't count for the problem's rules: it takes 3 new fakes that run, and only 1 of its did." ||
+		!strings.HasPrefix(ts.Attention[0].Fix, "Have one of your agents attack the tests, on a model that isn't from Anthropic.") {
+		t.Fatalf("a1 needs %+v", ts.Attention)
+	}
+	// One that has the tests is at it.
+	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidTakeTests, Task: "a1", Spec: "one"})
+	if ts, _ := w.auto("a1"); len(ts.Attention) != 0 {
+		t.Fatalf("while codex attacks it, a1 needs %+v", ts.Attention)
+	}
+
+	if rec, err := attack(codex, "a", "b", "c"); err != nil || rec.ID != first.ID {
+		t.Fatalf("the same attack again: %+v, %v", rec, err)
+	}
+	second, err := attack(codex, "a", "d", "e")
+	if err != nil || second.ID != first.ID+"-2" {
+		t.Fatalf("the second attack: %+v, %v", second, err)
+	}
+	w.waitFor(w.desk.Data, "attacks", "spec", "one", 2)
+	w.checked("a1", "one", map[string]string{"b": "untested", "c": "untested", "e": "untested"})
+	if _, e := w.auto("a1"); e.Rules != RulesAttack || e.Attacks != 2 {
+		t.Fatalf("a and d ran: %+v", e)
+	}
+	third, err := attack(codex, "f")
+	if err != nil || third.ID != first.ID+"-3" {
+		t.Fatalf("the third attack: %+v, %v", third, err)
+	}
+	w.waitFor(w.desk.Data, "attacks", "spec", "one", 3)
+	w.checked("a1", "one", map[string]string{"b": "untested", "c": "untested", "e": "untested", "f": "untested"})
+
+	// It had its chances; another agent has its own.
+	const enough = "you attacked it 3 times, and too few of your fakes ran"
+	if _, err := w.reviewOf(codex); !errors.Is(err, ErrNoReview) || !strings.HasSuffix(err.Error(), enough) {
+		t.Fatalf("codex asks once more: %v", err)
+	}
+	if _, err := attack(codex, "g", "h", "i"); !errors.Is(err, ErrNotAllowed) || !strings.HasSuffix(err.Error(), enough) {
+		t.Fatalf("codex attacks once more: %v", err)
+	}
+	if r, err := w.reviewOf(alicesAssistant); err != nil || r.Spec != "one" {
+		t.Fatalf("alice's agent: %+v, %v", r, err)
+	}
+	w.tries(alicesAssistant, "one", "a", "z")
+	w.checked("a1", "one", map[string]string{"b": "untested", "c": "untested", "e": "untested", "f": "untested"})
+	if _, e := w.auto("a1"); e.Rules != RulesLock || e.Round != 1 {
+		t.Fatalf("a, d and z ran: %+v", e)
+	}
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	// The owner reads each assistant's record once, and a spec counts once.
+	v, err := w.desk.Card(ctx, as(w.url, asOlivia), "olivia", w.newestCard("one"))
+	if err != nil || len(v.Records) != 2 || v.Records[0].Agent != codex.Agent && v.Records[1].Agent != codex.Agent || v.Records[0].Specs != 1 || v.Records[1].Specs != 1 {
+		t.Fatalf("the records on its card: %+v, %v", v.Records, err)
+	}
+}
+
+// newestCard is the id of the newest card on a spec.
+func (w *world) newestCard(spec string) string {
+	w.t.Helper()
+	b, err := w.desk.board(context.Background(), problem{id: "auto"})
+	if err != nil || len(b.cards[spec]) == 0 {
+		w.t.Fatalf("the cards on %s: %v, %v", spec, b, err)
+	}
+	return b.cards[spec][0].id
+}
+
+// The rules have no use for an attack whose model they can't place, so the
+// desk doesn't ask for one. Where nobody can say what the spec was written
+// on, no attack would do.
+func TestRulesKnowTheModels(t *testing.T) {
+	w := autoWorld(t)
+	w.draft("a1", "one")
+	mystery := Assistant{Agent: "client:mystery:bob", Person: "bob", Model: "model-7"}
+	const yours = "this problem's rules only count an attack from a model whose family they know, and yours (model-7) names none"
+	if _, err := w.reviewOf(mystery); !errors.Is(err, ErrNoReview) || !strings.HasSuffix(err.Error(), yours) {
+		t.Errorf("its review: %v", err)
+	}
+	if _, err := w.desk.Attack(context.Background(), as(w.url, bobsClaude), mystery, "auto", "one", attackWith("a", "b", "c")); !errors.Is(err, ErrNotAllowed) || !strings.HasSuffix(err.Error(), yours) {
+		t.Errorf("its attack: %v", err)
+	}
+	// Where people lock, it is as good as any.
+	w2 := attackWorld(t)
+	if _, err := w2.review(mystery); err != nil {
+		t.Errorf("on p1, whose specs people lock: %v", err)
+	}
+
+	w.draftAs(house, "a2", "other")
+	w.tries(codex, "other", "a", "b", "c")
+	card := w.checked("a2", "other", nil)
+	ts, e := w.auto("a2")
+	if e.State != CardReady || e.Rules != RulesRewrite || w.byRules() != 0 || len(ts.Attention) != 1 || ts.Attention[0].Reason != NeedsSpec ||
+		!strings.Contains(ts.Attention[0].Detail, "its writer's model, house-1, names no family that they know") {
+		t.Fatalf("%+v, %+v", ts, e)
+	}
+	// A person can lock it, as any other.
+	if _, err := w.desk.Confirm(context.Background(), as(w.url, asOlivia), "olivia", "auto", []Confirmation{{Card: card, CardHash: e.Hash}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if ts, _ := w.auto("a2"); ts.State != StateOpen || ts.LockedAfterAttacks != 0 {
+		t.Fatalf("locked by a person: %+v", ts)
+	}
+}
+
+// A card that finds something else than a fake goes back to the writer with
+// what it found, however many attacks the tests have had.
+func TestRulesNeverLockABrokenSpec(t *testing.T) {
+	w := autoWorld(t)
+	w.draft("a1", "one")
+	w.tries(codex, "one", "a", "b", "c")
+	w.checked("a1", "one", map[string]string{"a": "passes"})
+	w.draft("a1", "two")
+	w.tries(codex, "two", "d", "e", "f")
+	w.checked("a1", "two", map[string]string{"d": "passes"}, problems.Finding{Kind: problems.FindFlaky, Blocks: true, Subject: "TestDouble", Detail: "TestDouble passed once and failed twice."})
+	ts, e := w.auto("a1")
+	if e.Rules != RulesRewrite || e.Round != 2 || w.byRules() != 0 || len(ts.Attention) != 1 || ts.Attention[0].Reason != NeedsSpec ||
+		ts.Attention[0].Detail != "The card on its newest spec, two, blocks locking: flaky: TestDouble passed once and failed twice." {
+		t.Fatalf("%+v, %+v", ts, e)
+	}
+}
+
+// A new version takes a locked one's place only while nobody works on that,
+// and while no work on it waits for its check or its merge.
+func TestRulesWaitForTheTask(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	w.draft("a1", "one")
+	w.tries(codex, "one", "a", "b", "c")
+	w.checked("a1", "one", nil)
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	l, err := w.desk.Next(ctx, alice, "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.draft("a1", "two")
+	w.tries(codex, "two", "d", "e", "f")
+	w.checked("a1", "two", nil)
+	stands := func(state string, locks int) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if ts, _ := w.auto("a1"); ts.State == state {
+				break
+			}
+			if time.Now().After(deadline) {
+				ts, _ := w.auto("a1")
+				t.Fatalf("a1 is %+v, want it %s", ts, state)
+			}
+		}
+		if n := w.byRules(); n != locks {
+			t.Fatalf("while a1 is %s the rules lock %d specs, want %d", state, n, locks)
+		}
+	}
+	stands(StateLeased, 0)
+	id := w.handIn(asAlice, alice, l, pubRepo+"/pull/7")
+	stands(StateChecking, 0)
+	w.verdict(l, id, "pass")
+	stands(StateVerified, 0)
+	if _, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "auto", id, "it only suits the tests"); err != nil {
+		t.Fatal(err)
+	}
+	stands(StateOpen, 1)
+	if ts, _ := w.auto("a1"); ts.Spec != "two" || ts.State != StateOpen {
+		t.Fatalf("then a1 is %+v", ts)
+	}
+	// A task that is done takes no more.
+	w.draft("a2", "other")
+	w.tries(codex, "other", "a", "b", "c")
+	w.checked("a2", "other", nil)
+	w.write(olivia, update("tasks/a2", map[string]any{"status": "closed"}))
+	if n := w.byRules(); n != 0 {
+		t.Fatalf("the rules locked %d specs of a closed task", n)
+	}
+}
+
+// Two of the desk's replicas may lock at once, and so may a person. Each
+// spec has one lock by the rules.
+func TestLockByRulesAtOnce(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	w.draft("a1", "one")
+	w.tries(codex, "one", "a", "b", "c")
+	w.checked("a1", "one", nil)
+	p, err := w.desk.problem(ctx, "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := w.desk.board(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := b.ruling(b.specs["one"])
+	for range 2 {
+		if err := w.desk.lockAs(ctx, p, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.waitFor(w.desk.Data, "locks", "spec", "one", 1)
+
+	// The rules in examples/problems have the last word: on a problem that
+	// people lock, the desk may not.
+	w.spec("p1", "t2", "s-t2b", specBody("p1", "t2")+"# v2\n")
+	path, data := w.card(testCard("p1", "t2", specBody("p1", "t2")+"# v2\n", true, problems.RiskLow), "s-t2b", w.now())
+	c, err := cardOf(dataapi.Doc{Path: path, Data: map[string]any{"problem": "p1", "task": "t2", "spec": "s-t2b", "specHash": data["specHash"],
+		"hash": data["hash"], "risk": "low", "lockable": true, "testFiles": data["testFiles"], "body": data["body"]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.desk.lockAs(ctx, problem{id: "p1", lockAfter: 1}, ruling{say: RulesLock, round: 1, card: c}); status(err) != http.StatusForbidden {
+		t.Fatalf("a lock by the rules on p1: %v", err)
+	}
+}
+
+// The desk's timer locks what any problem's rules lock. One problem it
+// can't look at doesn't hold up the others.
+func TestLockAll(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	w.write(olivia, create("problems/bad", map[string]any{"owner": "olivia", "title": "Out of order", "members": []any{}, "lockers": []any{"olivia"}, "houseAgents": []any{}, "lockAfterAttacks": 1}))
+	w.draft("a1", "one")
+	w.tries(codex, "one", "a", "b", "c")
+	w.checked("a1", "one", nil)
+	seen := &tap{refuse: func(_ *http.Request, body []byte) bool {
+		return strings.Contains(string(body), `"value":"bad"`) && strings.Contains(string(body), `"collection":"tasks"`)
+	}}
+	n, err := w.through(seen).LockAll(ctx)
+	if n != 1 || status(err) != http.StatusServiceUnavailable || !strings.HasPrefix(err.Error(), "problem bad: ") {
+		t.Fatalf("%d locked, %v", n, err)
+	}
+	// Problems that people lock cost it no look at their boards.
+	for _, s := range seen.sent {
+		if strings.Contains(s, "p1") || strings.Contains(s, "pub") {
+			t.Errorf("it asked for %s", s)
+		}
+	}
+	if n, err := w.desk.LockAll(ctx); n != 0 || err != nil {
+		t.Fatalf("then %d locked, %v", n, err)
+	}
+	down := w.through(&tap{refuse: func(_ *http.Request, body []byte) bool {
+		return strings.Contains(string(body), `"collection":"problems"`)
+	}})
+	if n, err := down.LockAll(ctx); n != 0 || status(err) != http.StatusServiceUnavailable {
+		t.Fatalf("with no list of problems: %d, %v", n, err)
+	}
+	if n, err := w.desk.LockByRules(ctx, "nope"); n != 0 || !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("a problem that isn't there: %d, %v", n, err)
+	}
+	if n, err := w.desk.LockByRules(ctx, "p1"); n != 0 || err != nil {
+		t.Fatalf("a problem that people lock: %d, %v", n, err)
+	}
+}
+
+// A task that is given back goes out again with the version that was
+// waiting for it.
+func TestTrackerLocks(t *testing.T) {
+	w := autoWorld(t)
+	w.draft("a1", "one")
+	w.tries(codex, "one", "a", "b", "c")
+	w.checked("a1", "one", nil)
+	tr := NewTracker(w.desk)
+	go tr.Run(t.Context())
+	open := func(spec string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			ts, _ := w.auto("a1")
+			if f, _ := w.live("auto"); ts.State == StateOpen && ts.Spec == spec && f.Tasks["a1"].State == StateOpen && sameJSON(f.Tasks["a1"].By, Mover{Holder: MovedByRules}) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("a1 is %+v, want it open with %s", ts, spec)
+			}
+		}
+	}
+	w.desk.moved("auto")
+	open("one")
+	if _, err := w.desk.Next(t.Context(), alice, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	w.draft("a1", "two")
+	w.tries(codex, "two", "d", "e", "f")
+	w.checked("a1", "two", nil)
+	if err := w.desk.Release(t.Context(), alice, "a1", WhySpecSeemsWrong, "it contradicts itself", 0); err != nil {
+		t.Fatal(err)
+	}
+	open("two")
+}
+
+// What the rules lock is on nobody's record as a locker, and not on that of
+// a guest, who is nobody.
+func TestRulesHaveNoRecord(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	w.write(olivia, update("problems/auto", map[string]any{"visibility": "public"}))
+	w.draft("a1", "one")
+	w.tries(codex, "one", "a", "b", "c")
+	w.checked("a1", "one", nil)
+	if n := w.byRules(); n != 1 {
+		t.Fatalf("the rules locked %d specs", n)
+	}
+	for _, person := range []string{"", "olivia"} {
+		c := Client{URL: w.url}
+		if person != "" {
+			c = as(w.url, caller.Claims{Sub: person})
+		}
+		if q, err := w.desk.Locks(ctx, c, person, "auto"); err != nil || q.YourLocks != nil {
+			t.Errorf("%q's record: %+v, %v", person, q.YourLocks, err)
+		}
+	}
+}
+
+// Nobody has to be able to lock a spec where the rules do.
+func TestPublishWhereRulesLock(t *testing.T) {
+	w := autoWorld(t)
+	files := map[string]string{"tests/double_test.go": lockedTest}
+	if p, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "auto", specBody("auto", "a1"), files); err != nil || !p.New {
+		t.Fatalf("its only locker writes a spec: %+v, %v", p, err)
+	}
+	if _, err := w.desk.Publish(context.Background(), as(w.url, asOlivia), Caller{Person: "olivia"}, "p1", specBody("p1", "t2")+"# v2\n", files); !errors.Is(err, ErrNobodyLocks) {
+		t.Fatalf("where people lock: %v", err)
+	}
+}

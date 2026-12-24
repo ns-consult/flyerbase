@@ -16,9 +16,9 @@ import (
 // Publishing (#347): a problem's tasks live in its repository, each a spec
 // file with its locked tests, and the desk puts them on the problem. A new
 // task is added; a changed spec becomes the task's newest version, which
-// a lock assistant attacks, the checker writes a card for and a person
-// locks. Both are written with the caller's own credentials, so the rules
-// decide who adds tasks and who drafts specs.
+// a lock assistant attacks, the checker writes a card for and a person or
+// the problem's rules lock. Both are written with the caller's own
+// credentials, so the rules decide who adds tasks and who drafts specs.
 
 var (
 	// ErrReplaced means the spec version was the task's before, and a newer
@@ -102,7 +102,7 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 	}
 	// A spec can't be deleted, so one that nobody could ever lock would
 	// wait in the queue for good.
-	if len(p.lockers) > 0 && !slices.ContainsFunc(p.lockers, func(who string) bool { return who != c.Person }) {
+	if p.lockAfter == 0 && len(p.lockers) > 0 && !slices.ContainsFunc(p.lockers, func(who string) bool { return who != c.Person }) {
 		return Published{}, fmt.Errorf("%w: you would be the spec's writer, and you are problem %s's only locker, and nobody locks a spec they wrote; publish it as one of the problem's house agents, or have its owner add a locker", ErrNobodyLocks, problemID)
 	}
 	if c.Agent != "" && c.Model == "" {

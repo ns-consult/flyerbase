@@ -292,6 +292,51 @@ func TestDeskLockQueue(t *testing.T) {
 	}
 }
 
+// Where a problem's rules lock its specs, the queue and the card say what they
+// make of each, and the queue asks nobody for a lock.
+func TestDeskQueueByRules(t *testing.T) {
+	q := desk.Queue{Problem: "pilot", LockAfterAttacks: 2, Cards: stubQueue()}
+	for i, r := range []string{desk.RulesLock, desk.RulesAttack, desk.RulesRewrite, desk.RulesLock} {
+		q.Cards[i].Rules = r
+	}
+	q.Cards[2].Acceptable = []desk.PassingFake{{Name: "stub"}}
+	var out strings.Builder
+	if err := (&deskCLI{stdout: &out}).printQueue(q); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"1 waiting for the checker.\nIts rules lock a task's tests: once an attack finds nothing that gets past them, or after 2 attacks at the latest. A locker can lock them before that.\n\nSTATE ",
+		"\n\nThe rules lock t4, t7 within a minute or so.\n" +
+			"Too few fakes ran against t5 for the rules to count the attack, so the next agent that asks for tests to attack gets them.\n" +
+			"The rules send t6 back to the writer of its tests: flyerbase desk card -card CARD says what a new version has to catch or fix.\n" +
+			"A lock assistant attacks each new spec before the checker writes its card: an agent takes one with flyerbase desk review -problem pilot\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the queue doesn't say %q:\n%s", want, out.String())
+		}
+	}
+	if s := out.String(); strings.Contains(s, "desk confirm") {
+		t.Errorf("the queue asks for a lock:\n%s", s)
+	}
+
+	for rules, want := range map[string]string{
+		desk.RulesLock:    "\nThe problem's rules lock it within a minute or so.\n",
+		desk.RulesAttack:  "\nToo few fakes ran against it for the problem's rules to count the attack, so it waits for another.\n",
+		desk.RulesRewrite: "\nThe problem's rules send it back to its writer.\n",
+		"":                "",
+	} {
+		var out strings.Builder
+		card := stubQueue()[0]
+		card.Rules = rules
+		if err := (&deskCLI{stdout: &out}).printCard(desk.CardView{QueueCard: card}); err != nil {
+			t.Fatal(err)
+		}
+		if s := out.String(); !strings.Contains(s, want) || want == "" && strings.Contains(s, "rules") {
+			t.Errorf("a card that the rules %q doesn't say %q:\n%s", rules, want, s)
+		}
+	}
+}
+
 func TestDeskCard(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()

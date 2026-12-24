@@ -83,6 +83,20 @@ func engine(t *testing.T) *rules.Engine {
 			"owner": "olivia", "title": "Public epic", "visibility": "public",
 			"members": []any{}, "lockers": []any{"olivia"}, "houseAgents": []any{"house"},
 		}, Parents: coll("problems")},
+		// auto: olivia lets the problem's rules lock its tests, after at most
+		// two attacks.
+		uid("Problem", "auto"): {Attrs: map[string]any{
+			"owner": "olivia", "title": "Epic without a locker", "lockAfterAttacks": 2,
+			"members": []any{"larry"}, "lockers": []any{"larry"}, "houseAgents": []any{"house"},
+		}, Parents: coll("problems")},
+		uid("Task", "at1"): {Attrs: map[string]any{"problem": "auto", "title": "Task", "contentHash": "c7", "status": "open"}, Parents: coll("tasks")},
+		uid("Spec", "as1"): {Attrs: map[string]any{"problem": "auto", "task": "at1", "hash": "ha1", "agent": "house"}, Parents: coll("specs")},
+		// ac1 can be locked, though it is high risk, acp but for two fakes that
+		// passed, and acx not at all.
+		uid("Card", "ac1"): {Attrs: cardAttrs("auto", "at1", "as1", "ha1", true, "high", "hac1", fileA), Parents: coll("cards")},
+		uid("Card", "acp"): {Attrs: with(cardAttrs("auto", "at1", "as1", "ha1", false, "low", "hacp", fileA), "acceptable", []any{fake1, fake2}), Parents: coll("cards")},
+		uid("Card", "acx"): {Attrs: cardAttrs("auto", "at1", "as1", "ha1", false, "low", "hacx", fileA), Parents: coll("cards")},
+
 		uid("Task", "pt1"):    {Attrs: map[string]any{"problem": "pub", "title": "Public task", "contentHash": "c4", "status": "open"}, Parents: coll("tasks")},
 		uid("Spec", "ps1"):    {Attrs: map[string]any{"problem": "pub", "task": "pt1", "hash": "hp1", "agent": "house"}, Parents: coll("specs")},
 		uid("Handin", "phi1"): {Attrs: map[string]any{"problem": "pub", "task": "pt1", "specHash": "hp1", "patch": "pr/2", "agent": "house", "verified": true}, Parents: coll("handins")},
@@ -272,6 +286,11 @@ func TestProblems(t *testing.T) {
 		{"a member cannot raise it", bob, update(problem("olivia"), "budget"), false},
 		{"the owner's own agent cannot: only the owner spends their tokens", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "budget"), false},
 		{"nor can a house agent raise its own budget", houseAgent("house", 1), update(problem("olivia"), "budget"), false},
+		{"the owner lets the problem's rules lock its tests", olivia, update(problem("olivia"), "lockAfterAttacks"), true},
+		{"a locker cannot", larry, update(problem("olivia"), "lockAfterAttacks"), false},
+		{"the owner's own agent cannot", agentFor("cc", "olivia", allScopes...), update(problem("olivia"), "lockAfterAttacks"), false},
+		{"nor can the house agent whose tests they would lock", houseAgent("house", 1), update(problem("olivia"), "lockAfterAttacks"), false},
+		{"nor can the desk that would lock them", desk, update(problem("olivia"), "lockAfterAttacks"), false},
 
 		// Public problems: anyone reads, the same people write.
 		{"a signed-out visitor reads a public problem", guest, get(publicProblem()), true},
@@ -504,6 +523,60 @@ func TestLockAcceptsFakes(t *testing.T) {
 		{"a card that can be locked has none to accept", larry, create(acceptWith("c1", why, files, fake1)), false},
 		{"a locker's agent can't accept them", agentFor("cc", "larry", allScopes...), create(acceptWith("cp", why, files, fake1, fake2)), false},
 		{"a member who is no locker can't", bob, create(acceptWith("cp", why, files, fake1, fake2)), false},
+	})
+}
+
+// ruled is a lock the desk makes by the rules of the problem auto, after a
+// number of attacks, on a card, with the fakes it accepts.
+func ruled(attacks int, card string, patches ...any) rules.Ref {
+	r := doc("Lock", "ln", map[string]any{"problem": "auto", "task": "at1", "spec": "as1", "specHash": "ha1", "attacks": attacks,
+		"card": card, "cardHash": "h" + card})
+	if patches != nil {
+		r.Properties["accepted"], r.Properties["why"] = patches, "locked by the problem's rules"
+	}
+	return r
+}
+
+// set is r with one of its properties set, or without it for nil.
+func set(r rules.Ref, k string, v any) rules.Ref {
+	r.Properties = maps.Clone(r.Properties)
+	if r.Properties[k] = v; v == nil {
+		delete(r.Properties, k)
+	}
+	return r
+}
+
+// Locks without a person (#668): where a problem's owner sets
+// lockAfterAttacks, the desk locks a spec in nobody's name once nothing gets
+// past its tests, or after that many attacks.
+func TestLockByRules(t *testing.T) {
+	onP1 := lockWith("s2", "h2", "", "c2", "hc2")
+	run(t, []check{
+		{"nothing got past the tests in the first attack", desk, create(ruled(1, "ac1")), true},
+		{"something did, and an attack is left", desk, create(ruled(1, "acp", fake1, fake2)), false},
+		{"something did, in the last one", desk, create(ruled(2, "acp", fake1, fake2)), true},
+		{"or after more, from before the owner let the rules lock", desk, create(ruled(3, "acp", fake1, fake2)), true},
+		{"the lock names each fake that got past", desk, create(ruled(2, "acp", fake1)), false},
+		{"and says why", desk, create(set(ruled(2, "acp", fake1, fake2), "why", nil)), false},
+		{"no number of attacks gets past what else blocks a card", desk, create(ruled(9, "acx")), false},
+		{"nobody attacked it", desk, create(ruled(0, "ac1")), false},
+		{"a lock that doesn't say how many did", desk, create(set(ruled(1, "ac1"), "attacks", nil)), false},
+		{"nor on fakes", desk, create(set(ruled(2, "acp", fake1, fake2), "attacks", nil)), false},
+		{"a lock needs a card", desk, create(set(ruled(1, "ac1"), "card", nil)), false},
+		{"at the card's hash", desk, create(set(ruled(1, "ac1"), "cardHash", "hacp")), false},
+		{"for the exact spec version", desk, create(set(ruled(1, "ac1"), "specHash", "ha2")), false},
+		{"not in a person's name", desk, create(set(ruled(1, "ac1"), "by", "larry")), false},
+		{"not on a problem whose owner left it to people", desk, create(set(set(onP1, "by", nil), "attacks", 5)), false},
+		{"the checker cannot", checker, create(ruled(1, "ac1")), false},
+		{"another service cannot", other, create(ruled(1, "ac1")), false},
+		{"a house agent cannot", houseAgent("house", 1), create(ruled(1, "ac1")), false},
+		{"a locker cannot lock in the rules' name", larry, create(ruled(1, "ac1")), false},
+		{"nor say how many attacks there were", larry, create(set(set(ruled(1, "ac1"), "by", "larry"), "opened", []any{fileA})), false},
+		{"nor can their agent", agentFor("cc", "larry", allScopes...), create(ruled(1, "ac1")), false},
+		{"a locker still locks one themselves", larry, create(set(set(set(ruled(1, "ac1"), "by", "larry"), "opened", []any{fileA}), "attacks", nil)), true},
+		{"once they opened its test files", larry, create(set(set(ruled(1, "ac1"), "by", "larry"), "attacks", nil)), false},
+		{"nobody unlocks what the rules locked", larry, del(ruled(1, "ac1")), false},
+		{"nor does the desk", desk, del(ruled(1, "ac1")), false},
 	})
 }
 

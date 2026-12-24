@@ -179,6 +179,8 @@ func TestDeskFollow(t *testing.T) {
 	moves("f1", desk.FeedTask{State: desk.StateLeased, From: desk.StateOpen, By: bob, At: at(34)}, clock(at(34))+"  f1  leased, by bob (person)")
 	moves("f4", desk.FeedTask{State: desk.StateNoLock, At: at(35)}, clock(at(35))+"  f4  waiting for a lock")
 	moves("f4", desk.FeedTask{State: desk.StateOpen}, clock(w.clock())+"  f4  open (was waiting for a lock)")
+	moves("f5", desk.FeedTask{State: desk.StateOpen, From: desk.StateNoLock, By: &desk.Mover{Holder: desk.MovedByRules}, At: at(35)},
+		clock(at(35))+"  f5  open, by the problem's rules")
 	// These didn't move, so the feed says it now, and nobody moved them.
 	moves("f1", desk.FeedTask{State: desk.StateLeased, From: desk.StateOpen, By: bob, At: at(34), Attention: []string{desk.NeedsSpecFix}},
 		clock(w.clock())+"  f1  leased; needs a person: spec-seems-wrong")

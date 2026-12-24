@@ -88,15 +88,19 @@ const (
 )
 
 // Mover is who moved a task: a person or an agent, with the names and the
-// seat the status feed gives a holder, or the checker, with no seat.
+// seat the status feed gives a holder, or, with no seat, the checker or the
+// problem's rules.
 type Mover struct {
 	Holder string `json:"holder"`
 	Agent  string `json:"agent,omitempty"`
 	Seat   string `json:"seat,omitempty"`
 }
 
-// MovedByChecker is the holder a move of the checker's names.
-const MovedByChecker = "checker"
+// The holders that a move names which neither a person nor an agent made.
+const (
+	MovedByChecker = "checker"
+	MovedByRules   = "rules" // the problem's rules locked the task's tests
+)
 
 func mover(holder, agent string) *Mover {
 	return &Mover{Holder: holder, Agent: agent, Seat: seatOf(holder, agent)}
@@ -131,7 +135,11 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 		// again: a release, the checker's fail on this lock's spec, or a no
 		// after a pass. The log's times put them in order, whoever's clock
 		// each record was written by.
-		last(mover(str(lock.Data, "by"), ""), bornAt(lock))
+		if by := str(lock.Data, "by"); by != "" {
+			last(mover(by, ""), bornAt(lock))
+		} else {
+			last(&Mover{Holder: MovedByRules}, bornAt(lock))
+		}
 		for _, r := range rs {
 			last(mover(r.Holder, r.Agent), r.logged)
 		}
@@ -245,7 +253,11 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	if err != nil {
 		return err
 	}
-	tasks, there, err := d.taskStatuses(ctx, Caller{}, p, d.now())
+	b, err := d.board(ctx, p)
+	if err != nil {
+		return err
+	}
+	tasks, there, err := d.taskStatuses(ctx, Caller{}, p, b, d.now())
 	if err != nil {
 		return err
 	}
@@ -327,7 +339,9 @@ func (d *Desk) TrackAll(ctx context.Context) error {
 
 // Tracker keeps live feeds up to date in the background, so the desk
 // answers without waiting for them. Moves that come while it writes go
-// into its next write together.
+// into its next write together. Before it writes one, it locks what the
+// problem's rules lock now: a task that was given back may have had a new
+// version waiting, and should go out with that.
 type Tracker struct {
 	desk *Desk
 	mu   sync.Mutex
@@ -355,7 +369,7 @@ func (t *Tracker) Moved(problemID string) {
 
 // Run writes the live feeds of the problems that moved until ctx ends. A
 // feed it can't write is logged, and TrackAll or the problem's next move
-// brings it up to date.
+// brings it up to date, as LockAll does with a lock it can't write.
 func (t *Tracker) Run(ctx context.Context) {
 	for {
 		select {
@@ -368,6 +382,9 @@ func (t *Tracker) Run(ctx context.Context) {
 		clear(t.due)
 		t.mu.Unlock()
 		for _, id := range due {
+			if _, err := t.desk.LockByRules(ctx, id); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "specs not locked by the problem's rules", "problem", id, "err", err)
+			}
 			if err := t.desk.Track(ctx, id); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "live feed not written", "problem", id, "err", err)
 			}

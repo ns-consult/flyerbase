@@ -93,6 +93,11 @@ type QueueCard struct {
 	// Earlier are the fakes that got past the must-pass tests of the task's
 	// earlier specs, newest spec first, and what the card says of each.
 	Earlier []EarlierFake `json:"earlier,omitempty"`
+	// Rules says what the problem's rules make of the card, where they lock
+	// its specs: RulesLock, RulesAttack or RulesRewrite. Round is how many of
+	// the attacks after which they lock the task's tests it has had.
+	Rules string `json:"rules,omitempty"`
+	Round int    `json:"round,omitempty"`
 }
 
 // PassingFake is a fake that passed every gate.
@@ -129,8 +134,12 @@ type EarlierFake struct {
 // together come first, then the ones to read first, then the blocked and
 // the unchecked, oldest first within each.
 type Queue struct {
-	Problem string      `json:"problem"`
-	Cards   []QueueCard `json:"cards"`
+	Problem string `json:"problem"`
+	// LockAfterAttacks is set where the problem's rules lock its specs: once
+	// an attack finds nothing that gets past a spec's tests, or after that
+	// many attacks at most. A person can still lock one before that.
+	LockAfterAttacks int         `json:"lockAfterAttacks,omitempty"`
+	Cards            []QueueCard `json:"cards"`
 	// Checking is what the checker is on right now, as the live feed has it:
 	// the card of an unchecked spec, or a hand-in.
 	Checking *Checking `json:"checking,omitempty"`
@@ -362,11 +371,14 @@ type board struct {
 	newest  map[string]dataapi.Doc   // task -> its newest spec
 	specs   map[string]dataapi.Doc   // spec id -> spec
 	cards   map[string][]card        // spec id -> its cards, newest first
-	locked  map[string][]string      // spec id -> who locked it
+	locked  map[string][]string      // spec id -> who locked it, "" for the problem's rules
 	attacks map[string][]dataapi.Doc // spec id -> the lock assistants' attacks on it
 	locks   []dataapi.Doc            // the locks themselves
 	bad     []error                  // cards that don't hold together
 	joinURL string                   // the desk's join.txt
+	// lockAfter is the most attacks on a task's tests before the problem's
+	// rules lock them, or 0 where only people do.
+	lockAfter int
 	// attackers are the agents on a spec's tests right now, by its id. Only
 	// the status feed fills them in.
 	attackers map[string][]presence
@@ -376,17 +388,17 @@ type board struct {
 // desk's own credentials, once the caller has read the problem: their
 // rules look at the problem, and a rule that looks at another document
 // can't filter a query.
-func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
+func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
-		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL}
-	tasks, err := d.byProblem(ctx, "tasks", problemID)
+		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL, lockAfter: p.lockAfter}
+	tasks, err := d.byProblem(ctx, "tasks", p.id)
 	if err != nil {
 		return nil, err
 	}
 	for _, t := range tasks {
 		b.tasks[lastSegment(t.Path)] = t
 	}
-	specs, err := d.byProblem(ctx, "specs", problemID)
+	specs, err := d.byProblem(ctx, "specs", p.id)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +409,7 @@ func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
 			b.newest[task] = s
 		}
 	}
-	cards, err := d.byProblem(ctx, "cards", problemID)
+	cards, err := d.byProblem(ctx, "cards", p.id)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +429,7 @@ func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
 			return 1
 		})
 	}
-	locks, err := d.byProblem(ctx, "locks", problemID)
+	locks, err := d.byProblem(ctx, "locks", p.id)
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +437,7 @@ func (d *Desk) board(ctx context.Context, problemID string) (*board, error) {
 	for _, l := range locks {
 		b.locked[str(l.Data, "spec")] = append(b.locked[str(l.Data, "spec")], str(l.Data, "by"))
 	}
-	attacks, err := d.byProblem(ctx, "attacks", problemID)
+	attacks, err := d.byProblem(ctx, "attacks", p.id)
 	if err != nil {
 		return nil, err
 	}
@@ -535,7 +547,7 @@ type CardWait struct {
 // card, oldest first. It reads with the desk's Data credentials, so the
 // checker asks it with its own.
 func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWait, error) {
-	b, err := d.board(ctx, problemID)
+	b, err := d.board(ctx, problem{id: problemID}) // who locks them is all the same to the checker
 	if err != nil {
 		return nil, err
 	}
@@ -569,14 +581,15 @@ func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWai
 // carries; person is the person among them, if any, so the queue can say
 // which specs are theirs. Whoever reads the problem reads its queue.
 func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (Queue, error) {
-	if _, err := as.Get(ctx, "problems/"+problemID); err != nil {
-		return Queue{}, err
-	}
-	b, err := d.board(ctx, problemID)
+	pd, err := as.Get(ctx, "problems/"+problemID)
 	if err != nil {
 		return Queue{}, err
 	}
-	q := Queue{Problem: problemID, Cards: []QueueCard{}}
+	b, err := d.board(ctx, problemOf(problemID, pd.Data))
+	if err != nil {
+		return Queue{}, err
+	}
+	q := Queue{Problem: problemID, LockAfterAttacks: b.lockAfter, Cards: []QueueCard{}}
 	for task, spec := range b.newest {
 		t, ok := b.tasks[task]
 		if !ok || str(t.Data, "status") != "open" {
@@ -591,6 +604,10 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 		if cs := b.cards[id]; len(cs) > 0 && len(b.uncovered(id, &cs[0])) == 0 {
 			e := cs[0].entry(spec, str(t.Data, "title"), person)
 			e.Attacks, e.Earlier = len(b.attacks[id]), b.earlierFakes(cs[0])
+			if b.lockAfter > 0 {
+				r := b.ruling(spec)
+				e.Rules, e.Round = r.say, r.round
+			}
 			q.Cards = append(q.Cards, e)
 			continue
 		}
@@ -630,12 +647,20 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 	if err != nil {
 		return CardView{}, err
 	}
-	b, err := d.board(ctx, c.problem)
+	p, err := d.problem(ctx, c.problem)
+	if err != nil {
+		return CardView{}, err
+	}
+	b, err := d.board(ctx, p)
 	if err != nil {
 		return CardView{}, err
 	}
 	v := CardView{QueueCard: c.entry(spec, str(b.tasks[c.task].Data, "title"), person), Body: c.body}
 	v.State, v.Earlier = b.stateOf(c), b.earlierFakes(c)
+	if b.lockAfter > 0 && v.State == c.state() {
+		r := b.ruling(b.specs[c.spec])
+		v.Rules, v.Round = r.say, r.round
+	}
 	loaded, err := problems.Parse(SpecFile, []byte(str(spec.Data, "body")))
 	if err != nil {
 		return CardView{}, fmt.Errorf("%w: %w", ErrBadSpec, err)
@@ -650,10 +675,6 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 		v.Files = append(v.Files, CardFile{Path: f.Path, Source: f.Source, SHA256: f.SHA256, Opened: f.Path + "@" + f.SHA256, Content: content})
 	}
 	if v.FakePatches, err = fakePatches(ctx, as, c.body.Fakes); err != nil {
-		return CardView{}, err
-	}
-	p, err := d.problem(ctx, c.problem)
-	if err != nil {
 		return CardView{}, err
 	}
 	if p.decides(person) {
@@ -724,7 +745,7 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 	if len(cs) == 0 {
 		return Confirmed{}, errors.New("confirm at least one card")
 	}
-	b, err := d.board(ctx, problemID)
+	b, err := d.board(ctx, problem{id: problemID}) // a person's lock goes by the card alone
 	if err != nil {
 		return Confirmed{}, err
 	}

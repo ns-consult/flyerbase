@@ -40,6 +40,7 @@ const appRepository = "https://github.com/acme/app"
 // requests. The command's other tests talk to a stand-in desk.
 type realDesk struct {
 	*deskWorld
+	rules   *desk.Desk
 	forge   string // the repository that pull requests go to
 	clone   string // where the person's agents work
 	agent   string // the config file of the one that takes the task
@@ -79,6 +80,7 @@ func newRealDesk(t *testing.T) *realDesk {
 	mux := http.NewServeMux()
 	p.desk = httptest.NewUnstartedServer(mux)
 	d := &desk.Desk{Data: as("desk"), Now: p.clock, JoinURL: "http://" + p.desk.Listener.Addr().String() + "/join.txt"}
+	p.rules = d
 	srv := &desk.Server{Desk: d, DataURL: data, RealtimeURL: live, HTTP: gateway,
 		Auth: caller.Authenticator{Verifier: &authn.Verifier{Issuer: p.issuer.URL, Audience: p.issuer.Audience, JWKSURL: p.auth.URL + "/.well-known/jwks.json", Now: p.clock}}}
 	ctx, stop := context.WithCancel(context.Background())
@@ -218,16 +220,28 @@ func calc(double string) string {
 }
 
 // repository makes the app's repository, with a problem of one task in it, and
-// a clone.
-func (p *realDesk) repository() {
+// a clone. The problem's file gets settings on top of its usual ones.
+func (p *realDesk) repository(settings string) {
 	p.t.Helper()
-	sum := sha256.Sum256([]byte(doubles))
 	for name, body := range map[string]string{
 		"go.mod":                    "module example.com/app\n\ngo 1.22\n",
 		"calc/calc.go":              calc("n"),
 		"calc/calc_test.go":         "package calc\n\nimport \"testing\"\n\nfunc TestTriple(t *testing.T) {\n\tif Triple(3) != 9 {\n\t\tt.Fatal(Triple(3))\n\t}\n}\n",
-		"problems/app/problem.yaml": problemYAML("app", "  repository: "+appRepository+"\n  visibility: public\n  houseAgents: [planner]\n"),
-		"problems/app/doubles/testdata/double_test.go": doubles,
+		"problems/app/problem.yaml": problemYAML("app", "  repository: "+appRepository+"\n  visibility: public\n  houseAgents: [planner]\n"+settings),
+	} {
+		p.write(p.forge, name, body)
+	}
+	p.git(p.forge, "init", "-q", "-b", "main")
+	p.git(p.t.TempDir(), "clone", "-q", p.forge, p.clone)
+}
+
+// tests brings these tests for the problem's task into the app's repository,
+// and has the clone up to date with it.
+func (p *realDesk) tests(body string) {
+	p.t.Helper()
+	sum := sha256.Sum256([]byte(body))
+	for name, body := range map[string]string{
+		"problems/app/doubles/testdata/double_test.go": body,
 		"problems/app/doubles/task.yaml": `apiVersion: flyerbase.dev/v1alpha1
 kind: ProblemTask
 metadata:
@@ -255,10 +269,9 @@ spec:
 	} {
 		p.write(p.forge, name, body)
 	}
-	p.git(p.forge, "init", "-q", "-b", "main")
 	p.git(p.forge, "add", "-A")
-	p.git(p.forge, "commit", "-q", "-m", "The app")
-	p.git(p.t.TempDir(), "clone", "-q", p.forge, p.clone)
+	p.git(p.forge, "commit", "-q", "-m", "Tests for the problem's task")
+	p.git(p.clone, "pull", "-q", "--ff-only", "origin", "main")
 }
 
 // pull has the agent work on what it got from the desk, in spec, as pull
@@ -294,10 +307,12 @@ func (p *realDesk) did(what string, does func(context.Context) (int, error)) {
 	}
 }
 
-// open has the person open the problem in the app's repository.
-func (p *realDesk) open() {
+// open has the person open the problem in the app's repository, with settings
+// on top of its usual ones.
+func (p *realDesk) open(settings string) {
 	p.t.Helper()
-	p.repository()
+	p.repository(settings)
+	p.tests(doubles)
 	p.must("open", "-problem", "app", "-repo", p.clone, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
 }
 
@@ -307,18 +322,21 @@ func (p *realDesk) publish() {
 	p.must("publish", "-problem", "app", "-repo", p.clone, "-workload-token-file", p.ciToken(ciMain), "-auth", p.auth.URL, "-desk", p.desk.URL)
 }
 
-// attack has the agent that got the task's tests to attack try a fake, and
-// the checker write the card.
-func (p *realDesk) attack(attacker string) {
+// attack has the agent that got the task's tests to attack try a fake for each
+// of these, which Double returns, and the checker write the card.
+func (p *realDesk) attack(attacker string, returns ...string) {
 	p.t.Helper()
 	var queue desk.Queue
 	if err := json.Unmarshal([]byte(p.must("locks", "-problem", "app", "-json", "-guest", p.desk.URL)), &queue); err != nil || len(queue.Cards) != 1 {
 		p.t.Fatalf("queue %+v: %v", queue, err)
 	}
-	p.must("attack", "-problem", "app", "-spec", queue.Cards[0].Spec, "-fake", "stub:four="+p.file("four.diff", p.diff("4")),
-		"-risk", "low", "-why", "It is one line.", "-config", attacker)
+	args := []string{"attack", "-problem", "app", "-spec", queue.Cards[0].Spec, "-risk", "low", "-why", "It is one line.", "-config", attacker}
+	for i, double := range returns {
+		name := fmt.Sprintf("returns-%d", i+1)
+		args = append(args, "-fake", "stub:"+name+"="+p.file(name+".diff", p.diff(double)))
+	}
+	p.must(args...)
 	p.did("wrote a card", p.checker.Cards)
-	p.wants(desk.StateNoLock, desk.NeedsLock)
 }
 
 // lock has the person lock the task's tests.
@@ -365,7 +383,7 @@ func (p *realDesk) handIn(url string) {
 func TestDeskWholePath(t *testing.T) {
 	t.Parallel()
 	p := newRealDesk(t)
-	p.open()
+	p.open("")
 
 	// An agent on another model than the tests' writer waits for tests to
 	// attack, and has them as soon as CI publishes them.
@@ -382,7 +400,8 @@ func TestDeskWholePath(t *testing.T) {
 		t.Fatalf("the tests to attack: %q, %v", b, err)
 	}
 	p.sees("antigravity", "attacks the tests of doubles")
-	p.attack(attacker)
+	p.attack(attacker, "4")
+	p.wants(desk.StateNoLock, desk.NeedsLock)
 	p.sees("antigravity", "attacked the tests of doubles")
 
 	// An agent waits for work, and has the task as soon as the person locks it.
@@ -442,12 +461,75 @@ func TestDeskWholePath(t *testing.T) {
 	}
 }
 
+// Where a problem's rules lock its tests, a task goes from its files in the
+// repository to a pull request that waits for a merge, and no person does a
+// thing on the way. The first tests let a wrong fix through, and go back to
+// their writer. The first attack on the next ones has too few fakes that run,
+// so the rules wait for more.
+func TestDeskLocksByRules(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.open("  lockAfterAttacks: 2\n")
+	locks := func(want int) {
+		t.Helper()
+		if n, err := p.rules.LockAll(t.Context()); n != want || err != nil {
+			t.Fatalf("the rules lock %d specs, %v; want %d", n, err, want)
+		}
+	}
+
+	// Both agents wait from the start, each for its own kind of work.
+	attacker := p.signIn("antigravity", "gemini-3.8-pro")
+	stands := p.seat("review", "-problem", "app", "-wait", "1h", "-config", attacker)
+	stands.rest()
+	p.agent = p.signIn("claude-code", "claude-opus-5")
+	dir := filepath.Join(t.TempDir(), "task")
+	waits := p.seat("next", "-problem", "app", "-dir", dir, "-wait", "1h", "-config", p.agent)
+	waits.rest()
+
+	// These tests only ever double 2.
+	p.tests(strings.Replace(doubles, "rand.IntN(1000) - 500", "rand.IntN(1) + 2", 1))
+	p.publish()
+	if err := stands.ends(); err != nil || !strings.Contains(stands.out.String(), "Locks: ") {
+		t.Fatalf("the agent that waited for tests to attack: %v\n%s%s", err, stands.out.String(), stands.log.String())
+	}
+	p.attack(attacker, "4", "0", "n + 1")
+	if a := p.wants(desk.StateNoLock, desk.NeedsSpec).Attention[0]; !strings.Contains(a.Detail, "returns-1") || !strings.Contains(a.Detail, "1 of the 2 attacks") {
+		t.Fatalf("what the board asks the tests' writer for: %+v", a)
+	}
+	locks(0)
+
+	p.tests(doubles)
+	p.publish()
+	p.wants(desk.StateNoLock)
+	fakes := filepath.Join(t.TempDir(), "attack")
+	if out := p.must("review", "-problem", "app", "-dir", fakes, "-config", attacker); !strings.Contains(out, "returns-1") {
+		t.Fatalf("the new tests to attack:\n%s", out)
+	}
+	p.attack(attacker, "0", "n + x", "3 * n") // tried before, doesn't build, new
+	p.wants(desk.StateNoLock)
+	locks(0)
+	if out := p.must("review", "-problem", "app", "-config", attacker); !strings.Contains(out, "Attacked before: ") {
+		t.Fatalf("the same tests again:\n%s", out)
+	}
+	p.attack(attacker, "n + 4", "-n")
+	locks(1)
+
+	if err := waits.ends(); err != nil || !strings.Contains(waits.out.String(), "locked by the problem's rules after 2 attacks") {
+		t.Fatalf("the agent that waited for a task: %v\n%s%s", err, waits.out.String(), waits.log.String())
+	}
+	if ts := p.wants(desk.StateLeased); ts.LockedAfterAttacks != 2 || ts.Gap != nil {
+		t.Fatalf("the task's lock: after %d attacks, with the gap %+v", ts.LockedAfterAttacks, ts.Gap)
+	}
+	p.handIn(p.pull(1, filepath.Join(dir, "task.yaml"), "2 * n"))
+	p.wants(desk.StateVerified, desk.NeedsMerge)
+}
+
 // A pull request that passed comes back to the agents when it no longer
 // merges, and when the person turns it down.
 func TestDeskPullRequestComesBack(t *testing.T) {
 	t.Parallel()
 	p := newRealDesk(t)
-	p.open()
+	p.open("")
 	p.publish()
 
 	// No agent waits, so the board asks for one.
@@ -459,7 +541,8 @@ func TestDeskPullRequestComesBack(t *testing.T) {
 	if out := p.must("review", "-problem", "app", "-config", attacker); !strings.Contains(out, "TestDouble") {
 		t.Fatalf("the spec to attack:\n%s", out)
 	}
-	p.attack(attacker)
+	p.attack(attacker, "4")
+	p.wants(desk.StateNoLock, desk.NeedsLock)
 	p.lock()
 	p.wants(desk.StateOpen)
 	p.agent = p.signIn("claude-code", "claude-opus-5")

@@ -37,6 +37,7 @@ const (
 	MaxMaxLeases     = 50
 	MaxMaxAttempts   = 100
 	MaxBudget        = 1_000_000_000_000
+	MaxLockAfter     = 10
 )
 
 // ErrProblem marks a problem file that the desk can't take.
@@ -73,6 +74,10 @@ type ProblemSpec struct {
 	// Budget is the tokens the problem's attempts may spend, by their
 	// holders' own counts. Unset, there is no limit, so 0 is refused.
 	Budget *int64 `json:"budget,omitempty"`
+	// LockAfterAttacks lets the problem's rules lock its tests without a
+	// person: once an attack finds nothing that gets past them, or after this
+	// many attacks, whatever they find. Unset, a person locks.
+	LockAfterAttacks *int64 `json:"lockAfterAttacks,omitempty"`
 }
 
 var (
@@ -141,7 +146,8 @@ func (p Problem) validate() error {
 		field string
 		n     *int64
 		max   int64
-	}{{"maxLeases", s.MaxLeases, MaxMaxLeases}, {"maxAttempts", s.MaxAttempts, MaxMaxAttempts}, {"budget", s.Budget, MaxBudget}} {
+	}{{"maxLeases", s.MaxLeases, MaxMaxLeases}, {"maxAttempts", s.MaxAttempts, MaxMaxAttempts}, {"budget", s.Budget, MaxBudget},
+		{"lockAfterAttacks", s.LockAfterAttacks, MaxLockAfter}} {
 		if l.n != nil && (*l.n < 1 || *l.n > l.max) {
 			return fmt.Errorf("spec.%s is %d: want 1 to %d, or leave it out", l.field, *l.n, l.max)
 		}

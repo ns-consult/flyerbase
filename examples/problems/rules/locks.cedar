@@ -1,10 +1,16 @@
-// Locks: a person's yes to one exact spec version. The person must be one
-// of the problem's lockers and must not be the spec's writer, who is also
-// the person whose agent wrote it (see specs.cedar). The lock names the
-// checker's card for that spec that its locker saw (cards.cedar): a spec
-// is locked only after the spec check found nothing that blocks it but
-// fakes its locker accepts, and a high-risk spec, or one with such fakes,
-// only after its locker opened each of its test files.
+// Locks: the yes to one exact spec version, after which its task goes to the
+// agents. A person gives it, or the problem's own rules do.
+//
+// A person must be one of the problem's lockers and must not be the spec's
+// writer, who is also the person whose agent wrote it (see specs.cedar). The
+// lock names the checker's card for that spec that its locker saw
+// (cards.cedar): a spec is locked only after the spec check found nothing
+// that blocks it but fakes its locker accepts, and a high-risk spec, or one
+// with such fakes, only after its locker opened each of its test files.
+//
+// Where the problem's owner sets lockAfterAttacks (issue #668), the desk
+// locks a spec by itself and in nobody's name: once an attack finds nothing
+// that gets past its tests, or after that many attacks.
 
 @id("lock-read")
 permit (
@@ -24,7 +30,7 @@ permit (
   resource is Lock
 )
 when {
-  resource.by == principal &&
+  resource has by && resource.by == principal && !(resource has attacks) &&
   resource.problem.lockers.contains(principal) &&
   resource.spec.problem == resource.problem &&
   resource.spec.task == resource.task &&
@@ -39,14 +45,48 @@ forbid (
 )
 when { resource.spec has writer && resource.spec.writer == principal };
 
-// Locking is a person's act, never an agent's, not even one acting for a locker.
-@id("lock-people-only")
+// The desk's own lock counts how many versions of the task's tests have been
+// attacked, this one included.
+@id("lock-by-rules")
+permit (
+  principal is Workload,
+  action == Action::"create",
+  resource is Lock
+)
+when {
+  principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
+  !(resource has by) && resource has attacks && resource.attacks > 0 &&
+  resource.spec.problem == resource.problem &&
+  resource.spec.task == resource.task &&
+  resource.spec.hash == resource.specHash
+};
+
+// Until the problem's number of attacks, a fake that gets past the tests
+// sends the spec back to its writer.
+@id("lock-by-rules-after-attacks")
 forbid (
   principal,
   action == Action::"create",
   resource is Lock
 )
-unless { principal is User };
+when {
+  !(resource has by) && resource has card && !resource.card.lockable &&
+  !(resource has attacks && resource.problem has lockAfterAttacks &&
+    resource.attacks >= resource.problem.lockAfterAttacks)
+};
+
+// Locking is a person's act, or the desk's on such a problem: never an
+// agent's, not even one acting for a locker.
+@id("lock-never-an-agent")
+forbid (
+  principal,
+  action == Action::"create",
+  resource is Lock
+)
+unless {
+  principal is User ||
+  (principal is Workload && principal.roles.contains("desk") && resource.problem has lockAfterAttacks)
+};
 
 @id("agent-read-lock")
 permit (
@@ -59,13 +99,14 @@ when {
   (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
 };
 
-// A lock names the card its locker saw: the checker's card for this very
-// spec version, by the hash the locker's screen showed. A card the checker
-// wrote again later is a new card, so the lock says which one the yes was
-// to. The card found nothing that blocks a lock, or only fakes that passed
-// every gate: then the lock names the patch of each, and says why they are
-// no reason to wait for a new version of the spec. A card that something
-// else blocks has no acceptable fakes, so nobody locks on it.
+// A lock names the card it goes by: the checker's card for this very spec
+// version, by the hash the locker's screen showed. A card the checker wrote
+// again later is a new card, so the lock says which one the yes was to. The
+// card found nothing that blocks a lock, or only fakes that passed every
+// gate: then the lock names the patch of each, and says why they are no
+// reason to wait for a new version of the spec. A card that something else
+// blocks has no acceptable fakes, so neither a person nor the rules lock on
+// it.
 @id("lock-needs-lockable-card")
 forbid (
   principal,
@@ -81,8 +122,8 @@ unless {
     resource.accepted == resource.card.acceptable && resource.why != ""))
 };
 
-// A card that isn't low risk, or that fakes got past, is locked only once
-// its locker has opened each of its test files; low-risk cards that nothing
+// A person locks a card that isn't low risk, or that fakes got past, only
+// once they have opened each of its test files; low-risk cards that nothing
 // blocks can be confirmed together.
 @id("lock-high-risk-opened")
 forbid (
@@ -91,7 +132,8 @@ forbid (
   resource is Lock
 )
 when {
-  resource has card && (resource.card.risk != "low" || !resource.card.lockable) &&
+  resource has by && resource has card &&
+  (resource.card.risk != "low" || !resource.card.lockable) &&
   !(resource has opened && resource.opened.containsAll(resource.card.testFiles))
 };
 

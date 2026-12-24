@@ -36,14 +36,21 @@ type Brief struct {
 	Task       string `json:"task"`
 	Title      string `json:"title"`
 	// Spec is the locked spec's document id, SpecHash its hash and
-	// LockedBy the person who locked it.
-	Spec     string `json:"spec"`
-	SpecHash string `json:"specHash"`
-	LockedBy string `json:"lockedBy"`
-	// KnownGap says that the spec's locker knew its tests let some wrong
-	// fixes through. A contributor needs to know that a person looks for
-	// those, and not what they are.
+	// LockedBy the person who locked it. Where the problem's rules did, that
+	// is empty, and LockedAfterAttacks says after how many attacks.
+	Spec               string `json:"spec"`
+	SpecHash           string `json:"specHash"`
+	LockedBy           string `json:"lockedBy,omitempty"`
+	LockedAfterAttacks int    `json:"lockedAfterAttacks,omitempty"`
+	// KnownGap says that the spec was locked though its tests were known to
+	// let some wrong fixes through. Where a person accepted that, a
+	// contributor needs to know that a person looks for those, and not what
+	// they are.
 	KnownGap bool `json:"knownGap,omitempty"`
+	// FakePatches are those fixes where the problem's rules locked the spec:
+	// nobody weighed them, so whoever takes the task gets right what they get
+	// wrong. One that the reader may not read isn't among them.
+	FakePatches []FakePatch `json:"fakePatches,omitempty"`
 	// Body is the spec file, and Files its locked test sources by their
 	// path relative to it, so a contributor can check a hand-in locally.
 	Body  string            `json:"body"`
@@ -137,8 +144,11 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	if newest == nil {
 		return Brief{}, fmt.Errorf("task %s has no locked spec yet", task)
 	}
-	b.Spec, b.SpecHash, b.LockedBy = str(newest, "spec"), str(newest, "specHash"), str(newest, "by")
+	b.Spec, b.SpecHash, b.LockedBy, b.LockedAfterAttacks = str(newest, "spec"), str(newest, "specHash"), str(newest, "by"), lockAttacks(newest)
 	b.KnownGap = len(strs(newest, "accepted")) > 0
+	if b.KnownGap && b.LockedBy == "" {
+		b.FakePatches = knownFakes(ctx, as, str(newest, "card"))
+	}
 	s, err := as.Get(ctx, "specs/"+b.Spec)
 	if err != nil {
 		return Brief{}, err
@@ -177,6 +187,22 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	return b, nil
 }
 
+// knownFakes reads the fakes that a lock accepted from the card it names,
+// with the caller's own credentials. A brief is as good without what can't be
+// read: it says that there are some.
+func knownFakes(ctx context.Context, as Client, id string) []FakePatch {
+	doc, err := as.Get(ctx, "cards/"+id)
+	if err != nil {
+		return nil
+	}
+	c, err := cardOf(doc)
+	if err != nil {
+		return nil
+	}
+	fakes, _ := fakePatches(ctx, as, c.body.Acceptable())
+	return fakes
+}
+
 // onSpec are the earlier attempts at the task on the spec it has now.
 func (b Brief) onSpec() []Release {
 	var out []Release
@@ -212,9 +238,13 @@ func (b Brief) text() string {
 	line("Problem", strings.TrimSpace(b.ProblemTitle+" ("+b.Problem+")"))
 	line("Task", strings.TrimSpace(b.Title+" ("+b.Task+")"))
 	line("Repository", b.Repository)
-	line("Spec", fmt.Sprintf("%s, locked by %s", short(b.SpecHash), b.LockedBy))
+	by := b.LockedBy
+	if by == "" {
+		by = "the problem's rules after " + attacksWord(b.LockedAfterAttacks)
+	}
+	line("Spec", fmt.Sprintf("%s, locked by %s", short(b.SpecHash), by))
 	if b.KnownGap {
-		line("Known gap", "the locked tests let some wrong fixes through, so a person reviews each hand-in that passes for a fix that only suits the tests")
+		line("Known gap", b.gap())
 	}
 	s := b.spec.Spec
 	line("Objective", s.Brief.Objective)
@@ -287,7 +317,26 @@ func (b Brief) text() string {
 			w.WriteString("\n")
 		}
 	}
+	writeFakes(&w, b.FakePatches, func(f FakePatch) string {
+		return fmt.Sprintf("Wrong fix %s (%s), which passes the locked tests", f.Name, f.Kind)
+	})
 	return w.String()
+}
+
+// gap says what the locked tests let through, and what that asks of whoever
+// takes the task.
+func (b Brief) gap() string {
+	if b.LockedBy != "" {
+		return "the locked tests let some wrong fixes through, so a person reviews each hand-in that passes for a fix that only suits the tests"
+	}
+	if len(b.FakePatches) == 0 {
+		return "the locked tests let some wrong fixes through. Do what the objective asks for, and not only what the tests check: a person who decides about your change sees what the tests don't notice beside it"
+	}
+	var names []string
+	for _, f := range b.FakePatches {
+		names = append(names, f.Name)
+	}
+	return fmt.Sprintf("the locked tests let wrong fixes through: %s. Get right what they get wrong, since a person who decides about your change sees them beside it. They come after the tests", strings.Join(names, ", "))
 }
 
 // text says how the hand-in failed, for whoever made it.

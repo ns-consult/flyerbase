@@ -72,6 +72,7 @@ func TestDeskOpen(t *testing.T) {
   maxLeases: 3
   maxAttempts: 4
   budget: 2000000
+  lockAfterAttacks: 2
 `)
 	repo := problemRepo(t, "roadmap", full)
 	checked := deskCall{desk.ToolOpen, "bob", desk.OpenIn{File: full, Check: true}}
@@ -99,7 +100,8 @@ func TestDeskOpen(t *testing.T) {
 			"  tasks at once  3 for each person\n" +
 			"  attempts       4 on each locked spec\n" +
 			"  budget         2,000,000 tokens for all its attempts\n" +
-			"You will own it, and you alone will lock its specs. Its repository never changes.\nGo ahead? [y/N] "
+			"  locks          no person has to lock a task's tests: the problem's rules do, once an attack finds nothing that gets past them, or after 2 attacks at the latest\n" +
+			"You will own it, and you will be the only person who can lock its specs. Its repository never changes.\nGo ahead? [y/N] "
 		if shown != want {
 			t.Fatalf("it showed\n%s\nwant\n%s", shown, want)
 		}
@@ -123,7 +125,8 @@ func TestDeskOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{"  description    none\n", "  repository     none\n", "  visibility     its members read it\n", "  house agents   none\n",
-		"  tasks at once  5 for each person\n", "  attempts       5 on each locked spec\n", "  budget         no limit on the tokens its attempts spend\n"} {
+		"  tasks at once  5 for each person\n", "  attempts       5 on each locked spec\n", "  budget         no limit on the tokens its attempts spend\n",
+		"  locks          a person locks each task's tests\n"} {
 		if !strings.Contains(shown, line) {
 			t.Errorf("it showed\n%s\nwithout %q", shown, line)
 		}

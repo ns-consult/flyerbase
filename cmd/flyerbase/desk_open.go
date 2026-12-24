@@ -106,6 +106,10 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 		}
 		return count(*n) + each
 	}
+	locks := "a person locks each task's tests"
+	if s.LockAfterAttacks != nil {
+		locks = "no person has to lock a task's tests: the problem's rules do, " + rulesWhen(int(*s.LockAfterAttacks))
+	}
 	tw := tabwriter.NewWriter(d.stderr, 0, 4, 2, ' ', 0)
 	for _, f := range []struct{ field, say, value string }{
 		{"title", "title", s.Title},
@@ -116,6 +120,7 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 		{"maxLeases", "tasks at once", limit(s.MaxLeases, fmt.Sprint(desk.DefaultMaxLeases), "") + " for each person"},
 		{"maxAttempts", "attempts", limit(s.MaxAttempts, fmt.Sprint(desk.DefaultMaxAttempts), "") + " on each locked spec"},
 		{"budget", "budget", limit(s.Budget, "no limit on the tokens its attempts spend", " tokens for all its attempts")},
+		{"lockAfterAttacks", "locks", locks},
 	} {
 		if o.New || slices.Contains(o.Changed, f.field) {
 			_, _ = fmt.Fprintf(tw, "  %s\t%s\n", f.say, printable(f.value, false))
@@ -124,7 +129,7 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	last := "You will own it, and you alone will lock its specs. Its repository never changes."
+	last := "You will own it, and you will be the only person who can lock its specs. Its repository never changes."
 	if !o.New {
 		last = "The rest stays as it is, its members and lockers too."
 	}

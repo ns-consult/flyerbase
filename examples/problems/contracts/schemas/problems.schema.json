@@ -61,6 +61,12 @@
       "minimum": 1,
       "maximum": 1000000000000
     },
+    "lockAfterAttacks": {
+      "type": "integer",
+      "description": "Lets the problem's rules lock its tests without a person: once an attack finds nothing that gets past them, or after this many attacks, whatever they find. Unset, a person locks.",
+      "minimum": 1,
+      "maximum": 10
+    },
     "visibility": {
       "type": "string",
       "enum": [

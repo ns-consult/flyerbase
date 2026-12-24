@@ -1,0 +1,104 @@
+# ADR-0023: People write the roadmap and approve releases, agents do the rest
+
+| | |
+|---|---|
+| Status | Accepted |
+| Date | 2026-12-24 |
+| Deciders | Nick (asked for as few people in the loop as possible, and a person's yes before a release), shared problems thread (how) |
+| Issue | #337, #668 to #674 |
+
+## Context
+
+[ADR-0017](0017-shared-problems.md) has a person confirm the tests of each
+task before agents work on it, and merge each pull request that the checker
+passes. So every task waits for a person twice, and agents take less time for
+their part than people do for theirs. The first three tasks of the pilot showed
+that the first wait doesn't end by itself: each round of attacks found another
+wrong fix that the tests let through, and a person had to judge whether the
+ones left matter.
+
+Nick asked for that person to go. People write the roadmap, AIs write good
+specs against it, an AI fits the code to them, and a person then watches a demo,
+or something as easy to take in, and approves one or many changes at once. Trying
+again is cheap, so what the agents do may go wrong, as long as the main branch
+is kept apart from it. A release needs a person, and may be slower than the rest.
+
+## Decision
+
+Two steps stay with people: adding to the roadmap, and approving a release.
+What lies between them runs without one.
+
+- **A problem's rules lock its tests.** The problem's owner turns this on by
+  saying how many attacks a task's tests get at most (`lockAfterAttacks`). One
+  agent writes the tests, and another on a model of a different family attacks
+  them. If nothing gets past them, the desk locks them. If a wrong fix does, they
+  go back to their writer for a stronger version, which is attacked in turn.
+  After the last attack they are locked with whatever still gets past them on
+  record. An attack counts only once three of its fakes ran that no earlier
+  version was tried with, so a lazy one locks nothing. What isn't a matter of
+  fakes, such as a test that passes before the work is done, still blocks every
+  lock. The lock is in nobody's name, and a locker can still lock a task's tests
+  before the rules do. See [docs/problems.md](../problems.md#locks-without-a-person)
+  (#668).
+- **Verified work goes to a beta branch**, not to main. Beta is main plus every
+  change that the checker passed, and is built again whenever either moves. A
+  change that conflicts with the others or breaks a test stays out of it, and
+  its task goes back to the agents with the reason. What runs in production
+  follows main (#669, #671).
+- **A person approves a release.** One request is always up to date. For each
+  change in beta it says in plain words what is new, shows it before and after,
+  and names the wrong fixes that its tests are known to let through and the
+  lines to look at first. The person approves all of it or picks what goes to
+  main, and what they turn down goes back to the agents (#669, #670, #672).
+
+Two more steps make up for the person who is gone from the middle. An agent on
+another model family than its writer reads each finished change, and can only
+send it back (#673). And an agent writes the tests of an item that a person
+adds to the roadmap (#674).
+
+## Alternatives considered
+
+- **Keep a person's yes on every lock**, in batches, as ADR-0017 has it. It is
+  the best check on what "done" means. But a person can judge a wrong fix better
+  beside the finished change than in the abstract, and until they do, nothing
+  moves. It stays the way for a problem that doesn't turn the rules on.
+- **Lock only what no attack gets past.** An attacker that tries for long enough
+  can probably always write one more fake, so some tests would never be locked.
+- **Have an AI judge whether the wrong fixes left matter.** The judge would share
+  the blind spots of the models that wrote and attacked the tests, and nothing
+  would show when it is wrong. The agent that takes the task and the person who
+  approves its change read those fixes instead.
+- **Merge verified work to main**, behind a flag or with a revert when something
+  breaks. Main is what runs, so users would see a change before any person has.
+  A flag for each change would have to be built and removed again.
+- **Merge into a beta branch that lives on.** To drop a change then takes a
+  revert, and the branch drifts away from main. Beta that is built from main each
+  time drops a change by leaving it out.
+
+## Consequences
+
+- Nobody reads a task's tests before the work starts. Tests that ask for the
+  wrong thing show only at the release, so a release has to show what changed,
+  and not only that tests passed.
+- Whoever may draft a problem's specs decides what is built, up to the release.
+  The owner chooses them, as members and house agents.
+- A wrong fix can reach beta where the tests are known to be weak. The agent that
+  takes the task reads the known ones first, the checker fails a hand-in that
+  makes the same change, and the person sees them at the release.
+- Each task costs up to `lockAfterAttacks` rounds of writing and attacking tests,
+  and a reading of the finished change. The pilot measures what that comes to.
+- A person's time goes to releases. The pilot measures their minutes for each
+  change they approve.
+- Work from outside the organization needs its own answer before a problem's
+  owner lets anyone in: whether a person looks at it before it goes to beta.
+- New pieces to build and run: the job that builds beta and keeps the release
+  request, the before and after of each change, and the page to approve a release
+  on.
+
+## Reopen condition
+
+Go back to a person's lock for a kind of task if, among the pilot's 20 tasks, a
+person turns down more than two changes at a release because their tests asked for
+the wrong thing or let the wrong fix through. Revisit the beta branch if it
+can't be built or its tests fail on more than one day in a week, or if a
+verified change waits for a release for more than a week.

@@ -55,9 +55,9 @@ decide whether a hand-in counts.
   write one more fake, so a person judges when the ones left are for a review
   to catch, and their lock names each and says why. Each lock records who
   confirmed it and the card they saw, and a lock that later lets a wrong
-  hand-in through counts against the assistant and the confirmer. Locking
-  with no person is off; a problem's owner may allow it later for low-risk
-  specs if the record stays clean.
+  hand-in through counts against the assistant and the confirmer. A problem's
+  owner can have its rules lock specs with no person instead
+  ([ADR-0023](0023-agents-between-roadmap-and-release.md)).
 - **The checker decides.** It applies the hand-in to a clean checkout of the
   base, refuses out-of-scope changes before any of the hand-in's code runs,
   copies the locked tests in, and requires every must-pass test to report
@@ -114,7 +114,9 @@ decide whether a hand-in counts.
   draft keeps a person's judgment at a fraction of the time.
 - **Lock with AI alone.** Fastest, but nobody would be accountable for what
   "done" means, and fakes that both models miss would go straight through.
-  Nick chose a person's quick yes on top of the AI's checks.
+  Nick chose a person's quick yes on top of the AI's checks, and a day later
+  asked for a loop without it, with a person's yes on each release instead:
+  see [ADR-0023](0023-agents-between-roadmap-and-release.md).
 - **A roadmap item as the unit of work.** Too big to check in one run and
   too big to hand back cleanly. OpenGoat splits one problem into hundreds of
   thousands of lemmas; tasks here are sized to one hand-in.
@@ -145,7 +147,5 @@ decide whether a hand-in counts.
 
 Revisit locking if, in the pilot's 20 tasks, a wrong hand-in gets verified
 through a locked spec more than once, or confirming a lock takes a person
-more than ten minutes on average. Revisit locking with no person for
-low-risk specs if the lock queue's median wait passes a day while its record
-stays clean. Revisit the checker's design if a hand-in that forges its test
-results gets past the second run in practice.
+more than ten minutes on average. Revisit the checker's design if a hand-in
+that forges its test results gets past the second run in practice.

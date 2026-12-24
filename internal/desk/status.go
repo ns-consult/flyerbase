@@ -72,8 +72,9 @@ const (
 	NeedsMerge = "merge-waiting"
 )
 
-// AttackWithin is how long a new spec waits for its first attack before its
-// task needs a person: time enough for a house agent to attack a few.
+// AttackWithin is how long a new spec waits for its first attack, or for
+// another where the problem's rules want one, before its task needs a person:
+// time enough for a house agent to attack a few.
 const AttackWithin = 15 * time.Minute
 
 // Why a whole problem needs a person.
@@ -99,6 +100,10 @@ type Status struct {
 	// MaxAttempts is how many attempts a task's locked spec gets before the
 	// desk stops handing the task out.
 	MaxAttempts int `json:"maxAttempts"`
+	// LockAfterAttacks is set where the problem's rules lock its tasks'
+	// tests: once an attack finds nothing that gets past them, or after that
+	// many attacks at most.
+	LockAfterAttacks int `json:"lockAfterAttacks,omitempty"`
 	// Counts are how many tasks are in each state, every state listed, and
 	// NeedYou how many tasks need a person.
 	Counts  map[string]int `json:"counts"`
@@ -144,13 +149,16 @@ type TaskStatus struct {
 	// Area is the label its spec groups it under: its locked spec's, or
 	// its newest spec's while none is locked.
 	Area string `json:"area,omitempty"`
-	// Spec and SpecHash are the spec its newest lock names, and Gap what
-	// that lock's locker knew its tests let through, if anything.
-	Spec     string    `json:"spec,omitempty"`
-	SpecHash string    `json:"specHash,omitempty"`
-	Gap      *Gap      `json:"gap,omitempty"`
-	Holder   *Holder   `json:"holder,omitempty"`
-	Attempts []Attempt `json:"attempts,omitempty"`
+	// Spec and SpecHash are the spec its newest lock names, and Gap what its
+	// tests were known to let through when it was locked, if anything.
+	Spec     string `json:"spec,omitempty"`
+	SpecHash string `json:"specHash,omitempty"`
+	Gap      *Gap   `json:"gap,omitempty"`
+	// LockedAfterAttacks is set where the problem's rules locked that spec
+	// and not a person: how many attacks its task's tests had had by then.
+	LockedAfterAttacks int       `json:"lockedAfterAttacks,omitempty"`
+	Holder             *Holder   `json:"holder,omitempty"`
+	Attempts           []Attempt `json:"attempts,omitempty"`
 	// StartsFrom is the hand-in that whoever takes the task starts from: it
 	// passed, and only stopped merging since. Nothing on the task has passed
 	// after that, or been turned down.
@@ -173,11 +181,12 @@ type TaskStatus struct {
 	at time.Time
 }
 
-// Gap is the wrong fixes that the person who locked a spec accepted. They
-// pass its tests, so only a review of the pull request stops one like them.
+// Gap is the wrong fixes that pass a spec's tests, and were known when it was
+// locked. Only a review of the pull request stops one like them.
 type Gap struct {
-	// By locked the spec, and Why is their reason to accept the fakes.
-	By  string `json:"by"`
+	// By is the person who locked the spec, and Why their reason to accept
+	// the fakes. Where the problem's rules locked it, By is empty.
+	By  string `json:"by,omitempty"`
 	Why string `json:"why"`
 	// Card is the lock card with the fakes and their patches. A fake has no
 	// name here while the board can't read that card.
@@ -286,12 +295,16 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	p, now := problemOf(problemID, pd.Data), d.now()
-	tasks, agents, err := d.taskStatuses(ctx, c, p, now)
+	b, err := d.board(ctx, p)
+	if err != nil {
+		return Status{}, err
+	}
+	tasks, agents, err := d.taskStatuses(ctx, c, p, b, now)
 	if err != nil {
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, Budget: p.budget, Counts: map[string]int{}, Agents: agents, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, LockAfterAttacks: p.lockAfter, Budget: p.budget, Counts: map[string]int{}, Agents: agents, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -315,14 +328,10 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 	return st, nil
 }
 
-// taskStatuses are where a problem's tasks stand at now, oldest first, as c
-// may see them, and where its agents are. It reads with the desk's Data
-// credentials.
-func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.Time) ([]TaskStatus, []AgentStatus, error) {
-	b, err := d.board(ctx, p.id)
-	if err != nil {
-		return nil, nil, err
-	}
+// taskStatuses are where the tasks on a problem's board stand at now, oldest
+// first, as c may see them, and where its agents are. It reads with the
+// desk's Data credentials.
+func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, now time.Time) ([]TaskStatus, []AgentStatus, error) {
 	there, err := d.presences(ctx, p)
 	if err != nil {
 		return nil, nil, err
@@ -363,6 +372,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		lock, locked := locks[id]
 		if locked {
 			ts.Spec, ts.SpecHash, ts.Gap = str(lock.Data, "spec"), str(lock.Data, "specHash"), b.gap(lock)
+			ts.LockedAfterAttacks = lockAttacks(lock.Data)
 			spec, ok = b.specs[ts.Spec]
 		}
 		if ok {
@@ -939,8 +949,15 @@ func (b *board) givenBack(ts TaskStatus, rs []Release) []Attention {
 	return nil
 }
 
-// gap is what a lock's locker knew that the spec's tests let through, or
-// nil if they accepted no fakes.
+// lockAttacks is how many attacks a task's tests had had when its problem's
+// rules made a lock, or 0 for one that a person made.
+func lockAttacks(lock map[string]any) int {
+	n, _ := lock["attacks"].(float64)
+	return int(n)
+}
+
+// gap is what a spec's tests were known to let through when a lock was made,
+// or nil if the lock accepts no fakes.
 func (b *board) gap(lock dataapi.Doc) *Gap {
 	accepted := strs(lock.Data, "accepted")
 	if len(accepted) == 0 {
@@ -990,7 +1007,11 @@ func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[str
 		for _, f := range g.Fakes {
 			names = append(names, cmp.Or(f.Name, short(f.Patch)))
 		}
-		a.Detail += fmt.Sprintf(" But its tests are known to let wrong fixes through (%s). Whoever locked them accepted that: %s", strings.Join(names, ", "), g.Why)
+		a.Detail += fmt.Sprintf(" But its tests are known to let wrong fixes through (%s). ", strings.Join(names, ", "))
+		if g.By != "" {
+			a.Detail += "Whoever locked them accepted that: "
+		}
+		a.Detail += g.Why
 		a.Fix = fmt.Sprintf("Check that %s is no fix like those, which flyerbase desk card -card %s shows, then merge it", pull, g.Card)
 	}
 	switch n := len(a.ReadFirst); n {
@@ -1042,9 +1063,14 @@ func inDiff(pull string, p problems.Place) string {
 // attack, if no agent makes one by itself; a lock, if the card on it says it
 // can be locked; or a new spec, if the card says it can't. While an agent
 // attacks it, or the checker writes a card with every attack on it, it needs
-// nobody.
+// nobody. Nor does it where the problem's rules lock it.
 func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 	id := lastSegment(spec.Path)
+	if b.lockAfter > 0 {
+		if r := b.ruling(spec); r.say != "" {
+			return b.byRules(spec, r, now)
+		}
+	}
 	cs := b.cards[id]
 	switch {
 	case len(cs) == 0 && len(b.attacks[id]) == 0:
@@ -1065,6 +1091,41 @@ func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 	}
 	return []Attention{{Reason: NeedsLock, Detail: fmt.Sprintf("Its spec %s is ready to lock, at %s risk.", id, cs[0].risk),
 		Fix: "Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks."}}
+}
+
+// byRules is what a spec needs at now once the problem's rules have looked at
+// its card: nobody, if they lock it; another attack; or a new version from
+// its writer.
+func (b *board) byRules(spec dataapi.Doc, r ruling, now time.Time) []Attention {
+	id, c := lastSegment(spec.Path), r.card
+	switch {
+	case r.say == RulesLock:
+		return nil
+	case r.say == RulesAttack:
+		if now.Sub(c.at) < AttackWithin || len(b.attackers[id]) > 0 {
+			return nil
+		}
+		fix, tell := b.whoAttacks(spec)
+		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell,
+			Detail: fmt.Sprintf("The attack on its newest spec, %s, doesn't count for the problem's rules: %s.", id, b.lacks(c))}}
+	case c.lockable:
+		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The problem's rules can't lock its newest spec, %s: its writer's model, %s, names no family that they know, so nothing shows that an attack comes from another.", id, str(spec.Data, "model")),
+			Fix: "Publish it again from an agent whose revision names its model, or have a locker lock it."}}
+	case len(c.acceptable) == 0:
+		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The card on its newest spec, %s, blocks locking: %s", id, firstBlocking(c.body)),
+			Fix: "Draft a new spec that fixes what the card found."}}
+	}
+	var names []string
+	for _, f := range c.passing() {
+		names = append(names, f.Name)
+	}
+	fakes, them := "1 wrong fix gets", "it"
+	if len(names) != 1 {
+		fakes, them = fmt.Sprintf("%d wrong fixes get", len(names)), "them"
+	}
+	return []Attention{{Reason: NeedsSpec,
+		Detail: fmt.Sprintf("%s past the tests of its newest spec, %s: %s. It has had %d of the %d attacks after which the problem's rules lock whatever still gets past.", fakes, id, strings.Join(names, ", "), r.round, b.lockAfter),
+		Fix:    fmt.Sprintf("Publish a version whose tests catch %s. The patches: flyerbase desk card -card %s -fakes DIR", them, c.id)}}
 }
 
 // whoAttacks says how to get an attack on a spec: from whose agent, on which

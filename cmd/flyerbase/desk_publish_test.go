@@ -171,7 +171,7 @@ func TestDeskPublish(t *testing.T) {
 		"a-new-one  new task     " + specID("a-new-one") + "  Do a-new-one\n" +
 		"again-one  new version  " + specID("again-one") + "  Do again-one\n" +
 		"old-one    no change    " + specID("old-one") + "    Do old-one\n" +
-		"\n2 new specs wait for a lock assistant's attack, then the checker's card, then a locker: flyerbase desk locks -problem roadmap\n"
+		"\n2 new specs wait for a lock assistant's attack, then the checker's card, then a lock: flyerbase desk locks -problem roadmap\n"
 	if out != want {
 		t.Errorf("publish printed\n%s\nwant\n%s", out, want)
 	}
