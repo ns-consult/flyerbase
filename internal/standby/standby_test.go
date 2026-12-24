@@ -165,9 +165,11 @@ const (
 	// look is the longest that a pod that stands by waits before it looks
 	// again.
 	look = 11 * time.Second
-	// gone is how long a turn lasts that nobody gives up, and cut how long a
-	// pod keeps its turn without the cluster. Docs/problems.md says so.
+	// gone is how long a turn lasts that nobody gives up, soon how much later
+	// another pod has it at the latest, and cut how long a pod keeps its turn
+	// without the cluster. Docs/problems.md says so.
 	gone = time.Minute
+	soon = 30 * time.Second
 	cut  = 40 * time.Second
 )
 
@@ -289,7 +291,9 @@ func TestLost(t *testing.T) {
 		time.Sleep(every + time.Second)
 		old.is(true, false, false, 1)
 		next.is(true, false, false, 0)
-		time.Sleep(gone - cut + look)
+		// It sees the old pod's last word up to one look late, and that this
+		// is too long ago up to one look after that.
+		time.Sleep(gone + soon - cut - every)
 		old.is(true, false, false, 1)
 		next.is(true, true, false, 1)
 
@@ -433,16 +437,18 @@ func TestNew(t *testing.T) {
 		}
 		stop()
 	})
+	// Told to stop while it says that it is still there, it doesn't wait for
+	// the answer. The server may hear that word before it gives its turn up,
+	// between the two calls that this takes, which it then makes again, or
+	// after them. Closing the server waits for it.
+	api.Close()
 	if h := c.holder(); h != "" {
 		t.Errorf("it keeps its turn: %q", h)
 	}
 	const all = "/apis/coordination.k8s.io/v1/namespaces/checks/leases"
-	want := []string{"GET " + all + "/checker 10s", "POST " + all + " 10s", "GET " + all + "/checker 10s", "PUT " + all + "/checker 10s"}
-	// It may have said that it is there before it was told to stop.
-	if len(calls) == 5 && calls[2] == want[3] {
-		calls = slices.Delete(calls, 2, 3)
-	}
-	if !slices.Equal(calls, want) {
+	want := []string{"GET " + all + "/checker 10s", "POST " + all + " 10s", "PUT " + all + "/checker 10s"}
+	slices.Sort(calls)
+	if calls := slices.Compact(calls); !slices.Equal(calls, want) {
 		t.Errorf("calls %q, want %q", calls, want)
 	}
 	for _, a := range [][3]string{{"", "checker", "new"}, {"checks", "", "new"}, {"checks", "checker", ""}} {

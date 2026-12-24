@@ -504,7 +504,8 @@ stands by.
 - **A turn ends with the work.** The old pod gives the lease up when it is
   done with the check it was on, and the new one starts within seconds.
 - **A pod that is gone loses its turn after a minute**, for example with its
-  node. A container that starts again in the same pod goes on at once.
+  node. The other pod has it within half a minute more. A container that
+  starts again in the same pod goes on at once.
 - **A pod that can't reach the cluster's API takes nothing new on after 40
   seconds.** By then it can't claim sandbox pods either. It finishes the check
   it is on, and waits for its next turn.
