@@ -42,8 +42,26 @@ function stateOf(t) { return forPerson(t).length ? "attention" : forPlanner(t).l
 const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests" };
 // who names a holder. A house agent holds a task itself, as agent:{name}.
 function who(h) {
-  if (h.holder.startsWith("agent:")) return h.agent || h.holder.slice(6);
-  return h.agent ? `${h.agent} for ${h.holder}` : h.holder;
+  if (!h.agent) return h.holder.startsWith("agent:") ? h.holder.slice(6) : personName(h.holder);
+  if (h.holder.startsWith("agent:") || h.agent.startsWith("client:")) return agentName(h.agent, shared(h.agent));
+  return `${h.agent} for ${personName(h.holder)}`;
+}
+
+// shared says whether people here have the same client as agent id, so that
+// its name alone doesn't tell whose it is.
+function shared(id) {
+  const kin = id.split(":").slice(0, 2).join(":") + ":";
+  return (status ? status.tasks : []).some((t) => [t.holder, ...(t.attempts || [])].some((h) => h && h.agent && h.agent.startsWith(kin) && h.agent !== id));
+}
+
+// A try's end in words. One that was handed in is judged by its verdict,
+// which only its author sees when it failed.
+const outcomes = { "gave-up": "given back", expired: "ran out of time", revoked: "taken back" };
+function howEnded(a) {
+  if (a.rejected) return a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
+  if (a.verified) return ["verified", "verified"];
+  if (a.outcome === "done") return a.verdict === "fail" ? ["failed its check", "failed"] : ["handed in", "handed-in"];
+  return [outcomes[a.outcome] || a.outcome, a.outcome];
 }
 
 function summary(s) {
@@ -68,7 +86,7 @@ function said(s) {
   if (!m || !m.text) return null;
   return el("section", { class: "card said" }, el("h2", { text: "Where it stands" }),
     el("p", { class: "words", text: m.text }),
-    el("span", { class: "muted", text: ["Written by " + (m.agent || "a house agent"), m.model, m.at ? ago(m.at) : ""].filter(Boolean).join(" · ") }));
+    el("span", { class: "muted", text: ["Written by " + (agentName(m.agent) || "a house agent"), m.model, m.at ? ago(m.at) : ""].filter(Boolean).join(" · ") }));
 }
 
 // tok writes a token count the short way: 940, 12k, 3.4M.
@@ -200,7 +218,7 @@ function reopened(m, title, t, by) {
 // moveText says a move of task t in a sentence.
 function moveText(m, t) {
   const title = t.title || t.task;
-  const by = m.by && (m.by.holder === "checker" ? "The checker" : who(m.by));
+  const by = m.by && (m.by.holder === "checker" ? "The checker" : begin(who(m.by)));
   switch (m.state) {
     case "leased": return by ? `${by} took ${title}` : `${title} is being worked`;
     case "checking": return by ? `${by} handed in ${title}` : `${title} is being checked`;
@@ -326,7 +344,7 @@ function gapNote(t) {
   const names = fakes.map((f) => f.name).filter(Boolean).join(", ");
   const shown = v && v.fakePatches ? once(v.fakePatches, (p) => p.sha256).filter((p) => fakes.some((f) => f.patch === p.sha256)) : [];
   return el("div", { class: "banner info gapnote" },
-    el("div", {}, el("b", { text: "Known gap. " }), `${n === 1 ? "A wrong fix passes" : n + " wrong fixes pass"} its tests${names ? ` (${names})` : ""}. ${g.by} accepted that when locking it: "${g.why}"`),
+    el("div", {}, el("b", { text: "Known gap. " }), `${n === 1 ? "A wrong fix passes" : n + " wrong fixes pass"} its tests${names ? ` (${names})` : ""}. ${begin(personName(g.by))} accepted that when locking it: "${g.why}"`),
     gapMatters(t) ? el("div", { text: `Before its pull request merges, check that it isn't a fix like ${n === 1 ? "that one" : "those"}.` }) : null,
     v ? null : el("div", {}, el("button", { class: "btn", type: "button", text: n === 1 ? "Show the wrong fix" : "Show the wrong fixes", onclick: async () => {
       cards.set(g.card, { loading: true }); render();
@@ -368,18 +386,17 @@ function refuseBox(t, a) {
 }
 
 function attemptRow(a, n, t) {
-  const no = a.rejected, how = no ? (no.commit ? "reverted" : "turned down") : a.verified ? "verified" : a.outcome;
+  const no = a.rejected, [how, kind] = howEnded(a);
   const at = a.ended ? "ended " + ago(a.ended) : a.started ? "started " + ago(a.started) : "";
-  return el("div", { class: "attempt o-" + (a.rejected ? "rejected" : a.verified ? "verified" : a.outcome) },
+  return el("div", { class: "attempt o-" + kind },
     el("div", {}, el("b", { text: `Try ${n}: ${how}` }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
     el("span", { class: "muted", text: [who(a), a.model, a.tokens ? tok(a.tokens) + " tokens" : "", at].filter(Boolean).join(" · ") }),
     a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
-    a.verdict ? el("span", { text: "Verdict: " + a.verdict }) : null,
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
     no ? el("span", { text: no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
-      : `It passed its tests, but ${no.by || "someone"} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
+      : `It passed its tests, but ${personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
     canRefuse(t, a) ? refuseBox(t, a) : null);
 }
 

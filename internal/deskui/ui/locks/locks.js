@@ -56,8 +56,8 @@ function readyBox() {
       el("div", { class: "body" }, el("b", { text: c.taskTitle || c.task }),
         el("span", { class: "muted", text: proofLine(c) }), earlierLine(c),
         c.yours ? el("span", { class: "chip yours", text: "You wrote this; someone else locks it" }) : null,
-        c.summary ? el("details", {}, el("summary", { text: "The whole card" }), el("pre", { class: "summary", text: c.summary }), recordsLater(c)) : null),
-      el("span", { class: "meta", text: [c.testFiles ? `${c.testFiles.length} test file${c.testFiles.length > 1 ? "s" : ""}` : "", c.agent ? `drafted by ${c.agent}` : ""].filter(Boolean).join(" · ") }));
+        c.summary ? el("details", {}, el("summary", { text: "The whole card" }), el("pre", { class: "summary", text: named(c.summary) }), recordsLater(c)) : null),
+      el("span", { class: "meta", text: [c.testFiles ? `${c.testFiles.length} test file${c.testFiles.length > 1 ? "s" : ""}` : "", c.agent ? `drafted by ${agentName(c.agent)}` : ""].filter(Boolean).join(" · ") }));
   }));
 }
 
@@ -67,7 +67,8 @@ function proofLine(c) {
 
 
 // recordLine puts a record in words. A wrong hand-in got through when it
-// passed the locked tests and then failed the hidden ones.
+// passed the locked tests and then failed the hidden ones, or a person turned
+// it down, or its merge was reverted.
 function recordLine(r) {
   if (!r.specs) return "none of the specs it attacked is locked yet";
   return `${r.specs} locked spec${r.specs === 1 ? "" : "s"} attacked, ${r.escaped || 0} let a wrong hand-in through`;
@@ -79,7 +80,7 @@ function recordsBox(v) {
   const rs = (v && v.records) || [];
   if (!rs.length) return null;
   return el("div", { class: "records" }, el("b", { text: "Who attacked it" }), rs.map((r) =>
-    el("div", {}, el("span", { text: r.agent }), el("span", { class: "muted", text: [r.model, recordLine(r)].filter(Boolean).map((x) => " · " + x).join("") }),
+    el("div", {}, el("span", { text: agentName(r.agent, rs.some((x) => x.agent !== r.agent && agentName(x.agent) === agentName(r.agent))) }), el("span", { class: "muted", text: [r.model, recordLine(r)].filter(Boolean).map((x) => " · " + x).join("") }),
       r.escaped ? el("span", { class: "chip warn", text: "read it closely" }) : null)));
 }
 
@@ -98,7 +99,7 @@ function yourRecord() {
   const y = queue && queue.yourLocks;
   if (!y || !y.specs) return null;
   return el("p", { class: "muted", text: `You have locked ${y.specs} spec${y.specs === 1 ? "" : "s"} here. ` + (y.escaped
-    ? `${y.escaped} let a wrong hand-in through: it passed the locked tests, then failed the hidden ones.` : "None has let a wrong hand-in through.") });
+    ? `${y.escaped} let a wrong hand-in through: it passed the locked tests, then failed the hidden ones, was turned down by a person or was reverted.` : "None has let a wrong hand-in through.") });
 }
 
 // facts sums up what the spec check proved, from the card's body.
@@ -242,8 +243,8 @@ function blockedBox() {
         el("b", { text: c.taskTitle || c.task }),
         v ? null : el("span", { class: "muted", text: `${c.blocking} blocking finding${c.blocking > 1 ? "s" : ""}` }),
         fs.map((f) => el("div", { class: "finding" },
-          el("div", {}, el("span", { class: f.blocks ? "chip warn" : "chip", text: f.kind }), f.subject ? el("span", { class: "mono", text: " " + f.subject }) : null),
-          el("span", { text: f.detail }), el("span", { class: "fix" }, el("b", { text: "Fix:" }), f.fix))),
+          el("div", {}, el("span", { class: f.blocks ? "chip warn" : "chip", text: f.kind }), f.subject ? el("span", { class: "mono", text: " " + named(f.subject) }) : null),
+          el("span", { text: named(f.detail) }), el("span", { class: "fix" }, el("b", { text: "Fix:" }), f.fix))),
         earlierLine(c),
         v && fixItems(v).length ? [el("span", { class: "muted", text: "Wrong fixes that got past its tests, for the next version to catch:" }), ...tabs(c.card, "Wrong fixes", fixItems(v))] : null,
         tests.map((t) => el("div", { class: "muted" }, `${t.test} on main (green: failed, as it should)`, runsOf(t.results || []))),
