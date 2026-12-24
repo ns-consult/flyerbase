@@ -22,13 +22,19 @@ func get(t *testing.T, h http.Handler, path string) (*http.Response, string) {
 func TestPage(t *testing.T) {
 	h := Handler(Config{AuthURL: "https://auth.example.com/", GoogleClientID: "g-123"})
 	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "accepted: gaps.map", "/shared/desk.css": ".card",
-		"/shared/common.js": "agentName", "/problems/": `src="problem.js"`, "/problems/problem.js": "desk_reject", "/problems/agents.js": "desk_say", "/shared/live.js": "text/event-stream",
+		"/shared/common.js": "agentName", "/problems/": `src="problem.js"`, "/problems/problem.js": "desk_reject", "/problems/agents.js": "desk_say", "/problems/file.js": "desk_open", "/shared/live.js": "text/event-stream",
 		"/join/": `src="join.js"`, "/join/join.js": "flyerbase desk open"} {
 		res, body := get(t, h, path)
 		if res.StatusCode != http.StatusOK || !strings.Contains(body, want) {
 			t.Fatalf("%s: %d, %q not in it", path, res.StatusCode, want)
 		}
 		csp := res.Header.Get("Content-Security-Policy")
+		// Only the problem page reads the problem's file from GitHub.
+		const github = " https://raw.githubusercontent.com"
+		if strings.Contains(csp, github) != strings.HasPrefix(path, "/problems/") {
+			t.Fatalf("%s: policy %q", path, csp)
+		}
+		csp = strings.Replace(csp, github, "", 1)
 		if !strings.Contains(csp, "connect-src 'self' https://auth.example.com https://accounts.google.com/gsi/") ||
 			!strings.Contains(csp, "script-src 'self' https://accounts.google.com/gsi/client;") || !strings.Contains(csp, "frame-ancestors 'none'") {
 			t.Fatalf("%s: policy %q", path, csp)

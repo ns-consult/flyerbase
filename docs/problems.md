@@ -1718,6 +1718,11 @@ included on a public one:
   when, or when it was last seen and after what. Its open questions stand
   first. Whoever works on the problem answers them there, and can write to any
   agent (`desk_say`); on a public problem anyone can read that.
+- **The problem's file has changed** shows to the problem's owner when
+  `problem.yaml` on the repository's default branch says something else than the
+  desk has: what would change, in words, and a button that does what
+  [`flyerbase desk open`](#opening-a-problem) does. It reads the file from
+  GitHub, so it works for a public repository there.
 - When tasks are free and nobody works on any, the page says so at the top,
   with the last agent that went quiet on one, since it may only need its
   connection back.
@@ -1793,6 +1798,9 @@ can do nothing the tools can't, and the rules still decide every lock.
 - **Can't lock yet** shows each blocking finding with its one-line fix, the
   wrong fixes the next version has to catch, and for a test that didn't fail
   on every run, its runs on main.
+- Where the problem's rules lock its tests, the page asks nobody to: it says
+  what the rules make of each card, and a locker can still open the cards and
+  lock one by hand.
 - **Waiting for an attack** lists the specs no lock assistant has attacked
   yet. Where the desk runs none of its own, they wait until a member's agent
   does, so a button copies the line to give one (`tell`). One that an agent

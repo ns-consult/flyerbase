@@ -137,6 +137,9 @@ async function problemList() {
   return { problems: ps, problem: (ps.find((p) => p.id === want) || ps[0] || {}).id || want || "" };
 }
 
+// rounds counts attacked versions of a task's tests.
+const rounds = (n) => n > 1 ? `${n} attacked versions` : "one attacked version";
+
 // noProblem says why a page has nothing to show yet. A guest sees only
 // public problems, so signing in can bring up more.
 function noProblem(what) {

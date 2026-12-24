@@ -106,7 +106,7 @@ function summary(s) {
   if (c.leased) parts.push(`${c.leased} being worked.`);
   if (c.checking) parts.push(`${c.checking} being checked.`);
   if (c.open) parts.push(`${c.open} open.`);
-  if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for their tests to be locked.`);
+  if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for ${s.lockAfterAttacks ? "attacks on their tests" : "their tests to be locked"}.`);
   if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new task is handed out.");
   const draft = s.tasks.filter((t) => stateOf(t) === "to-draft").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
   if (draft) parts.push(`For ${draft === total ? "all of them" : draft + " of them"}, the planner writes better tests first.`);
@@ -266,7 +266,7 @@ function reopened(m, title, t, by) {
 // moveText says a move of task t in a sentence.
 function moveText(m, t) {
   const title = t.title || t.task;
-  const by = m.by && (m.by.holder === "checker" ? "The checker" : begin(who(m.by)));
+  const by = m.by && (m.by.holder === "checker" ? "The checker" : m.by.holder === "rules" ? "The problem's rules" : begin(who(m.by)));
   switch (m.state) {
     case "leased": return by ? `${by} took ${title}` : `${title} is being worked`;
     case "checking": return by ? `${by} handed in ${title}` : `${title} is being checked`;
@@ -276,6 +276,7 @@ function moveText(m, t) {
     case "waiting-for-lock": return m.again ? `${title} has a new version of its tests` : `The tests for ${title} wait for a lock`;
     case "closed": return `${title} was closed`;
     case "open": if ((m.from === "verified" || m.from === "merged") && by) return reopened(m, title, t, by);
+      if (m.from === "waiting-for-lock" && m.by && m.by.holder === "rules") return `${by} locked the tests for ${title}, so agents can take it`;
       return m.from === "waiting-for-lock" ? `The tests for ${title} are locked, so agents can take it` : `${title} is open again`;
     default: return `${title}: ${stateName[m.state] || m.state}`;
   }
@@ -405,7 +406,7 @@ function gapNote(t) {
   const names = fakes.map((f) => f.name).filter(Boolean).join(", ");
   const shown = v && v.fakePatches ? once(v.fakePatches, (p) => p.sha256).filter((p) => fakes.some((f) => f.patch === p.sha256)) : [];
   return el("div", { class: "banner info gapnote" },
-    el("div", {}, el("b", { text: "Known gap. " }), `${n === 1 ? "A wrong fix passes" : n + " wrong fixes pass"} its tests${names ? ` (${names})` : ""}. ${begin(personName(g.by))} accepted that when locking it: "${g.why}"`),
+    el("div", {}, el("b", { text: "Known gap. " }), `${n === 1 ? "A wrong fix passes" : n + " wrong fixes pass"} its tests${names ? ` (${names})` : ""}. ${g.by ? `${begin(personName(g.by))} accepted that when locking it: "${g.why}"` : `The problem's rules locked the tests all the same, after ${rounds(t.lockedAfterAttacks)}.`}`),
     gapMatters(t) ? el("div", { text: `Before its pull request merges, check that it isn't a fix like ${n === 1 ? "that one" : "those"}.` }) : null,
     v ? null : el("div", {}, el("button", { class: "btn", type: "button", text: n === 1 ? "Show the wrong fix" : "Show the wrong fixes", onclick: async () => {
       cards.set(g.card, { loading: true }); render();
@@ -539,6 +540,7 @@ function panel(s) {
     (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
     gapNote(t),
+    t.lockedAfterAttacks && !t.gap ? el("p", { class: "muted", text: `The problem's rules locked its tests after ${rounds(t.lockedAfterAttacks)}: nothing gets past them.` }) : null,
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),
       el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : "", h.tokens ? ` · ${tok(h.tokens)} tokens so far` : ""),
       h.doing ? el("div", { text: `"${h.doing}"` }) : null,
@@ -570,7 +572,7 @@ function draw() {
   const lk = document.getElementById("tolocks");
   if (lk && problem) lk.href = "../locks/?problem=" + encodeURIComponent(problem);
   const main = document.getElementById("main");
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; seen.clear(); load().then(() => { render(); followFeed(); }); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; seen.clear(); load().then(() => { render(); followFeed(); checkFile(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const s = status;
   main.replaceChildren(...[
@@ -580,6 +582,7 @@ function draw() {
     !problem && !error ? noProblem("Its live map shows here") : null,
     s ? el("p", { class: "intro", text: summary(s) }) : null,
     s ? bar(s) : null,
+    s ? fileBox() : null,
     s ? idleBox(s) : null,
     s ? said(s) : null,
     s ? outlook(s) : null,
@@ -612,6 +615,7 @@ async function start() {
   await load();
   render();
   followFeed();
+  checkFile();
 }
 
 addEventListener("DOMContentLoaded", async () => {
