@@ -34,6 +34,13 @@ const reasonText = {
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
 };
 
+// The checks a hand-in goes through, by the checker's names for them.
+const checkText = {
+  apply: "applying to main", scope: "the paths it may change", dependencies: "the dependencies it may add",
+  "must-pass": "the tests it has to pass", "keep-passing": "the tests that have to keep passing",
+  rerun: "the second run, where every test is made to fail", holdout: "the hidden tests",
+};
+
 page.signedIn = () => "Signed in.";
 
 // Drafting a task's spec, or a better one than its card blocked, is the
@@ -189,7 +196,7 @@ function needsBox(s) {
       el("div", {}, el("b", { text: `${row.length > 1 ? row.length + " tasks" : t.title || t.task}: ${reasonText[a.reason] || a.reason}` }),
         row.length > 1 ? el("ul", {}, row.map((r) => el("li", {}, el("button", { type: "button", class: "link", text: r.t.title || r.t.task, onclick: () => open(r.t) }))))
           : el("div", { text: withoutIds(a.detail) }),
-        a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
+        a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), "Review and merge ", safeLink(a.pull, pullName(a.pull)), startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
       a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
         : row.length > 1 ? el("span", {}) : el("button", { class: "btn", type: "button", text: "Open", onclick: () => open(t) }))));
 }
@@ -417,11 +424,54 @@ function attemptRow(a, n, t) {
     el("span", { class: "muted", text: [who(a), a.model, a.tokens ? tok(a.tokens) + " tokens" : "", at].filter(Boolean).join(" · ") }),
     a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
     // Which checks refused it: the desk tells whoever made the hand-in.
-    (a.failed || []).map((f) => el("span", { text: `Didn't pass ${f.check}${f.detail ? ": " + f.detail : ""}` })),
+    (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
     no ? el("span", { text: no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
       : `It passed its tests, but ${personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
     canRefuse(t, a) ? refuseBox(t, a) : null);
+}
+
+// pullName is a pull request's short name, such as "pull request 464".
+function pullName(u) { const m = /\/pull\/(\d+)$/.exec(u); return m ? "pull request " + m[1] : u; }
+
+function startWith(a) {
+  const n = (a.readFirst || []).length;
+  return n ? `, starting with the ${n === 1 ? "place" : n + " places"} that the checker names.` : ".";
+}
+
+// reviewBox helps whoever merges a finished pull request: how much of its new
+// code the tests run, and the places to read first. Neither says that
+// something is wrong, so nothing here looks like a failure.
+const placeText = { "fixed-value": "Compares with a fixed value", "rarely-needed": "Few fixes need this", "not-run": "No test runs this" };
+const allPlaces = new Set(); // tasks whose whole list is open
+const FIRST = 5;
+function reviewBox(t, a) {
+  const places = a.readFirst || [], c = a.coverage, open = allPlaces.has(t.task);
+  const bar = c && c.statements > 0 ? el("div", { class: "runbar", role: "img", "aria-label": `the tests run ${c.run} of ${c.statements} new statements` }, el("span", {})) : null;
+  if (bar) bar.firstChild.style.width = (100 * c.run) / c.statements + "%";
+  const kinds = [...new Set(places.map((p) => p.kind))];
+  const shown = open ? places : places.slice(0, FIRST);
+  return el("div", { class: "banner info review" },
+    el("div", {}, el("b", { text: "Ready for a person to review and merge. " }), withoutIds(a.detail)),
+    bar,
+    el("div", {}, safeLink(a.pull, "Open " + pullName(a.pull))),
+    places.length ? [el("b", { text: "Read these places first" }),
+      el("span", { class: "muted", text: "The tests can't say whether they are right. None is a fault by itself." })] : null,
+    kinds.map((k) => {
+      const list = shown.filter((p) => p.kind === k);
+      return list.length ? el("div", { class: "places" }, el("span", { class: "kind", text: placeText[k] || k }), list.map(placeRow)) : null;
+    }),
+    places.length > FIRST ? el("div", {}, el("button", { type: "button", class: "btn", "aria-expanded": open ? "true" : "false", text: open ? "Show fewer" : `Show all ${places.length}`,
+      onclick: () => { if (open) allPlaces.delete(t.task); else allPlaces.add(t.task); render(); } })) : null,
+    el("div", { text: "If it only suits its tests, turn it down instead of merging it." }));
+}
+
+// placeRow is one place: where, why, and its line of code. A place without
+// code is a whole file.
+function placeRow(p) {
+  const at = p.path + (p.code ? `:${p.line}` + (p.endLine > p.line ? `-${p.endLine}` : "") : "");
+  return el("div", { class: "place" }, p.link ? safeLink(p.link, at) : el("span", { class: "mono", text: at }),
+    p.why && p.kind !== "not-run" ? el("span", { text: p.why }) : null, p.code ? el("code", { text: p.code }) : null);
 }
 
 function panel(s) {
@@ -450,7 +500,7 @@ function panel(s) {
       (t.attempts || []).length ? el("span", { class: "chip", text: `${t.attempts.length} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
-    (t.attention || []).map((a) => el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),
+    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
     gapNote(t),
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),

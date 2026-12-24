@@ -163,6 +163,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .bbar .b-end { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--bad); }
 .need .link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); text-align: left; cursor: pointer; }
 .need .link:hover { text-decoration: underline; }
+/* what to read first in a finished pull request */
+.review { display: flex; flex-direction: column; gap: 8px; }
+.review .runbar { background: #d0d5dd; }
+.places { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.places .kind { font-size: 12px; font-weight: 600; color: var(--muted); }
+.place { display: flex; flex-direction: column; gap: 2px; font-size: 13px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.place code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; background: #fff; border-radius: 6px; padding: 4px 8px; }
 /* what the checker is on */
 .checker { display: flex; flex-direction: column; gap: 6px; }
 .runbar { height: 6px; border-radius: 99px; background: #eff4ff; overflow: hidden; }
