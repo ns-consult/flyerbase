@@ -605,7 +605,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			if r.logged.After(last) {
 				last = r.logged
 			}
-			if verdicts[r.id].rejected.unfit() {
+			if verdicts[r.id].rejected.Unfit() {
 				continue
 			}
 			cd.attempts++

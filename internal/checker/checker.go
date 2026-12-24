@@ -20,9 +20,11 @@
 // And it marks a task done once the pull request of a hand-in that passed
 // has merged into the branch, so nobody has to (issue #347), and takes the
 // task back if the branch reverts that soon after (issue #344), or if the
-// pull request no longer merges (issue #646). After each of these it brings
-// the problem's live feed up to date, which also says what the checker is on
-// while it is on it (issue #364).
+// pull request no longer merges (issue #646). Where a problem's hand-ins
+// collect on a branch of their own until a release, it reads from that branch
+// and the main one what became of each (issue #669). After each of these it
+// brings the problem's live feed up to date, which also says what the checker
+// is on while it is on it (issue #364).
 package checker
 
 import (
@@ -82,6 +84,9 @@ const Warranty = 14 * 24 * time.Hour
 // under warranty, and every pull request that waits for its merge.
 const looksEvery = 10 * time.Minute
 
+// noWhy is the reason of a revert that gives none.
+const noWhy = "The commit that reverted it doesn't say why."
+
 // markDelay is more than the time between the checker's look at the branch
 // and its mark on a task whose work merged. A revert may land in between.
 const markDelay = time.Minute
@@ -131,6 +136,9 @@ type Worker struct {
 	// unmerged are the hand-ins whose pull request hadn't merged at the last
 	// look, by path, with the branch's head then. Only merged uses it.
 	unmerged map[string]string
+	// landings are what became of the work on problems with a branch of their
+	// own. Only cached uses it.
+	landings map[string]landedAt
 }
 
 // retry is when a hand-in that couldn't be checked is tried again.
@@ -345,11 +353,15 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 		return false, fmt.Errorf("spec %s is for problem %s task %s, not problem %s task %s", id, spec.Spec.Problem,
 			spec.Metadata.Name, problem, task)
 	}
-	base, err := w.Repo.Head(ctx)
+	repo, err := w.repo(ctx, problem)
 	if err != nil {
 		return false, err
 	}
-	card, err := w.specCheck(ctx, problem, cw, SpecJob{Spec: spec, Repo: w.Repo.Dir, Base: base, Fakes: cw.Earlier, Attacks: cw.Attacks,
+	base, err := repo.Head(ctx)
+	if err != nil {
+		return false, err
+	}
+	card, err := w.specCheck(ctx, problem, cw, SpecJob{Spec: spec, Repo: repo.Dir, Base: base, Fakes: cw.Earlier, Attacks: cw.Attacks,
 		Step: w.says(ctx, problem, task, desk.ForCard)})
 	if err != nil {
 		return false, err
@@ -414,10 +426,25 @@ func cardFor(c *problems.Card, spec problems.Loaded, base string, cw desk.CardWa
 // that couldn't be looked at is logged and tried again later, as a hand-in
 // is; the error is the first problem that couldn't be read at all, or the
 // branch.
+//
+// The tasks of a problem whose hand-ins collect on a branch of their own move
+// along with that instead (collected), and count among those marked.
 func (w *Worker) Merged(ctx context.Context) (int, error) {
 	marked, branch := 0, ""
 	d := &desk.Desk{Data: w.Data}
 	for _, p := range w.Problems {
+		own, err := w.ownBranch(ctx, d, p)
+		if err != nil {
+			return marked, fmt.Errorf("problem %s: %w", p, err)
+		}
+		if own != "" {
+			n, err := w.collected(ctx, d, p, own)
+			marked += n
+			if err != nil {
+				return marked, fmt.Errorf("problem %s: %w", p, err)
+			}
+			continue
+		}
 		handins, err := d.Unmerged(ctx, p)
 		if err != nil {
 			return marked, fmt.Errorf("problem %s: %w", p, err)
@@ -490,11 +517,17 @@ func (w *Worker) merged(ctx context.Context, h desk.Passed, branch string) (bool
 // what that says. Its task is open again, unless another hand-in's work
 // still stands. A task that couldn't be looked at is logged and tried again
 // later; the error is the first problem that couldn't be read at all, or
-// the branch.
+// the branch. Problems whose hand-ins collect on a branch of their own are up
+// to Merged.
 func (w *Worker) Reverted(ctx context.Context) (int, error) {
 	found, branch := 0, ""
 	d := &desk.Desk{Data: w.Data}
 	for _, p := range w.Problems {
+		if own, err := w.ownBranch(ctx, d, p); err != nil {
+			return found, fmt.Errorf("problem %s: %w", p, err)
+		} else if own != "" {
+			continue
+		}
 		passed, err := d.Passed(ctx, p, w.now().Add(-Warranty))
 		if err != nil {
 			return found, fmt.Errorf("problem %s: %w", p, err)
@@ -554,7 +587,7 @@ func (w *Worker) reverted(ctx context.Context, passed []desk.Passed, branch stri
 			stands = stands || l != nil
 			continue
 		}
-		if no := h.Rejected; no != nil && no.ConflictsWith == "" {
+		if no := h.Rejected; no != nil && !no.Unfit() {
 			// Whoever marked the task done after this revert knew of it.
 			news = news || marked && l.Revert.At.After(task.UpdateTime.Add(-markDelay))
 			continue
@@ -564,7 +597,7 @@ func (w *Worker) reverted(ctx context.Context, passed []desk.Passed, branch stri
 		reverts = append(reverts, fmt.Sprintf("%s: #%d in %s", id, n, l.Revert.Commit))
 		writes = append(writes, dataapi.BatchWrite{Op: "create", Path: "rejections/" + id, Data: map[string]any{
 			"problem": str(h.Handin.Data, "problem"), "task": path.Base(task.Path), "handin": id, "specHash": str(h.Handin.Data, "specHash"),
-			"commit": l.Revert.Commit, "reason": firstOf(l.Revert.Why, "The commit that reverted it doesn't say why."),
+			"commit": l.Revert.Commit, "reason": firstOf(l.Revert.Why, noWhy),
 			"createdAt": w.now().UTC().Format(time.RFC3339Nano)}})
 	}
 	if news && !stands {
@@ -742,7 +775,11 @@ type handinCheck struct {
 }
 
 func (c *handinCheck) run(ctx context.Context) (Result, error) {
-	n, err := c.w.Repo.PullRequest(str(c.h.Data, "patch"))
+	repo, err := c.w.repo(ctx, str(c.h.Data, "problem"))
+	if err != nil {
+		return Result{}, err
+	}
+	n, err := repo.PullRequest(str(c.h.Data, "patch"))
 	if err != nil {
 		return Result{}, &refusal{check: CheckHandin, detail: err.Error()}
 	}
@@ -752,13 +789,13 @@ func (c *handinCheck) run(ctx context.Context) (Result, error) {
 	if err := c.loadHoldout(ctx); err != nil {
 		return Result{}, err
 	}
-	if c.base, c.head, err = c.w.Repo.Fetch(ctx, n); err != nil {
+	if c.base, c.head, err = repo.Fetch(ctx, n); err != nil {
 		if errors.Is(err, ErrNoPullRequest) {
 			return Result{}, &refusal{check: CheckHandin, detail: err.Error()}
 		}
 		return Result{}, err
 	}
-	res, err := c.w.Runner.Run(ctx, Job{Spec: c.spec, Holdout: c.holdout, Repo: c.w.Repo.Dir, Base: c.base, Head: c.head,
+	res, err := c.w.Runner.Run(ctx, Job{Spec: c.spec, Holdout: c.holdout, Repo: repo.Dir, Base: c.base, Head: c.head,
 		Protected: c.w.Protected})
 	var unusable *problems.HoldoutError
 	switch {
@@ -864,14 +901,15 @@ func (c *handinCheck) knowAccepted(ctx context.Context, card string, patches []a
 
 // knowRejected adds the changes of the hand-ins on the spec that passed and
 // that a person turned down or the branch reverted. Nothing was wrong with
-// one that only stopped merging.
+// one that only stopped fitting in with the rest of the branch: once that has
+// changed, the same change may be right.
 func (c *handinCheck) knowRejected(ctx context.Context) error {
 	rejections, err := c.w.byTask(ctx, "rejections", c.task)
 	if err != nil {
 		return err
 	}
 	for _, r := range rejections {
-		if str(r.Data, "specHash") != c.specHash || str(r.Data, "conflictsWith") != "" {
+		if str(r.Data, "specHash") != c.specHash || str(r.Data, "conflictsWith") != "" || r.Data["broke"] != nil {
 			continue
 		}
 		id := str(r.Data, "handin")

@@ -75,9 +75,12 @@ func (d *deskCLI) review(args []string) error {
 		printable(r.Spec, false), printable(r.Task, false), printable(r.Problem, false), r.Waiting, plural(r.Waiting, "spec waits", "specs wait"),
 		printable(o.Brief, true), printable(o.Then, true))
 	if len(wrote) > 0 {
-		spec := filepath.Join(*dir, wrote[0])
-		_, _ = fmt.Fprintf(d.stdout, "\nWrote the spec and its locked %s to %s. Check a fake with:\n  flyerbase problems check -spec %s -patch FAKE.diff\n",
-			plural(len(wrote)-1, "test", "tests"), *dir, spec)
+		spec, base := filepath.Join(*dir, wrote[0]), ""
+		if r.Branch != "" {
+			base = " -base origin/" + printable(r.Branch, false)
+		}
+		_, _ = fmt.Fprintf(d.stdout, "\nWrote the spec and its locked %s to %s. Check a fake with:\n  flyerbase problems check -spec %s%s -patch FAKE.diff\n",
+			plural(len(wrote)-1, "test", "tests"), *dir, spec, base)
 	}
 	if len(earlier) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "The %d %s in %s got past earlier versions of the spec. The checker tries %s again by itself, so write others.\n",

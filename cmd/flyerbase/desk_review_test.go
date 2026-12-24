@@ -44,7 +44,7 @@ func (w *deskWorld) reviewTools(srv *mcp.Server) {
 		r := desk.Review{Problem: in.Problem, Task: "t2", TaskTitle: "Square", Spec: "s-t2", SpecHash: strings.Repeat("2", 64),
 			Agent: "house", WriterModel: "house-1", Family: "anthropic", Body: reviewSpec, Files: files, Waiting: 3}
 		if in.Problem == "again" {
-			r.Earlier = stubFakes
+			r.Earlier, r.Branch = stubFakes, "beta"
 		}
 		return nil, desk.ReviewOut{Review: r, Brief: "<spec-review>\nthe spec\x1b[2J\n</spec-review>", Then: desk.ReviewThen}, nil
 	})
@@ -86,7 +86,7 @@ func TestDeskReview(t *testing.T) {
 			t.Fatalf("%s: %q, %v", name, b, err)
 		}
 	}
-	if !strings.Contains(out, "Wrote the spec and its locked test to "+dir+". Check a fake with:\n  flyerbase problems check -spec "+filepath.Join(dir, "task.yaml")) {
+	if !strings.Contains(out, "Wrote the spec and its locked test to "+dir+". Check a fake with:\n  flyerbase problems check -spec "+filepath.Join(dir, "task.yaml")+" -patch FAKE.diff\n") {
 		t.Fatalf("review -dir:\n%s", out)
 	}
 	if _, _, err := w.run("review", "-problem", "pilot", "-dir", dir); err == nil || !strings.Contains(err.Error(), "isn't empty") {
@@ -100,11 +100,13 @@ func TestDeskReview(t *testing.T) {
 		t.Fatalf("wrote outside the directory: %v", err)
 	}
 
-	// The fakes that a new version has to catch go to files too, to read.
+	// The fakes that a new version has to catch go to files too, to read. This
+	// problem's work collects on a branch, which has what fakes are tried on.
 	again := filepath.Join(t.TempDir(), "again")
 	out = w.must("review", "-problem", "again", "-dir", again)
 	stub := filepath.Join(again, "fakes", "stub.diff")
-	for _, want := range []string{"\nThe 2 fakes in " + filepath.Join(again, "fakes") + " got past earlier versions of the spec. The checker tries them again by itself, so write others.\n",
+	for _, want := range []string{"\n  flyerbase problems check -spec " + filepath.Join(again, "task.yaml") + " -base origin/beta -patch FAKE.diff\n",
+		"\nThe 2 fakes in " + filepath.Join(again, "fakes") + " got past earlier versions of the spec. The checker tries them again by itself, so write others.\n",
 		"\n  flyerbase desk attack -problem again -spec s-t2 -fake stub:stub=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("a review with earlier fakes lacks %q:\n%s", want, out)

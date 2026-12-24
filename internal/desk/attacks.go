@@ -57,6 +57,9 @@ type Review struct {
 	WriterModel  string `json:"writerModel,omitempty"`
 	WriterFamily string `json:"writerFamily,omitempty"`
 	Family       string `json:"family,omitempty"`
+	// Branch is the branch of the problem's repository whose newest commit the
+	// checker tries fakes on, when that isn't the main one.
+	Branch string `json:"branch,omitempty"`
 	// Body is the spec file, and Files its locked test sources by their
 	// path relative to it, so the spec and its fakes can be checked
 	// locally.
@@ -183,6 +186,9 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	}
 	if r.Earlier, err = b.toCatch(listed, readingAs(ctx, as)); err != nil {
 		return Review{}, err
+	}
+	if b.branch != nil {
+		r.Branch = b.branch.Branch
 	}
 	if b.lockAfter > 0 {
 		now := b.ruling(listed)
@@ -429,6 +435,9 @@ func (r Review) Render() string {
 			attacksWord(n), r.Round, MinFakes))
 	}
 	line("Attacked before", r.Again)
+	if r.Branch != "" {
+		line("Branch", r.Branch+". The checker tries your fakes on its newest commit, so write them against that: it has what passed on this problem so far, ahead of the main branch")
+	}
 	s := r.spec.Spec
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {

@@ -309,7 +309,11 @@ func (a *Assistant) write(ctx context.Context, out desk.ReviewOut, st *state, lo
 	if j.spec.SHA256 != r.SpecHash || j.spec.Metadata.Name != r.Task || j.spec.Spec.Problem != r.Problem {
 		return nil, fmt.Errorf("its body (%.12s) is for task %s of problem %s, not what the desk says it is", j.spec.SHA256, j.spec.Metadata.Name, j.spec.Spec.Problem)
 	}
-	if j.base, err = a.Repo.Head(ctx); err != nil {
+	repo, _, err := a.Repo.On(ctx, r.Branch)
+	if err != nil {
+		return nil, err
+	}
+	if j.base, err = repo.Head(ctx); err != nil {
 		return nil, err
 	}
 	if j.files, err = a.Repo.Files(ctx, j.base); err != nil {

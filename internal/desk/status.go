@@ -550,6 +550,17 @@ func (d *Desk) Passed(ctx context.Context, problemID string, since time.Time) ([
 	})
 }
 
+// Collected lists the hand-ins that passed on a problem whose work collects on a
+// branch until a release: on tasks that are open, that are done and not
+// released, and that were released since a time. They are oldest first, as in
+// Unmerged.
+func (d *Desk) Collected(ctx context.Context, problemID string, since time.Time) ([]Passed, error) {
+	return d.passed(ctx, problemID, func(t dataapi.Doc) bool {
+		s := str(t.Data, "status")
+		return s == "open" || s == "done" && (str(t.Data, "released") == "" || !timeOf(t.Data, "releasedAt").Before(since))
+	})
+}
+
 // passed lists a problem's hand-ins that passed on the tasks wanted.
 func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task dataapi.Doc) bool) ([]Passed, error) {
 	handins, err := d.Data.Query(ctx, query.Query{Collection: "handins", Where: []query.Filter{
@@ -883,7 +894,7 @@ func startsFrom(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) 
 			id, last = lastSegment(h.Path), r
 		}
 	}
-	if !last.unfit() {
+	if !last.Unfit() {
 		return ""
 	}
 	return id
@@ -925,7 +936,7 @@ func (b *board) attention(ts TaskStatus, rs []Release, verdicts map[string]verdi
 	var out []Attention
 	tries := 0
 	for _, r := range rs {
-		if r.SpecHash != ts.SpecHash || verdicts[r.id].rejected.unfit() {
+		if r.SpecHash != ts.SpecHash || verdicts[r.id].rejected.Unfit() {
 			continue
 		}
 		tries++

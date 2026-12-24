@@ -25,7 +25,7 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
 | `summaries` | `Summary` | Where a problem stands, in a few sentences from one of its house agents, with which agent and when | The desk only, for an agent the problem names as a house agent. Create-only |
 | `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, and what each of its agents does, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task, and the desk when an agent starts or stops something |
-| `branches` | `Branch` | What the branch holds that a problem's hand-ins collect on: its newest commit, the main branch's commit that it is built on, and the hand-ins on it, in order (id = the problem's id) | The checker only, which reads it from the repository |
+| `branches` | `Branch` | What the branch holds that a problem's hand-ins collect on: its newest commit, the main branch's commit that it is built on, and the hand-ins on it, in order (id = the problem's id) | The checker only, which reads it from the repository, and deletes it once the branch is gone |
 | `presence` | `Presence` | What one of a problem's agents last did at the desk, until when it says that it will wait, and when it was last there | The desk only |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
