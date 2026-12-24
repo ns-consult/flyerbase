@@ -45,6 +45,10 @@ const (
 	// NeedsSpec: nobody has drafted a spec for the task, or the card on its
 	// newest spec says it can't be locked.
 	NeedsSpec = "no-spec"
+	// NeedsAttack: no agent has attacked its newest spec within AttackWithin,
+	// and the checker writes no card before one has. A problem whose house
+	// agents don't attack specs needs a person who sends theirs.
+	NeedsAttack = "attack-waiting"
 	// NeedsLock: the card on its newest spec says it can be locked, and it
 	// waits for a person to lock it.
 	NeedsLock = "lock-waiting"
@@ -64,6 +68,10 @@ const (
 	// pull request hasn't merged yet.
 	NeedsMerge = "merge-waiting"
 )
+
+// AttackWithin is how long a new spec waits for its first attack before its
+// task needs a person: time enough for a house agent to attack a few.
+const AttackWithin = 15 * time.Minute
 
 // Why a whole problem needs a person.
 const (
@@ -331,7 +339,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
 		switch ts.State {
 		case StateOpen, StateNoLock:
-			ts.Attention = b.attention(ts, releases[id], p.maxAttempts)
+			ts.Attention = b.attention(ts, releases[id], p.maxAttempts, now)
 		case StateVerified:
 			ts.Attention = toMerge(ts, p.id, handins[id], verdicts)
 		}
@@ -779,17 +787,18 @@ func (ts TaskStatus) state(hs []dataapi.Doc, verdicts map[string]verdict) string
 	return StateOpen
 }
 
-// attention is why a task that is open or waits for a lock needs a person.
-// A newer spec that is ready to lock fixes whatever its locked spec needs,
-// so then the task needs only that lock.
-func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int) []Attention {
+// attention is why a task that is open or waits for a lock needs a person at
+// now. A newer spec on its way to a lock fixes whatever its locked spec
+// needs, so then the task needs only what that spec waits for: an attack or
+// the lock, and nobody while the checker writes its card.
+func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int, now time.Time) []Attention {
 	newest, drafted := b.newest[ts.Task]
 	if ts.SpecHash == "" {
 		if !drafted {
 			return []Attention{{Reason: NeedsSpec, Detail: "Nobody has drafted a spec for it yet.",
 				Fix: "Draft its spec: tests that fail on the base and pass once the task is done."}}
 		}
-		return b.toLock(newest)
+		return b.toLock(newest, now)
 	}
 	var out []Attention
 	tries := 0
@@ -817,7 +826,7 @@ func (b *board) attention(ts TaskStatus, rs []Release, maxAttempts int) []Attent
 			Fix:    "Read the attempts' notes, then split the task or lock a fixed spec, or raise the problem's maxAttempts."})
 	}
 	if len(out) > 0 && len(b.locked[lastSegment(newest.Path)]) == 0 {
-		if fix := b.toLock(newest); len(fix) > 0 && fix[0].Reason == NeedsLock {
+		if fix := b.toLock(newest, now); len(fix) == 0 || fix[0].Reason != NeedsSpec {
 			return fix
 		}
 	}
@@ -911,14 +920,20 @@ func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[str
 	return []Attention{a}
 }
 
-// toLock is what a spec nobody has locked needs: a lock, if the card on it
-// says it can be locked, or a new spec, if the card says it can't. Until a
-// card with every attack on it is written it needs nobody, as the lock
-// assistants and the checker go first.
-func (b *board) toLock(spec dataapi.Doc) []Attention {
+// toLock is what a spec nobody has locked needs from a person at now: an
+// attack, if no agent makes one by itself; a lock, if the card on it says it
+// can be locked; or a new spec, if the card says it can't. While the checker
+// writes a card with every attack on it, it needs nobody.
+func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 	id := lastSegment(spec.Path)
 	cs := b.cards[id]
 	switch {
+	case len(cs) == 0 && len(b.attacks[id]) == 0:
+		if now.Sub(bornAt(spec)) < AttackWithin {
+			return nil
+		}
+		return []Attention{{Reason: NeedsAttack, Fix: whoAttacks(spec),
+			Detail: fmt.Sprintf("No agent has tried to cheat the tests of its newest spec, %s, yet. The checker writes the card that a lock needs once one has.", id)}}
 	case len(cs) == 0 || len(b.uncovered(id, &cs[0])) > 0:
 		return nil
 	case !cs[0].lockable:
@@ -930,4 +945,17 @@ func (b *board) toLock(spec dataapi.Doc) []Attention {
 	}
 	return []Attention{{Reason: NeedsLock, Detail: fmt.Sprintf("Its spec %s is ready to lock, at %s risk.", id, cs[0].risk),
 		Fix: "Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks."}}
+}
+
+// whoAttacks says how to get an attack on a spec: from whose agent, and on
+// which model, as far as the spec says who wrote it.
+func whoAttacks(spec dataapi.Doc) string {
+	who, model := "Have one of your agents attack it", ""
+	if str(spec.Data, "writer") != "" {
+		who = "Have someone other than its writer send an agent to attack it"
+	}
+	if f := problems.ModelFamily(str(spec.Data, "model")); f != "" {
+		model = ", one whose model isn't from " + f
+	}
+	return fmt.Sprintf("%s%s: flyerbase desk review -problem %s hands it the spec, as desk_review_next does.", who, model, str(spec.Data, "problem"))
 }
