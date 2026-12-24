@@ -102,7 +102,7 @@ func TestWebSocket(t *testing.T) {
 	f := setup(t)
 	f.write(t, "alice", "POST", "posts/a1", doc("alice", false)) // alice's draft
 	f.write(t, "bob", "POST", "posts/b1", doc("bob", true))
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 
 	c := f.dial(t)
 	c.send(ClientMessage{Type: "auth", Token: token("alice")})
@@ -266,7 +266,7 @@ func TestWebSocketBadMessage(t *testing.T) {
 func TestLiveDisableClosesWebSocket(t *testing.T) {
 	f := setup(t)
 	f.write(t, "alice", "POST", "posts/a1", doc("alice", false))
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 	c := f.dial(t)
 	c.send(ClientMessage{Type: "auth", Token: token("alice")})
 	if m := c.next(); m.Type != "authenticated" {

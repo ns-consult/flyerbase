@@ -31,7 +31,7 @@ func TestLoad(t *testing.T) {
 	}
 	f := setup(t)
 	f.write(t, "bob", "POST", "posts/seed", doc("bob", true))
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 
 	var before runtime.MemStats
 	runtime.GC()
