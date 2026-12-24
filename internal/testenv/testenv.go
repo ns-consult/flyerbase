@@ -45,15 +45,27 @@ func NATS(t testing.TB) (*nats.Conn, jetstream.JetStream) {
 	return nc, js
 }
 
+// service is where a test finds the service that an environment variable
+// names. Without the variable the test is skipped, so plain `go test ./...`
+// works anywhere. CI sets it, and FLYERBASE_TEST_NO_SKIP: there a test without
+// its service fails, since nobody would see that it was skipped.
+func service(t testing.TB, name string) string {
+	t.Helper()
+	url := os.Getenv(name)
+	if url == "" && os.Getenv("FLYERBASE_TEST_NO_SKIP") != "" {
+		t.Fatalf("%s not set, and FLYERBASE_TEST_NO_SKIP is: this job doesn't have the service that the test needs", name)
+	}
+	if url == "" {
+		t.Skip(name + " not set")
+	}
+	return url
+}
+
 // Postgres connects to FLYERBASE_TEST_PG and gives the test its own schema,
-// dropped afterwards. Without the variable the test is skipped, so plain
-// `go test ./...` works anywhere; CI sets it.
+// dropped afterwards, or skips the test.
 func Postgres(t testing.TB) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("FLYERBASE_TEST_PG")
-	if url == "" {
-		t.Skip("FLYERBASE_TEST_PG not set")
-	}
+	url := service(t, "FLYERBASE_TEST_PG")
 	ctx := context.Background()
 	admin, err := pgxpool.New(ctx, url)
 	if err != nil {
@@ -96,21 +108,14 @@ func sanitize(s string) string {
 // OpenFGA returns the base URL in FLYERBASE_TEST_OPENFGA, or skips the test.
 func OpenFGA(t testing.TB) string {
 	t.Helper()
-	url := os.Getenv("FLYERBASE_TEST_OPENFGA")
-	if url == "" {
-		t.Skip("FLYERBASE_TEST_OPENFGA not set")
-	}
-	return url
+	return service(t, "FLYERBASE_TEST_OPENFGA")
 }
 
 // S3 returns an S3-compatible endpoint and credentials, or skips. CI runs
 // SeaweedFS with the access key fbtest and secret fbtestsecret.
 func S3(t testing.TB) (endpoint, key, secret string) {
 	t.Helper()
-	endpoint = os.Getenv("FLYERBASE_TEST_S3")
-	if endpoint == "" {
-		t.Skip("FLYERBASE_TEST_S3 not set")
-	}
+	endpoint = service(t, "FLYERBASE_TEST_S3")
 	key, secret = os.Getenv("FLYERBASE_TEST_S3_KEY"), os.Getenv("FLYERBASE_TEST_S3_SECRET")
 	if key == "" {
 		key, secret = "fbtest", "fbtestsecret"
