@@ -38,6 +38,7 @@ child of the write.
 | `flyerbase_jetstream_storage_used_bytes`, `flyerbase_jetstream_storage_limit_bytes` | JetStream file storage in use and available ([compaction](archive.md#compaction)) |
 | `flyerbase_commitlog_compacted_sequence`, `flyerbase_commitlog_compacted_events_total` | Compaction floor and events removed, per stream |
 | `flyerbase_archive_archived_sequence` | Highest archived sequence, per stream |
+| `flyerbase_model_tokens_total` | Tokens of the model calls the [model gateway](agents.md#model-gateway) got an answer to, by `agent`, `model` (the Model resource), `provider_model` and `type` (`input` or `output`) |
 | `http_server_*` | Request duration and size from `otelhttp`, per service |
 
 Projection lag above about 50 ms p99 is the line set in the commit-path spike.

@@ -106,11 +106,12 @@ func (g *Gateway) Embed(ctx context.Context, p caller.Principal, r EmbedRequest)
 	if err != nil {
 		return EmbedResponse{}, fmt.Errorf("provider: %w", err)
 	}
-	if len(res.Vectors) != len(r.Input) {
-		return EmbedResponse{}, fmt.Errorf("provider: %d vectors for %d inputs", len(res.Vectors), len(r.Input))
-	}
 	if res.Model == "" {
 		res.Model = spec.Model
+	}
+	count(ctx, p, r.Model, res.Model, res.Usage)
+	if len(res.Vectors) != len(r.Input) {
+		return EmbedResponse{}, fmt.Errorf("provider: %d vectors for %d inputs", len(res.Vectors), len(r.Input))
 	}
 	if len(res.Vectors) > 0 {
 		res.Dimensions = len(res.Vectors[0])
