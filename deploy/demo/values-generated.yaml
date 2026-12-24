@@ -1257,8 +1257,9 @@ rules:
       // of the problem's lockers and must not be the spec's writer, who is also
       // the person whose agent wrote it (see specs.cedar). The lock names the
       // checker's card for that spec that its locker saw (cards.cedar): a spec
-      // is locked only after the spec check found nothing that blocks it, and a
-      // high-risk spec only after its locker opened each of its test files.
+      // is locked only after the spec check found nothing that blocks it but
+      // fakes its locker accepts, and a high-risk spec, or one with such fakes,
+      // only after its locker opened each of its test files.
 
       @id("lock-read")
       permit (
@@ -1314,9 +1315,12 @@ rules:
       };
 
       // A lock names the card its locker saw: the checker's card for this very
-      // spec version, which found nothing that blocks a lock, by the hash the
-      // locker's screen showed. A card the checker wrote again later is a new
-      // card, so the lock says which one the yes was to.
+      // spec version, by the hash the locker's screen showed. A card the checker
+      // wrote again later is a new card, so the lock says which one the yes was
+      // to. The card found nothing that blocks a lock, or only fakes that passed
+      // every gate: then the lock names the patch of each, and says why they are
+      // no reason to wait for a new version of the spec. A card that something
+      // else blocks has no acceptable fakes, so nobody locks on it.
       @id("lock-needs-lockable-card")
       forbid (
         principal,
@@ -1326,11 +1330,15 @@ rules:
       unless {
         resource has card && resource has cardHash &&
         resource.card.spec == resource.spec && resource.card.specHash == resource.specHash &&
-        resource.card.lockable && resource.cardHash == resource.card.hash
+        resource.cardHash == resource.card.hash &&
+        ((resource.card.lockable && !(resource has accepted)) ||
+         (resource.card has acceptable && resource has accepted && resource has why &&
+          resource.accepted == resource.card.acceptable && resource.why != ""))
       };
 
-      // A card that isn't low risk is locked only once its locker has opened
-      // each of its test files; low-risk cards can be confirmed together.
+      // A card that isn't low risk, or that fakes got past, is locked only once
+      // its locker has opened each of its test files; low-risk cards that nothing
+      // blocks can be confirmed together.
       @id("lock-high-risk-opened")
       forbid (
         principal,
@@ -1338,7 +1346,7 @@ rules:
         resource is Lock
       )
       when {
-        resource has card && resource.card.risk != "low" &&
+        resource has card && (resource.card.risk != "low" || !resource.card.lockable) &&
         !(resource has opened && resource.opened.containsAll(resource.card.testFiles))
       };
 
@@ -1553,6 +1561,7 @@ rules:
       };
 
       entity Card in Collection {
+        acceptable?: Set<String>,
         hash: String,
         lockable: Bool,
         problem: Problem,
@@ -1624,6 +1633,7 @@ rules:
       };
 
       entity Lock in Collection {
+        accepted?: Set<String>,
         by: User,
         card?: Card,
         cardHash?: String,
@@ -1631,7 +1641,8 @@ rules:
         problem: Problem,
         spec: Spec,
         specHash: String,
-        task: Task
+        task: Task,
+        why?: String
       };
 
       entity Message;

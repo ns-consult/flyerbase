@@ -63,6 +63,10 @@ const (
 	CheckSpec   = "spec"
 )
 
+// CheckKnownFake is the check a hand-in fails when it passed every gate and
+// is one of the fakes that its spec's locker accepted.
+const CheckKnownFake = "known-fake"
+
 // Worker checks the hand-ins to some problems.
 type Worker struct {
 	// Data reads and writes with the checker's own credentials: a
@@ -517,7 +521,10 @@ type handinCheck struct {
 	slot          int  // the holdout slot the hidden tests' run takes
 	spent         bool // the spec's holdout has judged HoldoutSlots hand-ins
 	pinned        bool // the spec pins a holdout
-	base, head    string
+	// accepted are the change ids of the fakes that the spec's lockers knew
+	// get past its tests.
+	accepted   []string
+	base, head string
 }
 
 func (c *handinCheck) run(ctx context.Context) (Result, error) {
@@ -557,6 +564,12 @@ func (c *handinCheck) run(ctx context.Context) (Result, error) {
 			res.Verdict.Task, res.Verdict.Spec.SHA256, c.spec.Metadata.Name, c.specHash)
 	case c.holdout == nil && res.Hidden != nil:
 		return Result{}, errors.New("the runner ran hidden tests the check didn't give it")
+	case res.Verdict.Passed && slices.Contains(c.accepted, res.Verdict.Patch.ChangeID):
+		// It stays a verdict of the gates that ran, so that hidden tests
+		// that ran take their slot.
+		res.Verdict.Passed = false
+		res.Verdict.Gates = append(res.Verdict.Gates, problems.Gate{Name: CheckKnownFake,
+			Detail: "this makes the same change as a wrong fix that a lock assistant wrote, and that the person who locked the spec knew its tests let through"})
 	}
 	return res, nil
 }
@@ -585,7 +598,17 @@ func (c *handinCheck) loadSpec(ctx context.Context) error {
 	}
 	locked := false
 	for _, l := range locks {
-		locked = locked || str(l.Data, "specHash") == c.specHash
+		if str(l.Data, "specHash") != c.specHash {
+			continue
+		}
+		locked = true
+		if patches, ok := l.Data["accepted"].([]any); ok {
+			ids, err := c.changes(ctx, str(l.Data, "card"), patches)
+			if err != nil {
+				return err
+			}
+			c.accepted = append(c.accepted, ids...)
+		}
 	}
 	if !locked {
 		return refuse(CheckSpec, "nobody has locked spec %.12s of task %s, so there is nothing agreed to check against", c.specHash, c.task)
@@ -601,6 +624,27 @@ func (c *handinCheck) loadSpec(ctx context.Context) error {
 			c.spec.Spec.Problem, c.spec.Metadata.Name, str(c.h.Data, "problem"), c.task)
 	}
 	return nil
+}
+
+// changes returns the change ids of a card's fakes with these patches. A
+// hand-in's own patch text is git's, and a fake's is as its lock assistant
+// wrote it, so only the ids say whether both make the same change.
+func (c *handinCheck) changes(ctx context.Context, card string, patches []any) ([]string, error) {
+	d, err := c.w.Data.Get(ctx, "cards/"+card)
+	if err != nil {
+		return nil, fmt.Errorf("card %s, which a lock of task %s names: %w", card, c.task, err)
+	}
+	var body problems.Card
+	if err := json.Unmarshal([]byte(str(d.Data, "body")), &body); err != nil {
+		return nil, fmt.Errorf("card %s: %w", card, err)
+	}
+	var ids []string
+	for _, f := range body.Fakes {
+		if f.ChangeID != "" && slices.Contains(patches, any(f.Patch)) {
+			ids = append(ids, f.ChangeID)
+		}
+	}
+	return ids, nil
 }
 
 // loadHoldout finds the holdout the spec pins and, unless it has judged

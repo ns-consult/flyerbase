@@ -127,6 +127,16 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	if n[desk.CardBlocked] > 0 {
 		next = append(next, "A blocked card's spec needs a new version: flyerbase desk card -card CARD says what the check found.")
 	}
+	var onlyFakes []string
+	for _, c := range q.Cards {
+		if len(c.Acceptable) > 0 {
+			onlyFakes = append(onlyFakes, printable(c.Task, false))
+		}
+	}
+	if len(onlyFakes) > 0 {
+		next = append(next, "Only fakes that got past its tests block "+strings.Join(onlyFakes, ", ")+
+			". Where a review would catch them, you can lock it all the same: flyerbase desk confirm -problem "+problem+" -accept \"WHY\" CARD")
+	}
 	if n[unattacked] > 0 {
 		next = append(next, "A lock assistant attacks each new spec before the checker writes its card: an agent takes one with flyerbase desk review -problem "+problem)
 	}
@@ -234,11 +244,14 @@ func (d *deskCLI) card(args []string) error {
 	if len(v.Files) == 0 {
 		return nil
 	}
-	opened := make([]string, 0, len(v.Files))
+	opened := openedCard{At: d.now().UTC()}
 	for _, f := range v.Files {
-		opened = append(opened, f.Opened)
+		opened.Files = append(opened.Files, f.Opened)
 	}
-	if err := noteOpened(path, v.Card, opened, d.now()); err != nil {
+	for _, f := range v.FakePatches {
+		opened.Fakes = append(opened.Fakes, f.SHA256)
+	}
+	if err := noteOpened(path, v.Card, opened); err != nil {
 		return fmt.Errorf("note that you opened card %s's test files: %w", printable(v.Card, false), err)
 	}
 	return nil
@@ -319,6 +332,13 @@ func (d *deskCLI) printCard(v desk.CardView) error {
 			next += " Save the fakes it has to catch with -fakes DIR, and try it against each:\n" +
 				"flyerbase problems spec-check -spec FILE -fake DIR/" + printable(v.FakePatches[0].Name, false) + ".diff"
 		}
+		if n := len(v.Acceptable); n > 0 && v.Yours {
+			next += "\nOnly fakes that got past its tests block it, so another of the problem's lockers can lock it all the same, by accepting them."
+		} else if n > 0 {
+			next += "\nOnly fakes that got past its tests block it. If a review of the pull request would catch " + plural(n, "it", "them") +
+				", you can lock the spec all the same, and say why:\n" +
+				"flyerbase desk confirm -problem " + problem + " -accept \"WHY\" " + card
+		}
 	case desk.CardLocked:
 		next = "Its spec is locked."
 	case desk.CardSuperseded:
@@ -362,6 +382,7 @@ func (d *deskCLI) confirm(args []string) error {
 	ready := set.Bool("ready", false, "lock every ready card in the queue")
 	yes := set.Bool("yes", false, "lock without asking")
 	note := set.String("note", "", "why, in a few words; it goes on each lock")
+	accept := set.String("accept", "", "lock cards that only fakes block, and accept those: why they are no reason to wait for better tests")
 	tokenFile := set.String("token-file", "", "your own Flyerbase token, - for stdin")
 	deskURL := set.String("desk", "", "the desk (default: the one your agent signed in to)")
 	asJSON := set.Bool("json", false, "print the desk's answer as JSON")
@@ -409,11 +430,14 @@ func (d *deskCLI) confirm(args []string) error {
 	}
 	cs := make([]desk.Confirmation, 0, len(picked))
 	for _, c := range picked {
-		cf, err := confirmation(c, opened.Cards[c.Card].Files, *problem)
+		cf, err := confirmation(c, opened.Cards[c.Card], strings.TrimSpace(*accept), *problem)
 		if err != nil {
 			return err
 		}
 		cs = append(cs, cf)
+	}
+	if *accept != "" && !slices.ContainsFunc(cs, func(cf desk.Confirmation) bool { return len(cf.Accepted) > 0 }) {
+		return errors.New("-accept is for cards that fakes block, and none of these is one")
 	}
 
 	_, _ = fmt.Fprintf(d.stderr, "Lock %d %s of problem %s as %s:\n", len(cs), plural(len(cs), "spec", "specs"),
@@ -423,6 +447,13 @@ func (d *deskCLI) confirm(args []string) error {
 		seen := ""
 		if n := len(cs[i].Opened); n > 0 {
 			seen = fmt.Sprintf("you opened its %d test %s", n, plural(n, "file", "files"))
+		}
+		if n := len(cs[i].Accepted); n > 0 {
+			var names []string
+			for _, f := range c.Acceptable {
+				names = append(names, printable(f.Name, false))
+			}
+			seen += fmt.Sprintf(", and accept %d %s that got past them: %s", n, plural(n, "fake", "fakes"), strings.Join(names, ", "))
 		}
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", printable(c.Task, false), printable(c.Risk, false), printable(c.Card, false),
 			printable(c.TaskTitle, false), seen)
@@ -514,26 +545,45 @@ func (d *deskCLI) pick(q desk.Queue, problem string, ids []string, ready bool, c
 }
 
 // confirmation is a person's yes to one card, with the test files they
-// opened. It refuses here what the desk would refuse, before anything is
+// opened, and the fakes they accept, when only those block it and accept
+// says why. It refuses here what the desk would refuse, before anything is
 // asked or sent.
-func confirmation(c desk.QueueCard, opened []string, problem string) (desk.Confirmation, error) {
+func confirmation(c desk.QueueCard, opened openedCard, accept, problem string) (desk.Confirmation, error) {
 	id := printable(c.Card, false)
+	var fakes, unread []string
+	for _, f := range c.Acceptable {
+		fakes = append(fakes, printable(f.Name, false))
+		if !slices.Contains(opened.Fakes, f.Patch) {
+			unread = append(unread, printable(f.Name, false))
+		}
+	}
 	switch {
 	case c.Yours:
 		return desk.Confirmation{}, fmt.Errorf("you wrote spec %s of task %s, so another of the problem's lockers locks it", printable(c.Spec, false), printable(c.Task, false))
-	case c.State == desk.CardBlocked:
+	case c.State == desk.CardBlocked && len(fakes) == 0:
 		return desk.Confirmation{}, fmt.Errorf("card %s blocks the lock: flyerbase desk card -card %s says what the check found", id, id)
+	case c.State == desk.CardBlocked && accept == "":
+		return desk.Confirmation{}, fmt.Errorf("card %s blocks the lock, as fakes got past its tests (%s): its spec needs a new version that catches them, or lock it all the same with -accept \"WHY\"",
+			id, strings.Join(fakes, ", "))
+	case c.State == desk.CardBlocked && len(unread) > 0:
+		return desk.Confirmation{}, fmt.Errorf("you haven't read every fake you accept on card %s (not yet: %s): read them with flyerbase desk card -card %s", id, strings.Join(unread, ", "), id)
 	case c.State == desk.CardSuperseded:
 		return desk.Confirmation{}, fmt.Errorf("card %s is out of date: see flyerbase desk locks -problem %s", id, printable(problem, false))
 	}
 	cf := desk.Confirmation{Card: c.Card, CardHash: c.Hash}
 	for _, f := range c.TestFiles {
-		if slices.Contains(opened, f) {
+		if slices.Contains(opened.Files, f) {
 			cf.Opened = append(cf.Opened, f)
 		}
 	}
 	if c.Risk != problems.RiskLow && len(cf.Opened) < len(c.TestFiles) {
 		return desk.Confirmation{}, fmt.Errorf("card %s is %s risk: read its test files first with flyerbase desk card -card %s", id, printable(c.Risk, false), id)
+	}
+	if c.State == desk.CardBlocked {
+		cf.Why = accept
+		for _, f := range c.Acceptable {
+			cf.Accepted = append(cf.Accepted, f.Patch)
+		}
 	}
 	return cf, nil
 }
@@ -639,14 +689,16 @@ func (d *deskCLI) printJSON(v any) error {
 }
 
 // openedFile records, on the person's machine, the cards whose test files
-// card showed them, for confirm to tell the desk. It is kept beside the
-// tokens, in a file of its own, so that writing it never races a renewal.
+// card showed them, and the fakes that got past those by their patches'
+// hashes, for confirm to tell the desk. It is kept beside the tokens, in a
+// file of its own, so that writing it never races a renewal.
 type openedFile struct {
 	Cards map[string]openedCard `json:"cards"`
 }
 
 type openedCard struct {
 	Files []string  `json:"files"`
+	Fakes []string  `json:"fakes,omitempty"`
 	At    time.Time `json:"at"`
 }
 
@@ -676,12 +728,12 @@ func loadOpened(config string) (openedFile, error) {
 	return o, nil
 }
 
-func noteOpened(config, card string, files []string, now time.Time) error {
+func noteOpened(config, card string, c openedCard) error {
 	o, err := loadOpened(config)
 	if err != nil {
 		return err
 	}
-	o.Cards[card] = openedCard{Files: files, At: now.UTC()}
+	o.Cards[card] = c
 	for len(o.Cards) > maxOpened {
 		oldest := ""
 		for id, c := range o.Cards {

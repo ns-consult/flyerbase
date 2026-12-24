@@ -79,13 +79,17 @@ entity Lock in [Collection] = {
   card?: Card,                 // the lock card its locker saw
   cardHash?: String,           // that card's hash, as the locker's screen showed it
   opened?: Set<String>,        // path@sha256 of each test file the locker opened
+  accepted?: Set<String>,      // the patches, by sha256, of the fakes that passed every gate
+  why?: String,                // why those are no reason to wait for a new version
 };
 
 // cards/{id}: the checker's lock card for one spec version (issue #344):
 // what the spec check found, the fakes it ran and the risk. body is the
 // card as the checker wrote it, as JSON, and hash its sha256; lockable,
-// risk and testFiles repeat what the body says, for the rules. testFiles
-// are the spec's locked test files as path@sha256.
+// risk, testFiles and acceptable repeat what the body says, for the rules.
+// testFiles are the spec's locked test files as path@sha256. acceptable are
+// the patches, by sha256, of the fakes that passed every gate, on a card
+// that they alone block: a locker may accept them.
 entity Card in [Collection] = {
   problem: Problem,
   task: Task,
@@ -94,6 +98,7 @@ entity Card in [Collection] = {
   lockable: Bool,
   risk: String,                // "low" | "high"
   testFiles: Set<String>,
+  acceptable?: Set<String>,
   hash: String,
 };
 

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -471,6 +472,79 @@ func TestCheckHead(t *testing.T) {
 	ref = f.branch("cheat", edits(map[string]string{"calc/calc.go": fixedCalc, "calc/calc_test.go": "package calc\n"}))
 	if v := f.check(Input{Head: ref}); v.Passed || gate(t, v, GateScope).Passed {
 		t.Fatalf("cheating branch: %+v", v)
+	}
+}
+
+// A change has one id, however its patch was written and though its file has
+// changed elsewhere since, so a pull request that makes a known fake's
+// change can be told. Another change has another. The id is there before the
+// scope gate, which refuses all of these.
+func TestCheckChangeID(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, fixtureTask(), nil)
+	page := func(changed map[int]string) string {
+		var b strings.Builder
+		for i := range 40 {
+			fmt.Fprintln(&b, firstOf(changed[i], fmt.Sprintf("line %d", i)))
+		}
+		return b.String()
+	}
+	save := func(dir, text string) {
+		writeFiles(t, dir, map[string]string{"notes.txt": text})
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-q", "-m", "notes")
+	}
+	save(f.repo, page(nil))
+	change := edits(map[string]string{"notes.txt": page(map[int]string{20: "index 20", 30: "@@ 30"}), "new.txt": "new\n"})
+	dir := f.clone(change)
+	written := func(dir string, args ...string) []byte {
+		return []byte(git(t, dir, append([]string{"diff", "--cached"}, args...)...) + "\n")
+	}
+	seen := map[string]string{}
+	id := func(name string, in Input) string {
+		t.Helper()
+		v := f.check(in)
+		if gate(t, v, GateScope).Passed || v.Patch.ChangeID == "" || v.Patch.ChangeID == v.Patch.SHA256 {
+			t.Fatalf("%s: verdict %+v", name, v)
+		}
+		if same := seen[v.Patch.SHA256]; same != "" {
+			t.Fatalf("%s's patch is %s's", name, same)
+		}
+		seen[v.Patch.SHA256] = name
+		return v.Patch.ChangeID
+	}
+	want := id("git's own words", Input{Patch: written(dir)})
+	for name, in := range map[string]Input{
+		"less around each hunk":   {Patch: written(dir, "-U1", "--full-index")},
+		"both hunks in one":       {Patch: written(dir, "-U9")},
+		"other prefixes, a stat":  {Patch: written(dir, "--src-prefix=x/", "--dst-prefix=y/", "--patch-with-stat")},
+		"a pull request's branch": {Head: f.branch("change", change)},
+	} {
+		if got := id(name, in); got != want {
+			t.Errorf("%s: another id", name)
+		}
+	}
+	for name, other := range map[string]func(string){
+		"one character more": edits(map[string]string{"notes.txt": page(map[int]string{20: "index 20.", 30: "@@ 30"}), "new.txt": "new\n"}),
+		"another character":  edits(map[string]string{"notes.txt": page(map[int]string{20: "index 20", 30: "@@ 31"}), "new.txt": "new\n"}),
+		"a file less":        edits(map[string]string{"notes.txt": page(map[int]string{20: "index 20", 30: "@@ 30"})}),
+		"a file's mode": func(dir string) {
+			change(dir)
+			if err := os.Chmod(filepath.Join(dir, "new.txt"), 0o755); err != nil {
+				t.Error(err)
+			}
+		},
+	} {
+		if got := id(name, Input{Patch: written(f.clone(other))}); got == want {
+			t.Errorf("%s: the same id", name)
+		}
+	}
+
+	// The file changes elsewhere, and the hunks move.
+	save(f.repo, "a new line\n"+page(map[int]string{5: "changed since"}))
+	clear(seen)
+	if got := id("on a newer base", Input{Patch: written(dir)}); got != want {
+		t.Error("the change has another id on a newer base")
 	}
 }
 

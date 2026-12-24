@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,6 +166,11 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		v.add(Gate{Name: GateApply, Detail: "the hand-in changes nothing"})
 		return v, nil
 	}
+	change, err := c.git(ctx, work, nil, append(slices.Clone(diffPatch), "--cached", "HEAD")...)
+	if err != nil {
+		return nil, err
+	}
+	v.Patch.ChangeID = changeID(change)
 	v.add(Gate{Name: GateApply, Passed: true})
 
 	// Gate 2: only allowed paths change, and no protected one. Nothing the
@@ -239,13 +245,33 @@ func (c Checker) Resolve(ctx context.Context, in Input) (Resolved, error) {
 	if err != nil {
 		return Resolved{}, fmt.Errorf("no merge base for %s and %s: %w", base, in.Head, err)
 	}
-	r.Patch, err = c.git(ctx, repo, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-		"--binary", "--full-index", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
-		strings.TrimSpace(string(mb)), r.Head)
+	r.Patch, err = c.git(ctx, repo, nil, append(slices.Clone(diffPatch), strings.TrimSpace(string(mb)), r.Head)...)
 	if err != nil {
 		return Resolved{}, err
 	}
 	return r, nil
+}
+
+// diffPatch has git write a change as a whole patch, whatever the
+// repository's settings say.
+var diffPatch = []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color",
+	"--binary", "--full-index", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/"}
+
+// changeID is the hash of a patch that diffPatch wrote, less what says
+// where in a file a hunk goes and which version of the file it is for. So a
+// change keeps its id when its files change elsewhere.
+func changeID(patch []byte) string {
+	h := sha256.New()
+	for line := range bytes.Lines(patch) {
+		switch { // a hunk's own lines start with a space, +, - or \
+		case bytes.HasPrefix(line, []byte("index ")):
+			continue
+		case bytes.HasPrefix(line, []byte("@@ ")):
+			line = []byte("@@\n")
+		}
+		h.Write(line)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func patchSHA(patch []byte) string {

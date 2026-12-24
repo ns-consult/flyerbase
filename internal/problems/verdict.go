@@ -48,8 +48,12 @@ type Verdict struct {
 
 // PatchDigest identifies a hand-in and lists what it changes.
 type PatchDigest struct {
-	SHA256  string   `json:"sha256"`
-	Changed []Change `json:"changed,omitempty"`
+	SHA256 string `json:"sha256"`
+	// ChangeID identifies what the hand-in changes, once it applied: two
+	// patches that make the same change have the same one, however each was
+	// written.
+	ChangeID string   `json:"changeId,omitempty"`
+	Changed  []Change `json:"changed,omitempty"`
 }
 
 // Change is one path a hand-in changes.

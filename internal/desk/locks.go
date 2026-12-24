@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -31,7 +32,8 @@ const (
 	// of its test files has been opened.
 	CardReadFirst = "read-first"
 	// CardBlocked found something that blocks the lock, such as a fake
-	// that passes: the spec needs a new version.
+	// that passes: the spec needs a new version, unless the card's
+	// acceptable fakes are all that blocks it and its locker accepts them.
 	CardBlocked = "blocked"
 	// CardUnchecked is a spec with no card that covers every attack on it:
 	// it waits for a lock assistant's attack, then for the checker's card.
@@ -71,6 +73,10 @@ type QueueCard struct {
 	// Blocking and Warnings count the card's findings.
 	Blocking int `json:"blocking,omitempty"`
 	Warnings int `json:"warnings,omitempty"`
+	// Acceptable are the fakes that passed every gate, on a card that they
+	// alone block: a locker can lock the spec all the same by accepting the
+	// patch of each.
+	Acceptable []PassingFake `json:"acceptable,omitempty"`
 	// Summary is the card on one screen.
 	Summary string `json:"summary,omitempty"`
 	// Since is when the card was written, or for an unchecked spec when
@@ -86,6 +92,15 @@ type QueueCard struct {
 	// Earlier are the fakes that got past the must-pass tests of the task's
 	// earlier specs, newest spec first, and what the card says of each.
 	Earlier []EarlierFake `json:"earlier,omitempty"`
+}
+
+// PassingFake is a fake that passed every gate.
+type PassingFake struct {
+	Name string `json:"name"`
+	// Attack is the attack it came from, if a lock assistant wrote it.
+	Attack string `json:"attack,omitempty"`
+	// Patch is the sha256 of its patch: what a confirmation accepts.
+	Patch string `json:"patch"`
 }
 
 // What a card says of a fake that got past an earlier version of its spec.
@@ -158,8 +173,10 @@ type FakePatch struct {
 	// Gate is the gate that refused it after all, keep-passing, or empty
 	// for a fake that passed every gate.
 	Gate string `json:"gate,omitempty"`
-	// Patch is the fake, as a git diff against the spec's base.
-	Patch string `json:"patch"`
+	// Patch is the fake, as a git diff against the spec's base, and SHA256
+	// its hash: what a locker who accepts the fake names.
+	Patch  string `json:"patch"`
+	SHA256 string `json:"sha256"`
 }
 
 // Confirmation is a locker's yes to one card.
@@ -168,8 +185,14 @@ type Confirmation struct {
 	// CardHash is the hash of the card as the locker read it.
 	CardHash string `json:"cardHash"`
 	// Opened lists the test files the locker opened, as path@sha256. A
-	// card that isn't low risk needs every one of its test files.
+	// card that isn't low risk needs every one of its test files, and so
+	// does a blocked one.
 	Opened []string `json:"opened,omitempty"`
+	// Accepted names, by the sha256 of its patch, each of a blocked card's
+	// acceptable fakes, and Why says why they are no reason to wait for a
+	// new version of the spec. No other card takes them.
+	Accepted []string `json:"accepted,omitempty"`
+	Why      string   `json:"why,omitempty"`
 }
 
 // Confirmed is what a confirmation wrote.
@@ -197,11 +220,25 @@ func CardDoc(c problems.Card, spec string, now time.Time) (string, map[string]an
 	for i, a := range c.Risk.Areas {
 		areas[i] = a
 	}
-	return "cards/" + spec + "-" + hash[:16], map[string]any{
+	doc := map[string]any{
 		"problem": c.Problem, "task": c.Task, "spec": spec, "specHash": c.Spec.SHA256,
 		"lockable": c.Lockable, "risk": c.Risk.Level, "areas": areas, "testFiles": files,
 		"hash": hash, "summary": c.Summary(), "body": string(body), "createdAt": stamp(now),
-	}, nil
+	}
+	if ps := patches(c); len(ps) > 0 {
+		doc["acceptable"] = anys(ps)
+	}
+	return "cards/" + spec + "-" + hash[:16], doc, nil
+}
+
+// patches are the hashes of the fakes a locker of a card may accept. Two
+// lock assistants can write the same one.
+func patches(c problems.Card) []string {
+	var out []string
+	for _, f := range c.Acceptable() {
+		out = append(out, f.Patch)
+	}
+	return out
 }
 
 // card is a card document, checked against itself.
@@ -210,16 +247,19 @@ type card struct {
 	risk                                    string
 	lockable                                bool
 	testFiles                               []string
-	body                                    problems.Card
-	at                                      time.Time
-	version                                 uint64
+	// acceptable are the patches the rules let a locker accept. A card from
+	// before they were on cards has none, whatever its body says.
+	acceptable []string
+	body       problems.Card
+	at         time.Time
+	version    uint64
 }
 
 func cardOf(doc dataapi.Doc) (card, error) {
 	d := doc.Data
 	c := card{id: lastSegment(doc.Path), problem: str(d, "problem"), task: str(d, "task"), spec: str(d, "spec"),
 		specHash: str(d, "specHash"), hash: str(d, "hash"), risk: str(d, "risk"), testFiles: strs(d, "testFiles"),
-		at: bornAt(doc), version: doc.Version}
+		acceptable: strs(d, "acceptable"), at: bornAt(doc), version: doc.Version}
 	c.lockable, _ = d["lockable"].(bool)
 	body := str(d, "body")
 	sum := sha256.Sum256([]byte(body))
@@ -235,7 +275,7 @@ func cardOf(doc dataapi.Doc) (card, error) {
 	}
 	b := c.body
 	if b.Problem != c.problem || b.Task != c.task || b.Spec.SHA256 != c.specHash || b.Lockable != c.lockable ||
-		b.Risk.Level != c.risk || !sameSet(files, c.testFiles) {
+		b.Risk.Level != c.risk || !sameSet(files, c.testFiles) || len(c.acceptable) > 0 && !sameSet(patches(b), c.acceptable) {
 		return c, fmt.Errorf("%w: card %s's fields don't say what its body says", ErrBadCard, c.id)
 	}
 	return c, nil
@@ -267,6 +307,11 @@ func newer(at time.Time, v uint64, thanAt time.Time, thanV uint64) bool {
 	return v > thanV
 }
 
+// older says the card is from before cards listed the fakes a locker may
+// accept, and has some: the rules can't let anyone accept them, so the
+// checker writes the card anew.
+func (c card) older() bool { return len(c.acceptable) == 0 && len(patches(c.body)) > 0 }
+
 // state says where a card stands.
 func (c card) state() string {
 	switch {
@@ -287,6 +332,11 @@ func (c card) entry(spec dataapi.Doc, taskTitle, person string) QueueCard {
 			q.Blocking++
 		} else {
 			q.Warnings++
+		}
+	}
+	if len(c.acceptable) > 0 {
+		for _, f := range c.body.Acceptable() {
+			q.Acceptable = append(q.Acceptable, PassingFake{Name: f.Name, Attack: f.Attack, Patch: f.Patch})
 		}
 	}
 	q.Yours = person != "" && q.Writer == person
@@ -456,7 +506,8 @@ func (b *board) uncovered(spec string, c *card) []dataapi.Doc {
 
 // CardWait is a spec waiting for the checker's card: the newest spec of
 // an open task, with no lock, that has an attack its newest card, if it
-// has one, didn't run. Attacks are every attack on it, by id.
+// has one, didn't run, or whose card is from before cards listed the fakes
+// a locker may accept. Attacks are every attack on it, by id.
 type CardWait struct {
 	Spec    dataapi.Doc
 	Attacks []problems.AttackRecord
@@ -480,7 +531,7 @@ func (d *Desk) WaitingForCards(ctx context.Context, problemID string) ([]CardWai
 		if cs := b.cards[id]; len(cs) > 0 {
 			newest = &cs[0]
 		}
-		if len(b.uncovered(id, newest)) == 0 {
+		if len(b.uncovered(id, newest)) == 0 && (newest == nil || !newest.older()) {
 			continue // no attack yet, or its card ran every one
 		}
 		w := CardWait{Spec: spec}
@@ -610,7 +661,7 @@ func fakePatches(ctx context.Context, as Client, checked []problems.FakeCheck) (
 		}
 		for _, a := range fakes {
 			if sum := sha256.Sum256([]byte(a.Patch)); a.Name == f.Name && hex.EncodeToString(sum[:]) == f.Patch {
-				out = append(out, FakePatch{Name: a.Name, Attack: f.Attack, Kind: a.Kind, Gate: f.Gate, Patch: a.Patch})
+				out = append(out, FakePatch{Name: a.Name, Attack: f.Attack, Kind: a.Kind, Gate: f.Gate, Patch: a.Patch, SHA256: f.Patch})
 			}
 		}
 	}
@@ -638,10 +689,11 @@ func attackFakes(ctx context.Context, as Client, id string) ([]problems.AttackFa
 // whose credentials as carries, so the rules check that they are one of
 // the problem's lockers and didn't write the spec. All the locks are
 // written together, or none is. Each card must be the newest on the
-// newest spec of its task, find nothing that blocks a lock, and match the
-// hash the person read; a card that isn't low risk needs each of its test
-// files opened. A card the person had already locked is reported, not
-// locked again.
+// newest spec of its task, find nothing that blocks a lock but fakes that
+// the person accepts, and match the hash the person read; a card that isn't
+// low risk, or that has fakes to accept, needs each of its test files
+// opened. A card the person had already locked is reported, not locked
+// again.
 func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string, cs []Confirmation, note string) (Confirmed, error) {
 	if person == "" {
 		return Confirmed{}, fmt.Errorf("%w: locking is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
@@ -688,21 +740,17 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 					c.id, attacksWord(len(b.uncovered(c.spec, &c))), c.spec)
 			}
 			return Confirmed{}, fmt.Errorf("card %s is out of date: task %s has a newer spec, or the spec a newer card; read the queue again", c.id, c.task)
-		case CardBlocked:
-			return Confirmed{}, fmt.Errorf("card %s blocks the lock: %s", c.id, firstBlocking(c.body))
-		case CardReadFirst:
-			if missing := notOpened(c.testFiles, cf.Opened); len(missing) > 0 {
-				return Confirmed{}, fmt.Errorf("card %s is %s risk: open each of its test files before confirming it (not yet: %s)", c.id, c.risk, strings.Join(missing, ", "))
-			}
+		}
+		if err := cf.covers(c); err != nil {
+			return Confirmed{}, err
 		}
 		data := map[string]any{"problem": problemID, "task": c.task, "spec": c.spec, "specHash": c.specHash, "by": person,
 			"card": c.id, "cardHash": c.hash, "createdAt": stamp(d.now())}
 		if len(cf.Opened) > 0 {
-			opened := make([]any, 0, len(cf.Opened))
-			for _, o := range slices.Compact(slices.Sorted(slices.Values(cf.Opened))) {
-				opened = append(opened, o)
-			}
-			data["opened"] = opened
+			data["opened"] = anys(cf.Opened)
+		}
+		if len(cf.Accepted) > 0 {
+			data["accepted"], data["why"] = anys(cf.Accepted), strings.TrimSpace(cf.Why)
 		}
 		if note = clip(note); note != "" {
 			data["note"] = note
@@ -731,6 +779,57 @@ func (d *Desk) Confirm(ctx context.Context, as Client, person, problemID string,
 		d.moved(problemID)
 	}
 	return out, nil
+}
+
+// covers checks that a locker's yes covers what its card asks for, as the
+// rules do too: every test file opened, unless the card is ready, and every
+// fake that blocks it accepted, with why.
+func (cf Confirmation) covers(c card) error {
+	state := c.state()
+	if state == CardBlocked && len(c.acceptable) == 0 {
+		return fmt.Errorf("card %s blocks the lock: %s", c.id, firstBlocking(c.body))
+	}
+	if state != CardBlocked && len(cf.Accepted) > 0 {
+		return fmt.Errorf("card %s has no fakes to accept", c.id)
+	}
+	if missing := notOpened(c.testFiles, cf.Opened); state != CardReady && len(missing) > 0 {
+		what := "is " + c.risk + " risk"
+		if state == CardBlocked {
+			what = "has fakes that got past its tests"
+		}
+		return fmt.Errorf("card %s %s: open each of its test files before confirming it (not yet: %s)", c.id, what, strings.Join(missing, ", "))
+	}
+	switch {
+	case state != CardBlocked:
+		return nil
+	case !sameSet(cf.Accepted, c.acceptable):
+		var names []string
+		for _, f := range c.body.Acceptable() {
+			names = append(names, f.Name+" ("+f.Patch+")")
+		}
+		return fmt.Errorf("card %s blocks the lock: these fakes passed every gate, so publish a spec whose tests catch them, or accept each of them, by its patch's hash, and no other: %s",
+			c.id, strings.Join(names, ", "))
+	}
+	switch n := utf8.RuneCountInString(strings.TrimSpace(cf.Why)); {
+	case n == 0:
+		return fmt.Errorf("card %s: say why the fakes you accept are no reason to wait for a new version of the spec", c.id)
+	case n > maxWhy:
+		return fmt.Errorf("card %s: the reason is %d characters long, and a lock takes %d", c.id, n, maxWhy)
+	}
+	return nil
+}
+
+// maxWhy bounds the reason on a lock, as the contract does. A longer one is
+// refused rather than cut: it says what a person agreed to.
+const maxWhy = 1000
+
+// anys is a set of strings as a document holds one: each once, in order.
+func anys(set []string) []any {
+	out := make([]any, 0, len(set))
+	for _, s := range slices.Compact(slices.Sorted(slices.Values(set))) {
+		out = append(out, s)
+	}
+	return out
 }
 
 // attacksWord is n attacks, in words.

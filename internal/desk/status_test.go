@@ -537,8 +537,8 @@ func TestStatusAttention(t *testing.T) {
 	w.card(testCard("p1", "t2", specBody("p1", "t2"), false, problems.RiskLow), "s-t2", w.now())
 	t2 := get("t2", func(ts TaskStatus) bool { return reasons(ts) == NeedsSpec })
 	says(t2, NeedsSpec, "s-t2, blocks locking: fake-passes: the fake stub passed every gate")
-	if t2.State != StateNoLock {
-		t.Fatalf("t2 %s", t2.State)
+	if t2.State != StateNoLock || strings.Contains(t2.Attention[0].Fix, "accept") {
+		t.Fatalf("t2 %s, %+v; its card lists no fake to accept", t2.State, t2.Attention)
 	}
 
 	// A locked task's newer spec is in the lock queue; the task itself

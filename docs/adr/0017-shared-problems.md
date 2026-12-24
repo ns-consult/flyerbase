@@ -41,18 +41,21 @@ decide whether a hand-in counts.
   passing, a pinned image and a timeout. Test files, `testdata` and CI are
   always protected. See [docs/problems.md](../problems.md).
 - **AI-assisted locking.** An AI drafts each spec's tests. Spec checks run
-  them (each must fail on the base and give the same result three times),
-  and a lock assistant on a different model family than the writer attacks
-  them with fakes: hard-coded answers, special cases for the test inputs,
-  stubs. A spec any fake passes goes back to its writer. A person who
-  didn't write the spec, and isn't the person the writing agent acts for,
-  then confirms it from a lock queue: low-risk cards together with one yes,
-  high-risk ones (auth, rules, erasure, billing, deploys, infrastructure)
-  after reading their tests. Each lock records who confirmed it and the card
-  they saw, and a lock that later lets a wrong hand-in through counts
-  against the assistant and the confirmer. Locking with no person is off; a
-  problem's owner may allow it later for low-risk specs if the record stays
-  clean.
+  them (each must fail on the base and give the same result three times), and
+  a lock assistant on a different model family than the writer attacks them
+  with fakes: hard-coded answers, special cases for the test inputs, stubs. A
+  spec any fake passes goes back to its writer. A person who didn't write the
+  spec, and isn't the person the writing agent acts for, then confirms it
+  from a lock queue: low-risk cards together with one yes, high-risk ones
+  (auth, rules, erasure, billing, deploys, infrastructure) after reading
+  their tests. That person may also lock a spec that fakes pass, if nothing
+  else blocks it. An assistant that tries for long enough can probably always
+  write one more fake, so a person judges when the ones left are for a review
+  to catch, and their lock names each and says why. Each lock records who
+  confirmed it and the card they saw, and a lock that later lets a wrong
+  hand-in through counts against the assistant and the confirmer. Locking
+  with no person is off; a problem's owner may allow it later for low-risk
+  specs if the record stays clean.
 - **The checker decides.** It applies the hand-in to a clean checkout of the
   base, refuses out-of-scope changes before any of the hand-in's code runs,
   copies the locked tests in, and requires every must-pass test to report

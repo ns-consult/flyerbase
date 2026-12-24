@@ -17,8 +17,8 @@ the checker decides.
 | `tasks` | `Task` | One small, checkable piece, with the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status` |
 | `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests, the file's hash and the model its drafting agent ran | A member or an agent, which names itself and its model. Create-only |
 | `attacks` | `Attack` | A lock assistant's attack on one spec version: its fakes, the tests it flags and its rating of the risk, as JSON with its hash | The desk only, for an assistant that didn't draft the spec, act for its writer or lead its task. Create-only |
-| `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk and the locked test files, with the card's JSON and its hash | The checker only. Create-only |
-| `locks` | `Lock` | A person's yes to one exact spec version, naming the card they saw | A locker who did not write the spec. Create-only |
+| `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk, the locked test files and the fakes a locker may accept, with the card's JSON and its hash | The checker only. Create-only |
+| `locks` | `Lock` | A person's yes to one exact spec version, naming the card they saw and any fakes they accept, with why | A locker who did not write the spec. Create-only |
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
 | `leases` | `Lease` | Who works a task now, on which spec, and what they're doing (id = the task's id) | The desk only |
 | `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
@@ -71,6 +71,11 @@ cannot be edited, because a changed spec is a new spec with no lock.
   `opened` names each of the card's test files, as `path@sha256`, which the
   locker's client records once it has shown them. Only the checker writes a
   card, and nobody changes one, so a lock says which card its locker saw.
+- **A person may accept fakes that passed** (issue #344). When fakes that
+  passed every gate are all that blocks a card, it lists them as
+  `acceptable`, by the sha256 of their patches. A lock on such a card names
+  exactly those in `accepted`, says `why`, and has every test file in
+  `opened`, whatever the risk. No other lock may name any.
 - **Nobody attacks their own side's spec** (issue #344). Only the desk records
   a lock assistant's attack, on the spec it names at that spec's hash, and
   never one by the agent that drafted the spec, by an agent acting for the

@@ -142,8 +142,10 @@ type FakeCheck struct {
 	// Attack is the attack the fake came from, if a lock assistant wrote
 	// it.
 	Attack string `json:"attack,omitempty"`
-	// Patch is the fake's sha256.
-	Patch string `json:"patch"`
+	// Patch is the fake's sha256, and ChangeID what it changes, however
+	// its patch was written.
+	Patch    string `json:"patch"`
+	ChangeID string `json:"changeId,omitempty"`
 	// Caught is true when a test caught the fake. Untested is true when no
 	// test had a say: a gate refused the fake before any ran, or it doesn't
 	// build with the locked tests. A fake that is neither passes every
@@ -153,6 +155,26 @@ type FakeCheck struct {
 	// Gate is the first gate the fake failed, and Detail why.
 	Gate   string `json:"gate,omitempty"`
 	Detail string `json:"detail,omitempty"`
+}
+
+// Acceptable are the fakes that passed every gate, when nothing else blocks
+// the lock: a person may lock the spec all the same, by accepting each of
+// them and saying why. It is empty for a card that can be locked, and for
+// one that something else blocks, such as a must-pass test that passes on
+// the base.
+func (c *Card) Acceptable() []FakeCheck {
+	var out []FakeCheck
+	for _, f := range c.Findings {
+		if f.Blocks && f.Kind != FindFakePasses {
+			return nil
+		}
+	}
+	for _, f := range c.Fakes {
+		if !f.Caught && !f.Untested {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Finding is something the spec checks found, with a suggested fix.
@@ -672,7 +694,7 @@ func mapClauses(clauses []Clause, tests []BaseTest) ([]ClauseCheck, []Finding) {
 // the tests; one that only tests outside mustPass caught got past the
 // task's own tests.
 func (f Fake) Judge(v *Verdict) (FakeCheck, *Finding) {
-	fc := FakeCheck{Name: f.Name, Attack: f.Attack, Patch: v.Patch.SHA256, Caught: !v.Passed}
+	fc := FakeCheck{Name: f.Name, Attack: f.Attack, Patch: v.Patch.SHA256, ChangeID: v.Patch.ChangeID, Caught: !v.Passed}
 	untested := func(why, fix string) (FakeCheck, *Finding) {
 		fc.Caught, fc.Untested = false, true
 		return fc, &Finding{Kind: FindFakeUntested, Subject: f.Label(), Detail: fmt.Sprintf("Fake %s %s", f.Label(), why), Fix: fix}
