@@ -163,8 +163,8 @@ func turnedDownLines(ts desk.TaskStatus) []string {
 			switch {
 			case r.Commit != "":
 				who = "reverted in " + r.Commit[:min(len(r.Commit), 12)]
-			case r.ConflictsWith != "" && ts.State == desk.StateVerified:
-				continue // whoever finished the task has seen to it
+			case r.ConflictsWith != "" && a.Handin != ts.StartsFrom:
+				continue // something came of it since
 			case r.ConflictsWith != "":
 				who = "stopped merging"
 			}
