@@ -8,6 +8,7 @@ package faults
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -320,32 +321,69 @@ func (c *Cluster) StreamLeader(ctx context.Context, js jetstream.JetStream, stre
 	return c.Index(info.Cluster.Leader)
 }
 
-// WaitHealthy waits until stream has a leader and every replica is current,
-// so final checks read a settled log.
+// WaitHealthy waits until stream has a leader, every node has a current
+// replica of it, and a client of any node gets an answer when it reads from
+// the stream.
 func (c *Cluster) WaitHealthy(js jetstream.JetStream, stream string, timeout time.Duration) {
 	c.t.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		s, err := js.Stream(ctx, stream)
-		cancel()
+		err := c.unhealthy(js, stream)
 		if err == nil {
-			info := s.CachedInfo()
-			ok := info.Cluster != nil && info.Cluster.Leader != "" && len(info.Cluster.Replicas) == len(c.nodes)-1
-			if ok {
-				for _, r := range info.Cluster.Replicas {
-					ok = ok && r.Current && !r.Offline
-				}
-			}
-			if ok {
-				return
-			}
+			return
 		}
 		if time.Now().After(deadline) {
 			c.t.Fatalf("stream %s not healthy after %s: %v", stream, timeout, err)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// unhealthy says what WaitHealthy still waits for, nil when it is nothing.
+func (c *Cluster) unhealthy(js jetstream.JetStream, stream string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	s, err := js.Stream(ctx, stream)
+	if err != nil {
+		return err
+	}
+	info := s.CachedInfo()
+	if info.Cluster == nil || info.Cluster.Leader == "" {
+		return errors.New("it has no leader")
+	}
+	if n := len(info.Cluster.Replicas) + 1; n != len(c.nodes) {
+		return fmt.Errorf("%d of %d nodes have a replica", n, len(c.nodes))
+	}
+	for _, r := range info.Cluster.Replicas {
+		if !r.Current || r.Offline {
+			return fmt.Errorf("the replica on %s: current %t, offline %t", r.Name, r.Current, r.Offline)
+		}
+	}
+	if !info.Config.AllowDirect {
+		return nil
+	}
+	return c.unanswered(stream)
+}
+
+// unanswered names a node whose clients get no answer when they read from
+// stream, nil when there is none. A stream reports a leader and current
+// replicas a moment before anyone answers reads of it. For the first two
+// seconds only its leader does, so until then a node that lacks the
+// connection to the leader's node refuses reads with "no responders".
+func (c *Cluster) unanswered(stream string) error {
+	for i, n := range c.nodes {
+		nc, err := nats.Connect("nats://"+c.Addr(i), nats.Timeout(time.Second))
+		if err != nil {
+			return fmt.Errorf("%s: %w", n.name, err)
+		}
+		// Any subject will do: that it has no message is an answer too.
+		_, err = nc.Request(jetstream.DefaultAPIPrefix+"DIRECT.GET."+stream+".any", nil, time.Second)
+		nc.Close()
+		if err != nil {
+			return fmt.Errorf("a read at %s: %w", n.name, err)
+		}
+	}
+	return nil
 }
 
 // StepDown asks stream's leader to hand over to another replica.
