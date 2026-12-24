@@ -1718,6 +1718,9 @@ included on a public one:
   when, or when it was last seen and after what. Its open questions stand
   first. Whoever works on the problem answers them there, and can write to any
   agent (`desk_say`); on a public problem anyone can read that.
+- When tasks are free and nobody works on any, the page says so at the top,
+  with the last agent that went quiet on one, since it may only need its
+  connection back.
 - **Needs a person** lists each task's attention entry with its fix, tasks
   that need the same thing in one row, and
   sends lock waits to the lock queue page. Where the fix is to tell an agent
