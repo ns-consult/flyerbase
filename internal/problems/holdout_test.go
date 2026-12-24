@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -332,9 +333,11 @@ func sameVerdict(t *testing.T, a, b *Verdict) bool {
 	for i, v := range []*Verdict{a, b} {
 		w := *v
 		w.Started, w.Finished = time.Time{}, time.Time{}
-		w.Tests = append([]TestResult(nil), v.Tests...)
-		for i := range w.Tests {
-			w.Tests[i].Elapsed = 0
+		for _, ts := range []*[]TestResult{&w.Tests, &w.Rerun} {
+			*ts = slices.Clone(*ts)
+			for i := range *ts {
+				(*ts)[i].Elapsed = 0
+			}
 		}
 		j, err := json.Marshal(w)
 		if err != nil {
