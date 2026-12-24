@@ -2297,6 +2297,9 @@ included on a public one:
   should be true once it is done, in their own words (`desk_add`). The task's panel
   keeps those words under **What was asked for**, and so do its card on the lock
   queue page and on the release page.
+- They can also take a task off the board in its panel, and put it back
+  (`desk_close`). Before the second press, the page says who loses the task and that
+  its pull requests stay open. Work that is on the main branch has no such button.
 - A task that passed and only waits for its merge is drawn as finished work, with
   a tick, not as something that went wrong.
 - **Needs a person** lists each task's attention entry with its fix, tasks

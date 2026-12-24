@@ -24,7 +24,7 @@ const cards = new Map();
 // The states, in the feed's order of precedence, with what people call them.
 const states = [
   ["merged", "Merged"], ["verified", "Verified"], ["checking", "Being checked"], ["leased", "Being worked"],
-  ["open", "Open"], ["waiting-for-lock", "Waiting for a lock"], ["closed", "Closed"],
+  ["open", "Open"], ["waiting-for-lock", "Waiting for a lock"], ["closed", "Off the board"],
 ];
 const stateName = Object.fromEntries(states);
 const reasonText = {
@@ -106,7 +106,7 @@ function idleBox(s) {
 }
 
 function summary(s) {
-  const c = s.counts || {}, total = s.tasks.length;
+  const c = s.counts || {}, off = s.tasks.filter((t) => t.state === "closed").length, total = s.tasks.length - off;
   const done = (c.verified || 0) + (c.merged || 0);
   const parts = [`${done} of ${total} done or verified.`];
   if (c.leased) parts.push(`${c.leased} being worked.`);
@@ -117,6 +117,7 @@ function summary(s) {
   if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for ${s.lockAfterAttacks ? "attacks on their tests" : "their tests to be locked"}.`);
   if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new task is handed out.");
   const draft = s.tasks.filter((t) => stateOf(t) === "to-draft").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
+  if (off) parts.push(`${off} taken off the board.`);
   const merge = s.tasks.filter(toMerge).length;
   if (merge) parts.push(`${merge} passed and wait${merge === 1 ? "s" : ""} for a person to merge ${merge === 1 ? "it" : "them"}.`);
   if (draft) parts.push(`For ${draft === total ? "all of them" : draft + " of them"}, the planner writes better tests first.`);
@@ -251,7 +252,7 @@ function mapBox(s) {
     seen.set(t.task, st);
   }
   return el("section", { class: "areas", "aria-label": "Tasks by area" }, [...by.entries()].map(([area, ts]) => el("div", { class: "area" },
-    el("h3", { text: `${area} · ${ts.filter((t) => t.state === "verified" || t.state === "merged").length} of ${ts.length}` }),
+    el("h3", { text: `${area} · ${ts.filter((t) => t.state === "verified" || t.state === "merged").length} of ${ts.filter((t) => t.state !== "closed").length}` }),
     el("div", { class: "tiles" }, ts.map((t) => {
       const st = stateOf(t);
       return el("button", { type: "button", class: `tile s-${st}${fresh.has(t.task) ? " pop" : ""}${picked === t.task ? " on" : ""}`,
@@ -285,7 +286,7 @@ function moveText(m, t) {
     case "merged": return m.released ? `${title} went out in a release` : status && status.branch ? `${title} is on ${status.branch}, and waits for a release` : `${title} was merged`;
     // A newer version of its tests moves it within the same state.
     case "waiting-for-lock": return m.again ? `${title} has a new version of its tests` : `The tests for ${title} wait for a lock`;
-    case "closed": return `${title} was closed`;
+    case "closed": return by ? `${by} took ${title} off the board` : `${title} was taken off the board`;
     case "open": if ((m.from === "verified" || m.from === "merged") && by) return reopened(m, title, t, by);
       if (m.from === "waiting-for-lock" && m.by && m.by.holder === "rules") return `${by} locked the tests for ${title}, so agents can take it`;
       return m.from === "waiting-for-lock" ? `The tests for ${title} are locked, so agents can take it` : `${title} is open again`;
@@ -548,6 +549,7 @@ function panel(s) {
       el("div", { class: "muted", text: `since ${ago(h.since)} · lease ends ${until(h.expiresAt)} unless it checks in · must finish ${until(h.holdEndsAt)}` })) : null,
     el("h3", { text: "Tries" }),
     (t.attempts || []).length ? (t.attempts || []).map((a, i) => attemptRow(a, i + 1, t)) : el("p", { class: "muted", text: "No tries yet." }),
+    closeBox(t),
     t.spec ? el("p", { class: "muted mono", text: "Spec " + t.spec }) : null);
 }
 
@@ -575,7 +577,7 @@ function draw() {
   const rl = document.getElementById("torelease");
   if (rl && problem) rl.href = "../release/?problem=" + encodeURIComponent(problem);
   const main = document.getElementById("main");
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; adding = null; added = null; seen.clear(); load().then(() => { render(); followFeed(); checkFile(); }); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; adding = null; added = null; closing = null; seen.clear(); load().then(() => { render(); followFeed(); checkFile(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const s = status;
   main.replaceChildren(...[
