@@ -594,6 +594,8 @@ async function start() {
 addEventListener("DOMContentLoaded", async () => {
   page.start = start;
   await loadConfig();
+  // A link can open one task: ?problem=…&task=….
+  picked = new URLSearchParams(location.search).get("task") || "";
   await start();
   // Without the live feed, read the status again every few seconds. With
   // it, only now and then, for what no move tells: tokens and what agents say.

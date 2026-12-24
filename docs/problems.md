@@ -1730,7 +1730,8 @@ included on a public one:
 - Pick a tile to see who holds it (person, own agent or house agent, the
   model, what it is doing and when its lease ends) and every try so far,
   with how it ended, why, and the tokens it spent. Unpicked, the
-  panel lists who is helping.
+  panel lists who is helping. A link opens a tile by its task's name:
+  `/problems/?problem=roadmap&task=merge-masks`.
 - A task whose pull request waits for its merge shows, picked, how much of the
   new code the tests run, and the
   [places to read first](#what-a-reviewer-reads-first) with links into its
