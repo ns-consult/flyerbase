@@ -147,6 +147,19 @@ func (f fixture) write(t *testing.T, who, method, path string, body any) uint64 
 	return uint64(out["version"].(float64))
 }
 
+// caughtUp waits until the projection has every write so far, so that the
+// next listener's snapshot shows them.
+func (f fixture) caughtUp(t *testing.T) {
+	t.Helper()
+	head, err := f.gw.API.Log.Head(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.gw.API.Store.WaitFor(t.Context(), head, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type sseEvent struct {
 	id   string
 	kind string
@@ -248,7 +261,7 @@ func TestQueryListener(t *testing.T) {
 	f.write(t, "alice", "POST", "posts/a1", doc("alice", false))
 	v := f.write(t, "bob", "POST", "posts/b0", doc("bob", true))
 	// Make sure the snapshot sees both.
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 
 	q := url.Values{"query": {`{"collection":"posts","limit":10}`}}.Encode()
 	s := f.listen(t, "alice", q, "")
@@ -294,7 +307,7 @@ func TestQueryListener(t *testing.T) {
 
 	// A filtered query: only changes that match it.
 	fq := url.Values{"query": {`{"collection":"posts","limit":10,"where":[{"field":"owner","op":"==","value":"bob"}]}`}}.Encode()
-	time.Sleep(200 * time.Millisecond) // let the projection catch up
+	f.caughtUp(t)
 	b := f.listen(t, "alice", fq, "")
 	if ev := b.next(t); ev.kind != "snapshot" || len(ev.data["documents"].([]any)) != 2 {
 		t.Fatalf("%+v", ev)
@@ -320,7 +333,7 @@ func TestDocListener(t *testing.T) {
 	s.quiet(t)
 
 	// bob cannot get alice's private draft: the snapshot is refused.
-	time.Sleep(100 * time.Millisecond)
+	f.caughtUp(t)
 	if b := f.listen(t, "bob", "doc=posts/a1", ""); b.status != 403 {
 		t.Fatalf("status %d", b.status)
 	}
@@ -391,7 +404,7 @@ func TestLimitWindow(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		f.write(t, "alice", "POST", fmt.Sprintf("posts/a%d", i), numbered("alice", i))
 	}
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 	q := url.Values{"query": {`{"collection":"posts","limit":3,"where":[{"field":"owner","op":"==","value":"alice"}],"orderBy":[{"field":"title"}]}`}}.Encode()
 	s := f.listen(t, "alice", q, "")
 	if s.status != 200 {
@@ -435,7 +448,7 @@ func TestRulesChangeKeepsListener(t *testing.T) {
 	f := setup(t)
 	f.write(t, "alice", "POST", "posts/a1", doc("alice", false))
 	f.write(t, "bob", "POST", "posts/b1", doc("bob", true))
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 	q := url.Values{"query": {`{"collection":"posts","limit":10}`}}.Encode()
 	s := f.listen(t, "alice", q, "")
 	if got := paths(t, s.next(t)); len(got) != 2 {
@@ -505,7 +518,7 @@ func TestLiveRolesReauthorizeListeners(t *testing.T) {
 	f := setup(t)
 	f.users.set("mod", caller.LiveUser{Roles: []string{"admin"}})
 	f.write(t, "bob", "POST", "posts/b1", map[string]any{"owner": "bob", "visibility": "private", "published": false, "readers": []any{}, "title": "t"})
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 	q := url.Values{"query": {`{"collection":"posts","limit":10}`}}.Encode()
 	s := f.listen(t, "mod", q, "")
 	if got := paths(t, s.next(t)); len(got) != 1 {
@@ -552,7 +565,7 @@ func (h *flushHook) Flush() {
 func TestLiveRolesChangeWhileOpening(t *testing.T) {
 	f := setup(t)
 	f.write(t, "bob", "POST", "posts/b1", map[string]any{"owner": "bob", "visibility": "private", "published": false, "readers": []any{}, "title": "t"})
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 	q := url.Values{"query": {`{"collection":"posts","limit":10}`}}.Encode()
 	admin, none := caller.LiveUser{Roles: []string{"admin"}}, caller.LiveUser{}
 	hookLookup := func(fn func()) {
@@ -612,7 +625,7 @@ func TestOrAndDocumentIDListener(t *testing.T) {
 	f := setup(t)
 	f.write(t, "alice", "POST", "posts/a1", doc("alice", true))
 	f.write(t, "bob", "POST", "posts/b1", doc("bob", true))
-	time.Sleep(200 * time.Millisecond)
+	f.caughtUp(t)
 	q := url.Values{"query": {`{"collection":"posts","limit":10,"where":[{"or":[` +
 		`{"field":"owner","op":"==","value":"alice"},{"field":"__name__","op":"in","value":["b2","posts/b3"]}]}]}`}}.Encode()
 	s := f.listen(t, "alice", q, "")
