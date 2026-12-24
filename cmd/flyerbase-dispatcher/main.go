@@ -23,6 +23,7 @@ import (
 
 	flagsets "github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
 	"github.com/ns-consult/flyerbase/internal/schedule"
@@ -58,7 +59,7 @@ func run() error {
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 
-	nc, err := nats.Connect(*natsURL, nats.Name("flyerbase-dispatcher"), nats.MaxReconnects(-1))
+	nc, err := natsconn.Connect(*natsURL, nats.Name("flyerbase-dispatcher"), nats.MaxReconnects(-1))
 	if err != nil {
 		return fmt.Errorf("nats: %w", err)
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/dispatch"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/repair"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -113,7 +114,7 @@ func repairCmd(args []string, stdout io.Writer) error {
 			AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
 		r.ArchivePrefix = *archivePrefix
 	} else {
-		nc, err := nats.Connect(*natsURL)
+		nc, err := natsconn.Connect(*natsURL)
 		if err != nil {
 			return fmt.Errorf("nats: %w", err)
 		}

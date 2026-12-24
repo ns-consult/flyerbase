@@ -16,6 +16,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/event"
 	"github.com/ns-consult/flyerbase/internal/hosting"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/storage"
 )
 
@@ -83,7 +84,7 @@ func hostingCmd(args []string, stdout io.Writer, blobs hosting.Blobs) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	nc, err := nats.Connect(*natsURL)
+	nc, err := natsconn.Connect(*natsURL)
 	if err != nil {
 		return fmt.Errorf("nats: %w", err)
 	}

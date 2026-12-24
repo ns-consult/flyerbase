@@ -21,6 +21,7 @@ import (
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
@@ -149,7 +150,7 @@ func (o *options) runtimes(ctx context.Context, custom Custom, js jetstream.JetS
 }
 
 func connect(url string) (*nats.Conn, jetstream.JetStream, error) {
-	nc, err := nats.Connect(url, nats.MaxReconnects(-1))
+	nc, err := natsconn.Connect(url, nats.MaxReconnects(-1))
 	if err != nil {
 		return nil, nil, err
 	}

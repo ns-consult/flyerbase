@@ -77,6 +77,13 @@ fi
 if render -f "$ROOT/hack/e2e/values.yaml" --set console.enabled=false | grep -qF 'name: flyerbase-console'; then
   echo "console rendered while off" >&2; exit 1
 fi
+echo "-- NATS account"
+NK=$(render -f "$ROOT/hack/e2e/values.yaml" --set nats.nkeySecret=flyerbase-nats)
+check <<<"$NK"
+# Every container that connects to NATS must sign in, or it can't start there.
+[ "$(grep -cF -- '- -nats=' <<<"$NK")" = "$(grep -cF 'name: FLYERBASE_NATS_NKEY' <<<"$NK")" ] ||
+  { echo "a service gets -nats without the env's nkey" >&2; exit 1; }
+if render -f "$ROOT/hack/e2e/values.yaml" | grep -qF FLYERBASE_NATS_NKEY; then echo "nkey rendered without nats.nkeySecret" >&2; exit 1; fi
 echo "-- shares"
 SH=$(render -f "$ROOT/hack/e2e/values.yaml" --set data.types.products=Product \
   --set 'shares[0].name=catalog' --set 'shares[0].collection=products' --set 'shares[0].when=resource.published' \

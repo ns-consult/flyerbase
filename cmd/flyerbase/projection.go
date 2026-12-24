@@ -17,6 +17,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/commitlog"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -83,7 +84,7 @@ func projectionCmd(args []string) error {
 		return fmt.Errorf("postgres: %w", err)
 	}
 	defer pool.Close()
-	nc, err := nats.Connect(*natsURL)
+	nc, err := natsconn.Connect(*natsURL)
 	if err != nil {
 		return fmt.Errorf("nats: %w", err)
 	}

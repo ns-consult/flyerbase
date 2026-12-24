@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/ns-consult/flyerbase/internal/firestoreapi"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 )
 
 func main() {
@@ -48,7 +49,7 @@ func run() error {
 	defer stop()
 	var txns firestoreapi.TxnStore
 	if *natsURL != "" {
-		nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
+		nc, err := natsconn.Connect(*natsURL, nats.MaxReconnects(-1))
 		if err != nil {
 			return err
 		}

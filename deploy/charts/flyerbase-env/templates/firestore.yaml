@@ -99,6 +99,7 @@ spec:
                   fieldPath: status.podIP
             {{- end }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-firestore") .) | trim | nindent 12 }}
+            {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
             - name: grpc
               containerPort: 8091

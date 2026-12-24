@@ -15,6 +15,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rules"
 	"github.com/ns-consult/flyerbase/internal/storage"
 )
@@ -85,7 +86,7 @@ func storageCmd(args []string, stdout io.Writer, blobs storage.Blobs, js jetstre
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
 	defer cancel()
 	if js == nil {
-		nc, err := nats.Connect(*natsURL)
+		nc, err := natsconn.Connect(*natsURL)
 		if err != nil {
 			return fmt.Errorf("nats: %w", err)
 		}

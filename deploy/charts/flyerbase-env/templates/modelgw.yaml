@@ -98,6 +98,7 @@ spec:
             {{- end }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-modelgw") .) | trim | nindent 12 }}
+            {{- include "fb.natsEnv" . | trim | nindent 12 }}
           {{- with .Values.modelgw.credentialsSecret }}
           envFrom:
             - secretRef:

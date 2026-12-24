@@ -94,6 +94,7 @@ spec:
                   key: uri
             {{- end }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-rules") .) | trim | nindent 12 }}
+            {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
             - name: http
               containerPort: 8181

@@ -74,6 +74,18 @@ securityContext:
   value: {{ .name }}
 {{- end -}}
 
+{{/* The nkey that signs this env's services in to its own NATS account
+(ADR-0022). Goes in the env of every container that gets -nats. */}}
+{{- define "fb.natsEnv" -}}
+{{- with .Values.nats.nkeySecret }}
+- name: FLYERBASE_NATS_NKEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: seed
+{{- end }}
+{{- end -}}
+
 {{- define "fb.pgSecret" -}}
 {{- if .Values.postgres.create -}}
 {{ .Release.Name }}-pg-app

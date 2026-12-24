@@ -49,6 +49,7 @@ spec:
             {{- end }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-dispatcher") .) | trim | nindent 12 }}
+            {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080
