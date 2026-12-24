@@ -417,23 +417,25 @@ func TestWorkerRun(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	// round waits until it has gone round once more since spec's card was
-	// written. It lists the hand-ins first of all, so it finds one made after
-	// that card only the next time.
-	round := func(spec, handin string) {
+	// round waits until it has looked for merged and reverted work once
+	// more since spec's card was written. It lists the hand-ins first, so it
+	// finds one that comes after another's verdict only once it has.
+	round := func(spec string, handins ...string) {
 		t.Helper()
 		wait("card on "+spec, func() bool { return len(w.cardsOn(spec)) == 1 })
-		w.handin(bob, handin, "t2", "a spec nobody wrote", pr(1), 20)
-		wait("verdict on "+handin, judged(handin))
+		for _, h := range handins {
+			w.handin(bob, h, "t2", "a spec nobody wrote", pr(1), 20)
+			wait("verdict on "+h, judged(h))
+		}
 	}
 	wait("verdict on h1", judged("h1"))
-	round("s2", "n1")
+	round("s2", "n1", "n2")
 	squash(t, w.remote, 1)
 	w.statusIs("t1", "done")
 	git(t, w.remote, "revert", "--no-edit", "HEAD")
 	w.spec("t2", "s3", specBody("t2", "")+"# again\n")
 	w.attack(reviewer, "s3", map[string]string{"plus-one": wrongDouble})
-	round("s3", "n2")
+	round("s3", "n3", "n4")
 	if s := w.get("tasks/t1")["status"]; s != "done" {
 		t.Fatalf("t1 is %v right after the revert: it looks for one every time round", s)
 	}
@@ -441,6 +443,51 @@ func TestWorkerRun(t *testing.T) {
 	w.statusIs("t1", "open")
 	cancel()
 	<-done
+}
+
+// While the checker is on a card, a hand-in comes in and another's work
+// merges. Both go before the next card.
+func TestHandinsGoBetweenCards(t *testing.T) {
+	w, s := cardsWorld(t)
+	for n, id := range []string{"t3", "t4"} {
+		w.write(olivia, create("tasks/"+id, map[string]any{"problem": "p1", "title": "Double, as " + id, "contentHash": sha(id),
+			"status": "open", "createdAt": w.stamp(6 + n)}))
+	}
+	w.spec("t3", "s3", specBody("t3", ""))
+	w.spec("t4", "s4", specBody("t4", ""))
+	w.lock("t4", "s4", specBody("t4", ""))
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	w.attack(reviewer, "s3", map[string]string{"plus-one": wrongDouble})
+	pullRequest(t, w.remote, 1, rightDouble)
+	pullRequest(t, w.remote, 2, rightDouble)
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	saw := map[string][]string{}
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		id := j.Spec.Metadata.Name
+		if id == "t2" {
+			w.handin(alice, "h2", "t4", specBody("t4", ""), pr(2), 20)
+			squash(t, w.remote, 1)
+		}
+		for _, p := range []string{"verdicts/h1", "verdicts/h2"} {
+			if _, err := w.reader.Get(context.Background(), p); err == nil {
+				saw[id] = append(saw[id], p)
+			}
+		}
+		saw[id] = append(saw[id], "t1 "+str(w.get("tasks/t1"), "status"))
+		if id == "t3" {
+			stop()
+		}
+		return madeUp(j), nil
+	}
+	w.worker.Grace = time.Minute
+	w.worker.Run(ctx, time.Hour)
+	want := map[string][]string{"t2": {"verdicts/h1", "t1 open"}, "t3": {"verdicts/h1", "verdicts/h2", "t1 done"}}
+	if !maps.EqualFunc(saw, want, slices.Equal) {
+		t.Fatalf("when it checked each spec, there were %v, want %v", saw, want)
+	}
 }
 
 // A checker that is told to stop finishes the check it is on, records what

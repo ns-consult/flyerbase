@@ -166,18 +166,18 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 	return recorded, nil
 }
 
-// Run checks hand-ins, writes the lock cards specs wait for and marks the
-// tasks whose work has merged, every interval until ctx ends and the check
-// it is on then is done, or Grace is over. Now and then it also looks for
-// merged work that was reverted.
+// Run checks hand-ins, marks the tasks whose work has merged and writes the
+// lock cards specs wait for, every interval until ctx ends and the check it
+// is on then is done, or Grace is over. Now and then it also looks for
+// merged work that was reverted. A card takes minutes and a hand-in's check
+// much less, so before the next card come the hand-ins and merges that
+// didn't wait for this one: agents don't stand still while a whole
+// roadmap's specs wait for their cards.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
 	var looked time.Time
-	for {
+	handins := func() {
 		if n, err := w.Once(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", n)
-		}
-		if n, err := w.Cards(ctx); err != nil && ctx.Err() == nil {
-			w.log().WarnContext(ctx, "writing lock cards", "err", err, "written", n)
 		}
 		if n, err := w.Merged(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "looking for merged pull requests", "err", err, "marked", n)
@@ -187,6 +187,12 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 			if n, err := w.Reverted(ctx); err != nil && ctx.Err() == nil {
 				w.log().WarnContext(ctx, "looking for reverted work", "err", err, "found", n)
 			}
+		}
+	}
+	for {
+		handins()
+		if n, err := w.cards(ctx, handins); err != nil && ctx.Err() == nil {
+			w.log().WarnContext(ctx, "writing lock cards", "err", err, "written", n)
 		}
 		select {
 		case <-ctx.Done():
@@ -204,7 +210,11 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 // checked. A spec whose check couldn't run is logged and tried again
 // later, as a hand-in is; the error is the first problem that couldn't be
 // read at all. One that stops waiting for its card gets none.
-func (w *Worker) Cards(ctx context.Context) (int, error) {
+func (w *Worker) Cards(ctx context.Context) (int, error) { return w.cards(ctx, func() {}) }
+
+// cards is Cards, and calls after once it is through with a spec, before it
+// looks at what waits then.
+func (w *Worker) cards(ctx context.Context, after func()) (int, error) {
 	if w.Specs == nil {
 		return 0, nil
 	}
@@ -244,6 +254,7 @@ func (w *Worker) Cards(ctx context.Context) (int, error) {
 			default:
 				w.done(cw.Spec.Path)
 			}
+			after()
 		}
 	}
 	return written, nil
