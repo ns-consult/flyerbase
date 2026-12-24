@@ -98,8 +98,12 @@ func (b board) pauseOpen(ctx context.Context, env Env, ids []string) {
 	b.setStatus(ctx, env, ids, BoardOpen, BoardPaused)
 }
 
-// setStatus moves each task among ids that is in status from to to.
+// setStatus moves each task among ids that is in status from to to. It goes
+// by the tasks' state in the log: a plain read may still show the task whose
+// rejection stalled the goal as done, and one just given back as claimed,
+// and they would be left open (#414).
 func (b board) setStatus(ctx context.Context, env Env, ids []string, from, to string) {
+	b.strong = true
 	for _, id := range ids {
 		for attempt := 1; attempt <= claimAttempts; attempt++ {
 			p, t, version, err := b.task(ctx, env, id)
