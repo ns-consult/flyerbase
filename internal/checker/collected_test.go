@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -226,7 +227,17 @@ func TestCheckerFollowsTheBranch(t *testing.T) {
 	if got := w.live("t3"); got != "merged open checker" {
 		t.Fatalf("t3 is %q in the live feed", got)
 	}
+	// The branch has it all the same until it is built anew, so nobody starts there.
+	w.branchHas("ht4 ht3")
 	w.merged(0)
+	w.write(olivia, update("tasks/t3", map[string]any{"status": "done"}))
+	w.merged(0)
+	w.tasksAre("released done done")
+	w.write(olivia, update("tasks/t3", map[string]any{"status": "open"}))
+	w.build("ht4")
+	w.merged(0)
+	w.tasksAre("released open done")
+	w.branchHas("ht4")
 	if len(w.worker.later) != 0 {
 		t.Fatalf("still waiting on %v", w.worker.later)
 	}
@@ -330,12 +341,14 @@ func TestCheckerFollowsEachRelease(t *testing.T) {
 	for way, c := range map[string]struct {
 		commits []string // of t2 and t3
 		revert  []string // of all that it brought
-		after   string   // what the tasks are then
+		blames  bool     // whether that says of each that it was at fault
+		no      string   // one that a person turns down after that
 		on      string   // what goes on the branch again
+		then    string   // and what the tasks are then
 	}{
-		"merge":  {[]string{"main^2~1", "main^2"}, []string{"-m", "1", "HEAD"}, "open open done", "ht2 ht3 ht4"},
-		"squash": {[]string{"main", "main"}, []string{"HEAD"}, "open open done", "ht2 ht3 ht4"},
-		"rebase": {[]string{"main~1", "main"}, []string{"HEAD", "HEAD~1"}, "open open done", "ht4"},
+		"merge":  {commits: []string{"main^2~1", "main^2"}, revert: []string{"-m", "1", "HEAD"}, on: "ht2 ht3 ht4", then: "done done done"},
+		"squash": {commits: []string{"main", "main"}, revert: []string{"HEAD"}, no: "ht2", on: "ht3 ht4", then: "open done done"},
+		"rebase": {commits: []string{"main~1", "main"}, revert: []string{"HEAD", "HEAD~1"}, blames: true, on: "ht4", then: "open open done"},
 	} {
 		t.Run(way, func(t *testing.T) {
 			t.Parallel()
@@ -360,20 +373,30 @@ func TestCheckerFollowsEachRelease(t *testing.T) {
 			w.merged(0)
 			revert(t, w.remote, c.revert...)
 			w.merged(2)
-			w.tasksAre(c.after)
-			if way == "rebase" {
+			w.tasksAre("open open done")
+			if c.blames { // the branch has them until it is built anew
+				w.branchHas("ht4 ht2 ht3")
 				for i, id := range []string{"ht2", "ht3"} {
 					if got, want := w.get("rejections/" + id)["commit"], git(t, w.remote, "rev-parse", fmt.Sprintf("main~%d", i)); got != want {
 						t.Errorf("%s was reverted with %v, want %s", id, got, want)
 					}
 				}
-			} else {
+			} else { // what counts goes back on by itself
+				w.branchHas("ht4")
 				w.missing("rejections/ht2")
 				w.missing("rejections/ht3")
 			}
+			if c.no != "" {
+				task := strings.TrimPrefix(c.no, "h")
+				w.write(olivia, create("rejections/"+c.no, map[string]any{"problem": "p1", "task": task, "handin": c.no,
+					"specHash": sha(specBody(task, "")), "by": "olivia", "reason": "it only suits the tests", "createdAt": w.stamp(0)}))
+				w.merged(0)
+				w.branchHas("ht4 " + c.no) // so nobody starts from it either
+			}
 			w.build(c.on)
-			w.merged(len(strings.Fields(c.on)) - 1)
-			w.tasksAre(strings.TrimSpace(strings.Repeat(map[bool]string{true: "open ", false: "done "}[way == "rebase"], 2)) + " done")
+			w.merged(strings.Count(c.then, "done") - 1)
+			w.tasksAre(c.then)
+			w.branchHas(c.on)
 		})
 	}
 }
@@ -561,6 +584,51 @@ func TestCheckerFollowsTheRest(t *testing.T) {
 	if got := w.get("tasks/t2")["title"]; got != "Double, renamed again" {
 		t.Fatalf("t2 is now %q", got)
 	}
+}
+
+// Work that the main branch took back is on the branch until that is built anew.
+// Where the checker can't tell which it is, what it wrote down before stays, so that
+// nobody starts from that work. A branch that isn't there has none.
+func TestCheckerCantTellWhatIsStillThere(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, nil)
+	var log strings.Builder
+	w.worker.Log = slog.New(slog.NewTextHandler(&log, nil))
+	w.collects()
+	w.work(2, "calc/double.go", rightDouble)
+	w.build("ht2")
+	w.merged(1)
+	w.release("squash", "ht2")
+	w.merged(1)
+	w.build("")
+	w.merged(0)
+	revert(t, w.remote, "HEAD")
+	w.merged(1)
+	w.tasksAre("open")
+
+	still := func(times int) {
+		t.Helper()
+		w.merged(0)
+		w.branchHas("ht2")
+		if n := strings.Count(log.String(), "can't tell whether reverted work is still on the branch"); n != times {
+			t.Fatalf("it said so %d times, want %d:\n%s", n, times, log.String())
+		}
+	}
+	still(0)
+	line, err := beta.State{Problem: "p1", Into: strings.Repeat("1", 40)}.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.says("", line)
+	still(1)
+	w.worker.failed("tasks/t2")
+	still(1) // it looks at t2 again when that is due
+	w.advance(time.Hour)
+	still(2)
+
+	git(t, w.remote, "update-ref", "-d", "refs/heads/beta")
+	w.merged(0)
+	w.missing("branches/p1")
 }
 
 // Without a way to the repository or the Data API nothing moves, and the error says

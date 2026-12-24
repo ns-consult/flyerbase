@@ -16,6 +16,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // commit makes an empty commit with the message on the remote's main.
@@ -399,10 +400,12 @@ func (w *world) passedOn(who caller.Claims, id, task string, n int, on string) {
 	w.t.Helper()
 	body := specBody(task, "")
 	w.handin(who, id, task, body, pr(n), 10+n)
-	w.write(checkerToken, create("verdicts/"+id, map[string]any{"problem": "p1", "task": task, "handin": id,
-		"specHash": sha(body), "outcome": "pass", "author": who.Sub, "base": git(w.t, w.remote, "rev-parse", on),
-		"head": git(w.t, w.remote, "rev-parse", fmt.Sprintf("refs/pull/%d/head", n)), "createdAt": w.stamp(10 + n)}),
-		update("handins/"+id, map[string]any{"verified": true}))
+	v := map[string]any{"problem": "p1", "task": task, "handin": id, "specHash": sha(body), "outcome": "pass", "author": who.Sub, "createdAt": w.stamp(10 + n)}
+	if err := verdictFields(v, &problems.Verdict{Problem: "p1", Task: task, Passed: true, Base: git(w.t, w.remote, "rev-parse", on),
+		Head: git(w.t, w.remote, "rev-parse", fmt.Sprintf("refs/pull/%d/head", n)), Runner: problems.Runner{Kind: "local"}}); err != nil {
+		w.t.Fatal(err)
+	}
+	w.write(checkerToken, create("verdicts/"+id, v), update("handins/"+id, map[string]any{"verified": true}))
 }
 
 // Once a hand-in that passed has merged, the checker marks its task done.

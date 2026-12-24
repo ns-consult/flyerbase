@@ -273,11 +273,14 @@ type deskCLI struct {
 }
 
 func deskCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	d := &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, sleep: sleepFor, getenv: os.Getenv,
+	return newDeskCLI(stdin, stdout, stderr).run(args)
+}
+
+func newDeskCLI(stdin io.Reader, stdout, stderr io.Writer) *deskCLI {
+	return &deskCLI{stdin: stdin, stdout: stdout, stderr: stderr, transport: http.DefaultTransport, now: time.Now, sleep: sleepFor, getenv: os.Getenv,
 		interrupted: func() (context.Context, context.CancelFunc) {
 			return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		}}
-	return d.run(args)
 }
 
 func (d *deskCLI) run(args []string) error {

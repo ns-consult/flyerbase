@@ -55,6 +55,8 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 			out.Branch, out.Changes = "beta", []desk.Change{bare}
 		case "reviewed":
 			out.Changes = []desk.Change{bare, bare}
+		case "kept":
+			out = w.kept
 		}
 		return nil, out, nil
 	})

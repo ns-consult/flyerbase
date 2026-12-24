@@ -116,6 +116,9 @@ func (s State) check() error {
 	return nil
 }
 
+// Check says whether the change names a task, a hand-in and a commit.
+func (c Change) Check() error { return c.check(map[string]bool{}) }
+
 func (c Change) check(seen map[string]bool) error {
 	switch {
 	case !nameRE.MatchString(c.Task) || !nameRE.MatchString(c.Handin):

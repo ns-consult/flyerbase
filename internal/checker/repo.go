@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/beta"
 )
 
 // ErrNoPullRequest means the repository has no pull request by the number
@@ -44,19 +46,7 @@ type Repo struct {
 
 // PullRequest is the number of the pull request patch names, or an error
 // that says why patch isn't one of the repository's.
-func (r *Repo) PullRequest(patch string) (int, error) {
-	base := strings.TrimSuffix(r.URL, "/") + "/pull/"
-	bad := fmt.Errorf("names %q, which isn't a pull request on %s", patch, strings.TrimSuffix(r.URL, "/"))
-	if len(patch) <= len(base) || !strings.EqualFold(patch[:len(base)], base) {
-		return 0, bad
-	}
-	num := strings.TrimSuffix(patch[len(base):], "/")
-	n, err := strconv.Atoi(num)
-	if err != nil || n <= 0 || strconv.Itoa(n) != num {
-		return 0, bad
-	}
-	return n, nil
-}
+func (r *Repo) PullRequest(patch string) (int, error) { return beta.PullRequest(r.URL, patch) }
 
 // Fetch brings the branch and pull request n into the mirror and returns
 // their commits: the base to check against and the hand-in's head. The base

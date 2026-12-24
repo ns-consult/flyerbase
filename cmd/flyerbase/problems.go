@@ -19,6 +19,7 @@ const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE |
        flyerbase problems add-tests -spec FILE [-repo DIR]
        flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [flags]
        flyerbase problems task [-body FILE] [-repo DIR]
+       flyerbase problems beta -problem NAME [-guest URL] [flags]
 
 check checks a hand-in to a shared problem's task against the task's locked
 spec. The hand-in is a git diff (-patch, - for stdin) or a commit (-head,
@@ -95,7 +96,39 @@ task reads a pull request's body (-body FILE, or stdin) and finds the line
 "Task: problems/<problem>/<task>" that makes it a hand-in. It prints that
 task's spec file, after checking that the repository at -repo has it and
 that it names that problem and task. It prints nothing when no line
-declares a task, and fails when one is malformed.`
+declares a task, and fails when one is malformed.
+
+beta keeps the branch that a problem's finished work collects on, which the
+problem's branch setting names, and the pull request that releases it. It puts
+what passed on top of the main branch, leaves out what doesn't merge or breaks
+something, with the reason, and has the repository's CI test the rest. A
+workflow runs it over and over: each run takes the steps that the last one's
+results allow. With -wait, it goes on by itself while the CI is testing
+something for it. It never pushes to the main branch and merges nothing. Of the
+code that it puts together it runs none. It needs git 2.40 or newer, a clone
+with the whole history whose remote it may push to, and a token for GitHub's
+API in $GITHUB_TOKEN.
+
+Flags:
+  -problem NAME      the problem (required)
+  -guest URL         read its desk at this URL as a guest. Without it, as the
+                     agent signed in with flyerbase desk login (-config FILE)
+  -repository NAME   the repository on GitHub, as owner/name (default
+                     $GITHUB_REPOSITORY)
+  -repo DIR          the clone (default .)
+  -remote NAME       what the clone calls GitHub (default origin)
+  -main BRANCH       the main branch (default main)
+  -ci FILE           the workflow that tests a commit (default ci.yml). It has to
+                     run on workflow_dispatch
+  -every DURATION    how old the branch may get while the main one moves on and
+                     nothing else is new (default 6h)
+  -page URL          the problem's release page, for the pull request to link to
+                     (default: the one of the desk at -guest)
+  -wait DURATION     how long to go on, at most, while the CI is testing (default
+                     0: take the next steps once)
+  -dry-run           look and say what it would do, but push nothing and change
+                     nothing on GitHub
+  -markdown FILE     add what it did to FILE, such as $GITHUB_STEP_SUMMARY`
 
 // errHandInFailed is returned when a hand-in fails a gate, and
 // errNotLockable when a spec check finds something that blocks the lock;
@@ -116,10 +149,12 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 			return problemsSpecCheck(args[1:], stdout, stderr)
 		case "task":
 			return problemsTask(args[1:], stdin, stdout, stderr)
+		case "beta":
+			return newDeskCLI(stdin, stdout, stderr).beta(args[1:])
 		}
 	}
 	_, _ = fmt.Fprintln(stderr, problemsUsage)
-	return errors.New("want a subcommand: check, add-tests, spec-check or task")
+	return errors.New("want a subcommand: check, add-tests, spec-check, task or beta")
 }
 
 // problemsAddTests puts a task's locked tests in their places in a checkout.

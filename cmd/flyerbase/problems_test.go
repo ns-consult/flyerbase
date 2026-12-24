@@ -214,7 +214,8 @@ func TestProblemsCmdUsage(t *testing.T) {
 		want string
 	}{
 		{nil, "want a subcommand"},
-		{[]string{"judge"}, "want a subcommand"},
+		{[]string{"judge"}, "want a subcommand: check, add-tests, spec-check, task or beta"},
+		{[]string{"beta"}, "-problem is required"},
 		{[]string{"check", "-patch", "x.diff"}, "-spec is required"},
 		{[]string{"check", "-spec", spec}, "give one of -patch and -head"},
 		{[]string{"check", "-spec", spec, "-patch", "x.diff", "-head", "main"}, "give one of -patch and -head"},

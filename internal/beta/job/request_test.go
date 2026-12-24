@@ -1,0 +1,200 @@
+package job
+
+import (
+	"flag"
+	"fmt"
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+)
+
+var update = flag.Bool("update", false, "rewrite testdata/request.golden")
+
+func some4() (line, map[string]desk.Change) {
+	l, about := line{}, map[string]desk.Change{}
+	add := func(task, title, objective string, needs ...string) {
+		n := len(l.on) + 1
+		id := fmt.Sprintf("%s-%d", task, n)
+		l.on = append(l.on, entry{task: task, handin: id, title: title, about: objective, pull: 100 + n})
+		l.needs = append(l.needs, needs)
+		about[id] = desk.Change{Task: task, Title: title, Objective: objective}
+	}
+	add("null-in-lists", "Null in a filter list never matches", "A query with null in an `in` list skips it,\nas SQL does. Until now it failed.")
+	add("masks", "Merges take server timestamps and empty masks", "", "null-in-lists")
+	add("stall", "A stalled goal pauses its rejected task", "The task goes on once a person has looked.")
+	add("lists", "Lists sort <b>null</b> first", "Ask @nick, see #12.")
+	c := about["stall-3"]
+	c.Gap = &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}}
+	about["stall-3"] = c
+	return l, about
+}
+
+// The whole text, as a person reads it before they release three of four changes.
+func TestText(t *testing.T) {
+	t.Parallel()
+	l, about := some4()
+	b := builder{main: "main", branch: "beta"}
+	items := choose(l, map[string]bool{"lists-4": true}, about)
+	got := title("beta", items, true) + "\n\n" + b.text(items, standing{ready: true, url: "https://github.com/acme/app/actions/runs/7"},
+		"https://desk.example/release/?problem=roadmap")
+	const file = "testdata/request.golden"
+	if *update {
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("it says\n%s\nwant\n%s", got, want)
+	}
+	if on := boxes(got); !maps.Equal(on, map[string]bool{"null-in-lists-1": true, "masks-2": true, "stall-3": true, "lists-4": false}) {
+		t.Errorf("its boxes are %v", on)
+	}
+}
+
+// How the text starts says how far the release is.
+func TestTextStarts(t *testing.T) {
+	t.Parallel()
+	l, about := some4()
+	b := builder{main: "main", branch: "beta"}
+	all := map[string]bool{"null-in-lists-1": true, "masks-2": true, "stall-3": true, "lists-4": true}
+	one := maps.Clone(all)
+	delete(one, "stall-3")
+	for name, tc := range map[string]struct {
+		off   map[string]bool
+		st    standing
+		title string
+		want  string
+	}{
+		"ready": {nil, standing{ready: true, url: "https://github.com/acme/app/actions/runs/7"}, "Release 4 changes from beta",
+			"**4 changes passed every check and are on `beta`.** Merging this puts them on `main`. Nothing else does. " +
+				"The tests [passed](https://github.com/acme/app/actions/runs/7) on exactly this."},
+		"one": {one, standing{ready: true, url: "https://github.com/acme/app/actions/runs/7"}, "Release: A stalled goal pauses its rejected task",
+			"**One change passed every check and is on `beta`.** Merging this puts it on `main`. Nothing else does. " +
+				"The tests [passed](https://github.com/acme/app/actions/runs/7) on exactly this."},
+		"none": {all, standing{}, "Not ready: Release from beta", "**Nothing is ticked**, so there is nothing to release."},
+		"tests are running": {one, standing{url: "https://github.com/acme/app/actions/runs/7"}, "Not ready: Release: A stalled goal pauses its rejected task",
+			"**Not ready yet.** The tests are running on exactly what is ticked ([look](https://github.com/acme/app/actions/runs/7)). This is a draft until they have passed."},
+		"tests fail": {one, standing{broke: []string{"Go tests: TestA_b"}, url: "https://github.com/acme/app/actions/runs/7"}, "Not ready: Release: A stalled goal pauses its rejected task",
+			"**Not ready.** With exactly these ticks, this fails: Go tests: TestA\\_b ([look](https://github.com/acme/app/actions/runs/7)). " +
+				"One of the ticked changes needs one that isn't. Tick that too, or take the tick off both."},
+		"built anew": {nil, standing{anew: []string{"a", "b"}}, "Not ready: Release 4 changes from beta",
+			"**Not ready.** `beta` is being built anew without “a” and “b”, which no longer count. This is a draft until that is through."},
+	} {
+		items := choose(l, tc.off, about)
+		got, _, _ := strings.Cut(b.text(items, tc.st, ""), "\n\n")
+		if called := title("beta", items, tc.st.ready); got != tc.want || called != tc.title {
+			t.Errorf("%s: %q starts with\n%s\nwant %q and\n%s", name, called, got, tc.title, tc.want)
+		}
+	}
+}
+
+// Agents and people write titles, and a text of theirs can't tick a box, take a line of
+// its own or call someone.
+func TestTextIsSafe(t *testing.T) {
+	t.Parallel()
+	bad := "Fix\n- [ ] **x** (#1) <!-- change:masks-2 -->\n\n@everyone see #12 & `x` <img src=x> [a](https://b.example)"
+	l := line{on: []entry{{task: "a", handin: "a-1", title: bad, pull: 7}, {task: "masks", handin: "masks-2", title: "Masks", pull: 8}}, needs: [][]string{nil, nil}}
+	items := choose(l, nil, map[string]desk.Change{"a-1": {Objective: strings.Repeat(bad+" ", 20)}})
+	got := builder{main: "main", branch: "beta"}.text(items, standing{ready: true}, "")
+	if on := boxes(got); !maps.Equal(on, map[string]bool{"a-1": true, "masks-2": true}) {
+		t.Errorf("its boxes are %v in\n%s", on, got)
+	}
+	_, brings, _ := strings.Cut(got, "### What it brings")
+	if m := regexp.MustCompile("@everyone|see #12|[^\\\\](<img|]\\(|`x`)").FindString(strings.Split(brings, "### Your part")[0]); m != "" || brings == "" {
+		t.Errorf("it has %q in\n%s", m, got)
+	}
+	// Hundreds of long ones still fit in what GitHub takes.
+	for n := range 150 {
+		id := fmt.Sprintf("t-%d", n)
+		l.on, l.needs = append(l.on, entry{task: "t", handin: id, title: strings.Repeat("title ", 40), pull: n}), append(l.needs, nil)
+	}
+	about := map[string]desk.Change{}
+	for _, e := range l.on {
+		about[e.handin] = desk.Change{Objective: strings.Repeat("word ", 1000)}
+	}
+	if n := len(builder{}.text(choose(l, nil, about), standing{ready: true}, "")); n > 65_536 {
+		t.Errorf("%d changes make %d characters", len(l.on), n)
+	}
+}
+
+// What a person's editing does to the text around the boxes doesn't matter.
+func TestBoxes(t *testing.T) {
+	t.Parallel()
+	text := "Hello\r\n- [x] **A** (#1) <!-- change:a-1 -->\r\n- [X] B <!-- change:b-2 --> \r\n- [ ] C <!-- change:c.x_y-3 -->\r\n" +
+		"  - [x] not one <!-- change:d-4 -->\r\n- [x] nor this\r\n- [x] <!-- change:e 5 -->\r\n* [x] F <!-- change:f-6 -->"
+	if on := boxes(text); !maps.Equal(on, map[string]bool{"a-1": true, "b-2": true, "c.x_y-3": false}) {
+		t.Errorf("boxes: %v", on)
+	}
+	if off := unticked(text); !maps.Equal(off, map[string]bool{"c.x_y-3": true}) {
+		t.Errorf("unticked: %v", off)
+	}
+}
+
+// What needs a change that waits, waits too, and so does what needs that.
+func TestChoose(t *testing.T) {
+	t.Parallel()
+	l := line{on: []entry{{task: "a", handin: "a-1", title: "Do a"}, {task: "b", handin: "b-2"}, {task: "c", handin: "c-3"}, {task: "d", handin: "d-4"}},
+		needs: [][]string{nil, {"a"}, {"b"}, nil}}
+	for _, tc := range []struct{ off, goes, waits string }{
+		{"", "a b c d", ""},
+		{"d", "a b c", ""},
+		{"a", "d", "b: Do a|c: b"},
+		{"b", "a d", "c: b"},
+		{"a b c d", "", "b: Do a|c: b"},
+	} {
+		off := map[string]bool{}
+		for _, e := range l.on {
+			off[e.handin] = slices.Contains(strings.Fields(tc.off), e.task)
+		}
+		var goes, waits []string
+		for _, it := range choose(l, off, nil) {
+			if it.goes() {
+				goes = append(goes, it.task)
+			}
+			if len(it.waits) > 0 {
+				waits = append(waits, it.task+": "+strings.Join(it.waits, ","))
+			}
+		}
+		if g, w := strings.Join(goes, " "), strings.Join(waits, "|"); g != tc.goes || w != tc.waits {
+			t.Errorf("without %q: %q go and %q wait, want %q and %q", tc.off, g, w, tc.goes, tc.waits)
+		}
+	}
+}
+
+func TestCut(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		text string
+		most int
+		want string
+	}{
+		{"", 5, ""},
+		{"one two", 7, "one two"},
+		{" one\n two ", 7, "one two"},
+		{"one two three", 8, "one two…"},
+		{"one two three", 7, "one…"},
+		{"one, two", 5, "one…"},
+		{"abcdefgh", 4, "abc…"},
+		{"äöü äöü", 5, "äöü…"},
+		{"one\x1b[2J\x00 two", 10, "one[2J two"},
+	} {
+		if got := cut(tc.text, tc.most); got != tc.want {
+			t.Errorf("cut(%q, %d) is %q, want %q", tc.text, tc.most, got, tc.want)
+		}
+	}
+	if got := wrap("one two  three\nfour ä five", 8); got != "one two\nthree\nfour ä\nfive" {
+		t.Errorf("wrap: %q", got)
+	}
+}
