@@ -127,10 +127,12 @@ func TestDeskTasks(t *testing.T) {
 		"  r1  https://github.com/o/r/pull/3\n") {
 		t.Fatalf("hand-ins that failed:\n%s", out)
 	}
-	if out := w.must("tasks", "-problem", "reviewed"); !strings.HasSuffix(out, "  Four\n\nPassed their check, and then turned down:\n"+
+	if out := w.must("tasks", "-problem", "reviewed"); !strings.HasSuffix(out, "  Five\n\nPassed their check, and then turned down or reverted:\n"+
 		"  v2  https://github.com/o/r/pull/3\n      carol: no\n"+
-		"  v3  https://github.com/o/r/pull/6\n      olivia: it only suits\n        the \uFFFD[2Jtests\n") {
-		t.Fatalf("hand-ins that were turned down:\n%s", out)
+		"  v3  https://github.com/o/r/pull/6\n      olivia: it only suits\n        the \uFFFD[2Jtests\n"+
+		"  v5  https://github.com/o/r/pull/10\n      reverted in 5762dea0c1b2: it broke\n        sign-in\n"+
+		"  v5  https://github.com/o/r/pull/11\n      reverted in 5762dea: it did again\n") {
+		t.Fatalf("hand-ins that were turned down or reverted:\n%s", out)
 	}
 	if out := w.must("tasks", "-problem", "quiet"); out != "Problem quiet has no tasks yet.\n" {
 		t.Fatalf("no tasks: %q", out)

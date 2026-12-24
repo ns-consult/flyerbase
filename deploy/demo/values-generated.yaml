@@ -1490,11 +1490,11 @@ rules:
         resource
       );
     rejections.cedar: |
-      // Rejections: a person's no to a hand-in that passed (issue #344). The
-      // checker can only say that a hand-in passes its task's tests. Whoever
-      // reviews the pull request may find that it suits the tests and doesn't do
-      // what the task asks for. This is where they say so, and why, and the desk
-      // hands the task out again.
+      // Rejections: a no to a hand-in that passed (issue #344). The checker can
+      // only say that a hand-in passes its task's tests. Whoever reviews the pull
+      // request may find that it suits the tests and doesn't do what the task
+      // asks for. This is where they say so, and why, and the desk hands the task
+      // out again. When its work merged and was reverted, the checker does.
 
       @id("rejection-read")
       permit (
@@ -1528,7 +1528,7 @@ rules:
         resource is Rejection
       )
       when {
-        resource.by == principal &&
+        resource has by && resource.by == principal && !(resource has commit) &&
         (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
         resource.handin.problem == resource.problem &&
         resource.handin.task == resource.task &&
@@ -1538,15 +1538,35 @@ rules:
         resource.reason != ""
       };
 
-      // Like a lock, it is a person's act, never an agent's, not even one acting
-      // for a locker.
-      @id("rejection-people-only")
+      // The checker writes one for work that merged and that the branch reverted
+      // since. It names the commit that did, and nobody. A task its owner closed
+      // has none.
+      @id("rejection-create-reverted")
+      permit (
+        principal is Workload,
+        action == Action::"create",
+        resource is Rejection
+      )
+      when {
+        principal.roles.contains("checker") &&
+        resource has commit && resource.commit != "" && !(resource has by) &&
+        resource.handin.problem == resource.problem &&
+        resource.handin.task == resource.task &&
+        resource.handin.specHash == resource.specHash &&
+        resource.handin has verified && resource.handin.verified &&
+        resource.task.status != "closed" &&
+        resource.reason != ""
+      };
+
+      // Like a lock, turning a hand-in down is a person's act, never an agent's,
+      // not even one acting for a locker.
+      @id("rejection-no-agents")
       forbid (
         principal,
         action == Action::"create",
         resource is Rejection
       )
-      unless { principal is User };
+      unless { principal is User || principal is Workload };
 
       // It stays as the record of what a review found.
       @id("rejection-immutable")
@@ -1760,7 +1780,8 @@ rules:
       };
 
       entity Rejection in Collection {
-        by: User,
+        by?: User,
+        commit?: String,
         handin: Handin,
         problem: Problem,
         reason: String,

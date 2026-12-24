@@ -2,6 +2,7 @@ package desk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -104,6 +105,61 @@ func TestRejectSendsTheTaskBack(t *testing.T) {
 	w.written("locks/l-s-t1b")
 	if b, err := w.desk.Brief(ctx, as(w.url, asBob), "p1", "t1"); err != nil || b.SpecHash != sum(next) || strings.Contains(b.Render(), "Turned down") {
 		t.Fatalf("t1's brief on its new spec: %v\n%s", err, b.Render())
+	}
+}
+
+// Merged work that the branch reverted goes the same way: its task is back
+// on the desk, and everyone reads which commit reverted it, and why. No
+// person turned it down.
+func TestRevertSendsTheTaskBack(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	l := w.next(alice)
+	id := w.passed(l, "https://github.com/o/r/pull/7")
+	w.write(checkerClaims, update("tasks/t1", map[string]any{"status": "done"}))
+	w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", stateIs("t1", StateMerged))
+	w.track()
+	w.advance(time.Minute)
+	commit := strings.Repeat("5c", 20)
+	w.write(checkerClaims, create("rejections/"+id, map[string]any{"problem": "p1", "task": "t1", "handin": id, "specHash": l.SpecHash,
+		"commit": commit, "reason": "It broke sign-in:\nguests too.", "createdAt": w.now().Format(time.RFC3339Nano)}),
+		update("tasks/t1", map[string]any{"status": "open"}))
+	doc := w.written("rejections/" + id)
+	checkSchema(t, "rejections", doc.Data)
+	for _, who := range []string{"olivia", "bob"} {
+		st := w.feed(&caller.Claims{Sub: who}, Caller{Person: who}, "p1", stateIs("t1", StateOpen))
+		t1 := taskIn(t, st, "t1")
+		if len(t1.Attention) != 0 || st.NeedYou != 0 || !t1.DoneAt.IsZero() || st.Forecast.Done != 0 || len(t1.Attempts) != 1 {
+			t.Fatalf("%s sees t1 as %+v, and %d done", who, t1, st.Forecast.Done)
+		}
+		if a := t1.Attempts[0]; !a.Verified || !reflect.DeepEqual(a.Rejected, &Rejected{Commit: commit, Reason: "It broke sign-in:\nguests too.", At: *doc.CreateTime}) {
+			t.Fatalf("%s sees the attempt %+v, reverted %+v", who, a, a.Rejected)
+		}
+		if b, err := json.Marshal(t1.Attempts[0].Rejected); err != nil || strings.Contains(string(b), `"by"`) {
+			t.Fatalf("a revert says who turned it down: %s, %v", b, err)
+		}
+	}
+	if f, _ := w.track(); !reflect.DeepEqual(f.Tasks["t1"], FeedTask{State: StateOpen, From: StateMerged, By: &Mover{Holder: MovedByChecker}, At: *doc.CreateTime}) {
+		t.Fatalf("the live feed has t1 as %+v by %+v", f.Tasks["t1"], f.Tasks["t1"].By)
+	}
+	if got := w.queue(asOlivia, "olivia").YourLocks; got == nil || *got != (Record{Specs: 2, Escaped: 1}) {
+		t.Fatalf("olivia's locks: %+v", got)
+	}
+
+	const reverted = "Merged after passing every check, and then reverted:\n- https://github.com/o/r/pull/7: It broke sign-in:\n    guests too.\n\nSpec file"
+	b, err := w.desk.Brief(ctx, as(w.url, asBob), "p1", "t1")
+	if err != nil || !strings.Contains(b.Render(), "\n"+reverted) || strings.Contains(b.Render(), "Turned down") {
+		t.Fatalf("t1's brief: %v\n%s", err, b.Render())
+	}
+	again := w.passed(w.waitUntilNext(t, "t1"), "https://github.com/o/r/pull/8")
+	w.advance(time.Minute)
+	if _, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", again, "it only suits the tests"); err != nil {
+		t.Fatal(err)
+	}
+	w.written("rejections/" + again)
+	b, err = w.desk.Brief(ctx, as(w.url, asBob), "p1", "t1")
+	if want := "\nTurned down in review, though each passed every check:\n- https://github.com/o/r/pull/8: it only suits the tests\n" + reverted; err != nil || !strings.Contains(b.Render(), want) {
+		t.Fatalf("t1's brief after a no: %v\n%s", err, b.Render())
 	}
 }
 

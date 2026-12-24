@@ -79,9 +79,9 @@ func (ts TaskStatus) lastMove(p problem, task, lock dataapi.Doc, rs []Release, h
 		return mover(p.owner, lead), ts.created
 	case StateOpen:
 		// Its lock opened it, and whatever ended an attempt since opened it
-		// again: a release, the checker's fail on this lock's spec, or a
-		// person's no after a pass. The log's times put them in order,
-		// whoever's clock each record was written by.
+		// again: a release, the checker's fail on this lock's spec, or a no
+		// after a pass. The log's times put them in order, whoever's clock
+		// each record was written by.
 		last(mover(str(lock.Data, "by"), ""), bornAt(lock))
 		for _, r := range rs {
 			last(mover(r.Holder, r.Agent), r.logged)
@@ -95,7 +95,7 @@ func (ts TaskStatus) lastMove(p problem, task, lock dataapi.Doc, rs []Release, h
 				last(&Mover{Holder: MovedByChecker}, v.at)
 			}
 			if v.rejected != nil {
-				last(mover(v.rejected.By, ""), v.rejected.At)
+				last(v.rejected.mover(), v.rejected.At)
 			}
 		}
 	case StateLeased:

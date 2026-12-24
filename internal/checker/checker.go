@@ -17,8 +17,9 @@
 // the card as the checker, the one principal the rules let write cards.
 //
 // And it marks a task done once the pull request of a hand-in that passed
-// has merged into the branch, so nobody has to (issue #347). After each of
-// these it brings the problem's live feed up to date (issue #364).
+// has merged into the branch, so nobody has to (issue #347), and takes the
+// task back if the branch reverts that soon after (issue #344). After each
+// of these it brings the problem's live feed up to date (issue #364).
 package checker
 
 import (
@@ -65,8 +66,21 @@ const (
 
 // CheckKnownFake is the check a hand-in fails when it passed every gate and
 // makes a change that people know is wrong: that of a fake which its spec's
-// locker accepted, or of an earlier hand-in that a person turned down.
+// locker accepted, or of an earlier hand-in that a person turned down or
+// the branch reverted.
 const CheckKnownFake = "known-fake"
+
+// Warranty is how long after a task was marked done the checker still takes
+// it back if the branch reverts its work.
+const Warranty = 14 * 24 * time.Hour
+
+// revertsEvery is how often Run looks for reverted work. It fetches the
+// branch as long as any task has work under warranty.
+const revertsEvery = 10 * time.Minute
+
+// markDelay is more than the time between the checker's look at the branch
+// and its mark on a task whose work merged. A revert may land in between.
+const markDelay = time.Minute
 
 // Worker checks the hand-ins to some problems.
 type Worker struct {
@@ -154,8 +168,10 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 
 // Run checks hand-ins, writes the lock cards specs wait for and marks the
 // tasks whose work has merged, every interval until ctx ends and the check
-// it is on then is done, or Grace is over.
+// it is on then is done, or Grace is over. Now and then it also looks for
+// merged work that was reverted.
 func (w *Worker) Run(ctx context.Context, every time.Duration) {
+	var looked time.Time
 	for {
 		if n, err := w.Once(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "checking hand-ins", "err", err, "recorded", n)
@@ -165,6 +181,12 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 		}
 		if n, err := w.Merged(ctx); err != nil && ctx.Err() == nil {
 			w.log().WarnContext(ctx, "looking for merged pull requests", "err", err, "marked", n)
+		}
+		if now := w.now(); now.Sub(looked) >= revertsEvery {
+			looked = now
+			if n, err := w.Reverted(ctx); err != nil && ctx.Err() == nil {
+				w.log().WarnContext(ctx, "looking for reverted work", "err", err, "found", n)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -393,7 +415,7 @@ func (w *Worker) Merged(ctx context.Context) (int, error) {
 // the branch, whose head is branch, since it was checked. It reports false
 // when it hasn't, and when the task has changed since it was read: then the
 // next look decides.
-func (w *Worker) merged(ctx context.Context, h desk.Unmerged, branch string) (bool, error) {
+func (w *Worker) merged(ctx context.Context, h desk.Passed, branch string) (bool, error) {
 	n, err := w.Repo.PullRequest(str(h.Handin.Data, "patch"))
 	if err != nil {
 		return false, err
@@ -411,6 +433,110 @@ func (w *Worker) merged(ctx context.Context, h desk.Unmerged, branch string) (bo
 		return false, fmt.Errorf("mark %s done: %w", h.Task.Path, err)
 	}
 	w.log().InfoContext(ctx, "merged", "task", h.Task.Path, "handin", h.Handin.Path, "pull", n)
+	return true, nil
+}
+
+// Reverted takes back the work that the branch has reverted since it
+// merged, within Warranty of its task being marked done, and returns on how
+// many tasks it found some. Each hand-in whose work is gone gets a rejection,
+// as if a person had turned it down, with the commit that reverted it and
+// what that says. Its task is open again, unless another hand-in's work
+// still stands. A task that couldn't be looked at is logged and tried again
+// later; the error is the first problem that couldn't be read at all, or
+// the branch.
+func (w *Worker) Reverted(ctx context.Context) (int, error) {
+	found, branch := 0, ""
+	d := &desk.Desk{Data: w.Data}
+	for _, p := range w.Problems {
+		passed, err := d.Passed(ctx, p, w.now().Add(-Warranty))
+		if err != nil {
+			return found, fmt.Errorf("problem %s: %w", p, err)
+		}
+		var tasks []string
+		of := map[string][]desk.Passed{}
+		for _, h := range passed {
+			if of[h.Task.Path] == nil {
+				tasks = append(tasks, h.Task.Path)
+			}
+			of[h.Task.Path] = append(of[h.Task.Path], h)
+		}
+		for _, t := range tasks {
+			if !w.due(t) {
+				continue
+			}
+			if branch == "" {
+				if branch, err = w.Repo.Head(ctx); err != nil {
+					return found, err
+				}
+			}
+			ok, err := w.reverted(ctx, of[t], branch)
+			if err != nil {
+				n := w.failed(t)
+				w.log().WarnContext(ctx, "can't tell whether a task's work was reverted", "task", t, "failures", n, "err", err)
+				continue
+			}
+			w.done(t)
+			if ok {
+				found++
+				w.track(ctx, p)
+			}
+		}
+	}
+	return found, nil
+}
+
+// reverted looks for reverts of the hand-ins that passed on one task, on the
+// branch whose head is branch, and reports whether it recorded any. It
+// doesn't when the task, or what was said of one of the hand-ins, has
+// changed since they were read: then the next look decides.
+func (w *Worker) reverted(ctx context.Context, passed []desk.Passed, branch string) (bool, error) {
+	task, stands, news := passed[0].Task, false, false
+	marked := str(task.Data, "status") == "done"
+	var writes []dataapi.BatchWrite
+	var reverts []string
+	for _, h := range passed {
+		n, err := w.Repo.PullRequest(str(h.Handin.Data, "patch"))
+		if err != nil {
+			return false, err
+		}
+		l, err := w.Repo.Landed(ctx, n, str(h.Verdict.Data, "head"), str(h.Verdict.Data, "base"), branch)
+		if err != nil {
+			return false, err
+		}
+		if l == nil || l.Revert == nil {
+			stands = stands || l != nil
+			continue
+		}
+		if h.Rejected {
+			// Whoever marked the task done after this revert knew of it.
+			news = news || marked && l.Revert.At.After(task.UpdateTime.Add(-markDelay))
+			continue
+		}
+		news = true
+		id := path.Base(h.Handin.Path)
+		reverts = append(reverts, fmt.Sprintf("%s: #%d in %s", id, n, l.Revert.Commit))
+		writes = append(writes, dataapi.BatchWrite{Op: "create", Path: "rejections/" + id, Data: map[string]any{
+			"problem": str(h.Handin.Data, "problem"), "task": path.Base(task.Path), "handin": id, "specHash": str(h.Handin.Data, "specHash"),
+			"commit": l.Revert.Commit, "reason": firstOf(l.Revert.Why, "The commit that reverted it doesn't say why."),
+			"createdAt": w.now().UTC().Format(time.RFC3339Nano)}})
+	}
+	if news && !stands {
+		// One that was open all along stays as it is.
+		writes = append(writes, dataapi.BatchWrite{Op: "update", Path: task.Path, Data: map[string]any{"status": "open"},
+			UpdateMask: []string{"status"}, IfVersion: &task.Version})
+	}
+	if len(writes) == 0 {
+		return false, nil
+	}
+	_, err := w.Data.Commit(ctx, writes...)
+	var e *desk.Error
+	if errors.As(err, &e) && e.Status == http.StatusConflict {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("take back %s: %w", task.Path, err)
+	}
+	w.log().InfoContext(ctx, "reverted", "task", task.Path, "handins", reverts, "stillDone", marked && stands)
 	return true, nil
 }
 
@@ -650,7 +776,7 @@ func (c *handinCheck) knowAccepted(ctx context.Context, card string, patches []a
 }
 
 // knowRejected adds the changes of the hand-ins on the spec that passed and
-// that a person turned down.
+// that a person turned down or the branch reverted.
 func (c *handinCheck) knowRejected(ctx context.Context) error {
 	rejections, err := c.w.byTask(ctx, "rejections", c.task)
 	if err != nil {
@@ -663,14 +789,18 @@ func (c *handinCheck) knowRejected(ctx context.Context) error {
 		id := str(r.Data, "handin")
 		v, err := c.w.Data.Get(ctx, "verdicts/"+id)
 		if err != nil {
-			return fmt.Errorf("the verdict on hand-in %s, which a person turned down: %w", id, err)
+			return fmt.Errorf("the verdict on hand-in %s, which was turned down: %w", id, err)
 		}
 		var body problems.Verdict
 		if err := json.Unmarshal([]byte(str(v.Data, "body")), &body); err != nil {
 			return fmt.Errorf("the verdict on hand-in %s: %w", id, err)
 		}
+		how := "a person turned this change down after it had passed: "
+		if str(r.Data, "commit") != "" {
+			how = "this change was merged before, and then reverted: "
+		}
 		if body.Patch.ChangeID != "" {
-			c.known[body.Patch.ChangeID] = "a person turned this change down after it had passed: " + str(r.Data, "reason")
+			c.known[body.Patch.ChangeID] = how + str(r.Data, "reason")
 		}
 	}
 	return nil

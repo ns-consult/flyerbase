@@ -197,8 +197,9 @@ type Attempt struct {
 	Patch    string `json:"patch,omitempty"`
 	Verdict  string `json:"verdict,omitempty"`
 	Verified bool   `json:"verified,omitempty"`
-	// Rejected says who turned it down after it had passed: it is verified,
-	// and doesn't count any more.
+	// Rejected says who turned it down after it had passed, or which commit
+	// reverted it after it merged: it is verified, and doesn't count any
+	// more.
 	Rejected *Rejected `json:"rejected,omitempty"`
 	// Failed are the checks it didn't pass.
 	Failed []FailedCheck `json:"failed,omitempty"`
@@ -343,7 +344,7 @@ type verdict struct {
 	outcome string
 	at      time.Time
 	failed  []FailedCheck
-	// rejected is a person's no to a hand-in that passed.
+	// rejected says why a hand-in that passed doesn't count any more.
 	rejected *Rejected
 }
 
@@ -381,7 +382,7 @@ func tail(s string, n int) string {
 
 // handins reads a problem's hand-ins, by task, and what became of each, by
 // the hand-in's id: the checker's verdict, and whether a person turned it
-// down after that.
+// down or its merge was reverted after that.
 func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string][]dataapi.Doc, verdicts map[string]verdict, err error) {
 	docs, err := d.byProblem(ctx, "handins", problemID)
 	if err != nil {
@@ -410,17 +411,48 @@ func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string
 	return byTask, verdicts, nil
 }
 
-// Unmerged is a hand-in that passed on its task's locked spec, with the
-// checker's verdict on it, while the task is open: its pull request has yet
-// to merge, or nobody has marked the task done since.
-type Unmerged struct {
+// Passed is a hand-in that passed on its task's locked spec, with the
+// checker's verdict on it.
+type Passed struct {
 	Task, Handin, Verdict dataapi.Doc
+	// Rejected says that it was turned down since, or reverted.
+	Rejected bool
 }
 
 // Unmerged lists a problem's hand-ins that passed on tasks that aren't done
-// yet, oldest first. It reads with the desk's Data credentials, so the
-// checker asks it with its own.
-func (d *Desk) Unmerged(ctx context.Context, problemID string) ([]Unmerged, error) {
+// yet, oldest first: their pull requests have yet to merge, or nobody has
+// marked the task done since. It reads with the desk's Data credentials, so
+// the checker asks it with its own.
+func (d *Desk) Unmerged(ctx context.Context, problemID string) ([]Passed, error) {
+	return d.passed(ctx, problemID, func(t dataapi.Doc) bool { return str(t.Data, "status") == "open" })
+}
+
+// Passed lists a problem's hand-ins that passed on tasks that are open, or
+// that were marked done since a time, oldest first, as Unmerged does.
+func (d *Desk) Passed(ctx context.Context, problemID string, since time.Time) ([]Passed, error) {
+	out, err := d.passed(ctx, problemID, func(t dataapi.Doc) bool {
+		s := str(t.Data, "status")
+		return s == "open" || s == "done" && t.UpdateTime != nil && !t.UpdateTime.Before(since)
+	})
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	rejections, err := d.byProblem(ctx, "rejections", problemID)
+	if err != nil {
+		return nil, err
+	}
+	no := map[string]bool{}
+	for _, r := range rejections {
+		no[str(r.Data, "handin")] = true
+	}
+	for i := range out {
+		out[i].Rejected = no[lastSegment(out[i].Handin.Path)]
+	}
+	return out, nil
+}
+
+// passed lists a problem's hand-ins that passed on the tasks wanted.
+func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task dataapi.Doc) bool) ([]Passed, error) {
 	handins, err := d.Data.Query(ctx, query.Query{Collection: "handins", Where: []query.Filter{
 		{Field: "problem", Op: "==", Value: problemID}, {Field: "verified", Op: "==", Value: true}}})
 	if err != nil || len(handins) == 0 {
@@ -434,16 +466,16 @@ func (d *Desk) Unmerged(ctx context.Context, problemID string) ([]Unmerged, erro
 	if err != nil {
 		return nil, err
 	}
-	open, locked := map[string]dataapi.Doc{}, latestLocks(locks)
+	of, locked := map[string]dataapi.Doc{}, latestLocks(locks)
 	for _, t := range tasks {
-		if str(t.Data, "status") == "open" {
-			open[lastSegment(t.Path)] = t
+		if wanted(t) {
+			of[lastSegment(t.Path)] = t
 		}
 	}
-	var out []Unmerged
+	var out []Passed
 	for _, h := range handins {
 		id := str(h.Data, "task")
-		t, ok := open[id]
+		t, ok := of[id]
 		if !ok || str(h.Data, "specHash") != locked[id] {
 			continue
 		}
@@ -451,9 +483,9 @@ func (d *Desk) Unmerged(ctx context.Context, problemID string) ([]Unmerged, erro
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Unmerged{Task: t, Handin: h, Verdict: v})
+		out = append(out, Passed{Task: t, Handin: h, Verdict: v})
 	}
-	slices.SortFunc(out, func(x, y Unmerged) int {
+	slices.SortFunc(out, func(x, y Passed) int {
 		return cmp.Or(bornAt(x.Handin).Compare(bornAt(y.Handin)), strings.Compare(x.Handin.Path, y.Handin.Path))
 	})
 	return out, nil
@@ -533,8 +565,9 @@ type Forecast struct {
 
 // doneAt is when a verified or merged task was done: when a hand-in on its
 // locked spec first passed the checker, or the zero time if none did, as
-// for a task someone marked done by hand. One that a person turned down
-// counts only if nothing else passed and the task is merged all the same.
+// for a task someone marked done by hand. One that was turned down or
+// reverted counts only if nothing else passed and the task is merged all
+// the same.
 func doneAt(ts TaskStatus, hs []dataapi.Doc, verdicts map[string]verdict) time.Time {
 	if ts.State != StateVerified && ts.State != StateMerged {
 		return time.Time{}
@@ -701,7 +734,7 @@ func (a *Attempt) handIn(id string, h dataapi.Doc, v verdict, c Caller) bool {
 // judged is where a task's hand-ins on its locked spec leave it: verified
 // once the checker passed one, checking while one waits for its verdict,
 // and nowhere otherwise. One on a spec that a newer lock replaced doesn't
-// count, and neither does one that a person turned down.
+// count, and neither does one that was turned down or reverted since.
 func judged(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) string {
 	state := ""
 	for _, h := range hs {

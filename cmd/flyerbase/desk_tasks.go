@@ -138,7 +138,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		_, _ = fmt.Fprintf(d.stdout, "\nYour hand-ins that failed their check:\n%s\n", strings.Join(failed, "\n"))
 	}
 	if len(rejected) > 0 {
-		_, _ = fmt.Fprintf(d.stdout, "\nPassed their check, and then turned down:\n%s\n", strings.Join(rejected, "\n"))
+		_, _ = fmt.Fprintf(d.stdout, "\nPassed their check, and then turned down or reverted:\n%s\n", strings.Join(rejected, "\n"))
 	}
 	if len(needs) == 0 {
 		return nil

@@ -192,7 +192,8 @@ entity Rejection in [Collection] = {
   task: Task,
   handin: Handin,
   specHash: String,            // the spec the hand-in was checked against
-  by: User,
+  by?: User,                   // who turned it down, or
+  commit?: String,             // the commit that reverted its work
   reason: String,
 };
 

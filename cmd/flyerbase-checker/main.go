@@ -71,7 +71,7 @@ func parse(args []string) (config, error) {
 	fs.DurationVar(&c.poll, "poll", 30*time.Second, "time between looks for hand-ins with no verdict and specs waiting for their lock card, and at whether the spec being checked still waits for its card")
 	fs.DurationVar(&c.retry, "retry", time.Minute, "first wait before a check that couldn't run is tried again; it doubles up to an hour")
 	fs.DurationVar(&c.grace, "grace", 0, "how long the check in progress may go on once the checker is told to stop (SIGTERM); 0 cuts it off, and the next checker starts it from the beginning")
-	fs.BoolVar(&c.once, "once", false, "check the hand-ins and write the lock cards waiting now, mark the tasks whose work has merged, print how many of each, and exit")
+	fs.BoolVar(&c.once, "once", false, "check the hand-ins and write the lock cards waiting now, mark the tasks whose work has merged, take back the ones whose work was reverted, print how many of each, and exit")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -167,9 +167,10 @@ func run(args []string, stdout io.Writer) error {
 		n, err := w.Once(ctx)
 		cards, cerr := w.Cards(ctx)
 		merged, merr := w.Merged(ctx)
-		_, _ = fmt.Fprintf(stdout, "recorded %d %s, wrote %d %s, marked %d %s done\n", n, plural(n, "verdict"), cards, plural(cards, "card"),
-			merged, plural(merged, "task"))
-		return errors.Join(err, cerr, merr)
+		reverted, rerr := w.Reverted(ctx)
+		_, _ = fmt.Fprintf(stdout, "recorded %d %s, wrote %d %s, marked %d %s done, found reverted work on %d %s\n", n, plural(n, "verdict"), cards, plural(cards, "card"),
+			merged, plural(merged, "task"), reverted, plural(reverted, "task"))
+		return errors.Join(err, cerr, merr, rerr)
 	}
 	shutdown, err := telemetry.Setup(ctx, "flyerbase-checker")
 	if err != nil {
