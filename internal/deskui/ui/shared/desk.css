@@ -159,6 +159,16 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .b-low { background: #84adff; }
 .b-high { background: repeating-linear-gradient(45deg, #b2ccff, #b2ccff 4px, #eff4ff 4px, #eff4ff 8px); }
 .bbar .b-end { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--bad); }
+/* what just happened, from the live feed */
+.moves ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.moves li { display: flex; align-items: center; gap: 8px; }
+.moves li.in { animation: enter .5s ease-out; }
+.moves .dot { flex: none; }
+.link { font: inherit; text-align: left; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
+.link:hover { text-decoration: underline; }
+.livedot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ok); animation: pulse 1.2s ease-in-out infinite alternate; }
+.flying { position: fixed; z-index: 10; pointer-events: none; box-shadow: 0 0 12px #f79009aa; }
+@media (prefers-reduced-motion: reduce) { .moves li.in, .livedot { animation: none; } }
 .need.whole .glyph { background: #fef0c7; color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { .bbar span { transition: none; } }
 /* a house agent's summary, and lock records */

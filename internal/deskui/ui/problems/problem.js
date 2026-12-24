@@ -1,11 +1,18 @@
-// The problem page: a shared problem's live map. It reads desk_status every
-// few seconds (common.js calls it) and draws every task by area, coloured
-// by where it is, with who holds it, each attempt and what needs a person.
+// The problem page: a shared problem's live map. It draws every task by
+// area, coloured by where it is, with who holds it, each attempt and what
+// needs a person. The live feed (live.js) says when a task moves; desk_status
+// has the rest, read after each move, or every few seconds without a feed.
 "use strict";
 
 let problems = [], problem = "", status = null, picked = "";
 // The last state each task was drawn in, so a change can pop.
 const seen = new Map();
+// The live feed: whether it is connected, how to stop it, which problem it
+// follows, its last word on each task, and the moves to tell of.
+let live = false, stopFeed = null, following = "", feed = null, moves = [];
+// Moves just heard of: desk_status may still trail the feed by a moment.
+const heard = new Map();
+const TRAIL = 8000, SHOWN = 6;
 
 // The states, in the feed's order of precedence, with what people call them.
 const states = [
@@ -28,7 +35,11 @@ function forPerson(t) { return (t.attention || []).filter((a) => a.reason !== "n
 function forPlanner(t) { return (t.attention || []).filter((a) => a.reason === "no-spec"); }
 function stateOf(t) { return forPerson(t).length ? "attention" : forPlanner(t).length ? "to-draft" : t.state; }
 const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests" };
-function who(h) { return h.agent ? `${h.agent} for ${h.holder}` : h.holder; }
+// who names a holder. A house agent holds a task itself, as agent:{name}.
+function who(h) {
+  if (h.holder.startsWith("agent:")) return h.agent || h.holder.slice(6);
+  return h.agent ? `${h.agent} for ${h.holder}` : h.holder;
+}
 
 function summary(s) {
   const c = s.counts || {}, total = s.tasks.length;
@@ -166,10 +177,124 @@ function mapBox(s) {
     el("div", { class: "tiles" }, ts.map((t) => {
       const st = stateOf(t);
       return el("button", { type: "button", class: `tile s-${st}${fresh.has(t.task) ? " pop" : ""}${picked === t.task ? " on" : ""}`,
-        "aria-pressed": picked === t.task ? "true" : "false", onclick: () => { picked = picked === t.task ? "" : t.task; render(); } },
+        "data-task": t.task, "aria-pressed": picked === t.task ? "true" : "false", onclick: () => { picked = picked === t.task ? "" : t.task; render(); } },
         el("span", { text: t.title || t.task }),
         el("span", { class: "who2", text: t.holder ? who(t.holder) : (drawnName[st] || st).toLowerCase() }));
     })))));
+}
+
+// moveText says a move in a sentence.
+function moveText(m, title) {
+  const by = m.by && (m.by.holder === "checker" ? "The checker" : who(m.by));
+  switch (m.state) {
+    case "leased": return by ? `${by} took ${title}` : `${title} is being worked`;
+    case "checking": return by ? `${by} handed in ${title}` : `${title} is being checked`;
+    case "verified": return `${by || "The checker"} verified ${title}`;
+    case "merged": return `${title} was merged`;
+    case "waiting-for-lock": return `The tests for ${title} wait for a lock`;
+    case "closed": return `${title} was closed`;
+    case "open": return m.from === "waiting-for-lock" ? `The tests for ${title} are locked, so agents can take it` : `${title} is open again`;
+    default: return `${title}: ${stateName[m.state] || m.state}`;
+  }
+}
+
+// movesBox tells the latest moves, newest first.
+function movesBox(s) {
+  const titles = new Map(s.tasks.map((t) => [t.task, t.title || t.task]));
+  const list = moves.filter((m) => titles.has(m.task)).slice(0, SHOWN);
+  if (live === null || (!live && !list.length)) return null;
+  return el("section", { class: "card moves" },
+    el("div", { class: "cardhead" }, el("h2", { text: "Just happened" }),
+      el("span", { class: "chip" + (live ? " ok" : "") }, live ? el("span", { class: "livedot", "aria-hidden": "true" }) : null, live ? "Live" : "Reconnecting…")),
+    list.length ? el("ol", { "aria-live": "polite" }, list.map((m) => {
+      const li = el("li", { class: m.fresh ? "in" : "", "data-move": m.task },
+        el("span", { class: "dot s-" + m.state, "aria-hidden": "true" }),
+        el("button", { type: "button", class: "link", text: moveText(m, titles.get(m.task)), onclick: () => { picked = m.task; render(); } }),
+        el("span", { class: "muted", text: ago(m.at) }));
+      return li;
+    })) : el("p", { class: "muted", text: "Nothing has moved yet. Each move shows here as it happens." }));
+}
+
+// fly sends a dot from a move's line to its task on the map.
+function fly(task) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const from = document.querySelector(`[data-move="${CSS.escape(task)}"] .dot`), to = document.querySelector(`[data-task="${CSS.escape(task)}"]`);
+  if (!from || !to) return;
+  const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+  const x = b.left + b.width / 2 - a.left, y = b.top + b.height / 2 - a.top;
+  const dot = el("span", { class: from.className + " flying", "aria-hidden": "true" });
+  dot.style.left = a.left + "px"; dot.style.top = a.top + "px";
+  document.body.append(dot);
+  dot.animate([
+    { transform: "translate(0, 0) scale(1)" },
+    { transform: `translate(${x * 0.5}px, ${y * 0.5 - 60}px) scale(1.8)`, offset: 0.5 },
+    { transform: `translate(${x}px, ${y}px) scale(1)`, opacity: 0.4 },
+  ], { duration: 900, easing: "ease-in-out" }).finished.catch(() => {}).then(() => dot.remove());
+}
+
+// overlay puts what the feed just said over a status that may trail it, and
+// says in trails whether it did.
+let trails = false;
+function overlay() {
+  trails = false;
+  if (!status) return;
+  for (const t of status.tasks) {
+    const h = heard.get(t.task);
+    if (!h) continue;
+    if (Date.now() - h.when > TRAIL) { heard.delete(t.task); continue; }
+    if (t.state === h.state) continue;
+    trails = true;
+    t.state = h.state;
+    t.holder = h.state === "leased" && h.by ? { holder: h.by.holder, agent: h.by.agent, seat: h.by.seat, since: h.at } : undefined;
+  }
+  if (!trails) return;
+  status.counts = {};
+  for (const t of status.tasks) status.counts[t.state] = (status.counts[t.state] || 0) + 1;
+}
+
+// onFeed takes the whole feed, finds what moved since the last one, shows
+// it at once and then reads the rest from desk_status.
+function onFeed(f) {
+  const was = feed, tasks = f.tasks || {}, fresh = [];
+  feed = tasks;
+  const known = new Set(status ? status.tasks.map((t) => t.task) : []);
+  for (const [task, t] of Object.entries(tasks)) {
+    const old = was ? was[task] : null;
+    // The first feed tells of the moves before this page opened.
+    if (!was) { if (t.from && t.at) moves.push({ task, ...t }); continue; }
+    if (old && old.state === t.state && old.at === t.at) continue;
+    if (old || known.has(task)) fresh.push({ task, ...t, at: t.at || new Date().toISOString(), fresh: true });
+    heard.set(task, { ...t, when: Date.now() });
+  }
+  moves = [...fresh, ...moves].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 30);
+  overlay(); render();
+  for (const m of moves) m.fresh = false;
+  fresh.forEach((m) => fly(m.task));
+  if (was) reload();
+}
+
+// reload reads desk_status again; moves that come while it reads ask for
+// one more read, not one each.
+let reading = false, again = false, lastRead = 0;
+async function reload() {
+  if (reading) { again = true; return; }
+  reading = true;
+  do {
+    if (again) await wait(700);
+    again = false; await load(); render();
+  } while (again);
+  reading = false;
+  // Some tasks still trail what the feed said: look once more.
+  if (trails) setTimeout(() => { if (trails && !reading) reload(); }, TRAIL / 2);
+}
+
+// followFeed follows the problem's live feed, where the desk has one.
+function followFeed() {
+  const want = status && status.live && document.visibilityState === "visible" ? problem : "";
+  if (want === following) return;
+  if (stopFeed) stopFeed();
+  stopFeed = null; following = want; live = false; feed = null; moves = []; heard.clear();
+  if (want) stopFeed = follow(status.live, onFeed, (on) => { if (on !== live) { live = on; render(); } });
 }
 
 function attemptRow(a, n) {
@@ -232,7 +357,7 @@ function render() {
   const lk = document.getElementById("tolocks");
   if (lk && problem) lk.href = "../locks/?problem=" + encodeURIComponent(problem);
   const main = document.getElementById("main");
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; seen.clear(); load().then(render); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); status = null; seen.clear(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const s = status;
   main.replaceChildren(...[
@@ -245,6 +370,7 @@ function render() {
     s ? said(s) : null,
     s ? outlook(s) : null,
     s ? needsBox(s) : null,
+    s && following ? movesBox(s) : null,
     s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
     s ? el("p", { class: "muted", text: `Updated ${ago(s.at)}. A hand-in shows here once it is verified, or to whoever made it.` }) : null,
   ].flat().filter((x) => x != null && x !== false));
@@ -255,7 +381,10 @@ async function load() {
     // None yet: one may have opened since.
     if (!problem) ({ problems, problem } = await problemList());
     if (!problem) { error = ""; return; }
-    status = await call("desk_status", { problem }); error = "";
+    const asked = problem, s = await call("desk_status", { problem });
+    if (asked !== problem) return; // another was picked meanwhile
+    status = s; error = ""; lastRead = Date.now();
+    overlay();
   }
   catch (e) { error = e.message; }
 }
@@ -263,14 +392,25 @@ async function load() {
 async function start() {
   // Who is signed in decides which problems there are.
   error = ""; problems = []; problem = ""; status = null; seen.clear();
+  followFeed();
   await load();
   render();
+  followFeed();
 }
 
 addEventListener("DOMContentLoaded", async () => {
   page.start = start;
   await loadConfig();
   await start();
-  // The feed has no live updates yet: read it again every few seconds.
-  setInterval(async () => { if (document.visibilityState === "visible") { await load(); render(); } }, 8000);
+  // Without the live feed, read the status again every few seconds. With
+  // it, only now and then, for what no move tells: tokens and what agents say.
+  setInterval(async () => {
+    if (document.visibilityState !== "visible" || (live && Date.now() - lastRead < 30000)) return;
+    await reload(); followFeed();
+  }, 8000);
+  // A page nobody looks at doesn't hold a stream open.
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "visible") await reload();
+    followFeed();
+  });
 });

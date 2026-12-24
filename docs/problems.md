@@ -1287,6 +1287,8 @@ included on a public one:
   sends lock waits to the lock queue page. A `no-spec` entry isn't listed
   there, since drafting tests is the planner's turn: its tile says "needs
   better tests", and picking it shows what the card found.
+- **Just happened** tells the latest moves in words, who made them and when,
+  from the [live feed](#the-live-feed). Each new one sends a dot to its tile.
 - **The map** shows every task as a tile, grouped by area and coloured by
   its state. A tile that changes state pops, and a held task glows.
 - Pick a tile to see who holds it (person, own agent or house agent, the
@@ -1294,7 +1296,11 @@ included on a public one:
   with why it ended, its verdict and the tokens it spent. Unpicked, the
   panel lists who is helping.
 
-The page reads the feed again every 8 seconds. While no problem is open to
+The page follows the live feed: a move shows as it happens, and the page then
+reads the status feed once for the rest, and every 30 seconds or so for what no
+move tells, such as tokens. On a desk without a live feed, or while the page
+can't reach it, it reads the status feed every 8 seconds. In a hidden tab it
+does neither. While no problem is open to
 the viewer, it says so and shows the first one that opens. Hand-ins follow
 the feed's rules: one shows only once verified, or to whoever made it.
 
