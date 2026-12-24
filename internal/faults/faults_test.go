@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/anishathalye/porcupine"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -163,5 +164,27 @@ func TestClusterKeepsDataAcrossRestarts(t *testing.T) {
 	}
 	if n := s.CachedInfo().State.Msgs; n != 11 {
 		t.Fatalf("stream has %d messages after restart, want 11", n)
+	}
+}
+
+// TestWaitHealthyWaitsForReads: a client that lands on a node nobody can
+// answer reads at gets "no responders", however healthy the stream looks
+// from elsewhere.
+func TestWaitHealthyWaitsForReads(t *testing.T) {
+	c := NewCluster(t, 3)
+	_, js := c.Connect(t)
+	if err := c.unhealthy(js, "R"); !errors.Is(err, jetstream.ErrStreamNotFound) {
+		t.Fatalf("a stream that doesn't exist: %v, want %v", err, jetstream.ErrStreamNotFound)
+	}
+	if err := c.unanswered("R"); !errors.Is(err, nats.ErrNoResponders) {
+		t.Fatalf("reads of a stream that doesn't exist: %v, want %v", err, nats.ErrNoResponders)
+	}
+	cfg := jetstream.StreamConfig{Name: "R", Subjects: []string{"r.>"}, Replicas: 3, Storage: jetstream.FileStorage, AllowDirect: true}
+	if _, err := js.CreateStream(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	c.WaitHealthy(js, "R", 20*time.Second)
+	if err := c.unanswered("R"); err != nil {
+		t.Fatalf("after the wait: %v", err)
 	}
 }

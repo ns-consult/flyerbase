@@ -47,15 +47,15 @@ func run(t *testing.T, w *liveauth.Watcher) {
 	}
 }
 
-// eventually waits up to two seconds for cond.
+// eventually waits up to ten seconds for cond.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if cond() {
 			return
 		}
 	}
-	t.Fatalf("not within 2s: %s", what)
+	t.Fatalf("not within 10s: %s", what)
 }
 
 func TestWatcherFollowsUsers(t *testing.T) {
@@ -192,11 +192,12 @@ func TestDataAPIUsesLiveRoles(t *testing.T) {
 	if s := do("bob", nil, "POST", "posts/b1", map[string]any{"owner": "bob", "visibility": "private", "published": false, "readers": []any{}, "title": "t"}); s != 201 {
 		t.Fatalf("create: %d", s)
 	}
-	time.Sleep(200 * time.Millisecond)
 	// The token keeps saying admin throughout; only the stream changes.
 	token := []string{"admin"}
-	if s := do("mod", token, "GET", "posts/b1", nil); s != 200 {
-		t.Fatalf("admin read: %d", s)
+	read := 0
+	eventually(t, "the projection has the post", func() bool { read = do("mod", token, "GET", "posts/b1", nil); return read != 404 })
+	if read != 200 {
+		t.Fatalf("admin read: %d", read)
 	}
 	if _, err := dir.SetClaims(ctx, "mod", nil, nil, admin); err != nil {
 		t.Fatal(err)

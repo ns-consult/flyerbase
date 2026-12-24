@@ -5,16 +5,23 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=hack/conform.sh
+source "$ROOT/hack/conform.sh"
 KUBECONFORM_VERSION=v0.7.0
 CHART="$ROOT/deploy/charts/flyerbase-env"
 WORK="${CHART_CHECK_DIR:-$ROOT/.dev/chart-check}"
+KUBECONFORM="$WORK/kubeconform-$KUBECONFORM_VERSION"
 mkdir -p "$WORK/cache"
-if [ ! -x "$WORK/kubeconform" ]; then
-  curl -fsSL --retry 3 "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" | tar xz -C "$WORK" kubeconform
+if [ ! -x "$KUBECONFORM" ]; then
+  curl -fsSL --retry 3 "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" | tar xzO kubeconform > "$KUBECONFORM"
+  chmod +x "$KUBECONFORM"
 fi
 
 render() { helm template demo-dev "$CHART" -n fb-demo-dev "$@"; }
-check() { "$WORK/kubeconform" -cache "$WORK/cache" -strict -summary -skip Cluster,ObjectStore,ScheduledBackup,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 -; }
+check() {
+  cat > "$WORK/rendered.yaml"
+  conform "$KUBECONFORM" -cache "$WORK/cache" -strict -summary -skip Cluster,ObjectStore,ScheduledBackup,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 "$WORK/rendered.yaml"
+}
 
 helm lint --strict "$CHART" --set rules.files.a=b --set storage.bucket=b
 echo "-- production-like"

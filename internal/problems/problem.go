@@ -3,6 +3,7 @@ package problems
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -186,6 +187,23 @@ const (
 	NextSuffix    = "-next"
 	ReleaseSuffix = "-release"
 )
+
+// ReleaseLink is where a person opens the pull request that releases what a branch
+// holds into another one, the repository's default one if into is empty, or finds it if
+// it is open. The job that keeps the branch writes what it brings. Only GitHub has such
+// an address, so it is empty for a repository elsewhere.
+func ReleaseLink(repository, into, branch string) string {
+	name, ok := strings.CutPrefix(strings.TrimSuffix(repository, ".git"), "https://github.com/")
+	if !ok || strings.Count(name, "/") != 1 {
+		return ""
+	}
+	if into != "" {
+		into += "..."
+	}
+	q := url.Values{"quick_pull": {"1"}, "title": {"Release from " + branch},
+		"body": {"A job writes here what this brings, within a few minutes. Merge it after that."}}
+	return "https://github.com/" + name + "/compare/" + into + branch + ReleaseSuffix + "?" + q.Encode()
+}
 
 // CheckBranch checks the name of the branch that a problem's hand-ins collect
 // on: git takes it, and it reads as nothing but a name, since the desk writes

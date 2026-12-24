@@ -1,0 +1,7 @@
+checking right.diff
+running the tests to see what they never vary
+looking for the code around the fix
+building it with small mistakes in it
+leaving out one part of the fix at a time
+trying 17 small mistakes with the agreed tests
+trying the 9 that got past them with every other test

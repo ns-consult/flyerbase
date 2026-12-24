@@ -1,0 +1,151 @@
+{
+  "task": "count-items",
+  "problem": "shop",
+  "spec": "5555555555555555555555555555555555555555555555555555555555555555",
+  "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "fixes": [
+    {
+      "name": "right.diff",
+      "passed": true
+    }
+  ],
+  "coverage": {
+    "statements": 6,
+    "run": 5
+  },
+  "notRun": [
+    {
+      "kind": "not-run",
+      "path": "shop.go",
+      "line": 33,
+      "why": "no test runs it",
+      "code": "return Bill{}"
+    }
+  ],
+  "same": [
+    {
+      "path": "shop.go",
+      "func": "Make",
+      "what": [
+        "currency"
+      ],
+      "is": "always \"EUR\"",
+      "others": "\"\", \"USD\""
+    },
+    {
+      "path": "shop.go",
+      "func": "Make",
+      "what": [
+        "items"
+      ],
+      "is": "always 2 entries",
+      "others": "0 to 1 entries"
+    },
+    {
+      "path": "shop.go",
+      "func": "Make",
+      "what": [
+        "pieces"
+      ],
+      "is": "only ever 3 or 701",
+      "others": "1"
+    },
+    {
+      "path": "shop.go",
+      "func": "Make",
+      "what": [
+        "sum"
+      ],
+      "is": "only ever 5 or 1401",
+      "others": "3"
+    },
+    {
+      "path": "shop.go",
+      "func": "Make",
+      "what": [
+        "i.Price",
+        "items[].Price"
+      ],
+      "is": "only ever 2 or 1",
+      "others": "3"
+    },
+    {
+      "path": "shop.go",
+      "func": "Make",
+      "what": [
+        "i.Name",
+        "items[].Name"
+      ],
+      "is": "always 8 characters long and only made of a-z",
+      "others": "3 long, also A-Z"
+    },
+    {
+      "path": "shop.go",
+      "func": "Make",
+      "what": [
+        "i.Count",
+        "items[].Count"
+      ],
+      "is": "only ever 2, 1 or 700"
+    },
+    {
+      "path": "shop.go",
+      "func": "Make",
+      "what": [
+        "i.Gift",
+        "items[].Gift"
+      ],
+      "is": "never set",
+      "unset": true
+    }
+  ],
+  "mistakes": [
+    {
+      "path": "shop.go",
+      "line": 31,
+      "func": "Make",
+      "what": "stay as it was, b := Bill{Text: text(sum, currency), Due: 30}",
+      "calls": 0,
+      "changed": true
+    },
+    {
+      "path": "shop.go",
+      "line": 32,
+      "func": "Make",
+      "what": "act as if pieces \u003c 0 were never so",
+      "calls": 0,
+      "changed": true
+    },
+    {
+      "path": "shop.go",
+      "line": 35,
+      "func": "Make",
+      "what": "leave out Pieces: pieces",
+      "calls": 0,
+      "changed": true
+    },
+    {
+      "path": "shop.go",
+      "line": 36,
+      "func": "Make",
+      "what": "leave out keep(\u0026b)",
+      "calls": 0
+    },
+    {
+      "path": "text.go",
+      "line": 27,
+      "func": "keep",
+      "what": "do nothing",
+      "calls": 1
+    },
+    {
+      "path": "text.go",
+      "line": 20,
+      "func": "text",
+      "what": "leave out s = fmt.Sprintf(\" %03d\", sum%1000) + s",
+      "calls": 1
+    }
+  ],
+  "tried": 19,
+  "skipped": 1
+}

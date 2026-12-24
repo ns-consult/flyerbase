@@ -1,0 +1,31 @@
+right: xy 4 5ns map[a:2 b:0] <nil> [start round round many] / 7
+say:24 do nothing: xy 4 5ns map[a:2 b:0] <nil> [] / 7
+say:24 leave out log = append(log, what): xy 4 5ns map[a:2 b:0] <nil> [] / 7
+run:26 answer nothing: 0 0s map[] <nil> [] / 7
+run:29 leave out say("start"): xy 4 5ns map[a:2 b:0] <nil> [round round many] / 7
+run:31 (changed) stop after the first round of its loop over names: x 3 5ns map[a:1 b:0] <nil> [start round round] / 7
+run:35 stop after the first round of its loop while i < limit: xy 4 5ns map[a:2 b:0] <nil> [start round many] / 7
+run:48 leave out o = order{Name: o.Name, Count: n, Wait: 5, Tags: map[string…: xy 2 0s map[] <nil> [start round round many] / 7
+run:49 stop after the first round of its loop over 3: xy 2 5ns map[a:2 b:0] <nil> [start round round many] / 7
+run:32 leave out n++: xy 2 5ns map[a:0 b:0] <nil> [start round round] / 7
+run:33 leave out o.Name += name: 4 5ns map[a:2 b:0] <nil> [start round round many] / 7
+run:36 leave out say("round"): xy 4 5ns map[a:2 b:0] <nil> [start many] / 7
+run:39 leave out n -= 10: the same
+run:42 (changed) act as if n > 1 && limit > 0 || o.Name == "" were always so: the same
+run:42 (changed) act as if n > 1 && limit > 0 || o.Name == "" were never so: xy 4 5ns map[a:2 b:0] <nil> [start round round] / 7
+run:42 (changed) leave out n > 1 && limit > 0 in n > 1 && limit > 0 || o.Name == "": xy 4 5ns map[a:2 b:0] <nil> [start round round] / 7
+run:42 (changed) leave out o.Name == "" in n > 1 && limit > 0 || o.Name == "": the same
+run:42 (changed) leave out n > 1 in n > 1 && limit > 0: the same
+run:42 (changed) leave out limit > 0 in n > 1 && limit > 0: the same
+run:43 leave out say("many"): xy 4 5ns map[a:2 b:0] <nil> [start round round] / 7
+run:48 leave out Name: o.Name: 4 5ns map[a:2 b:0] <nil> [start round round many] / 7
+run:48 leave out Count: n: xy 2 5ns map[a:2 b:0] <nil> [start round round many] / 7
+run:48 leave out Tags: map[string]int{"a": n, "b": 0}: xy 4 5ns map[] <nil> [start round round many] / 7
+run:48 have nothing in place of "a": n: xy 4 5ns map[a:0 b:0] <nil> [start round round many] / 7
+run:54 leave out o.Count += i: xy 2 5ns map[a:2 b:0] <nil> [start round round many] / 7
+fails:59 answer nothing: the same
+pair:70 answer nothing: xy 4 5ns map[a:2 b:0] <nil> [start round round many] / 0
+main:72 do nothing: 
+main:74 leave out fmt.Println(o.Name, o.Count, o.Wait, o.Tags, err, log): 7
+main:76 leave out fmt.Println(v): xy 4 5ns map[a:2 b:0] <nil> [start round round many]
+main:77 leave out empty(): the same

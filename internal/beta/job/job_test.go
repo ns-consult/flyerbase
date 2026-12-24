@@ -782,8 +782,8 @@ func TestJobRequest(t *testing.T) {
 	w.passes("apples", fruit("a.txt", "apples"))
 	w.hub.Refuse = githubtest.No(http.MethodPost, "/pulls", http.StatusForbidden)
 	w.settle()
-	w.saw("Open the release request by hand, and the next run goes on with it: https://github.com/acme/app/compare/main...beta-release?expand=1. " +
-		"Or let GitHub Actions create pull requests, in the repository's settings under Actions, General, Workflow permissions. " +
+	w.saw("Open the release request by hand, and the next run goes on with it: https://github.com/acme/app/compare/main...beta-release?body=")
+	w.saw("It can do that by itself if you let GitHub Actions create pull requests, in the repository's settings under Actions, General, Workflow permissions. " +
 		"(GitHub: POST /repos/acme/app/pulls: status 403: no)")
 	w.has("apples", "")
 	w.hub.Refuse = nil

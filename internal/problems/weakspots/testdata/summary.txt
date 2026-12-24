@@ -1,0 +1,29 @@
+shop/count-items: what its tests leave open (spec 555555555555, base bbbbbbbbbbbb)
+  ok      right.diff passes every gate
+
+No test runs this part of the fix:
+  shop.go:33  return Bill{}
+
+In the functions that the fix changes, the agreed tests never vary this. A wrong fix that only works for it
+passes them:
+  shop.go  Make
+    currency: always "EUR" (other tests: "", "USD")
+    items: always 2 entries (other tests: 0 to 1 entries)
+    pieces: only ever 3 or 701 (other tests: 1)
+    sum: only ever 5 or 1401 (other tests: 3)
+    i.Price, items[].Price: only ever 2 or 1 (other tests: 3)
+    i.Name, items[].Name: always 8 characters long and only made of a-z (other tests: 3 long, also A-Z)
+    i.Count, items[].Count: only ever 2, 1 or 700
+    i.Gift, items[].Gift: never set
+
+Of 19 small mistakes in and around the fix, no test notices when the code does one of these 6 instead:
+  shop.go  Make, changed by the fix
+    line 31: stay as it was, b := Bill{Text: text(sum, currency), Due: 30}
+    line 32: act as if pieces < 0 were never so
+    line 35: leave out Pieces: pieces
+    line 36: leave out keep(&b)
+  text.go  keep, 1 call away
+    line 27: do nothing
+  text.go  text, 1 call away
+    line 20: leave out s = fmt.Sprintf(" %03d", sum%1000) + s
+  1 test skipped here, as without a database, and so can't notice anything. -env gives the tests what they need.

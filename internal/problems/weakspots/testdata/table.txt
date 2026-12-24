@@ -1,0 +1,6 @@
+shop/count-items: what its tests leave open (spec 555555555555, base bbbbbbbbbbbb)
+  ok      right.diff passes every gate
+
+Of 2 small mistakes in and around the fix, the tests notice each one.
+  1 test skipped here, as without a database, and so can't notice anything. -env gives the tests what they need.
+  Can't notice anything, since it fails here without a mistake too: example.com/shop TestNoted, example.com/shop/fussy
