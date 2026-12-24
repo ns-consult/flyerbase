@@ -83,6 +83,16 @@ function standing() {
   return `${one} passed and ${n === 1 ? "isn't" : "aren't"} on the main branch yet. ` + (off ? `${n - off} of them ${n - off === 1 ? "is" : "are"} on ${b}, where the next release starts from.` : `The next release can bring ${n === 1 ? "it" : "them all"} from ${b}.`);
 }
 
+// requestBox leads to the pull request that releases what is on the branch.
+// GitHub shows the open one, or a new one filled in: the desk can't tell which.
+function requestBox() {
+  const n = got.changes.filter((c) => c.onBranch).length, link = got.request ? safeLink(got.request, "Open the release on GitHub") : null;
+  if (!n || !link || link.tagName !== "A") return null;
+  link.className = "btn pri";
+  return el("section", { class: "card request" }, link,
+    el("span", { class: "muted", text: `One pull request brings ${n === 1 ? "the change" : `all ${n} changes`} on ${got.branch} to the main branch. Merging it is the release, and only someone with write access to the repository can do that.` }));
+}
+
 function lastLine() {
   const l = got.last;
   if (!l) return null;
@@ -105,7 +115,7 @@ function render() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Finished work shows here") : null,
     problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
-    got ? [el("p", { class: "intro", text: standing() }), lastLine(), got.changes.map(changeCard)] : null,
+    got ? [el("p", { class: "intro", text: standing() }), lastLine(), requestBox(), got.changes.map(changeCard)] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 

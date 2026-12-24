@@ -2209,6 +2209,9 @@ anyone. The pages link to it where the desk has that tool.
 
 - At the top: how many changes wait, whether the next release can bring them
   all, and what the last one brought.
+- **Open the release on GitHub** goes to the pull request that brings what is on
+  the problem's branch to the main branch (`request`). It shows once something is
+  on that branch.
 - **A card for each change** says what it does and what it makes true, in the words
   of its spec, who made it, whether it is on the problem's branch, and which
   other changes it can't go out without.

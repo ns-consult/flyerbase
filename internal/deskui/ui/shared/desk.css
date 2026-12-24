@@ -216,6 +216,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .change ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
 .change summary { cursor: pointer; font-weight: 600; }
 .change .checked { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.request { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.request .btn { flex: none; }
+.request .muted { flex: 1 1 320px; }
 .demo { display: flex; flex-direction: column; gap: 10px; }
 .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
 .side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
