@@ -10,12 +10,15 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/ns-consult/flyerbase/api/v1alpha1"
 	"github.com/ns-consult/flyerbase/internal/caller"
@@ -25,6 +28,26 @@ import (
 )
 
 var tracer = telemetry.Tracer("modelgw")
+
+// tokensUsed is what each agent spends on models, for a dashboard or an
+// alert; usage events say it for each call. Tokens an hour, by agent:
+//
+//	sum by (agent) (increase(flyerbase_model_tokens_total[1h]))
+var tokensUsed, _ = otel.Meter("github.com/ns-consult/flyerbase/modelgw").Int64Counter("flyerbase.model.tokens",
+	metric.WithUnit("{token}"), metric.WithDescription("Tokens of answered model calls, by agent, model, the provider's model and type (input or output)"))
+
+// count adds an answered call's tokens to the metric. The provider has
+// billed them by then, whatever becomes of the answer.
+func count(ctx context.Context, p caller.Principal, model, providerModel string, u Usage) {
+	for typ, n := range map[string]int{"input": u.InputTokens, "output": u.OutputTokens} {
+		if n > 0 {
+			tokensUsed.Add(ctx, int64(n), metric.WithAttributes(
+				// The id of a person's own agent ends in their user id.
+				attribute.String("agent", strings.TrimSuffix(p.ID, ":"+p.OnBehalfOf)),
+				attribute.String("model", model), attribute.String("provider_model", providerModel), attribute.String("type", typ)))
+		}
+	}
+}
 
 // Errors the HTTP layer maps to status codes.
 var (
@@ -126,6 +149,7 @@ func (g *Gateway) Complete(ctx context.Context, p caller.Principal, r Request) (
 	if err != nil {
 		return Response{}, fmt.Errorf("provider: %w", err)
 	}
+	count(ctx, p, r.Model, res.Model, res.Usage)
 	totals, remaining, err := g.spend(ctx, lines, res.Usage.Total())
 	if err != nil {
 		return Response{}, err
