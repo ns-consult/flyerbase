@@ -38,6 +38,14 @@ environment's namespace, or read its Secrets, controls that environment.
 
 You need a cluster whose network enforces NetworkPolicies, the CloudNativePG
 operator, and for functions Knative and a `RuntimeClass` named `gvisor`.
+
+The project's own images are private: [build
+them](install-minimal.md#build-the-images), and `flyerbase-environments` and
+`flyerbase-functions` the same way. Put your registry in the `images:` entry of
+`deploy/environments/kustomization.yaml` and `deploy/functions/kustomization.yaml`,
+with `newTag: main` in place of the digest, and pass
+`-set images.repository=$REGISTRY` to `flyerbase projects create`.
+
 Install the controller first: it writes the accounts file, and NATS waits for
 it.
 
