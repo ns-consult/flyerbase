@@ -3,7 +3,7 @@
 package calc
 
 // Double should return twice n.
-func Double(n int) int { return n }
+func Double(n int) int { return 2 * n }
 
 // Half returns n halved.
 func Half(n int) int { return n / 2 }
