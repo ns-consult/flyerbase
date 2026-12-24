@@ -23,12 +23,19 @@ import (
 
 // review takes the spec that has waited longest for an attack, prints it
 // and what to do, and with -dir writes the spec file, its locked tests and
-// the fakes it has to catch there, so fakes can be checked locally.
+// the fakes it has to catch there, so fakes can be checked locally. With
+// -wait it stays until there is one.
 func (d *deskCLI) review(args []string) error {
 	set, cfgFlag := d.flags("review")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
 	problem := set.String("problem", "", "the problem")
 	dir := set.String("dir", "", "write the spec file, its locked tests and the fakes that got past its earlier versions to this new directory")
+	wait := set.Duration("wait", 0, "wait up to this long for a spec when none waits for an attack")
+	in := desk.ReviewIn{}
+	set.Func("skip", "a spec to pass over, such as one you couldn't attack (repeatable)", func(s string) error {
+		in.Skip = append(in.Skip, s)
+		return nil
+	})
 	if err := parseNoArgs(set, args); err != nil {
 		return err
 	}
@@ -40,14 +47,13 @@ func (d *deskCLI) review(args []string) error {
 			return err
 		}
 	}
-	path, _, err := d.configPath(*cfgFlag)
+	path, def, err := d.configPath(*cfgFlag)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	var o desk.ReviewOut
-	if err := d.callDesk(ctx, path, "", desk.ToolReviewNext, desk.ReviewIn{Problem: *problem}, &o); err != nil {
+	in.Problem = *problem
+	o, err := d.nextReview(path, in, *wait)
+	if err != nil {
 		return err
 	}
 	var wrote, earlier []string
@@ -79,8 +85,8 @@ func (d *deskCLI) review(args []string) error {
 			len(earlier), filepath.Dir(earlier[0]), plural(len(earlier), "it", "them"))
 		fake = printable(r.Earlier[0].Kind+":"+r.Earlier[0].Name, false) + "=" + earlier[0]
 	}
-	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake %s -flag 'TEST | WHY | FIX' -risk low -why WHY\n",
-		printable(r.Problem, false), printable(r.Spec, false), fake)
+	_, err = fmt.Fprintf(d.stdout, "\nThen record the attack:\n  flyerbase desk attack -problem %s -spec %s -fake %s -flag 'TEST | WHY | FIX' -risk low -why WHY%s\n",
+		printable(r.Problem, false), printable(r.Spec, false), fake, configArg(path, def))
 	return err
 }
 

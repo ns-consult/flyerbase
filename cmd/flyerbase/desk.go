@@ -95,11 +95,13 @@ Locking specs, for a problem's lockers:
              as confirm does
 
 Attacking specs, for an agent that is a lock assistant:
-  review     -problem P [-dir DIR]: take the spec that has waited longest
-             for an attack, and print it with how to attack it; -dir
-             writes the spec file, its locked tests and the fakes that got
-             past its earlier versions to a new directory, to check fakes
-             with flyerbase problems check
+  review     -problem P [-dir DIR] [-skip S]... [-wait 1h]: take the spec
+             that has waited longest for an attack, and print it with how to
+             attack it; -dir writes the spec file, its locked tests and the
+             fakes that got past its earlier versions to a new directory, to
+             check fakes with flyerbase problems check; -skip passes over a
+             spec that you couldn't attack; when none waits, -wait stays for
+             up to that long, until one does
   attack     -problem P -spec S [-fake [KIND:]NAME=FILE]...
              [-flag 'SUBJECT | WHY | FIX']... [-risk low|high -why TEXT]
              [-note TEXT] [-file FILE]: record your attack: fakes as git
@@ -191,6 +193,12 @@ type deskConfig struct {
 	AccessToken  string    `json:"accessToken"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 	RefreshToken string    `json:"refreshToken"`
+}
+
+// client is the program that the signed-in agent is, such as claude-code.
+func (c *deskConfig) client() string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(c.Agent, auth.ClientPrefix), ":")
+	return name
 }
 
 // take keeps a token the Auth API gave, after checking that it is a client
@@ -461,7 +469,7 @@ func (d *deskCLI) login(args []string) error {
 	if err := parseNoArgs(fs, args); err != nil {
 		return err
 	}
-	path, _, err := d.configPath(*cfgFlag)
+	path, def, err := d.configPath(*cfgFlag)
 	if err != nil {
 		return err
 	}
@@ -474,6 +482,11 @@ func (d *deskCLI) login(args []string) error {
 		return err
 	}
 	authBase := strings.TrimSuffix(au.String(), "/")
+	if *refreshFile == "" { // else the token says whose it is
+		if err := onlyAgentAt(path, *client); err != nil {
+			return err
+		}
+	}
 
 	var form url.Values
 	if *refreshFile != "" {
@@ -515,12 +528,43 @@ func (d *deskCLI) login(args []string) error {
 	if err := c.take(t, d.now()); err != nil {
 		return err
 	}
+	if err := onlyAgentAt(path, c.client()); err != nil {
+		return err
+	}
 	if err := saveDeskConfig(path, c); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(d.stdout, "Signed in %s for %s, with scope %s, to %s.\nConnect Claude Code with: claude mcp add-json flyerbase-desk \"$(flyerbase desk mcp-json)\"\n",
-		c.Agent, c.Person, c.Scope, c.Desk)
+	_, err = fmt.Fprintf(d.stdout, "Signed in %s for %s, with scope %s, to %s.\n", c.Agent, c.Person, c.Scope, c.Desk)
+	at := configArg(path, def)
+	if at != "" && err == nil {
+		_, err = fmt.Fprintf(d.stdout, "It has to add this to every flyerbase desk command it runs:%s\n", at)
+	}
+	if c.client() == "claude-code" && err == nil {
+		_, err = fmt.Fprintf(d.stdout, "Connect Claude Code with: claude mcp add-json flyerbase-desk \"$(flyerbase desk mcp-json%s)\"\n", at)
+	}
 	return err
+}
+
+// configArg is what the commands of an agent that is signed in at path need,
+// or "" for the default place.
+func configArg(path string, def bool) string {
+	if def {
+		return ""
+	}
+	return " -config '" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
+// onlyAgentAt checks that no other client is signed in at path. Several
+// agents on one machine each need a sign-in of their own: with one for all,
+// the desk would take one for another, and its model for the other's.
+func onlyAgentAt(path, client string) error {
+	c, err := loadDeskConfig(path)
+	if err != nil || c.client() == client {
+		return nil //nolint:nilerr // nobody is signed in there, or with a sign-in that is of no use
+	}
+	return fmt.Errorf("another agent, %s, is signed in here (%s), and %s would take its place. "+
+		"To keep both, give this one a file of its own: add -config FILE to this command and to every flyerbase desk command that %s runs. "+
+		"To replace %s, run flyerbase desk logout first", c.client(), path, client, client, c.client())
 }
 
 // secret reads a token from a file, - for stdin; else from the variable
@@ -690,17 +734,13 @@ func (d *deskCLI) mcpJSON(args []string) error {
 	if err != nil {
 		return err
 	}
-	helper := "flyerbase desk headers"
-	if !def {
-		helper += " -config '" + strings.ReplaceAll(path, "'", `'\''`) + "'"
-	}
 	enc := json.NewEncoder(d.stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(struct {
 		Type          string `json:"type"`
 		URL           string `json:"url"`
 		HeadersHelper string `json:"headersHelper"`
-	}{"http", endpoint, helper})
+	}{"http", endpoint, "flyerbase desk headers" + configArg(path, def)})
 }
 
 func (d *deskCLI) logout(args []string) error {
@@ -771,7 +811,7 @@ func (d *deskCLI) tool(name string, args []string) error {
 			return err
 		}
 	}
-	path, _, err := d.configPath(*cfgFlag)
+	path, def, err := d.configPath(*cfgFlag)
 	if err != nil {
 		return err
 	}
@@ -813,8 +853,8 @@ func (d *deskCLI) tool(name string, args []string) error {
 		if !*asJSON {
 			task := printable(o.Lease.Task, false)
 			_, err = fmt.Fprintf(d.stdout, "You hold task %s of problem %s. Your lease lapses at %s without a heartbeat, and ends at %s whatever happens.\n\n%s\n\n%s\n\n"+
-				"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep\n",
-				task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task)
+				"This keeps your lease while it runs in the background:\n  flyerbase desk heartbeat -task %s -keep%s\n",
+				task, printable(o.Lease.Problem, false), localTime(o.Lease.ExpiresAt), localTime(o.Lease.HoldEndsAt), printable(o.Brief, true), printable(o.Then, true), task, configArg(path, def))
 			return d.wroteSpec(*dir, err)
 		}
 		out = o

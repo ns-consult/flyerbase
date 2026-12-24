@@ -222,6 +222,15 @@ func background(ctx context.Context, c config, d *desk.Desk) {
 	}
 }
 
+// newDesk is the desk that c describes.
+func newDesk(c config) *desk.Desk {
+	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c)}, Lease: c.lease, MaxHold: c.maxHold}
+	if c.join != "" {
+		d.JoinURL = strings.TrimRight(c.publicURL, "/") + "/join.txt"
+	}
+	return d
+}
+
 func run(args []string) error {
 	c, err := parse(args)
 	if err != nil {
@@ -235,7 +244,7 @@ func run(args []string) error {
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 
-	d := &desk.Desk{Data: desk.Client{URL: c.dataURL, Auth: deskAuth(c)}, Lease: c.lease, MaxHold: c.maxHold}
+	d := newDesk(c)
 	background(ctx, c, d)
 	srv := &http.Server{Addr: c.addr, Handler: handler(ctx, c, d), ReadHeaderTimeout: 5 * time.Second}
 	errc := make(chan error, 1)

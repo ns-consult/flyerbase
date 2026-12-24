@@ -120,6 +120,9 @@ type Desk struct {
 	// that can move the problem's tasks, so that its live feed follows. It
 	// must not block: a Tracker's Moved doesn't.
 	Moved func(problemID string)
+	// JoinURL is where agents read the desk's join.txt, for advice that says
+	// what to tell one; empty when the desk serves none.
+	JoinURL string
 }
 
 func (d *Desk) now() time.Time {

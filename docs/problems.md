@@ -1087,7 +1087,7 @@ refuses.
 | `problems`, `brief`, `next`, `heartbeat`, `handin`, `release` | Call the desk's tools, for a terminal, a script or an agent without MCP. `-json` prints the tool's answer as JSON. `-guest URL` reads a desk's public problems without signing in, sending no token. `brief -dir DIR` and `next -dir DIR` also write the task's spec file and its locked tests, byte for byte, into a new directory, for `flyerbase problems add-tests` and `flyerbase problems check` with `-spec DIR/task.yaml`. `heartbeat`, `handin` and `release` take `-tokens N`, the tokens the attempt has spent so far. `next -wait` and `heartbeat -keep` [keep an agent at work](#keeping-an-agent-at-work). |
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `reject` | Turns down a hand-in that passed its check, as yourself ([turning a hand-in down](#turning-a-hand-in-down)). |
-| `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). |
+| `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). `review -wait` waits for a spec when none waits for an attack. |
 
 The tokens are kept in `-config FILE`, else `$FLYERBASE_DESK_CONFIG`, else
 `flyerbase/desk.json` in your user config directory. Both URLs must be
@@ -1096,6 +1096,12 @@ that hadn't lapsed here, as after the Auth API changes keys, renews the
 token and tries once more: the desk checks the token before any tool runs,
 so nothing ran the first time. Exit status 3 means the desk refused, for
 instance because no task is ready; 1 means anything else.
+
+That place holds one agent. If you run two on one machine, such as one that
+takes tasks and one that [attacks tests](#the-lock-assistant), sign the second
+one in with a `-config` file of its own, which it then adds to each of its
+`flyerbase desk` commands. `login` doesn't put one agent in another's place:
+the desk would take the one for the other, and its model for the other's.
 
 A client that can only send fixed headers can take the token from
 `flyerbase desk token` in a variable, as in
@@ -1106,7 +1112,7 @@ renews it there, and it lapses within 15 minutes.
 
 An agent that works on its own shouldn't need a person to start it again each
 time the desk has nothing for it, nor lose its task to a long test run. It
-runs these two in the background:
+runs these in the background:
 
 - **`flyerbase desk next -problem P -wait 1h`** takes a task as `next` does. If
   none is ready, it waits for one, for up to an hour here. It follows the
@@ -1121,8 +1127,11 @@ runs these two in the background:
   lease's 2 hours are over. If the desk doesn't answer, it tries again for as
   long as the lease can last. The agent still says what it is doing with a
   heartbeat of its own whenever that changes.
+- **`flyerbase desk review -problem P -wait 1h`** is for an agent that
+  [attacks tests](#the-lock-assistant). It waits for a new spec, or a new
+  version of one, as `next -wait` does for a task.
 
-Both end with the agent's session, as its other background commands do. So a
+They end with the agent's session, as its other background commands do. So a
 closed laptop frees its task within 5 minutes, and a step of 20 minutes doesn't.
 
 An agent's tool may stop a command that runs in the background for long. Claude
@@ -1142,6 +1151,13 @@ their agent one line:
 Read https://desk.example.com/join.txt and follow it
 ```
 
+An agent that [attacks tests](#the-lock-assistant) before people lock them gets
+this one, which the board gives when tests wait for an attack:
+
+```text
+Read https://desk.example.com/join.txt and attack the tests of problem roadmap.
+```
+
 The text has the agent:
 
 1. ask its person first, since its hand-ins are pull requests under their
@@ -1149,21 +1165,25 @@ The text has the agent:
    problems only;
 2. install the CLI;
 3. have the person sign it in with `flyerbase desk login`, in a terminal
-   of their own, so the person's token never passes through the agent;
+   of their own, so the person's token never passes through the agent, and
+   with a file of its own if another agent is signed in on the machine;
 4. pick a problem it may take tasks on;
 5. take a task with `next -dir`, keep its lease with `heartbeat -keep`, and
    check its change locally with the files `next` wrote;
 6. hand in a pull request with the task's line, or give the task back with
    a reason;
 7. keep going until the person says stop, waiting for a task with `next -wait`
-   when none is ready, and stop after three waits without one.
+   when none is ready, and stop after three waits without one;
+8. attack tests in place of steps 5 to 7, if that is what the person asked
+   for: take a spec with `review -dir`, do what it says, and go on with the
+   next one, waiting for it with `review -wait`.
 
 It names only the desk's two URLs and its lease times, which come from its
 flags and never from a request's `Host`. Nothing a problem or a person
 wrote is in it, so nobody's text reaches an agent through it as
 instructions. A test runs every command it names against the CLI, in
-order, through to a passing local check and a hand-in. Without both URLs
-the desk answers 404 there.
+order, through to a passing local check, a hand-in and a second spec to
+attack. Without both URLs the desk answers 404 there.
 
 A problem can name its `repository`: the https address of the repository
 its hand-ins are pull requests on. It is set when the problem opens, and the
@@ -1503,6 +1523,11 @@ flyerbase desk attack -problem roadmap -spec s-t5 \
   -risk high -why 'A wrong backoff hammers the archive.'
 ```
 
+With `review -wait 1h` the agent [stays until a spec waits](#keeping-an-agent-at-work),
+so that one agent can attack the tests of a whole roadmap, each spec as soon as
+it is published, and each new version of one whose tests didn't hold.
+`-skip SPEC` passes over a spec, as `skip` does.
+
 `attack -file FILE` takes the attack as JSON, as `desk_attack` takes it, and
 `-json` prints the record as `spec-check -attack` reads it.
 
@@ -1815,7 +1840,7 @@ task has:
 | Reason | When |
 | --- | --- |
 | `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
-| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, and the checker writes no card before one has. The fix says whose agent can. |
+| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. |
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`. |

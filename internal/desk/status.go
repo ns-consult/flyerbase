@@ -248,6 +248,9 @@ type Attention struct {
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
+	// Tell is what to tell an agent, word for word, when the fix is to have
+	// one do something. The fix has it too.
+	Tell string `json:"tell,omitempty"`
 	// Pull is the pull request that the task waits for a person to merge,
 	// ReadFirst the places in its new code where they start reading, and
 	// Coverage how much of that code the tests run, if the checker found out.
@@ -1025,7 +1028,8 @@ func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 		if now.Sub(bornAt(spec)) < AttackWithin {
 			return nil
 		}
-		return []Attention{{Reason: NeedsAttack, Fix: whoAttacks(spec),
+		fix, tell := b.whoAttacks(spec)
+		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell,
 			Detail: fmt.Sprintf("No agent has tried to cheat the tests of its newest spec, %s, yet. The checker writes the card that a lock needs once one has.", id)}}
 	case len(cs) == 0 || len(b.uncovered(id, &cs[0])) > 0:
 		return nil
@@ -1040,10 +1044,10 @@ func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 		Fix: "Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks."}}
 }
 
-// whoAttacks says how to get an attack on a spec: from whose agent, and on
-// which model, as far as the spec says who wrote it. A screen may show it
-// once for several tasks, so it doesn't speak of one spec.
-func whoAttacks(spec dataapi.Doc) string {
+// whoAttacks says how to get an attack on a spec: from whose agent, on which
+// model, as far as the spec says who wrote it, and what to tell that agent. A
+// screen may show it once for several tasks, so it doesn't speak of one spec.
+func (b *board) whoAttacks(spec dataapi.Doc) (fix, tell string) {
 	who, model := "Have one of your agents attack the tests", ""
 	if str(spec.Data, "writer") != "" {
 		who = "Have someone other than the writer send an agent to attack the tests"
@@ -1051,5 +1055,10 @@ func whoAttacks(spec dataapi.Doc) string {
 	if f := problems.ModelFamily(str(spec.Data, "model")); f != "" {
 		model = ", on a model that isn't from " + problems.FamilyName(f)
 	}
-	return fmt.Sprintf("%s%s: flyerbase desk review -problem %s hands out one spec at a time, as desk_review_next does.", who, model, str(spec.Data, "problem"))
+	problem := str(spec.Data, "problem")
+	if b.joinURL == "" {
+		return fmt.Sprintf("%s%s: flyerbase desk review -problem %s hands out one spec at a time, as desk_review_next does.", who, model, problem), ""
+	}
+	tell = fmt.Sprintf("Read %s and attack the tests of problem %s.", b.joinURL, problem)
+	return fmt.Sprintf("%s%s. Tell it: %s", who, model, tell), tell
 }

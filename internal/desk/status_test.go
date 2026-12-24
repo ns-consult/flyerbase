@@ -792,7 +792,12 @@ func TestStatusNeedsAnAttack(t *testing.T) {
 	after("s-t2", 15*time.Minute-time.Second)
 	needs("t2", "")
 	after("s-t2", 15*time.Minute)
-	if a := needs("t2", NeedsAttack); a.Detail != "No agent has tried to cheat the tests of its newest spec, s-t2, yet. The checker writes the card that a lock needs once one has." ||
+	w.desk.JoinURL = "https://desk.example.com/join.txt"
+	if a := needs("t2", NeedsAttack); a.Tell != "Read https://desk.example.com/join.txt and attack the tests of problem p1." {
+		t.Fatalf("t2 says %+v", a)
+	}
+	w.desk.JoinURL = ""
+	if a := needs("t2", NeedsAttack); a.Tell != "" || a.Detail != "No agent has tried to cheat the tests of its newest spec, s-t2, yet. The checker writes the card that a lock needs once one has." ||
 		a.Fix != "Have one of your agents attack the tests: flyerbase desk review -problem p1 hands out one spec at a time, as desk_review_next does." {
 		t.Fatalf("t2 says %+v", a)
 	}
@@ -819,9 +824,11 @@ func TestStatusNeedsAnAttack(t *testing.T) {
 }
 
 // The board says who can attack a spec: not its writer's agents, and none on
-// a model of the family that wrote it, as far as the spec says.
+// a model of the family that wrote it, as far as the spec says. It gives the
+// line to tell that agent, if the desk has a join.txt that says how.
 func TestWhoAttacks(t *testing.T) {
 	const how = ": flyerbase desk review -problem roadmap hands out one spec at a time, as desk_review_next does."
+	const line = "Read https://desk.example.com/join.txt and attack the tests of problem roadmap."
 	for _, c := range []struct{ writer, model, want string }{
 		{"", "house-1", "Have one of your agents attack the tests"},
 		{"", "roadmap-planner-claude-1", "Have one of your agents attack the tests, on a model that isn't from Anthropic"},
@@ -829,8 +836,11 @@ func TestWhoAttacks(t *testing.T) {
 		{"alice", "gpt-5.1", "Have someone other than the writer send an agent to attack the tests, on a model that isn't from OpenAI"},
 	} {
 		spec := dataapi.Doc{Path: "specs/s1", Data: map[string]any{"problem": "roadmap", "writer": c.writer, "model": c.model}}
-		if got := whoAttacks(spec); got != c.want+how {
-			t.Errorf("a spec by %q on %q: %q", c.writer, c.model, got)
+		if fix, tell := (&board{}).whoAttacks(spec); fix != c.want+how || tell != "" {
+			t.Errorf("a spec by %q on %q: %q, and tell it %q", c.writer, c.model, fix, tell)
+		}
+		if fix, tell := (&board{joinURL: "https://desk.example.com/join.txt"}).whoAttacks(spec); fix != c.want+". Tell it: "+line || tell != line {
+			t.Errorf("with a join.txt, a spec by %q on %q: %q, and tell it %q", c.writer, c.model, fix, tell)
 		}
 	}
 }
