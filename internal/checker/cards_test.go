@@ -401,37 +401,39 @@ func TestWorkerRun(t *testing.T) {
 		w.worker.Run(ctx, 10*time.Millisecond)
 		close(done)
 	}()
+	judged := func(handin string) func() bool {
+		return func() bool {
+			_, err := w.reader.Get(context.Background(), "verdicts/"+handin)
+			return err == nil
+		}
+	}
 	deadline := time.Now().Add(time.Minute)
-	for {
-		_, err := w.reader.Get(context.Background(), "verdicts/h1")
-		if err == nil && len(w.cardsOn("s2")) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no verdict (%v) or no card after a minute", err)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	// round waits until it has gone all the way round since: when it writes
-	// the second card.
-	round := func(specs ...string) {
+	wait := func(what string, is func() bool) {
 		t.Helper()
-		for _, spec := range specs {
-			w.spec("t2", spec, specBody("t2", "")+"# "+spec+"\n")
-			w.attack(reviewer, spec, map[string]string{"plus-one": wrongDouble})
-			for len(w.cardsOn(spec)) == 0 {
-				if time.Now().After(deadline) {
-					t.Fatalf("no card for %s after a minute", spec)
-				}
-				time.Sleep(20 * time.Millisecond)
+		for !is() {
+			if time.Now().After(deadline) {
+				t.Fatalf("no %s after a minute", what)
 			}
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	round("s3", "s4")
+	// round waits until it has gone round once more since spec's card was
+	// written. It lists the hand-ins first of all, so it finds one made after
+	// that card only the next time.
+	round := func(spec, handin string) {
+		t.Helper()
+		wait("card on "+spec, func() bool { return len(w.cardsOn(spec)) == 1 })
+		w.handin(bob, handin, "t2", "a spec nobody wrote", pr(1), 20)
+		wait("verdict on "+handin, judged(handin))
+	}
+	wait("verdict on h1", judged("h1"))
+	round("s2", "n1")
 	squash(t, w.remote, 1)
 	w.statusIs("t1", "done")
 	git(t, w.remote, "revert", "--no-edit", "HEAD")
-	round("s5", "s6")
+	w.spec("t2", "s3", specBody("t2", "")+"# again\n")
+	w.attack(reviewer, "s3", map[string]string{"plus-one": wrongDouble})
+	round("s3", "n2")
 	if s := w.get("tasks/t1")["status"]; s != "done" {
 		t.Fatalf("t1 is %v right after the revert: it looks for one every time round", s)
 	}
