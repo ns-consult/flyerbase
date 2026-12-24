@@ -459,6 +459,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz" | tar -xzO linux-amd64/helm > "$RUNNER_TEMP/bin/helm"
           chmod +x "$RUNNER_TEMP/bin/helm" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # The check's schemas come from raw.githubusercontent.com, which turns a busy runner
+      # down now and then, so keep what it downloads between runs.
+      - uses: actions/cache@v6
+        with:
+          path: .dev/chart-check
+          key: chart-check-${{ hashFiles('hack/check-chart.sh') }}-${{ hashFiles('deploy/charts/**') }}
+          restore-keys: chart-check-${{ hashFiles('hack/check-chart.sh') }}-
       - name: Lint and validate deploy/charts
         run: hack/check-chart.sh
 
@@ -507,6 +514,12 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install pyyaml
+      # As in the Helm chart's check.
+      - uses: actions/cache@v6
+        with:
+          path: .dev/edge-check
+          key: edge-check-${{ hashFiles('hack/check-edge.sh', 'deploy/dev/versions.env') }}-${{ hashFiles('deploy/gateway/**') }}
+          restore-keys: edge-check-${{ hashFiles('hack/check-edge.sh', 'deploy/dev/versions.env') }}-
       - name: Validate deploy/gateway with kubeconform and egctl
         run: hack/check-edge.sh
 
