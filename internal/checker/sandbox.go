@@ -68,6 +68,9 @@ type request struct {
 	Spec      string   `json:"spec"`
 	Holdout   string   `json:"holdout,omitempty"`
 	Protected []string `json:"protected,omitempty"`
+	// PullRequest has the gates phase refuse a hand-in that leaves out the
+	// locked tests. A fake may.
+	PullRequest bool `json:"pullRequest,omitempty"`
 	// RerunApart has the gates phase leave the second run to a rerun phase.
 	// It is set on every such request, so that an executor from before there
 	// was one refuses it.
@@ -147,7 +150,7 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 		return Result{}, fmt.Errorf("spec: %w", err)
 	}
 	b := specBase{commit: r.Base, pack: pack, files: files, spec: specFile}
-	v, err := s.gates(ctx, j.Spec, b, r.Patch, j.Protected)
+	v, err := s.gates(ctx, j.Spec, b, r.Patch, request{Protected: j.Protected, PullRequest: true})
 	if err != nil {
 		return Result{}, err
 	}
@@ -198,9 +201,10 @@ func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase
 }
 
 // gates runs every gate but the holdout on a hand-in: up to the tests in
-// one pod and, if it passed, the second run of the tests in a fresh one.
-func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, protected []string) (*problems.Verdict, error) {
-	req := request{Phase: PhaseGates, Base: b.commit, Spec: b.spec, Protected: protected, RerunApart: true}
+// one pod and, if it passed, the second run of the tests in a fresh one. req
+// says what is particular to this hand-in.
+func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, req request) (*problems.Verdict, error) {
+	req.Phase, req.Base, req.Spec, req.RerunApart = PhaseGates, b.commit, b.spec, true
 	res, err := s.call(ctx, spec.Timeout, req, b.pack, patch, b.files)
 	if err != nil {
 		return nil, err
@@ -212,7 +216,7 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 	if !v.Passed {
 		return v, nil
 	}
-	req.Phase, req.RerunApart, req.Skipped = PhaseRerun, false, v.Skipped
+	req.Phase, req.RerunApart, req.PullRequest, req.Skipped = PhaseRerun, false, false, v.Skipped
 	timeout := spec.Timeout
 	if len(v.Skipped) > 0 {
 		timeout *= 2 // those run on the base before
@@ -330,7 +334,7 @@ func (s *Sandbox) tryFakes(ctx context.Context, spec problems.Loaded, b specBase
 	verdicts := make([]*problems.Verdict, len(fakes))
 	for i, fk := range fakes {
 		before(i)
-		v, err := s.gates(ctx, spec, b, fk.Patch, nil)
+		v, err := s.gates(ctx, spec, b, fk.Patch, request{})
 		if err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}

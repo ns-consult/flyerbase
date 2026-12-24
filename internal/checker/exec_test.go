@@ -112,6 +112,8 @@ func TestExecRefusesBadRequests(t *testing.T) {
 			"the rerun phase runs without the holdout"},
 		"a second run that is left out": {job(request{Phase: PhaseRerun, Base: base, Spec: "spec/task.yaml", RerunApart: true}),
 			"only the gates phase leaves the second run out"},
+		"a second run of a pull request": {job(request{Phase: PhaseRerun, Base: base, Spec: "spec/task.yaml", PullRequest: true}),
+			"only the gates phase takes a pull request"},
 		"a run with coverage and no hand-in": {[]entry{{name: entryJob, body: jobJSON(t, request{Phase: PhaseCoverage, Base: base, Spec: "spec/task.yaml"})}, ok[1], ok[3]},
 			"the coverage phase needs hand-in.patch"},
 		"a run with coverage and a holdout": {append(job(request{Phase: PhaseCoverage, Base: base, Spec: "spec/task.yaml"}), entry{name: "holdout/holdout.yaml"}),

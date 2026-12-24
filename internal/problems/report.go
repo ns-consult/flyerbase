@@ -31,8 +31,11 @@ func Markdown(v *Verdict) string {
 	b.WriteString(".\n\n| Gate | Result |\n|---|---|\n")
 	for _, g := range v.Gates {
 		r := "✅ passed"
-		if !g.Passed {
+		switch {
+		case !g.Passed:
 			r = "❌ " + code(g.Detail)
+		case g.Detail != "":
+			r += ": " + code(g.Detail)
 		}
 		fmt.Fprintf(&b, "| %s | %s |\n", g.Name, r)
 	}

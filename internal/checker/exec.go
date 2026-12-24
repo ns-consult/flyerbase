@@ -138,7 +138,8 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 	if err != nil {
 		return response{}, err
 	}
-	input := problems.Input{Spec: spec, Repo: repo, Base: job.Base, Patch: patch, Runner: "sandbox", Protected: job.Protected, RerunApart: job.RerunApart}
+	input := problems.Input{Spec: spec, Repo: repo, Base: job.Base, Patch: patch, PullRequest: job.PullRequest, Runner: "sandbox",
+		Protected: job.Protected, RerunApart: job.RerunApart}
 	switch job.Phase {
 	case PhaseGates:
 		v, err := c.Check(ctx, input)
@@ -248,6 +249,8 @@ func (job request) valid(seen map[string]bool) error {
 		return fmt.Errorf("%w: only the spec phase takes runs", errJob)
 	case job.Phase != PhaseGates && job.RerunApart:
 		return fmt.Errorf("%w: only the gates phase leaves the second run out", errJob)
+	case job.Phase != PhaseGates && job.PullRequest:
+		return fmt.Errorf("%w: only the gates phase takes a pull request", errJob)
 	case job.Phase != PhaseRerun && len(job.Skipped) > 0:
 		return fmt.Errorf("%w: only the rerun phase takes skipped tests", errJob)
 	}

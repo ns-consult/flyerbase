@@ -236,12 +236,15 @@ func newRemote(t *testing.T, pulls map[int]string) string {
 }
 
 // pullRequest points refs/pull/n/head at a commit on main that changes
-// calc/double.go to body, as a forge would for pull request n.
+// calc/double.go to body and brings the locked test along, as a forge would
+// for pull request n.
 func pullRequest(t *testing.T, remote string, n int, body string) string {
 	t.Helper()
 	git(t, remote, "checkout", "-q", "-B", fmt.Sprintf("pr-%d", n), "main")
 	writeFile(t, remote, "calc/double.go", body)
-	git(t, remote, "commit", "-q", "-am", fmt.Sprintf("pull request %d", n))
+	writeFile(t, remote, "calc/double_test.go", lockedTest)
+	git(t, remote, "add", "-A")
+	git(t, remote, "commit", "-q", "-m", fmt.Sprintf("pull request %d", n))
 	head := git(t, remote, "rev-parse", "HEAD")
 	git(t, remote, "update-ref", fmt.Sprintf("refs/pull/%d/head", n), head)
 	git(t, remote, "checkout", "-q", "main")

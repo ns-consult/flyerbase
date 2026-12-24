@@ -52,6 +52,11 @@ type Input struct {
 	// Base.
 	Patch []byte
 	Head  string
+	// PullRequest says that the hand-in is there to be merged, so it has to
+	// bring the locked tests along: they then stay in the repository with the
+	// change. Without it, as for a fake, the scope gate only remarks which
+	// ones are left out.
+	PullRequest bool
 	// Runner is recorded in the verdict: local (the default), ci or
 	// sandbox.
 	Runner string
@@ -79,7 +84,8 @@ type Input struct {
 //
 // The gates: the patch applies to a clean checkout of the base; it changes
 // only allowed paths and no protected one, adds no symlink and no
-// submodule; it adds or changes no dependency the spec doesn't allow;
+// submodule, and has the locked tests as they were locked, if it is to be
+// merged; it adds or changes no dependency the spec doesn't allow;
 // then, with the locked tests copied in, every must-pass test reports
 // passed and every other test in the tested packages keeps passing; run
 // again with each made to fail, the tests say that they had passed, and the
@@ -178,20 +184,46 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		v.add(Gate{Name: GateApply, Detail: "the hand-in changes nothing"})
 		return v, nil
 	}
-	change, err := c.git(ctx, work, nil, append(slices.Clone(diffPatch), "--cached", "HEAD")...)
+	// The locked tests are the same in every hand-in, and a fake leaves them
+	// out, so they don't tell one change from another.
+	own := append(slices.Clone(diffPatch), "--cached", "HEAD", "--")
+	for _, p := range in.Spec.lockedPaths() {
+		own = append(own, ":(exclude,literal)"+p)
+	}
+	change, err := c.git(ctx, work, nil, own...)
 	if err != nil {
 		return nil, err
 	}
 	v.Patch.ChangeID = changeID(change)
 	v.add(Gate{Name: GateApply, Passed: true})
 
-	// Gate 2: only allowed paths change, and no protected one. Nothing the
-	// hand-in brought has run yet.
-	if bad := in.Spec.outOfScope(changes, in.Protected); len(bad) > 0 {
+	// Gate 2: only allowed paths change, and no protected one, and the locked
+	// tests come as they were locked. Nothing the hand-in brought has run yet.
+	bad := in.Spec.outOfScope(changes, in.Protected)
+	altered, left, err := c.lockedInHandIn(ctx, work, in.Spec, locked, changes)
+	if err != nil {
+		return nil, err
+	}
+	if len(altered) > 0 {
+		bad = append(bad, "changes these locked tests, which have to stay as they were locked: "+strings.Join(altered, ", "))
+	}
+	if len(left) > 0 && in.PullRequest {
+		bad = append(bad, "leaves out these locked tests, which have to be merged with the change: "+strings.Join(left, ", "))
+	}
+	if len(altered) > 0 || len(left) > 0 && in.PullRequest {
+		bad = append(bad, "flyerbase problems add-tests puts the locked tests in their places")
+	}
+	if len(bad) > 0 {
 		v.add(Gate{Name: GateScope, Detail: strings.Join(bad, "; ")})
 		return v, nil
 	}
-	v.add(Gate{Name: GateScope, Passed: true})
+	scope := Gate{Name: GateScope, Passed: true}
+	if len(left) > 0 {
+		scope.Detail = "a pull request also has to bring these locked tests along: " + strings.Join(left, ", ")
+	}
+	v.add(scope)
+	// From here on it is about what the hand-in changes itself.
+	changes = in.Spec.withoutLocked(changes)
 
 	// Gate 3: no dependency changes the task doesn't allow. Still nothing
 	// the hand-in brought has run.
@@ -261,6 +293,53 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		}
 	}
 	return v, nil
+}
+
+// lockedInHandIn looks for the locked tests in work, where a hand-in is
+// staged. altered are those that the hand-in changes to something other than
+// what was locked, and left those that it doesn't touch and that the base
+// doesn't have as they were locked.
+func (c Checker) lockedInHandIn(ctx context.Context, work string, spec Loaded, locked [][]byte, changes []Change) (altered, left []string, err error) {
+	paths := spec.lockedPaths()
+	if len(paths) == 0 {
+		return nil, nil, nil
+	}
+	args := []string{"ls-files", "--stage", "-z", "--"}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
+	}
+	staged, err := c.git(ctx, work, nil, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	blobs := map[string]string{}
+	for entry := range strings.SplitSeq(string(staged), "\x00") {
+		// A mode, a blob and a stage, then a tab and the path.
+		meta, p, _ := strings.Cut(entry, "\t")
+		if f := strings.Fields(meta); len(f) == 3 && strings.HasPrefix(f[0], "100") {
+			blobs[p] = f[1]
+		}
+	}
+	for i, p := range paths {
+		blob, err := c.git(ctx, work, locked[i], "hash-object", "--stdin")
+		if err != nil {
+			return nil, nil, err
+		}
+		switch {
+		case blobs[p] == strings.TrimSpace(string(blob)):
+		case slices.ContainsFunc(changes, func(ch Change) bool { return ch.Path == p }):
+			altered = append(altered, p)
+		default:
+			left = append(left, p)
+		}
+	}
+	return altered, left, nil
+}
+
+// withoutLocked are the changes that a hand-in makes itself, less the locked
+// tests that it brings along.
+func (l Loaded) withoutLocked(changes []Change) []Change {
+	return slices.DeleteFunc(slices.Clone(changes), func(ch Change) bool { return slices.Contains(l.lockedPaths(), ch.Path) })
 }
 
 // changes are the files that the hand-in staged in work changes.
@@ -384,6 +463,24 @@ func (l Loaded) lockedPaths() []string {
 		out[i] = f.Path
 	}
 	return out
+}
+
+// AddTests puts the spec's locked tests in their places in the repository
+// that dir is in, over whatever is there, and returns their paths. A
+// contributor starts from them, and hands them in with the change.
+func (c Checker) AddTests(ctx context.Context, dir string, spec Loaded) ([]string, error) {
+	locked, _, err := spec.lockedFiles()
+	if err != nil {
+		return nil, err
+	}
+	top, err := c.git(ctx, dir, nil, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, err
+	}
+	if err := writeLocked(strings.TrimRight(string(top), "\r\n"), spec, locked); err != nil {
+		return nil, err
+	}
+	return spec.lockedPaths(), nil
 }
 
 // writeLocked copies the locked tests into work, over whatever is there.
@@ -699,7 +796,8 @@ func (o outcome) describe(result string) string {
 	}
 }
 
-// outOfScope lists why each change the task doesn't allow is refused.
+// outOfScope lists why each change the task doesn't allow is refused, but for
+// the locked tests, which a hand-in may bring along (lockedInHandIn).
 func (l Loaded) outOfScope(changes []Change, extra []string) []string {
 	var bad []string
 	for _, ch := range changes {
@@ -708,6 +806,7 @@ func (l Loaded) outOfScope(changes []Change, extra []string) []string {
 			bad = append(bad, ch.Path+" is a symlink, and hand-ins may not add one")
 		case ch.Mode == "160000" || ch.oldMode == "160000":
 			bad = append(bad, ch.Path+" is a submodule, and hand-ins may not change one")
+		case slices.Contains(l.lockedPaths(), ch.Path):
 		case l.Protected(ch.Path) || matchAny(extra, ch.Path):
 			bad = append(bad, ch.Path+" is protected")
 		case !l.Allowed(ch.Path):

@@ -481,7 +481,8 @@ func TestBrief(t *testing.T) {
 	}
 	for _, want := range []string{"Problem: Public (pub)", "Task: Public task (pt1)", "Repository: " + pubRepo + "\n", "locked by olivia",
 		"Objective: Double returns twice its argument.", "- twice: Double(n) is 2n.", "Change only: calc/**",
-		"Must pass: ./calc: TestDouble", "Locked test tests/double_test.go, which the checker puts at calc/double_test.go:\n" + lockedTest} {
+		"Commit the locked tests along, as they are: calc/double_test.go", "Must pass: ./calc: TestDouble",
+		"Locked test tests/double_test.go, which goes to calc/double_test.go:\n" + lockedTest} {
 		if !strings.Contains(text, want) {
 			t.Errorf("brief lacks %q:\n%s", want, text)
 		}

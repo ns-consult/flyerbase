@@ -34,7 +34,7 @@ func TestJoinTextCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The problem's repository, cloned, with the agent's fix committed.
+	// The problem's repository, cloned, with the agent's fix in it.
 	repo, _ := problemsFixture(t)
 	git := func(args ...string) {
 		t.Helper()
@@ -48,7 +48,6 @@ func TestJoinTextCommands(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "calc", "calc.go"), []byte("package calc\n\nfunc Double(n int) int { return 2 * n }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	git("commit", "-q", "-am", "Double doubles")
 	t.Chdir(repo)
 
 	tok, _, err := w.issuer.Mint(auth.Claims{Claims: jwt.Claims{Subject: "bob"}, Kind: auth.KindUser})
@@ -127,6 +126,12 @@ func TestJoinTextCommands(t *testing.T) {
 			if err := problemsCmd(args[2:], nil, &out, &errOut); err != nil {
 				t.Fatalf("%s: %v\n%s", line, err, errOut.String())
 			}
+			if args[2] == "add-tests" {
+				// The agent commits its fix with the tests, as the text says.
+				git("add", "-A")
+				git("commit", "-q", "-m", "Double doubles")
+				break
+			}
 			var v problems.Verdict
 			if err := json.Unmarshal(out.Bytes(), &v); err != nil || !v.Passed {
 				t.Fatalf("%s: the fix didn't pass: %+v, %v\n%s", line, v, err, errOut.String())
@@ -138,7 +143,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
-		"flyerbase desk next", "flyerbase desk heartbeat", "flyerbase desk heartbeat", "flyerbase problems check",
+		"flyerbase desk next", "flyerbase problems add-tests", "flyerbase desk heartbeat", "flyerbase desk heartbeat", "flyerbase problems check",
 		"flyerbase desk handin", "flyerbase desk release", "flyerbase desk next", "flyerbase desk tasks"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("join.txt's commands ran in this order:\n%s\nwant:\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))

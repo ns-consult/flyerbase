@@ -137,6 +137,71 @@ func TestProblemsCheckCmd(t *testing.T) {
 	}
 }
 
+// add-tests puts a task's locked tests in their places, and a commit without
+// them isn't ready to hand in. A diff may do without, as a fake does, and the
+// summary says what a pull request needs.
+func TestProblemsAddTestsCmd(t *testing.T) {
+	repo, spec := problemsFixture(t)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run := func(args ...string) (string, string, error) {
+		var out, errb bytes.Buffer
+		err := problemsCmd(append(args, "-spec", spec, "-repo", repo), nil, &out, &errb)
+		return out.String(), errb.String(), err
+	}
+	git("checkout", "-q", "-b", "fix")
+	if err := os.WriteFile(filepath.Join(repo, "calc", "calc.go"), []byte("package calc\n\nfunc Double(n int) int { return 2 * n }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "-q", "-am", "Double doubles")
+	const missing = "\n  scope         failed: leaves out these locked tests, which have to be merged with the change: calc/double_test.go; " +
+		"flyerbase problems add-tests puts the locked tests in their places\n"
+	if _, summary, err := run("check", "-base", "main", "-head", "fix"); !errors.Is(err, errHandInFailed) || !strings.Contains(summary, missing) {
+		t.Fatalf("a commit without the tests: %v, %q", err, summary)
+	}
+	patch := filepath.Join(t.TempDir(), "fix.diff")
+	if err := os.WriteFile(patch, []byte(diffFor("2 * n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	summary := filepath.Join(t.TempDir(), "summary.md")
+	const also = "a pull request also has to bring these locked tests along: calc/double_test.go"
+	if _, printed, err := run("check", "-base", "main", "-patch", patch, "-markdown", summary); err != nil || !strings.Contains(printed, "\n  scope         passed: "+also+"\n") {
+		t.Fatalf("a diff without the tests: %v, %q", err, printed)
+	}
+	if b, err := os.ReadFile(summary); err != nil || !strings.Contains(string(b), "\n| scope | ✅ passed: `"+also+"` |\n") || !strings.Contains(string(b), "\n| apply | ✅ passed |\n") {
+		t.Errorf("the summary for a diff without the tests: %v, %q", err, b)
+	}
+
+	out, _, err := run("add-tests")
+	if err != nil || out != "The locked tests are in their places. Commit them with your change, as they are:\n  calc/double_test.go\n" {
+		t.Fatalf("add-tests: %v, %q", err, out)
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "Its tests")
+	if _, summary, err := run("check", "-base", "main", "-head", "fix"); err != nil || !strings.Contains(summary, "\n  scope         passed\n") {
+		t.Fatalf("with the tests: %v, %q", err, summary)
+	}
+
+	// A task that only runs tests the repository has already.
+	b, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, rest, _ := strings.Cut(string(b), "    files:\n")
+	_, after, _ := strings.Cut(rest, "    mustPass:\n")
+	if err := os.WriteFile(spec, []byte(before+"    mustPass:\n"+after), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := run("add-tests"); err != nil || out != "The task locks no test files, so there is nothing to add.\n" {
+		t.Errorf("a task without locked files: %v, %q", err, out)
+	}
+}
+
 func TestProblemsCmdUsage(t *testing.T) {
 	repo, spec := problemsFixture(t)
 	for _, c := range []struct {
@@ -154,6 +219,10 @@ func TestProblemsCmdUsage(t *testing.T) {
 		{[]string{"check", "-spec", spec, "-repo", repo, "-head", "no-such-branch"}, "no-such-branch"},
 		{[]string{"check", "-spec", spec, "-head", "main", "-annotate"}, "give -out"},
 		{[]string{"task", "extra"}, "unexpected arguments"},
+		{[]string{"add-tests"}, "-spec is required"},
+		{[]string{"add-tests", "-spec", spec, "calc"}, "unexpected arguments"},
+		{[]string{"add-tests", "-spec", filepath.Join(repo, "none.yaml")}, "none.yaml"},
+		{[]string{"add-tests", "-spec", spec, "-repo", filepath.Dir(spec)}, "not a git repository"},
 	} {
 		var out, errb bytes.Buffer
 		err := problemsCmd(c.args, nil, &out, &errb)

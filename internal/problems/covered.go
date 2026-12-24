@@ -129,7 +129,7 @@ func (c Checker) coverage(ctx context.Context, in Input, base string, patch []by
 	if err != nil {
 		return nil, err
 	}
-	files, err := c.newStatements(ctx, work, changes, patch)
+	files, err := c.newStatements(ctx, work, in.Spec.withoutLocked(changes), patch)
 	if err != nil || len(files) == 0 {
 		return report, err
 	}

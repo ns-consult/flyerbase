@@ -564,8 +564,10 @@ func TestDeskBriefAndNextWriteTheSpec(t *testing.T) {
 	}
 	want := map[string]string{"task.yaml": cliSpec(), "tests/double_test.go": cliLockedTest}
 	check := func(dir string) string {
-		return "\nWrote the spec file and its locked tests to " + dir + ". Check your hand-in with:\n" +
-			"  flyerbase problems check -spec " + filepath.Join(dir, "task.yaml") + " -base origin/main -head HEAD\n"
+		spec := filepath.Join(dir, "task.yaml")
+		return "\nWrote the spec file and its locked tests to " + dir + ". Put the tests in their places in the repository, and commit them with your change as they are:\n" +
+			"  flyerbase problems add-tests -spec " + spec + "\nCheck your hand-in with:\n" +
+			"  flyerbase problems check -spec " + spec + " -base origin/main -head HEAD\n"
 	}
 
 	dir := filepath.Join(t.TempDir(), "t1")

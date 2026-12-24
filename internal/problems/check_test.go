@@ -293,7 +293,7 @@ func TestCheckScope(t *testing.T) {
 		},
 		"writes the locked test": {
 			edits(map[string]string{"calc/add_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {}\n"}),
-			"calc/add_test.go is protected",
+			"changes these locked tests, which have to stay as they were locked: calc/add_test.go",
 		},
 		"adds test data": {
 			edits(map[string]string{"calc/testdata/cases.json": "[]\n"}),
