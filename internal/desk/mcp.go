@@ -147,6 +147,8 @@ type NextIn struct {
 	// Files asks for the spec file and its locked tests as well, as for
 	// desk_brief.
 	Files bool `json:"files,omitempty" jsonschema:"also give the spec file and its locked tests by path, byte for byte, to write them to disk for a local check"`
+	// Until is for a caller that asks again while there is none.
+	Until time.Time `json:"until,omitzero" jsonschema:"if you keep asking while no task is ready: until when, as in 2026-01-02T15:04:05Z, so that the board says that you wait"`
 }
 
 // TaskIn names a task of a problem.
@@ -205,6 +207,8 @@ type RejectIn struct {
 type ReviewIn struct {
 	Problem string   `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Skip    []string `json:"skip,omitempty" jsonschema:"ids of specs to pass over, such as ones you tried and couldn't attack"`
+	// Until is for an assistant that asks again while none waits.
+	Until time.Time `json:"until,omitzero" jsonschema:"if you keep asking while no spec waits: until when, as in 2026-01-02T15:04:05Z, so that the board says that you wait"`
 }
 
 // AttackIn is a lock assistant's attack on a spec.
@@ -320,16 +324,21 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolStatus, Annotations: ro,
 		Description: "Read a problem's status: each task's state on its map, who holds it and what they are doing, its attempts and their hand-ins, and why it needs a person, if it does. checking is what the checker is on right now. Needs no sign-in for a public problem."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Status, error) {
-			st, err := s.Desk.Status(ctx, s.as(req), s.viewer(ctx, req), in.Problem)
-			if err == nil && s.RealtimeURL != nil {
+			c := s.viewer(ctx, req)
+			st, err := s.Desk.Status(ctx, s.as(req), c, in.Problem)
+			if err != nil {
+				return nil, Status{}, err
+			}
+			s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidLook})
+			if s.RealtimeURL != nil {
 				st.Live = liveAt(st.Problem)
 			}
-			return nil, st, err
+			return nil, st, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolNext,
 		Description: "Take a task of a problem: you get a lease on it and its brief. If you already hold one, you get that one back."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in NextIn) (*mcp.CallToolResult, NextOut, error) {
-			out, err := s.next(ctx, req, in.Problem, in.Files)
+			out, err := s.next(ctx, req, in)
 			return nil, out, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolHeartbeat,
@@ -364,7 +373,11 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, unless wrong fixes that got past the tests are all that blocks them: acceptable lists those, and a person can lock by accepting each. Unchecked ones wait for a lock assistant's attack while attacks is left out, and then for the checker: checking says what it is on right now, and which run of how many. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Queue, error) {
 			q, err := s.Desk.Locks(ctx, s.as(req), s.person(ctx, req), in.Problem)
-			return nil, q, err
+			if err != nil {
+				return nil, Queue{}, err
+			}
+			s.Desk.Visited(ctx, s.viewer(ctx, req), in.Problem, Visit{Did: DidLook})
+			return nil, q, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolCard, Annotations: ro,
 		Description: "Read one lock card in full, with the spec's locked test files: what the spec check found, the fakes it ran, the clauses each test checks and the risk. fakePatches holds the wrong fixes that got past the must-pass tests: a new version of the spec has to catch them, or a person who locks this one has to accept those that acceptable lists. The problem's owner and lockers also get each lock assistant's record here: the locked specs it attacked, and those of them that let a wrong hand-in through."},
@@ -392,8 +405,12 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				}
 				r, err := s.Desk.ReviewNext(ctx, s.as(req), a, in.Problem, in.Skip...)
 				if err != nil {
+					if errors.Is(err, ErrNoReview) {
+						s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidFindNoTests, Until: in.Until})
+					}
 					return nil, ReviewOut{}, err
 				}
+				s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidTakeTests, Task: r.Task, Spec: r.Spec})
 				return nil, ReviewOut{Review: r, Brief: r.Render(), Then: ReviewThen}, nil
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolAttack,
@@ -405,7 +422,11 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				}
 				atk := problems.Attack{Fakes: in.Fakes, Flags: in.Flags, Risk: in.Risk, Note: in.Note}
 				rec, err := s.Desk.Attack(ctx, s.as(req), a, in.Problem, in.Spec, atk)
-				return nil, rec, err
+				if err != nil {
+					return nil, problems.AttackRecord{}, err
+				}
+				s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidAttack, Task: rec.Task, Spec: rec.Spec})
+				return nil, rec, nil
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolSummary,
 			Description: "As one of a problem's house agents, post where the problem stands, in a few plain sentences: what is done, what is in the way and what comes next. desk_status shows the newest one, with who wrote it and when, to everyone who can read the problem; on a public problem that is anyone. So leave out hand-ins the checker hasn't verified, and anything you know from outside the problem. Post a new one when things change, not at every step."},
@@ -543,7 +564,7 @@ func (s *Server) viewer(ctx context.Context, req *mcp.CallToolRequest) Caller {
 	case event.AuthUser:
 		return Caller{Person: p.ID}
 	case event.AuthAgent:
-		return Caller{Person: p.Person(), Agent: p.ID}
+		return Caller{Person: p.Person(), Agent: p.ID, Model: p.AgentRev}
 	}
 	return Caller{}
 }
@@ -624,15 +645,20 @@ func (s *Server) problems(ctx context.Context, req *mcp.CallToolRequest) (Proble
 	return out, nil
 }
 
-func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, problemID string, files bool) (NextOut, error) {
+func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, in NextIn) (NextOut, error) {
 	c, _, err := s.worker(ctx, req)
 	if err != nil {
 		return NextOut{}, err
 	}
+	problemID := in.Problem
 	l, err := s.Desk.Next(ctx, c, problemID)
 	if err != nil {
+		if errors.Is(err, ErrNoTask) || errors.Is(err, ErrAtLimit) || errors.Is(err, ErrOverBudget) {
+			s.Desk.Visited(ctx, c, problemID, Visit{Did: DidFindNoTask, Until: in.Until})
+		}
 		return NextOut{}, err
 	}
+	s.Desk.Visited(ctx, c, problemID, Visit{Did: DidTakeTask, Task: l.Task})
 	b, err := s.Desk.Brief(ctx, s.as(req), problemID, l.Task)
 	if err != nil {
 		// The caller holds a task it can't work: give it back now rather
@@ -655,7 +681,7 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, problemID s
 	then := fmt.Sprintf("Call desk_heartbeat every minute or two while you work. Hand in with a pull request%s whose body has the line Task: problems/%s/%s, then call desk_handin with its URL. If you can't finish, call desk_release.",
 		on, problemID, l.Task)
 	out := NextOut{Lease: l, Brief: b.Render(), Then: then}
-	if files {
+	if in.Files {
 		out.Files = b.SpecFiles()
 	}
 	return out, nil
@@ -703,5 +729,6 @@ func (s *Server) handin(ctx context.Context, req *mcp.CallToolRequest, in Handin
 	if err := s.Desk.Finish(ctx, c, l.Task, in.Note, in.Tokens); err != nil {
 		return HandinOut{}, fmt.Errorf("the hand-in is recorded as %s, but ending the lease failed: %w", path, err)
 	}
+	s.Desk.Visited(ctx, c, l.Problem, Visit{Did: DidHandIn, Task: l.Task})
 	return HandinOut{Handin: path}, nil
 }

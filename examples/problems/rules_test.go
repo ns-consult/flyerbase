@@ -184,7 +184,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
-		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds",
+		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Presence": "presence",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -591,6 +591,8 @@ func TestFeeds(t *testing.T) {
 		{"it says what it is on", checker, update(feed("p1"), "checking"), true},
 		{"and when it is through, with the move", checker, update(feed("p1"), "tasks", "checking"), true},
 		{"nobody else says so", olivia, update(feed("p1"), "checking"), false},
+		{"the desk says what the agents do", desk, update(feed("p1"), "tasks", "agents"), true},
+		{"no agent says so itself", agentFor("cc", "bob", "desk"), update(feed("p1"), "agents"), false},
 		{"no other service does", other, update(feed("p1"), "tasks"), false},
 		{"a feed stays its problem's", desk, update(feed("p1"), "problem", "tasks"), false},
 		{"the owner doesn't write it", olivia, update(feed("p1"), "tasks"), false},
@@ -640,6 +642,39 @@ func TestSummaries(t *testing.T) {
 		{"a visitor reads a public problem's summaries", guest, get(summary("pub", "house")), true},
 		{"a visitor cannot read a members-only problem's", guest, get(summary("p1", "house")), false},
 		{"the desk reads them", desk, get(summary("p1", "house")), true},
+	})
+}
+
+func presence(problem string) rules.Ref {
+	return doc("Presence", problem+"-k", map[string]any{"problem": problem, "holder": "bob", "agent": "cc", "did": "took-tests", "task": "t1"})
+}
+
+func TestPresence(t *testing.T) {
+	run(t, []check{
+		{"the desk notes where an agent is", desk, create(presence("p1")), true},
+		{"and what it does next", desk, update(presence("p1"), "did", "task", "spec", "since", "until", "at", "seen", "model"), true},
+		{"it stays the same agent's", desk, update(presence("p1"), "agent", "seen"), false},
+		{"for the same person", desk, update(presence("p1"), "holder", "seen"), false},
+		{"on the same problem", desk, update(presence("p1"), "problem", "seen"), false},
+		{"the agent doesn't write its own", agentFor("cc", "bob", "desk"), create(presence("p1")), false},
+		{"nor say that it was there", agentFor("cc", "bob", "desk"), update(presence("p1"), "seen"), false},
+		{"nor does its person", bob, update(presence("p1"), "did"), false},
+		{"nor a house agent", houseAgent("house", 1), update(presence("p1"), "did"), false},
+		{"nor the owner", olivia, create(presence("p1")), false},
+		{"nor the checker", checker, update(presence("p1"), "did"), false},
+		{"nobody deletes one", desk, del(presence("p1")), false},
+		{"not even the owner", olivia, del(presence("p1")), false},
+		{"the owner sees it", olivia, get(presence("p1")), true},
+		{"a member sees it", bob, get(presence("p1")), true},
+		{"a locker who isn't a member sees it", lena, get(presence("p1")), true},
+		{"an outsider cannot", eve, get(presence("p1")), false},
+		{"a member's agent sees it", agentFor("cc", "bob", "desk"), get(presence("p1")), true},
+		{"a house agent sees it", houseAgent("house", 1), get(presence("p1")), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(presence("p1")), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(presence("p1")), false},
+		{"a visitor sees a public problem's", guest, get(presence("pub")), true},
+		{"a visitor cannot see a members-only problem's", guest, get(presence("p1")), false},
+		{"the desk reads it", desk, get(presence("p1")), true},
 	})
 }
 

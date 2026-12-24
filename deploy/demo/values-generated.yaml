@@ -37,6 +37,10 @@ data:
       purpose:
       - shared-problems
       sensitivity: internal
+    presence:
+      purpose:
+      - shared-problems
+      sensitivity: internal
     problems:
       purpose:
       - shared-problems
@@ -332,6 +336,7 @@ data:
     holdouts: Holdout
     leases: Lease
     locks: Lock
+    presence: Presence
     problems: Problem
     rejections: Rejection
     releases: Release
@@ -846,10 +851,10 @@ rules:
         resource.problem has visibility && resource.problem.visibility == "public"
       };
     feeds.cedar: |
-      // Feeds: where each of a problem's tasks stands, in one document per
-      // problem that screens listen to (issue #364). The desk and the checker
-      // write it after they move a task, and the checker as it gets on with a
-      // check. Whoever reads the problem reads it: it says only what the status
+      // Feeds: where each of a problem's tasks stands and what each of its agents
+      // does, in one document per problem that screens listen to (issue #364). The
+      // desk and the checker write it after they move a task, the desk when an agent
+      // starts or stops something, and the checker as it gets on with a check. Whoever reads the problem reads it: it says only what the status
       // feed says to all of them, so it never holds a hand-in or a verdict.
 
       @id("feed-read")
@@ -899,7 +904,7 @@ rules:
         action == Action::"update",
         resource is Feed
       )
-      unless { context has updateMask && ["tasks", "checking"].containsAll(context.updateMask) };
+      unless { context has updateMask && ["tasks", "agents", "checking"].containsAll(context.updateMask) };
 
       // Anyone follows a public problem's feed, signed in or not.
       @id("public-read-feed")
@@ -1387,6 +1392,70 @@ rules:
       when {
         resource.problem has visibility && resource.problem.visibility == "public"
       };
+    presence.cedar: |
+      // Presence: where each of a problem's agents is, in one document per agent
+      // with what it last did at the desk and when it was last there (issue
+      // #661). The desk notes it, so an agent can't say so of itself or of
+      // another. Whoever reads the problem reads it.
+
+      @id("presence-read")
+      permit (
+        principal is User,
+        action in [Action::"get", Action::"list"],
+        resource is Presence
+      )
+      when {
+        resource.problem.owner == principal || resource.problem.members.contains(principal) ||
+        resource.problem.lockers.contains(principal)
+      };
+
+      @id("agent-read-presence")
+      permit (
+        principal is Agent,
+        action in [Action::"get", Action::"list"],
+        resource is Presence
+      )
+      when {
+        principal.scopes.containsAny(["problems:read", "desk"]) &&
+        (principal has onBehalfOf || resource.problem.houseAgents.contains(principal))
+      };
+
+      @id("presence-desk-write")
+      permit (
+        principal is Workload,
+        action in [Action::"create", Action::"update"],
+        resource is Presence
+      )
+      when { principal.roles.contains("desk") };
+
+      @id("presence-desk-only")
+      forbid (
+        principal,
+        action in [Action::"create", Action::"update", Action::"delete"],
+        resource is Presence
+      )
+      unless { principal is Workload && principal.roles.contains("desk") };
+
+      // It stays the same agent's on the same problem.
+      @id("presence-fields")
+      forbid (
+        principal,
+        action == Action::"update",
+        resource is Presence
+      )
+      unless {
+        context has updateMask &&
+        ["model", "did", "task", "spec", "since", "until", "at", "seen"].containsAll(context.updateMask)
+      };
+
+      // Anyone sees who is at work on a public problem, as they see its leases.
+      @id("public-read-presence")
+      permit (
+        principal,
+        action in [Action::"get", Action::"list"],
+        resource is Presence
+      )
+      when { resource.problem has visibility && resource.problem.visibility == "public" };
     problems.cedar: |
       // Problems, and the rules that hold on every problem document.
 
@@ -1788,6 +1857,12 @@ rules:
 
       entity Message;
 
+      entity Presence in Collection {
+        agent: Agent,
+        holder: User,
+        problem: Problem
+      };
+
       entity Problem in Collection {
         houseAgents: Set<Agent>,
         lockers: Set<User>,
@@ -1875,25 +1950,25 @@ rules:
 
       action create appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action delete appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action get appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
       action list appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 
@@ -1935,7 +2010,7 @@ rules:
 
       action update appliesTo {
         principal: [User, Agent, Workload, Guest],
-        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+        resource: [Event, Approval, Board, Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
         context: RequestContext
       };
 

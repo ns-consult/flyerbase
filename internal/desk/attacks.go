@@ -39,7 +39,7 @@ type Assistant struct {
 	Agent, Person, Model string
 }
 
-func (a Assistant) caller() Caller { return Caller{Person: a.Person, Agent: a.Agent} }
+func (a Assistant) caller() Caller { return Caller{Person: a.Person, Agent: a.Agent, Model: a.Model} }
 
 // Review is a spec waiting for the lock assistant.
 type Review struct {

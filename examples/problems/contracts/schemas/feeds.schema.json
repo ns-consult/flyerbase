@@ -71,6 +71,55 @@
         }
       }
     },
+    "agents": {
+      "type": "object",
+      "description": "What each of the problem's agents does, by the id of its presence. An agent that does nothing that the desk knows of has no \"doing\".",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "holder",
+          "agent",
+          "seat"
+        ],
+        "properties": {
+          "holder": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "seat": {
+            "type": "string",
+            "enum": [
+              "house",
+              "own"
+            ]
+          },
+          "doing": {
+            "type": "string",
+            "enum": [
+              "working",
+              "attacking",
+              "waiting-for-task",
+              "waiting-for-tests"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "description": "The task it works on, or whose tests it attacks."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Until when it waits, if it says so."
+          }
+        }
+      }
+    },
     "checking": {
       "type": "object",
       "description": "What the checker is on right now, for one of the tasks. Left out while it is on none of them.",

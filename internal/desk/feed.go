@@ -17,17 +17,21 @@ import (
 )
 
 // The live feed (#364): one document per problem, feeds/{problem}, with
-// where each of its tasks stands and its last move. A screen that listens
-// to it through the realtime gateway sees every move as it happens, instead
-// of asking desk_status again and again. It is one document rather than one
-// per task because who may read a task depends on its problem, and a rule
-// that looks at another document can't filter a query, so nobody could
-// listen to a problem's tasks together.
+// where each of its tasks stands and its last move, and what each of its
+// agents does. A screen that listens to it through the realtime gateway sees
+// every move as it happens, instead of asking desk_status again and again. It
+// is one document rather than one per task because who may read a task depends
+// on its problem, and a rule that looks at another document can't filter a
+// query, so nobody could listen to a problem's tasks together.
 
 // Feed is a problem's live feed.
 type Feed struct {
 	Problem string              `json:"problem"`
 	Tasks   map[string]FeedTask `json:"tasks"`
+	// Agents are the problem's agents, by the id that the status feed gives
+	// each. It says there when one was last seen: here that would be a change
+	// every few minutes for each that waits.
+	Agents map[string]FeedAgent `json:"agents,omitempty"`
 	// Checking is what the checker is on right now, if it is on anything of
 	// this problem's.
 	Checking *Checking `json:"checking,omitempty"`
@@ -46,6 +50,18 @@ type FeedTask struct {
 	At time.Time `json:"at,omitzero"`
 	// Attention are the reasons it needs a person, as in the status feed.
 	Attention []string `json:"attention,omitempty"`
+}
+
+// FeedAgent is an agent in the live feed, with what it does now, as
+// AgentStatus has it.
+type FeedAgent struct {
+	Holder string    `json:"holder"`
+	Agent  string    `json:"agent"`
+	Seat   string    `json:"seat"`
+	Doing  string    `json:"doing,omitempty"`
+	Task   string    `json:"task,omitempty"`
+	Since  time.Time `json:"since,omitzero"`
+	Until  time.Time `json:"until,omitzero"`
 }
 
 // Checking is what the checker is on. It names a task, whose state says that
@@ -166,10 +182,10 @@ func (t FeedTask) next(ts TaskStatus) FeedTask {
 }
 
 // Track brings a problem's live feed up to date with where its tasks stand
-// now, and writes nothing if none of them moved. Whoever moves a task
-// calls it afterwards: the desk through a Tracker, and the checker. Two at
-// once can't undo each other: each write names the version it read, and the
-// one that loses works the feed out again.
+// and what its agents do now, and writes nothing if none of that changed.
+// Whoever moves a task calls it afterwards: the desk through a Tracker, and the
+// checker. Two at once can't undo each other: each write names the version it
+// read, and the one that loses works the feed out again.
 func (d *Desk) Track(ctx context.Context, problemID string) error {
 	return d.trackAnd(ctx, problemID, false)
 }
@@ -229,7 +245,7 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	if err != nil {
 		return err
 	}
-	tasks, err := d.taskStatuses(ctx, Caller{}, p, d.now())
+	tasks, there, err := d.taskStatuses(ctx, Caller{}, p, d.now())
 	if err != nil {
 		return err
 	}
@@ -244,20 +260,39 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	for _, ts := range tasks {
 		now[ts.Task] = was.Tasks[ts.Task].next(ts)
 	}
-	w := dataapi.BatchWrite{Op: "create", Path: path, Data: map[string]any{"problem": problemID, "tasks": now}}
-	if i >= 0 {
+	agents := feedAgents(there)
+	w := dataapi.BatchWrite{Op: "create", Path: path, Data: map[string]any{"tasks": now}}
+	if len(agents) > 0 {
+		w.Data["agents"] = agents
+	}
+	if i < 0 {
+		w.Data["problem"] = problemID
+	} else {
 		checked = checked && was.Checking != nil
-		if sameJSON(was.Tasks, now) && !checked {
+		if sameJSON(was.Tasks, now) && sameJSON(was.Agents, agents) && !checked {
 			return nil
 		}
-		w = dataapi.BatchWrite{Op: "update", Path: path, Data: map[string]any{"tasks": now}, UpdateMask: []string{"tasks"},
-			IfVersion: &docs[i].Version}
-		if checked { // named and not given, so it goes
+		// What the mask names and the data doesn't have goes.
+		w.Op, w.UpdateMask, w.IfVersion = "update", []string{"tasks", "agents"}, &docs[i].Version
+		if checked {
 			w.UpdateMask = append(w.UpdateMask, "checking")
 		}
 	}
 	_, err = d.Data.Commit(ctx, w)
 	return err
+}
+
+// feedAgents are a problem's agents as its live feed has them, or nil if it
+// has none.
+func feedAgents(as []AgentStatus) map[string]FeedAgent {
+	var out map[string]FeedAgent
+	for _, a := range as {
+		if out == nil {
+			out = map[string]FeedAgent{}
+		}
+		out[a.ID] = FeedAgent{Holder: a.Holder, Agent: a.Agent, Seat: a.Seat, Doing: a.Doing, Task: a.Task, Since: a.Since, Until: a.Until}
+	}
+	return out
 }
 
 func feedOf(doc dataapi.Doc) (Feed, error) {

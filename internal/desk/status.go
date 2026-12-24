@@ -49,8 +49,8 @@ const (
 	// newest spec says it can't be locked.
 	NeedsSpec = "no-spec"
 	// NeedsAttack: no agent has attacked its newest spec within AttackWithin,
-	// and the checker writes no card before one has. A problem whose house
-	// agents don't attack specs needs a person who sends theirs.
+	// or is on it now, and the checker writes no card before one has. A problem
+	// whose house agents don't attack specs needs a person who sends theirs.
 	NeedsAttack = "attack-waiting"
 	// NeedsLock: the card on its newest spec says it can be locked, and it
 	// waits for a person to lock it.
@@ -121,6 +121,9 @@ type Status struct {
 	Summary *Summary `json:"summary,omitempty"`
 	// Checking is what the checker is on right now, as the live feed has it.
 	Checking *Checking `json:"checking,omitempty"`
+	// Agents say where each of the problem's agents is, the one that was at
+	// the desk last first.
+	Agents []AgentStatus `json:"agents,omitempty"`
 	// Live is where to listen to the problem's live feed (feed.go), relative
 	// to the desk's address, on a desk that streams it.
 	Live string `json:"live,omitempty"`
@@ -162,6 +165,8 @@ type TaskStatus struct {
 	Attention []Attention `json:"attention,omitempty"`
 
 	created time.Time
+	// beat is when its holder last sent a heartbeat.
+	beat time.Time
 	// by is who moved it to where it stands, if the records say, and at
 	// when: its last move in the live feed.
 	by *Mover
@@ -281,12 +286,12 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		return Status{}, err
 	}
 	p, now := problemOf(problemID, pd.Data), d.now()
-	tasks, err := d.taskStatuses(ctx, c, p, now)
+	tasks, agents, err := d.taskStatuses(ctx, c, p, now)
 	if err != nil {
 		return Status{}, err
 	}
 	st := Status{Problem: problemID, Title: str(pd.Data, "title"), Visibility: cmp.Or(str(pd.Data, "visibility"), "members"),
-		MaxAttempts: p.maxAttempts, Budget: p.budget, Counts: map[string]int{}, Tasks: tasks, At: now}
+		MaxAttempts: p.maxAttempts, Budget: p.budget, Counts: map[string]int{}, Agents: agents, Tasks: tasks, At: now}
 	for _, s := range States {
 		st.Counts[s] = 0
 	}
@@ -311,21 +316,27 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 }
 
 // taskStatuses are where a problem's tasks stand at now, oldest first, as c
-// may see them. It reads with the desk's Data credentials.
-func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.Time) ([]TaskStatus, error) {
+// may see them, and where its agents are. It reads with the desk's Data
+// credentials.
+func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.Time) ([]TaskStatus, []AgentStatus, error) {
 	b, err := d.board(ctx, p.id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	there, err := d.presences(ctx, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	b.attackers = attackers(there, now)
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	handins, verdicts, err := d.handins(ctx, p.id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	held, leases := map[string]Lease{}, map[string][]Lease{}
 	for _, doc := range docs[0] {
@@ -360,6 +371,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		if l, ok := held[id]; ok {
 			ts.Holder = &Holder{Holder: l.Holder, Agent: l.Agent, Model: l.Model, Seat: seatOf(l.Holder, l.Agent),
 				Since: l.ClaimedAt, ExpiresAt: l.ExpiresAt, HoldEndsAt: l.HoldEndsAt, Doing: l.Note, Tokens: l.Tokens}
+			ts.beat = l.beatAt
 		}
 		ts.Attempts = attempts(releases[id], handins[id], verdicts, c)
 		// The same count as Next's, so the feed says the budget is spent
@@ -383,7 +395,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 	slices.SortFunc(out, func(x, y TaskStatus) int {
 		return cmp.Or(x.created.Compare(y.created), strings.Compare(x.Task, y.Task))
 	})
-	return out, nil
+	return out, agents(p.id, there, out, now), nil
 }
 
 // verdict is what the checker said of a hand-in: pass or fail, when, and
@@ -1028,14 +1040,15 @@ func inDiff(pull string, p problems.Place) string {
 
 // toLock is what a spec nobody has locked needs from a person at now: an
 // attack, if no agent makes one by itself; a lock, if the card on it says it
-// can be locked; or a new spec, if the card says it can't. While the checker
-// writes a card with every attack on it, it needs nobody.
+// can be locked; or a new spec, if the card says it can't. While an agent
+// attacks it, or the checker writes a card with every attack on it, it needs
+// nobody.
 func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 	id := lastSegment(spec.Path)
 	cs := b.cards[id]
 	switch {
 	case len(cs) == 0 && len(b.attacks[id]) == 0:
-		if now.Sub(bornAt(spec)) < AttackWithin {
+		if now.Sub(bornAt(spec)) < AttackWithin || len(b.attackers[id]) > 0 {
 			return nil
 		}
 		fix, tell := b.whoAttacks(spec)
