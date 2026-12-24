@@ -1,6 +1,6 @@
 // The problem page: a shared problem's live map. It draws every task by
 // area, coloured by where it is, with who holds it, each attempt and what
-// needs a person. The live feed (live.js) says when a task moves; desk_status
+// needs a person. The live feed (../shared/live.js) says when a task moves; desk_status
 // has the rest, read after each move, or every few seconds without a feed.
 "use strict";
 
@@ -10,6 +10,7 @@ const seen = new Map();
 // The live feed: whether it is connected, how to stop it, which problem it
 // follows, its last word on each task, and the moves to tell of.
 let live = false, stopFeed = null, following = "", feed = null, moves = [];
+let checking = null; // what the checker is on, by the feed
 // Moves just heard of: desk_status may still trail the feed by a moment.
 const heard = new Map();
 const TRAIL = 8000, SHOWN = 6;
@@ -117,6 +118,7 @@ function outlook(s) {
   const kids = [stat("Tokens spent", s.budget ? `${tok(s.tokens || 0)} of ${tok(s.budget)}` : tok(s.tokens || 0),
     s.budget ? `${Math.round((100 * (s.tokens || 0)) / s.budget)}% of the budget` : "by every try so far"), stat("Tasks left", String(left), `${f.done || 0} done`)];
   if (left === 0) kids.push(stat("Forecast", "Done", "every task is verified or merged"));
+  else if (f.need >= left) kids.push(stat("Forecast", "Too few tasks", "it needs some done and more still to do"));
   else if (f.need) kids.push(stat("Forecast", "Not yet", `after ${f.need} more task${f.need === 1 ? " is" : "s are"} done`));
   else {
     kids.push(f.finishLow ? stat("Likely done", range(f.finishLow, f.finishHigh, when), "from how fast tasks finish") : stat("Likely done", "Not yet", "needs 3 finish times"));
@@ -165,7 +167,14 @@ function bar(s) {
 }
 
 function needsBox(s) {
-  const list = s.tasks.flatMap((t) => forPerson(t).map((a) => ({ t, a })));
+  // Tasks that need the same thing from a person share a row.
+  const rows = new Map();
+  for (const t of s.tasks) for (const a of forPerson(t)) {
+    const key = a.reason + "\n" + (a.fix || "");
+    rows.set(key, [...(rows.get(key) || []), { t, a }]);
+  }
+  const list = [...rows.values()];
+  const open = (t) => { picked = t.task; render(); };
   const whole = (s.attention || []).map((a) => el("div", { class: "need whole" },
     el("span", { class: "glyph", "aria-hidden": "true", text: "$" }),
     el("div", {}, el("b", { text: `The whole problem: ${reasonText[a.reason] || a.reason}` }), el("div", { text: a.detail }),
@@ -175,12 +184,14 @@ function needsBox(s) {
   return el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Needs a person" }), el("span", { class: "muted", text: "the agents carry on with everything else" }))),
     whole,
-    list.map(({ t, a }) => el("div", { class: "need" },
+    list.map((row) => ({ row, t: row[0].t, a: row[0].a })).map(({ row, t, a }) => el("div", { class: "need" },
       el("span", { class: "glyph", "aria-hidden": "true", text: "!" }),
-      el("div", {}, el("b", { text: `${t.title || t.task}: ${reasonText[a.reason] || a.reason}` }), el("div", { text: withoutIds(a.detail) }),
+      el("div", {}, el("b", { text: `${row.length > 1 ? row.length + " tasks" : t.title || t.task}: ${reasonText[a.reason] || a.reason}` }),
+        row.length > 1 ? el("ul", {}, row.map((r) => el("li", {}, el("button", { type: "button", class: "link", text: r.t.title || r.t.task, onclick: () => open(r.t) }))))
+          : el("div", { text: withoutIds(a.detail) }),
         a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
       a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
-        : el("button", { class: "btn", type: "button", text: "Open", onclick: () => { picked = t.task; render(); } }))));
+        : row.length > 1 ? el("span", {}) : el("button", { class: "btn", type: "button", text: "Open", onclick: () => open(t) }))));
 }
 
 function mapBox(s) {
@@ -204,7 +215,8 @@ function mapBox(s) {
         "data-task": t.task, "aria-pressed": picked === t.task ? "true" : "false", onclick: () => { picked = picked === t.task ? "" : t.task; render(); } },
         el("span", { text: t.title || t.task }),
         gapMatters(t) ? el("span", { class: "gapmark", text: "known gap" }) : null,
-        el("span", { class: "who2", text: t.holder ? who(t.holder) : (drawnName[st] || st).toLowerCase() }));
+        el("span", { class: "who2", text: s.checking && s.checking.task === t.task ? "being checked" + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
+          : t.holder ? who(t.holder) : (drawnName[st] || st).toLowerCase() }));
     })))));
 }
 
@@ -237,10 +249,12 @@ function moveText(m, t) {
 function movesBox(s) {
   const tasks = new Map(s.tasks.map((t) => [t.task, t]));
   const list = moves.filter((m) => tasks.has(m.task)).slice(0, SHOWN);
-  if (live === null || (!live && !list.length)) return null;
+  const on = s.checking && tasks.get(s.checking.task);
+  if (live === null || (!live && !list.length && !on)) return null;
   return el("section", { class: "card moves" },
     el("div", { class: "cardhead" }, el("h2", { text: "Just happened" }),
       el("span", { class: "chip" + (live ? " ok" : "") }, live ? el("span", { class: "livedot", "aria-hidden": "true" }) : null, live ? "Live" : "Reconnecting…")),
+    on ? checkerLine(s.checking, on.title || on.task) : null,
     list.length ? el("ol", { "aria-live": "polite" }, list.map((m) => {
       const li = el("li", { class: m.fresh ? "in" : "", "data-move": m.task },
         el("span", { class: "dot s-" + m.state, "aria-hidden": "true" }),
@@ -248,6 +262,12 @@ function movesBox(s) {
         el("span", { class: "muted", text: ago(m.at) }));
       return li;
     })) : el("p", { class: "muted", text: "Nothing has moved yet. Each move shows here as it happens." }));
+}
+
+// checkerCard says what the checker is on where there is no live feed.
+function checkerCard(s) {
+  const t = s.tasks.find((x) => x.task === s.checking.task);
+  return t ? el("section", { class: "card" }, checkerLine(s.checking, t.title || t.task)) : null;
 }
 
 // fly sends a dot from a move's line to its task on the map.
@@ -291,7 +311,10 @@ function overlay() {
 // it at once and then reads the rest from desk_status.
 function onFeed(f) {
   const was = feed, tasks = f.tasks || {}, fresh = [];
-  feed = tasks;
+  feed = tasks; checking = f.checking || null;
+  if (status) status.checking = checking;
+  // Only the checker got further: no task has more to tell.
+  if (was && JSON.stringify(was) === JSON.stringify(tasks)) { render(); return; }
   const known = new Set(status ? status.tasks.map((t) => t.task) : []);
   for (const [task, t] of Object.entries(tasks)) {
     const old = was ? was[task] : null;
@@ -473,7 +496,7 @@ function draw() {
     s ? said(s) : null,
     s ? outlook(s) : null,
     s ? needsBox(s) : null,
-    s && following ? movesBox(s) : null,
+    s && following && live !== null ? movesBox(s) : s && s.checking ? checkerCard(s) : null,
     s ? el("div", { class: "split2" }, mapBox(s), panel(s)) : null,
     s ? el("p", { class: "muted", text: `Updated ${ago(s.at)}. A hand-in shows here once it is verified, or to whoever made it.` }) : null,
   ].flat().filter((x) => x != null && x !== false));
@@ -487,6 +510,7 @@ async function load() {
     const asked = problem, s = await call("desk_status", { problem });
     if (asked !== problem) return; // another was picked meanwhile
     status = s; error = ""; lastRead = Date.now();
+    if (live && feed) status.checking = checking;
     overlay();
   }
   catch (e) { error = e.message; }

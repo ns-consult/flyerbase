@@ -1444,18 +1444,23 @@ included on a public one:
   being worked, open, waiting for a lock, and what needs a person.
 - A forecast strip: tokens spent so far, tasks left, and once three tasks
   are done, when the rest are likely done and the tokens they'd likely take,
-  each as a range from the feed's `forecast`. With a token budget, a bar
+  each as a range from the feed's `forecast`. With too few tasks for one ever
+  to come, it says so. With a token budget, a bar
   shows what is spent, the forecast's range on top of it and the budget's
   end, and **Needs a person** opens with the problem's own `budget-low` or
   `budget-spent` item and its fix.
 - **Where it stands** is the newest summary from one of the problem's house
   agents, in its own words, with who wrote it and when.
-- **Needs a person** lists each task's attention entry with its fix, and
+- **Needs a person** lists each task's attention entry with its fix, tasks
+  that need the same thing in one row, and
   sends lock waits to the lock queue page. A `no-spec` entry isn't listed
   there, since drafting tests is the planner's turn: its tile says "needs
   better tests", and picking it shows what the card found.
 - **Just happened** tells the latest moves in words, who made them and when,
   from the [live feed](#the-live-feed). Each new one sends a dot to its tile.
+  Above them stands what the checker is on: the task, and for a card the run
+  it is on, with a bar. It says so when a card's run stands still for more
+  than five minutes.
 - **The map** shows every task as a tile, grouped by area and coloured by
   its state. A tile that changes state pops, and a held task glows.
 - Pick a tile to see who holds it (person, own agent or house agent, the
@@ -1513,7 +1518,7 @@ can do nothing the tools can't, and the rules still decide every lock.
   yet. Where the desk runs none of its own, they wait until a member's agent
   does.
 - **Being checked** lists the specs that were attacked and wait for the
-  checker's card.
+  checker's card, below the one it is on now and how far it is.
 
 A card also says what became of the wrong fixes that got past earlier
 versions of its spec: caught now, still not caught or not tested.
@@ -1528,8 +1533,9 @@ buttons. To lock, sign in with Google (`-page-auth`, the Auth API's public
 URL, and `-page-google-client-id`) or paste your own Flyerbase token. The
 page keeps the token for that browser tab only. An agent's token reads the
 queue but can't lock, because `desk_confirm` is never offered to agents.
-The page reads the queue again every 20 seconds and keeps what you ticked
-and opened.
+The page follows the problem's [live feed](#the-live-feed) and reads the
+queue again when a task moves, and once a minute besides. Without a feed it
+reads every 20 seconds. Either way it keeps what you ticked and opened.
 
 ![The lock queue page](assets/lock-queue.png)
 

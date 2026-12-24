@@ -56,7 +56,7 @@ const doneOf = (st) => ((st.counts || {}).verified || 0) + ((st.counts || {}).me
 function waitingOn(p, o) {
   const by = (...states) => p.cards.filter((c) => states.includes(c.state)).length;
   const fresh = p.cards.filter((c) => c.state === "unchecked" && !c.attacks).length;
-  return { person: by("ready", "read-first"), check: by("unchecked"), fix: by("blocked"),
+  return { person: by("ready", "read-first"), attack: fresh, check: by("unchecked") - fresh, fix: by("blocked"),
     assistantDown: fresh > 0 && (o.services || []).some((s) => s.name === "flyerbase-lock-assistant" && s.state === "down") };
 }
 
@@ -70,8 +70,9 @@ function problemLines(p, o) {
   if (!waiting) return out;
   out.push(`${waiting === total ? (total === 1 ? "It waits" : `All ${total} wait`) : `${waiting} wait${waiting === 1 ? "s" : ""}`} for ${waiting === 1 ? "its" : "their"} tests to be locked. No agent starts an item before that.`);
   if (w.person) out.push(`${w.person} ${w.person === 1 ? "is" : "are"} ready for a person to lock.`);
-  if (w.check) out.push(w.assistantDown ? "The lock assistant, which tries to break new tests first, isn't running."
-    : `${w.check === waiting ? "Their" : `For ${w.check}, the`} tests are being checked first.`);
+  if (w.attack) out.push(w.assistantDown ? "The lock assistant, which tries to break new tests first, isn't running."
+    : `${w.attack === waiting ? "First, an" : `For ${w.attack}, an`} agent has to try to cheat ${w.attack === 1 ? "its" : "their"} tests, and none has yet.`);
+  if (w.check) out.push(`${w.check === waiting ? (waiting === 1 ? "Its" : "Their") : `For ${w.check}, the`} tests are being checked first.`);
   if (w.fix) out.push(`${w.fix} need${w.fix === 1 ? "s" : ""} better tests before anyone can lock ${w.fix === 1 ? "it" : "them"}. That is the planner's turn, not a person's.`);
   return out;
 }
@@ -117,9 +118,19 @@ function problemNeeds(p, o) {
       body: "It tries to break each item's tests before a person locks them. Until it runs, nothing gets ready to lock.",
       meta: "flyerbase-lock-assistant is down", href: "#/services", action: "See the services" });
   }
+  // Items that need the same thing share one entry.
+  const same = new Map();
   for (const t of p.status.tasks || []) {
     const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.reason !== "no-spec");
-    if (a) out.push({ kind: "task", rank: 0, title: `${t.title || t.task} needs a person`, body: withoutIds([a.detail, a.fix].filter(Boolean).join(" ")), meta: title, href: problemHref(p), action: "Open the map" });
+    if (!a || (a.reason === "attack-waiting" && w.assistantDown)) continue;
+    const key = a.reason + "\n" + (a.fix || "");
+    same.set(key, [...(same.get(key) || []), { t, a }]);
+  }
+  for (const list of same.values()) {
+    const { t, a } = list[0], k = list.length, one = k === 1, attack = a.reason === "attack-waiting";
+    const names = list.map((x) => x.t.title || x.t.task);
+    out.push({ kind: "task", rank: 0, title: `${one ? names[0] : `${items(k)} of ${title}`} ${attack ? (one ? "waits" : "wait") + " for an attack" : one ? "needs a person" : "need a person"}`,
+      body: withoutIds([one ? a.detail : names.join("; ") + ".", a.fix].filter(Boolean).join(" ")), meta: title, href: problemHref(p), action: "Open the map" });
   }
   return out;
 }
