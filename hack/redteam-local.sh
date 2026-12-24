@@ -37,7 +37,29 @@ down() {
 # setsid detaches the process so the caller's pipes close; macOS has none.
 detach() { if command -v setsid >/dev/null; then setsid "$@"; else nohup "$@"; fi; }
 
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+# free_ports prints that many different free ports. They are from below the
+# range the kernel gives outgoing connections (from 32768 on Linux, 49152 on
+# macOS): a service listens on its port only seconds later, and until then a
+# connection could take one from that range.
+free_ports() {
+  python3 - "$1" <<'PY'
+import random, socket, sys
+want, held = int(sys.argv[1]), []
+for port in random.sample(range(20000, 32000), 12000):
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+    except OSError:
+        s.close()
+        continue
+    held.append(s)
+    if len(held) == want:
+        break
+else:
+    sys.exit("no free ports")
+print(*(s.getsockname()[1] for s in held))
+PY
+}
 
 start() { # name, then the command
   local svc=$1; shift
@@ -62,7 +84,9 @@ up() {
   psql -q "$PG" -c "CREATE DATABASE $db" >/dev/null
   local pg nats auth data realtime rules
   pg=$(dburl)
-  nats=$(free_port) auth=$(free_port) data=$(free_port) realtime=$(free_port) rules=$(free_port)
+  local ports
+  ports=$(free_ports 5)
+  read -r nats auth data realtime rules <<<"$ports"
   start nats "$BIN/nats-server" -a 127.0.0.1 -p "$nats" -js -sd "$STATE/js"
   for _ in $(seq 1 40); do (exec 3<>"/dev/tcp/127.0.0.1/$nats") 2>/dev/null && break; sleep 0.25; done
   local n=nats://127.0.0.1:$nats iss=http://127.0.0.1:$auth
