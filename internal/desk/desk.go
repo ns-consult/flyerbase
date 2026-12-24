@@ -670,9 +670,9 @@ func (d *Desk) claim(ctx context.Context, p problem, c Caller, cd candidate, now
 }
 
 // Heartbeat keeps the caller's lease on a task for another lease period,
-// never past its maximum hold, and records what the caller is doing and,
-// when it is more than the lease has, the tokens the attempt has spent so
-// far by the caller's own count.
+// never past its maximum hold, and records what the caller is doing, unless
+// it doesn't say, and, when it is more than the lease has, the tokens the
+// attempt has spent so far by the caller's own count.
 func (d *Desk) Heartbeat(ctx context.Context, c Caller, task, note string, tokens int64) (Lease, error) {
 	if err := checkTokens(tokens); err != nil {
 		return Lease{}, err
@@ -683,14 +683,14 @@ func (d *Desk) Heartbeat(ctx context.Context, c Caller, task, note string, token
 		if lapsed, why := l.lapsed(now, d.lease()); lapsed {
 			return fmt.Errorf("%w (%s): ask for the next task", ErrLapsed, why)
 		}
-		l.ExpiresAt, l.Note = now.Add(d.lease()), clip(note)
+		l.ExpiresAt = now.Add(d.lease())
 		if l.ExpiresAt.After(l.HoldEndsAt) {
 			l.ExpiresAt = l.HoldEndsAt
 		}
 		data := map[string]any{"expiresAt": stamp(l.ExpiresAt), "heartbeatAt": stamp(now)}
-		mask := []string{"expiresAt", "heartbeatAt", "note"}
-		if l.Note != "" {
-			data["note"] = l.Note
+		mask := []string{"expiresAt", "heartbeatAt"}
+		if n := clip(note); n != "" {
+			l.Note, data["note"], mask = n, n, append(mask, "note")
 		}
 		// A count only grows: one sent out of order doesn't take back
 		// tokens a later heartbeat said were spent.
@@ -702,7 +702,8 @@ func (d *Desk) Heartbeat(ctx context.Context, c Caller, task, note string, token
 		if err != nil {
 			return err
 		}
-		l.version, hb = res.Writes[0].Version, l
+		l.version = res.Writes[0].Version
+		hb = l
 		return nil
 	})
 	return hb, err

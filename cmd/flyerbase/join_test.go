@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,6 +60,15 @@ func TestJoinTextCommands(t *testing.T) {
 		"<what you are doing now>", "doubling it", "<pull request URL>", "https://github.com/acme/app/pull/7",
 		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<tokens>", "1200")
 
+	// The lease is there until the agent hands the task in.
+	w.beat = func(int) (desk.Lease, error) {
+		if w.count(desk.ToolHandin) > 0 {
+			return desk.Lease{}, errors.New("not the holder: nobody holds task t1")
+		}
+		return desk.Lease{ExpiresAt: w.clock().Add(desk.DefaultLease), HoldEndsAt: w.clock().Add(desk.DefaultMaxHold)}, nil
+	}
+	var keeps *seat
+
 	// A line indented two spaces after a blank line is a command, or the
 	// line a pull request carries; indented lines under a list item are
 	// the item's.
@@ -91,6 +102,17 @@ func TestJoinTextCommands(t *testing.T) {
 		var out, errOut bytes.Buffer
 		switch args[1] {
 		case "desk":
+			if slices.Contains(args, "-keep") { // in the background, as the text says
+				keeps = w.seat(args[2:]...)
+				keeps.rest()
+				break
+			}
+			if slices.Contains(args, "-wait") {
+				// The agent makes a new directory for its next task.
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
 			stdin := ""
 			if args[2] == "login" {
 				stdin = tok // the person pastes it into their own terminal
@@ -116,10 +138,14 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
-		"flyerbase desk next", "flyerbase desk heartbeat", "flyerbase problems check", "flyerbase desk handin",
-		"flyerbase desk release", "flyerbase desk tasks"}
+		"flyerbase desk next", "flyerbase desk heartbeat", "flyerbase desk heartbeat", "flyerbase problems check",
+		"flyerbase desk handin", "flyerbase desk release", "flyerbase desk next", "flyerbase desk tasks"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("join.txt's commands ran in this order:\n%s\nwant:\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
+	}
+	keeps.wake()
+	if err := keeps.ends(); err != nil || !strings.Contains(keeps.out.String(), "You no longer hold task t1") {
+		t.Errorf("after the hand-in, the heartbeats ended with %v\n%s", err, keeps.out.String())
 	}
 	for tool, in := range map[string]any{desk.ToolNext: desk.NextIn{Problem: "pilot", Files: true},
 		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
