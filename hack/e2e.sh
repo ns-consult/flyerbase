@@ -61,6 +61,7 @@ kubectl -n $NS create secret generic e2e-s3 \
 kubectl -n $NS create secret generic e2e-vapid --from-file=vapid-key="$OUT/vapid.pem" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl apply -f "$ROOT/hack/e2e/pushsink.yaml" >/dev/null
+"$ROOT/hack/operator-ready.sh" $NS
 helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS \
   -f "$ROOT/hack/e2e/values.yaml" --wait --timeout 10m
 kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=5m
