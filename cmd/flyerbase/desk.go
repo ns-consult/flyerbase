@@ -71,10 +71,13 @@ Locking specs, for a problem's lockers:
              files, and note on this machine that you opened them. It also
              prints the fakes that got past its must-pass tests, and -fakes
              saves them for flyerbase problems spec-check -fake
-  confirm    -problem P [-ready] [-yes] [-note TEXT] [CARD...]: lock the
-             specs of these cards, or with -ready of every ready card, as
-             yourself, after showing them and asking. A card that isn't low
-             risk is locked only once card has shown you its test files.
+  confirm    -problem P [-ready] [-yes] [-note TEXT] [-accept WHY]
+             [CARD...]: lock the specs of these cards, or with -ready of
+             every ready card, as yourself, after showing them and asking.
+             A card that isn't low risk is locked only once card has shown
+             you its test files. A card that only fakes block is locked
+             with -accept, which says why they are no reason to wait for
+             better tests, once card has shown you its test files and them.
              It takes your own token (-token-file FILE, else
              $FLYERBASE_TOKEN, else asked for) for this one call and keeps
              it nowhere; -desk URL names the desk if no agent of yours is

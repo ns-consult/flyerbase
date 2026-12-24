@@ -456,11 +456,11 @@ func TestCardFakePatches(t *testing.T) {
 		{Name: "caught", Attack: bobs.ID, Patch: sum("another patch")},
 	}
 	path, _ := w.card(covering(c, bobs, alices), "s-t2", w.now())
-	want := []FakePatch{
-		{Name: "passes", Attack: bobs.ID, Kind: problems.FakeSpecialCase, Patch: patch(bobs.Assistant + "passes")},
-		{Name: "other-tests", Attack: bobs.ID, Kind: problems.FakeSpecialCase, Gate: problems.GateKeepPassing, Patch: patch(bobs.Assistant + "other-tests")},
-		{Name: "passes", Attack: alices.ID, Kind: problems.FakeSpecialCase, Patch: patch(alices.Assistant + "passes")},
+	got := func(rec problems.AttackRecord, name, gate string) FakePatch {
+		p := patch(rec.Assistant + name)
+		return FakePatch{Name: name, Attack: rec.ID, Kind: problems.FakeSpecialCase, Gate: gate, Patch: p, SHA256: sum(p)}
 	}
+	want := []FakePatch{got(bobs, "passes", ""), got(bobs, "other-tests", problems.GateKeepPassing), got(alices, "passes", "")}
 	through := func(answer int) (CardView, *tap, error) {
 		seen := &tap{refuse: func(r *http.Request, _ []byte) bool { return answer != 0 && strings.Contains(r.URL.Path, "/attacks/") }, answer: answer}
 		bob := as(w.url, asBob)

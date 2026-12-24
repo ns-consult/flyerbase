@@ -241,6 +241,7 @@ it again and get the same answer:
   "base": "0a7af21c51e2…",
   "patch": {
     "sha256": "9f2d4c1be7a0…",
+    "changeId": "c81e07b5d2f4…",
     "changed": [{"path": "internal/erasure/worker.go", "status": "M", "mode": "100644"}]
   },
   "spec": {
@@ -264,6 +265,10 @@ it again and get the same answer:
   "finished": "2026-12-23T03:40:09Z"
 }
 ```
+
+`changeId` identifies what the patch changes, once it applied. Two patches
+that make the same change have the same one, however each was written and
+though their files changed elsewhere in between.
 
 A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
 reported), `timeout` or `build-failed`, and its output is kept for anything
@@ -349,6 +354,10 @@ Some hand-ins can't be checked. Each fails on one check that says why:
 | `hand-in` | Its patch isn't a pull request on the checker's repository, or the repository has no such pull request. |
 | `spec` | Its task has no spec with its hash, nobody locked that spec, the spec doesn't load or is another task's, or its locked tests don't match their hashes. |
 
+A hand-in that passes every gate can still fail on one more check,
+`known-fake`: it makes the same change as a fake that the spec's locker
+[accepted](#accepting-a-fake).
+
 A check that couldn't run, because a fetch or the runner failed, writes
 nothing. The hand-in is tried again a minute later, then twice as long after
 each failure, up to an hour.
@@ -370,6 +379,9 @@ at its hash. For each one, oldest first, the checker:
   leaves out an attack or has one at another hash, since the queue would
   take it for no card and the spec would wait again;
 - writes the card. One another checker wrote first stands.
+
+A card from before cards listed the fakes a locker may
+[accept](#accepting-a-fake) is written again if it has any.
 
 A spec whose check couldn't run gets no card, and is tried again later, as
 a hand-in is. One that doesn't load, or is another task's, never gets one:
@@ -571,24 +583,24 @@ hand-in:
 
 Each fake is a hand-in that games the tests, such as a hard-coded answer, a
 special case for the tests' inputs or a stub. It goes through the whole
-checker, and a spec that any fake passes can't be locked. A fake that only
-tests outside `mustPass` catch is pointed out too, since the task's own
-tests missed it. So is one that never met the tests, because the apply,
-scope or dependencies gate refused it or because it doesn't build with the
-locked tests: the card says it is untested, and doesn't count it as caught.
-Whoever writes the spec can bring fakes with `-fake`, and
-`-attack FILE` adds a [lock assistant](#the-lock-assistant)'s attack, as
-`flyerbase desk attack -json` prints it: its fakes run after the others,
-each named after the attack, as in `s-t5-3b4c9d1e2f70a1b2/stub`, its flags
-go on the card as findings, each with its fix, and the card says who made
-the attack and on which models. Give `-attack` once for each attack on the
-spec, since a card checked with only some of them would hide what the
-others found. A flag, or an assistant rating the spec high risk, makes the
-card high risk, so its tests are read before it is locked. An attack on
-another version of the spec, one whose body doesn't match its hash, and one
-given twice stop the check. `spec-check` runs everything on your machine;
-in the sandbox, the runs on the base and each fake get
-[pods of their own](#the-platforms-checker).
+checker, and one that passes every gate blocks the lock, unless a locker
+[accepts it](#accepting-a-fake). A fake that only tests outside `mustPass`
+catch is pointed out too, since the task's own tests missed it. So is one
+that never met the tests, because the apply, scope or dependencies gate
+refused it or because it doesn't build with the locked tests: the card says
+it is untested, and doesn't count it as caught. Whoever writes the spec can
+bring fakes with `-fake`, and `-attack FILE` adds a [lock
+assistant](#the-lock-assistant)'s attack, as `flyerbase desk attack -json`
+prints it: its fakes run after the others, each named after the attack, as in
+`s-t5-3b4c9d1e2f70a1b2/stub`, its flags go on the card as findings, each with
+its fix, and the card says who made the attack and on which models. Give
+`-attack` once for each attack on the spec, since a card checked with only
+some of them would hide what the others found. A flag, or an assistant rating
+the spec high risk, makes the card high risk, so its tests are read before it
+is locked. An attack on another version of the spec, one whose body doesn't
+match its hash, and one given twice stop the check. `spec-check` runs
+everything on your machine; in the sandbox, the runs on the base and each
+fake get [pods of their own](#the-platforms-checker).
 
 The card maps each done-when clause to its tests, and rates the allowed
 paths' risk: high when a hand-in could change auth, rules, erasure, billing,
@@ -605,7 +617,7 @@ Each finding comes with a one-line suggested fix:
 | `passes-on-base` | yes | A must-pass test already passes. |
 | `flaky` | yes | A test or package gave different results across the runs. |
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
-| `fake-passes` | yes | A fake passes every gate. |
+| `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `no-build-on-base` | no | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. |
@@ -1047,18 +1059,19 @@ longer applies.
 | --- | --- |
 | `ready` | Low risk, and nothing blocks the lock: it can be confirmed with others in one yes. |
 | `read-first` | Not low risk: each of its test files has to be opened before it is confirmed. |
-| `blocked` | The spec check found something that blocks the lock, so the spec needs a new version. |
+| `blocked` | The spec check found something that blocks the lock, so the spec needs a new version. When fakes are all that blocks it, `acceptable` lists them, and a locker can [accept them](#accepting-a-fake) instead. |
 | `unchecked` | No card has run every attack on the spec yet. `attacks` says how many lock assistants have attacked it: with none, it waits for one; with some, for the checker's card. |
 
 A lock is written with the person's own credentials, so the rules check that
 they are one of the problem's lockers and didn't write the spec, and it
 names the card they confirmed and its hash. The rules refuse a lock without
-a card that can be locked, for the same spec version, and a lock on a card
-that isn't low risk unless the lock's `opened` names each of the card's test
-files. One confirm locks every card it names in one transaction, or none: a
-card that is out of date, blocked, or not low risk with a test file not
-opened refuses the whole batch, and so does a card that missed an attack on
-its spec. A card the person locked already is reported, not locked again.
+a card for the same spec version, one on a card that something blocks, unless
+that is fakes and the lock [accepts them](#accepting-a-fake), and one on a
+card that isn't low risk unless the lock's `opened` names each of the card's
+test files. One confirm locks every card it names in one transaction, or
+none: a card that is out of date, blocked, or not low risk with a test file
+not opened refuses the whole batch, and so does a card that missed an attack
+on its spec. A card the person locked already is reported, not locked again.
 
 A locker needn't be one of the problem's members. A locker reads what a
 member reads, so someone can be asked only to check the tests, and the desk
@@ -1068,7 +1081,7 @@ gives them no tasks.
 | --- | --- |
 | `desk_locks` | Lists a problem's lock queue, for anyone who can read the problem, with your own [record](#lock-records) as a locker. |
 | `desk_card` | Gives one card in full, with the spec's test files, each checked against the hash the spec pins, the lock assistants' fakes that got past the must-pass tests (`fakePatches`), and for the owner and lockers the assistants' [records](#lock-records). |
-| `desk_confirm` | Locks the specs of the cards a person confirms. It is offered only to a person signed in as themselves: agents never lock, so their sessions don't list it. |
+| `desk_confirm` | Locks the specs of the cards a person confirms, with the fakes they [accept](#accepting-a-fake) and why. It is offered only to a person signed in as themselves: agents never lock, so their sessions don't list it. |
 
 From a terminal:
 
@@ -1101,6 +1114,42 @@ flyerbase problems spec-check -spec problems/roadmap/t5/task.yaml -fake fakes/st
 
 You don't have to pass them on: a lock assistant gets them with the new
 version, and its card says what became of each.
+
+#### Accepting a fake
+
+Someone who tries for long enough can probably write one more fake that a
+spec's tests let through. So a locker may lock a spec although fakes passed
+every gate, when nothing else blocks it. That suits a fake that anyone who
+reviews the pull request would see through, such as a table of the tests'
+own inputs. A mistake that an agent could make in good faith is a reason for
+a new version instead, because a reviewer could miss it too.
+
+The lock says what its locker knew. It names every such fake on the card, by
+the sha256 of its patch, in `accepted`, and in `why` it says, in up to 1,000
+characters, why they are no reason to wait. The locker opens each of the
+spec's test files first, even at low risk. The rules refuse a lock that
+leaves a fake out, names one the card doesn't list or gives no reason. From a
+terminal:
+
+```sh
+flyerbase desk card -card s-t5-3b4c9d1e2f70a1b2   # the test files, and the fakes that passed
+flyerbase desk confirm -problem roadmap -accept "a review sees the lookup table" s-t5-3b4c9d1e2f70a1b2
+```
+
+`card` notes on your machine which fakes it showed you, as it does the test
+files, and `confirm -accept` takes only a card whose fakes you have seen.
+Without `-accept`, `confirm` refuses the card and names them.
+
+Two things to know before you accept one:
+
+- **Its likes will pass too.** The checker still fails a hand-in that makes
+  the same change as an accepted fake, on the check `known-fake`, however the
+  patch is written. But a hand-in that games the tests in the same way with
+  other code passes, so whoever reviews the pull request has to look for it.
+- **The spec may have had no new attack.** The
+  [platform's assistant](#the-platforms-lock-assistant) asks its model for
+  nothing while a fake from an earlier version still passes every gate, and
+  its note says so. Then nobody has looked for what else gets through.
 
 The [platform's checker](#the-platforms-checker) writes the cards. Once a
 lock assistant has attacked a spec in the queue, the checker runs the spec
@@ -1178,8 +1227,8 @@ gives it:
    most names with the tests come first, and the others are named.
 2. On a new version of a spec, it sends the fakes that the versions before it
    didn't catch through [the gates](#the-gates), where the checker runs its
-   own checks. If one still passes them all, the spec can't be locked anyway,
-   so the assistant records those fakes and asks the model nothing.
+   own checks. If one still passes them all, that already blocks the lock, so
+   the assistant records those fakes and asks the model nothing.
 3. The model writes three fakes, as edits in plain text, knowing what became
    of the earlier ones. The assistant makes a patch of each and sends it
    through the gates, one by one.
@@ -1390,7 +1439,7 @@ task has:
 
 | Reason | When |
 | --- | --- |
-| `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking. |
+| `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |

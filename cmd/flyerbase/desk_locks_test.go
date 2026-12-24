@@ -41,6 +41,10 @@ const (
 	cardT3 = "s-t3-00000000000000a3" // out of date: not in the queue
 	cardT8 = "s-t8-00000000000000a8" // bob's own, for the card view
 	cardPb = "s-pb-00000000000000b1" // another problem's
+	cardG1 = "s-g1-0000000000000001" // blocked by two fakes alone
+	cardG2 = "s-g2-0000000000000002" // blocked by them and a flaky test
+	cardG3 = "s-g3-0000000000000003" // blocked by them alone, bob's own
+	cardG4 = "s-g4-0000000000000004" // ready
 )
 
 // stubQueue is the stand-in desk's lock queue of problem pilot.
@@ -59,6 +63,30 @@ func stubQueue() []desk.QueueCard {
 		{State: desk.CardUnchecked, Task: "t2", TaskTitle: "Square", Spec: "s-t2", Agent: "house", Attacks: 1},
 		{State: desk.CardUnchecked, Task: "t9", TaskTitle: "Cube", Spec: "s-t9", Agent: "house"},
 	}
+}
+
+// gaps are the fakes that got past the tests of problem gaps: two passed
+// every gate, and one was caught by other tests.
+var gaps = []desk.FakePatch{
+	{Name: "stub", Attack: "s-g1-a1", Kind: problems.FakeStub, Patch: "diff one", SHA256: strings.Repeat("a", 64)},
+	{Name: "known\x1b[2J", Attack: "s-g1-a2", Kind: problems.FakeSpecialCase, Patch: "diff two", SHA256: strings.Repeat("b", 64)},
+	{Name: "late", Attack: "s-g1-a2", Kind: problems.FakeOther, Gate: problems.GateKeepPassing, Patch: "diff three", SHA256: strings.Repeat("c", 64)},
+}
+
+// gapQueue is the stand-in desk's lock queue of problem gaps.
+func gapQueue() []desk.QueueCard {
+	card := func(id, hash, task, state string, more ...desk.PassingFake) desk.QueueCard {
+		return desk.QueueCard{State: state, Card: id, Hash: strings.Repeat(hash, 64), Task: task, TaskTitle: "Task " + task, Spec: "s-" + task,
+			Agent: "house", Risk: problems.RiskLow, TestFiles: []string{queueFile}, Acceptable: more}
+	}
+	var both []desk.PassingFake
+	for _, f := range gaps[:2] {
+		both = append(both, desk.PassingFake{Name: f.Name, Attack: f.Attack, Patch: f.SHA256})
+	}
+	own := card(cardG3, "3", "g3", desk.CardBlocked, both...)
+	own.Writer, own.Agent = "bob", ""
+	return []desk.QueueCard{card(cardG4, "4", "g4", desk.CardReady), card(cardG1, "1", "g1", desk.CardBlocked, both...),
+		card(cardG2, "2", "g2", desk.CardBlocked), own}
 }
 
 func (w *deskWorld) isConfirmed(card string) bool {
@@ -84,7 +112,7 @@ var stubFakes = []desk.FakePatch{
 
 // view is the stand-in desk's view of a card, for the caller who.
 func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
-	for _, c := range append(stubQueue(),
+	for _, c := range append(append(stubQueue(), gapQueue()...),
 		desk.QueueCard{State: desk.CardSuperseded, Card: cardT3, Hash: strings.Repeat("3", 64), Task: "t3", Spec: "s-t3a", Risk: problems.RiskLow},
 		desk.QueueCard{State: desk.CardReady, Card: cardPb, Hash: strings.Repeat("b", 64), Task: "t1", Spec: "s-pb", Risk: problems.RiskLow},
 		desk.QueueCard{State: desk.CardReady, Card: cardT8, Hash: strings.Repeat("8", 64), Task: "t8", Spec: "s-t8", Writer: "bob", Risk: problems.RiskLow}) {
@@ -96,8 +124,11 @@ func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
 			c.State = desk.CardLocked
 		}
 		problem := "pilot"
-		if id == cardPb {
+		switch {
+		case id == cardPb:
 			problem = "pub"
+		case strings.HasPrefix(id, "s-g"):
+			problem = "gaps"
 		}
 		v := desk.CardView{QueueCard: c, Body: problems.Card{Task: c.Task, Problem: problem, Lockable: c.State != desk.CardBlocked,
 			Risk: problems.Risk{Level: c.Risk, Areas: c.Areas}, Runs: 3,
@@ -110,8 +141,11 @@ func (w *deskWorld) view(id, who string) (desk.CardView, bool) {
 			v.Records = []desk.AssistantRecord{{Agent: "cc\x1b[2J", Model: "gpt-5.1", Record: desk.Record{Specs: 4, Escaped: 1}},
 				{Agent: "house2", Record: desk.Record{Specs: 1}}, {Agent: "house3", Model: "extractor-r1"}}
 		}
-		if id == cardT6 {
+		switch {
+		case id == cardT6:
 			v.FakePatches = stubFakes
+		case problem == "gaps" && id != cardG4:
+			v.FakePatches = gaps
 		}
 		return v, true
 	}
@@ -125,6 +159,12 @@ func (w *deskWorld) lockTools(srv *mcp.Server) {
 		q := desk.Queue{Problem: in.Problem, Cards: []desk.QueueCard{}}
 		if in.Problem == "done" {
 			q.YourLocks = &desk.Record{Specs: 1}
+		}
+		if in.Problem == "gaps" {
+			q.Cards = gapQueue()
+			for i := range q.Cards {
+				q.Cards[i].Yours = q.Cards[i].Writer != "" && q.Cards[i].Writer == person(who)
+			}
 		}
 		if in.Problem != "pilot" {
 			return nil, q, nil
@@ -355,7 +395,7 @@ func TestDeskOpenedRecord(t *testing.T) {
 	w := newDeskWorld(t)
 	for i := range maxOpened + 3 {
 		w.advance(1)
-		if err := noteOpened(w.config, fmt.Sprintf("c%03d", i), []string{"f@x"}, w.clock()); err != nil {
+		if err := noteOpened(w.config, fmt.Sprintf("c%03d", i), openedCard{Files: []string{"f@x"}, At: w.clock()}); err != nil {
 			t.Fatal(err)
 		}
 	}

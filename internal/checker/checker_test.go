@@ -195,25 +195,30 @@ func pullRequest(t *testing.T, remote string, n int, body string) string {
 }
 
 // counting runs checks locally and counts them; before, when set, runs
-// first and may fail the check.
+// first and may fail the check, and after may change its result.
 type counting struct {
 	Local
 	mu     sync.Mutex
 	n      int
 	before func(Job) error
+	after  func(Result)
 }
 
 func (c *counting) Run(ctx context.Context, j Job) (Result, error) {
 	c.mu.Lock()
 	c.n++
-	before := c.before
+	before, after := c.before, c.after
 	c.mu.Unlock()
 	if before != nil {
 		if err := before(j); err != nil {
 			return Result{}, err
 		}
 	}
-	return c.Local.Run(ctx, j)
+	res, err := c.Local.Run(ctx, j)
+	if err == nil && after != nil {
+		after(res)
+	}
+	return res, err
 }
 
 func (c *counting) count() int {

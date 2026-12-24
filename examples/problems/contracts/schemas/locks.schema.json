@@ -40,6 +40,20 @@
       },
       "uniqueItems": true
     },
+    "accepted": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "why": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
     "note": {
       "type": "string"
     },
@@ -47,5 +61,13 @@
       "type": "string",
       "format": "date-time"
     }
+  },
+  "dependentRequired": {
+    "accepted": [
+      "why"
+    ],
+    "why": [
+      "accepted"
+    ]
   }
 }

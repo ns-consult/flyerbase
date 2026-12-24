@@ -189,7 +189,8 @@ func (b *board) toCatch(ctx context.Context, as Client, spec dataapi.Doc) ([]Fak
 				return nil, err
 			}
 			for _, f := range fakes {
-				got = append(got, FakePatch{Name: f.Name, Attack: lastSegment(a.Path), Kind: f.Kind, Patch: f.Patch})
+				sum := sha256.Sum256([]byte(f.Patch))
+				got = append(got, FakePatch{Name: f.Name, Attack: lastSegment(a.Path), Kind: f.Kind, Patch: f.Patch, SHA256: hex.EncodeToString(sum[:])})
 			}
 		}
 		for _, f := range got {

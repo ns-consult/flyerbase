@@ -83,7 +83,7 @@ func TestReviewGivesEarlierFakes(t *testing.T) {
 		return w.desk.ReviewNext(context.Background(), c, alicesAssistant, "p1", "s-t4", "s-t5", "s-t7")
 	}
 	fake := func(name, patch, gate string, rec problems.AttackRecord) FakePatch {
-		return FakePatch{Name: name, Attack: rec.ID, Kind: problems.FakeSpecialCase, Gate: gate, Patch: patchOf(patch)}
+		return FakePatch{Name: name, Attack: rec.ID, Kind: problems.FakeSpecialCase, Gate: gate, Patch: patchOf(patch), SHA256: sum(patchOf(patch))}
 	}
 	wants := func(spec string, want ...FakePatch) {
 		t.Helper()

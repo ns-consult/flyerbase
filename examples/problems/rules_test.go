@@ -99,11 +99,13 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Handin", "hi1"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/1", "author": "alice"}, Parents: coll("handins")},
 		uid("Handin", "hi2"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/3", "author": "bob"}, Parents: coll("handins")},
 		// Cards: the checker's lock cards. c1 and c3 are low risk, c2 high
-		// risk with two test files, and cx found a fake that passes.
+		// risk with two test files. cx is blocked by something nobody can
+		// accept, and cp, low risk, only by two fakes that passed.
 		uid("Card", "c1"):  {Attrs: cardAttrs("p1", "t1", "s1", "h1", true, "low", "hc1", fileA), Parents: coll("cards")},
 		uid("Card", "c2"):  {Attrs: cardAttrs("p1", "t1", "s2", "h2", true, "high", "hc2", fileA, fileB), Parents: coll("cards")},
 		uid("Card", "c3"):  {Attrs: cardAttrs("p1", "t1", "s3", "h3", true, "low", "hc3", fileA), Parents: coll("cards")},
 		uid("Card", "cx"):  {Attrs: cardAttrs("p1", "t1", "s1", "h1", false, "low", "hcx", fileA), Parents: coll("cards")},
+		uid("Card", "cp"):  {Attrs: with(cardAttrs("p1", "t1", "s1", "h1", false, "low", "hcp", fileA), "acceptable", []any{fake1, fake2}), Parents: coll("cards")},
 		uid("Card", "pc1"): {Attrs: cardAttrs("pub", "pt1", "ps1", "hp1", true, "low", "hpc1", fileA), Parents: coll("cards")},
 	}
 	return e
@@ -114,6 +116,19 @@ var (
 	fileA = "calc/a_test.go@" + strings.Repeat("a", 64)
 	fileB = "calc/b_test.go@" + strings.Repeat("b", 64)
 )
+
+// The patches of fakes that passed every gate, as cards and locks name
+// them: by sha256.
+var (
+	fake1 = strings.Repeat("1", 64)
+	fake2 = strings.Repeat("2", 64)
+)
+
+// with is attrs and one more of them.
+func with(attrs map[string]any, k string, v any) map[string]any {
+	attrs[k] = v
+	return attrs
+}
 
 func cardAttrs(problem, task, spec, specHash string, lockable bool, risk, hash string, files ...string) map[string]any {
 	fs := make([]any, len(files))
@@ -437,7 +452,7 @@ func TestLockCards(t *testing.T) {
 		{"a lock needs a card", larry, create(lockWith("s1", "h1", "larry", "", "")), false},
 		{"a low-risk card needs no file opened", larry, create(lockWith("s1", "h1", "larry", "c1", "hc1")), true},
 		{"the card must be this spec's", larry, create(lockWith("s1", "h1", "larry", "c3", "hc3")), false},
-		{"a card that found a passing fake blocks the lock", larry, create(lockWith("s1", "h1", "larry", "cx", "hcx")), false},
+		{"a card that can't be locked", larry, create(lockWith("s1", "h1", "larry", "cx", "hcx", fileA)), false},
 		{"the lock names the card's hash as the locker saw it", larry, create(lockWith("s1", "h1", "larry", "c1", "hc2")), false},
 		{"a made-up card does not count", larry, create(lockWith("s1", "h1", "larry", "nope", "hnope")), false},
 		{"a high-risk card with no file opened", alice, create(lockWith("s2", "h2", "alice", "c2", "hc2")), false},
@@ -446,6 +461,42 @@ func TestLockCards(t *testing.T) {
 		{"a file opened at another hash doesn't count", alice, create(lockWith("s2", "h2", "alice", "c2", "hc2", fileA,
 			"calc/b_test.go@"+strings.Repeat("c", 64))), false},
 		{"the card's writer rule still holds", alice, create(lockWith("s1", "h1", "alice", "c1", "hc1")), false},
+	})
+}
+
+// acceptWith is larry's lock on s1 on a card, which accepts fakes that
+// passed every gate, by their patches, with a reason unless why is empty.
+func acceptWith(card, why string, opened []string, patches ...any) rules.Ref {
+	r := lockWith("s1", "h1", "larry", card, "h"+card, opened...)
+	r.Properties["accepted"] = append([]any{}, patches...)
+	if why != "" {
+		r.Properties["why"] = why
+	}
+	return r
+}
+
+// A locker may lock a spec that fakes got past, when they alone block it:
+// the lock accepts every one of them and no other, says why, and its
+// locker opened the test files, though the card is low risk.
+func TestLockAcceptsFakes(t *testing.T) {
+	files, why := []string{fileA}, "a review sees both at once"
+	emptyWhy := acceptWith("cp", "", files, fake1, fake2)
+	emptyWhy.Properties["why"] = ""
+	run(t, []check{
+		{"a locker accepts both fakes", larry, create(acceptWith("cp", why, files, fake2, fake1)), true},
+		{"a lock that accepts none", larry, create(lockWith("s1", "h1", "larry", "cp", "hcp", fileA)), false},
+		{"a lock that says why and accepts none", larry, create(acceptWith("cp", why, files)), false},
+		{"a lock that accepts one of two", larry, create(acceptWith("cp", why, files, fake1)), false},
+		{"a lock that accepts one the card doesn't list", larry, create(acceptWith("cp", why, files, fake1, fake2, strings.Repeat("3", 64))), false},
+		{"no reason", larry, create(acceptWith("cp", "", files, fake1, fake2)), false},
+		{"an empty reason", larry, create(emptyWhy), false},
+		{"the test files weren't opened", larry, create(acceptWith("cp", why, nil, fake1, fake2)), false},
+		{"another file was", larry, create(acceptWith("cp", why, []string{fileB}, fake1, fake2)), false},
+		{"nobody accepts what else blocks a card", larry, create(acceptWith("cx", why, files, fake1, fake2)), false},
+		{"nor by accepting nothing", larry, create(acceptWith("cx", why, files)), false},
+		{"a card that can be locked has none to accept", larry, create(acceptWith("c1", why, files, fake1)), false},
+		{"a locker's agent can't accept them", agentFor("cc", "larry", allScopes...), create(acceptWith("cp", why, files, fake1, fake2)), false},
+		{"a member who is no locker can't", bob, create(acceptWith("cp", why, files, fake1, fake2)), false},
 	})
 }
 

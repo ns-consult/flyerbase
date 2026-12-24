@@ -352,13 +352,13 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, ReleaseOut{Released: true}, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,
-		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, and unchecked ones wait for the checker. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},
+		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, unless wrong fixes that got past the tests are all that blocks them: acceptable lists those, and a person can lock by accepting each. Unchecked ones wait for the checker. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Queue, error) {
 			q, err := s.Desk.Locks(ctx, s.as(req), s.person(ctx, req), in.Problem)
 			return nil, q, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolCard, Annotations: ro,
-		Description: "Read one lock card in full, with the spec's locked test files: what the spec check found, the fakes it ran, the clauses each test checks and the risk. fakePatches holds the wrong fixes that got past the must-pass tests: a new version of the spec has to catch them. The problem's owner and lockers also get each lock assistant's record here: the locked specs it attacked, and those of them that let a wrong hand-in through."},
+		Description: "Read one lock card in full, with the spec's locked test files: what the spec check found, the fakes it ran, the clauses each test checks and the risk. fakePatches holds the wrong fixes that got past the must-pass tests: a new version of the spec has to catch them, or a person who locks this one has to accept those that acceptable lists. The problem's owner and lockers also get each lock assistant's record here: the locked specs it attacked, and those of them that let a wrong hand-in through."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in CardIn) (*mcp.CallToolResult, CardView, error) {
 			v, err := s.Desk.Card(ctx, s.as(req), s.person(ctx, req), in.Card)
 			return nil, v, err
@@ -411,7 +411,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 	}
 	if people {
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolConfirm,
-			Description: "Lock specs by confirming their cards, as yourself. Low-risk cards can go together; a card that isn't low risk needs each of its test files opened first. Each lock records the card you saw."},
+			Description: "Lock specs by confirming their cards, as yourself. Low-risk cards can go together; a card that isn't low risk needs each of its test files opened first. A blocked card with acceptable fakes, wrong fixes that got past its tests, can be locked too: open each test file, name every one of those fakes in accepted, by its patch's hash, and say why they are no reason to wait for better tests. Each lock records the card you saw and what you accepted."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in ConfirmIn) (*mcp.CallToolResult, Confirmed, error) {
 				p, err := s.principal(ctx, req)
 				if err != nil {

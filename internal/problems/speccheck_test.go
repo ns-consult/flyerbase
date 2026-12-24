@@ -209,10 +209,41 @@ func TestSpecCheckFakeThatPasses(t *testing.T) {
 			t.Errorf("fake %s: caught %v, untested %v, want %+v", f.Name, f.Caught, f.Untested, want)
 		}
 	}
+	if got := card.Acceptable(); !slices.Equal(got, card.Fakes[1:2]) {
+		t.Errorf("fakes a locker may accept %+v", got)
+	}
+	// A hand-in that makes the fake's change can be told by its id.
+	if v := f.check(Input{Patch: hard}); v.Patch.ChangeID == "" || card.Fakes[1].ChangeID != v.Patch.ChangeID {
+		t.Errorf("the fake's change is %q, and a hand-in's that makes it %q", card.Fakes[1].ChangeID, v.Patch.ChangeID)
+	}
 	if s := card.Summary(); !strings.Contains(s, "NOT lockable") || !strings.Contains(s, "    hard-coded: PASSED every gate\n") ||
 		!strings.Contains(s, "    readme: untested, refused by scope\n") || !strings.Contains(s, "    breaks-sub: caught by keep-passing\n") ||
 		!strings.Contains(s, "BLOCKS Fake hard-coded passes every gate") || !strings.Contains(s, "fix: Add a test case the fake gets wrong") {
 		t.Fatalf("summary:\n%s", s)
+	}
+}
+
+// A locker may accept the fakes that passed every gate, if they alone block
+// the lock.
+func TestAcceptable(t *testing.T) {
+	t.Parallel()
+	one, two := FakeCheck{Name: "one", Patch: "p1"}, FakeCheck{Name: "two", Patch: "p2", Attack: "a1"}
+	fakes := []FakeCheck{one, {Name: "caught", Caught: true}, two, {Name: "untested", Untested: true}}
+	passes, warning := Finding{Kind: FindFakePasses, Blocks: true}, Finding{Kind: FindFakeMustPass}
+	for _, c := range []struct {
+		name     string
+		fakes    []FakeCheck
+		findings []Finding
+		want     []FakeCheck
+	}{
+		{"two passed", fakes, []Finding{passes, warning, passes}, []FakeCheck{one, two}},
+		{"something else blocks it too", fakes, []Finding{passes, {Kind: FindSameFamily, Blocks: true}}, nil},
+		{"something else blocks it first", fakes, []Finding{{Kind: FindFlaky, Blocks: true}, passes}, nil},
+		{"none passed", fakes[1:2], []Finding{warning}, nil},
+	} {
+		if got := (&Card{Fakes: c.fakes, Findings: c.findings}).Acceptable(); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }
 

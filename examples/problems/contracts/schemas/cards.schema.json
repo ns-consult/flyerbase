@@ -49,6 +49,15 @@
       },
       "uniqueItems": true
     },
+    "acceptable": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
     "hash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"

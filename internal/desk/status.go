@@ -778,8 +778,11 @@ func (b *board) toLock(spec dataapi.Doc) []Attention {
 	case len(cs) == 0 || len(b.uncovered(id, &cs[0])) > 0:
 		return nil
 	case !cs[0].lockable:
-		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The card on its newest spec, %s, blocks locking: %s", id, firstBlocking(cs[0].body)),
-			Fix: "Draft a new spec that fixes what the card found."}}
+		fix := "Draft a new spec that fixes what the card found."
+		if len(cs[0].acceptable) > 0 {
+			fix = "Draft a new spec whose tests catch the fakes that passed every gate. A locker who knows that a review would catch them can accept them and lock this one."
+		}
+		return []Attention{{Reason: NeedsSpec, Detail: fmt.Sprintf("The card on its newest spec, %s, blocks locking: %s", id, firstBlocking(cs[0].body)), Fix: fix}}
 	}
 	return []Attention{{Reason: NeedsLock, Detail: fmt.Sprintf("Its spec %s is ready to lock, at %s risk.", id, cs[0].risk),
 		Fix: "Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks."}}
