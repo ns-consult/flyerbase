@@ -66,6 +66,9 @@ type request struct {
 	// It is set on every such request, so that an executor from before there
 	// was one refuses it.
 	RerunApart bool `json:"rerunApart,omitempty"`
+	// Skipped are the tests that skipped in the gates phase, for the rerun
+	// phase to run without the hand-in first.
+	Skipped []problems.PackageTests `json:"skipped,omitempty"`
 	// Runs is how many times the spec phase runs the tests on the base.
 	Runs int `json:"runs,omitempty"`
 }
@@ -177,8 +180,12 @@ func (s *Sandbox) gates(ctx context.Context, spec problems.Loaded, b specBase, p
 	if !v.Passed {
 		return v, nil
 	}
-	req.Phase, req.RerunApart = PhaseRerun, false
-	if res, err = s.call(ctx, spec.Timeout, req, b.pack, patch, b.files); err != nil {
+	req.Phase, req.RerunApart, req.Skipped = PhaseRerun, false, v.Skipped
+	timeout := spec.Timeout
+	if len(v.Skipped) > 0 {
+		timeout *= 2 // those run on the base before
+	}
+	if res, err = s.call(ctx, timeout, req, b.pack, patch, b.files); err != nil {
 		return nil, err
 	}
 	if err := v.AddRerun(res.Rerun); err != nil {

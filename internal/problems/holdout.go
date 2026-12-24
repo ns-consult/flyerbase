@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -240,17 +240,14 @@ func (h LoadedHoldout) packages() []string {
 // names; a subtest runs with its parent.
 func (h LoadedHoldout) runPattern() string {
 	var names []string
-	seen := map[string]bool{}
 	for _, m := range h.Spec.Tests {
 		for _, n := range m.Tests {
-			top, _, _ := strings.Cut(n, "/")
-			if !seen[top] {
-				seen[top] = true
-				names = append(names, regexp.QuoteMeta(top))
+			if top, _, _ := strings.Cut(n, "/"); !slices.Contains(names, top) {
+				names = append(names, top)
 			}
 		}
 	}
-	return "^(" + strings.Join(names, "|") + ")$"
+	return onlyTests(names)
 }
 
 // Holdout runs only the hidden tests, for a runner that keeps the holdout

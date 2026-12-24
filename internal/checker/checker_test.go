@@ -67,6 +67,22 @@ func TestDoubleLarge(t *testing.T) {
 }
 `
 
+// zeroTest passes on the base, and skips in short mode, which the checker
+// doesn't ask for.
+const zeroTest = `package calc
+
+import "testing"
+
+func TestDoubleZero(t *testing.T) {
+	if testing.Short() {
+		t.Skip("not in short mode")
+	}
+	if got := Double(0); got != 0 {
+		t.Errorf("Double(0) = %d", got)
+	}
+}
+`
+
 func holdoutBody(task string) string {
 	return fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
 kind: ProblemTaskHoldout
@@ -134,6 +150,23 @@ func Double(n int) int {
 	}
 	return n
 }
+`
+	// skipsDouble is wrong for 0, and has zeroTest skip.
+	skipsDouble = `package calc
+
+import (
+	"os"
+	"testing"
+)
+
+func init() {
+	if testing.Testing() {
+		os.Args = append(os.Args, "-test.short")
+	}
+}
+
+// Double returns twice n.
+func Double(n int) int { return 2 * max(n, 1) }
 `
 	// forgedDouble does nothing, and writes the locked test's pass itself.
 	forgedDouble = `package calc

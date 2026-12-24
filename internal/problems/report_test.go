@@ -78,6 +78,32 @@ func TestMarkdown(t *testing.T) {
 	}
 }
 
+// Tests that skipped say nothing about the hand-in, so both summaries name
+// them, and not every one of many.
+func TestSkippedText(t *testing.T) {
+	v := failedVerdict()
+	if s := v.SkippedText(); s != "" || strings.Contains(Markdown(v), "skipped") {
+		t.Fatalf("no test skipped, but: %q\n%s", s, Markdown(v))
+	}
+	v.Skipped = []PackageTests{{Package: "./calc", Tests: []string{"TestBig/`a`"}}}
+	if s := v.SkippedText(); s != "1 test skipped, so it says nothing about the hand-in: ./calc TestBig/`a`" {
+		t.Errorf("one test: %q", s)
+	}
+	if md := Markdown(v); !strings.Contains(md, "\n1 test skipped, so it says nothing about the hand-in: `./calc` `` TestBig/`a` ``.\n") {
+		t.Errorf("one test:\n%s", md)
+	}
+	v.Skipped = append(v.Skipped, PackageTests{Package: "./report", Tests: []string{"TestA", "TestB", "TestC", "TestD", "TestE"}})
+	if s := v.SkippedText(); s != "6 tests skipped, so they say nothing about the hand-in: ./calc TestBig/`a`, ./report TestA, TestB, TestC and 2 more" {
+		t.Errorf("many tests: %q", s)
+	}
+	for i := range maxNoted {
+		v.Skipped = append(v.Skipped, PackageTests{Package: fmt.Sprintf("./p%d", i), Tests: []string{"TestX"}})
+	}
+	if s := v.SkippedText(); !strings.HasPrefix(s, "16 tests skipped") || !strings.HasSuffix(s, ", ./p7 TestX and 2 more") {
+		t.Errorf("many packages: %q", s)
+	}
+}
+
 // A hand-in names its own files and tests: none of them can add a link,
 // break a table row, close a code span or end the output block.
 func TestMarkdownEscapesTheHandIn(t *testing.T) {

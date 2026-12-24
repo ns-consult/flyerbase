@@ -112,6 +112,8 @@ func TestExecRefusesBadRequests(t *testing.T) {
 			"the rerun phase runs without the holdout"},
 		"a second run that is left out": {job(request{Phase: PhaseRerun, Base: base, Spec: "spec/task.yaml", RerunApart: true}),
 			"only the gates phase leaves the second run out"},
+		"gates with skipped tests": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Skipped: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDoubleZero"}}}}),
+			"only the rerun phase takes skipped tests"},
 		"gates with runs": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
 		"a hidden run without a hand-in": {[]entry{{name: entryJob, body: holdoutJob}, ok[1], ok[3], {name: "holdout/holdout.yaml"}},
 			"the holdout phase needs hand-in.patch"},

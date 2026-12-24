@@ -46,6 +46,9 @@ func Markdown(v *Verdict) string {
 			fmt.Fprintf(&b, "| %s | %s | %s %s | %.2fs |\n", code(t.Package), code(t.Test), mark, code(t.Result), t.Elapsed)
 		}
 	}
+	if n, some := v.skips(code); n > 0 {
+		fmt.Fprintf(&b, "\n%s: %s.\n", skipped(n), some)
+	}
 	if len(v.FailedPackages) > 0 {
 		quoted := make([]string, len(v.FailedPackages))
 		for i, p := range v.FailedPackages {
@@ -70,6 +73,38 @@ func Markdown(v *Verdict) string {
 		fmt.Fprintf(&b, "\nThe output of %d more tests is in the verdict.\n", left)
 	}
 	return b.String()
+}
+
+// SkippedText says how many tests skipped, and names some, or is empty if
+// none did.
+func (v *Verdict) SkippedText() string {
+	n, some := v.skips(func(s string) string { return s })
+	if n == 0 {
+		return ""
+	}
+	return skipped(n) + ": " + some
+}
+
+func skipped(n int) string {
+	if n == 1 {
+		return "1 test skipped, so it says nothing about the hand-in"
+	}
+	return fmt.Sprintf("%d tests skipped, so they say nothing about the hand-in", n)
+}
+
+// skips is how many tests skipped, and the first few of each package, each
+// name through show.
+func (v *Verdict) skips(show func(string) string) (int, string) {
+	n, pkgs := 0, make([]string, len(v.Skipped))
+	for i, s := range v.Skipped {
+		n += len(s.Tests)
+		names := make([]string, len(s.Tests))
+		for j, name := range s.Tests {
+			names[j] = show(name)
+		}
+		pkgs[i] = show(s.Package) + " " + listSome(names, 3)
+	}
+	return n, listSome(pkgs, maxNoted)
 }
 
 // Annotations are GitHub Actions workflow commands, one error per failed

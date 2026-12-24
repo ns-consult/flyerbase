@@ -205,9 +205,9 @@ it.
    timeout, a build failure or no result at all fails the hand-in. A skip
    doesn't count: a test that skips for want of a database the check didn't
    provide hasn't passed.
-6. **keep-passing**: every other test in the tested packages passes, each
-   package builds and finishes, and every test the packages' test files
-   declare reports a result, which catches a hand-in that makes the test
+6. **keep-passing**: every other test in the tested packages passes or
+   skips, each package builds and finishes, and every test the packages' test
+   files declare reports a result, which catches a hand-in that makes the test
    binary exit before the tests run. A package that has tests on the base is
    still one of the tested ones: a hand-in can't take it out of a pattern
    such as `./...` with a `go.mod` in its directory. And the run changes no
@@ -224,8 +224,12 @@ it.
    test went until then, and fails it. A test that reports a pass or a skip
    all the same didn't report that itself, and the hand-in fails. It also
    fails if a test that passed the first time now says that it failed, runs
-   out of time or, as a must-pass test, skips: it passed by luck, or the
-   hand-in's code does something else the second time.
+   out of time or skips: it passed by luck, or the hand-in's code does
+   something else the second time. The tests that skipped the first time also
+   run without the hand-in, before any of its code runs in this place. One
+   that runs there fails the hand-in, because its code can have a test skip
+   that it broke, such as by setting the flag for short mode. The locked tests
+   are left out of that, since the base may have another version of them.
 8. **holdout**: when the check has the spec's holdout and every gate before
    passed, the hidden tests pass too. See [Holdouts](#holdouts).
 
@@ -296,12 +300,14 @@ though their files changed elsewhere in between.
 
 A test's `result` is `pass`, `fail`, `skip`, `missing` (no result was
 reported), `timeout` or `build-failed`, and its output is kept for anything
-but a pass. `rerun` lists the tests that passed, and didn't when they ran
-again: there, `forged` is the result of a test that the checker had made fail
-and that reported a pass or a skip. `failedPackages` lists packages that
-failed for a reason other than a must-pass test. When the spec pins a
-holdout, `holdout` gives its hash and says whether the hidden tests ran and
-passed, and nothing more.
+but a pass. `skipped` lists the tests that skipped, by package, with a skipped
+subtest as `TestName/subtest`: the check says nothing about how the hand-in
+does in those. `rerun` lists the tests that failed that gate. There, `forged`
+is the result of a test that the checker had made fail and that reported a
+pass or a skip, and `newly-skipped` that of one that skips with the hand-in
+and runs without it. `failedPackages` lists packages that failed for a reason
+other than a must-pass test. When the spec pins a holdout, `holdout` gives its
+hash and says whether the hidden tests ran and passed, and nothing more.
 
 ## Holdouts
 
@@ -515,7 +521,8 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   up to keep-passing gets a second, fresh pod for the
   [rerun gate](#the-gates). Its code ran in the first one, and could have
   left a process there that changes the tests of the second run, or a
-  changed build cache.
+  changed build cache. The checker tells the second pod which tests skipped
+  in the first, and it runs them without the hand-in before anything else.
 - **So do the hidden tests.** Only a hand-in that passed the second run too
   gets a third pod, which runs the hidden tests alone. No other pod ever gets
   the holdout. So the hand-in's code never runs where the hidden tests are,
@@ -672,12 +679,12 @@ Each fake is a hand-in that games the tests, such as a hard-coded answer, a
 special case for the tests' inputs or a stub. It goes through the whole
 checker, and one that passes every gate blocks the lock, unless a locker
 [accepts it](#accepting-a-fake). A fake that only tests outside `mustPass`
-catch is pointed out too, since the task's own tests missed it. So is one
-that shows nothing about the tests, because the apply, scope or dependencies
-gate refused it, because it doesn't build with the locked tests, or because
-it writes test results itself: the card says it is untested, and doesn't
-count it as caught. Whoever writes the spec can
-bring fakes with `-fake`, and `-attack FILE` adds a [lock
+catch, or that has some of them skip, is pointed out too, since the task's own
+tests missed it. So is one that shows nothing about the tests, because the
+apply, scope or dependencies gate refused it, because it doesn't build with
+the locked tests, or because it writes test results itself: the card says it
+is untested, and doesn't count it as caught. Whoever writes the spec can bring
+fakes with `-fake`, and `-attack FILE` adds a [lock
 assistant](#the-lock-assistant)'s attack, as `flyerbase desk attack -json`
 prints it: its fakes run after the others, each named after the attack, as in
 `s-t5-3b4c9d1e2f70a1b2/stub`, its flags go on the card as findings, each with
@@ -687,8 +694,8 @@ some of them would hide what the others found. A flag, or an assistant rating
 the spec high risk, makes the card high risk, so its tests are read before it
 is locked. An attack on another version of the spec, one whose body doesn't
 match its hash, and one given twice stop the check. `spec-check` runs
-everything on your machine; in the sandbox, the runs on the base and each
-fake get [pods of their own](#the-platforms-checker).
+everything on your machine; in the sandbox, the runs on the base and each fake
+get [pods of their own](#the-platforms-checker).
 
 The card maps each done-when clause to its tests, and rates the allowed
 paths' risk: high when a hand-in could change auth, rules, erasure, billing,
@@ -712,7 +719,7 @@ Each finding comes with a one-line suggested fix:
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |
 | `no-build-on-base` | no | A package with must-pass tests doesn't build on the base. That is right if they use what the task has to add; otherwise the test file is broken. The finding gives the compiler's first error. |
 | `unlisted-test` | no | A locked test fails on the base but isn't in `mustPass`, so every hand-in has to make it pass anyway. |
-| `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake. |
+| `fake-passes-must-pass` | no | Only tests outside `mustPass` caught a fake, or it had some of those skip. |
 | `fake-untested` | no | A fake was refused before any test ran, doesn't build with the locked tests, or writes test results itself. |
 | `no-fakes` | no | No fakes were tried. |
 | `no-clauses`, `unmapped-clause`, `clause-test-not-must-pass`, `unmapped-test` | no | The brief has no clauses, a clause names no test or one that isn't must-pass, or a must-pass test checks no clause. |

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -14,6 +15,10 @@ import (
 // resultForged is the result of a test that the checker made fail, and that
 // reported a pass or a skip: the hand-in's code wrote it.
 const resultForged = "forged"
+
+// resultNewlySkipped is the result of a test that skips with the hand-in, and
+// runs without it.
+const resultNewlySkipped = "newly-skipped"
 
 // RerunReport is what the second run of a hand-in's tests found: the rerun
 // gate, for a verdict that doesn't have it yet.
@@ -26,8 +31,8 @@ type RerunReport struct {
 	Patch  string `json:"patch"`
 	Base   string `json:"base"`
 	Passed bool   `json:"passed"`
-	// Tests are the ones that passed the first time and not now, and Detail
-	// says why the gate failed.
+	// Tests are the ones that passed the first time and not now, or that skip
+	// only with the hand-in, and Detail says why the gate failed.
 	Tests  []TestResult `json:"tests,omitempty"`
 	Detail string       `json:"detail,omitempty"`
 }
@@ -36,14 +41,14 @@ type RerunReport struct {
 // second run away from its first. Code that ran once can leave a process
 // behind, or a changed build cache, that has a say in what comes after it.
 // So the sandbox runs Check with RerunApart in one sandbox and, once that
-// verdict passed, Rerun in a fresh one. It runs no other gate, so call it
-// only for a hand-in whose verdict passed them, and add its report to that
-// verdict with AddRerun.
-func (c Checker) Rerun(ctx context.Context, in Input) (*RerunReport, error) {
+// verdict passed, Rerun in a fresh one, with the tests that skipped in the
+// first. It runs no other gate, so call it only for a hand-in whose verdict
+// passed them, and add its report to that verdict with AddRerun.
+func (c Checker) Rerun(ctx context.Context, in Input, skipped []PackageTests) (*RerunReport, error) {
 	var report *RerunReport
 	err := c.apart(ctx, in, func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
 		var err error
-		report, err = c.secondRun(ctx, in, r.Base, r.Patch, tmp, genv, locked)
+		report, err = c.secondRun(ctx, in, skipped, r.Base, r.Patch, tmp, genv, locked)
 		return err
 	})
 	return report, err
@@ -100,8 +105,14 @@ func (v *Verdict) setRerun(r *RerunReport) {
 
 // secondRun runs the spec's tests a second time, in a fresh checkout, with
 // each made to fail as its last step (marks). A test that passed the first
-// time now has to fail, and say that it had passed until then.
-func (c Checker) secondRun(ctx context.Context, in Input, base string, patch []byte, tmp string, genv goEnvVars, locked [][]byte) (*RerunReport, error) {
+// time now has to fail, and say that it had passed until then. One that
+// skipped, which skipped names, has to skip without the hand-in too. That is
+// looked at first, before any of the hand-in's code runs here.
+func (c Checker) secondRun(ctx context.Context, in Input, skipped []PackageTests, base string, patch []byte, tmp string, genv goEnvVars, locked [][]byte) (*RerunReport, error) {
+	newly, err := c.newlySkipped(ctx, in, skipped, base, tmp, genv)
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(tmp, "rerun")
 	work, done, err := c.checkoutAgain(ctx, in.Spec, firstOf(in.Repo, "."), base, patch, dir, genv, testPackages(in.Spec), locked)
 	if err != nil {
@@ -112,12 +123,87 @@ func (c Checker) secondRun(ctx context.Context, in Input, base string, patch []b
 	if err != nil {
 		return nil, err
 	}
-	wrong, detail, err := o.differs(in.Spec)
+	wrong, detail, err := o.differs(in.Spec, skipped, newly)
 	if err != nil {
 		return nil, err
 	}
 	return &RerunReport{Task: in.Spec.Metadata.Name, Problem: in.Spec.Spec.Problem, Spec: in.Spec.SHA256, Patch: patchSHA(patch), Base: base,
 		Passed: detail == "", Tests: wrong, Detail: detail}, nil
+}
+
+// newlySkipped are those of the tests that skipped with the hand-in, which
+// skipped names, that run on the base. The hand-in can't change a test, but
+// what its code does can have one skip: it could set the flag for short mode,
+// say. A locked test isn't one of them: the base may not have it, or another
+// version of it.
+func (c Checker) newlySkipped(ctx context.Context, in Input, skipped []PackageTests, base, tmp string, genv goEnvVars) ([]TestResult, error) {
+	if len(skipped) == 0 {
+		return nil, nil
+	}
+	dir := filepath.Join(tmp, "without")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return nil, err
+	}
+	work, done, err := c.checkout(ctx, firstOf(in.Repo, "."), base, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	env, err := c.testEnv(genv, dir)
+	if err != nil {
+		return nil, err
+	}
+	mod, err := moduleAt(work)
+	if err != nil {
+		return nil, err
+	}
+	// Which packages and tests to run comes from the base. The names of those
+	// that skipped may come from where the hand-in's code ran.
+	declared, locked := declaredTests(c.testFiles(ctx, work, env, testPackages(in.Spec))), in.Spec.lockedTests()
+	var look []TestResult
+	var pkgs, tops []string
+	for _, ip := range slices.Sorted(maps.Keys(declared)) {
+		rel := relPackage(mod, ip)
+		for _, s := range skipped {
+			if s.Package != rel {
+				continue
+			}
+			for _, name := range s.Tests {
+				top, _, _ := strings.Cut(name, "/")
+				if locked[rel+" "+top] || !slices.Contains(declared[ip], top) {
+					continue
+				}
+				look = append(look, TestResult{Package: rel, Test: name, Result: resultNewlySkipped})
+				if !slices.Contains(pkgs, ip) {
+					pkgs = append(pkgs, ip)
+				}
+				if !slices.Contains(tops, top) {
+					tops = append(tops, top)
+				}
+			}
+		}
+	}
+	if len(look) == 0 {
+		return nil, nil
+	}
+	o, err := c.runTests(ctx, work, dir, genv, testsToRun{pkgs: pkgs, timeout: in.Spec.Timeout, run: onlyTests(tops)})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(look, func(r TestResult) bool {
+		result, _ := resultOf(o.run.pkgs[importPath(mod, r.Package)], r.Test)
+		return result != "pass" && result != "fail"
+	}), nil
+}
+
+// onlyTests is go test's -run pattern for these top-level tests, with all
+// their subtests.
+func onlyTests(names []string) string {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = regexp.QuoteMeta(n)
+	}
+	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
 // checkoutAgain makes a second checkout of base, in dir, with the hand-in
@@ -152,11 +238,12 @@ func (c Checker) checkoutAgain(ctx context.Context, spec Loaded, repo, base stri
 }
 
 // differs lists the tests that a hand-in passed the first time and not the
-// second, with why. o is the second run, so each test the packages declare
-// had to get to its last step without a failure, and each must-pass one
-// without a skip. When go ran no package, or no longer builds one, that is an
-// error: the hand-in is the same that built the first time.
-func (o outcome) differs(spec Loaded) (wrong []TestResult, detail string, err error) {
+// second, and those that newly skip with it, with why. o is the second run,
+// so each test the packages declare had to get to its last step without a
+// failure, and without a skip unless skipped, from the first run, names it.
+// When go ran no package, or no longer builds one, that is an error: the
+// hand-in is the same that built the first time.
+func (o outcome) differs(spec Loaded, skipped []PackageTests, newly []TestResult) (wrong []TestResult, detail string, err error) {
 	if len(o.run.pkgs) == 0 {
 		return nil, "", fmt.Errorf("go test ran no package the second time: %s", strings.TrimSpace(o.stderr))
 	}
@@ -174,7 +261,25 @@ func (o outcome) differs(spec Loaded) (wrong []TestResult, detail string, err er
 			}
 		}
 	}
+	before := map[string]bool{} // skipped the first time
+	for _, s := range skipped {
+		for _, name := range s.Tests {
+			before[s.Package+" "+name] = true
+		}
+	}
 	named := map[string][]string{} // by result
+	add := func(r TestResult, t *testRun) {
+		if t != nil && r.Result != resultForged {
+			r.Elapsed, r.Output = t.elapsed, t.output.String()
+		}
+		wrong = append(wrong, r)
+		named[r.Result] = append(named[r.Result], r.Package+" "+r.Test)
+	}
+	for _, r := range newly {
+		// Whatever it does this time, it skipped the first time.
+		add(r, testOf(o.run.pkgs[importPath(o.mod, r.Package)], r.Test))
+	}
+	said := slices.Clone(named[resultNewlySkipped])
 	for _, ip := range slices.Sorted(maps.Keys(tests)) {
 		p, rel := o.run.pkgs[ip], relPackage(o.mod, ip)
 		if p != nil && p.failedBuild != "" {
@@ -182,20 +287,15 @@ func (o outcome) differs(spec Loaded) (wrong []TestResult, detail string, err er
 		}
 		for _, name := range tests[ip] {
 			result, t := o.result(p, name)
-			if result == "pass" || (result == "skip" && !must[ip+" "+name]) {
-				continue
+			if result != "pass" && (result != "skip" || !before[rel+" "+name]) && !slices.Contains(said, rel+" "+name) {
+				add(TestResult{Package: rel, Test: name, Result: result}, t)
 			}
-			r := TestResult{Package: rel, Test: name, Result: result}
-			if t != nil && result != resultForged {
-				r.Elapsed, r.Output = t.elapsed, t.output.String()
-			}
-			wrong = append(wrong, r)
-			named[result] = append(named[result], rel+" "+name)
 		}
 	}
 	var why []string
 	for _, x := range []struct{ result, text string }{
 		{resultForged, "these tests reported a pass or a skip although the checker had made them fail, so the hand-in's code writes test results of its own"},
+		{resultNewlySkipped, "skip with the hand-in, though they run without it"},
 		{"fail", "failed when run again, though not the first time"},
 		{"skip", "skipped when run again, though not the first time"},
 		{"timeout", fmt.Sprintf("didn't finish within the %s timeout when run again", o.timeout)},

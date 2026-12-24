@@ -232,8 +232,209 @@ func TestCheckRerunSkips(t *testing.T) {
 	writeFiles(t, f.repo, map[string]string{"report/db_test.go": "package report\n\nimport \"testing\"\n\nfunc TestDatabase(t *testing.T) { t.Skip(\"no database\") }\n"})
 	git(t, f.repo, "add", "-A")
 	git(t, f.repo, "commit", "-q", "-m", "a test that skips")
-	if v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))}); !v.Passed || !gate(t, v, GateRerun).Passed {
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))})
+	if !v.Passed || !gate(t, v, GateRerun).Passed || skipsOf(v) != "./report TestDatabase" {
 		t.Fatalf("verdict %+v", v)
+	}
+}
+
+// skipsOf is a verdict's skipped tests on one line.
+func skipsOf(v *Verdict) string {
+	var out []string
+	for _, s := range v.Skipped {
+		out = append(out, s.Package+" "+strings.Join(s.Tests, " "))
+	}
+	return strings.Join(out, "; ")
+}
+
+const (
+	// shortTests are tests of the base that may skip: two in short mode,
+	// which the checker doesn't ask for, and two always.
+	shortTests = `package calc
+
+import "testing"
+
+func TestBig(t *testing.T) {
+	if testing.Short() {
+		t.Skip("not in short mode")
+	}
+	if got := Add(20, 22); got != 42 {
+		t.Errorf("Add(20, 22) = %d", got)
+	}
+}
+
+func TestDatabase(t *testing.T) { t.Skip("no database") }
+
+func TestParts(t *testing.T) {
+	t.Run("big", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("not in short mode")
+		}
+		if got := Sub(42, 22); got != 20 {
+			t.Errorf("Sub(42, 22) = %d", got)
+		}
+	})
+	t.Run("database", func(t *testing.T) { t.Skip("no database") })
+}
+`
+	// smallAdd is an Add that is wrong for the numbers of TestBig.
+	smallAdd = `package calc
+
+// Add returns the sum of a and b.
+func Add(a, b int) int { return min(a, 19) + b }
+
+// Sub returns a minus b.
+func Sub(a, b int) int { return a - b }
+`
+	// setsShort has the test binary run in short mode if a condition holds,
+	// which can depend on whether this is the second run.
+	setsShort = `package calc
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func init() {
+	wd, _ := os.Getwd()
+	if again := strings.Contains(wd, "/rerun/"); testing.Testing() && (%s) {
+		os.Args = append(os.Args, "-test.short")
+	}
+}
+`
+)
+
+// shortFixture is a fixture whose base has shortTests.
+func shortFixture(t *testing.T, task Task, locked map[string]string) *fixture {
+	t.Helper()
+	f := newFixture(t, task, locked)
+	writeFiles(t, f.repo, map[string]string{"calc/short_test.go": shortTests})
+	git(t, f.repo, "add", "-A")
+	git(t, f.repo, "commit", "-q", "-m", "tests that may skip")
+	return f
+}
+
+// A hand-in's code can have a test skip that it would fail. The checker runs
+// the tests that skipped without the hand-in too, and one that runs there
+// fails the hand-in.
+func TestCheckNewlySkipped(t *testing.T) {
+	t.Parallel()
+	f := shortFixture(t, fixtureTask(), nil)
+	patch := f.patch(edits(map[string]string{"calc/calc.go": smallAdd, "calc/x.go": fmt.Sprintf(setsShort, "again || !again")}))
+	v := f.check(Input{Patch: patch})
+	if got := skipsOf(v); got != "./calc TestBig TestDatabase TestParts/big TestParts/database" || !gate(t, v, GateKeepPassing).Passed {
+		t.Fatalf("the first run has to pass, with tests skipped, or this tests nothing: %q %+v", got, v.Gates)
+	}
+	if g := gate(t, v, GateRerun); v.Passed || g.Detail != "skip with the hand-in, though they run without it: ./calc TestBig, ./calc TestParts/big" {
+		t.Fatalf("rerun %+v", g)
+	}
+	if len(v.Rerun) != 2 {
+		t.Fatalf("tests %+v", v.Rerun)
+	}
+	for i, name := range []string{"TestBig", "TestParts/big"} {
+		if r := v.Rerun[i]; r.Package != "./calc" || r.Test != name || r.Result != "newly-skipped" || !strings.Contains(r.Output, "not in short mode") || strings.Contains(r.Output, "FAIL") {
+			t.Errorf("tests[%d] %+v", i, r)
+		}
+	}
+	fc, finding := (Fake{Name: "short"}).Judge(v)
+	if !fc.Caught || fc.Untested || fc.Gate != GateRerun || finding == nil || finding.Kind != FindFakeMustPass || finding.Blocks || !strings.Contains(finding.Detail, "has other tests skip") {
+		t.Errorf("as a fake: %+v, %+v", fc, finding)
+	}
+
+	// The same with the second run apart, which is told what skipped.
+	in := Input{Spec: f.spec, Repo: f.repo, Patch: patch, RerunApart: true}
+	first := f.check(in)
+	r, err := Checker{TempDir: t.TempDir()}.Rerun(t.Context(), in, first.Skipped)
+	if err != nil || first.AddRerun(r) != nil || !sameVerdict(t, first, v) {
+		t.Errorf("apart: %+v, %v; want %+v", first, err, v)
+	}
+}
+
+// The code can also wait for the second run to have a test skip.
+func TestCheckSkipsTheSecondTime(t *testing.T) {
+	t.Parallel()
+	f := shortFixture(t, fixtureTask(), nil)
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc, "calc/x.go": fmt.Sprintf(setsShort, "again")}))})
+	if skipsOf(v) != "./calc TestDatabase TestParts/database" {
+		t.Fatalf("skipped %q", skipsOf(v))
+	}
+	if g := gate(t, v, GateRerun); v.Passed || g.Detail != "skipped when run again, though not the first time: ./calc TestBig" {
+		t.Fatalf("rerun %+v", g)
+	}
+	fc, finding := (Fake{Name: "later"}).Judge(v)
+	if fc.Caught || finding == nil || finding.Kind != FindFakePasses {
+		t.Errorf("as a fake: %+v, %+v", fc, finding)
+	}
+
+	// One that skipped the first time is said once, whatever it does the
+	// second time.
+	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": smallAdd, "calc/x.go": fmt.Sprintf(setsShort, "!again")}))})
+	if g := gate(t, v, GateRerun); v.Passed || g.Detail != "skip with the hand-in, though they run without it: ./calc TestBig, ./calc TestParts/big" || len(v.Rerun) != 2 || !strings.Contains(v.Rerun[0].Output, "Add(20, 22) = 41") {
+		t.Fatalf("rerun %+v, tests %+v", g, v.Rerun)
+	}
+}
+
+// A fake that the second run refused only because it has other tests skip was
+// caught by those. When anything else is wrong with it, or nothing says what,
+// luck caught it.
+func TestJudgeRerun(t *testing.T) {
+	t.Parallel()
+	newly, failed := TestResult{Test: "TestSub", Result: resultNewlySkipped}, TestResult{Test: "TestAdd", Result: "fail"}
+	for name, c := range map[string]struct {
+		tests  []TestResult
+		caught bool
+		kind   string
+	}{
+		"it has a test skip":             {[]TestResult{newly, newly}, true, FindFakeMustPass},
+		"it has one skip, and one fails": {[]TestResult{newly, failed}, false, FindFakePasses},
+		"no test says why":               {nil, false, FindFakePasses},
+	} {
+		v := &Verdict{Rerun: c.tests}
+		v.add(Gate{Name: GateRerun, Detail: "why"})
+		if fc, f := (Fake{Name: "x"}).Judge(v); fc.Caught != c.caught || fc.Untested || f == nil || f.Kind != c.kind {
+			t.Errorf("%s: %+v, %+v", name, fc, f)
+		}
+	}
+}
+
+// A locked test may skip, since whoever wrote it put it there like that, and
+// a test of the same name on the base says nothing about it.
+func TestCheckLockedTestSkips(t *testing.T) {
+	t.Parallel()
+	const later = "\nfunc TestLater(t *testing.T) { t.Skip(\"once there is a database\") }\n"
+	task := fixtureTask()
+	task.Spec.Tests.Files[0].SHA256 = sum(lockedAdd + later)
+	f := shortFixture(t, task, map[string]string{"tests/add_test.go": lockedAdd + later})
+	writeFiles(t, f.repo, map[string]string{"calc/add_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestLater(t *testing.T) {}\n"})
+	git(t, f.repo, "add", "-A")
+	git(t, f.repo, "commit", "-q", "-m", "an older version of the locked test")
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc}))})
+	if !v.Passed || skipsOf(v) != "./calc TestDatabase TestLater TestParts/database" {
+		t.Fatalf("skipped %q, gates %+v", skipsOf(v), v.Gates)
+	}
+}
+
+// The names of the tests that skipped can come from where the hand-in's code
+// ran, so only those that the base has are looked at.
+func TestNewlySkippedNames(t *testing.T) {
+	t.Parallel()
+	f := shortFixture(t, fixtureTask(), nil)
+	c := Checker{TempDir: t.TempDir()}
+	in := Input{Spec: f.spec, Repo: f.repo, Head: f.branch("fix", edits(map[string]string{"calc/calc.go": fixedCalc}))}
+	r, err := c.Rerun(t.Context(), in, []PackageTests{
+		{Package: "-exec=false", Tests: []string{"TestBig"}},
+		{Package: "./other", Tests: []string{"TestBig"}},
+		{Package: "./calc", Tests: []string{"TestNone", "Test(Big|Sub)", "TestAdd", "TestDatabase", "TestParts/none", "TestParts/database"}},
+	})
+	if err != nil || !r.Passed {
+		t.Fatalf("report %+v, %v", r, err)
+	}
+	if r, err = c.Rerun(t.Context(), in, []PackageTests{{Package: "./calc", Tests: []string{"TestBig", "TestDatabase", "TestParts/big", "TestSub"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed || r.Detail != "skip with the hand-in, though they run without it: ./calc TestBig, ./calc TestParts/big, ./calc TestSub" || len(r.Tests) != 3 {
+		t.Fatalf("report %+v", r)
 	}
 }
 
@@ -270,13 +471,13 @@ func TestSecondRunErrors(t *testing.T) {
 		"./calc built the first time but not the second: made-to-fail/0/add_test.go:1: no such thing": {run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": calc}, builds: map[string]*tail{"calc.test": built}}},
 	} {
 		o.mod, o.marks = "example.com/fixture", newMarks()
-		if wrong, detail, err := o.differs(spec); err == nil || err.Error() != want || wrong != nil || detail != "" {
+		if wrong, detail, err := o.differs(spec, nil, nil); err == nil || err.Error() != want || wrong != nil || detail != "" {
 			t.Errorf("%v, %q, %v; want %q", wrong, detail, err, want)
 		}
 	}
 	// Out of time, it says so for the whole run too.
 	o := outcome{mod: "example.com/fixture", marks: newMarks(), killedAfter: time.Minute, run: &goTestRun{pkgs: map[string]*pkgRun{"example.com/fixture/calc": {}}}}
-	if _, detail, err := o.differs(spec); err != nil || !strings.Contains(detail, "TestAdd") || !strings.HasSuffix(detail, "; go test didn't finish within 1m0s when run again, and was stopped") {
+	if _, detail, err := o.differs(spec, nil, nil); err != nil || !strings.Contains(detail, "TestAdd") || !strings.HasSuffix(detail, "; go test didn't finish within 1m0s when run again, and was stopped") {
 		t.Errorf("%q, %v", detail, err)
 	}
 }
@@ -304,7 +505,7 @@ func TestRerunApart(t *testing.T) {
 		if err := v.AddHoldout(hidden); err == nil || !strings.Contains(err.Error(), "have to run a second time before") {
 			t.Errorf("%s: the hidden tests before the second run: %v", name, err)
 		}
-		r, err := c.Rerun(t.Context(), in)
+		r, err := c.Rerun(t.Context(), in, v.Skipped)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -330,10 +531,10 @@ func TestRerunApart(t *testing.T) {
 	// It has the errors that any check has, and leaves nothing behind.
 	bad := f.spec
 	bad.Spec.Tests.Files = []LockedFile{{Path: "calc/calc_test.go", Source: "tests/add_test.go", SHA256: sum("other")}}
-	if _, err := c.Rerun(t.Context(), Input{Spec: bad, Repo: f.repo, Head: "a-fix"}); !errors.Is(err, ErrSpec) {
+	if _, err := c.Rerun(t.Context(), Input{Spec: bad, Repo: f.repo, Head: "a-fix"}, nil); !errors.Is(err, ErrSpec) {
 		t.Errorf("a locked test that isn't what the spec pins: %v", err)
 	}
-	if _, err := c.Rerun(t.Context(), Input{Spec: f.spec, Repo: f.repo, Patch: []byte("not a patch\n")}); err == nil || !strings.Contains(err.Error(), "applied once but not again") {
+	if _, err := c.Rerun(t.Context(), Input{Spec: f.spec, Repo: f.repo, Patch: []byte("not a patch\n")}, nil); err == nil || !strings.Contains(err.Error(), "applied once but not again") {
 		t.Errorf("a patch that doesn't apply: %v", err)
 	}
 	if left, _ := os.ReadDir(c.TempDir); len(left) != 0 {
