@@ -70,6 +70,47 @@
           }
         }
       }
+    },
+    "checking": {
+      "type": "object",
+      "description": "What the checker is on right now, for one of the tasks. Left out while it is on none of them.",
+      "required": [
+        "task",
+        "for",
+        "since",
+        "at"
+      ],
+      "properties": {
+        "task": {
+          "type": "string"
+        },
+        "for": {
+          "type": "string",
+          "description": "The task's lock card, or a hand-in on its locked spec.",
+          "enum": [
+            "card",
+            "hand-in"
+          ]
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The run it is on: the spec's tests on the branch, then each fake. A hand-in's check has no steps."
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it last got further."
+        }
+      }
     }
   }
 }

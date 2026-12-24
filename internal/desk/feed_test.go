@@ -16,6 +16,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -193,6 +194,82 @@ func TestTrack(t *testing.T) {
 		if strings.Contains(all, secret) {
 			t.Errorf("the live feed says %q:\n%s", secret, all)
 		}
+	}
+}
+
+// The live feed says what the checker is on, from the checker's first word
+// until it is through, and so do the status and the lock queue. The desk's
+// own moves leave that alone. The checker's last word goes in the write that
+// moves its task, and takes nothing else.
+func TestChecking(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	say := func(c Checking) {
+		t.Helper()
+		if err := w.desk.Checking(ctx, "p1", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// is checks what the feed, the status and the queue say, and returns the
+	// feed and its version.
+	is := func(when string, want *Checking) (Feed, uint64) {
+		t.Helper()
+		f, v := w.live("p1")
+		st, q := w.feed(&olivia, Caller{Person: "olivia"}, "p1", nil), w.queue(asOlivia, "olivia")
+		for who, got := range map[string]*Checking{"live feed": f.Checking, "status": st.Checking, "lock queue": q.Checking} {
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s, the %s says the checker is on %+v, want %+v", when, who, got, want)
+			}
+		}
+		return f, v
+	}
+	writes := 0
+	counted := w.through(&tap{refuse: func(r *http.Request, _ []byte) bool {
+		if r.URL.Path == "/v1/batch" {
+			writes++
+		}
+		return false
+	}})
+
+	c := Checking{Task: "t2", For: ForCard, Step: 1, Steps: 3, Since: w.now(), At: w.now()}
+	say(c)
+	if _, v := is("with no feed to say it in", nil); v != 0 {
+		t.Fatalf("it made a feed, at version %d", v)
+	}
+	w.track()
+	is("before its first word", nil)
+	say(c)
+	is("on the branch", &c)
+	w.advance(30 * time.Second)
+	c.Step, c.At = 2, w.now()
+	say(c)
+	is("on the first fake", &c)
+	w.next(alice)
+	w.track()
+	if f, _ := is("while alice takes t1", &c); f.Tasks["t1"].State != StateLeased || len(f.Tasks) != 3 {
+		t.Fatalf("the live feed %s", mustJSON(t, f))
+	}
+
+	w.card(testCard("p1", "t2", specBody("p1", "t2"), true, problems.RiskHigh), "s-t2", w.now())
+	if err := counted.Checked(ctx, "p1"); err != nil || writes != 1 {
+		t.Fatalf("through with t2 in %d writes, %v", writes, err)
+	}
+	f, v := is("once it is through", nil)
+	if !slices.Equal(f.Tasks["t2"].Attention, []string{NeedsLock}) || f.Tasks["t1"].State != StateLeased {
+		t.Fatalf("the live feed %s", mustJSON(t, f))
+	}
+	if err := counted.Checked(ctx, "p1"); err != nil || writes != 1 {
+		t.Fatalf("with nothing to take back and nothing moved, %d writes, %v", writes, err)
+	}
+
+	// Through with a check that couldn't run, it moved nothing.
+	say(Checking{Task: "t1", For: ForHandin, Since: w.now(), At: w.now()})
+	is("on a hand-in", &Checking{Task: "t1", For: ForHandin, Since: w.now(), At: w.now()})
+	if err := counted.Checked(ctx, "p1"); err != nil || writes != 2 {
+		t.Fatalf("through with t1 in %d writes, %v", writes, err)
+	}
+	if after, v2 := is("after a check that couldn't run", nil); !reflect.DeepEqual(after, f) || v2 <= v {
+		t.Fatalf("the live feed %s, want %s", mustJSON(t, after), mustJSON(t, f))
 	}
 }
 

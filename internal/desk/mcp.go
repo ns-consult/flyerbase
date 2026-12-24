@@ -318,7 +318,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, out, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolStatus, Annotations: ro,
-		Description: "Read a problem's status: each task's state on its map, who holds it and what they are doing, its attempts and their hand-ins, and why it needs a person, if it does. Needs no sign-in for a public problem."},
+		Description: "Read a problem's status: each task's state on its map, who holds it and what they are doing, its attempts and their hand-ins, and why it needs a person, if it does. checking is what the checker is on right now. Needs no sign-in for a public problem."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Status, error) {
 			st, err := s.Desk.Status(ctx, s.as(req), s.viewer(ctx, req), in.Problem)
 			if err == nil && s.RealtimeURL != nil {
@@ -361,7 +361,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, ReleaseOut{Released: true}, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,
-		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, unless wrong fixes that got past the tests are all that blocks them: acceptable lists those, and a person can lock by accepting each. Unchecked ones wait for the checker. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},
+		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, unless wrong fixes that got past the tests are all that blocks them: acceptable lists those, and a person can lock by accepting each. Unchecked ones wait for a lock assistant's attack while attacks is left out, and then for the checker: checking says what it is on right now, and which run of how many. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Queue, error) {
 			q, err := s.Desk.Locks(ctx, s.as(req), s.person(ctx, req), in.Problem)
 			return nil, q, err

@@ -267,6 +267,13 @@ func TestDeskLockQueue(t *testing.T) {
 		t.Fatalf("a queue of first versions: %v\n%s", err, first.String())
 	}
 
+	at, checked := time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC), strings.Builder{}
+	busy := desk.Queue{Problem: "pilot", Cards: stubQueue()[:1], Checking: &desk.Checking{Task: "t2", For: desk.ForCard, Step: 2, Steps: 3, Since: at.Add(-time.Minute), At: at}}
+	if err := (&deskCLI{stdout: &checked, now: func() time.Time { return at }}).printQueue(busy); err != nil ||
+		!strings.Contains(checked.String(), "\n\nDoing now:\n  t2  the checker, for 1m: its card, run 2 of 3\n") || strings.Contains(out, "Doing now") {
+		t.Fatalf("a queue while the checker writes a card: %v\n%s", err, checked.String())
+	}
+
 	var q desk.Queue
 	if err := json.Unmarshal([]byte(w.must("locks", "-problem", "pilot", "-json")), &q); err != nil || len(q.Cards) != 6 || q.Cards[0].Hash != strings.Repeat("4", 64) {
 		t.Fatalf("queue as JSON %+v, %v", q, err)

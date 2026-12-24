@@ -1127,6 +1127,10 @@ longer applies.
 | `blocked` | The spec check found something that blocks the lock, so the spec needs a new version. When fakes are all that blocks it, `acceptable` lists them, and a locker can [accept them](#accepting-a-fake) instead. |
 | `unchecked` | No card has run every attack on the spec yet. `attacks` says how many lock assistants have attacked it: with none, it waits for one; with some, for the checker's card. |
 
+`checking` says what the checker is on right now, and with a card which run
+of how many, as in [the live feed](#the-live-feed): whoever waits for a card
+sees how far it is, or that the checker is on another task first.
+
 A lock is written with the person's own credentials, so the rules check that
 they are one of the problem's lockers and didn't write the spec, and it
 names the card they confirmed and its hash. The rules refuse a lock without
@@ -1621,6 +1625,9 @@ tasks give a wide range rather than a narrow one they can't back. The
 time between finishes already counts work done side by side, and idle
 days too.
 
+Its `checking` is what the checker is on right now, as
+[the live feed](#the-live-feed) has it.
+
 Its `summary` says where the problem stands, in a few sentences from the
 house agent that leads it: the `text`, the `agent` that wrote it, the
 `model` its token names, and when (`at`). A house agent posts one with
@@ -1658,14 +1665,17 @@ Needs a person:
       Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks.
 ```
 
-`-json` prints the feed as the tool gives it.
+While the checker is on one of the problem's tasks, that is among what is
+being done: `t4  the checker, for 1m: its card, run 2 of 5`. `-json` prints
+the feed as the tool gives it.
 
 ### The live feed
 
 A screen that asks for the status feed every few seconds shows a move a few
 seconds late, and gets the whole feed each time. The live feed tells it when
 a task moves (issue #364). Each problem has one, the document
-`feeds/{problem}`, with where each of its tasks stands and its last move:
+`feeds/{problem}`, with where each of its tasks stands and its last move, and
+what the checker is on:
 
 ```json
 {
@@ -1688,7 +1698,20 @@ a task moves (issue #364). Each problem has one, the document
       "by": { "holder": "olivia", "seat": "person" },
       "at": "2026-12-23T09:00:00Z",
       "attention": ["lock-waiting"]
+    },
+    "t4": {
+      "state": "waiting-for-lock",
+      "by": { "holder": "olivia", "seat": "person" },
+      "at": "2026-12-23T09:00:00Z"
     }
+  },
+  "checking": {
+    "task": "t4",
+    "for": "card",
+    "step": 2,
+    "steps": 5,
+    "since": "2026-12-23T19:19:10Z",
+    "at": "2026-12-23T19:19:42Z"
   }
 }
 ```
@@ -1700,6 +1723,13 @@ a task moves (issue #364). Each problem has one, the document
   names a holder with, or the holder `checker`. **`at`** is when. Nothing
   records who marked a task done or closed it, so then `by` is left out.
 - **`attention`** lists the reasons it needs a person, if it does.
+- **`checking`** is what the checker is on right now, if it is on anything
+  for these tasks: `for` which one's `card` or `hand-in`, and `since` when. A
+  card takes several runs, one of the spec's tests on the branch and then one
+  for each fake, about half a minute each: `step` is the run it is on, of
+  `steps`. `at` is when it last got further, so an old one says that the
+  checker has stopped or its run hangs. It checks one thing at a time, so
+  whatever else waits for it waits for this first.
 
 Listen to it at the desk: `GET /v1/listen?doc=feeds/roadmap`, under the desk's
 address, which the status feed gives as `live`. The desk passes the stream on
@@ -1721,13 +1751,14 @@ $ flyerbase desk tasks -problem roadmap -follow
 Following its tasks. Stop with Ctrl-C.
 14:20:03  t2  leased (was open), by alice (own)
 14:41:37  t2  being checked (was leased), by alice (own)
+14:41:52  t2  the checker starts on a hand-in
 14:44:12  t2  verified (was being checked), by the checker
 14:52:40  t2  merged (was verified)
 14:55:06  t3  waiting for a lock; needs a person: lock-waiting
 ```
 
-With `-json` it prints the feed instead, at first and after each move, one to
-a line.
+With `-json` it prints the feed instead, at first and after each change, one
+to a line.
 
 The desk writes it after each move of its own: a task handed out, given back,
 handed in or added, a lock, an attack. The checker does after a card, a
@@ -1736,6 +1767,12 @@ feed that can't be written doesn't undo the move. The desk's sweep, once a
 minute, brings every live feed up to date, with what a failed write missed and
 with what moved without either of them, such as a task its owner closed. Each
 write names the version it read, so two at once can't undo each other.
+
+The checker writes `checking` as it starts on something and before each run,
+and waits no more than two seconds for that. The write that says what came of
+the check also takes it out, so no task shows as checked and being checked at
+once. A checker that is cut off leaves it there, and the next one takes it
+out as it starts.
 
 ### Reads that lag
 

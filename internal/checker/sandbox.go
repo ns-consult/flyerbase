@@ -196,11 +196,17 @@ func (s *Sandbox) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, err
 	if err != nil {
 		return nil, err
 	}
+	step := func(n int) {
+		if j.Step != nil {
+			j.Step(n, 1+len(fakes))
+		}
+	}
+	step(1)
 	res, err := s.call(ctx, time.Duration(runs)*j.Spec.Timeout, request{Phase: PhaseSpec, Base: b.commit, Spec: b.spec, Runs: runs}, b.pack, nil, b.files)
 	if err != nil {
 		return nil, err
 	}
-	verdicts, err := s.tryFakes(ctx, j.Spec, b, fakes)
+	verdicts, err := s.tryFakes(ctx, j.Spec, b, fakes, func(i int) { step(2 + i) })
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +224,7 @@ func (s *Sandbox) TryFakes(ctx context.Context, j SpecJob) ([]*problems.Verdict,
 	if err != nil {
 		return nil, err
 	}
-	return s.tryFakes(ctx, j.Spec, b, fakes)
+	return s.tryFakes(ctx, j.Spec, b, fakes, func(int) {})
 }
 
 // specBase is what every pod of a spec check gets: the base commit, packed,
@@ -246,9 +252,12 @@ func (s *Sandbox) specBase(ctx context.Context, j SpecJob) (specBase, error) {
 	return b, nil
 }
 
-func (s *Sandbox) tryFakes(ctx context.Context, spec problems.Loaded, b specBase, fakes []problems.Fake) ([]*problems.Verdict, error) {
+// tryFakes runs each fake in a pod of its own, and calls before with its
+// index first.
+func (s *Sandbox) tryFakes(ctx context.Context, spec problems.Loaded, b specBase, fakes []problems.Fake, before func(i int)) ([]*problems.Verdict, error) {
 	verdicts := make([]*problems.Verdict, len(fakes))
 	for i, fk := range fakes {
+		before(i)
 		res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseGates, Base: b.commit, Spec: b.spec}, b.pack, fk.Patch, b.files)
 		if err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)

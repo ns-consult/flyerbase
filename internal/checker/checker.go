@@ -19,7 +19,8 @@
 // And it marks a task done once the pull request of a hand-in that passed
 // has merged into the branch, so nobody has to (issue #347), and takes the
 // task back if the branch reverts that soon after (issue #344). After each
-// of these it brings the problem's live feed up to date (issue #364).
+// of these it brings the problem's live feed up to date, which also says
+// what the checker is on while it is on it (issue #364).
 package checker
 
 import (
@@ -135,6 +136,9 @@ type retry struct {
 func (w *Worker) Once(ctx context.Context) (int, error) {
 	work, cancel := drain.Context(ctx, w.Grace)
 	defer cancel()
+	for _, p := range w.Problems {
+		w.idle(ctx, p)
+	}
 	recorded := 0
 	for _, p := range w.Problems {
 		todo, err := w.pending(ctx, p)
@@ -149,7 +153,9 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 				continue
 			}
 			w.log().InfoContext(ctx, "checking a hand-in", "handin", h.Path, "task", str(h.Data, "task"))
+			w.says(work, p, str(h.Data, "task"), desk.ForHandin)(0, 0)
 			ok, err := w.check(work, h)
+			w.checked(work, p)
 			switch {
 			case err != nil:
 				n := w.failed(h.Path)
@@ -157,7 +163,6 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 			case ok:
 				w.done(h.Path)
 				recorded++
-				w.track(work, p)
 			default:
 				w.done(h.Path)
 			}
@@ -237,6 +242,7 @@ func (w *Worker) cards(ctx context.Context, after func()) (int, error) {
 			cw := waits[i]
 			w.log().InfoContext(ctx, "checking a spec", "spec", cw.Spec.Path, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks))
 			ok, err := w.card(work, p, cw)
+			w.checked(work, p)
 			// One that another attack overtook waits for its next card
 			// already.
 			tried[cw.Spec.Path] = !errors.Is(err, errOvertaken)
@@ -250,7 +256,6 @@ func (w *Worker) cards(ctx context.Context, after func()) (int, error) {
 			case ok:
 				w.done(cw.Spec.Path)
 				written++
-				w.track(work, p)
 			default:
 				w.done(cw.Spec.Path)
 			}
@@ -330,7 +335,8 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 	if err != nil {
 		return false, err
 	}
-	card, err := w.specCheck(ctx, problem, cw, SpecJob{Spec: spec, Repo: w.Repo.Dir, Base: base, Attacks: cw.Attacks})
+	card, err := w.specCheck(ctx, problem, cw, SpecJob{Spec: spec, Repo: w.Repo.Dir, Base: base, Attacks: cw.Attacks,
+		Step: w.says(ctx, problem, task, desk.ForCard)})
 	if err != nil {
 		return false, err
 	}
@@ -551,14 +557,54 @@ func (w *Worker) reverted(ctx context.Context, passed []desk.Passed, branch stri
 	return true, nil
 }
 
-// track brings a problem's live feed up to date after the checker moved one
-// of its tasks. The move stands without it: the desk's sweep makes up for a
-// feed that couldn't be written.
-func (w *Worker) track(ctx context.Context, problem string) {
-	d := &desk.Desk{Data: w.Data, Now: w.now}
-	if err := d.Track(ctx, problem); err != nil && ctx.Err() == nil {
+// feed does something with a problem's live feed. What the checker does
+// stands without it: the desk's sweep makes up for a move that couldn't be
+// written, and the next round for what the feed still says the checker is on.
+func (w *Worker) feed(ctx context.Context, problem string, do func(ctx context.Context, d *desk.Desk) error) {
+	if err := do(ctx, &desk.Desk{Data: w.Data, Now: w.now}); err != nil && ctx.Err() == nil {
 		w.log().WarnContext(ctx, "live feed not written", "problem", problem, "err", err)
 	}
+}
+
+// track brings a problem's live feed up to date after the checker moved one
+// of its tasks.
+func (w *Worker) track(ctx context.Context, problem string) {
+	w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error { return d.Track(ctx, problem) })
+}
+
+// sayWithin is how long a check waits for the live feed to say what it is on.
+const sayWithin = 2 * time.Second
+
+// says returns what tells a problem's live feed that the checker is on a
+// task's card or hand-in, and which run of it, from the first call on until
+// checked.
+func (w *Worker) says(ctx context.Context, problem, task, what string) func(step, steps int) {
+	since := w.now()
+	return func(step, steps int) {
+		w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error {
+			ctx, cancel := context.WithTimeout(ctx, sayWithin)
+			defer cancel()
+			return d.Checking(ctx, problem, desk.Checking{Task: task, For: what, Step: step, Steps: steps, Since: since, At: w.now()})
+		})
+	}
+}
+
+// checked brings a problem's live feed up to date once the checker is
+// through with what it said it was on, whatever came of it.
+func (w *Worker) checked(ctx context.Context, problem string) {
+	w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error { return d.Checked(ctx, problem) })
+}
+
+// idle takes back what a problem's live feed says the checker is on, at a
+// moment when it is on nothing: a checker that was cut off, or that couldn't
+// write its last word, left it there.
+func (w *Worker) idle(ctx context.Context, problem string) {
+	w.feed(ctx, problem, func(ctx context.Context, d *desk.Desk) error {
+		if f, err := d.Feed(ctx, problem); err != nil || f.Checking == nil {
+			return err
+		}
+		return d.Checked(ctx, problem)
+	})
 }
 
 // pending lists the problem's hand-ins that have no verdict, oldest first.

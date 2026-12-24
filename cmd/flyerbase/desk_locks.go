@@ -108,6 +108,9 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if c := q.Checking; c != nil {
+		_, _ = fmt.Fprintf(d.stdout, "\nDoing now:\n%s\n", checkerLine(*c, d.now()))
+	}
 	var earlier string
 	for _, c := range q.Cards {
 		if len(c.Earlier) > 0 {

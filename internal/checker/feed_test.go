@@ -3,6 +3,8 @@ package checker
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 	"github.com/ns-consult/flyerbase/internal/query"
 )
 
@@ -35,6 +38,109 @@ func (w *world) live(task string) string {
 		out = append(out, n.(string))
 	}
 	return strings.Join(out, " ")
+}
+
+// on is what p1's live feed says the checker is on, once the projection
+// shows everything written so far: the task, what for, how far it is, when it
+// started and when it last got further, in minutes after w's first.
+func (w *world) on() string {
+	w.t.Helper()
+	docs, err := w.reader.QueryLatest(context.Background(), query.Query{Collection: "feeds",
+		Where: []query.Filter{{Field: "problem", Op: "==", Value: "p1"}}})
+	if err != nil || len(docs) != 1 {
+		w.t.Fatalf("%d live feeds, %v", len(docs), err)
+	}
+	if docs[0].Data["checking"] == nil {
+		return ""
+	}
+	f, err := (&desk.Desk{Data: w.reader}).Feed(context.Background(), "p1")
+	if err != nil || f.Checking == nil {
+		w.t.Fatalf("live feed %+v, %v", f, err)
+	}
+	c, first := f.Checking, time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	return fmt.Sprintf("%s %s %d/%d %v %v", c.Task, c.For, c.Step, c.Steps, c.Since.Sub(first).Minutes(), c.At.Sub(first).Minutes())
+}
+
+// tracked writes p1's live feed, as the desk does once its first task moves.
+func (w *world) tracked() {
+	w.t.Helper()
+	if err := (&desk.Desk{Data: as(w.url, deskToken), Now: w.now}).Track(context.Background(), "p1"); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// While the checker is on a card or a hand-in, the live feed says so, and
+// with a card how far it is. Once it is through, whatever came of it, the
+// feed says so no more.
+func TestCheckerSaysWhatItIsOn(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.tracked()
+	is := func(when, want string) {
+		t.Helper()
+		if got := w.on(); got != want {
+			t.Fatalf("%s, the feed says the checker is on %q, want %q", when, got, want)
+		}
+	}
+	fail := true
+	s.check = func(j SpecJob) (*problems.Card, error) {
+		is("before its first run", "")
+		j.Step(1, 3)
+		is("on the branch", "t2 card 1/3 1 1")
+		w.advance(time.Minute)
+		j.Step(2, 3)
+		is("on the first fake", "t2 card 2/3 1 2")
+		if fail {
+			return nil, errors.New("no pod")
+		}
+		return madeUp(j), nil
+	}
+	w.advance(time.Minute)
+	w.attack(reviewer, "s2", map[string]string{"stub": wrongDouble})
+	w.cards(0)
+	is("after a card that couldn't be written", "")
+	fail = false
+	w.advance(-time.Minute)
+	w.worker.later = nil
+	w.cards(1)
+	is("once the card is written", "")
+	if got := w.live("t2"); got != " waiting-for-lock olivia lock-waiting" {
+		t.Fatalf("t2 is %q", got)
+	}
+
+	pullRequest(t, w.remote, 1, rightDouble)
+	body := specBody("t1", sha(holdoutBody("t1")))
+	w.handin(alice, "h1", "t1", body, pr(1), 3)
+	w.runner.before = func(Job) error {
+		is("on a hand-in", "t1 hand-in 0/0 2 2")
+		return errors.New("no pod")
+	}
+	w.once(0)
+	is("after a check that couldn't run", "")
+	w.runner.before = func(Job) error { return nil }
+	w.worker.later = nil
+	w.once(1)
+	is("once the hand-in passed", "")
+	if got := w.live("t1"); got != "checking verified checker merge-waiting" {
+		t.Fatalf("t1 is %q", got)
+	}
+}
+
+// A checker that is cut off leaves its last word on the live feed. The next
+// one takes it back when it starts, before it looks for anything to do.
+func TestCheckerTakesBackAnOldWord(t *testing.T) {
+	w, _ := cardsWorld(t)
+	w.tracked()
+	old := desk.Checking{Task: "t2", For: desk.ForCard, Step: 2, Steps: 3, Since: w.now(), At: w.now()}
+	if err := (&desk.Desk{Data: w.worker.Data}).Checking(context.Background(), "p1", old); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.on(); got != "t2 card 2/3 0 0" {
+		t.Fatalf("the feed says %q", got)
+	}
+	w.once(0)
+	if got := w.on(); got != "" {
+		t.Fatalf("the next checker leaves %q", got)
+	}
 }
 
 // Each time the checker moves a task, with a card, a verdict or a merge, it
@@ -99,6 +205,52 @@ func (d deafTo) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 	}
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+// hungOn never answers a request whose body has the words, and notes how
+// long each of those would wait.
+type hungOn struct {
+	words string
+	waits []time.Duration
+}
+
+func (h *hungOn) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Body != nil {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(h.words)) {
+			until, _ := r.Context().Deadline()
+			h.waits = append(h.waits, time.Until(until))
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// A check waits no more than two seconds for the live feed to say what it
+// is on, as docs/problems.md has it.
+func TestCheckerCantSay(t *testing.T) {
+	w := newWorld(t, map[int]string{1: rightDouble})
+	w.tracked()
+	var log bytes.Buffer
+	w.worker.Log = slog.New(slog.NewTextHandler(&log, nil))
+	feed := &hungOn{words: `"checking":{`}
+	w.worker.Data.HTTP = &http.Client{Transport: feed}
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+	w.once(1)
+	if v := w.get("verdicts/h1"); v["outcome"] != "pass" {
+		t.Fatalf("verdict %v", v)
+	}
+	if len(feed.waits) != 1 || feed.waits[0] > 2*time.Second {
+		t.Fatalf("it waited %v", feed.waits)
+	}
+	if s := log.String(); strings.Count(s, `msg="live feed not written" problem=p1`) != 1 || !strings.Contains(s, "context deadline exceeded") {
+		t.Fatalf("the log says\n%s", s)
+	}
 }
 
 // A live feed it can't write doesn't undo the move, and isn't an error: it

@@ -492,18 +492,29 @@ func sameCard(t *testing.T, a, b *problems.Card) bool {
 func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 	ctx := context.Background()
 	j := specJob(t)
+	var steps []string
+	j.Step = func(step, of int) { steps = append(steps, fmt.Sprintf("%d of %d", step, of)) }
 	local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.SpecCheck(ctx, j)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if want := []string{"1 of 3", "2 of 3", "3 of 3"}; !slices.Equal(steps, want) {
+		t.Errorf("the local runner tells steps %v, want %v", steps, want)
 	}
 	if local.Runner.Kind != "local" || local.Lockable || len(local.Fakes) != 2 || local.Fakes[0].Caught || !local.Fakes[1].Caught ||
 		local.Risk.Level != problems.RiskHigh || len(local.Assistants) != 1 {
 		t.Fatalf("local card %+v", local)
 	}
 	p := &pods{t: t}
+	steps, j.Step = nil, func(step, of int) {
+		steps = append(steps, fmt.Sprintf("%d of %d after %d pods", step, of, len(p.claimed())))
+	}
 	card, err := (&Sandbox{Pods: p}).SpecCheck(ctx, j)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if want := []string{"1 of 3 after 0 pods", "2 of 3 after 1 pods", "3 of 3 after 2 pods"}; !slices.Equal(steps, want) {
+		t.Errorf("the sandbox tells steps %v, want %v", steps, want)
 	}
 	if card.Runner.Kind != "sandbox" || !sameCard(t, card, local) {
 		t.Fatalf("card %+v, want %+v", card, local)

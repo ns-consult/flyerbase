@@ -24,11 +24,11 @@ var stateWords = map[string]string{
 }
 
 // tasks prints a problem's status feed: each task's state on the map, who
-// holds it and what they're doing, how many attempts it has had, the
-// reader's own hand-ins that failed their check, the ones that people turned
-// down after they had passed, what needs a person, and the problem's newest
-// summary. With -follow it goes on with each task's moves as they happen. It
-// works with the agent's token or as a guest.
+// holds it and what they're doing, what the checker is on, how many attempts
+// each task has had, the reader's own hand-ins that failed their check, the
+// ones that people turned down after they had passed, what needs a person,
+// and the problem's newest summary. With -follow it goes on with each task's
+// moves as they happen. It works with the agent's token or as a guest.
 func (d *deskCLI) tasks(args []string) error {
 	set, cfgFlag := d.flags("tasks")
 	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
@@ -131,6 +131,9 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if c := st.Checking; c != nil {
+		doing = append(doing, checkerLine(*c, st.At))
+	}
 	if len(doing) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "\nDoing now:\n%s\n", strings.Join(doing, "\n"))
 	}
@@ -145,6 +148,26 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	}
 	_, err := fmt.Fprintf(d.stdout, "\nNeeds a person:\n%s\n", strings.Join(needs, "\n"))
 	return err
+}
+
+// slowRun is how long the checker is on one run before a terminal says that
+// it may have stopped: a run seldom takes more than a minute or two.
+const slowRun = 10 * time.Minute
+
+// checkerLine says what the checker is on at now, as the lines on who holds
+// a task do.
+func checkerLine(c desk.Checking, now time.Time) string {
+	what := "a hand-in"
+	if c.For == desk.ForCard {
+		what = "its card"
+	}
+	if c.Steps > 0 {
+		what += fmt.Sprintf(", run %d of %d", c.Step, c.Steps)
+	}
+	if still := now.Sub(c.At); still >= slowRun {
+		what += fmt.Sprintf(". It got no further for %s, so it may have stopped", held(still))
+	}
+	return fmt.Sprintf("  %s  the checker, for %s: %s", printable(c.Task, false), held(now.Sub(c.Since)), what)
 }
 
 // summaryLines are the lines of a problem's newest summary, with who

@@ -63,6 +63,9 @@ type SpecInput struct {
 	// on the card. A card from only some of a spec's attacks would hide
 	// what the others found, so a card is checked with all of them.
 	Attacks []AttackRecord
+	// Step, if set, is told each run as it starts, and of how many: the
+	// tests on the base, then each fake.
+	Step func(step, steps int)
 }
 
 // Fake is a hand-in, as a git diff, that a strong spec's tests catch.
@@ -205,17 +208,25 @@ func (c Checker) SpecCheck(ctx context.Context, in SpecInput) (*Card, error) {
 	if err != nil {
 		return nil, err
 	}
+	in.step(1, 1+len(fakes))
 	base, err := c.SpecBase(ctx, in)
 	if err != nil {
 		return nil, err
 	}
 	verdicts := make([]*Verdict, len(fakes))
 	for i, fk := range fakes {
+		in.step(2+i, 1+len(fakes))
 		if verdicts[i], err = c.Check(ctx, Input{Spec: in.Spec, Repo: in.Repo, Base: base.Base, Patch: fk.Patch, Runner: in.Runner}); err != nil {
 			return nil, fmt.Errorf("fake %s: %w", fk.Label(), err)
 		}
 	}
 	return c.FinishCard(ctx, in, base, verdicts)
+}
+
+func (in SpecInput) step(step, steps int) {
+	if in.Step != nil {
+		in.Step(step, steps)
+	}
 }
 
 // RunCount is how many times the spec check runs the tests on the base:
