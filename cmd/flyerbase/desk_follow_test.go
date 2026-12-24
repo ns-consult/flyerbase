@@ -229,6 +229,7 @@ func TestDeskFollow(t *testing.T) {
 	moves("f2", desk.FeedTask{State: desk.StateVerified, From: desk.StateChecking, By: &desk.Mover{Holder: desk.MovedByChecker}, At: at(40)},
 		clock(at(40))+"  f2  verified (was being checked), by the checker")
 	moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41)}, clock(at(41))+"  f2  merged (was verified)")
+	moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41), Released: true}, clock(w.clock())+"  f2  released (was merged)")
 	if err := stop(true); err != nil {
 		t.Errorf("stopped with %v", err)
 	}

@@ -1,0 +1,143 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/desk"
+)
+
+// changes prints what passed on a problem and isn't on the main branch yet:
+// what each change does, who made it, what shows that it works and what to
+// look at, and whether the next release can bring it. It works with the
+// agent's token or as a guest.
+func (d *deskCLI) changes(args []string) error {
+	set, cfgFlag := d.flags("changes")
+	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
+	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
+	problem := set.String("problem", "", "the problem")
+	if err := parseNoArgs(set, args); err != nil {
+		return err
+	}
+	if *problem == "" {
+		return errors.New("-problem is required")
+	}
+	path, _, err := d.configPath(*cfgFlag)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTime)
+	defer cancel()
+	var out desk.Changes
+	if err := d.callDesk(ctx, path, *guest, desk.ToolChanges, desk.ProblemIn{Problem: *problem}, &out); err != nil {
+		return err
+	}
+	if *asJSON {
+		return d.printJSON(out)
+	}
+	return d.printChanges(out)
+}
+
+func (d *deskCLI) printChanges(out desk.Changes) error {
+	n, on := len(out.Changes), 0
+	for _, c := range out.Changes {
+		if c.OnBranch {
+			on++
+		}
+	}
+	branch := printable(out.Branch, false)
+	head := fmt.Sprintf("%s passed and %s on the main branch yet", changesWord(n), plural(n, "isn't", "aren't"))
+	switch {
+	case n == 0:
+		head = "nothing that passed waits for the main branch"
+	case branch == "":
+		head += ". A person merges each pull request"
+	case on == n:
+		head += fmt.Sprintf(". %s on %s, so the next release can bring %s", plural(n, "It is", "All are"), branch, plural(n, "it", "them"))
+	case on == 0:
+		head += fmt.Sprintf(". %s on %s yet, so the next release can't bring %s", plural(n, "It isn't", "None is"), branch, plural(n, "it", "them"))
+	default:
+		head += fmt.Sprintf(". %d of them %s on %s, so the next release can bring %s", on, plural(on, "is", "are"), branch, plural(on, "that one", "those"))
+	}
+	_, _ = fmt.Fprintf(d.stdout, "Problem %s (%s): %s.\n", printable(out.Problem, false), printable(out.Title, false), head)
+	if r := out.Last; r != nil {
+		_, _ = fmt.Fprintf(d.stdout, "The last release, at %s, brought %s.\n", localTime(r.At), printable(strings.Join(r.Tasks, ", "), false))
+	}
+	for _, c := range out.Changes {
+		if _, err := fmt.Fprintln(d.stdout, "\n"+strings.Join(changeLines(c, branch, out.At), "\n")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// changeLines say what a person needs to decide about a change.
+func changeLines(c desk.Change, branch string, now time.Time) []string {
+	out := []string{printable(c.Task, false) + "  " + printable(c.Title, false)}
+	add := func(format string, args ...any) { out = append(out, "  "+fmt.Sprintf(format, args...)) }
+	add("%s, by %s (%s), passed %s ago", printable(c.Pull, false), printable(c.By.Holder, false),
+		printable(strings.Join(nonEmpty(c.By.Seat, c.By.Model), ", "), false), held(now.Sub(c.PassedAt)))
+	if branch != "" && !c.OnBranch {
+		add("Not on %s yet.", branch)
+	}
+	if len(c.Needs) > 0 {
+		add("Can't go without: %s.", printable(strings.Join(c.Needs, ", "), false))
+	}
+	if c.Objective != "" {
+		add("%s", strings.ReplaceAll(printable(strings.TrimSpace(c.Objective), true), "\n", "\n  "))
+	}
+	for _, w := range c.DoneWhen {
+		add("- %s", printable(strings.Join(strings.Fields(w), " "), false))
+	}
+	for _, t := range c.Tests {
+		add("Passed: %s", printable(t.Package+" "+strings.Join(t.Tests, ", "), false))
+	}
+	if c.Coverage != nil && c.Coverage.String() != "" {
+		add("%s", c.Coverage)
+	}
+	if g := c.Gap; g != nil {
+		var names []string
+		for _, f := range g.Fakes {
+			names = append(names, cmpOr(f.Name, f.Patch[:min(len(f.Patch), 12)]))
+		}
+		add("Its tests are known to let wrong fixes through: %s. %s", printable(strings.Join(names, ", "), false), printable(g.Why, false))
+	}
+	for i, p := range c.ReadFirst {
+		if i == 0 {
+			add("Look at first:")
+		}
+		if i == maxToRead {
+			add("  and %d more, which -json shows", len(c.ReadFirst)-i)
+			break
+		}
+		add("  %s", printable(p.Where()+"  "+p.Why, false))
+	}
+	return out
+}
+
+func changesWord(n int) string { return fmt.Sprintf("%d %s", n, plural(n, "change", "changes")) }
+
+// branchLine says how far the merged tasks of a problem whose work collects on
+// a branch are, or is empty for one without.
+func branchLine(st desk.Status) string {
+	if st.Branch == "" {
+		return ""
+	}
+	merged, released := 0, 0
+	for _, ts := range st.Tasks {
+		if ts.State == desk.StateMerged {
+			merged++
+			if ts.Released != nil {
+				released++
+			}
+		}
+	}
+	line := fmt.Sprintf("What passes collects on %s until a release.", printable(st.Branch, false))
+	if merged > 0 {
+		line += fmt.Sprintf(" %d of its %d merged %s released.", released, merged, plural(merged, "task is", "tasks are"))
+	}
+	return line
+}

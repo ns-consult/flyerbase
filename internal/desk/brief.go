@@ -33,8 +33,11 @@ type Brief struct {
 	// Repository is the repository the problem's hand-ins are pull
 	// requests on, when the problem names one.
 	Repository string `json:"repository,omitempty"`
-	Task       string `json:"task"`
-	Title      string `json:"title"`
+	// Branch is the branch of it that work on the problem starts from, and
+	// that its pull requests are against. None means the main one.
+	Branch string `json:"branch,omitempty"`
+	Task   string `json:"task"`
+	Title  string `json:"title"`
 	// Spec is the locked spec's document id, SpecHash its hash and
 	// LockedBy the person who locked it. Where the problem's rules did, that
 	// is empty, and LockedAfterAttacks says after how many attacks.
@@ -130,6 +133,14 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	b := Brief{Problem: problemID, Task: task, Title: str(t.Data, "title")}
 	if p, err := as.Get(ctx, "problems/"+problemID); err == nil {
 		b.ProblemTitle, b.Repository = str(p.Data, "title"), repositoryOf(p.Data)
+		// Until something is on it, the branch needn't exist.
+		on, err := d.onBranch(ctx, problemOf(problemID, p.Data))
+		if err != nil {
+			return Brief{}, err
+		}
+		if on != nil {
+			b.Branch = on.Branch
+		}
 	}
 	locks, err := d.Data.Query(ctx, query.Query{Collection: "locks", Where: []query.Filter{{Field: "task", Op: "==", Value: task}}})
 	if err != nil {
@@ -238,6 +249,9 @@ func (b Brief) text() string {
 	line("Problem", strings.TrimSpace(b.ProblemTitle+" ("+b.Problem+")"))
 	line("Task", strings.TrimSpace(b.Title+" ("+b.Task+")"))
 	line("Repository", b.Repository)
+	if b.Branch != "" {
+		line("Branch", b.Branch+". Start from its newest commit, and open the pull request against it: it has what passed on this problem so far, ahead of the main branch")
+	}
 	by := b.LockedBy
 	if by == "" {
 		by = "the problem's rules after " + attacksWord(b.LockedAfterAttacks)
@@ -301,11 +315,15 @@ func (b Brief) text() string {
 		}
 	}
 	// Only the newest of them: what came after an older one took its place.
-	if n := len(b.rejected); n > 0 && b.rejected[n-1].conflicts() {
+	if n := len(b.rejected); n > 0 && b.rejected[n-1].unfit() {
 		r := b.rejected[n-1]
-		fmt.Fprintf(&w, "Finished, but for a conflict: %s passed every check, and then the branch changed. %s\n"+
-			"Start from it instead of from nothing: bring it up to date with the branch, keep what both of them do, and hand it in\n"+
-			"again. If you can't push to its branch, open a pull request of your own with its commits.\n", r.Patch, indent(r.Reason))
+		but, then, do := "for a conflict", "the branch changed", "keep what both of them do"
+		if len(r.Broke) > 0 {
+			but, then, do = "for what it breaks", "something else on the branch failed with it", "get that to pass as well"
+		}
+		fmt.Fprintf(&w, "Finished, but %s: %s passed every check, and then %s. %s\n"+
+			"Start from it instead of from nothing: bring it up to date with the branch, %s, and hand it in\n"+
+			"again. If you can't push to its branch, open a pull request of your own with its commits.\n", but, r.Patch, then, indent(r.Reason), do)
 	}
 	fmt.Fprintf(&w, "\nSpec file (%s):\n%s", SpecFile, b.Body)
 	if !strings.HasSuffix(b.Body, "\n") {

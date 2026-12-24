@@ -49,8 +49,8 @@ func (d *Desk) escapes(ctx context.Context, b *board, problemID string) (map[str
 	}
 	hashes := map[string]bool{}
 	for _, doc := range slices.Concat(failed, rejected) {
-		// One that only stopped merging was right.
-		if str(doc.Data, "conflictsWith") == "" {
+		// One that only stopped fitting in was right.
+		if str(doc.Data, "conflictsWith") == "" && len(strs(doc.Data, "broke")) == 0 {
 			hashes[str(doc.Data, "specHash")] = true
 		}
 	}

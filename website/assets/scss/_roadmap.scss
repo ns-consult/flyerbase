@@ -54,10 +54,11 @@ $fr-now: #a18bff;
   &--task small { color: #8fe3ff; }
   &.is-busy a { animation: fr-glow 1.8s ease-in-out infinite alternate; }
   &.is-moved { animation: fr-move .9s ease-out; }
-  &[data-state="merged"] a, &[data-state="verified"] a { border-color: $fr-done; background: rgba($fr-done, .22); small { color: #9be8c1; } }
+  &[data-state="merged"] a, &[data-state="beta"] a, &[data-state="verified"] a { border-color: $fr-done; background: rgba($fr-done, .22); small { color: #9be8c1; } }
   &[data-state="closed"] { opacity: .5; }
 }
-.fr-say { position: sticky; bottom: 0; z-index: 1; margin: .5rem 0 0; padding: .5rem 0; background: $fb-navy; color: #9be8c1; font-weight: 600; }
+.fr-say { margin: .5rem 0 0; padding: .5rem 0; background: $fb-navy; color: #9be8c1; font-weight: 600; }
+.fr-say.is-naming { position: sticky; bottom: 0; z-index: 1; }
 .fr-how { margin: .5rem 0 0; color: #b9c6e4; max-width: 46rem; font-size: .95rem; }
 @keyframes fr-pulse { from { box-shadow: 0 0 0 0 rgba($fr-done, .6); } to { box-shadow: 0 0 0 .5rem rgba($fr-done, 0); } }
 @keyframes fr-glow { to { box-shadow: 0 0 16px rgba($fr-task, .55); } }

@@ -1,0 +1,12 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: branches }
+spec:
+  owner: problems
+  schema: { ref: schemas/branches.schema.json, compatibility: backward }
+  storage:
+    collection: branches
+    entityType: Branch
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/branches.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

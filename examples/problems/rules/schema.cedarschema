@@ -42,6 +42,7 @@ entity Problem in [Collection] = {
   maxAttempts?: Long,          // attempts a task's locked spec gets; 5 if unset
   lockAfterAttacks?: Long,     // the desk locks specs itself, after at most this many attacks; people do if unset
   visibility?: String,         // "members" (the default) | "public": anyone reads it
+  branch?: String,             // the branch its hand-ins collect on before a release; the main one if unset
 };
 
 // tasks/{id}: one small, checkable piece of the problem. contentHash is
@@ -52,6 +53,7 @@ entity Task in [Collection] = {
   title: String,
   contentHash: String,
   status: String,              // "open" | "done" | "closed"
+  released?: String,           // the main branch's commit that a release took its work there with
   lead?: Agent,                // the lead agent that planned it, if one did
 };
 
@@ -136,6 +138,14 @@ entity Feed in [Collection] = {
   problem: Problem,
 };
 
+// branches/{problem}: what the branch holds that the problem's hand-ins
+// collect on before a release (issue #669): the commit of the main branch that
+// it is built on, and the hand-ins that are on it. The checker reads it from
+// the repository; nobody else writes it.
+entity Branch in [Collection] = {
+  problem: Problem,
+};
+
 // presence/{problem}-{key}: what one of a problem's agents last did at the
 // desk, and when it was last there (issue #661), so that the status feed
 // can say where each agent is. holder is who it works for, as on a lease.
@@ -209,7 +219,8 @@ entity Rejection in [Collection] = {
   specHash: String,            // the spec the hand-in was checked against
   by?: User,                   // who turned it down, or
   commit?: String,             // the commit that reverted its work, or
-  conflictsWith?: String,      // the branch's commit that it conflicts with
+  conflictsWith?: String,      // the branch's commit that it conflicts with, or
+  broke?: Set<String>,         // the checks or tests of the problem's branch that fail with it
   reason: String,
 };
 
@@ -247,6 +258,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
   context: RequestContext,
 };

@@ -1,0 +1,300 @@
+package desk
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// A problem's hand-ins can collect on a branch of its repository until a
+// person releases them to the main one (#669, #671). The checker reads from
+// the repository what that branch holds and writes it down in
+// branches/{problem}. Changes says what the next release would bring, and
+// what a person needs to decide about it.
+
+// branchOf is the branch that a problem's hand-ins collect on, or "" when it
+// names none, or something that isn't a branch's name.
+func branchOf(problem map[string]any) string {
+	if b := str(problem, "branch"); problems.CheckBranch(b) == nil {
+		return b
+	}
+	return ""
+}
+
+// Branch is what a problem's branch holds, as the checker last read it. A nil
+// one holds nothing.
+type Branch struct {
+	Problem string `json:"problem"`
+	// Branch is its name, Commit its newest commit, and Into the commit of the
+	// main branch that it is built on.
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+	Into   string `json:"into"`
+	// Changes are the hand-ins that are on it and not on the main branch, in
+	// the order they went on.
+	Changes []BranchChange `json:"changes"`
+	// At is when the checker read it.
+	At time.Time `json:"at"`
+}
+
+// BranchChange is a hand-in on a problem's branch.
+type BranchChange struct {
+	Task   string `json:"task"`
+	Handin string `json:"handin"`
+	// Head is the commit of its pull request that passed the check, and Needs
+	// the tasks whose changes it doesn't merge without.
+	Head  string   `json:"head"`
+	Needs []string `json:"needs,omitempty"`
+}
+
+// of is the hand-in of a task that is on the branch.
+func (b *Branch) of(task string) (BranchChange, bool) {
+	if b != nil {
+		for _, c := range b.Changes {
+			if c.Task == task {
+				return c, true
+			}
+		}
+	}
+	return BranchChange{}, false
+}
+
+// onBranch reads what a problem's branch holds, with the desk's own
+// credentials: nil for a problem without one, and until the checker has read
+// it.
+func (d *Desk) onBranch(ctx context.Context, p problem) (*Branch, error) {
+	if p.branch == "" {
+		return nil, nil
+	}
+	doc, err := d.Data.Get(ctx, "branches/"+p.id)
+	if status(err) == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var b Branch
+	raw, err := json.Marshal(doc.Data)
+	if err == nil {
+		err = json.Unmarshal(raw, &b)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", doc.Path, err)
+	}
+	if b.Branch != p.branch { // the owner has named another one since
+		return nil, nil
+	}
+	return &b, nil
+}
+
+// Changes are what passed on a problem and isn't on its repository's main
+// branch yet.
+type Changes struct {
+	Problem    string `json:"problem"`
+	Title      string `json:"title"`
+	Repository string `json:"repository,omitempty"`
+	// Branch is the branch that they collect on, and Commit its newest commit
+	// that the checker has read, at ReadAt. Without one, each waits for a
+	// person to merge its pull request.
+	Branch string    `json:"branch,omitempty"`
+	Commit string    `json:"commit,omitempty"`
+	ReadAt time.Time `json:"readAt,omitzero"`
+	// Changes are in the order in which they passed, one for each task.
+	Changes []Change `json:"changes"`
+	// Last is the newest release, if the checker has found one.
+	Last *LastRelease `json:"last,omitempty"`
+	// At is when the desk read it.
+	At time.Time `json:"at"`
+}
+
+// LastRelease is what came to the main branch last, and when.
+type LastRelease struct {
+	Commit string    `json:"commit"`
+	At     time.Time `json:"at"`
+	Tasks  []string  `json:"tasks"`
+}
+
+// Change is a hand-in that passed, with what a person needs to decide about
+// it.
+type Change struct {
+	Task  string `json:"task"`
+	Title string `json:"title"`
+	Area  string `json:"area,omitempty"`
+	// Objective and DoneWhen are what the task asks for, as its locked spec
+	// says it.
+	Objective string   `json:"objective,omitempty"`
+	DoneWhen  []string `json:"doneWhen,omitempty"`
+	// Handin is the hand-in's id and Pull its pull request. The checker passed
+	// the commits up to Head on top of Base.
+	Handin   string    `json:"handin"`
+	Pull     string    `json:"pull"`
+	Head     string    `json:"head,omitempty"`
+	Base     string    `json:"base,omitempty"`
+	PassedAt time.Time `json:"passedAt,omitzero"`
+	By       Maker     `json:"by"`
+	// OnBranch says that it is on the problem's branch, so that the next
+	// release can bring it, and Needs names the tasks whose changes it doesn't
+	// merge without. It can need another one all the same: only tests of the
+	// changes that a release takes can tell.
+	OnBranch bool     `json:"onBranch"`
+	Needs    []string `json:"needs,omitempty"`
+	// Tests are the locked tests that it passed, and Gap the wrong fixes that
+	// they were known to let through when they were locked, if any.
+	Tests []problems.PackageTests `json:"tests,omitempty"`
+	Gap   *Gap                    `json:"gap,omitempty"`
+	// Coverage is how much of its new code the tests run, and ReadFirst the
+	// places in it where a review starts.
+	Coverage  *problems.Coverage `json:"coverage,omitempty"`
+	ReadFirst []Place            `json:"readFirst,omitempty"`
+}
+
+// Maker is who made a hand-in, as an attempt names its holder.
+type Maker struct {
+	Holder string `json:"holder"`
+	Agent  string `json:"agent,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Seat   string `json:"seat"`
+}
+
+// Changes lists what passed on a problem and isn't on the main branch yet,
+// for c, whose credentials as carries. Whoever may read the problem may read
+// it, as with its status: it names only hand-ins that passed.
+func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID string) (Changes, error) {
+	pd, err := as.Get(ctx, "problems/"+problemID)
+	if err != nil {
+		return Changes{}, err
+	}
+	p, now := problemOf(problemID, pd.Data), d.now()
+	b, err := d.board(ctx, p)
+	if err != nil {
+		return Changes{}, err
+	}
+	tasks, _, err := d.taskStatuses(ctx, c, p, b, now)
+	if err != nil {
+		return Changes{}, err
+	}
+	out := Changes{Problem: problemID, Title: str(pd.Data, "title"), Repository: repositoryOf(pd.Data), Branch: p.branch,
+		Changes: []Change{}, Last: lastRelease(tasks), At: now}
+	if b.branch != nil {
+		out.Commit, out.ReadAt = b.branch.Commit, b.branch.At
+	}
+	for _, ts := range p.unreleased(tasks) {
+		out.Changes = append(out.Changes, b.change(ts))
+	}
+	return out, nil
+}
+
+// unreleased are the tasks whose work passed and isn't on the main branch yet,
+// in the order in which it passed. Where the problem has no branch of its own,
+// a merged task's is there.
+func (p problem) unreleased(tasks []TaskStatus) []TaskStatus {
+	var out []TaskStatus
+	for _, ts := range tasks {
+		if ts.passing != nil && (ts.State == StateVerified || ts.State == StateMerged && p.branch != "" && ts.Released == nil) {
+			out = append(out, ts)
+		}
+	}
+	slices.SortStableFunc(out, func(x, y TaskStatus) int {
+		return cmp.Or(x.verdict.at.Compare(y.verdict.at), strings.Compare(x.passing.Path, y.passing.Path))
+	})
+	return out
+}
+
+// change is what a person needs to decide about a task's hand-in that passed.
+func (b *board) change(ts TaskStatus) Change {
+	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
+	c := Change{Task: ts.Task, Title: ts.Title, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap}
+	if l, err := problems.Parse(SpecFile, []byte(str(b.specs[ts.Spec].Data, "body"))); err == nil {
+		c.Objective, c.Tests = l.Spec.Brief.Objective, l.Spec.Tests.MustPass
+		for _, w := range l.Spec.Brief.DoneWhen {
+			c.DoneWhen = append(c.DoneWhen, w.Text)
+		}
+	}
+	for _, a := range ts.Attempts {
+		if a.Handin == id {
+			c.By = Maker{Holder: a.Holder, Agent: a.Agent, Model: a.Model, Seat: a.Seat}
+		}
+	}
+	var body problems.Verdict
+	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
+		c.Base, c.Head = body.Base, body.Head
+	}
+	c.ReadFirst, c.Coverage = ts.verdict.toReview(pull)
+	if on, ok := b.branch.of(ts.Task); ok && on.Handin == id {
+		c.OnBranch, c.Needs = true, on.Needs
+	}
+	return c
+}
+
+// lastRelease is the newest release that brought any of the tasks' work. The
+// checker gives all that came in together the same time.
+func lastRelease(tasks []TaskStatus) *LastRelease {
+	var last *LastRelease
+	for _, ts := range tasks {
+		r := ts.Released
+		switch {
+		case r == nil:
+		case last == nil || r.At.After(last.At):
+			last = &LastRelease{Commit: r.Commit, At: r.At, Tasks: []string{ts.Task}}
+		case r.At.Equal(last.At):
+			last.Tasks = append(last.Tasks, ts.Task)
+		}
+	}
+	return last
+}
+
+// branchAttention is what the branch that a problem's work collects on needs
+// at now: a release of what is on it, and a look at whatever keeps it up to
+// date, if it is late.
+func (b *board) branchAttention(p problem, tasks []TaskStatus, now time.Time) []Attention {
+	if p.branch == "" {
+		return nil
+	}
+	var on, late []string
+	for _, ts := range tasks {
+		if ts.State == StateClosed || ts.Released != nil {
+			continue
+		}
+		c, there := b.branch.of(ts.Task)
+		wait := now.Sub(ts.at)
+		switch counts := ts.passing != nil; {
+		case counts && there && c.Handin == lastSegment(ts.passing.Path):
+			on = append(on, ts.Task)
+		case ts.at.IsZero() || wait <= BranchWithin:
+		case ts.State == StateVerified:
+			late = append(late, fmt.Sprintf("%s passed %s ago and isn't on it", ts.Task, words(wait.Truncate(time.Hour))))
+		case there && !counts:
+			late = append(late, fmt.Sprintf("the change on it for %s stopped counting more than %s ago", ts.Task, words(wait.Truncate(time.Hour))))
+		}
+	}
+	var out []Attention
+	if n := len(on); n > 0 {
+		out = append(out, Attention{Reason: NeedsRelease,
+			Detail: fmt.Sprintf("%s passed every check and %s on %s: %s. No release has taken %s to the main branch yet.",
+				changesWord(n), plural(n, "is", "are"), p.branch, strings.Join(on, ", "), plural(n, "it", "them")),
+			Fix: fmt.Sprintf("Release what should be on the main branch. This says what each change does: flyerbase desk changes -problem %s", p.id)})
+	}
+	if len(late) > 0 {
+		out = append(out, Attention{Reason: NeedsBranch,
+			Detail: fmt.Sprintf("The branch %s doesn't keep up: %s.", p.branch, strings.Join(late, ", and ")),
+			Fix:    "Look at the last runs of the job that keeps it up to date in the repository: it may have stopped."})
+	}
+	return out
+}
+
+// changesWord counts changes.
+func changesWord(n int) string { return fmt.Sprintf("%d %s", n, plural(n, "change", "changes")) }
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
