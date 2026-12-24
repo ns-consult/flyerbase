@@ -28,7 +28,7 @@ const states = [
 ];
 const stateName = Object.fromEntries(states);
 const reasonText = {
-  "no-spec": "An agent writes its tests next", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
+  "no-spec": "It waits for its tests", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
   "spec-seems-wrong": "The spec seems wrong", "too-big": "Too big for one task", "needs-other-task": "Needs another task first",
   "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
