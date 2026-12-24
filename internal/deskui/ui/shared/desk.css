@@ -202,6 +202,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .gapnote, .refuse { display: flex; flex-direction: column; gap: 8px; }
 .flying { position: fixed; z-index: 10; pointer-events: none; box-shadow: 0 0 12px #f79009aa; }
 @media (prefers-reduced-motion: reduce) { .moves li.in, .livedot { animation: none; } }
+.need.good .glyph { background: #ecfdf3; color: var(--ok); }
 .need.whole .glyph { background: #fef0c7; color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { .bbar span { transition: none; } }
 /* a house agent's summary, and lock records */
@@ -210,12 +211,15 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .records > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
 
 /* The release page. */
-.s-on-branch { background: #7a5af8; }
+.s-to-merge, .s-on-branch { background: #7a5af8; }
 .change { display: flex; flex-direction: column; gap: 12px; }
 .change p { margin: 0; line-height: 1.55; }
 .change ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
 .change summary { cursor: pointer; font-weight: 600; }
 .change .checked { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.request { display: flex; flex-direction: row; align-items: center; gap: 16px; flex-wrap: wrap; }
+.request .btn { flex: none; }
+.request .muted { flex: 1 1 320px; }
 .demo { display: flex; flex-direction: column; gap: 10px; }
 .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
 .side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

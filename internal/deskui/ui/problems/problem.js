@@ -49,11 +49,14 @@ page.signedIn = () => "Signed in.";
 // planner's turn. Everything else in a task's attention is a person's.
 function forPerson(t) { return (t.attention || []).filter((a) => a.reason !== "no-spec"); }
 function forPlanner(t) { return (t.attention || []).filter((a) => a.reason === "no-spec"); }
-function stateOf(t) { return forPerson(t).length ? "attention" : forPlanner(t).length ? "to-draft" : waitsToGoOut(t) ? "on-branch" : t.released ? "released" : t.state; }
+// toMerge says that a task's work passed and only its merge is left: good news
+// that waits for a person, not something that went wrong.
+function toMerge(t) { const l = forPerson(t); return t.state === "verified" && l.length > 0 && l.every((a) => a.reason === "merge-waiting"); }
+function stateOf(t) { return toMerge(t) ? "to-merge" : forPerson(t).length ? "attention" : forPlanner(t).length ? "to-draft" : waitsToGoOut(t) ? "on-branch" : t.released ? "released" : t.state; }
 // waitsToGoOut says that a task's work is on the problem's branch for finished
 // work, and no release has taken it to the main one yet.
 function waitsToGoOut(t) { return t.state === "merged" && !!(status && status.branch) && !t.released; }
-const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests", "on-branch": "Waits for a release", released: "Released" };
+const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests", "to-merge": "Passed, waits for its merge", "on-branch": "Waits for a release", released: "Released" };
 // who names a holder. A house agent holds a task itself, as agent:{name}.
 function who(h) {
   if (!h.agent) return h.holder.startsWith("agent:") ? h.holder.slice(6) : personName(h.holder);
@@ -114,6 +117,8 @@ function summary(s) {
   if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for ${s.lockAfterAttacks ? "attacks on their tests" : "their tests to be locked"}.`);
   if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new task is handed out.");
   const draft = s.tasks.filter((t) => stateOf(t) === "to-draft").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
+  const merge = s.tasks.filter(toMerge).length;
+  if (merge) parts.push(`${merge} passed and wait${merge === 1 ? "s" : ""} for a person to merge ${merge === 1 ? "it" : "them"}.`);
   if (draft) parts.push(`For ${draft === total ? "all of them" : draft + " of them"}, the planner writes better tests first.`);
   if (need) parts.push(`${need} need${need === 1 ? "s" : ""} a person.`);
   return parts.join(" ");
@@ -195,7 +200,7 @@ function budgetBar(s) {
 
 function bar(s) {
   const total = Math.max(1, s.tasks.length);
-  const segs = [...states.map(([k]) => k), "on-branch", "released", "to-draft", "attention"].map((k) => [k, s.tasks.filter((t) => stateOf(t) === k).length]);
+  const segs = [...states.map(([k]) => k), "to-merge", "on-branch", "released", "to-draft", "attention"].map((k) => [k, s.tasks.filter((t) => stateOf(t) === k).length]);
   return el("div", {},
     el("div", { class: "bar", role: "img", "aria-label": summary(s) }, segs.filter(([, n]) => n > 0).map(([k, n]) => {
       const x = el("span", { class: "s-" + k }); x.style.width = (100 * n) / total + "%"; return x;
@@ -222,8 +227,8 @@ function needsBox(s) {
   return el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Needs a person" }), el("span", { class: "muted", text: "the agents carry on with everything else" }))),
     whole,
-    list.map((row) => ({ row, t: row[0].t, a: row[0].a })).map(({ row, t, a }) => el("div", { class: "need" },
-      el("span", { class: "glyph", "aria-hidden": "true", text: "!" }),
+    list.map((row) => ({ row, t: row[0].t, a: row[0].a })).map(({ row, t, a }) => el("div", { class: "need" + (a.reason === "merge-waiting" ? " good" : "") },
+      el("span", { class: "glyph", "aria-hidden": "true", text: a.reason === "merge-waiting" ? "✓" : "!" }),
       el("div", {}, el("b", { text: `${row.length > 1 ? row.length + " tasks" : t.title || t.task}: ${reasonText[a.reason] || a.reason}` }),
         row.length > 1 ? el("ul", {}, row.map((r) => el("li", {}, el("button", { type: "button", class: "link", text: r.t.title || r.t.task, onclick: () => open(r.t) }))))
           : el("div", { text: withoutIds(a.detail) }),
