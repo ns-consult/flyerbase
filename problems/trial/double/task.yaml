@@ -1,0 +1,25 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: double
+spec:
+  title: Double doubles
+  problem: trial
+  area: checker
+  brief:
+    objective: Double returns twice its argument.
+    doneWhen:
+    - id: twice
+      text: Double(n) returns 2n for negative, zero and positive n.
+      tests: [TestDouble]
+  allowedPaths: ["trial/calc/**"]
+  tests:
+    files:
+    - path: trial/calc/double_test.go
+      source: testdata/double_test.go
+      sha256: a2f1c37c3434926fec70f35d7e412c3bd80e97406444bd493630aec817a8f9ce
+    mustPass:
+    - package: ./trial/calc
+      tests: [TestDouble]
+    keepPassing: ["./trial/..."]
+  timeout: 2m
