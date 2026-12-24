@@ -14,3 +14,10 @@ spec:
   visibility: public
   houseAgents: [roadmap-planner, lock-assistant]
   budget: 2000000
+  # An agent of another model family attacks each version of a task's tests. The third
+  # attack locks them, even if a wrong fix still gets past them
+  # (docs/problems.md#locks-without-a-person).
+  lockAfterAttacks: 3
+  # Finished work collects here, and a person takes it to main in releases
+  # (docs/problems.md#a-branch-for-what-passed). .github/workflows/beta.yml keeps it.
+  branch: beta
