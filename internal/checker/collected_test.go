@@ -735,3 +735,19 @@ func TestCheckerFollowsInOneLook(t *testing.T) {
 		t.Fatalf("rejections: %v", got)
 	}
 }
+
+// A checker can be told of a problem before anyone opens it. That is nothing to stop
+// at, on its way to the next one.
+func TestCheckerFollowsPastNoProblem(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, nil)
+	w.worker.Problems = []string{"later", "p1"}
+	w.work(2, "calc/double.go", rightDouble)
+	w.conflicting(0)
+	squash(t, w.remote, 2)
+	w.merged(1)
+	w.tasksAre("done")
+	revert(t, w.remote, "HEAD")
+	w.reverted(1)
+	w.tasksAre("open")
+}

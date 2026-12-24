@@ -192,8 +192,11 @@ func TestWriteBranch(t *testing.T) {
 	if name, err := d.CollectsOn(ctx, "p1"); err != nil || name != "beta" {
 		t.Fatalf("it collects on %q, %v", name, err)
 	}
-	if name, err := d.CollectsOn(ctx, "nope"); err == nil {
-		t.Fatalf("a problem that isn't there collects on %q", name)
+	if name, err := d.CollectsOn(ctx, "nope"); err != nil || name != "" {
+		t.Fatalf("a problem that nobody has opened collects on %q, %v", name, err)
+	}
+	if name, err := (&Desk{Data: as(w.url, caller.Claims{Sub: "mallory"})}).CollectsOn(ctx, "p1"); err == nil {
+		t.Fatalf("to someone who can't read the problem it collects on %q", name)
 	}
 	w.onBeta(commitOf("b1"), []BranchChange{{Task: "t1", Handin: "h1", Head: passedHead}})
 	was, err := d.LastBranch(ctx, "p1")

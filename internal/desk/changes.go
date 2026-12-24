@@ -90,11 +90,18 @@ func (d *Desk) onBranch(ctx context.Context, p problem) (*Branch, error) {
 }
 
 // CollectsOn is the branch that a problem's hand-ins collect on until a release,
-// or "" when each goes to the main one by itself. The checker asks it, with its
-// own credentials, as it does the rest of what follows.
+// or "" when each goes to the main one by itself, and for a problem that nobody has
+// opened yet. The checker asks it, with its own credentials, as it does the rest of
+// what follows.
 func (d *Desk) CollectsOn(ctx context.Context, problemID string) (string, error) {
-	p, err := d.problem(ctx, problemID)
-	return p.branch, err
+	doc, err := d.Data.Get(ctx, "problems/"+problemID)
+	if status(err) == http.StatusNotFound {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return branchOf(doc.Data), nil
 }
 
 // LastBranch is what the checker wrote down last of the branch that a problem's
