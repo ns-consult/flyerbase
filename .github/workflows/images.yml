@@ -91,7 +91,7 @@ jobs:
         if: steps.exists.outputs.ok == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -sSL "https://github.com/buildpacks/pack/releases/download/v${PACK_VERSION}/pack-v${PACK_VERSION}-linux.tgz" | tar -xz -C "$RUNNER_TEMP/bin" pack
+          hack/fetch-tar.sh "https://github.com/buildpacks/pack/releases/download/v${PACK_VERSION}/pack-v${PACK_VERSION}-linux.tgz" "$RUNNER_TEMP/bin" pack
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - uses: google-github-actions/auth@v3
         if: steps.exists.outputs.ok == 'true'
