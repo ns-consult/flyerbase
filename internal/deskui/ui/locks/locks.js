@@ -12,6 +12,7 @@ let busy = false, note = "";
 // The live feed: whether it is connected, how to stop it, which problem it
 // follows, and its tasks as last heard.
 let tell = ""; // what to tell an agent that should attack the tests
+let atWork = []; // what the problem's agents do, from the live feed
 let live = false, stopFeed = null, following = "", tasksHeard = "";
 page.signedIn = () => tools.has("desk_confirm") ? "Signed in. You can lock specs." : "Signed in with a token that can't lock (an agent's?).";
 
@@ -302,11 +303,13 @@ function uncheckedBox() {
     list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-unchecked" }),
       el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + line(c)))), more);
   const list = cardsIn("unchecked"), on = queue && queue.checking;
+  const at = (c) => atWork.find((a) => a.doing === "attacking" && a.task === c.task);
+  const fresh = list.filter((c) => !c.attacks);
   const its = on && on.for === "card" && list.find((c) => c.task === on.task);
   return [
     its ? el("section", { class: "card" }, checkerLine(on, its.taskTitle || its.task)) : null,
     part("Waiting for an attack", "an agent of another model family than the writer's first tries to cheat these tests: the desk's own, if it runs one, or a member's",
-      list.filter((c) => !c.attacks), (c) => `written ${ago(c.since)}`, tell ? el("div", {}, el("span", { class: "muted", text: "To have one of your agents do it, tell it:" }), tellLine(tell)) : null),
+      fresh, (c) => { const a = at(c); return a ? `${begin(agentName(a.agent || a.holder))} started attacking it ${ago(a.since)}` : `written ${ago(c.since)}`; }, tell && fresh.some((c) => !at(c)) ? el("div", {}, el("span", { class: "muted", text: "To have one of your agents do it, tell it:" }), tellLine(tell)) : null),
     part("Being checked", "the checker runs the tests and every attack, then writes the card",
       list.filter((c) => c.attacks), (c) => `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}` + (on && on.for === "card" && on.task === c.task ? ", on it now" : ""))];
 }
@@ -382,6 +385,7 @@ function onFeed(f) {
   const tasks = JSON.stringify(f.tasks || {}), moved = tasksHeard && tasks !== tasksHeard;
   tasksHeard = tasks;
   if (queue) queue.checking = f.checking || null;
+  atWork = Object.values(f.agents || {});
   // What the desk reads can trail the feed by a moment, so ask once more.
   if (moved) { refreshQueue(); clearTimeout(later); later = setTimeout(refreshQueue, 4000); }
   else if (!typing() && !busy) render();
@@ -393,7 +397,7 @@ function followFeed() {
   const want = document.visibilityState === "visible" ? problem : "";
   if (want === following) return;
   if (stopFeed) stopFeed();
-  stopFeed = null; following = want; live = false; tasksHeard = "";
+  stopFeed = null; following = want; live = false; tasksHeard = ""; atWork = [];
   if (want) stopFeed = follow("v1/listen?" + new URLSearchParams({ doc: "feeds/" + want }), onFeed, (on) => { live = !!on; });
 }
 
