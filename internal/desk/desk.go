@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -163,6 +164,7 @@ type Lease struct {
 	Tokens int64 `json:"tokens,omitempty"`
 
 	version uint64
+	beatAt  time.Time // when its holder last sent a heartbeat
 }
 
 // MaxAttemptTokens bounds the tokens an attempt says it spent, so a count
@@ -189,7 +191,7 @@ func (d *Desk) leaseOf(doc dataapi.Doc) Lease {
 	m := doc.Data
 	l := Lease{Problem: str(m, "problem"), Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"),
 		SpecHash: str(m, "specHash"), ClaimedAt: timeOf(m, "createdAt"), ExpiresAt: timeOf(m, "expiresAt"),
-		Note: str(m, "note"), Model: str(m, "model"), Tokens: tokensOf(m, "tokens"), version: doc.Version}
+		Note: str(m, "note"), Model: str(m, "model"), Tokens: tokensOf(m, "tokens"), version: doc.Version, beatAt: timeOf(m, "heartbeatAt")}
 	l.HoldEndsAt = l.ClaimedAt.Add(d.maxHold())
 	return l
 }
@@ -782,7 +784,11 @@ func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string, to
 		return err
 	}
 	return d.onHeld(ctx, c, task, func(l Lease) error {
-		return d.end(ctx, l, ReasonGaveUp, why, clip(note), tokens, d.now())
+		if err := d.end(ctx, l, ReasonGaveUp, why, clip(note), tokens, d.now()); err != nil {
+			return err
+		}
+		d.Visited(ctx, c, l.Problem, Visit{Did: DidGiveBack, Task: l.Task})
+		return nil
 	})
 }
 
@@ -853,7 +859,13 @@ func (d *Desk) sweep(ctx context.Context, docs []dataapi.Doc) (int, error) {
 
 func (d *Desk) lapse(ctx context.Context, l Lease, now time.Time) error {
 	_, why := l.lapsed(now, d.lease())
-	return d.end(ctx, l, ReasonExpired, "", why, 0, now)
+	if err := d.end(ctx, l, ReasonExpired, "", why, 0, now); err != nil {
+		return err
+	}
+	if err := d.lapsed(ctx, l); err != nil {
+		slog.WarnContext(ctx, "where an agent is, not noted", "problem", l.Problem, "agent", l.Agent, "err", err)
+	}
+	return nil
 }
 
 // end deletes a lease and records its release in one batch, so the

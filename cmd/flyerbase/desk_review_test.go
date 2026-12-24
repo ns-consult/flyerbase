@@ -178,7 +178,7 @@ func TestDeskReviewWaits(t *testing.T) {
 	if n := w.count(desk.ToolReviewNext); n != 4 {
 		t.Errorf("asked %d times, want 4", n)
 	}
-	if !w.called(desk.ToolReviewNext, desk.ReviewIn{Problem: "followed", Skip: []string{"s-t7", "s-t8"}}) {
+	if n := w.asked(desk.ToolReviewNext, desk.ReviewIn{Problem: "followed", Skip: []string{"s-t7", "s-t8"}, Until: w.clock().Add(time.Hour)}); n != 4 {
 		t.Errorf("the desk got %+v", w.calls)
 	}
 	if !strings.HasPrefix(s.out.String(), "Attack spec s-t2 of task t2 (problem followed)") {

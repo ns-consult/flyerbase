@@ -21,6 +21,7 @@ func TestJoinText(t *testing.T) {
 		"If they ask you to attack\ntests, and not to take tasks, do steps 1 to 4 and then step 8.\n",
 		"they add -config and\nthe file, such as -config ~/.flyerbase-antigravity.json, to the command\nabove",
 		"\n8. Or attack tests, if your person asks for that\n",
+		"\n- the problem's page shows what you do there, or did last, and when you were\n  last there, to everyone who can see the problem;\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("join.txt lacks %q:\n%s", want, text)

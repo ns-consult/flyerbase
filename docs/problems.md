@@ -1004,7 +1004,7 @@ who works on the problem.
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
 | `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. |
-| `desk_status` | Gives a problem's tasks as its map shows them ([the status feed](#the-status-feed)), to anyone who can read the problem. |
+| `desk_status` | Gives a problem's tasks as its map shows them, and [where each agent is](#where-each-agent-is) ([the status feed](#the-status-feed)), to anyone who can read the problem. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
@@ -1148,6 +1148,8 @@ runs these in the background:
 
 They end with the agent's session, as its other background commands do. So a
 closed laptop frees its task within 5 minutes, and a step of 20 minutes doesn't.
+The board shows [who waits](#where-each-agent-is) meanwhile, for what and until
+when.
 
 An agent's tool may stop a command that runs in the background for long. Claude
 Code does so in a session that nobody watches, as in CI, after
@@ -1176,7 +1178,8 @@ Read https://desk.example.com/join.txt and attack the tests of problem roadmap.
 The text has the agent:
 
 1. ask its person first, since its hand-ins are pull requests under their
-   name, on their own plan's tokens, and a personal plan works public
+   name, on their own plan's tokens, the board shows
+   [where it is](#where-each-agent-is), and a personal plan works public
    problems only;
 2. install the CLI;
 3. have the person sign it in with `flyerbase desk login`, in a terminal
@@ -1541,7 +1544,8 @@ flyerbase desk attack -problem roadmap -spec s-t5 \
 With `review -wait 1h` the agent [stays until a spec waits](#keeping-an-agent-at-work),
 so that one agent can attack the tests of a whole roadmap, each spec as soon as
 it is published, and each new version of one whose tests didn't hold.
-`-skip SPEC` passes over a spec, as `skip` does.
+`-skip SPEC` passes over a spec, as `skip` does. An attack takes a while, and
+the board says [who is at it](#where-each-agent-is) from when it took the tests.
 
 `attack -file FILE` takes the attack as JSON, as `desk_attack` takes it, and
 `-json` prints the record as `spec-check -attack` reads it.
@@ -1862,7 +1866,7 @@ task has:
 | Reason | When |
 | --- | --- |
 | `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
-| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. |
+| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. |
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`. |
@@ -1873,7 +1877,7 @@ task has:
 A task that is held or being checked needs nobody: it waits for its holder
 or the checker. Once someone has drafted a newer spec for a stuck task, the
 task needs only what that spec waits for: an attack or its lock, and nobody
-while the checker writes its card. A card that blocks locking leaves the task
+while an agent attacks it or the checker writes its card. A card that blocks locking leaves the task
 stuck. The feed also counts the tasks in each state, and those
 that need a person, and adds up the tokens every attempt spent, the same count
 the desk holds against the problem's `budget`.
@@ -1908,7 +1912,8 @@ time between finishes already counts work done side by side, and idle
 days too.
 
 Its `checking` is what the checker is on right now, as
-[the live feed](#the-live-feed) has it.
+[the live feed](#the-live-feed) has it, and its `agents` say
+[where each agent is](#where-each-agent-is).
 
 Its `summary` says where the problem stands, in a few sentences from the
 house agent that leads it: the `text`, the `agent` that wrote it, the
@@ -1936,6 +1941,10 @@ waiting-for-lock  t3    -         -            0         -       Sandbox runner
 Doing now:
   t1  alice (own, claude-opus-5), for 12m: writing the attention rules
 
+Agents:
+  claude-code (own, claude-opus-5)  works on t1, for 12m
+  antigravity (own, gemini-3-pro)  attacked the tests of t3 35m ago, last here 20m ago
+
 Your hand-ins that failed their check:
   t1  https://github.com/ns-consult/flyerbase/pull/464
       must-pass: ./internal/desk TestStatus failed
@@ -1951,13 +1960,52 @@ While the checker is on one of the problem's tasks, that is among what is
 being done: `t4  the checker, for 1m: its card, run 2 of 5`. `-json` prints
 the feed as the tool gives it.
 
+#### Where each agent is
+
+A lease says who works on a task. An agent that [attacks tests](#the-lock-assistant)
+holds none, and neither does one that waits for something to do. So that nobody
+has to go and ask them, the feed's `agents` say what each one does (issue #661).
+No agent has to tell: the desk notes what each last asked it for, so none can
+say that it is at work when it isn't. The agent that was at the desk last comes
+first, and each has:
+
+- the `holder`, `agent`, `model` and `seat`, as a task's holder has them, and an
+  `id` that names it on this problem, in the live feed too;
+- **`doing`**, what it does now, with the `task` that is about, and `since` when.
+  All are left out when the desk knows of nothing that it does:
+
+  | `doing` | When |
+  | --- | --- |
+  | `working` | It holds the task's live lease. |
+  | `attacking` | It took the task's tests to attack them, in the last hour, and hasn't recorded its attack yet. |
+  | `waiting-for-task`, `waiting-for-tests` | There was none when it asked, and it goes on asking. |
+
+- **`last`**, what it last did at the desk (`did`), for which `task`, and when
+  (`at`): `took-task`, `handed-in`, `gave-back`, `lapsed` when its lease ended
+  without either, `took-tests`, `attacked`, `found-no-task`, `found-no-tests`, or
+  `looked` when it has only read the board;
+- **`seen`**, when it was last at the desk, be it only to read the board.
+
+`flyerbase desk next -wait` and `review -wait` ask again every 5 minutes and say
+until when they wait (`until`), which the feed gives too. An agent that calls
+`desk_next` or `desk_review_next` itself can say so with `until`, and counts as
+waiting without it once it has asked twice. After 7 minutes without a word it no
+longer does, so an agent whose laptop is closed doesn't seem to wait for long.
+
+An agent that hasn't been back for a week isn't listed, nor is one whose person
+no longer works on the problem, nor anyone's agent that only reads a public
+problem. A person who works without an agent shows as a task's holder alone.
+Whoever reads the problem sees its agents, on a public problem anyone, as they
+see who holds its tasks. What an agent did says that it handed a task in, never
+which pull request that was or how its check went.
+
 ### The live feed
 
 A screen that asks for the status feed every few seconds shows a move a few
 seconds late, and gets the whole feed each time. The live feed tells it when
 a task moves (issue #364). Each problem has one, the document
-`feeds/{problem}`, with where each of its tasks stands and its last move, and
-what the checker is on:
+`feeds/{problem}`, with where each of its tasks stands and its last move, what
+its agents do, and what the checker is on:
 
 ```json
 {
@@ -1987,6 +2035,24 @@ what the checker is on:
       "at": "2026-12-23T19:18:55Z"
     }
   },
+  "agents": {
+    "roadmap-5b0c61fd2a9e7c34": {
+      "holder": "alice",
+      "agent": "client:claude-code:alice",
+      "seat": "own",
+      "doing": "working",
+      "task": "t1",
+      "since": "2026-12-23T19:20:03Z"
+    },
+    "roadmap-e07d4b8f13a2965c": {
+      "holder": "alice",
+      "agent": "client:antigravity:alice",
+      "seat": "own",
+      "doing": "waiting-for-tests",
+      "since": "2026-12-23T19:16:30Z",
+      "until": "2026-12-23T20:16:30Z"
+    }
+  },
   "checking": {
     "task": "t4",
     "for": "card",
@@ -2007,6 +2073,10 @@ what the checker is on:
   has a task wait for its lock is its newest spec, so each new version is a
   move too, by whoever drafted it.
 - **`attention`** lists the reasons it needs a person, if it does.
+- **`agents`** are the problem's agents by their `id`, each with
+  [what it does](#where-each-agent-is). What it did last, and when it was last at
+  the desk, is in the status feed alone: here that would be a change every few
+  minutes for each agent that waits.
 - **`checking`** is what the checker is on right now, if it is on anything
   for these tasks: `for` which one's `card` or `hand-in`, and `since` when. A
   card takes several runs, one of the spec's tests on the branch and then one
@@ -2027,7 +2097,8 @@ says nothing that the status feed doesn't tell all of them, so it never names
 a hand-in or a verdict. For a task's title, its attempts and why it needs a
 person, a screen asks the status feed once, and again when the task moves.
 
-In a terminal, `-follow` goes on after the table with each move as it happens:
+In a terminal, `-follow` goes on after the table with each move as it happens,
+and with what each agent starts on or stops, unless a task's move says so:
 
 ```console
 $ flyerbase desk tasks -problem roadmap -follow
@@ -2039,18 +2110,20 @@ Following its tasks. Stop with Ctrl-C.
 14:44:12  t2  verified (was being checked), by the checker
 14:52:40  t2  merged (was verified)
 14:55:06  t3  waiting for a lock; needs a person: lock-waiting
+14:56:10  antigravity (own) attacks the tests of t4
 ```
 
 With `-json` it prints the feed instead, at first and after each change, one
 to a line.
 
 The desk writes it after each move of its own: a task handed out, given back,
-handed in or added, a lock, an attack. The checker does after a card, a
-verdict, a merge, a revert or a conflict. Neither waits for it before it
+handed in or added, a lock, an attack, and an agent that starts on something or
+stops. The checker does after a card, a verdict, a merge, a revert or a
+conflict. Neither waits for it before it
 answers, and a feed that can't be written doesn't undo the move. The desk's
 sweep, once a minute, brings every live feed up to date, with what a failed
 write missed and with what moved without either of them, such as a task its
-owner closed. Each write names the version it read, so two at once can't undo
+owner closed or an agent that has gone quiet. Each write names the version it read, so two at once can't undo
 each other.
 
 The checker writes `checking` as it starts on something and before each run,

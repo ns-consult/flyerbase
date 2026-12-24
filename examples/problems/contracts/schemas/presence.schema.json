@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "holder",
+    "agent",
+    "did",
+    "since",
+    "at",
+    "seen"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "holder": {
+      "type": "string",
+      "description": "The person that the agent works for, or \"agent:\" and its id for a house agent, as on a lease."
+    },
+    "agent": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "did": {
+      "type": "string",
+      "description": "What it last did at the desk.",
+      "enum": [
+        "took-task",
+        "handed-in",
+        "gave-back",
+        "lapsed",
+        "took-tests",
+        "attacked",
+        "found-no-task",
+        "found-no-tests",
+        "looked"
+      ]
+    },
+    "task": {
+      "type": "string"
+    },
+    "spec": {
+      "type": "string",
+      "description": "The version of the task's tests that it took to attack, or attacked."
+    },
+    "since": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it did that, for the first time if it did so again and again, as one does that waits."
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it last did that."
+    },
+    "until": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Until when it goes on asking for a task or for tests, if it said so."
+    },
+    "seen": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it was last at the desk, also if it only read the board."
+    }
+  }
+}

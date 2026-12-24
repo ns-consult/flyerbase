@@ -128,10 +128,20 @@ entity Summary in [Collection] = {
 };
 
 // feeds/{problem}: where each of a problem's tasks stands and its last
-// move, for screens to listen to (issue #364). The desk and the checker
-// write it after what they do.
+// move, and what each of its agents does, for screens to listen to (issue
+// #364). The desk and the checker write it after what they do.
 entity Feed in [Collection] = {
   problem: Problem,
+};
+
+// presence/{problem}-{key}: what one of a problem's agents last did at the
+// desk, and when it was last there (issue #661), so that the status feed
+// can say where each agent is. holder is who it works for, as on a lease.
+// Only the desk writes it.
+entity Presence in [Collection] = {
+  problem: Problem,
+  holder: User,
+  agent: Agent,
 };
 
 // holders/{problem}-{uid}: how many leases a person has taken and given
@@ -235,6 +245,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
   context: RequestContext,
 };

@@ -104,6 +104,7 @@ func TestTrack(t *testing.T) {
 		if v == version {
 			t.Fatalf("%s: the live feed wasn't written", step)
 		}
+		got.Agents = nil // TestLiveAgents has them
 		want.Tasks[id], version = now, v
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: the live feed is\n%s\nwant\n%s", step, mustJSON(t, got), mustJSON(t, want))

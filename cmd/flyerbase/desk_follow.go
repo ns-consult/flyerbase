@@ -18,8 +18,8 @@ import (
 
 // follow prints each move of a problem's tasks as the desk's live feed has
 // it, from where st, just printed, says they stand, until ctx ends, and what
-// the checker starts on. With asJSON it prints the whole feed at first and
-// after each change, one to a line.
+// the agents and the checker start on. With asJSON it prints the whole feed at
+// first and after each change, one to a line.
 func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st desk.Status, asJSON bool) error {
 	if st.Live == "" {
 		return errors.New("this desk has no live feed to follow: its operator turns it on with flyerbase-desk -realtime")
@@ -41,7 +41,10 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 		}
 		shown[ts.Task] = t
 	}
-	checking := st.Checking
+	agents, checking := desk.FeedAgents(st.Agents), st.Checking
+	if agents == nil {
+		agents = map[string]desk.FeedAgent{}
+	}
 	for first := true; ; first = false {
 		v, err := l.Next(ctx)
 		if ctx.Err() != nil {
@@ -67,6 +70,9 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 			since = st.At // the feed trails the desk a little, so it may still say what came before
 		}
 		if err := d.printMoves(shown, f, since); err != nil {
+			return err
+		}
+		if err := d.printAgents(agents, f, since); err != nil {
 			return err
 		}
 		if c := f.Checking; c != nil && (checking == nil || !c.Since.Equal(checking.Since)) {

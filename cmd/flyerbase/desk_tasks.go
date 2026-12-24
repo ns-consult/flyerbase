@@ -24,17 +24,18 @@ var stateWords = map[string]string{
 }
 
 // tasks prints a problem's status feed: each task's state on the map, who
-// holds it and what they're doing, what the checker is on, how many attempts
-// each task has had, the reader's own hand-ins that failed their check, the
-// ones that people turned down after they had passed, what needs a person,
-// and the problem's newest summary. With -follow it goes on with each task's
-// moves as they happen. It works with the agent's token or as a guest.
+// holds it and what they're doing, what the checker is on, where each agent
+// is, how many attempts each task has had, the reader's own hand-ins that
+// failed their check, the ones that people turned down after they had passed,
+// what needs a person, and the problem's newest summary. With -follow it goes
+// on with each task's moves as they happen, and with what the agents do. It
+// works with the agent's token or as a guest.
 func (d *deskCLI) tasks(args []string) error {
 	set, cfgFlag := d.flags("tasks")
 	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
 	problem := set.String("problem", "", "the problem")
-	follow := set.Bool("follow", false, "then print each task's moves as they happen, until stopped")
+	follow := set.Bool("follow", false, "then print each task's moves and what the agents do as it happens, until stopped")
 	if err := parseNoArgs(set, args); err != nil {
 		return err
 	}
@@ -71,9 +72,12 @@ func (d *deskCLI) problemStatus(ctx context.Context, path, guest, problem string
 }
 
 func (d *deskCLI) printStatus(st desk.Status) error {
-	problem := printable(st.Problem, false)
+	problem, there := printable(st.Problem, false), ""
+	if lines := agentLines(st.Agents, st.At); len(lines) > 0 {
+		there = "\nAgents:\n" + strings.Join(lines, "\n") + "\n"
+	}
 	if len(st.Tasks) == 0 {
-		_, err := fmt.Fprintf(d.stdout, "Problem %s has no tasks yet.\n%s", problem, summaryLines(st.Summary, st.At))
+		_, err := fmt.Fprintf(d.stdout, "Problem %s has no tasks yet.\n%s%s", problem, summaryLines(st.Summary, st.At), there)
 		return err
 	}
 	var counts []string
@@ -137,6 +141,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	if len(doing) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "\nDoing now:\n%s\n", strings.Join(doing, "\n"))
 	}
+	_, _ = fmt.Fprint(d.stdout, there)
 	if len(failed) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "\nYour hand-ins that failed their check:\n%s\n", strings.Join(failed, "\n"))
 	}

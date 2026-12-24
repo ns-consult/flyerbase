@@ -1,0 +1,12 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: presence }
+spec:
+  owner: problems
+  schema: { ref: schemas/presence.schema.json, compatibility: backward }
+  storage:
+    collection: presence
+    entityType: Presence
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/presence.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

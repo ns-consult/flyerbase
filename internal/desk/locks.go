@@ -367,6 +367,9 @@ type board struct {
 	locks   []dataapi.Doc            // the locks themselves
 	bad     []error                  // cards that don't hold together
 	joinURL string                   // the desk's join.txt
+	// attackers are the agents on a spec's tests right now, by its id. Only
+	// the status feed fills them in.
+	attackers map[string][]presence
 }
 
 // board lists a problem's tasks, specs, cards, locks and attacks with the
