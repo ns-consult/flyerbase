@@ -1,10 +1,11 @@
 // Command flyerbase-check-exec is the check executor in a checker sandbox
 // pod (issue #345; docs/problems.md, "The platform's checker"). It answers
-// POST /v1/check from flyerbase-checker -runner sandbox, checks one
-// hand-in at a time in a fresh directory under -dir with the image's git
-// and go, and answers with the verdict, or with the hidden tests' report
-// in the holdout phase. The pod is the isolation boundary: it has no
-// network and no credentials, and it is discarded after one check.
+// POST /v1/check from flyerbase-checker -runner sandbox, runs one phase of a
+// check at a time in a fresh directory under -dir with the image's git and
+// go, and answers with what it found: the gates' verdict, the report of the
+// second run or of the hidden tests, or a spec's card. The pod is the
+// isolation boundary: it has no network and no credentials, and it is
+// discarded after one phase.
 package main
 
 import (

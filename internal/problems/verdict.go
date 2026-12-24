@@ -1,6 +1,9 @@
 package problems
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Gate names, in the order a check runs them.
 const (
@@ -111,6 +114,11 @@ type Runner struct {
 	Go string `json:"go,omitempty"`
 	// Image is the spec's pinned image; a local run doesn't use it.
 	Image string `json:"image,omitempty"`
+}
+
+// has reports whether the verdict has a gate, passed or not.
+func (v *Verdict) has(gate string) bool {
+	return slices.ContainsFunc(v.Gates, func(g Gate) bool { return g.Name == gate })
 }
 
 func (v *Verdict) add(g Gate) {

@@ -23,12 +23,12 @@ func (p imagePods) Claim(context.Context, time.Duration) (string, func(), error)
 // TestCheckerImage checks hand-ins in the checker image (deploy/checker),
 // with the image's Go and git, a read-only root and no network:
 // hack/checker-image-smoke.sh starts the image and runs this test against
-// it. The gates, the hidden tests and a spec check come out as the local
-// runner's do.
+// it. The gates, the second run, the hidden tests and a spec check come out
+// as the local runner's do.
 func TestCheckerImage(t *testing.T) {
 	url := imageURL(t)
 	ctx := context.Background()
-	for _, pull := range []string{rightDouble, fakeDouble, wrongDouble} {
+	for _, pull := range []string{rightDouble, fakeDouble, wrongDouble, forgedDouble} {
 		j := sandboxJob(t, pull, true)
 		local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.Run(ctx, j)
 		if err != nil {

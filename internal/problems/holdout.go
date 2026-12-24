@@ -269,28 +269,17 @@ func (c Checker) Holdout(ctx context.Context, in Input) (*HoldoutReport, error) 
 	if err := in.Spec.holds(*in.Holdout); err != nil {
 		return nil, err
 	}
-	locked, _, err := in.Spec.lockedFiles()
-	if err != nil {
-		return nil, err
-	}
 	hidden, err := in.Holdout.files()
 	if err != nil {
 		return nil, err
 	}
-	tmp, err := os.MkdirTemp(c.TempDir, "flyerbase-holdout-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-	genv, err := c.goEnv(ctx, tmp)
-	if err != nil {
-		return nil, err
-	}
-	r, err := c.Resolve(ctx, in)
-	if err != nil {
-		return nil, err
-	}
-	return c.hiddenRun(ctx, in, firstOf(in.Repo, "."), r.Base, r.Patch, tmp, genv, locked, hidden)
+	var report *HoldoutReport
+	err = c.apart(ctx, in, func(r Resolved, tmp string, genv goEnvVars, locked [][]byte) error {
+		var err error
+		report, err = c.hiddenRun(ctx, in, firstOf(in.Repo, "."), r.Base, r.Patch, tmp, genv, locked, hidden)
+		return err
+	})
+	return report, err
 }
 
 // AddHoldout adds the report of hidden tests that ran apart from the other
@@ -308,6 +297,8 @@ func (v *Verdict) AddHoldout(r *HoldoutReport) error {
 		return errors.New("the verdict's hidden tests ran already")
 	case !v.Passed:
 		return errors.New("the hand-in failed a gate, so its hidden tests mustn't run")
+	case !v.has(GateRerun):
+		return errors.New("the hand-in's tests have to run a second time before its hidden tests do")
 	case r.Holdout != v.Holdout.SHA256:
 		return fmt.Errorf("the report is for holdout %.12s, not %.12s", r.Holdout, v.Holdout.SHA256)
 	case r.Task != v.Task || r.Problem != v.Problem || r.Spec != v.Spec.SHA256 || r.Patch != v.Patch.SHA256 || r.Base != v.Base:

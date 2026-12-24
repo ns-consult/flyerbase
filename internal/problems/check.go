@@ -62,6 +62,11 @@ type Input struct {
 	// hidden tests run in a fresh checkout once every other gate passed,
 	// and only HoldoutReport says which ran and how.
 	Holdout *LoadedHoldout
+	// RerunApart leaves the rerun gate out, for Rerun to run it where the
+	// hand-in's code hasn't run yet. The verdict of a hand-in that passed
+	// the other gates then waits for AddRerun. The hidden tests come after
+	// it, so they run apart too.
+	RerunApart bool
 }
 
 // Check runs the gates in order and returns the verdict. An error means
@@ -99,6 +104,9 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	v.Spec = SpecDigest{SHA256: in.Spec.SHA256, Tests: digests}
 	var hidden [][]byte
 	if in.Holdout != nil {
+		if in.RerunApart {
+			return nil, errors.New("the hidden tests run after the second run, so not in a check that leaves that out")
+		}
 		if err := in.Spec.holds(*in.Holdout); err != nil {
 			return nil, err
 		}
@@ -217,10 +225,12 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 
 	// Gate 6: the results were the tests' own. It takes a second run, so
 	// only a hand-in that passed everything else gets one.
-	if v.Passed {
-		if err := c.rerun(ctx, in, v, repo, patch, tmp, genv, locked); err != nil {
+	if v.Passed && !in.RerunApart {
+		r, err := c.secondRun(ctx, in, v.Base, patch, tmp, genv, locked)
+		if err != nil {
 			return nil, err
 		}
+		v.setRerun(r)
 	}
 
 	// Gate 7: the hidden tests pass too. They run only for a hand-in that
