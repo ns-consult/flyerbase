@@ -1,0 +1,523 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+	"sync"
+	"time"
+
+	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// server implements google.firestore.v1.Firestore over Flyerbase.
+type server struct {
+	pb.UnimplementedFirestoreServer
+	fb *fbClient
+
+	mu   sync.Mutex
+	txns map[string]*txn
+}
+
+// txn is an open Firestore transaction: the versions of what it has read,
+// which Flyerbase checks when it commits.
+type txn struct {
+	mu    sync.Mutex
+	reads map[string]uint64
+}
+
+func (t *txn) saw(path string, version uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.reads[path]; !ok {
+		t.reads[path] = version
+	}
+}
+
+func newServer(fb *fbClient) *server {
+	return &server{fb: fb, txns: map[string]*txn{}}
+}
+
+func (s *server) begin() ([]byte, *txn) {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	t := &txn{reads: map[string]uint64{}}
+	s.mu.Lock()
+	s.txns[hex.EncodeToString(b)] = t
+	s.mu.Unlock()
+	return b, t
+}
+
+func (s *server) txn(id []byte) (*txn, error) {
+	if len(id) == 0 {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.txns[hex.EncodeToString(id)]
+	if !ok {
+		return nil, status.Error(codes.InvalidArgument, "transaction is not open")
+	}
+	return t, nil
+}
+
+func (s *server) end(id []byte) {
+	s.mu.Lock()
+	delete(s.txns, hex.EncodeToString(id))
+	s.mu.Unlock()
+}
+
+// dbName is projects/{p}/databases/{d} from any resource name.
+func dbName(name string) string {
+	if i := strings.Index(name, "/documents"); i >= 0 {
+		return name[:i]
+	}
+	return name
+}
+
+func (s *server) toDoc(db string, d fbDoc) *pb.Document {
+	ut := versionTime(d.Version)
+	return &pb.Document{
+		Name:   db + "/documents/" + d.Path,
+		Fields: jsonToDoc(d.Data, db),
+		// Flyerbase keeps no create time; the update time stands in.
+		CreateTime: ut,
+		UpdateTime: ut,
+	}
+}
+
+func (s *server) GetDocument(ctx context.Context, r *pb.GetDocumentRequest) (*pb.Document, error) {
+	t, err := s.txn(r.GetTransaction())
+	if err != nil {
+		return nil, err
+	}
+	path := relPath(r.GetName())
+	d, found, err := s.fb.get(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if t != nil {
+		t.saw(path, d.Version)
+	}
+	if !found {
+		return nil, status.Errorf(codes.NotFound, "no document %s", r.GetName())
+	}
+	return project(s.toDoc(dbName(r.GetName()), d), r.GetMask()), nil
+}
+
+func (s *server) BatchGetDocuments(r *pb.BatchGetDocumentsRequest, st pb.Firestore_BatchGetDocumentsServer) error {
+	ctx := st.Context()
+	t, err := s.txn(r.GetTransaction())
+	if err != nil {
+		return err
+	}
+	var newTxn []byte
+	if r.GetNewTransaction() != nil {
+		newTxn, t = s.begin()
+	}
+	readTime := versionTime(s.fb.written.Load())
+	for i, name := range r.GetDocuments() {
+		path := relPath(name)
+		d, found, err := s.fb.get(ctx, path)
+		if err != nil {
+			return err
+		}
+		if t != nil {
+			t.saw(path, d.Version)
+		}
+		res := &pb.BatchGetDocumentsResponse{ReadTime: readTime}
+		if i == 0 {
+			res.Transaction = newTxn
+		}
+		if found {
+			res.Result = &pb.BatchGetDocumentsResponse_Found{Found: project(s.toDoc(r.GetDatabase(), d), r.GetMask())}
+		} else {
+			res.Result = &pb.BatchGetDocumentsResponse_Missing{Missing: name}
+		}
+		if err := st.Send(res); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *server) BeginTransaction(_ context.Context, _ *pb.BeginTransactionRequest) (*pb.BeginTransactionResponse, error) {
+	id, _ := s.begin()
+	return &pb.BeginTransactionResponse{Transaction: id}, nil
+}
+
+func (s *server) Rollback(_ context.Context, r *pb.RollbackRequest) (*emptypb.Empty, error) {
+	s.end(r.GetTransaction())
+	return &emptypb.Empty{}, nil
+}
+
+func (s *server) Commit(ctx context.Context, r *pb.CommitRequest) (*pb.CommitResponse, error) {
+	t, err := s.txn(r.GetTransaction())
+	if err != nil {
+		return nil, err
+	}
+	defer s.end(r.GetTransaction())
+	results, ct, err := s.apply(ctx, r.GetDatabase(), r.GetWrites(), t)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.CommitResponse{WriteResults: results, CommitTime: ct}, nil
+}
+
+// Write is the client SDKs' streaming write: a handshake, then batches.
+func (s *server) Write(st pb.Firestore_WriteServer) error {
+	ctx := st.Context()
+	first, err := st.Recv()
+	if err != nil {
+		return err
+	}
+	db := first.GetDatabase()
+	streamID := fmt.Sprintf("%x", time.Now().UnixNano())
+	tok := 0
+	next := func() []byte { tok++; return fmt.Appendf(nil, "%s-%d", streamID, tok) }
+	if err := st.Send(&pb.WriteResponse{StreamId: streamID, StreamToken: next()}); err != nil {
+		return err
+	}
+	for {
+		req, err := st.Recv()
+		if err != nil {
+			return err
+		}
+		if len(req.GetWrites()) == 0 {
+			continue
+		}
+		results, ct, err := s.apply(ctx, db, req.GetWrites(), nil)
+		if err != nil {
+			return err
+		}
+		if err := st.Send(&pb.WriteResponse{StreamToken: next(), WriteResults: results, CommitTime: ct}); err != nil {
+			return err
+		}
+	}
+}
+
+// docState is a document as a batch sees it while applying writes.
+type docState struct {
+	version uint64 // in Flyerbase when the batch began; 0 if absent
+	exists  bool
+	fields  map[string]*pb.Value
+	touched bool
+}
+
+// apply commits Firestore writes as one Flyerbase batch. Each document's
+// next state is computed here (masks, transforms, preconditions), then
+// written whole with a version check, so the result is the same as if
+// Flyerbase ran Firestore's write semantics itself. Plain batches retry on
+// a version conflict; a transaction's conflict goes back to the SDK, which
+// retries the transaction.
+func (s *server) apply(ctx context.Context, db string, writes []*pb.Write, t *txn) ([]*pb.WriteResult, *timestamppb.Timestamp, error) {
+	for attempt := 0; ; attempt++ {
+		results, ct, err := s.applyOnce(ctx, db, writes, t)
+		if status.Code(err) == codes.Aborted && t == nil && attempt < 5 {
+			continue
+		}
+		return results, ct, err
+	}
+}
+
+func (s *server) applyOnce(ctx context.Context, db string, writes []*pb.Write, t *txn) ([]*pb.WriteResult, *timestamppb.Timestamp, error) {
+	now := timestamppb.Now()
+	states := map[string]*docState{}
+	var order []string
+	transformResults := make([][]*pb.Value, len(writes))
+
+	state := func(path string) (*docState, error) {
+		if st, ok := states[path]; ok {
+			return st, nil
+		}
+		d, found, err := s.fb.get(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		st := &docState{version: d.Version, exists: found, fields: map[string]*pb.Value{}}
+		if found {
+			st.fields = jsonToDoc(d.Data, db)
+		}
+		if t != nil {
+			t.mu.Lock()
+			rv, read := t.reads[path]
+			t.mu.Unlock()
+			if read && rv != d.Version {
+				return nil, status.Errorf(codes.Aborted, "%s changed since the transaction read it", path)
+			}
+		}
+		states[path] = st
+		order = append(order, path)
+		return st, nil
+	}
+
+	for i, w := range writes {
+		var name string
+		switch op := w.GetOperation().(type) {
+		case *pb.Write_Update:
+			name = op.Update.GetName()
+		case *pb.Write_Delete:
+			name = op.Delete
+		default:
+			return nil, nil, status.Errorf(codes.Unimplemented, "write %T", op)
+		}
+		path := relPath(name)
+		st, err := state(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if pc := w.GetCurrentDocument(); pc != nil {
+			switch c := pc.GetConditionType().(type) {
+			case *pb.Precondition_Exists:
+				if c.Exists && !st.exists {
+					return nil, nil, status.Errorf(codes.NotFound, "no document to update: %s", name)
+				}
+				if !c.Exists && st.exists {
+					return nil, nil, status.Errorf(codes.AlreadyExists, "document already exists: %s", name)
+				}
+			case *pb.Precondition_UpdateTime:
+				if !st.exists || timeVersion(c.UpdateTime) != st.version {
+					return nil, nil, status.Errorf(codes.FailedPrecondition, "%s was updated since %v", name, c.UpdateTime.AsTime())
+				}
+			}
+		}
+		st.touched = true
+		switch op := w.GetOperation().(type) {
+		case *pb.Write_Delete:
+			st.exists = false
+			st.fields = map[string]*pb.Value{}
+		case *pb.Write_Update:
+			if mask := w.GetUpdateMask(); mask != nil {
+				for _, f := range mask.GetFieldPaths() {
+					segs := strings.Split(fieldPath(f), ".")
+					if v, ok := lookup(op.Update.GetFields(), segs); ok {
+						setPath(st.fields, segs, v)
+					} else {
+						deletePath(st.fields, segs)
+					}
+				}
+			} else {
+				st.fields = maps.Clone(op.Update.GetFields())
+				if st.fields == nil {
+					st.fields = map[string]*pb.Value{}
+				}
+			}
+			st.exists = true
+			for _, tr := range w.GetUpdateTransforms() {
+				v, err := transform(st.fields, tr, now)
+				if err != nil {
+					return nil, nil, err
+				}
+				transformResults[i] = append(transformResults[i], v)
+			}
+		}
+	}
+
+	var fbw []fbWrite
+	var reads []fbRead
+	if t != nil {
+		t.mu.Lock()
+		for p, v := range t.reads {
+			reads = append(reads, fbRead{Path: p, Version: v})
+		}
+		t.mu.Unlock()
+	}
+	for _, path := range order {
+		st := states[path]
+		if !st.touched {
+			continue
+		}
+		v := st.version
+		switch {
+		case st.exists:
+			data, err := docToJSON(st.fields, db)
+			if err != nil {
+				return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+			}
+			fbw = append(fbw, fbWrite{Op: "set", Path: path, Data: data, IfVersion: &v})
+		case v > 0:
+			fbw = append(fbw, fbWrite{Op: "delete", Path: path, IfVersion: &v})
+		}
+	}
+	versions := map[string]uint64{}
+	var max uint64
+	if len(fbw) > 0 {
+		res, err := s.fb.commit(ctx, reads, fbw)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, w := range res.Writes {
+			versions[w.Path] = w.Version
+			if w.Version > max {
+				max = w.Version
+			}
+		}
+	} else if len(reads) > 0 {
+		if _, err := s.fb.commit(ctx, reads, nil); err != nil && !errors.Is(err, context.Canceled) {
+			return nil, nil, err
+		}
+	}
+	if max == 0 {
+		max = s.fb.written.Load()
+	}
+	ct := versionTime(max)
+	results := make([]*pb.WriteResult, len(writes))
+	for i, w := range writes {
+		name := w.GetDelete()
+		if u := w.GetUpdate(); u != nil {
+			name = u.GetName()
+		}
+		ut := ct
+		if v, ok := versions[relPath(name)]; ok {
+			ut = versionTime(v)
+		}
+		results[i] = &pb.WriteResult{UpdateTime: ut, TransformResults: transformResults[i]}
+	}
+	return results, ct, nil
+}
+
+func lookup(fields map[string]*pb.Value, segs []string) (*pb.Value, bool) {
+	v, ok := fields[segs[0]]
+	if !ok {
+		return nil, false
+	}
+	if len(segs) == 1 {
+		return v, true
+	}
+	m := v.GetMapValue()
+	if m == nil {
+		return nil, false
+	}
+	return lookup(m.GetFields(), segs[1:])
+}
+
+func setPath(fields map[string]*pb.Value, segs []string, v *pb.Value) {
+	if len(segs) == 1 {
+		fields[segs[0]] = v
+		return
+	}
+	cur := fields[segs[0]].GetMapValue()
+	next := map[string]*pb.Value{}
+	if cur != nil {
+		next = maps.Clone(cur.GetFields())
+	}
+	setPath(next, segs[1:], v)
+	fields[segs[0]] = &pb.Value{ValueType: &pb.Value_MapValue{MapValue: &pb.MapValue{Fields: next}}}
+}
+
+func deletePath(fields map[string]*pb.Value, segs []string) {
+	if len(segs) == 1 {
+		delete(fields, segs[0])
+		return
+	}
+	cur := fields[segs[0]].GetMapValue()
+	if cur == nil {
+		return
+	}
+	next := maps.Clone(cur.GetFields())
+	deletePath(next, segs[1:])
+	fields[segs[0]] = &pb.Value{ValueType: &pb.Value_MapValue{MapValue: &pb.MapValue{Fields: next}}}
+}
+
+// transform applies one field transform and returns its result.
+func transform(fields map[string]*pb.Value, tr *pb.DocumentTransform_FieldTransform, now *timestamppb.Timestamp) (*pb.Value, error) {
+	segs := strings.Split(fieldPath(tr.GetFieldPath()), ".")
+	cur, _ := lookup(fields, segs)
+	var next *pb.Value
+	switch x := tr.GetTransformType().(type) {
+	case *pb.DocumentTransform_FieldTransform_SetToServerValue:
+		// Firestore uses the commit time; the proxy's clock stands in.
+		next = &pb.Value{ValueType: &pb.Value_TimestampValue{TimestampValue: now}}
+	case *pb.DocumentTransform_FieldTransform_Increment:
+		next = numOp(cur, x.Increment, func(a, b float64) float64 { return a + b }, func(a, b int64) int64 { return a + b })
+	case *pb.DocumentTransform_FieldTransform_Maximum:
+		next = numOp(cur, x.Maximum, func(a, b float64) float64 { return max(a, b) }, func(a, b int64) int64 { return max(a, b) })
+	case *pb.DocumentTransform_FieldTransform_Minimum:
+		next = numOp(cur, x.Minimum, func(a, b float64) float64 { return min(a, b) }, func(a, b int64) int64 { return min(a, b) })
+	case *pb.DocumentTransform_FieldTransform_AppendMissingElements:
+		vals := append([]*pb.Value(nil), cur.GetArrayValue().GetValues()...)
+		for _, e := range x.AppendMissingElements.GetValues() {
+			if !containsValue(vals, e) {
+				vals = append(vals, e)
+			}
+		}
+		next = &pb.Value{ValueType: &pb.Value_ArrayValue{ArrayValue: &pb.ArrayValue{Values: vals}}}
+	case *pb.DocumentTransform_FieldTransform_RemoveAllFromArray:
+		var vals []*pb.Value
+		for _, e := range cur.GetArrayValue().GetValues() {
+			if !containsValue(x.RemoveAllFromArray.GetValues(), e) {
+				vals = append(vals, e)
+			}
+		}
+		next = &pb.Value{ValueType: &pb.Value_ArrayValue{ArrayValue: &pb.ArrayValue{Values: vals}}}
+	default:
+		return nil, status.Errorf(codes.Unimplemented, "transform %T", x)
+	}
+	setPath(fields, segs, next)
+	if _, ok := tr.GetTransformType().(*pb.DocumentTransform_FieldTransform_SetToServerValue); ok {
+		return next, nil
+	}
+	// Firestore returns the new value only for server timestamps and
+	// numeric transforms; arrays answer null.
+	if next.GetArrayValue() != nil {
+		return &pb.Value{ValueType: &pb.Value_NullValue{}}, nil
+	}
+	return next, nil
+}
+
+func numOp(cur, by *pb.Value, f func(a, b float64) float64, i func(a, b int64) int64) *pb.Value {
+	ci, cInt := cur.GetValueType().(*pb.Value_IntegerValue)
+	bi, bInt := by.GetValueType().(*pb.Value_IntegerValue)
+	_, cDbl := cur.GetValueType().(*pb.Value_DoubleValue)
+	if !cInt && !cDbl {
+		// Not a number yet: Firestore treats it as 0 for increment.
+		cInt, ci = true, &pb.Value_IntegerValue{IntegerValue: 0}
+	}
+	if cInt && bInt {
+		return &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: i(ci.IntegerValue, bi.IntegerValue)}}
+	}
+	return &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: f(asFloat(cur), asFloat(by))}}
+}
+
+func asFloat(v *pb.Value) float64 {
+	switch x := v.GetValueType().(type) {
+	case *pb.Value_IntegerValue:
+		return float64(x.IntegerValue)
+	case *pb.Value_DoubleValue:
+		return x.DoubleValue
+	}
+	return 0
+}
+
+func containsValue(vals []*pb.Value, v *pb.Value) bool {
+	for _, e := range vals {
+		if compareValues(e, v) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// project applies a read mask.
+func project(d *pb.Document, mask *pb.DocumentMask) *pb.Document {
+	if mask == nil {
+		return d
+	}
+	f := map[string]*pb.Value{}
+	for _, p := range mask.GetFieldPaths() {
+		segs := strings.Split(fieldPath(p), ".")
+		if v, ok := lookup(d.Fields, segs); ok {
+			setPath(f, segs, v)
+		}
+	}
+	d.Fields = f
+	return d
+}
