@@ -11,9 +11,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=/dev/null
 source "$ROOT/deploy/dev/versions.env"
+# shellcheck source=hack/conform.sh
+source "$ROOT/hack/conform.sh"
 KUBECONFORM_VERSION=v0.7.0
 WORK="${EDGE_CHECK_DIR:-$ROOT/.dev/edge-check}"
-mkdir -p "$WORK/schemas"
+mkdir -p "$WORK/schemas" "$WORK/cache"
 cd "$WORK"
 
 fetch() { curl -fsSL --retry 3 "$@"; }
@@ -23,8 +25,10 @@ if [ ! -x "egctl-$ENVOY_GATEWAY_VERSION" ]; then
   fetch "$eg/egctl_${ENVOY_GATEWAY_VERSION}_linux_amd64.tar.gz" | tar xz
   mv bin/linux/amd64/egctl "egctl-$ENVOY_GATEWAY_VERSION" && rm -rf bin
 fi
-if [ ! -x kubeconform ]; then
-  fetch "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" | tar xz kubeconform
+kubeconform="./kubeconform-$KUBECONFORM_VERSION"
+if [ ! -x "$kubeconform" ]; then
+  fetch "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" | tar xzO kubeconform > "$kubeconform"
+  chmod +x "$kubeconform"
 fi
 
 # CRD schemas, with unknown fields rejected.
@@ -51,20 +55,9 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 PY
 
 mapfile -t files < <(find "$ROOT/deploy/gateway" "$ROOT/deploy/dev/envoyproxy.yaml" "$ROOT/deploy/dev/seaweedfs.yaml" -name '*.yaml' ! -name kustomization.yaml | sort)
-# Only the core kinds' schemas come over the network, from a server that turns a busy
-# runner down now and then. What came is kept, and the rest is asked for again.
-mkdir -p cache
-for pause in 5 20 60 ""; do
-  rc=0
-  ./kubeconform -strict -summary -cache cache \
-    -schema-location 'schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -schema-location default \
-    "${files[@]}" > conform.log || rc=$?
-  if [ "$rc" = 0 ] || [ -z "$pause" ] || ! grep -q 'failed downloading schema' conform.log; then break; fi
-  echo "a schema didn't come, trying again in $pause seconds"
-  sleep "$pause"
-done
-cat conform.log
-[ "$rc" = 0 ]
+conform "$kubeconform" -strict -summary -cache cache \
+  -schema-location 'schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -schema-location default \
+  "${files[@]}"
 
 # Offline translation of the base plus the example env, with stand-in
 # Services. The offline translator does not see namespace labels, so the
