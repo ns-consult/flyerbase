@@ -99,12 +99,12 @@ func TestCompose(t *testing.T) {
 		}
 	}
 
-	// Of fakes that say as much, those of earlier versions go first.
+	// Those of earlier versions are the checker's to run.
 	tried := attempts(8, 10)
 	for i := range 3 {
 		tried[i].earlier = true
 	}
-	if in, err := (&Assistant{}).compose(r, spec, tried, nil, talk); err != nil || len(in.Fakes) != problems.MaxAttackFakes || in.Fakes[3].Name != "f2" ||
+	if in, err := (&Assistant{}).compose(r, spec, tried, nil, talk); err != nil || len(in.Fakes) != 5 || in.Fakes[0].Name != "f7" || in.Fakes[1].Name != "f3" ||
 		!strings.HasPrefix(in.Note, "gemini-3.8-flash wrote 5 fakes in 2 answers, ") {
 		t.Errorf("with earlier fakes: %+v, %v", in, err)
 	}

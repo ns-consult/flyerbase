@@ -100,12 +100,12 @@ func TestDeskReview(t *testing.T) {
 		t.Fatalf("wrote outside the directory: %v", err)
 	}
 
-	// The fakes that a new version has to catch go to files too.
+	// The fakes that a new version has to catch go to files too, to read.
 	again := filepath.Join(t.TempDir(), "again")
 	out = w.must("review", "-problem", "again", "-dir", again)
 	stub := filepath.Join(again, "fakes", "stub.diff")
-	for _, want := range []string{"\nStart with the 2 in " + filepath.Join(again, "fakes") + ": earlier versions of the spec didn't catch them.\n",
-		"\n  flyerbase desk attack -problem again -spec s-t2 -fake stub:stub=" + stub + " -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
+	for _, want := range []string{"\nThe 2 fakes in " + filepath.Join(again, "fakes") + " got past earlier versions of the spec. The checker tries them again by itself, so write others.\n",
+		"\n  flyerbase desk attack -problem again -spec s-t2 -fake stub:stub=stub.diff -flag 'TEST | WHY | FIX' -risk low -why WHY -config '" + w.config + "'\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("a review with earlier fakes lacks %q:\n%s", want, out)
 		}

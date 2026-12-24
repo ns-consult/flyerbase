@@ -13,8 +13,9 @@
 //
 // The worker writes the lock cards too (issue #344): once a lock
 // assistant has attacked a spec that waits for its lock, it runs the spec
-// check with every attack on the spec through a SpecRunner, and records
-// the card as the checker, the one principal the rules let write cards.
+// check with every attack on the spec, and the fakes that earlier versions
+// let through, through a SpecRunner, and records the card as the checker,
+// the one principal the rules let write cards.
 //
 // And it marks a task done once the pull request of a hand-in that passed
 // has merged into the branch, so nobody has to (issue #347), and takes the
@@ -223,10 +224,11 @@ func (w *Worker) Run(ctx context.Context, every time.Duration) {
 // returns how many it wrote. A spec waits for its card while a lock
 // assistant's attack on it isn't on its newest card
 // (desk.Desk.WaitingForCards); the spec check runs with every attack on
-// it, on the head of the branch, against which its hand-ins will be
-// checked. A spec whose check couldn't run is logged and tried again
-// later, as a hand-in is; the error is the first problem that couldn't be
-// read at all. One that stops waiting for its card gets none.
+// it, and the fakes that earlier versions of it let through, on the head
+// of the branch, against which its hand-ins will be checked. A spec whose
+// check couldn't run is logged and tried again later, as a hand-in is; the
+// error is the first problem that couldn't be read at all. One that stops
+// waiting for its card gets none.
 func (w *Worker) Cards(ctx context.Context) (int, error) { return w.cards(ctx, func() {}) }
 
 // cards is Cards, and calls after once it is through with a spec, before it
@@ -252,7 +254,7 @@ func (w *Worker) cards(ctx context.Context, after func()) (int, error) {
 				break
 			}
 			cw := waits[i]
-			w.log().InfoContext(ctx, "checking a spec", "spec", cw.Spec.Path, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks))
+			w.log().InfoContext(ctx, "checking a spec", "spec", cw.Spec.Path, "task", str(cw.Spec.Data, "task"), "attacks", len(cw.Attacks), "earlier", len(cw.Earlier))
 			ok, err := w.card(work, p, cw)
 			w.checked(work, p)
 			// One that another attack overtook waits for its next card
@@ -347,12 +349,12 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 	if err != nil {
 		return false, err
 	}
-	card, err := w.specCheck(ctx, problem, cw, SpecJob{Spec: spec, Repo: w.Repo.Dir, Base: base, Attacks: cw.Attacks,
+	card, err := w.specCheck(ctx, problem, cw, SpecJob{Spec: spec, Repo: w.Repo.Dir, Base: base, Fakes: cw.Earlier, Attacks: cw.Attacks,
 		Step: w.says(ctx, problem, task, desk.ForCard)})
 	if err != nil {
 		return false, err
 	}
-	if err := cardFor(card, spec, base, cw.Attacks); err != nil {
+	if err := cardFor(card, spec, base, cw); err != nil {
 		return false, err
 	}
 	p, data, err := desk.CardDoc(*card, id, w.now())
@@ -379,10 +381,10 @@ func (w *Worker) card(ctx context.Context, problem string, cw desk.CardWait) (bo
 	return true, nil
 }
 
-// cardFor checks the runner's card is the spec check of spec on base with
-// every attack. The desk takes a card that misses an attack for no card,
-// so the spec would wait for its card again.
-func cardFor(c *problems.Card, spec problems.Loaded, base string, attacks []problems.AttackRecord) error {
+// cardFor checks the runner's card is the spec check of spec on base that cw
+// waits for. The desk takes a card that misses an attack or a fake of an
+// earlier version for no card, so the spec would wait for its card again.
+func cardFor(c *problems.Card, spec problems.Loaded, base string, cw desk.CardWait) error {
 	switch {
 	case c == nil:
 		return errors.New("the runner returned no card")
@@ -392,9 +394,14 @@ func cardFor(c *problems.Card, spec problems.Loaded, base string, attacks []prob
 	case c.Base != base:
 		return fmt.Errorf("the runner's card is on base %.12s, not %.12s", c.Base, base)
 	}
-	for _, a := range attacks {
+	for _, a := range cw.Attacks {
 		if !slices.ContainsFunc(c.Assistants, func(x problems.AssistantCheck) bool { return x.Attack == a.ID && x.Hash == a.Hash }) {
 			return fmt.Errorf("the runner's card doesn't run attack %s", a.ID)
+		}
+	}
+	for _, f := range cw.Earlier {
+		if !slices.ContainsFunc(c.Fakes, func(x problems.FakeCheck) bool { return x.Patch == sha(string(f.Patch)) }) {
+			return fmt.Errorf("the runner's card doesn't run fake %s of an earlier version", f.Label())
 		}
 	}
 	return nil

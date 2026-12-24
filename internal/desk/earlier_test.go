@@ -2,6 +2,7 @@ package desk
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -34,10 +35,11 @@ func (w *world) fakes(a Assistant, spec string, names ...string) problems.Attack
 	return rec
 }
 
-// ran has the checker write a card, later than those before it, that ran
-// an attack on a version of t2's spec. It says of each of the attack's
-// fakes, in turn, that it passes, is caught, is caught by others' tests
-// only, or is untested.
+// ran has the checker write a card, later than those before it, that ran an
+// attack on a version of t2's spec, and the fakes that earlier versions let
+// through. It says of each of the attack's fakes, in turn, and then of those,
+// that it passes, is caught, is caught by others' tests only, or is untested.
+// The tests catch the rest.
 func (w *world) ran(spec, body string, rec problems.AttackRecord, says ...string) string {
 	w.t.Helper()
 	atk, err := rec.Open()
@@ -45,8 +47,26 @@ func (w *world) ran(spec, body string, rec problems.AttackRecord, says ...string
 		w.t.Fatal(err)
 	}
 	c := covering(testCard("p1", "t2", body, !slices.Contains(says, "passes"), problems.RiskLow), rec)
-	for i, how := range says {
-		f := problems.FakeCheck{Name: atk.Fakes[i].Name, Attack: rec.ID, Patch: sum(atk.Fakes[i].Patch)}
+	for _, f := range atk.Fakes {
+		c.Fakes = append(c.Fakes, problems.FakeCheck{Name: f.Name, Attack: rec.ID, Patch: sum(f.Patch)})
+	}
+	waits, err := (&Desk{Data: as(w.url, checkerClaims)}).WaitingForCards(context.Background(), "p1")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	for _, cw := range waits {
+		if lastSegment(cw.Spec.Path) != spec {
+			continue
+		}
+		for _, f := range cw.Earlier {
+			c.Fakes = append(c.Fakes, problems.FakeCheck{Name: f.Name, Attack: f.Attack, Patch: sum(string(f.Patch))})
+		}
+	}
+	for i := range c.Fakes {
+		f, how := &c.Fakes[i], "caught"
+		if i < len(says) {
+			how = says[i]
+		}
 		switch how {
 		case "caught":
 			f.Caught, f.Gate = true, problems.GateMustPass
@@ -58,7 +78,6 @@ func (w *world) ran(spec, body string, rec problems.AttackRecord, says ...string
 		default:
 			w.t.Fatalf("a fake that is %q", how)
 		}
-		c.Fakes = append(c.Fakes, f)
 	}
 	w.advance(time.Minute)
 	path, _ := w.card(c, spec, w.now())
@@ -76,7 +95,7 @@ func (w *world) version(id string) string {
 // A new version of a spec comes with the fakes it has to catch: those that
 // got past the versions before it, as their newest cards say, and those
 // that no card ran. The newest version's come first, the same change comes
-// once, and there are no more than an attack holds.
+// once, and there are no more than two attacks hold.
 func TestReviewGivesEarlierFakes(t *testing.T) {
 	w := attackWorld(t)
 	review := func(c Client) (Review, error) {
@@ -134,11 +153,27 @@ func TestReviewGivesEarlierFakes(t *testing.T) {
 	last := w.fakes(bobsAssistant, "s-t2c", "x", "y", "z")
 	w.version("s-t2d")
 	x, y, z := fake("x", "x", "", last), fake("y", "y", "", last), fake("z", "z", "", last)
-	wants("s-t2d", x, y, z, again, fresh, newer)
+	wants("s-t2d", x, y, z, again, fresh, newer, others)
 	c := testCard("p1", "t2", specBody("p1", "t2")+"# s-t2c\n", false, problems.RiskLow)
 	c.Fakes = []problems.FakeCheck{{Name: "stub", Attack: "s-t2c-broken", Patch: sum("stub")}}
 	w.card(covering(c, last), "s-t2c", w.now())
 	wants("s-t2d", again, fresh, newer, others)
+
+	var all []FakePatch
+	for _, v := range []struct{ spec, next string }{{"s-t2d", "s-t2e"}, {"s-t2e", "s-t2f"}} {
+		var names []string
+		for i := range problems.MaxAttackFakes {
+			names = append(names, fmt.Sprintf("%s-%d", v.spec, i))
+		}
+		rec := w.fakes(bobsAssistant, v.spec, names...)
+		var its []FakePatch
+		for _, n := range names {
+			its = append(its, fake(n, n, "", rec))
+		}
+		all = append(its, all...)
+		w.version(v.next)
+	}
+	wants("s-t2f", all...)
 }
 
 // The brief shows the fakes that a spec has to catch, up to a size.
@@ -191,17 +226,33 @@ func TestCardSaysWhatBecameOfEarlierFakes(t *testing.T) {
 		t.Errorf("a version that waits for its card: %+v", e)
 	}
 	second := w.ran("s-t2b", body, w.fakes(bobsAssistant, "s-t2b", "again=a", "b", "c", "shut"), "caught", "untested", "others", "passes")
-	of2 := []EarlierFake{{"a", "s-t2", EarlierCaught}, {"b", "s-t2", EarlierUntested}, {"c", "s-t2", EarlierPasses}, {"d", "s-t2", EarlierUntested}}
+	of2 := []EarlierFake{{"a", "s-t2", EarlierCaught}, {"b", "s-t2", EarlierUntested}, {"c", "s-t2", EarlierPasses}, {"d", "s-t2", EarlierCaught}}
 	wants(second, true, of2...)
 
 	// The version in between has no card.
 	w.version("s-t2c")
 	body = w.version("s-t2d")
-	third := w.ran("s-t2d", body, w.fakes(bobsAssistant, "s-t2d", "shut", "c", "a"), "caught", "passes", "passes")
+	rec := w.fakes(bobsAssistant, "s-t2d", "shut", "c", "a")
+	third := w.ran("s-t2d", body, rec, "caught", "passes", "passes", "untested", "passes")
 	wants(third, true, EarlierFake{"c", "s-t2b", EarlierPasses}, EarlierFake{"shut", "s-t2b", EarlierCaught},
-		EarlierFake{"a", "s-t2", EarlierPasses}, EarlierFake{"b", "s-t2", EarlierUntested}, EarlierFake{"d", "s-t2", EarlierUntested})
+		EarlierFake{"a", "s-t2", EarlierPasses}, EarlierFake{"b", "s-t2", EarlierUntested}, EarlierFake{"d", "s-t2", EarlierPasses})
 	wants(second, false, of2...)
 	wants(first, false)
+
+	// One that leaves some of them out is as good as none.
+	c := covering(testCard("p1", "t2", body, true, problems.RiskLow), rec)
+	for _, n := range []string{"shut", "c", "a", "d"} {
+		c.Fakes = append(c.Fakes, problems.FakeCheck{Name: n, Attack: rec.ID, Patch: sum(patchOf(n)), Caught: true, Gate: problems.GateMustPass})
+	}
+	w.advance(time.Minute)
+	path, data := w.card(c, "s-t2d", w.now())
+	if e := entry(w.queue(asBob, "bob"), "t2"); e.State != CardUnchecked || e.Attacks != 1 || w.waiting() != "s-t2d:"+rec.ID {
+		t.Errorf("a card that leaves b out: %+v, and %q waits", e, w.waiting())
+	}
+	if _, err := w.desk.Confirm(context.Background(), as(w.url, asOlivia), "olivia", "p1", []Confirmation{{Card: lastSegment(path), CardHash: str(data, "hash")}}, ""); err == nil ||
+		!strings.Contains(err.Error(), "misses fake b, which got past an earlier version of spec s-t2d: wait for the checker's card") {
+		t.Errorf("confirming it: %v", err)
+	}
 
 	for _, task := range []string{"t4", "t5", "t6"} {
 		if e := entry(w.queue(asBob, "bob"), task); e.Card == "" || e.Earlier != nil {

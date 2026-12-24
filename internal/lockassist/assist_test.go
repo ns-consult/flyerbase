@@ -639,7 +639,8 @@ func TestAttackWithAnOldHole(t *testing.T) {
 }
 
 // Once the fakes of earlier versions are caught, the model is told so and
-// asked for others, and the attack holds both.
+// asked for others. The attack holds only those, since the checker runs the
+// earlier ones by itself.
 func TestAttackPastEarlierFakes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, waiting("t1"), stub+writes("again", "other", doubleNot0)+fine, broken+writes("one", "other", "func Double(n int) int { return 4 }")+fine)
@@ -665,11 +666,10 @@ func TestAttackPastEarlierFakes(t *testing.T) {
 	for _, f := range got.Fakes {
 		names = append(names, f.Name+" "+f.Kind)
 	}
-	if want := []string{"not-zero special-case", "one special-case", "stub stub", "one-2 other"}; !slices.Equal(names, want) {
+	if want := []string{"stub stub", "one other"}; !slices.Equal(names, want) {
 		t.Errorf("recorded fakes %v, want %v", names, want)
 	}
-	if len(got.Flags) != 1 || got.Flags[0].Why != "Fake not-zero got past an earlier version of these tests, and still passes this task's own tests." || got.Risk == nil ||
-		got.Note != "gemini-3.8-flash wrote 4 fakes in 2 answers, for 2000 tokens in and 1000 out." {
+	if len(got.Flags) != 0 || got.Risk == nil || got.Note != "gemini-3.8-flash wrote 4 fakes in 2 answers, for 2000 tokens in and 1000 out." {
 		t.Errorf("recorded %+v", got)
 	}
 
@@ -680,6 +680,41 @@ func TestAttackPastEarlierFakes(t *testing.T) {
 		if err := w.once(t, 0); err == nil || len(w.model.asked) != len(answers) || len(w.runner.names) != 1 {
 			t.Errorf("%v after %d calls and %d checks", err, len(w.model.asked), len(w.runner.names))
 		}
+	}
+}
+
+// Where the problem's rules lock the tests, only new fakes that ran make an
+// attack count: the assistant asks for them though an earlier one still gets
+// through, and again while too few of them ran.
+func TestAttackWhereRulesLock(t *testing.T) {
+	t.Parallel()
+	names := func(w *world) []string {
+		var out []string
+		for _, f := range w.desk.attacks[0].Fakes {
+			out = append(out, f.Name)
+		}
+		return out
+	}
+	w := newWorld(t, waiting("t1"), answersAll+noZero+broken+fine, stub+fine)
+	w.desk.waits[0].Review.LockAfterAttacks = 2
+	w.earlier(t, "known", doubleKnown+" // again")
+	if err := w.once(t, 1); err != nil || len(w.model.asked) != 2 {
+		t.Fatalf("%v after %d calls", err, len(w.model.asked))
+	}
+	for i, want := range []string{"\nknown (special-case): passes every gate.\nThat hole is known now, so look for another.\n", "\nanswers (hard-coded): passes every gate.\nThat hole"} {
+		if !strings.Contains(w.model.said(i), want) {
+			t.Errorf("message %d lacks %q:\n%s", i+1, want, w.model.said(i))
+		}
+	}
+	if got, want := names(w), []string{"answers", "no-zero", "stub"}; !slices.Equal(got, want) {
+		t.Errorf("recorded %v, want %v", got, want)
+	}
+
+	// Three that ran are enough, once one of them gets through.
+	w = newWorld(t, waiting("t1"), answersAll+noZero+stub+fine)
+	w.desk.waits[0].Review.LockAfterAttacks = 2
+	if err := w.once(t, 1); err != nil || len(w.model.asked) != 1 || len(names(w)) != 3 {
+		t.Errorf("%v after %d calls, %v", err, len(w.model.asked), names(w))
 	}
 }
 
@@ -718,7 +753,7 @@ func TestAttackWhenEarlierFakesCannotBeChecked(t *testing.T) {
 		}
 		return nil
 	}
-	if err := w.once(t, 1); err != nil || len(w.model.asked) != 1 || len(w.desk.attacks[0].Fakes) != 2 {
+	if err := w.once(t, 1); err != nil || len(w.model.asked) != 1 || !strings.Contains(w.model.said(0), "\nnot-zero (special-case): passes the task's own tests, but others caught it: ") {
 		t.Errorf("one of two: %v after %d calls, %+v", err, len(w.model.asked), w.desk.attacks)
 	}
 

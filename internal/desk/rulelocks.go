@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -47,7 +48,7 @@ const (
 type ruling struct {
 	// say is RulesLock, RulesAttack or RulesRewrite, or "" while the spec
 	// waits for its first attack, or for the checker's card with every
-	// attack on it.
+	// attack and every fake on it that it has to catch.
 	say string
 	// round is how many versions of the task's tests have had an attack that
 	// counts since the last one that was locked, this one included.
@@ -59,7 +60,7 @@ func (b *board) ruling(spec dataapi.Doc) ruling {
 	id := lastSegment(spec.Path)
 	cs := b.cards[id]
 	r := ruling{round: b.round(spec)}
-	if len(cs) == 0 || len(b.uncovered(id, &cs[0])) > 0 || cs[0].older() {
+	if len(cs) == 0 || b.misses(cs[0]) != "" {
 		return r
 	}
 	r.card = cs[0]
@@ -75,6 +76,45 @@ func (b *board) ruling(spec dataapi.Doc) ruling {
 		r.say = RulesAttack
 	}
 	return r
+}
+
+// says is what the queue says of a spec that the problem's rules look at:
+// what they make of it, which is nothing while its task is busy, and its
+// round.
+func (b *board) says(spec dataapi.Doc, busy bool) (rules string, round int) {
+	if b.lockAfter == 0 {
+		return "", 0
+	}
+	r := b.ruling(spec)
+	if busy {
+		return "", r.round
+	}
+	return r.say, r.round
+}
+
+// busy says which tasks the problem's rules leave alone, though a new version
+// of their tests waits to take the place of a locked one: somebody works on
+// the locked one, or work on it waits to be checked or merged.
+func (d *Desk) busy(ctx context.Context, p problem, b *board) (map[string]bool, error) {
+	if b.lockAfter == 0 || !slices.ContainsFunc(slices.Collect(maps.Values(b.newest)), b.replaces) {
+		return nil, nil
+	}
+	tasks, _, err := d.taskStatuses(ctx, Caller{}, p, b, d.now())
+	if err != nil {
+		return nil, err
+	}
+	busy := map[string]bool{}
+	for _, ts := range tasks {
+		busy[ts.Task] = ts.State != StateNoLock && ts.State != StateOpen
+	}
+	return busy, nil
+}
+
+// replaces says that a spec nobody has locked would take the place of a
+// locked version, once it is locked itself.
+func (b *board) replaces(spec dataapi.Doc) bool {
+	locked := func(s dataapi.Doc) bool { return len(b.locked[lastSegment(s.Path)]) > 0 }
+	return !locked(spec) && slices.ContainsFunc(b.before(spec), locked)
 }
 
 // round counts the versions of a spec's task that have had an attack that
@@ -243,18 +283,14 @@ func (d *Desk) lockByRules(ctx context.Context, p problem) (int, error) {
 	if len(ready) == 0 {
 		return 0, nil
 	}
-	tasks, _, err := d.taskStatuses(ctx, Caller{}, p, b, d.now())
+	busy, err := d.busy(ctx, p, b)
 	if err != nil {
 		return 0, err
-	}
-	free := map[string]bool{}
-	for _, ts := range tasks {
-		free[ts.Task] = ts.State == StateNoLock || ts.State == StateOpen
 	}
 	n := 0
 	var errs []error
 	for _, r := range ready {
-		if !free[r.card.task] {
+		if busy[r.card.task] {
 			continue
 		}
 		if err := d.lockAs(ctx, p, r); err != nil {

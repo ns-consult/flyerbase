@@ -1062,7 +1062,7 @@ func inDiff(pull string, p problems.Place) string {
 // toLock is what a spec nobody has locked needs from a person at now: an
 // attack, if no agent makes one by itself; a lock, if the card on it says it
 // can be locked; or a new spec, if the card says it can't. While an agent
-// attacks it, or the checker writes a card with every attack on it, it needs
+// attacks it, or the checker writes a card with everything on it, it needs
 // nobody. Nor does it where the problem's rules lock it.
 func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 	id := lastSegment(spec.Path)
@@ -1080,7 +1080,7 @@ func (b *board) toLock(spec dataapi.Doc, now time.Time) []Attention {
 		fix, tell := b.whoAttacks(spec)
 		return []Attention{{Reason: NeedsAttack, Fix: fix, Tell: tell,
 			Detail: fmt.Sprintf("No agent has tried to cheat the tests of its newest spec, %s, yet. The checker writes the card that a lock needs once one has.", id)}}
-	case len(cs) == 0 || len(b.uncovered(id, &cs[0])) > 0:
+	case len(cs) == 0 || b.misses(cs[0]) != "":
 		return nil
 	case !cs[0].lockable:
 		fix := "Draft a new spec that fixes what the card found."
