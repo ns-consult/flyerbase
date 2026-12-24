@@ -161,6 +161,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .b-low { background: #84adff; }
 .b-high { background: repeating-linear-gradient(45deg, #b2ccff, #b2ccff 4px, #eff4ff 4px, #eff4ff 8px); }
 .bbar .b-end { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--bad); }
+.need .link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); text-align: left; cursor: pointer; }
+.need .link:hover { text-decoration: underline; }
+/* what the checker is on */
+.checker { display: flex; flex-direction: column; gap: 6px; }
+.runbar { height: 6px; border-radius: 99px; background: #eff4ff; overflow: hidden; }
+.runbar span { display: block; height: 100%; border-radius: 99px; background: var(--accent); transition: width .6s ease; }
+@media (prefers-reduced-motion: reduce) { .runbar span { transition: none; } }
 /* what just happened, from the live feed */
 .moves ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .moves li { display: flex; align-items: center; gap: 8px; }

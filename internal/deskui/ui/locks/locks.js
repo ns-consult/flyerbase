@@ -9,6 +9,9 @@ const picked = new Map(), opened = new Map(), views = new Map(), showing = new M
 // why they are no reason to wait.
 const fixesRead = new Map(), whys = new Map();
 let busy = false, note = "";
+// The live feed: whether it is connected, how to stop it, which problem it
+// follows, and its tasks as last heard.
+let live = false, stopFeed = null, following = "", tasksHeard = "";
 page.signedIn = () => tools.has("desk_confirm") ? "Signed in. You can lock specs." : "Signed in with a token that can't lock (an agent's?).";
 
 // What the page shows for each queue state, in the queue's order.
@@ -260,12 +263,14 @@ function uncheckedBox() {
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: title }), el("span", { class: "muted", text: about }))),
     list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-unchecked" }),
       el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + line(c)))));
-  const list = cardsIn("unchecked");
+  const list = cardsIn("unchecked"), on = queue && queue.checking;
+  const its = on && on.for === "card" && list.find((c) => c.task === on.task);
   return [
+    its ? el("section", { class: "card" }, checkerLine(on, its.taskTitle || its.task)) : null,
     part("Waiting for an attack", "an agent of another model family than the writer's first tries to cheat these tests: the desk's own, if it runs one, or a member's",
       list.filter((c) => !c.attacks), (c) => `written ${ago(c.since)}`),
     part("Being checked", "the checker runs the tests and every attack, then writes the card",
-      list.filter((c) => c.attacks), (c) => `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}`)];
+      list.filter((c) => c.attacks), (c) => `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}` + (on && on.for === "card" && on.task === c.task ? ", on it now" : ""))];
 }
 
 function render() {
@@ -273,7 +278,7 @@ function render() {
   const mp = document.getElementById("tomap");
   if (mp && problem) mp.href = "../problems/?problem=" + encodeURIComponent(problem);
   const main = document.getElementById("main");
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); reset(); load().then(render); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); reset(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const title = (problems.find((p) => p.id === problem) || {}).title || problem;
   const counts = ["ready", "read-first", "blocked", "unchecked"].map((s) => [s, cardsIn(s).length]);
@@ -309,23 +314,61 @@ async function load() {
   catch (e) { error = e.message; }
 }
 
+// typing says whether someone writes in a text box, which drawing the page
+// again would take the cursor out of. The next round draws it.
+const typing = () => document.activeElement instanceof HTMLTextAreaElement;
+
+// refreshQueue reads the queue again, keeping what was picked and opened.
+let reading = false, again = false, later = 0;
+async function refreshQueue() {
+  if (busy) return;
+  if (reading) { again = true; return; }
+  reading = true;
+  do { again = false; await load(); if (!typing()) render(); if (again) await wait(700); } while (again);
+  reading = false;
+}
+
+// onFeed takes the live feed: a task that moved or needs something else has
+// changed the queue; otherwise only the checker got further.
+function onFeed(f) {
+  const tasks = JSON.stringify(f.tasks || {}), moved = tasksHeard && tasks !== tasksHeard;
+  tasksHeard = tasks;
+  if (queue) queue.checking = f.checking || null;
+  // What the desk reads can trail the feed by a moment, so ask once more.
+  if (moved) { refreshQueue(); clearTimeout(later); later = setTimeout(refreshQueue, 4000); }
+  else if (!typing() && !busy) render();
+}
+
+// followFeed follows the problem's live feed while someone looks. A desk
+// without one answers 404, and the page keeps to its own rounds.
+function followFeed() {
+  const want = document.visibilityState === "visible" ? problem : "";
+  if (want === following) return;
+  if (stopFeed) stopFeed();
+  stopFeed = null; following = want; live = false; tasksHeard = "";
+  if (want) stopFeed = follow("v1/listen?" + new URLSearchParams({ doc: "feeds/" + want }), onFeed, (on) => { live = !!on; });
+}
+
 async function start() {
   // Who is signed in decides which problems there are.
   problems = []; problem = "";
   reset();
+  followFeed();
   await load();
   render();
+  followFeed();
 }
 
 addEventListener("DOMContentLoaded", async () => {
   page.start = start;
   await loadConfig();
   await start();
-  // The queue moves as the checker writes cards and others lock: read it
-  // again now and then, keeping what you picked and opened.
-  setInterval(async () => { if (!busy && document.visibilityState === "visible") {
-    await load();
-    // Not under someone's typing: the next round draws it.
-    if (!(document.activeElement instanceof HTMLTextAreaElement)) render();
-  } }, 20000);
+  // The live feed tells of most changes. The rest, such as an attack on a
+  // spec that had one, is read now and then.
+  let rounds = 0;
+  setInterval(() => { if (document.visibilityState === "visible" && (!live || ++rounds % 3 === 0)) refreshQueue(); }, 20000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshQueue();
+    followFeed();
+  });
 });

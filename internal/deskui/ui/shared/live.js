@@ -67,3 +67,19 @@ async function events(body, on) {
     }
   }
 }
+
+// checkerLine says in words what the checker is on, from the feed's
+// checking, with a bar for a card, whose number of runs is known.
+const STUCK = 5 * 60000; // a card's run takes half a minute
+function checkerLine(c, title) {
+  if (!c) return null;
+  const runs = c.for === "card" && c.steps > 0, still = Date.now() - new Date(c.at);
+  const bar = runs ? el("div", { class: "runbar", role: "img", "aria-label": `run ${c.step} of ${c.steps}` }, el("span", {})) : null;
+  if (bar) bar.firstChild.style.width = Math.min(100, (100 * (c.step - 0.5)) / c.steps) + "%";
+  return el("div", { class: "checker" },
+    el("div", { class: "waiting" }, el("span", { class: "dot s-checking", "aria-hidden": "true" }),
+      el("span", {}, c.for === "card" ? "The checker is trying the tests of " : "The checker is checking a hand-in for ", el("b", { text: title }),
+        el("span", { class: "muted", text: (runs ? ` · run ${c.step} of ${c.steps}` : "") + ` · started ${ago(c.since)}` }))),
+    bar,
+    runs && still > STUCK ? el("span", { class: "hint", text: `It hasn't got further since ${ago(c.at)}, so it may have stopped.` }) : null);
+}
