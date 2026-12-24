@@ -364,6 +364,7 @@ func TestSandboxDistrustsTheExecutor(t *testing.T) {
 		"holdout ran":     {gates(func(v *problems.Verdict) { v.Holdout.Ran = true }), "still to run"},
 		"no holdout":      {gates(func(v *problems.Verdict) { v.Holdout = nil }), "still to run"},
 		"another holdout": {gates(func(v *problems.Verdict) { v.Holdout.SHA256 = sha("other") }), "still to run"},
+		"a demo":          {gates(func(v *problems.Verdict) { v.Demo = &problems.Shown{Result: "pass"} }), "shows a demo, and the spec has none"},
 		"no verdict":      {gates(nil), "isn't a verdict"},
 		"a report too": {func(_ string, _ *int, res *response) {
 			res.Report = &problems.HoldoutReport{}
@@ -599,6 +600,51 @@ func specJob(t *testing.T) SpecJob {
 		Fakes: []problems.Fake{{Name: "hard-coded", Patch: patch(1)}}, Attacks: []problems.AttackRecord{r}}
 }
 
+// What a spec's demo prints comes back from the pods: from the spec's check as it is on
+// the base, and from a hand-in's check with its change.
+func TestSandboxKeepsTheDemo(t *testing.T) {
+	t.Parallel()
+	const demo = `package calc
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestDouble(t *testing.T) {
+	fmt.Println("twice 3 is", Double(3))
+	if Double(3) != 6 {
+		t.Fatal("it isn't")
+	}
+}
+`
+	j := sandboxJob(t, rightDouble, false)
+	onPull(t, j.Repo, 1, "calc/double_test.go", demo)
+	body := strings.Replace(specBody("t1", ""), "  brief:\n", "  demo: {watch: The 3 becomes a 6., package: ./calc, test: TestDouble}\n  brief:\n", 1)
+	file, err := writeFiles(t.TempDir(), desk.SpecFile, strings.Replace(body, sha(lockedTest), sha(demo), 1), map[string]any{"tests/double_test.go": demo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Spec, err = problems.Load(file); err != nil {
+		t.Fatal(err)
+	}
+	ctx, s := context.Background(), &Sandbox{Pods: &pods{t: t}}
+	card, err := s.SpecCheck(ctx, SpecJob{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Runs: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Demo == nil || *card.Demo != (problems.Shown{Result: "fail", Printed: "twice 3 is 3\nit isn't"}) {
+		t.Errorf("on the base it is %+v", card.Demo)
+	}
+	res, err := s.Run(ctx, j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := res.Verdict; !v.Passed || v.Demo == nil || *v.Demo != (problems.Shown{Result: "pass", Printed: "twice 3 is 6"}) {
+		t.Errorf("with the hand-in it is %+v, in %+v", v.Demo, v.Gates)
+	}
+}
+
 // sameCard reports whether two cards say the same, wherever and whenever
 // they ran.
 func sameCard(t *testing.T, a, b *problems.Card) bool {
@@ -777,6 +823,7 @@ func TestSandboxSpecCheckDistrustsTheExecutor(t *testing.T) {
 		"fewer runs":    {spec(func(c *problems.Card) { c.Runs = 1 }), "are 1 runs"},
 		"local runs":    {spec(func(c *problems.Card) { c.Runner.Kind = "local" }), `from runner "local"`},
 		"a fake":        {spec(func(c *problems.Card) { c.Fakes = []problems.FakeCheck{{Name: "hard-coded", Caught: true}} }), "came back with fakes"},
+		"a demo":        {spec(func(c *problems.Card) { c.Demo = &problems.Shown{Result: "fail"} }), "came back with a demo"},
 		"an assistant":  {spec(func(c *problems.Card) { c.Assistants = []problems.AssistantCheck{{Agent: "agent:reviewer"}} }), "lock assistants"},
 		"no card":       {func(_ string, _ *int, res *response) { res.Card = nil }, "isn't a card"},
 		"a verdict too": {func(_ string, _ *int, res *response) { res.Verdict = &problems.Verdict{} }, "isn't a card"},

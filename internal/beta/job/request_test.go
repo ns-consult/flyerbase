@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/request.golden")
@@ -28,9 +29,20 @@ func some4() (line, map[string]desk.Change) {
 	add("masks", "Merges take server timestamps and empty masks", "", "null-in-lists")
 	add("stall", "A stalled goal pauses its rejected task", "The task goes on once a person has looked.")
 	add("lists", "Lists sort <b>null</b> first", "Ask @nick, see #12.")
-	c := about["stall-3"]
-	c.Gap = &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}}
-	about["stall-3"] = c
+	for id, more := range map[string]desk.Change{
+		"null-in-lists-1": {Says: "A list can hold null, and people can look for it.", Demo: &desk.Demo{Watch: "The query finds the task that *nobody* owns.",
+			Before: &problems.Shown{Result: "fail", Printed: "> PUT /v1/tasks/t1\n400 a list can't hold null"},
+			After:  &problems.Shown{Result: "pass", Printed: "> PUT /v1/tasks/t1\n200\n\n> GET /v1/tasks?owner=null\n- [ ] t1 <!-- change:lists-4 -->", Cut: true}}},
+		"masks-2": {Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestMasks", "TestMasks_empty"}}, {Package: "./b", Tests: []string{"TestStamps"}}}},
+		"stall-3": {Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
+			Demo: &desk.Demo{Watch: "The task is paused.", Before: &problems.Shown{Result: "build-failed"}, After: &problems.Shown{Result: "pass", Printed: "review: paused"}}},
+		// Its check was by a checker that didn't keep what the demo prints.
+		"lists-4": {Demo: &desk.Demo{Watch: "Null comes first."}, Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestLists"}}}},
+	} {
+		c := about[id]
+		c.Says, c.Demo, c.Tests, c.Gap = more.Says, more.Demo, more.Tests, more.Gap
+		about[id] = c
+	}
 	return l, about
 }
 
@@ -115,17 +127,49 @@ func TestTextIsSafe(t *testing.T) {
 	if m := regexp.MustCompile("@everyone|see #12|[^\\\\](<img|]\\(|`x`)").FindString(strings.Split(brings, "### Your part")[0]); m != "" || brings == "" {
 		t.Errorf("it has %q in\n%s", m, got)
 	}
-	// Hundreds of long ones still fit in what GitHub takes.
-	for n := range 150 {
-		id := fmt.Sprintf("t-%d", n)
-		l.on, l.needs = append(l.on, entry{task: "t", handin: id, title: strings.Repeat("title ", 40), pull: n}), append(l.needs, nil)
+}
+
+// GitHub takes 65,536 characters. Where that isn't enough for all of it, the release page
+// has the rest.
+func TestTextFits(t *testing.T) {
+	t.Parallel()
+	long := func(tests bool) desk.Change {
+		c := desk.Change{Objective: strings.Repeat("word ", 1000)}
+		if tests {
+			c.Tests = []problems.PackageTests{{Package: "./a", Tests: slices.Repeat([]string{"Test" + strings.Repeat("LongName", 12)}, 9)}}
+			return c
+		}
+		shown := &problems.Shown{Result: "pass", Printed: strings.Repeat("<", 2000)}
+		c.Demo = &desk.Demo{Watch: strings.Repeat("look ", 60), Before: shown, After: shown}
+		return c
 	}
-	about := map[string]desk.Change{}
-	for _, e := range l.on {
-		about[e.handin] = desk.Change{Objective: strings.Repeat("word ", 1000)}
-	}
-	if n := len(builder{}.text(choose(l, nil, about), standing{ready: true}, "")); n > 65_536 {
-		t.Errorf("%d changes make %d characters", len(l.on), n)
+	const page, there = "https://desk.example/release/", "The release page has it, before and after."
+	for n, most := range map[int]int{1: 1, 3: 3, 20: 2, 150: 0} {
+		for _, tests := range []bool{false, true} {
+			l, about := line{}, map[string]desk.Change{}
+			for i := range n {
+				id := fmt.Sprintf("t-%d", i)
+				l.on, l.needs = append(l.on, entry{task: "t", handin: id, title: strings.Repeat("title ", 40), pull: i}), append(l.needs, nil)
+				about[id] = long(tests)
+			}
+			items := choose(l, nil, about)
+			got := builder{}.text(items, standing{ready: true}, page)
+			if len(got) > 65_536 || len(boxes(got)) != n {
+				t.Errorf("%d changes make %d characters with %d boxes", n, len(got), len(boxes(got)))
+			}
+			if tests {
+				continue
+			}
+			if shown, more := strings.Count(got, "<details"), strings.Count(got, there); shown != most || more != n-most {
+				t.Errorf("%d changes: %d are shown and %d point to the page, want %d shown", n, shown, more, most)
+			}
+			if strings.Contains(got, "<details open>") != (n <= 3) {
+				t.Errorf("%d changes: unfolded %v", n, n > 3)
+			}
+			if got := (builder{}).text(items, standing{ready: true}, ""); strings.Contains(got, there) {
+				t.Errorf("%d changes: it points to a page that there isn't", n)
+			}
+		}
 	}
 }
 

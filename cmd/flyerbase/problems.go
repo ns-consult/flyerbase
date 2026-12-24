@@ -486,5 +486,8 @@ func summarize(w io.Writer, v *problems.Verdict) {
 	if s := v.CoverageText(); s != "" {
 		_, _ = fmt.Fprintf(w, "  %s\n", s)
 	}
+	if v.Passed && v.Demo != nil {
+		_, _ = fmt.Fprintf(w, "What its demo shows whoever approves it:\n  %s\n", strings.ReplaceAll(printable(v.Demo.Text(), true), "\n", "\n  "))
+	}
 	_, _ = io.WriteString(w, v.ReadFirstText())
 }

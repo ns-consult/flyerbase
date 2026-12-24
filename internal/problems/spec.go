@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,8 +34,12 @@ const (
 	MaxTimeout     = time.Hour
 )
 
-// MaxTitle is the most characters in a task's or a problem's title.
-const MaxTitle = 120
+// MaxTitle is the most characters in a task's or a problem's title, and MaxSays in the
+// sentences for whoever approves a change.
+const (
+	MaxTitle = 120
+	MaxSays  = 300
+)
 
 // DefaultProtected are paths no hand-in may change, whatever the task
 // allows: tests and their fixtures belong to the spec, and CI belongs to the
@@ -62,6 +67,11 @@ type TaskSpec struct {
 	// Area is a short label that groups related tasks of a problem, such as
 	// checker or desk.
 	Area string `json:"area,omitempty"`
+	// Says is one sentence for whoever approves the finished change: what
+	// people notice of it. Without one, they read the objective.
+	Says string `json:"says,omitempty"`
+	// Demo shows them the change, before and after it.
+	Demo *Demo `json:"demo,omitempty"`
 	// Brief is what the task asks for. The checker ignores it; spec checks
 	// map its clauses to tests.
 	Brief Brief `json:"brief,omitempty"`
@@ -101,6 +111,16 @@ type Clause struct {
 	// Tests name must-pass tests, as in mustPass. Spec checks list a
 	// clause that names none.
 	Tests []string `json:"tests,omitempty"`
+}
+
+// Demo is a must-pass test that prints what a person should see. Whoever approves a
+// change that passed gets what it printed on the base and with the change.
+type Demo struct {
+	// Watch says in a sentence what to look at.
+	Watch string `json:"watch"`
+	// Package and Test name the test, as mustPass does.
+	Package string `json:"package"`
+	Test    string `json:"test"`
 }
 
 // Tests names the locked test files and the results a hand-in needs.
@@ -198,6 +218,9 @@ func (l *Loaded) validate() error {
 	if s.Area != "" && (len(s.Area) > 63 || !nameRE.MatchString(s.Area)) {
 		return fmt.Errorf("spec.area %q must be lowercase letters, digits and dashes", s.Area)
 	}
+	if err := checkField("spec.says", s.Says, MaxSays); err != nil {
+		return err
+	}
 	ids := map[string]bool{}
 	for i, c := range s.Brief.DoneWhen {
 		if len(c.ID) > 63 || !nameRE.MatchString(c.ID) {
@@ -267,6 +290,17 @@ func (l *Loaded) validate() error {
 			if !testRE.MatchString(n) {
 				return fmt.Errorf("spec.tests.mustPass[%d]: %q is not a test name", i, n)
 			}
+		}
+	}
+	if d := s.Demo; d != nil {
+		if d.Watch == "" {
+			return errors.New("spec.demo.watch is empty: say in a sentence what to look at")
+		}
+		if err := checkField("spec.demo.watch", d.Watch, MaxSays); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(s.Tests.MustPass, func(m PackageTests) bool { return m.Package == d.Package && slices.Contains(m.Tests, d.Test) }) {
+			return fmt.Errorf("spec.demo: %q in %q isn't one of the tests in spec.tests.mustPass", d.Test, d.Package)
 		}
 	}
 	for i, p := range s.Tests.KeepPassing {

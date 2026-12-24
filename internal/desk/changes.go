@@ -179,6 +179,10 @@ type Change struct {
 	Task  string `json:"task"`
 	Title string `json:"title"`
 	Area  string `json:"area,omitempty"`
+	// Says is what people notice of the change, in one sentence for whoever
+	// approves it, and Demo shows it to them. Not every spec has them.
+	Says string `json:"says,omitempty"`
+	Demo *Demo  `json:"demo,omitempty"`
 	// Objective and DoneWhen are what the task asks for, as its locked spec
 	// says it.
 	Objective string   `json:"objective,omitempty"`
@@ -205,6 +209,17 @@ type Change struct {
 	// places in it where a review starts.
 	Coverage  *problems.Coverage `json:"coverage,omitempty"`
 	ReadFirst []Place            `json:"readFirst,omitempty"`
+}
+
+// Demo is what a locked test that shows a change printed without it and with it.
+type Demo struct {
+	// Watch says in a sentence what to look at.
+	Watch string `json:"watch"`
+	// Before is from the check of the spec, on the commit that it was written
+	// against, and After from the check of the hand-in. Where the test doesn't
+	// even build without the change, Before's result is build-failed.
+	Before *problems.Shown `json:"before,omitempty"`
+	After  *problems.Shown `json:"after,omitempty"`
 }
 
 // Maker is who made a hand-in, as an attempt names its holder.
@@ -263,20 +278,28 @@ func (p problem) unreleased(tasks []TaskStatus) []TaskStatus {
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
 	c := Change{Task: ts.Task, Title: ts.Title, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap}
+	var body problems.Verdict
+	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
+		c.Base, c.Head = body.Base, body.Head
+	}
 	if l, err := problems.Parse(SpecFile, []byte(str(b.specs[ts.Spec].Data, "body"))); err == nil {
-		c.Objective, c.Tests = l.Spec.Brief.Objective, l.Spec.Tests.MustPass
+		c.Says, c.Objective, c.Tests = l.Spec.Says, l.Spec.Brief.Objective, l.Spec.Tests.MustPass
 		for _, w := range l.Spec.Brief.DoneWhen {
 			c.DoneWhen = append(c.DoneWhen, w.Text)
+		}
+		if d := l.Spec.Demo; d != nil {
+			c.Demo = &Demo{Watch: d.Watch, After: body.Demo}
+			for _, card := range b.cards[ts.Spec] { // the newest one first
+				if c.Demo.Before = card.body.Demo; c.Demo.Before != nil {
+					break
+				}
+			}
 		}
 	}
 	for _, a := range ts.Attempts {
 		if a.Handin == id {
 			c.By = Maker{Holder: a.Holder, Agent: a.Agent, Model: a.Model, Seat: a.Seat}
 		}
-	}
-	var body problems.Verdict
-	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
-		c.Base, c.Head = body.Base, body.Head
 	}
 	c.ReadFirst, c.Coverage = ts.verdict.toReview(pull)
 	if on, ok := b.branch.of(ts.Task); ok && on.Handin == id {

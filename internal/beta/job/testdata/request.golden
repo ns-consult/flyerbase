@@ -8,13 +8,49 @@ Release 3 changes from beta
 
 - [x] **Null in a filter list never matches** (#101) <!-- change:null-in-lists-1 -->
 
-  A query with null in an \`in\` list skips it, as SQL does. Until now it failed.
+  A list can hold null, and people can look for it.
+
+  **Watch:** The query finds the task that \*nobody\* owns.
+
+  <details><summary>Before and after</summary>
+
+  Before:
+
+  <pre>&gt; PUT /v1/tasks/t1
+  400 a list can&#39;t hold null</pre>
+
+  After:
+
+  <pre>&gt; PUT /v1/tasks/t1
+  200
+  
+  &gt; GET /v1/tasks?owner=null
+  - [ ] t1 &lt;!-- change:lists-4 --&gt;
+  …</pre>
+
+  </details>
 
 - [x] **Merges take server timestamps and empty masks** (#102) <!-- change:masks-2 -->
+
+  Shown by TestMasks, TestMasks\_empty and TestStamps, which failed before this change and pass with it.
 
 - [x] **A stalled goal pauses its rejected task** (#103) <!-- change:stall-3 -->
 
   The task goes on once a person has looked.
+
+  **Watch:** The task is paused.
+
+  <details><summary>Before and after</summary>
+
+  Before:
+
+  <pre>Not possible: the code that it uses isn&#39;t there.</pre>
+
+  After:
+
+  <pre>review: paused</pre>
+
+  </details>
 
   Its tests are known to miss 2 wrong fixes (only-done-tasks, raw\_sql), so look whether this is one like them.
 
@@ -22,9 +58,11 @@ Release 3 changes from beta
 
   Ask @<!-- -->nick, see \#<!-- -->12.
 
+  Shown by TestLists, which failed before this change and passes with it.
+
 ### Your part
 
 1. Take the tick off a change that should wait for the next release. Don't merge right after that: this has the change until its title says “Not ready”. It is ready again once the tests have passed without it, which takes as long as the CI does.
-2. Approve it if GitHub asks for a review, and merge it. Any way that GitHub offers works. With **Rebase and merge** each change stays a commit of its own, which is easiest to take back. If GitHub says that workflows wait for an approval here, leave them. The tests that count are the ones linked above.
+2. Merge it, in any way that GitHub offers. With **Rebase and merge** each change stays a commit of its own, which is easiest to take back. If GitHub asks for an approval first, that has to come from someone else than who opened this, unless you may merge without one. If GitHub says that workflows wait for an approval here, leave them. The tests that count are the ones linked above.
 
 A job keeps this request up to date with `beta` and writes this text, so comments last and edits don't. Leave its branch alone too.

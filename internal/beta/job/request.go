@@ -2,10 +2,12 @@ package job
 
 import (
 	"fmt"
+	"html"
 	"regexp"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // The release request is a pull request from <branch>-release into the main
@@ -139,16 +141,34 @@ func (b builder) text(items []item, st standing, page string) string {
 		p("[See what %s](%s) on the release page: what each makes true, who made it and how it was checked.", plural(n, "it does", "they do"), page)
 	}
 	m.WriteString("### What it brings\n\n")
-	for _, it := range items {
+	for i, it := range items {
 		box := "x"
 		if it.off {
 			box = " "
 		}
 		p("- [%s] **%s** (#%d) <!-- change:%s -->", box, md(it.titled()), it.pull, it.handin)
 		in := func(format string, args ...any) { p("  "+format, args...) }
-		if it.Objective != "" {
-			// GitHub takes 65,536 characters in all.
-			in("%s", md(cut(it.Objective, min(500, 30_000/n))))
+		// GitHub takes 65,536 characters in all, so what comes after this needs room too.
+		fits := func(text string) bool { return m.Len()+len(text)+600*(n-i) < 60_000 }
+		if says := firstOf(it.Says, it.Objective); says != "" {
+			in("%s", md(cut(says, min(500, 15_000/n))))
+		}
+		if d := it.Demo; d != nil && d.After != nil {
+			in("**Watch:** %s", md(cut(d.Watch, min(problems.MaxSays, 7_500/n))))
+			switch shows := beforeAfter(d, n <= 3); {
+			case fits(shows):
+				p("%s", shows)
+			case page != "":
+				in("It is too long to show here. The release page has it, before and after.")
+			}
+		} else if len(it.Tests) > 0 {
+			var names []string
+			for _, t := range it.Tests {
+				names = append(names, t.Tests...)
+			}
+			if shows := fmt.Sprintf("  Shown by %s, which failed before this change and %s with it.", some(plain(names)), plural(len(names), "passes", "pass")); fits(shows) {
+				p("%s", shows)
+			}
 		}
 		if len(it.waits) > 0 && !it.off {
 			in("_Waits, because it doesn't merge without %s._", list(quoted(it.waits)))
@@ -171,10 +191,26 @@ func (b builder) text(items []item, st standing, page string) string {
 	m.WriteString("### Your part\n\n")
 	p("1. Take the tick off a change that should wait for the next release. Don't merge right after that: this has the change until its title says “Not ready”. " +
 		"It is ready again once the tests have passed without it, which takes as long as the CI does.\n" +
-		"2. Approve it if GitHub asks for a review, and merge it. Any way that GitHub offers works. With **Rebase and merge** each change stays a commit of its own, which is easiest to take back. " +
+		"2. Merge it, in any way that GitHub offers. With **Rebase and merge** each change stays a commit of its own, which is easiest to take back. " +
+		"If GitHub asks for an approval first, that has to come from someone else than who opened this, unless you may merge without one. " +
 		"If GitHub says that workflows wait for an approval here, leave them. The tests that count are the ones linked above.")
 	p("A job keeps this request up to date with `%s` and writes this text, so comments last and edits don't. Leave its branch alone too.", b.branch)
 	return strings.TrimSpace(m.String()) + "\n"
+}
+
+// beforeAfter shows what a change's demo printed, in a list item, folded in unless open.
+func beforeAfter(d *desk.Demo, open bool) string {
+	attr := ""
+	if open {
+		attr = " open"
+	}
+	parts := []string{"<details" + attr + "><summary>Before and after</summary>"}
+	for _, side := range []struct{ name, text string }{{"Before", d.Before.Text()}, {"After", d.After.Text()}} {
+		if side.text != "" {
+			parts = append(parts, side.name+":", "<pre>"+strings.ReplaceAll(html.EscapeString(side.text), "\n", "\n  ")+"</pre>")
+		}
+	}
+	return "  " + strings.Join(append(parts, "</details>"), "\n\n  ")
 }
 
 func changesWord(n int) string {

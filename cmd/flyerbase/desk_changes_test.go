@@ -53,6 +53,12 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 		case "all":
 			bare.OnBranch = true
 			out.Branch, out.Changes = "beta", []desk.Change{bare}
+		case "shown":
+			bare.Says, bare.Objective = "Every number \x1b[2Jdoubles.", "For whoever does it."
+			bare.Demo = &desk.Demo{Watch: "The 3 becomes\n a 6.", Before: &problems.Shown{Result: "fail", Printed: "> double 3\n3\x1b"}}
+			later := bare
+			later.Demo = &desk.Demo{Watch: bare.Demo.Watch, Before: bare.Demo.Before, After: &problems.Shown{Result: "pass", Printed: "> double 3\n6", Cut: true}}
+			out.Changes = []desk.Change{bare, later}
 		case "reviewed":
 			out.Changes = []desk.Change{bare, bare}
 		case "kept":
@@ -101,6 +107,12 @@ func TestDeskChanges(t *testing.T) {
 		if strings.Contains(out, "Not on") != (problem == "late") {
 			t.Errorf("%s:\n%s", problem, out)
 		}
+	}
+	// A demo needs both sides: the first one's check didn't keep what it prints.
+	byline := "  https://github.com/o/r/pull/1, by agent:house (house), passed under a minute ago\n  Every number \uFFFD[2Jdoubles.\n"
+	if _, shown, _ := strings.Cut(w.must("changes", "-problem", "shown"), "\n\n"); shown != "c1  One\n"+byline+"\nc1  One\n"+byline+
+		"  Watch: The 3 becomes\uFFFD a 6.\n  Before:\n    > double 3\n    3\uFFFD\n  After:\n    > double 3\n    6\n    …\n" {
+		t.Errorf("with a demo it prints\n%s", shown)
 	}
 	var got desk.Changes
 	if err := json.Unmarshal([]byte(w.must("changes", "-problem", "collected", "-json")), &got); err != nil || len(got.Changes) != 2 || len(got.Changes[0].ReadFirst) != 7 || got.Last.Commit != "5762dea0c1b2" {

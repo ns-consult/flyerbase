@@ -38,6 +38,11 @@ func (c *Card) Summary() string {
 		}
 		return s
 	})
+	if d := c.Demo; d != nil {
+		line("what the demo shows on the base (%s):", d.Result)
+		shows := strings.Split(d.Text(), "\n")
+		rows(&b, len(shows), func(i int) string { return "    " + shows[i] })
+	}
 	if len(c.Clauses) > 0 {
 		line("clauses:")
 		rows(&b, len(c.Clauses), func(i int) string {

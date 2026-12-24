@@ -55,6 +55,9 @@ func Markdown(v *Verdict) string {
 	if s := v.CoverageText(); s != "" {
 		fmt.Fprintf(&b, "\n%s\n", s)
 	}
+	if v.Passed && v.Demo != nil {
+		fmt.Fprintf(&b, "\nWhat its demo shows whoever approves it:\n\n<pre>%s</pre>\n", html.EscapeString(v.Demo.Text()))
+	}
 	if places, more := v.toRead(maxShownPlaces); len(places) > 0 {
 		fmt.Fprintf(&b, "\n**Read these lines first.** %s\n\n| Where | What is there | Line |\n|---|---|---|\n", whyReadFirst)
 		for _, p := range places {

@@ -101,21 +101,30 @@ func TestLoadValid(t *testing.T) {
 
 	task := validTask()
 	task.Spec.Timeout = ""
-	task.Spec.Title = strings.Repeat("é", MaxTitle)
+	task.Spec.Title, task.Spec.Says = strings.Repeat("é", MaxTitle), strings.Repeat("é", MaxSays)
+	task.Spec.Demo = &Demo{Watch: strings.Repeat("é", MaxSays), Package: "./calc", Test: "TestAdd"}
 	l, err = Load(writeSpec(t, task, nil))
-	if err != nil || l.Timeout != DefaultTimeout {
-		t.Fatalf("default timeout and the longest title: %v, %v", l.Timeout, err)
+	if err != nil || l.Timeout != DefaultTimeout || *l.Spec.Demo != *task.Spec.Demo {
+		t.Fatalf("default timeout and the longest texts: %v, %v", l.Timeout, err)
 	}
 }
 
 func TestLoadRefuses(t *testing.T) {
 	cases := map[string]func(*Task){
-		"wrong kind":              func(x *Task) { x.Kind = "Task" },
-		"bad name":                func(x *Task) { x.Metadata.Name = "Fix_Add" },
-		"title too long":          func(x *Task) { x.Spec.Title = strings.Repeat("é", MaxTitle+1) },
-		"title of two lines":      func(x *Task) { x.Spec.Title = "Add\ntwo numbers" },
-		"title with a space last": func(x *Task) { x.Spec.Title = "Add two numbers " },
-		"bad area":                func(x *Task) { x.Spec.Area = "Math Things" },
+		"wrong kind":                 func(x *Task) { x.Kind = "Task" },
+		"bad name":                   func(x *Task) { x.Metadata.Name = "Fix_Add" },
+		"title too long":             func(x *Task) { x.Spec.Title = strings.Repeat("é", MaxTitle+1) },
+		"title of two lines":         func(x *Task) { x.Spec.Title = "Add\ntwo numbers" },
+		"title with a space last":    func(x *Task) { x.Spec.Title = "Add two numbers " },
+		"bad area":                   func(x *Task) { x.Spec.Area = "Math Things" },
+		"says too much":              func(x *Task) { x.Spec.Says = strings.Repeat("é", MaxSays+1) },
+		"says two lines":             func(x *Task) { x.Spec.Says = "Numbers add up.\nAll of them." },
+		"demo with nothing to watch": func(x *Task) { x.Spec.Demo = &Demo{Package: "./calc", Test: "TestAdd"} },
+		"demo that says too much": func(x *Task) {
+			x.Spec.Demo = &Demo{Watch: strings.Repeat("é", MaxSays+1), Package: "./calc", Test: "TestAdd"}
+		},
+		"demo of another test":    func(x *Task) { x.Spec.Demo = &Demo{Watch: "The sum.", Package: "./calc", Test: "TestSub"} },
+		"demo of another package": func(x *Task) { x.Spec.Demo = &Demo{Watch: "The sum.", Package: "./report", Test: "TestAdd"} },
 		"no allowed paths":        func(x *Task) { x.Spec.AllowedPaths = nil },
 		"absolute allowed path":   func(x *Task) { x.Spec.AllowedPaths = []string{"/etc/**"} },
 		"dotdot allowed path":     func(x *Task) { x.Spec.AllowedPaths = []string{"calc/../**"} },

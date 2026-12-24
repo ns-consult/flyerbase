@@ -42,6 +42,7 @@ const (
 	FindClauseTest     = "clause-test-not-must-pass"
 	FindUnmappedTest   = "unmapped-test"
 	FindFamilyUnknown  = "family-unknown"
+	FindDemoSilent     = "demo-prints-nothing"
 	FindAssistantFlag  = "assistant-flag"
 )
 
@@ -111,6 +112,9 @@ type Card struct {
 	// run, with the locked tests in and no hand-in.
 	Tests []BaseTest `json:"tests"`
 	Runs  int        `json:"runs"`
+	// Demo is what the spec's demo printed on the base, the first time that it ran
+	// there, if the spec has one.
+	Demo *Shown `json:"demo,omitempty"`
 	// Fakes are the fakes that went through the checker.
 	Fakes []FakeCheck `json:"fakes,omitempty"`
 	// Assistants are the lock assistants' attacks that were checked, in
@@ -323,6 +327,11 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	}
 	var findings []Finding
 	card.Tests, findings = b.mustPass()
+	if card.Demo = b.runs[0].shown(in.Spec); card.Demo != nil && card.Demo.Printed == "" && card.Demo.Result != "build-failed" {
+		findings = append(findings, Finding{Kind: FindDemoSilent, Subject: s.Demo.Package + " " + s.Demo.Test,
+			Detail: fmt.Sprintf("The demo, %s %s, prints nothing on the base. So whoever approves the change can't see what it was like before.", s.Demo.Package, s.Demo.Test),
+			Fix:    "Have it print what there is before the first check that fails there."})
+	}
 	findings = append(findings, b.others()...)
 	findings = append(findings, b.differ(marked)...)
 	if changed := before.changed(work); len(changed) > 0 {
@@ -390,6 +399,8 @@ func (c Checker) FinishCard(ctx context.Context, in SpecInput, base *Card, verdi
 	case len(base.Fakes) > 0 || len(base.Assistants) > 0 ||
 		slices.ContainsFunc(base.Findings, func(f Finding) bool { return slices.Contains(laterFindings, f.Kind) }):
 		return nil, errors.New("the runs on the base came back with fakes or lock assistants on their card")
+	case s.Demo == nil && base.Demo != nil:
+		return nil, errors.New("the runs on the base came back with a demo, and the spec has none")
 	case len(verdicts) != len(fakes):
 		return nil, fmt.Errorf("%d verdicts for %d fakes", len(verdicts), len(fakes))
 	}
