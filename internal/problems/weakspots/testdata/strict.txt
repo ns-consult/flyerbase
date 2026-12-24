@@ -1,0 +1,5 @@
+shop/count-items: what its tests leave open (spec 555555555555, base bbbbbbbbbbbb)
+  ok      right.diff passes every gate
+  REFUSED other.diff at must-pass: . TestCounts didn't build
+
+A right fix has to pass, so the tests ask for more than the brief does, or the fix isn't right. See to that first.

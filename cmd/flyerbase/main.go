@@ -129,7 +129,7 @@ func main() {
 	case "problems":
 		if err := problemsCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase problems:", err)
-			if errors.Is(err, errHandInFailed) || errors.Is(err, errNotLockable) {
+			if errors.Is(err, errHandInFailed) || errors.Is(err, errNotLockable) || errors.Is(err, errFixRefused) {
 				os.Exit(3)
 			}
 			os.Exit(1)

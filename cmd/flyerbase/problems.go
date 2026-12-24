@@ -13,11 +13,13 @@ import (
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/problems/weakspots"
 )
 
 const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE | -head REF) [flags]
        flyerbase problems add-tests -spec FILE [-repo DIR]
        flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [flags]
+       flyerbase problems weak-spots -spec FILE -fix FILE [-fix FILE]... [-mistakes] [flags]
        flyerbase problems task [-body FILE] [-repo DIR]
        flyerbase problems beta -problem NAME [-guest URL] [flags]
 
@@ -92,6 +94,30 @@ The card is JSON; a one-screen summary goes to stderr. Exit status 0 means
 the spec can be locked, 3 that a finding blocks the lock, and 1 that the
 checks couldn't run.
 
+weak-spots finds what a task's tests leave open, before anyone attacks them.
+Whoever writes the tests has a right fix at hand, to see that the task can be
+done at all. This starts from it, and it never leaves the machine. Each right
+fix has to pass every gate first. Then the must-pass tests run with a note of
+what the functions that the fix changes are called with, and the report says
+what never varies: a name that is always the same, a list that never has fewer
+than 6 entries. A wrong fix that only works for that would pass. With
+-mistakes, it also makes one small mistake at a time in and around the fix,
+such as a call left out or a loop that stops after one round, and lists the
+ones that no test notices, the nearest to the fix first.
+
+Flags:
+  -spec FILE     the task spec (required)
+  -fix FILE      a right fix as a git diff (required, repeatable). The first is
+                 the one to look at the tests with. One more, written another
+                 way, shows whether the tests are too strict
+  -mistakes      try small mistakes too. Code with a mistake in it then runs on
+                 this machine, though no mistake is made in a function that
+                 works on files or processes
+  -base, -repo, -env and -out as for check
+
+The report is JSON; a summary goes to stderr. Exit status 0 means that it
+looked, 3 that the tests refuse a right fix, and 1 that it couldn't look.
+
 task reads a pull request's body (-body FILE, or stdin) and finds the line
 "Task: problems/<problem>/<task>" that makes it a hand-in. It prints that
 task's spec file, after checking that the repository at -repo has it and
@@ -130,12 +156,13 @@ Flags:
                      nothing on GitHub
   -markdown FILE     add what it did to FILE, such as $GITHUB_STEP_SUMMARY`
 
-// errHandInFailed is returned when a hand-in fails a gate, and
-// errNotLockable when a spec check finds something that blocks the lock;
-// main exits 3 for both.
+// errHandInFailed is returned when a hand-in fails a gate, errNotLockable
+// when a spec check finds something that blocks the lock, and errFixRefused
+// when a task's tests refuse a right fix; main exits 3 for each.
 var (
 	errHandInFailed = errors.New("the hand-in failed")
 	errNotLockable  = errors.New("the spec can't be locked")
+	errFixRefused   = errors.New("the tests refuse a right fix")
 )
 
 func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -147,6 +174,8 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 			return problemsAddTests(args[1:], stdout, stderr)
 		case "spec-check":
 			return problemsSpecCheck(args[1:], stdout, stderr)
+		case "weak-spots":
+			return problemsWeakSpots(args[1:], stdout, stderr)
 		case "task":
 			return problemsTask(args[1:], stdin, stdout, stderr)
 		case "beta":
@@ -154,7 +183,7 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		}
 	}
 	_, _ = fmt.Fprintln(stderr, problemsUsage)
-	return errors.New("want a subcommand: check, add-tests, spec-check, task or beta")
+	return errors.New("want a subcommand: check, add-tests, spec-check, weak-spots, task or beta")
 }
 
 // problemsAddTests puts a task's locked tests in their places in a checkout.
@@ -424,6 +453,72 @@ func problemsSpecCheck(args []string, stdout, stderr io.Writer) error {
 	_, _ = io.WriteString(stderr, card.Summary())
 	if !card.Lockable {
 		return errNotLockable
+	}
+	return nil
+}
+
+// problemsWeakSpots says what a task's tests leave open, from a right fix.
+func problemsWeakSpots(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("problems weak-spots", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	specFile := fs.String("spec", "", "task spec")
+	base := fs.String("base", "", "commit the fixes are for")
+	repo := fs.String("repo", ".", "git repository")
+	mistakes := fs.Bool("mistakes", false, "also try small mistakes around the fix")
+	out := fs.String("out", "", "report file")
+	env := envFlag(fs)
+	var fixes []string
+	fs.Func("fix", "a right fix as a git diff (repeatable)", func(s string) error {
+		fixes = append(fixes, s)
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	switch {
+	case fs.NArg() > 0:
+		return fmt.Errorf("unexpected arguments %q", fs.Args())
+	case *specFile == "":
+		return errors.New("-spec is required")
+	case len(fixes) == 0:
+		return errors.New("-fix is required: a right fix to look at the tests with")
+	}
+	spec, err := problems.Load(*specFile)
+	if err != nil {
+		return err
+	}
+	in := weakspots.Input{Spec: spec, Repo: *repo, Base: *base, Mistakes: *mistakes}
+	for _, f := range fixes {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		in.Fixes = append(in.Fixes, weakspots.Fix{Name: f, Patch: b})
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	finder := weakspots.Finder{Checker: problems.Checker{Env: *env}, Progress: func(what string) { _, _ = fmt.Fprintln(stderr, what+" ...") }}
+	report, err := finder.Find(ctx, in)
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	if *out != "" {
+		err = os.WriteFile(*out, b, 0o600)
+	} else {
+		_, err = stdout.Write(b)
+	}
+	if err != nil {
+		return err
+	}
+	_, _ = io.WriteString(stderr, "\n"+report.Summary())
+	if !report.Accepted() {
+		return errFixRefused
 	}
 	return nil
 }
