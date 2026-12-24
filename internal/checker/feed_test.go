@@ -186,14 +186,16 @@ func TestCheckerTracks(t *testing.T) {
 	w.handin(alice, "h2", "t1", body, pr(2), 11)
 	w.once(1)
 	is("after a pass", "t1", "open verified checker merge-waiting")
-	// The board says where a review of it starts, as the verdict does.
+	// The board says how much of it the tests run and where a review of it
+	// starts, as the verdict does.
 	st, err := patient.Status(ctx, as(w.url, olivia), desk.Caller{Person: "olivia"}, "p1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	i := slices.IndexFunc(st.Tasks, func(ts desk.TaskStatus) bool { return ts.Task == "t1" })
-	if a := st.Tasks[i].Attention; len(a) != 1 || a[0].Pull != pr(2) || len(a[0].ReadFirst) != 1 || a[0].ReadFirst[0].Where() != "calc/double.go:5" ||
-		a[0].ReadFirst[0].Why != "compares with 1200" || a[0].ReadFirst[0].Code != "if n == 1200 {" {
+	if a := st.Tasks[i].Attention; len(a) != 1 || a[0].Pull != pr(2) || !strings.HasSuffix(a[0].Detail, " The tests run 2 of its 3 new statements.") ||
+		len(a[0].ReadFirst) != 2 || a[0].ReadFirst[0].Where() != "calc/double.go:5" || a[0].ReadFirst[0].Why != "compares with 1200" ||
+		a[0].ReadFirst[0].Code != "if n == 1200 {" || a[0].ReadFirst[1].Where() != "calc/double.go:6" || a[0].ReadFirst[1].Kind != problems.PlaceNotRun {
 		t.Fatalf("t1 needs %+v", a)
 	}
 	squash(t, w.remote, 2)

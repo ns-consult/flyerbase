@@ -26,6 +26,8 @@ const (
 	// PlaceRarelyNeeded is new code that does what few fixes need, such as
 	// starting a program or ending the process.
 	PlaceRarelyNeeded = "rarely-needed"
+	// PlaceNotRun is new code that no test runs, so nothing vouches for it.
+	PlaceNotRun = "not-run"
 )
 
 // Place is new code in a hand-in that a reviewer reads first, since the
@@ -61,12 +63,9 @@ const (
 // patch gives them, which is where its pull request shows them: in work they
 // can be others, once the base has moved on.
 func (c Checker) readFirst(ctx context.Context, work string, changes []Change, patch []byte, locked [][]byte) ([]Place, error) {
-	inTests, handed := map[string]bool{}, map[string][]addedLine{}
+	inTests, handed := map[string]bool{}, handedLines(patch)
 	for _, src := range locked {
 		stringsIn(src, inTests)
-	}
-	for _, f := range addedLines(patch) {
-		handed[f.path] = append(handed[f.path], f.lines...)
 	}
 	var out []Place
 	for _, ch := range changes {
@@ -76,41 +75,63 @@ func (c Checker) readFirst(ctx context.Context, work string, changes []Change, p
 		if why := otherFile(ch.Path); why != "" {
 			out = append(out, Place{Kind: PlaceRarelyNeeded, Path: ch.Path, Line: 1, Why: why})
 		}
-		if path.Ext(ch.Path) != ".go" || strings.HasSuffix(ch.Path, "_test.go") {
+		if !isCode(ch.Path) {
 			continue
 		}
 		src, err := os.ReadFile(filepath.Join(work, filepath.FromSlash(ch.Path)))
 		if err != nil {
 			return nil, err
 		}
-		// As text, whatever the hand-in's .gitattributes say.
-		diff, err := c.git(ctx, work, nil, "diff", "--cached", "--unified=0", "--text", "--no-ext-diff", "--no-textconv",
-			"--no-color", "--no-renames", "HEAD", "--", ":(literal)"+ch.Path)
+		numbers, err := c.newLines(ctx, work, ch.Path, handed[ch.Path])
 		if err != nil {
 			return nil, err
 		}
-		var here []addedLine
-		for _, f := range addedLines(diff) {
-			here = append(here, f.lines...)
-		}
-		there := handed[ch.Path]
-		if !slices.EqualFunc(here, there, func(a, b addedLine) bool { return a.text == b.text }) {
-			there = here
-		}
-		numbers := make(map[int]int, len(here))
-		for i, l := range here {
-			numbers[l.n] = there[i].n
-		}
 		out = append(out, placesIn(ch.Path, src, numbers, inTests)...)
 	}
-	slices.SortStableFunc(out, func(a, b Place) int {
-		return cmp.Or(cmp.Compare(kindOrder(a.Kind), kindOrder(b.Kind)), strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line))
-	})
-	return out[:min(len(out), maxPlaces)], nil
+	return inOrder(out), nil
 }
 
-func kindOrder(kind string) int {
-	return slices.Index([]string{PlaceFixedValue, PlaceRarelyNeeded}, kind)
+// inOrder puts places in the order that a reviewer reads them in, and leaves
+// out those beyond what a verdict lists.
+func inOrder(places []Place) []Place {
+	kinds := []string{PlaceFixedValue, PlaceRarelyNeeded, PlaceNotRun}
+	slices.SortStableFunc(places, func(a, b Place) int {
+		return cmp.Or(cmp.Compare(slices.Index(kinds, a.Kind), slices.Index(kinds, b.Kind)), strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line))
+	})
+	return places[:min(len(places), maxPlaces)]
+}
+
+// handedLines are the lines that a hand-in's own patch adds, by file.
+func handedLines(patch []byte) map[string][]addedLine {
+	out := map[string][]addedLine{}
+	for _, f := range addedLines(patch) {
+		out[f.path] = append(out[f.path], f.lines...)
+	}
+	return out
+}
+
+// newLines are the lines that a hand-in adds to a file of work: the number
+// that the hand-in's patch gives each, by the one it has in work. handed are
+// the patch's lines for the file.
+func (c Checker) newLines(ctx context.Context, work, file string, handed []addedLine) (map[int]int, error) {
+	// As text, whatever the hand-in's .gitattributes say.
+	diff, err := c.git(ctx, work, nil, "diff", "--cached", "--unified=0", "--text", "--no-ext-diff", "--no-textconv",
+		"--no-color", "--no-renames", "HEAD", "--", ":(literal)"+file)
+	if err != nil {
+		return nil, err
+	}
+	var here []addedLine
+	for _, f := range addedLines(diff) {
+		here = append(here, f.lines...)
+	}
+	if !slices.EqualFunc(here, handed, func(a, b addedLine) bool { return a.text == b.text }) {
+		handed = here
+	}
+	numbers := make(map[int]int, len(here))
+	for i, l := range here {
+		numbers[l.n] = handed[i].n
+	}
+	return numbers, nil
 }
 
 // otherFile says why a reviewer reads a file that isn't Go first, or "".
@@ -254,7 +275,7 @@ func (s *placeFinder) places(name string, lines []string) []Place {
 			}
 		}
 		p := Place{Kind: first.kind, Path: name, Line: s.numbers[first.line], Why: listAll(what, maxPlaceValues),
-			Code: cut(printable(strings.TrimSpace(lines[first.line-1])), maxPlaceCode)}
+			Code: shown(lines[first.line-1])}
 		if first.kind == PlaceFixedValue {
 			p.Why = "compares with " + p.Why
 		}
@@ -522,6 +543,9 @@ func listAll(items []string, n int) string {
 	}
 	return strings.Join(items, "")
 }
+
+// shown is a line of code as a place shows it.
+func shown(line string) string { return cut(printable(strings.TrimSpace(line)), maxPlaceCode) }
 
 // cut is s in at most n characters.
 func cut(s string, n int) string {

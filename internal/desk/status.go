@@ -244,10 +244,12 @@ type Attention struct {
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
-	// Pull is the pull request that the task waits for a person to merge, and
-	// ReadFirst the places in its new code where they start reading.
-	Pull      string  `json:"pull,omitempty"`
-	ReadFirst []Place `json:"readFirst,omitempty"`
+	// Pull is the pull request that the task waits for a person to merge,
+	// ReadFirst the places in its new code where they start reading, and
+	// Coverage how much of that code the tests run, if the checker found out.
+	Pull      string             `json:"pull,omitempty"`
+	ReadFirst []Place            `json:"readFirst,omitempty"`
+	Coverage  *problems.Coverage `json:"coverage,omitempty"`
 }
 
 // Place is a place in a pull request that a reviewer reads first, as the
@@ -933,8 +935,11 @@ func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[str
 			pull, passed = str(h.Data, "patch"), v
 		}
 	}
-	a := Attention{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.",
-		Fix: "Review and merge " + pull, Pull: pull, ReadFirst: passed.readFirst(pull)}
+	a := Attention{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.", Fix: "Review and merge " + pull, Pull: pull}
+	a.ReadFirst, a.Coverage = passed.toReview(pull)
+	if a.Coverage != nil {
+		a.Detail = strings.TrimSpace(a.Detail + " " + a.Coverage.String())
+	}
 	if g := ts.Gap; g != nil {
 		var names []string
 		for _, f := range g.Fakes {
@@ -954,20 +959,22 @@ func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[str
 	return []Attention{a}
 }
 
-// readFirst is where a reviewer of pull starts, as the verdict on it says.
-// One from before the checker named any has none.
-func (v verdict) readFirst(pull string) []Place {
+// toReview is where a reviewer of pull starts, and how much of its new code
+// the tests run, as the verdict on it says. One from before the checker looked
+// says neither.
+func (v verdict) toReview(pull string) ([]Place, *problems.Coverage) {
 	var body struct {
-		ReadFirst []problems.Place `json:"readFirst"`
+		ReadFirst []problems.Place   `json:"readFirst"`
+		Coverage  *problems.Coverage `json:"coverage"`
 	}
 	if json.Unmarshal([]byte(v.body), &body) != nil {
-		return nil
+		return nil, nil
 	}
 	var out []Place
 	for _, p := range body.ReadFirst {
 		out = append(out, Place{Place: p, Link: inDiff(pull, p)})
 	}
-	return out
+	return out, body.Coverage
 }
 
 var gitHubPull = regexp.MustCompile(`^https://github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+$`)

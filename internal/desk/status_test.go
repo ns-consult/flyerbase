@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -537,12 +538,15 @@ func TestReadFirst(t *testing.T) {
 	at := time.Date(2026, 12, 24, 7, 0, 0, 0, time.UTC)
 	special := problems.Place{Kind: problems.PlaceFixedValue, Path: "internal/problems/check.go", Line: 206, EndLine: 208, Why: "compares with 1200", Code: "if n == 1200 {"}
 	object := problems.Place{Kind: problems.PlaceRarelyNeeded, Path: "internal/problems/x.syso", Line: 1, Why: "is built into its package, though it isn't Go"}
-	body := func(places ...problems.Place) string {
-		b, err := json.Marshal(problems.Verdict{Passed: true, ReadFirst: places})
+	verdictOn := func(v problems.Verdict) string {
+		b, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(b)
+	}
+	body := func(places ...problems.Place) string {
+		return verdictOn(problems.Verdict{Passed: true, ReadFirst: places})
 	}
 	needs := func(pull, body string) Attention {
 		t.Helper()
@@ -551,7 +555,7 @@ func TestReadFirst(t *testing.T) {
 		}
 		got := toMerge(TaskStatus{Task: "t1", SpecHash: "s1"}, "p1", []dataapi.Doc{handin("later", "https://github.com/o/r/pull/9"), handin("h1", pull)},
 			map[string]verdict{"h1": {outcome: "pass", at: at, body: body},
-				"later": {outcome: "pass", at: at.Add(time.Minute), body: `{"readFirst":[{"path":"later.go","line":1}]}`}})
+				"later": {outcome: "pass", at: at.Add(time.Minute), body: `{"readFirst":[{"path":"later.go","line":1}],"coverage":{"statements":9,"run":9}}`}})
 		if len(got) != 1 || got[0].Pull != pull {
 			t.Fatalf("needs %+v", got)
 		}
@@ -562,7 +566,8 @@ func TestReadFirst(t *testing.T) {
 	// GitHub's own page of this pull request names the file and the line so.
 	const inCheck = pull + "/files#diff-40133cc25c96496f67f8eb61c9344efaa0da704954565c22acecf10952c98d8a"
 	a := needs(pull, body(special))
-	if !reflect.DeepEqual(a.ReadFirst, []Place{{special, inCheck + "R206"}}) ||
+	const passed = "Its pull request passed every check, and hasn't been merged yet."
+	if !reflect.DeepEqual(a.ReadFirst, []Place{{special, inCheck + "R206"}}) || a.Detail != passed ||
 		a.Fix != "Review and merge "+pull+". Start with the place in it that the checker names."+turnDown {
 		t.Errorf("one place: %+v", a)
 	}
@@ -579,8 +584,16 @@ func TestReadFirst(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{"none": body(), "a verdict from before": `{"passed":true}`, "no body": "", "not JSON": "{"} {
-		if a := needs(pull, body); a.ReadFirst != nil || a.Fix != "Review and merge "+pull+"."+turnDown {
+		if a := needs(pull, body); a.ReadFirst != nil || a.Coverage != nil || a.Detail != passed || a.Fix != "Review and merge "+pull+"."+turnDown {
 			t.Errorf("%s: %+v", name, a)
+		}
+	}
+	// It also says how much of the new code the tests run, if there is any.
+	for c, want := range map[problems.Coverage]string{{Statements: 48, Run: 41}: passed + " The tests run 41 of its 48 new statements.", {}: passed} {
+		a := needs(pull, verdictOn(problems.Verdict{Passed: true, Coverage: &c}))
+		b, err := json.Marshal(a)
+		if a.Detail != want || a.ReadFirst != nil || err != nil || !strings.HasSuffix(string(b), fmt.Sprintf(`,"coverage":{"statements":%d,"run":%d}}`, c.Statements, c.Run)) {
+			t.Errorf("%+v: %s, %v", c, b, err)
 		}
 	}
 	// Only github.com's links are known.

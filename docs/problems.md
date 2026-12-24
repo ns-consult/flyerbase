@@ -313,9 +313,9 @@ hash and says whether the hidden tests ran and passed, and nothing more.
 ### What a reviewer reads first
 
 A hand-in that passed still waits for a person, who reads it and merges it.
-The tests can't say everything: a fix may only suit the cases that they have.
-So the verdict of a hand-in that passed its tests lists places in its new code
-to start with, under `readFirst`:
+The tests can't say everything: a fix may only suit the cases that they have,
+or do more than they look at. So the verdict of a hand-in that passed its tests
+lists places in its new code to start with, under `readFirst`:
 
 ```json
 "readFirst": [
@@ -329,14 +329,29 @@ to start with, under `readFirst`:
 |---|---|
 | `fixed-value` | A comparison with a fixed value, such as `== "c"`, `len(name) != 12`, a `case` or `strings.HasPrefix(name, "test-")`. A fix that only suits its tests often stands on one. A string that the locked tests spell out is marked. Comparisons with 0, -1, an empty string or punctuation are left out, since most code has them. |
 | `rarely-needed` | What few fixes need: starting a program, ending the process, reading the command line, the environment or files, changing files, finding out who called, waiting a fixed time, `init`, `recover`, `unsafe`, `syscall` or a compiler directive. Also a file that is built into a package without being Go, and a `.gitattributes`, which can fold files away in a pull request. |
+| `not-run` | Code that no test runs, so none can say whether it works: the ten longest parts of the new code. A `return` that only passes on the error that was just checked isn't one, since few tests get there. |
 
 No place is a fault by itself, and none fails a gate: a special case can be
-right, and a wrong fix can do without one. The list comes from reading the
-Go source, without running it or knowing its types. So it misses a value that
-the code works out as it runs, for example.
+right, and a wrong fix can do without one. The first two kinds come from
+reading the Go source, without running it or knowing its types. So they miss a
+value that the code works out as it runs, for example.
 
-`flyerbase problems check` prints the places of a hand-in that passed below
-its gates. In CI, the job's summary has them too, and up to ten show as
+For the last kind, the tests run one more time once every gate has passed, with
+go's own coverage. That run decides nothing. The verdict also has its numbers:
+how many statements the hand-in adds to files that aren't tests, and how many
+of those the tests run.
+
+```json
+"coverage": {"statements": 48, "run": 41}
+```
+
+Only the tests that ran in the check count. One that skipped there, because it
+has no database, say, runs nothing, and the hidden tests are left out. Without
+`coverage` in the verdict, nobody found out: the hand-in failed a gate, or that
+run didn't work, such as when a test fails only with coverage.
+
+`flyerbase problems check` prints both for a hand-in that passed, below its
+gates. In CI, the job's summary has them too, and up to ten places show as
 notices beside their lines in the pull request's diff. `line`, and `endLine`
 for a place that is longer, count as the hand-in's own version of the file
 does. A verdict lists at most 100 places.
@@ -346,15 +361,17 @@ merge, and `flyerbase desk tasks` prints the first five:
 
 ```console
 Needs a person:
-  t4  merge-waiting: Its pull request passed every check, and hasn't been merged yet.
-      Review and merge https://github.com/ns-consult/flyerbase/pull/464. Start with the 2 places in it that the checker names. If it only suits the tests, turn it down: flyerbase desk reject -problem roadmap -task t4 -why REASON
+  t4  merge-waiting: Its pull request passed every check, and hasn't been merged yet. The tests run 41 of its 48 new statements.
+      Review and merge https://github.com/ns-consult/flyerbase/pull/464. Start with the 3 places in it that the checker names. If it only suits the tests, turn it down: flyerbase desk reject -problem roadmap -task t4 -why REASON
         internal/query/match.go:43  compares with "c" (in the tests too)
         internal/query/match.go:61-64  reads the environment (os.Getenv)
+        internal/query/match.go:88-97  no test runs it
 ```
 
 Whoever hands the change in sees them first, so the desk asks agents to
-change a line that only suits the tests, and to say in the pull request why
-each of the others is right.
+change a line that only suits the tests, to take out code that no test runs
+and the task doesn't need, and to say in the pull request why each of the
+others is right.
 
 ## Holdouts
 
@@ -574,6 +591,12 @@ hand-ins in the image with a read-only root, under gVisor in CI.
   gets a third pod, which runs the hidden tests alone. No other pod ever gets
   the holdout. So the hand-in's code never runs where the hidden tests are,
   except as the code those tests test.
+- **The run with coverage comes last, and decides nothing.** A hand-in that
+  passed everything gets one more pod, which finds out
+  [how much of its new code the tests run](#what-a-reviewer-reads-first). Its
+  code runs there too and could have that say anything, so the checker takes
+  no more than numbers from it, and looks the lines up in the hand-in itself.
+  The verdict stands if that pod fails.
 - **The checker trusts a pod's answer only so far.** Whatever runs in the
   pod is the hand-in's, so the checker refuses a verdict for another task,
   spec, base or patch, or one that says the second run or the hidden tests
@@ -1697,7 +1720,7 @@ task has:
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`. |
 | `needs-other-task` | An attempt gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says. |
-| `merge-waiting` | A hand-in passed the checker, and its pull request (`pull`) hasn't merged yet. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). `readFirst` has the [places to start with](#what-a-reviewer-reads-first), if the verdict names any, each with a `link` to its line in the diff when the pull request is on github.com. When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
+| `merge-waiting` | A hand-in passed the checker, and its pull request (`pull`) hasn't merged yet. `coverage` and `detail` say how much of its new code the tests run, if the verdict does. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). `readFirst` has the [places to start with](#what-a-reviewer-reads-first), if the verdict names any, each with a `link` to its line in the diff when the pull request is on github.com. When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
 
 A task that is held or being checked needs nobody: it waits for its holder
 or the checker. Once someone has drafted a newer spec for a stuck task, the

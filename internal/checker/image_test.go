@@ -23,8 +23,8 @@ func (p imagePods) Claim(context.Context, time.Duration) (string, func(), error)
 // TestCheckerImage checks hand-ins in the checker image (deploy/checker),
 // with the image's Go and git, a read-only root and no network:
 // hack/checker-image-smoke.sh starts the image and runs this test against
-// it. The gates, the second run, the hidden tests and a spec check come out
-// as the local runner's do.
+// it. The gates, the second run, the hidden tests, the coverage and a spec
+// check come out as the local runner's do.
 func TestCheckerImage(t *testing.T) {
 	url := imageURL(t)
 	ctx := context.Background()
@@ -72,11 +72,11 @@ func TestCheckerImageModules(t *testing.T) {
 	git(t, repo, "fetch", "-q", "--depth=1", "file://"+top, "HEAD")
 	git(t, repo, "reset", "-q", "--hard", "FETCH_HEAD")
 	git(t, repo, "checkout", "-q", "-b", "hand-in")
-	writeFile(t, repo, "internal/sandbox/named.go", "package sandbox\n\nconst named = true\n")
+	writeFile(t, repo, "internal/sandbox/named.go", "package sandbox\n\nfunc named() bool { return true }\n")
 	git(t, repo, "add", "-A")
 	git(t, repo, "commit", "-q", "-m", "Name it")
 
-	locked := "package sandbox\n\nimport \"testing\"\n\nfunc TestNamed(t *testing.T) {\n\tif !named {\n\t\tt.Fatal(\"no name\")\n\t}\n}\n"
+	locked := "package sandbox\n\nimport \"testing\"\n\nfunc TestNamed(t *testing.T) {\n\tif !named() {\n\t\tt.Fatal(\"no name\")\n\t}\n}\n"
 	file, err := writeFiles(t.TempDir(), desk.SpecFile, fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
 kind: ProblemTask
 metadata:
@@ -110,7 +110,7 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Verdict.Passed {
+	if !res.Verdict.Passed || res.Verdict.CoverageText() != "The tests run its one new statement." {
 		t.Errorf("in the image: %v\n%+v", outcome(res), res.Verdict.Gates)
 	}
 }
@@ -126,7 +126,7 @@ func imageURL(t *testing.T) string {
 }
 
 // outcome is what a check found: each gate's result, then the hidden
-// tests'.
+// tests', and how much of the new code the tests run.
 func outcome(r Result) []string {
 	var out []string
 	for _, g := range r.Verdict.Gates {
@@ -137,5 +137,5 @@ func outcome(r Result) []string {
 			out = append(out, fmt.Sprintf("hidden %s %s: %s", tr.Package, tr.Test, tr.Result))
 		}
 	}
-	return append(out, fmt.Sprintf("passed: %t", r.Verdict.Passed))
+	return append(out, fmt.Sprintf("passed: %t", r.Verdict.Passed), r.Verdict.CoverageText())
 }

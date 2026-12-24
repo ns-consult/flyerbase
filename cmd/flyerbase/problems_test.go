@@ -103,7 +103,8 @@ func TestProblemsCheckCmd(t *testing.T) {
 	if !v.Passed || v.Task != "fix-double" || v.Runner.Kind != "ci" {
 		t.Fatalf("verdict %+v", v)
 	}
-	if !strings.Contains(errb.String(), "hand-in for fix-double passed") || !strings.Contains(errb.String(), "must-pass     passed") {
+	if !strings.Contains(errb.String(), "hand-in for fix-double passed") || !strings.Contains(errb.String(), "must-pass     passed") ||
+		!strings.HasSuffix(errb.String(), "\n  The tests run its one new statement.\n") || v.Coverage == nil || *v.Coverage != (problems.Coverage{Statements: 1, Run: 1}) {
 		t.Errorf("summary %q", errb.String())
 	}
 
@@ -188,7 +189,7 @@ func TestProblemsCheckCmdForCI(t *testing.T) {
 	}
 
 	md, out, err := run(diffFor("2 * n"))
-	if err != nil || !strings.Contains(md, "### Hand-in for `fix-double` passed") || out != "" {
+	if err != nil || !strings.Contains(md, "### Hand-in for `fix-double` passed") || !strings.Contains(md, "\nThe tests run its one new statement.\n") || out != "" {
 		t.Fatalf("pass: %v, summary %q, stdout %q", err, md, out)
 	}
 

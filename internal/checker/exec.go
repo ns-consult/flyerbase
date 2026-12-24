@@ -146,6 +146,9 @@ func (e *Exec) check(ctx context.Context, dir, in string, job request) (response
 	case PhaseRerun:
 		r, err := c.Rerun(ctx, input, job.Skipped)
 		return response{Rerun: r}, err
+	case PhaseCoverage:
+		r, err := c.Coverage(ctx, input)
+		return response{Coverage: r}, err
 	}
 	h, err := problems.LoadHoldout(filepath.Join(in, filepath.FromSlash(job.Holdout)))
 	if err != nil {
@@ -214,7 +217,7 @@ func readJob(r io.Reader, in string) (request, error) {
 }
 
 // phases are the ones the executor knows.
-var phases = []string{PhaseGates, PhaseRerun, PhaseHoldout, PhaseSpec}
+var phases = []string{PhaseGates, PhaseRerun, PhaseHoldout, PhaseCoverage, PhaseSpec}
 
 // valid checks job.json against the entries that came with it. Only the
 // holdout phase gets a holdout file at all, so no other pod ever holds

@@ -78,7 +78,7 @@ type Local struct {
 // Run implements Runner.
 func (l Local) Run(ctx context.Context, j Job) (Result, error) {
 	v, err := l.Checker.Check(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Head: j.Head,
-		Runner: "local", Protected: j.Protected, Holdout: j.Holdout})
+		Runner: "local", Protected: j.Protected, Holdout: j.Holdout, Coverage: true})
 	if err != nil {
 		return Result{}, err
 	}

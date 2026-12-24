@@ -181,6 +181,33 @@ func TestAnnotations(t *testing.T) {
 	}
 }
 
+// How much of the new code the tests run is only for a hand-in that passed.
+func TestCoverageText(t *testing.T) {
+	v := failedVerdict()
+	v.Coverage = &Coverage{Statements: 48, Run: 41}
+	if s := v.CoverageText(); s != "" || strings.Contains(Markdown(v), "new statements") {
+		t.Errorf("a hand-in that failed: %q\n%s", s, Markdown(v))
+	}
+	v.Gates, v.Passed = []Gate{{Name: GateApply, Passed: true}}, true
+	for c, want := range map[Coverage]string{
+		{}:                        "",
+		{Statements: 1}:           "No test runs its one new statement.",
+		{Statements: 1, Run: 1}:   "The tests run its one new statement.",
+		{Statements: 5}:           "No test runs any of its 5 new statements.",
+		{Statements: 5, Run: 5}:   "The tests run all 5 of its new statements.",
+		{Statements: 48, Run: 41}: "The tests run 41 of its 48 new statements.",
+	} {
+		v.Coverage = &c
+		if s, md := v.CoverageText(), Markdown(v); s != want || strings.Contains(md, " new statement") != (want != "") || !strings.Contains(md, "\n"+want+"\n") {
+			t.Errorf("%+v: %q, want %q, in\n%s", c, s, want, md)
+		}
+	}
+	v.Coverage = nil
+	if s := v.CoverageText(); s != "" || strings.Contains(Markdown(v), " new statement") {
+		t.Errorf("nobody found out: %q", s)
+	}
+}
+
 // The places to read first are for a hand-in that passed. Their text comes
 // from the hand-in, so it can't change the layout.
 func TestReadFirstText(t *testing.T) {
@@ -193,7 +220,7 @@ func TestReadFirstText(t *testing.T) {
 		t.Fatalf("a hand-in that failed: %q\n%s\n%q", s, md, Annotations(v))
 	}
 	v.Gates, v.Passed = []Gate{{Name: GateApply, Passed: true}}, true
-	want := "Read these lines first. The tests can't say whether they are right: some may only suit the cases that the tests have.\n" +
+	want := "Read these lines first. The tests can't say whether they are right: some may only suit the cases that the tests have, and some no test runs.\n" +
 		"  calc/a,b.go:5-9  compares with \"a|b\"\n      if s == \"a|b\" { // `x`\n  .gitattributes:1  can fold files away\n::error::fake\n"
 	if s := v.ReadFirstText(); s != want {
 		t.Errorf("text\n%s\nwant\n%s", s, want)

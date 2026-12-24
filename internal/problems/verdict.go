@@ -46,6 +46,9 @@ type Verdict struct {
 	// ReadFirst are the places in the hand-in's new code that a reviewer reads
 	// first, at most 100 of them. Only a hand-in that passed its tests has any.
 	ReadFirst []Place `json:"readFirst,omitempty"`
+	// Coverage is how much of the hand-in's new code the tests run, once every
+	// gate passed. Without it, nobody found out.
+	Coverage *Coverage `json:"coverage,omitempty"`
 	// FailedPackages failed for some reason other than a must-pass test.
 	FailedPackages []string `json:"failedPackages,omitempty"`
 	// Holdout is the spec's pinned holdout, when it pins one: whether the

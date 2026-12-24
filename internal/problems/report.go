@@ -49,6 +49,9 @@ func Markdown(v *Verdict) string {
 	if n, some := v.skips(code); n > 0 {
 		fmt.Fprintf(&b, "\n%s: %s.\n", skipped(n), some)
 	}
+	if s := v.CoverageText(); s != "" {
+		fmt.Fprintf(&b, "\n%s\n", s)
+	}
 	if places, more := v.toRead(maxShownPlaces); len(places) > 0 {
 		fmt.Fprintf(&b, "\n**Read these lines first.** %s\n\n| Where | What is there | Line |\n|---|---|---|\n", whyReadFirst)
 		for _, p := range places {
@@ -122,8 +125,35 @@ const (
 	// maxNotices is how many notices GitHub shows of one step.
 	maxNotices = 10
 	// whyReadFirst says what the places have in common.
-	whyReadFirst = "The tests can't say whether they are right: some may only suit the cases that the tests have."
+	whyReadFirst = "The tests can't say whether they are right: some may only suit the cases that the tests have, and some no test runs."
 )
+
+// CoverageText says how much of the new code in a hand-in that passed its
+// tests run, or is empty if there is none or nobody found out.
+func (v *Verdict) CoverageText() string {
+	if v.Coverage == nil || !v.Passed {
+		return ""
+	}
+	return v.Coverage.String()
+}
+
+// String says it in a sentence, or is empty for a hand-in without new
+// statements.
+func (c Coverage) String() string {
+	switch {
+	case c.Statements <= 0:
+		return ""
+	case c.Run == 0 && c.Statements == 1:
+		return "No test runs its one new statement."
+	case c.Run == 0:
+		return fmt.Sprintf("No test runs any of its %d new statements.", c.Statements)
+	case c.Statements == 1:
+		return "The tests run its one new statement."
+	case c.Run == c.Statements:
+		return fmt.Sprintf("The tests run all %d of its new statements.", c.Statements)
+	}
+	return fmt.Sprintf("The tests run %d of its %d new statements.", c.Run, c.Statements)
+}
 
 // Where is the place as path:line, or path:line-line for more than one.
 func (p Place) Where() string {
