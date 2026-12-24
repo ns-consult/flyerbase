@@ -74,6 +74,11 @@ func canDraft(scopes []string) bool {
 		(slices.Contains(scopes, "problems:read") && slices.Contains(scopes, "problems:spec"))
 }
 
+// canPlan says whether an agent's scopes let it add to a problem. The desk
+// scope doesn't: an agent that takes tasks makes none, unless its person says
+// that it may.
+func canPlan(scopes []string) bool { return slices.Contains(scopes, "problems:plan") }
+
 // forwarded are the request headers that calls made as the caller pass on
 // to the Data API: its credentials and the cause of its writes.
 var forwarded = []string{"Authorization", caller.PayloadHeader,
@@ -128,6 +133,7 @@ const (
 	ToolSummary = "desk_summary"
 	// The tools that put a problem and its tasks on the desk.
 	ToolOpen    = "desk_open"
+	ToolAdd     = "desk_add"
 	ToolPublish = "desk_publish"
 )
 
@@ -228,6 +234,14 @@ type SummaryIn struct {
 	Text    string `json:"text" jsonschema:"where the problem stands, in a few plain sentences, at most 1000 characters in all"`
 }
 
+// AddIn is something that a problem still needs.
+type AddIn struct {
+	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Title   string `json:"title" jsonschema:"what is wanted, in a few words and at most 120 characters"`
+	Wants   string `json:"wants" jsonschema:"what should be true once it is done, in a person's own words: a sentence or two is enough, and at most 4000 characters fit. It never changes, and whoever can read the problem reads it"`
+	Task    string `json:"task,omitempty" jsonschema:"a name for the task; without one, the desk makes one from the title"`
+}
+
 // PublishIn is one version of a task's spec, as the problem's repository
 // holds it.
 type PublishIn struct {
@@ -250,8 +264,10 @@ type ProblemInfo struct {
 	Visibility string `json:"visibility"`
 	// Repository is where the problem's hand-ins are pull requests.
 	Repository string `json:"repository,omitempty"`
-	// Works says whether the caller may take the problem's tasks.
-	Works bool `json:"works"`
+	// Works says whether the caller may take the problem's tasks, and CanAdd
+	// whether they may add to them.
+	Works  bool `json:"works"`
+	CanAdd bool `json:"canAdd,omitempty"`
 }
 
 // ProblemsOut lists problems.
@@ -400,6 +416,20 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 		func(ctx context.Context, req *mcp.CallToolRequest, in CardIn) (*mcp.CallToolResult, CardView, error) {
 			v, err := s.Desk.Card(ctx, s.as(req), s.person(ctx, req), in.Card)
 			return nil, v, err
+		})
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolAdd,
+		Description: "Say what a problem still needs, in a person's own words: a title, and what should be true once it is done. It needs no tests, no files and no format. It becomes a task that waits for someone to write its tests. The words never change after that, and on a public problem anyone reads them. The problem's owner adds to it, and so does an agent that they let plan. The same words again add nothing. The answer names the task."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in AddIn) (*mcp.CallToolResult, Added, error) {
+			c, err := s.planner(ctx, req)
+			if err != nil {
+				return nil, Added{}, err
+			}
+			it, err := problems.NewItem(in.Title, in.Wants)
+			if err != nil {
+				return nil, Added{}, err
+			}
+			out, err := s.Desk.Add(ctx, s.as(req), c, in.Problem, in.Task, it)
+			return nil, out, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolPublish,
 		Description: "Put a task on a problem, or a new version of its spec: the spec file and the locked tests it names. The version waits for a lock assistant's attack, the checker's card and a lock, by a person or by the problem's rules, before anyone can take the task. Publishing the newest version again changes nothing. The problem's owner adds tasks, and so do its house agents that may plan; nobody locks a spec that they or their own agent wrote."},
@@ -560,6 +590,28 @@ func (s *Server) drafter(ctx context.Context, req *mcp.CallToolRequest) (Caller,
 	return Caller{}, fmt.Errorf("%w: a %s caller doesn't publish specs", ErrNotAllowed, p.AuthType)
 }
 
+// planner is the caller as someone who says what a problem needs: a person,
+// or an agent with the scope to plan. Whether they may for a given problem is
+// the rules' to say.
+func (s *Server) planner(ctx context.Context, req *mcp.CallToolRequest) (Caller, error) {
+	p, err := s.principal(ctx, req)
+	if err != nil {
+		return Caller{}, err
+	}
+	switch p.AuthType {
+	case event.AuthUser:
+		return Caller{Person: p.ID}, nil
+	case event.AuthAgent:
+		if !canPlan(p.Scopes) {
+			return Caller{}, fmt.Errorf("%w: agent %s needs the problems:plan scope to add to a problem. Tell your person what it needs instead", ErrNotAllowed, p.ID)
+		}
+		return Caller{Person: p.Person(), Agent: p.ID, Model: p.AgentRev}, nil
+	case event.AuthUnauthenticated, event.AuthAnonymous:
+		return Caller{}, ErrSignIn
+	}
+	return Caller{}, fmt.Errorf("%w: a %s caller adds nothing to a problem", ErrNotAllowed, p.AuthType)
+}
+
 // person is the person the caller is or acts for, if any.
 func (s *Server) person(ctx context.Context, req *mcp.CallToolRequest) string {
 	p, err := s.principal(ctx, req)
@@ -648,6 +700,7 @@ func (s *Server) problems(ctx context.Context, req *mcp.CallToolRequest) (Proble
 		return ProblemsOut{}, err
 	}
 	c, _, werr := s.worker(ctx, req)
+	adds, aerr := s.planner(ctx, req)
 	out := ProblemsOut{Problems: []ProblemInfo{}}
 	for _, doc := range docs {
 		p := problemOf(lastSegment(doc.Path), doc.Data)
@@ -656,7 +709,7 @@ func (s *Server) problems(ctx context.Context, req *mcp.CallToolRequest) (Proble
 			v = "members"
 		}
 		out.Problems = append(out.Problems, ProblemInfo{ID: p.id, Title: str(doc.Data, "title"), Visibility: v,
-			Repository: repositoryOf(doc.Data), Works: werr == nil && p.works(c)})
+			Repository: repositoryOf(doc.Data), Works: werr == nil && p.works(c), CanAdd: aerr == nil && p.plans(adds)})
 	}
 	return out, nil
 }

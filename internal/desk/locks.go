@@ -153,6 +153,9 @@ type Queue struct {
 // CardView is one card in full, with the test files a locker opens.
 type CardView struct {
 	QueueCard
+	// Wants is what the spec's task is for, in the words of whoever asked for
+	// it, if it was asked for before it had tests.
+	Wants string        `json:"wants,omitempty"`
 	Body  problems.Card `json:"body"`
 	Files []CardFile    `json:"files"`
 	// FakePatches are the lock assistants' fakes that got past the spec's
@@ -683,7 +686,7 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 	if err != nil {
 		return CardView{}, err
 	}
-	v := CardView{QueueCard: c.entry(spec, str(b.tasks[c.task].Data, "title"), person), Body: c.body}
+	v := CardView{QueueCard: c.entry(spec, str(b.tasks[c.task].Data, "title"), person), Wants: str(b.tasks[c.task].Data, "wants"), Body: c.body}
 	v.State, v.Earlier = b.stateOf(c), b.earlierFakes(c)
 	if v.State == c.state() && str(b.tasks[c.task].Data, "status") == "open" {
 		busy, err := d.busy(ctx, p, b)

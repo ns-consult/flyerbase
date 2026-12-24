@@ -153,7 +153,7 @@ func (d *Desk) addTask(ctx context.Context, as Client, c Caller, p Published, l 
 	path := "tasks/" + p.Task
 	res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
 	if status(err) == 403 {
-		return fmt.Errorf("%w: %s can't add task %s to problem %s: its owner adds tasks, and so do its house agents and the owner's own agents that have the problems:plan scope", ErrNotAllowed, c, p.Task, p.Problem)
+		return mayNotAdd(c, fmt.Sprintf("task %s to problem %s", p.Task, p.Problem))
 	}
 	if err != nil {
 		return err

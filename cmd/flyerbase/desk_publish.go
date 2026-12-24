@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -16,9 +18,14 @@ import (
 
 // publishedTasks is what publish prints with -json.
 type publishedTasks struct {
-	Problem   string           `json:"problem"`
+	Problem string `json:"problem"`
+	// Items are the tasks that an item file asks for.
+	Items     []desk.Added     `json:"items,omitempty"`
 	Published []desk.Published `json:"published"`
-	Refused   []refusedTask    `json:"refused,omitempty"`
+	// Newer are the tasks that have a newer spec on the desk than in the
+	// repository: whoever wrote it needn't bring it here.
+	Newer   []string      `json:"newer,omitempty"`
+	Refused []refusedTask `json:"refused,omitempty"`
 	// NotOpen says the desk has no such problem, with -if-open.
 	NotOpen bool `json:"notOpen,omitempty"`
 }
@@ -28,10 +35,66 @@ type refusedTask struct {
 	Why  string `json:"why"`
 }
 
-// taskVersion is a task's spec and locked tests, as its directory has them.
+// taskVersion is what a task's directory has: what a person asked for, the
+// task's spec and locked tests, or both.
 type taskVersion struct {
-	task, body string
-	files      map[string]string
+	task  string
+	item  *problems.Item
+	body  string // empty while nobody has written the task's tests
+	files map[string]string
+}
+
+// publishing sends tasks to the desk, one call after the other, and keeps
+// what came of each.
+type publishing struct {
+	call func(tool string, in, out any) error
+	// named says that the person named the tasks, one by one.
+	named bool
+	calls int
+	out   publishedTasks
+	// failed is why the rest would fail the same way.
+	failed error
+}
+
+// send makes one call for a task, and says whether the desk took it.
+func (p *publishing) send(task, tool string, in, out any) bool {
+	p.calls++
+	err := p.call(tool, in, out)
+	if err == nil {
+		return true
+	}
+	if !errors.Is(err, errDeskRefused) {
+		p.failed = fmt.Errorf("publish task %s: %w", task, err)
+		return false
+	}
+	why := strings.TrimPrefix(err.Error(), errDeskRefused.Error()+": ")
+	switch {
+	case p.calls == 1 && why == desk.NoProblem(p.out.Problem).Error():
+		p.out.NotOpen = true // to every task, so the rest can wait
+	case !p.named && strings.HasPrefix(why, desk.ErrReplaced.Error()):
+		p.out.Newer = append(p.out.Newer, task)
+	default:
+		p.out.Refused = append(p.out.Refused, refusedTask{Task: task, Why: why})
+	}
+	return false
+}
+
+// task sends what a task's directory has: what it asks for first, since its
+// tests are for that.
+func (p *publishing) task(v taskVersion) {
+	if v.item != nil {
+		var a desk.Added
+		if !p.send(v.task, desk.ToolAdd, desk.AddIn{Problem: p.out.Problem, Title: v.item.Title, Wants: v.item.Wants, Task: v.task}, &a) {
+			return
+		}
+		p.out.Items = append(p.out.Items, a)
+	}
+	if v.body != "" {
+		var done desk.Published
+		if p.send(v.task, desk.ToolPublish, desk.PublishIn{Problem: p.out.Problem, Spec: v.body, Files: v.files}, &done) {
+			p.out.Published = append(p.out.Published, done)
+		}
+	}
 }
 
 // publish puts a problem's tasks on the desk as the repository has them. It
@@ -65,24 +128,24 @@ func (d *deskCLI) publish(args []string) error {
 	if err != nil {
 		return err
 	}
-	path, _, err := d.configPath(*cfgFlag)
+	config, _, err := d.configPath(*cfgFlag)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	var call func(in, out any) error
+	p := publishing{named: set.NArg() > 0, out: publishedTasks{Problem: *problem, Published: []desk.Published{}}}
 	switch {
 	case *tokenFile != "":
 		token, err := d.secret(*tokenFile, "", "Flyerbase token")
 		if err != nil {
 			return err
 		}
-		endpoint, err := d.lockingDesk(path, *deskURL)
+		endpoint, err := d.lockingDesk(config, *deskURL)
 		if err != nil {
 			return err
 		}
-		call = func(in, out any) error { return d.callAs(ctx, endpoint, token, desk.ToolPublish, in, out) }
+		p.call = func(tool string, in, out any) error { return d.callAs(ctx, endpoint, token, tool, in, out) }
 	case *workloadFile != "":
 		endpoint, err := deskEndpoint(*deskURL)
 		if err != nil {
@@ -92,34 +155,19 @@ func (d *deskCLI) publish(args []string) error {
 		if err != nil {
 			return err
 		}
-		call = func(in, out any) error { return d.callAs(ctx, endpoint, token, desk.ToolPublish, in, out) }
+		p.call = func(tool string, in, out any) error { return d.callAs(ctx, endpoint, token, tool, in, out) }
 	default:
-		call = func(in, out any) error { return d.callDesk(ctx, path, "", desk.ToolPublish, in, out) }
+		p.call = func(tool string, in, out any) error { return d.callDesk(ctx, config, "", tool, in, out) }
 	}
 
-	out := publishedTasks{Problem: *problem, Published: []desk.Published{}}
-	var failed error
-	for i, v := range versions {
-		var p desk.Published
-		err := call(desk.PublishIn{Problem: *problem, Spec: v.body, Files: v.files}, &p)
-		if errors.Is(err, errDeskRefused) {
-			why := strings.TrimPrefix(err.Error(), errDeskRefused.Error()+": ")
-			if i == 0 && why == desk.NoProblem(*problem).Error() {
-				out.NotOpen = true // to every task, so the rest can wait
-				break
-			}
-			out.Refused = append(out.Refused, refusedTask{Task: v.task, Why: why})
-			continue
-		}
-		if err != nil {
-			// The rest would fail the same way.
-			failed = fmt.Errorf("publish task %s: %w", v.task, err)
+	for _, v := range versions {
+		if p.task(v); p.failed != nil || p.out.NotOpen {
 			break
 		}
-		out.Published = append(out.Published, p)
 	}
-	if failed != nil && len(out.Published)+len(out.Refused) == 0 {
-		return failed
+	out := p.out
+	if p.failed != nil && len(out.Items)+len(out.Published)+len(out.Newer)+len(out.Refused) == 0 {
+		return p.failed
 	}
 	if out.NotOpen {
 		how := "its owner opens it with flyerbase desk open -problem " + *problem
@@ -137,8 +185,8 @@ func (d *deskCLI) publish(args []string) error {
 		err = d.printPublished(out)
 	}
 	switch {
-	case failed != nil:
-		return failed
+	case p.failed != nil:
+		return p.failed
 	case err != nil:
 		return err
 	case len(out.Refused) > 0:
@@ -168,22 +216,32 @@ func taskVersions(repo, problem string, tasks []string) ([]taskVersion, error) {
 		wrong    []error
 	)
 	for _, dir := range dirs {
-		l, err := problems.LoadTaskDir(repo, dir)
+		v, err := taskIn(repo, dir)
 		if err != nil {
 			wrong = append(wrong, err)
 			continue
 		}
-		body, files, err := l.Version()
-		if err != nil {
-			wrong = append(wrong, err)
-			continue
-		}
-		versions = append(versions, taskVersion{task: l.Metadata.Name, body: body, files: files})
+		versions = append(versions, v)
 	}
 	if len(wrong) > 0 {
 		return nil, errors.Join(wrong...)
 	}
 	return versions, nil
+}
+
+// taskIn reads a task's directory. One that only asks for something has no
+// spec.
+func taskIn(repo, dir string) (taskVersion, error) {
+	item, err := problems.LoadItem(repo, dir)
+	v := taskVersion{task: path.Base(dir), item: item}
+	if (item != nil || err != nil) && !problems.HasSpec(repo, dir) {
+		return v, err
+	}
+	l, lerr := problems.LoadTaskDir(repo, dir)
+	if lerr == nil {
+		v.body, v.files, lerr = l.Version()
+	}
+	return v, errors.Join(err, lerr)
 }
 
 // workloadToken trades a workload's own token, such as the one a CI job
@@ -211,7 +269,25 @@ func (d *deskCLI) printPublished(out publishedTasks) error {
 	problem := printable(out.Problem, false)
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "TASK\tNOW\tSPEC\tTITLE")
-	waits := 0
+	row := func(task, now, spec, title string) {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", printable(task, false), now, printable(spec, false), printable(title, false))
+	}
+	items, specs := 0, 0
+	for _, a := range out.Items {
+		// One that the desk had already is worth a line only if nothing else
+		// says how its task stands.
+		hasSpec := slices.ContainsFunc(out.Published, func(p desk.Published) bool { return p.Task == a.Task }) || slices.Contains(out.Newer, a.Task) ||
+			slices.ContainsFunc(out.Refused, func(r refusedTask) bool { return r.Task == a.Task })
+		switch {
+		case a.New:
+			row(a.Task, "new item", "-", a.Title)
+		case !hasSpec:
+			row(a.Task, "no change", "-", a.Title)
+		}
+		if a.New && !hasSpec {
+			items++
+		}
+	}
 	for _, p := range out.Published {
 		now := "no change"
 		switch {
@@ -221,17 +297,28 @@ func (d *deskCLI) printPublished(out publishedTasks) error {
 			now = "new version"
 		}
 		if p.New {
-			waits++
+			specs++
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", printable(p.Task, false), now, printable(p.Spec, false), printable(p.Title, false))
+		row(p.Task, now, p.Spec, p.Title)
+	}
+	for _, task := range out.Newer {
+		row(task, "newer on the desk", "-", "")
 	}
 	for _, r := range out.Refused {
-		_, _ = fmt.Fprintf(tw, "%s\trefused\t-\t%s\n", printable(r.Task, false), printable(r.Why, false))
+		row(r.Task, "refused", "-", r.Why)
 	}
-	if err := tw.Flush(); err != nil || waits == 0 {
+	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if items > 0 {
+		if _, err := fmt.Fprintf(d.stdout, "\n%d new %s for someone to write its tests.\n", items, plural(items, "item waits", "items wait")); err != nil {
+			return err
+		}
+	}
+	if specs == 0 {
+		return nil
+	}
 	_, err := fmt.Fprintf(d.stdout, "\n%d new %s for a lock assistant's attack, then the checker's card, then a lock: flyerbase desk locks -problem %s\n",
-		waits, plural(waits, "spec waits", "specs wait"), problem)
+		specs, plural(specs, "spec waits", "specs wait"), problem)
 	return err
 }

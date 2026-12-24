@@ -158,6 +158,9 @@ type Status struct {
 type TaskStatus struct {
 	Task  string `json:"task"`
 	Title string `json:"title"`
+	// Wants is what the task is for, in the words of whoever asked for it. One
+	// that was published with its tests has none.
+	Wants string `json:"wants,omitempty"`
 	// Status is the task's own, open, done or closed, and State where it
 	// stands on the map.
 	Status string `json:"status"`
@@ -399,7 +402,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	out := make([]TaskStatus, 0, len(b.tasks))
 	locks := newestLocks(b.locks)
 	for id, t := range b.tasks {
-		ts := TaskStatus{Task: id, Title: str(t.Data, "title"), Status: str(t.Data, "status"), created: taskCreated(t)}
+		ts := TaskStatus{Task: id, Title: str(t.Data, "title"), Wants: str(t.Data, "wants"), Status: str(t.Data, "status"), created: taskCreated(t)}
 		spec, ok := b.newest[id]
 		lock, locked := locks[id]
 		if locked {

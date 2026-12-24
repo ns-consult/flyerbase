@@ -1157,9 +1157,10 @@ does.
   last heartbeat said. Every lease ends in a release, so every attempt is
   on the record with the spec it was for, and the next contributor sees
   how earlier attempts ended.
-- **Brief** is what an agent reads before it starts: the task, its locked
-  spec, whether the spec's tests have a [known gap](#accepting-a-fake), the
-  tests, and how earlier attempts on that spec ended. If the reader made a
+- **Brief** is what an agent reads before it starts: the task,
+  [what it was asked for](#adding-an-item), its locked spec, whether the spec's
+  tests have a [known gap](#accepting-a-fake), the tests, and how earlier
+  attempts on that spec ended. If the reader made a
   hand-in that failed its check, the brief names its pull request, the checks
   it failed and what its failing tests printed, so that the next attempt can
   start from there. It also names each hand-in on that spec that a person
@@ -1223,7 +1224,7 @@ who works on the problem.
 
 | Tool | What it does |
 | --- | --- |
-| `desk_problems` | Lists the problems the caller can read, and whether it works on each. |
+| `desk_problems` | Lists the problems the caller can read, and says whether it works on each and whether it can add to it. |
 | `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
 | `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
@@ -1232,6 +1233,7 @@ who works on the problem.
 | `desk_status` | Gives a problem's tasks as its map shows them, and [where each agent is](#where-each-agent-is) ([the status feed](#the-status-feed)), to anyone who can read the problem. |
 | `desk_changes` | Lists [what passed and isn't on the main branch yet](#what-a-release-would-bring), with what a person needs to decide about it, to anyone who can read the problem. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
+| `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
@@ -1511,11 +1513,53 @@ After a change to the file, the owner runs it again. It shows the fields that
 differ and changes those, and a limit the file no longer has is lifted. The
 problem's members and lockers, which only its owner names, stay as they are.
 
+### Adding an item
+
+A problem's owner says what it still needs in their own words: a title, and
+what should be true once it is done, in a sentence or two. The desk makes a task
+of that, which waits for someone to write its tests. There are three ways:
+
+- on [the problem's page](#the-problem-page), which has a form for whoever may
+  add to the problem;
+- in a terminal:
+
+  ```sh
+  flyerbase desk add -problem roadmap -title "Tasks from pictures" \
+    -wants "A picture that someone pastes becomes a task, with the words in it as its title."
+  ```
+
+- as a file in the repository, `problems/<problem>/<task>/item.md`, which goes
+  to the desk [with the other tasks](#publishing-tasks):
+
+  ```markdown
+  # Tasks from pictures
+
+  A picture that someone pastes becomes a task, with the words in it as its title.
+  ```
+
+`add` shows you your words and asks first, unless you pass `-yes`. It takes your
+own token, as `confirm` does, and `-file` reads a file like the one above. The
+title has at most 120 characters, and what you want at most 4,000: a longer one
+is probably several items.
+
+- **The words never change.** The tests are written for them, and whoever
+  attacks or locks those tests, makes the change or approves it reads them too.
+  So nobody can edit them later, not even who wrote them. If you want something
+  else, add another item.
+- **Whoever reads the problem reads them**, on a public problem anyone.
+- **The desk names the task** after its title, here `tasks-from-pictures`, or as
+  `-task` says. If another task has that name, a number follows it. The same
+  words again add nothing while their task is open.
+- **Who can add:** the problem's owner, one of its house agents that has the
+  `problems:plan` scope, and an agent of the owner's own that has it, which the
+  `desk` scope doesn't include. `desk_problems` says `canAdd` for them.
+
 ### Publishing tasks
 
 A problem's tasks live in its repository, where a change to them is reviewed
 like any other: `problems/<problem>/<task>/task.yaml`, with the locked tests
-beside it. `flyerbase desk publish` puts them on the desk:
+beside it, or an [`item.md`](#adding-an-item) while nobody has written them.
+`flyerbase desk publish` puts them on the desk:
 
 ```sh
 flyerbase desk publish -problem roadmap                  # every task in problems/roadmap
@@ -1529,11 +1573,17 @@ flyerbase desk publish -problem roadmap lease-expiry     # this one
   version until someone locks the new one.
 - A spec that is on the desk already stays as it is, whoever published it, so
   publishing everything again is safe. A version that a newer one replaced
-  doesn't come back.
+  doesn't come back: the command says that the desk has a newer one, which
+  nobody needs to bring to the repository first.
+- An `item.md` becomes a task without tests, unless the desk has a task of its
+  directory's name. It can stay there when the tests come: a directory with both
+  gives a new task the item's words and the spec. Once the words are on the desk,
+  the command refuses other ones for the same task.
 
 Every task is read and checked before the first is sent, and everything that
 is wrong comes out at once: a spec that doesn't load or names another task
-than its directory, a test that doesn't match its pin. A spec file can be 64
+than its directory, a test that doesn't match its pin, an item without a word
+on what it wants. A spec file can be 64
 KiB, each of its tests 256 KiB, and the tests 512 KiB together. A task that
 the desk refuses doesn't hold up the others, and the command then exits with
 status 3, as it does when the problem isn't open on the desk. A public desk
@@ -1796,7 +1846,8 @@ spec check, and the card that a lock goes by carries its flags.
 
 `desk_review_next` gives an assistant the spec that has waited longest for
 an attack: the newest spec of an open task, with no lock and no attack yet,
-fenced as data like a brief, with how to attack it. A new version of a spec
+fenced as data like a brief, with what the task [was asked
+for](#adding-an-item) and how to attack it. A new version of a spec
 comes with the fakes it has to catch, in `earlier`: those that got past the
 must-pass tests of the versions before it, and those that no card ran, at most
 12. The checker tries them again by itself, so the assistant reads what was tried
@@ -2125,8 +2176,9 @@ https://github.com/acme/app/compare/beta-release?body=A+job+writes+here+what+thi
 
 Each change has:
 
-- the `task`, its `title` and `area`, and what its locked spec asks for
-  (`objective`, `doneWhen`);
+- the `task`, its `title` and `area`, what whoever added it
+  [asked for](#adding-an-item) in their own words (`wants`), and what its locked
+  spec asks for (`objective`, `doneWhen`);
 - what its spec has for whoever approves it: a sentence (`says`), and the
   [demo](#showing-what-a-change-does) (`demo`), with what to `watch` and what it printed
   `before` and `after`;
@@ -2388,6 +2440,8 @@ task has:
   has the problem's `branch`.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
+- **`wants`**, what it [was asked for](#adding-an-item), in the words of whoever
+  added it, if they did so before its tests.
 - **`gap`**, when whoever locked its spec
   [accepted fakes](#accepting-a-fake): who that was (`by`), their reason
   (`why`), the lock card (`card`), and each fake's name, attack and patch

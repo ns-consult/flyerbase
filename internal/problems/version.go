@@ -121,8 +121,9 @@ func (l Loaded) Version() (body string, files map[string]string, err error) {
 }
 
 // TaskDirs lists the directories of a problem's tasks in the repository at
-// repo, by task name. Every directory beside them has to be one: a spec
-// file with a misspelled name would otherwise go unnoticed.
+// repo, by task name. Each has a spec file, an item file or both, and every
+// directory beside them has to be one: a file with a misspelled name would
+// otherwise go unnoticed.
 func TaskDirs(repo, problem string) ([]string, error) {
 	dir := TasksDir + "/" + problem
 	entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(dir)))
@@ -135,10 +136,19 @@ func TaskDirs(repo, problem string) ([]string, error) {
 			continue
 		}
 		task := dir + "/" + e.Name()
-		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(task), SpecFile)); err != nil {
-			return nil, fmt.Errorf("%s has no %s: %w", task, SpecFile, err)
+		if !HasSpec(repo, task) {
+			if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(task), ItemFile)); err != nil {
+				return nil, fmt.Errorf("%s has no %s and no %s: %w", task, SpecFile, ItemFile, err)
+			}
 		}
 		dirs = append(dirs, task)
 	}
 	return dirs, nil
+}
+
+// HasSpec says whether a task directory of the repository at repo has a spec
+// file.
+func HasSpec(repo, dir string) bool {
+	_, err := os.Stat(filepath.Join(repo, filepath.FromSlash(dir), SpecFile))
+	return err == nil
 }

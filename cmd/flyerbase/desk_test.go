@@ -67,6 +67,18 @@ type deskCall struct {
 	in        any
 }
 
+// problemsTool gives a stand-in desk server desk_problems, with a problem for
+// its members and a public one.
+func (w *deskWorld) problemsTool(srv *mcp.Server) {
+	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolProblems}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, desk.ProblemsOut, error) {
+		who := w.record(req, desk.ToolProblems, nil)
+		return nil, desk.ProblemsOut{Problems: []desk.ProblemInfo{
+			{ID: "pilot", Title: "Flyerbase \x1b[2Jroadmap", Visibility: "internal", Repository: "https://github.com/acme/app", Works: who != ""},
+			{ID: "pub", Title: "Public", Visibility: "public"},
+		}}, nil
+	})
+}
+
 func newDeskWorld(t *testing.T) *deskWorld {
 	t.Helper()
 	w := &deskWorld{t: t, now: time.Now().Truncate(time.Second), refused: map[string]bool{}, env: map[string]string{}}
@@ -102,13 +114,6 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
 	w.agents = srv
 	at := func(i int) time.Time { return time.Date(2026, 12, 23, 12, i, 0, 0, time.UTC) }
-	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolProblems}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, desk.ProblemsOut, error) {
-		who := w.record(req, desk.ToolProblems, nil)
-		return nil, desk.ProblemsOut{Problems: []desk.ProblemInfo{
-			{ID: "pilot", Title: "Flyerbase \x1b[2Jroadmap", Visibility: "internal", Repository: "https://github.com/acme/app", Works: who != ""},
-			{ID: "pub", Title: "Public", Visibility: "public"},
-		}}, nil
-	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolBrief}, func(_ context.Context, req *mcp.CallToolRequest, in desk.TaskIn) (*mcp.CallToolResult, desk.BriefOut, error) {
 		w.record(req, desk.ToolBrief, in)
 		out := desk.BriefOut{Brief: "Task " + in.Task + "\n\tmake TestAdd pass\x1b]0;owned\x07"}
@@ -168,9 +173,11 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.reviewTools(srv) // as the desk does, for agents only
 	w.summaryTool(srv)
 	for _, s := range []*mcp.Server{srv, people} {
+		w.problemsTool(s)
 		w.statusTool(s)
 		w.changesTool(s)
 		w.publishTool(s)
+		w.addTool(s)
 	}
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {

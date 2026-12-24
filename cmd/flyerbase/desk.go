@@ -113,24 +113,30 @@ Attacking specs, for an agent that is a lock assistant:
              rating of the risk; -file reads them as JSON, as desk_attack
              takes them
 
-Opening a problem and publishing its tasks, from the repository that has
-them:
+Opening a problem and saying what it needs:
   open       -problem P [-repo DIR] [-yes]: open the problem that the
              repository's problems/P/problem.yaml describes, as yourself,
              after showing it and asking. You own it, and you are its first
              locker. Run it again to bring the problem up to date with a
              changed file. It takes your own token and -desk as confirm does
+  add        -problem P -title TITLE -wants TEXT | -file FILE [-task NAME]
+             [-yes]: say what the problem still needs, as yourself, after
+             showing it and asking: a few words, and what should be true
+             once it is done. It becomes a task that waits for someone to
+             write its tests. FILE has the title on its first line and what
+             you want below it, and -file - reads that from standard input.
+             It takes your own token and -desk as confirm does
   publish    -problem P [-repo DIR] [-if-open] [TASK...]: put the tasks in
-             the repository's problems/P on the desk, or the ones named: a
-             new task is added, a changed spec becomes its task's newest
-             version, and one that is on the desk already stays as it is.
-             All are checked before the first is sent. While the problem
-             isn't open on the desk, this fails, or with -if-open does
-             nothing. Your signed-in agent publishes; -token-file FILE
-             [-desk URL] publishes as yourself, with your own token; and
-             -workload-token-file FILE -auth URL -desk URL as one of the
-             problem's house agents, with the token that its platform, such
-             as a CI job's, gives it
+             the repository's problems/P on the desk, or the ones named:
+             what an item.md asks for is added as a task, a new task.yaml
+             too, a changed one becomes its task's newest version, and what
+             is on the desk already stays as it is. All are checked before
+             the first is sent. While the problem isn't open on the desk,
+             this fails, or with -if-open does nothing. Your signed-in agent
+             publishes; -token-file FILE [-desk URL] publishes as yourself,
+             with your own token; and -workload-token-file FILE -auth URL
+             -desk URL as one of the problem's house agents, with the token
+             that its platform, such as a CI job's, gives it
 
 Leading a problem, for one of its house agents:
   summary    -problem P -text TEXT | -file FILE: say where the problem
@@ -321,6 +327,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.summary(rest)
 	case "open":
 		return d.open(rest)
+	case "add":
+		return d.add(rest)
 	case "publish":
 		return d.publish(rest)
 	case "help", "-h", "-help", "--help":
