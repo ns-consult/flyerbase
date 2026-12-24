@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/grpc/codes"
@@ -203,11 +204,14 @@ func (l *listenStream) tokenFor(id int32, token string) error {
 // resumes from it, so the gateway sends a snapshot only when the target
 // missed changes it cannot replay. A token the gateway refuses (from
 // another server, say) starts over with a snapshot, as Firestore does.
+// Rounds that end soon after they began are spaced out, so that whatever
+// ends them can't keep the SDK and the servers busy.
 func (l *listenStream) follow(ctx context.Context, db string, id int32, doc string, q *fbQuery, end *endCut, token string) {
 	reset := token != "" // the SDK holds documents: a snapshot replaces them
 	current := false
+	var pause time.Duration
 	for ctx.Err() == nil {
-		seen := false
+		seen, began := false, time.Now()
 		err := l.s.fb.listen(ctx, l.tok, doc, q, token, func(ev sseEvent) error {
 			seen = true
 			switch ev.Event {
@@ -290,6 +294,11 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 			return nil
 		})
 		if errors.Is(err, errReconnect) || err == nil {
+			pause = nextPause(pause, time.Since(began))
+			select {
+			case <-time.After(pause):
+			case <-ctx.Done():
+			}
 			continue
 		}
 		if !seen && token != "" && status.Code(err) == codes.InvalidArgument {
@@ -305,6 +314,24 @@ func (l *listenStream) follow(ctx context.Context, db string, id int32, doc stri
 		_ = l.reject(id, err)
 		return
 	}
+}
+
+// A listener that lasted settledRound opens again at once. After a shorter
+// one, follow waits minPause, and twice as long after each further one, up
+// to maxPause.
+const (
+	settledRound = time.Second
+	minPause     = 50 * time.Millisecond
+	maxPause     = 5 * time.Second
+)
+
+// nextPause is how long to wait after a round that lasted this long, when
+// the wait before that round was last.
+func nextPause(last, lasted time.Duration) time.Duration {
+	if lasted >= settledRound {
+		return 0
+	}
+	return min(max(2*last, minPause), maxPause)
 }
 
 // reject removes a target and tells the SDK why, which fails its listener.

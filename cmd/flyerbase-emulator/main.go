@@ -239,7 +239,10 @@ func run() error {
 }
 
 // unsignedTokens takes a JWT's payload, or a bare base64url payload,
-// without checking any signature. Emulator only.
+// without checking any signature. An expiry that has passed is left out, so
+// it doesn't end a listener: the Firebase SDKs' mockUserToken expired in
+// 1970, and they would open the listener again with the same token. One that
+// lies ahead ends listeners as on a real environment. Emulator only.
 type unsignedTokens struct{}
 
 func (unsignedTokens) Verify(_ context.Context, token string) (json.RawMessage, error) {
@@ -251,7 +254,14 @@ func (unsignedTokens) Verify(_ context.Context, token string) (json.RawMessage, 
 	if err != nil || !json.Valid(raw) {
 		return nil, errors.New("token is not a JWT or a base64url JSON payload")
 	}
-	return raw, nil
+	var claims map[string]json.RawMessage
+	var exp float64
+	if json.Unmarshal(raw, &claims) != nil || json.Unmarshal(claims["exp"], &exp) != nil ||
+		time.Unix(int64(exp), 0).After(time.Now()) {
+		return raw, nil
+	}
+	delete(claims, "exp")
+	return json.Marshal(claims)
 }
 
 func cors(h http.Handler) http.Handler {
