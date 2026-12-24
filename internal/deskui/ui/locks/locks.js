@@ -139,7 +139,7 @@ const findingText = {
 // tests is among them. What each one flagged has its own rows in notesBox.
 function reasonsBox(b) {
   const rs = (b.risk && b.risk.reasons || []).filter((r) => !/^lock assistant \S+ flagged /.test(r));
-  return rs.length ? el("ul", {}, rs.map((r) => el("li", { text: begin(named(r)) }))) : null;
+  return rs.length ? el("ul", {}, rs.map((r) => el("li", { text: named(r).replace(/^lock assistant/, "Lock assistant") }))) : null;
 }
 
 // findingRow is one finding with its fix.
