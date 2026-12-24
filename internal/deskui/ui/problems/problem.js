@@ -35,7 +35,11 @@ function forPerson(t) { return (t.attention || []).filter((a) => a.reason !== "n
 function forPlanner(t) { return (t.attention || []).filter((a) => a.reason === "no-spec"); }
 function stateOf(t) { return forPerson(t).length ? "attention" : forPlanner(t).length ? "to-draft" : t.state; }
 const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests" };
-function who(h) { return h.agent ? `${h.agent} for ${h.holder}` : h.holder; }
+// who names a holder. A house agent holds a task itself, as agent:{name}.
+function who(h) {
+  if (h.holder.startsWith("agent:")) return h.agent || h.holder.slice(6);
+  return h.agent ? `${h.agent} for ${h.holder}` : h.holder;
+}
 
 function summary(s) {
   const c = s.counts || {}, total = s.tasks.length;
