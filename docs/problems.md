@@ -1710,6 +1710,10 @@ included on a public one:
   `budget-spent` item and its fix.
 - **Where it stands** is the newest summary from one of the problem's house
   agents, in its own words, with who wrote it and when.
+- **Agents** says where each agent is: what it works on or waits for and since
+  when, or when it was last seen and after what. Its open questions stand
+  first. Whoever works on the problem answers them there, and can write to any
+  agent (`desk_say`); on a public problem anyone can read that.
 - **Needs a person** lists each task's attention entry with its fix, tasks
   that need the same thing in one row, and
   sends lock waits to the lock queue page. Where the fix is to tell an agent
