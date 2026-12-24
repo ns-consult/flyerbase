@@ -103,12 +103,10 @@ func waitingHandins(st desk.Status, task string) (desk.TaskStatus, []desk.Attemp
 		if ts.Task != task {
 			continue
 		}
-		verified := ts.State == desk.StateVerified
-		done := ts.State == desk.StateMerged || ts.State == desk.StateClosed
 		var waiting []desk.Attempt
 		for _, a := range ts.Attempts {
-			conflicts := a.Rejected != nil && a.Rejected.ConflictsWith != ""
-			if a.Verified && a.SpecHash == ts.SpecHash && (verified && a.Rejected == nil || !verified && !done && conflicts) {
+			counts := ts.State == desk.StateVerified && a.Verified && a.Rejected == nil && a.SpecHash == ts.SpecHash
+			if counts || ts.StartsFrom != "" && a.Handin == ts.StartsFrom {
 				waiting = append(waiting, a)
 			}
 		}

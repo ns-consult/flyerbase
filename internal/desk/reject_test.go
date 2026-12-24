@@ -196,7 +196,7 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 3}))
 	st := w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", func(s Status) bool { return s.MaxAttempts == 3 })
 	t1 := taskIn(t, st, "t1")
-	if t1.State != StateOpen || len(t1.Attention) != 0 || !t1.DoneAt.IsZero() || len(t1.Attempts) != 3 || !reflect.DeepEqual(t1.Attempts[2].Rejected, no) {
+	if t1.State != StateOpen || t1.StartsFrom != id || len(t1.Attention) != 0 || !t1.DoneAt.IsZero() || len(t1.Attempts) != 3 || !reflect.DeepEqual(t1.Attempts[2].Rejected, no) {
 		t.Fatalf("t1 is %+v", t1)
 	}
 	if b, err := json.Marshal(t1.Attempts[2].Rejected); err != nil || strings.Contains(string(b), `"by"`) || strings.Contains(string(b), `"commit"`) {
@@ -231,7 +231,7 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	// Brought up to date, the same pull request waits for its merge again.
 	again := w.passed(w.waitUntilNext(t, "t1"), "https://github.com/o/r/pull/7")
 	t1 = taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", nil), "t1")
-	if reasons(t1) != NeedsMerge || t1.Attention[0].Pull != "https://github.com/o/r/pull/7" || !t1.DoneAt.Equal(w.logged("verdicts/"+again)) {
+	if reasons(t1) != NeedsMerge || t1.StartsFrom != "" || t1.Attention[0].Pull != "https://github.com/o/r/pull/7" || !t1.DoneAt.Equal(w.logged("verdicts/"+again)) {
 		t.Fatalf("t1 needs %+v, done at %v", t1.Attention, t1.DoneAt)
 	}
 	un, err := w.desk.Unmerged(ctx, "p1")
@@ -249,6 +249,9 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 		t.Fatalf("t1's brief after a no:\n%s", b)
 	}
 	w.giveBack(alice, "t3", WhyOther, "")
+	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", nil), "t1"); t1.StartsFrom != "" {
+		t.Fatalf("t1 starts from %s, with %+v", t1.StartsFrom, t1.Attempts)
+	}
 	again = w.passed(w.waitUntilNext(t, "t1"), "https://github.com/o/r/pull/7")
 	w.advance(time.Minute)
 	conflicts(l, again)
@@ -259,8 +262,8 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	// starts from it, and it is a try like any other.
 	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 5}))
 	five := func(s Status) bool { return s.MaxAttempts == 5 }
-	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); len(t1.Attention) != 0 {
-		t.Fatalf("t1 needs %+v", t1.Attention)
+	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); len(t1.Attention) != 0 || t1.StartsFrom != again {
+		t.Fatalf("t1 needs %+v and starts from %q", t1.Attention, t1.StartsFrom)
 	}
 	w.advance(time.Minute)
 	if _, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", again, "too slow again"); err != nil {
@@ -270,8 +273,8 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	if b := brief(); !strings.Contains(b, no2+"- https://github.com/o/r/pull/7: too slow again\n") || strings.Contains(b, "Finished") {
 		t.Fatalf("t1's brief after a no to one in conflict:\n%s", b)
 	}
-	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); reasons(t1) != NeedsOverAttempts || t1.Attempts[len(t1.Attempts)-1].Rejected.By != "olivia" {
-		t.Fatalf("t1 needs %+v after %+v", t1.Attention, t1.Attempts)
+	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); reasons(t1) != NeedsOverAttempts || t1.StartsFrom != "" || t1.Attempts[len(t1.Attempts)-1].Rejected.By != "olivia" {
+		t.Fatalf("t1 needs %+v, and starts from %q after %+v", t1.Attention, t1.StartsFrom, t1.Attempts)
 	}
 
 	// A new spec asks for new work, so nobody starts from what conflicted on

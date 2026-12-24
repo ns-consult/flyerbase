@@ -39,11 +39,12 @@ func reviewedTasks() []desk.TaskStatus {
 			Attention: []desk.Attention{{Reason: desk.NeedsMerge, Detail: "It hasn't been merged yet.", Fix: "Review and merge it.",
 				ReadFirst: placesToRead("two \x1b[2J.go", 8)}}},
 		{Task: "v3", Title: "Three", State: desk.StateLeased, SpecHash: "new", Attempts: []desk.Attempt{
-			at("h6", "new", "6", true, no("olivia", "it only suits\nthe \x1b[2Jtests")), at("h7", "old", "7", true, no("olivia", "an older spec"))}},
+			at("h6", "new", "6", true, no("olivia", "it only suits\nthe \x1b[2Jtests")), at("h7", "old", "7", true, no("olivia", "an older spec")),
+			{Holder: "bob", Outcome: desk.ReasonGaveUp, SpecHash: "new"}}},
 		{Task: "v4", Title: "Four", State: desk.StateMerged, SpecHash: "new", Attempts: []desk.Attempt{
 			at("h8", "new", "8", true, no("olivia", "before it merged")), at("h9", "new", "9", true, nil),
 			at("h13", "new", "13", true, &desk.Rejected{ConflictsWith: "5762dea0c1b2", Reason: "It conflicts with main."})}},
-		{Task: "v5", Title: "Five", State: desk.StateOpen, SpecHash: "new", Attempts: []desk.Attempt{
+		{Task: "v5", Title: "Five", State: desk.StateOpen, SpecHash: "new", StartsFrom: "h12", Attempts: []desk.Attempt{
 			at("h10", "new", "10", true, &desk.Rejected{Commit: "5762dea0c1b2a39485f6e7d8c9b0a1f2e3d4c5b6", Reason: "it broke\nsign-in"}),
 			at("h11", "new", "11", true, &desk.Rejected{Commit: "5762dea", Reason: "it did again"}),
 			at("h12", "new", "12", true, &desk.Rejected{ConflictsWith: "5762dea0c1b2", Reason: "It conflicts with main in \x1b[2Jcalc.go."})}},
@@ -162,10 +163,5 @@ func TestDeskRejectRefuses(t *testing.T) {
 	}
 	if n := w.callsTo(desk.ToolReject); n != 0 {
 		t.Fatalf("%d calls to %s", n, desk.ToolReject)
-	}
-	closed := reviewedTasks()[4]
-	closed.State = desk.StateClosed
-	if _, _, err := waitingHandins(desk.Status{Tasks: []desk.TaskStatus{closed}}, "v5"); err == nil || !strings.HasPrefix(err.Error(), "task v5 is closed, so no") {
-		t.Fatalf("one in conflict on a closed task: %v", err)
 	}
 }

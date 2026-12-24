@@ -389,19 +389,12 @@ function gapNote(t) {
     shown.map((p) => el("div", {}, el("b", { text: p.name }), diffBox(p.patch))));
 }
 
-// startsFrom says whether a task's next try starts from a hand-in's pull
-// request: it was finished, but for a conflict, and nothing came of the task since.
-function startsFrom(t, a) {
-  const last = (t.attempts || []).filter((x) => x.rejected && x.specHash === t.specHash).sort((x, y) => new Date(y.rejected.at) - new Date(x.rejected.at))[0];
-  return !["verified", "merged", "closed"].includes(t.state) && a === last && !!a.rejected.conflictsWith;
-}
-
 // canRefuse says whether to offer turning a hand-in down: to a person, while
 // it is what makes the task verified, or what its next try starts from. The
 // desk decides whether they may.
 function canRefuse(t, a) {
-  const counts = t.state === "verified" ? !a.rejected && a.specHash === t.specHash : startsFrom(t, a);
-  return tools.has("desk_reject") && counts && a.verified && a.handin;
+  const counts = t.state === "verified" && a.verified && !a.rejected && a.specHash === t.specHash;
+  return tools.has("desk_reject") && a.handin && (counts || a.handin === t.startsFrom);
 }
 
 // refuseBox asks for the reason and then turns a hand-in down. Nobody can
@@ -437,7 +430,7 @@ function attemptRow(a, n, t) {
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
-    no ? el("span", { text: no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${startsFrom(t, a) ? " Whoever takes the task next starts from it." : ""}`
+    no ? el("span", { text: no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${a.handin === t.startsFrom ? " Whoever takes the task next starts from it." : ""}`
       : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
       : `It passed its tests, but ${personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
     canRefuse(t, a) ? refuseBox(t, a) : null);
@@ -494,7 +487,7 @@ function panel(s) {
     for (const x of s.tasks) {
       for (const a of x.attempts || []) {
         const k = who(a); const p = people.get(k) || { seat: a.seat, tries: 0, verified: 0, now: "" };
-        p.tries++; if (a.verified && !a.rejected) p.verified++; people.set(k, p);
+        p.tries++; if (a.verified && (!a.rejected || a.rejected.conflictsWith)) p.verified++; people.set(k, p);
       }
       if (x.holder) { const k = who(x.holder); const p = people.get(k) || { seat: x.holder.seat, tries: 0, verified: 0, now: "" }; p.now = x.title || x.task; people.set(k, p); }
     }
@@ -506,10 +499,13 @@ function panel(s) {
       el("p", { class: "muted", text: "Pick a task on the map to see who holds it and every try so far." }));
   }
   const h = t.holder;
+  // What the desk counts toward maxAttempts: tries at the locked spec, and
+  // none that only stopped merging.
+  const tries = (t.attempts || []).filter((a) => a.specHash === t.specHash && !(a.rejected && a.rejected.conflictsWith)).length;
   return el("aside", { class: "card panel" },
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
     el("div", { class: "chips" }, el("span", { class: "chip", text: stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
-      (t.attempts || []).length ? el("span", { class: "chip", text: `${t.attempts.length} of ${s.maxAttempts || "?"} tries` }) : null,
+      tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),

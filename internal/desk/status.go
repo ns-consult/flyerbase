@@ -148,6 +148,10 @@ type TaskStatus struct {
 	Gap      *Gap      `json:"gap,omitempty"`
 	Holder   *Holder   `json:"holder,omitempty"`
 	Attempts []Attempt `json:"attempts,omitempty"`
+	// StartsFrom is the hand-in that whoever takes the task starts from: it
+	// passed, and only stopped merging since. Nothing on the task has passed
+	// after that, or been turned down.
+	StartsFrom string `json:"startsFrom,omitempty"`
 	// Tokens is what its attempts spent, the holder's so far included.
 	Tokens int64 `json:"tokens,omitempty"`
 	// DoneAt is when a verified or merged task was done: when a hand-in on
@@ -361,6 +365,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		ts.Tokens = spent(leases[id], releases[id])
 		ts.State = ts.state(handins[id], verdicts)
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
+		if ts.Status == "open" && ts.State != StateVerified {
+			ts.StartsFrom = startsFrom(ts.SpecHash, handins[id], verdicts)
+		}
 		switch ts.State {
 		case StateOpen, StateNoLock:
 			ts.Attention = b.attention(ts, releases[id], verdicts, p.maxAttempts, now)
@@ -787,6 +794,23 @@ func judged(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) stri
 		}
 	}
 	return state
+}
+
+// startsFrom is the last of a task's hand-ins on its locked spec that passed
+// and don't count any more, if that one only stopped merging, or "".
+func startsFrom(specHash string, hs []dataapi.Doc, verdicts map[string]verdict) string {
+	var id string
+	var last *Rejected
+	for _, h := range hs {
+		r := verdicts[lastSegment(h.Path)].rejected
+		if r != nil && str(h.Data, "specHash") == specHash && (last == nil || r.At.After(last.At)) {
+			id, last = lastSegment(h.Path), r
+		}
+	}
+	if !last.conflicts() {
+		return ""
+	}
+	return id
 }
 
 // state is where the task stands on the map.

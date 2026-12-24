@@ -588,11 +588,8 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 				keeps = r.Why
 			}
 		}
-		for _, h := range handins[id] {
-			if r := verdicts[lastSegment(h.Path)].rejected; str(h.Data, "specHash") == hash && r.conflicts() && r.At.After(last) {
-				cd.finished = true
-			}
-		}
+		r := verdicts[startsFrom(hash, handins[id], verdicts)].rejected
+		cd.finished = r != nil && r.At.After(last)
 		switch {
 		case keeps == WhySpecSeemsWrong:
 			k.wrongSpec++
