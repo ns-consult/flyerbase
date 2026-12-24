@@ -49,11 +49,8 @@ func (d *deskCLI) nextTask(path, guest string, in desk.NextIn, wait time.Duratio
 // nextReview asks the desk for a spec to attack, and waits up to wait for one.
 func (d *deskCLI) nextReview(path string, in desk.ReviewIn, wait time.Duration) (desk.ReviewOut, error) {
 	return await[desk.ReviewOut](d, path, "", wait, awaited{what: "a spec to attack", tool: desk.ToolReviewNext, in: in, problem: in.Problem,
-		// A task whose tests are locked may have a newer spec, which shows
-		// once it has waited for a while.
-		mayBe: func(t desk.FeedTask) bool {
-			return t.State == desk.StateNoLock || slices.Contains(t.Attention, desk.NeedsAttack)
-		},
+		// A task may get a new spec wherever it stands.
+		mayBe:   func(desk.FeedTask) bool { return true },
 		noneYet: []error{desk.ErrNoReview}})
 }
 

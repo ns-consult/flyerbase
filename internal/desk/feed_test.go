@@ -88,7 +88,7 @@ func TestTrack(t *testing.T) {
 	}
 	for id, first := range map[string]FeedTask{
 		"t1": {State: StateOpen, By: byOlivia, At: w.logged("locks/l-s-t1")},
-		"t2": {State: StateNoLock, By: byOlivia, At: w.clock.Add(time.Minute)}, // who added it, and when
+		"t2": {State: StateNoLock, By: byHouse, At: w.logged("specs/s-t2")}, // who drafted its spec, and when
 		"t3": {State: StateOpen, By: byOlivia, At: w.logged("locks/l-s-t3")},
 	} {
 		if got := want.Tasks[id]; !reflect.DeepEqual(got, first) {
@@ -183,11 +183,30 @@ func TestTrack(t *testing.T) {
 	w.confirm(asOlivia, card)
 	moved("olivia locks t2", "t2", FeedTask{State: StateOpen, From: StateNoLock, By: byOlivia, At: w.logged("locks/" + lastSegment(w.lockOf("s-t2")))})
 
-	// The house agent leads the task it adds.
-	if _, err := w.publish(planning, houseCaller, specBody("p1", "half")); err != nil {
+	// The house agent adds a task with its spec, and a new version of the
+	// spec has the task wait for a lock anew.
+	half, err := w.publish(planning, houseCaller, specBody("p1", "half"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	moved("the house agent adds a task", "half", FeedTask{State: StateNoLock, By: byHouse, At: w.now()})
+	moved("the house agent adds a task", "half", FeedTask{State: StateNoLock, By: byHouse, At: w.logged("specs/" + half.Spec)})
+	better, err := w.publish(planning, houseCaller, specBody("p1", "half")+"# better\n")
+	if err != nil || better.Spec == half.Spec {
+		t.Fatalf("a new version of %s: %+v, %v", half.Spec, better, err)
+	}
+	moved("a new version of its spec", "half", FeedTask{State: StateNoLock, By: byHouse, At: w.logged("specs/" + better.Spec)})
+	w.write(alicesClaude, create("specs/hers", map[string]any{"problem": "p1", "task": "half", "hash": sum("hers"), "body": "hers",
+		"writer": "alice", "agent": alicesClaude.Sub, "model": alicesClaude.AgentRev}))
+	moved("one that alice's agent drafted", "half", FeedTask{State: StateNoLock, At: w.logged("specs/hers"),
+		By: &Mover{Holder: "alice", Agent: alicesClaude.Sub, Seat: SeatOwn}})
+
+	// Without a spec, it waits since it was added.
+	w.write(olivia, create("tasks/bare", map[string]any{"problem": "p1", "title": "Bare", "contentHash": sum("bare"),
+		"status": "open", "createdAt": stamp(w.now())}))
+	moved("olivia adds a task", "bare", FeedTask{State: StateNoLock, By: byOlivia, At: w.now(), Attention: []string{NeedsSpec}})
+	w.write(planning, create("tasks/led", map[string]any{"problem": "p1", "title": "Led", "contentHash": sum("led"),
+		"status": "open", "lead": "house", "createdAt": stamp(w.now())}))
+	moved("the house agent leads one", "led", FeedTask{State: StateNoLock, By: byHouse, At: w.now(), Attention: []string{NeedsSpec}})
 
 	all := mustJSON(t, want)
 	for _, secret := range []string{"pull", "handins", h, late, "halfway"} {

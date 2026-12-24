@@ -127,7 +127,11 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		but = fmt.Sprintf(" but the %d you skipped", skipped)
 	}
 	if mine > 0 {
-		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", ErrNoReview, problemID, but, mine)
+		wait := fmt.Sprintf("%d wait, but you drafted them, act for their writer, planned their task or run their writer's model family", mine)
+		if mine == 1 {
+			wait = "1 waits, but you drafted it, act for its writer, planned its task or run its writer's model family"
+		}
+		return Review{}, fmt.Errorf("%w on problem %s that you may attack%s: %s", ErrNoReview, problemID, but, wait)
 	}
 	return Review{}, fmt.Errorf("%w on problem %s%s", ErrNoReview, problemID, but)
 }

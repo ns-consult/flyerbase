@@ -132,7 +132,7 @@ func TestDeskReview(t *testing.T) {
 }
 
 // review -wait stays while no spec waits for an attack, asks again as soon as
-// the live feed has a task that may have one, and prints it as review does.
+// a task moves on the live feed, and prints the spec as review does.
 func TestDeskReviewWaits(t *testing.T) {
 	none := errors.New("no spec waits for a lock assistant on problem followed that you may attack: 1 waits, but its writer runs a model like yours")
 	w := newDeskWorld(t)
@@ -150,23 +150,27 @@ func TestDeskReviewWaits(t *testing.T) {
 	if got := s.rest(); got != 5*time.Minute {
 		t.Errorf("rests %s when the feed says nothing", got)
 	}
-	// Nothing of this is a spec to attack.
-	is := map[string]desk.FeedTask{"f1": {State: desk.StateOpen}, "f2": {State: desk.StateVerified, Attention: []string{desk.NeedsMerge}}}
+	// Its first word may tell of one.
+	is := map[string]desk.FeedTask{"f1": {State: desk.StateOpen}, "f2": {State: desk.StateNoLock, At: w.clock()}}
 	feed.says("snapshot", is)
-	is["f1"] = desk.FeedTask{State: desk.StateLeased}
-	feed.says("change", is)
-	// A new spec of a task in work may be one, and so may a task that nobody
-	// has locked.
-	is["f1"] = desk.FeedTask{State: desk.StateLeased, Attention: []string{desk.NeedsAttack}}
-	feed.says("change", is)
 	s.rest()
-	if n := w.count(desk.ToolReviewNext); n != 2 {
-		t.Fatalf("asked %d times when one spec may wait", n)
+	// The checker says how far it is, which is no new spec.
+	feed.checking = &desk.Checking{Task: "f2", For: desk.ForCard, Since: w.clock()}
+	feed.says("change", is)
+	select {
+	case <-s.done:
+		t.Fatal("it ended when no task had moved")
+	case <-s.rests:
+		t.Fatal("asked again when no task had moved")
+	case <-time.After(50 * time.Millisecond):
 	}
-	delete(is, "f1")
-	is["f3"] = desk.FeedTask{State: desk.StateNoLock}
+	// A new version of a spec has its task wait anew, where it stood.
+	is["f2"] = desk.FeedTask{State: desk.StateNoLock, At: w.clock().Add(time.Second)}
 	feed.says("change", is)
 	s.rest()
+	if n := w.count(desk.ToolReviewNext); n != 3 {
+		t.Fatalf("asked %d times, want 3", n)
+	}
 	s.wake() // and it asks when the feed says nothing
 	if err := s.ends(); err != nil {
 		t.Fatal(err)

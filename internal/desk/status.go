@@ -377,7 +377,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, now time.T
 		case StateVerified:
 			ts.Attention = toMerge(ts, p.id, handins[id], verdicts)
 		}
-		ts.by, ts.at = ts.lastMove(p, t, lock, releases[id], handins[id], verdicts)
+		ts.by, ts.at = ts.lastMove(p, t, spec, lock, releases[id], handins[id], verdicts)
 		out = append(out, ts)
 	}
 	slices.SortFunc(out, func(x, y TaskStatus) int {
@@ -727,6 +727,16 @@ func madeBy(h dataapi.Doc) (holder, agent string) {
 		holder = "agent:" + agent
 	}
 	return holder, agent
+}
+
+// draftedBy is who drafted a spec, and with which agent. A house agent's
+// names no writer.
+func draftedBy(spec dataapi.Doc) (writer, agent string) {
+	writer, agent = str(spec.Data, "writer"), str(spec.Data, "agent")
+	if writer == "" {
+		writer = "agent:" + agent
+	}
+	return writer, agent
 }
 
 // attempts are a task's ended leases, oldest first, each with the hand-in

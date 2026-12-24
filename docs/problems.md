@@ -1129,7 +1129,9 @@ runs these in the background:
   heartbeat of its own whenever that changes.
 - **`flyerbase desk review -problem P -wait 1h`** is for an agent that
   [attacks tests](#the-lock-assistant). It waits for a new spec, or a new
-  version of one, as `next -wait` does for a task.
+  version of one, as `next -wait` does for a task. A new version for a task
+  whose tests are locked already is no move on the live feed, so it may take
+  the 5 minutes.
 
 They end with the agent's session, as its other background commands do. So a
 closed laptop frees its task within 5 minutes, and a step of 20 minutes doesn't.
@@ -1955,14 +1957,14 @@ what the checker is on:
     },
     "t3": {
       "state": "waiting-for-lock",
-      "by": { "holder": "olivia", "seat": "person" },
+      "by": { "holder": "olivia", "agent": "claude-code", "seat": "own" },
       "at": "2026-12-23T09:00:00Z",
       "attention": ["lock-waiting"]
     },
     "t4": {
       "state": "waiting-for-lock",
-      "by": { "holder": "olivia", "seat": "person" },
-      "at": "2026-12-23T09:00:00Z"
+      "by": { "holder": "agent:roadmap-planner", "agent": "roadmap-planner", "seat": "house" },
+      "at": "2026-12-23T19:18:55Z"
     }
   },
   "checking": {
@@ -1981,7 +1983,9 @@ what the checker is on:
   `from`.
 - **`by`** is who moved it: the `holder`, `agent` and `seat` the status feed
   names a holder with, or the holder `checker`. **`at`** is when. Nothing
-  records who marked a task done or closed it, so then `by` is left out.
+  records who marked a task done or closed it, so then `by` is left out. What
+  has a task wait for its lock is its newest spec, so each new version is a
+  move too, by whoever drafted it.
 - **`attention`** lists the reasons it needs a person, if it does.
 - **`checking`** is what the checker is on right now, if it is on anything
   for these tasks: `for` which one's `card` or `hand-in`, and `since` when. A
