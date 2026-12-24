@@ -205,6 +205,13 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	}
 	v.add(Gate{Name: GateDependencies, Passed: true})
 
+	// What a reviewer reads first, from the hand-in as it came: none of its
+	// code has run yet.
+	places, err := c.readFirst(ctx, work, changes, patch, locked)
+	if err != nil {
+		return nil, err
+	}
+
 	// The locked tests go in over whatever is there.
 	if err := writeLocked(work, in.Spec, locked); err != nil {
 		return nil, err
@@ -223,6 +230,9 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	}
 	o.onBase, o.changed = tested.named(testPackages(in.Spec)), before.changed(work)
 	o.judge(in.Spec, v)
+	if v.Passed {
+		v.ReadFirst = places
+	}
 
 	// Gate 6: the results were the tests' own, and no test skips because of
 	// the hand-in. It takes a second run, so only a hand-in that passed

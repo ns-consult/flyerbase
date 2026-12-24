@@ -146,11 +146,12 @@ Two workflows check every pull request:
   tests from the base branch, and checks the pull request's head with
   `-runner ci -protect 'problems/**'`. The job summary shows the gates and
   the must-pass tests, and a failed gate shows on the pull request as an
-  error that names it. The job has a read-only token and no secrets, so a
-  fork's code never sees any, and no cache, so a hand-in can't leave anything
-  behind for the next check. Before the hand-in's code runs, the job takes
-  sudo and Docker away from the runner's user, so that code can't reach into
-  the checker.
+  error that names it. Once every gate passed, notices beside the lines point
+  out [what to read first](#what-a-reviewer-reads-first). The job has a
+  read-only token and no secrets, so a fork's code never sees any, and no
+  cache, so a hand-in can't leave anything behind for the next check. Before
+  the hand-in's code runs, the job takes sudo and Docker away from the
+  runner's user, so that code can't reach into the checker.
 - **problems guard** (`.github/workflows/problems-guard.yml`, on
   `pull_request_target`) fails a hand-in that changes anything in `.github`
   or `problems/`. A pull request can edit the first workflow but not this
@@ -308,6 +309,37 @@ pass or a skip, and `newly-skipped` that of one that skips with the hand-in
 and runs without it. `failedPackages` lists packages that failed for a reason
 other than a must-pass test. When the spec pins a holdout, `holdout` gives its
 hash and says whether the hidden tests ran and passed, and nothing more.
+
+### What a reviewer reads first
+
+A hand-in that passed still waits for a person, who reads it and merges it.
+The tests can't say everything: a fix may only suit the cases that they have.
+So the verdict of a hand-in that passed its tests lists places in its new code
+to start with, under `readFirst`:
+
+```json
+"readFirst": [
+  {"kind": "fixed-value", "path": "internal/query/match.go", "line": 43,
+   "why": "compares with \"c\" (in the tests too)",
+   "code": "if q.Collection == \"c\" {"}
+]
+```
+
+| Kind | What it points at |
+|---|---|
+| `fixed-value` | A comparison with a fixed value, such as `== "c"`, `len(name) != 12`, a `case` or `strings.HasPrefix(name, "test-")`. A fix that only suits its tests often stands on one. A string that the locked tests spell out is marked. Comparisons with 0, -1, an empty string or punctuation are left out, since most code has them. |
+| `rarely-needed` | What few fixes need: starting a program, ending the process, reading the command line, the environment or files, changing files, finding out who called, waiting a fixed time, `init`, `recover`, `unsafe`, `syscall` or a compiler directive. Also a file that is built into a package without being Go, and a `.gitattributes`, which can fold files away in a pull request. |
+
+No place is a fault by itself, and none fails a gate: a special case can be
+right, and a wrong fix can do without one. The list comes from reading the
+Go source, without running it or knowing its types. So it misses a value that
+the code works out as it runs, for example.
+
+`flyerbase problems check` prints the places of a hand-in that passed below
+its gates. In CI, the job's summary has them too, and up to ten show as
+notices beside their lines in the pull request's diff. `line`, and `endLine`
+for a place that is longer, count as the hand-in's own version of the file
+does. A verdict lists at most 100 places.
 
 ## Holdouts
 

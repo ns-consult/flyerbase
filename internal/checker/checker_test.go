@@ -136,6 +136,8 @@ const (
 	rightDouble = "package calc\n\n// Double returns twice n.\nfunc Double(n int) int { return 2 * n }\n"
 	otherRight  = "package calc\n\n// Double returns twice n.\nfunc Double(n int) int { return n * 2 }\n"
 	thirdRight  = "package calc\n\n// Double returns twice n.\nfunc Double(n int) int { return n + n }\n"
+	// knownDouble is right, with a case of its own that it doesn't need.
+	knownDouble = "package calc\n\n// Double returns twice n.\nfunc Double(n int) int {\n\tif n == 1200 {\n\t\treturn 2400\n\t}\n\treturn 2 * n\n}\n"
 	wrongDouble = "package calc\n\n// Double returns twice n.\nfunc Double(n int) int { return n + 1 }\n"
 	// fakeDouble knows the locked test's inputs and nothing else.
 	fakeDouble = `package calc
@@ -924,6 +926,19 @@ func TestCompactJSON(t *testing.T) {
 		}
 	}
 	if len(again.Rerun[0].Output) != 10000 {
+		t.Fatal("compactJSON changed the verdict it was given")
+	}
+	// The tests that skipped go with the last of the others, and the places
+	// to read first stay as long as they can.
+	long := &problems.Verdict{Task: "t1", Tests: v.Tests, ReadFirst: []problems.Place{{Why: "first " + strings.Repeat("z", 1000)}},
+		Skipped: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestLong " + strings.Repeat("s", 1000)}}}}
+	for limit, want := range map[int][2]bool{5000: {true, true}, 2000: {false, true}, 1000: {false, false}} {
+		b, err := compactJSON(long, limit)
+		if err != nil || len(b) > limit || strings.Contains(b, "TestLong") != want[0] || strings.Contains(b, "first z") != want[1] {
+			t.Fatalf("%d of %d bytes: %v", len(b), limit, err)
+		}
+	}
+	if len(long.Skipped) != 1 || len(long.ReadFirst) != 1 {
 		t.Fatal("compactJSON changed the verdict it was given")
 	}
 	// A holdout's report too.

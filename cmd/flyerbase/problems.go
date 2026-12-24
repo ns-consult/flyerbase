@@ -47,10 +47,14 @@ Flags:
   -out FILE      write the verdict there instead of stdout
   -markdown FILE add a Markdown summary of the verdict to FILE, such as
                  $GITHUB_STEP_SUMMARY
-  -annotate      print a GitHub Actions error for each failed gate on stdout;
-                 needs -out
+  -annotate      print a GitHub Actions error for each failed gate on stdout,
+                 or a notice beside each line to read first; needs -out
 
-The verdict is JSON; a summary of the gates goes to stderr. Exit status 0
+The verdict is JSON; a summary of the gates goes to stderr. For a hand-in
+that passed, both also name the lines that a reviewer reads first, such as a
+comparison with a fixed value: the tests can't say whether those are right.
+
+Exit status 0
 means the hand-in passed, 3 that it failed a gate, and 1 that the check
 couldn't run: a bad spec, a locked test that doesn't match its hash, an
 unknown commit.
@@ -121,7 +125,7 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	runner := fs.String("runner", "local", "local, ci or sandbox")
 	out := fs.String("out", "", "verdict file")
 	markdown := fs.String("markdown", "", "file to add a Markdown summary to")
-	annotate := fs.Bool("annotate", false, "print GitHub Actions errors for failed gates")
+	annotate := fs.Bool("annotate", false, "print GitHub Actions errors for failed gates, and notices beside the lines to read first")
 	holdout := fs.String("holdout", "", "the spec's pinned holdout")
 	holdoutReport := fs.String("holdout-report", "", "file for the hidden tests' results")
 	var protect []string
@@ -400,4 +404,5 @@ func summarize(w io.Writer, v *problems.Verdict) {
 	if s := v.SkippedText(); s != "" {
 		_, _ = fmt.Fprintf(w, "  %s\n", s)
 	}
+	_, _ = io.WriteString(w, v.ReadFirstText())
 }
