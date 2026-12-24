@@ -200,12 +200,13 @@ func (w *world) card(c problems.Card, spec string, at time.Time) (string, map[st
 }
 
 // waitFor waits until the projection shows n documents of a collection
-// with field == value.
+// with field == value, and every write from before: one that lags can show
+// as many, at older versions or already deleted.
 func (w *world) waitFor(c Client, collection, field, value string, n int) []dataapi.Doc {
 	w.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		docs, err := c.Query(context.Background(), query.Query{Collection: collection, Where: []query.Filter{{Field: field, Op: "==", Value: value}}})
+		docs, err := c.QueryLatest(context.Background(), query.Query{Collection: collection, Where: []query.Filter{{Field: field, Op: "==", Value: value}}})
 		if err == nil && len(docs) == n {
 			return docs
 		}
