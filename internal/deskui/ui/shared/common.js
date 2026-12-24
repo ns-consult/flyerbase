@@ -132,6 +132,8 @@ function ago(t) {
 async function problemList() {
   const list = await rpc("tools/list", {});
   tools = new Set((list.tools || []).map((t) => t.name));
+  const rel = document.getElementById("torelease");
+  if (rel) rel.hidden = !tools.has("desk_changes");
   const ps = (await call("desk_problems", {})).problems || [];
   const want = new URLSearchParams(location.search).get("problem");
   return { problems: ps, problem: (ps.find((p) => p.id === want) || ps[0] || {}).id || want || "" };
@@ -235,4 +237,26 @@ function fixText(a) {
 }
 function tellLine(tell) {
   return el("div", { class: "tell" }, el("code", { text: tell }), copyButton("Copy for your agent", () => tell, "Copied. Paste it to your agent.", "btn"));
+}
+
+const seatName = { house: "house agent", own: "own agent", person: "person" };
+
+// The places in finished work that a review reads first, by the checker's
+// names for why.
+const placeText = { "fixed-value": "Compares with a fixed value", "rarely-needed": "Few fixes need this", "not-run": "No test runs this" };
+
+// placeRow is one place: where, why, and its line of code. A place without
+// code is a whole file.
+function placeRow(p) {
+  const at = p.path + (p.code ? `:${p.line}` + (p.endLine > p.line ? `-${p.endLine}` : "") : "");
+  return el("div", { class: "place" }, p.link ? safeLink(p.link, at) : el("span", { class: "mono", text: at }),
+    p.why && p.kind !== "not-run" ? el("span", { text: p.why }) : null, p.code ? el("code", { text: p.code }) : null);
+}
+
+// coverageBar shows how much of a change's new code the tests run.
+function coverageBar(c) {
+  if (!c || !(c.statements > 0)) return null;
+  const bar = el("div", { class: "runbar", role: "img", "aria-label": `the tests run ${c.run} of ${c.statements} new statements` }, el("span", {}));
+  bar.firstChild.style.width = (100 * c.run) / c.statements + "%";
+  return bar;
 }

@@ -336,6 +336,8 @@ function render() {
   renderWho();
   const mp = document.getElementById("tomap");
   if (mp && problem) mp.href = "../problems/?problem=" + encodeURIComponent(problem);
+  const rl = document.getElementById("torelease");
+  if (rl && problem) rl.href = "../release/?problem=" + encodeURIComponent(problem);
   const main = document.getElementById("main");
   const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); reset(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;

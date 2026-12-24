@@ -1955,6 +1955,25 @@ the feed's rules: one shows only once verified, or to whoever made it.
 
 ![The token budget on the problem page](assets/problem-budget.png)
 
+### The release page
+
+`/release/` shows what passed on a problem and isn't on the main branch yet, as
+`desk_changes` lists it. Whoever reads the problem reads it, on a public one
+anyone. The pages link to it where the desk has that tool.
+
+- At the top: how many changes wait, whether the next release can bring them
+  all, and what the last one brought.
+- **A card for each change** says what it does and what it makes true, in the words
+  of its spec, who made it, whether it is on the problem's branch, and which
+  other changes it can't go out without.
+- **How it was checked** opens its locked tests, how much of its new code they
+  run, the wrong fixes that they don't notice and where to look first.
+- Links open its pull request, and its task on the map, where a person can turn
+  it down.
+
+On the map, work on the branch shows as **Waits for a release** until one takes
+it to the main branch, and then as **Released**.
+
 ### The lock queue page
 
 The desk serves the same queue as a page at `/locks/`, linked from the

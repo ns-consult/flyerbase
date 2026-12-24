@@ -3,7 +3,8 @@
 // doing, each attempt, and what needs a person. /locks/ is the lock queue:
 // a person reads waiting specs and their cards, opens the test files a
 // risky card asks for, and locks specs, as themselves (ADR-0017, AI
-// assisted locking). The desk serves both beside its MCP endpoint, and the
+// assisted locking). /release/ is what passed and isn't on the main branch
+// yet, with what a person needs to decide about it. The desk serves them beside its MCP endpoint, and the
 // pages call the same tools an agent's client does (desk_status,
 // desk_locks, desk_card, desk_confirm), with the person's own token or as
 // a guest. Nothing here decides anything: the desk and the problem's rules
@@ -38,7 +39,7 @@ type Config struct {
 }
 
 // Paths are where the desk mounts Handler.
-var Paths = []string{"/problems/", "/locks/", "/join/", "/shared/"}
+var Paths = []string{"/problems/", "/locks/", "/release/", "/join/", "/shared/"}
 
 // clientConfig is /shared/config.json.
 type clientConfig struct {
