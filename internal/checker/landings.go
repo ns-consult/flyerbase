@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/beta"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // What the branch's own history says about a pull request: that it merged,
@@ -19,6 +22,8 @@ import (
 
 // Landing is what became of a pull request that the branch took in.
 type Landing struct {
+	// Commit is the branch's commit that has all of it.
+	Commit string
 	// Revert is the commit of the branch that took it back out, or nil
 	// while it stands: nothing reverted it, or that was reverted too.
 	Revert *Revert
@@ -31,6 +36,8 @@ type Revert struct {
 	// Why is what its message says besides the words git and GitHub put in
 	// every one, empty if that is nothing.
 	Why string
+	// Changes is how many changes of a release it took back out.
+	Changes int
 }
 
 // Landed says what became of pull request n, whose head was head when it was
@@ -57,23 +64,124 @@ func (r *Repo) Landed(ctx context.Context, n int, head, from, to string) (*Landi
 		}
 		r.settle(ls)
 	}
+	return became(took, ls), nil
+}
+
+// became says what became of a pull request that these of the landings took in.
+func became(took, ls []*landing) *Landing {
+	out := &Landing{Commit: took[len(took)-1].commit}
 	if slices.ContainsFunc(took, func(l *landing) bool { return l.undoneBy == nil }) {
-		return &Landing{}, nil // some of it stands
+		return out // some of it stands
 	}
 	// The newest revert completed it. Any of them may say why.
-	var out *Revert
 	for _, by := range slices.Backward(ls) {
 		if !slices.ContainsFunc(took, func(l *landing) bool { return l.undoneBy == by }) {
 			continue
 		}
-		if out == nil {
-			out = &Revert{Commit: by.commit, At: by.at}
+		if out.Revert == nil {
+			out.Revert = &Revert{Commit: by.commit, At: by.at}
+			for _, l := range ls {
+				if l.undoneBy == by {
+					out.Revert.Changes += len(l.takes)
+				}
+			}
 		}
-		if out.Why = by.why(); out.Why != "" {
+		if out.Revert.Why = by.why(); out.Revert.Why != "" {
 			break
 		}
 	}
-	return &Landing{Revert: out}, nil
+	return out
+}
+
+// Released is Landed for a hand-in that a release may have brought to the
+// branch, by itself or with others in one commit (issue #669). works are the
+// hand-ins that passed on its problem, by their ids.
+//
+// The commit has a line that names the hand-in. That alone proves nothing:
+// anyone whose pull request is merged can write one. It also has to have what all
+// the hand-ins that it names change, one on top of the other.
+func (r *Repo) Released(ctx context.Context, id string, works map[string]beta.Work, to string) (*Landing, error) {
+	from, err := r.since(ctx, works[id])
+	if err != nil {
+		return nil, err
+	}
+	ls, err := r.landings(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range slices.Backward(ls) {
+		if !slices.Contains(l.takes, id) || l.root {
+			continue
+		}
+		if ok, err := r.brought(ctx, l, works); err != nil {
+			return nil, err
+		} else if ok {
+			return became([]*landing{l}, ls), nil
+		}
+	}
+	return nil, nil
+}
+
+// since is the commit after which the branch can have taken in some work: the one
+// that it was checked against. If the repository has lost that, because it was on
+// another branch, it is the work itself, which started before.
+func (r *Repo) since(ctx context.Context, w beta.Work) (string, error) {
+	for _, c := range []string{w.Base, w.Head} {
+		if ok, err := r.bring(ctx, c); err != nil || ok {
+			return c, err
+		}
+	}
+	return "", fmt.Errorf("the repository has neither %s, which passed, nor %s, which it was checked against", w.Head, w.Base)
+}
+
+// brought says whether a landing has the changes of the hand-ins that it names,
+// and the branch didn't before.
+func (r *Repo) brought(ctx context.Context, l *landing, works map[string]beta.Work) (bool, error) {
+	before, err := r.commit(ctx, l.commit+"^")
+	if err != nil {
+		return false, err
+	}
+	with := before
+	for _, id := range l.takes {
+		w, ok := works[id]
+		if !ok {
+			continue // if the rest doesn't fit without it, it doesn't count
+		}
+		for _, c := range []string{w.Base, w.Head} {
+			if ok, err := r.bring(ctx, c); err != nil || !ok {
+				return false, err
+			}
+		}
+		tree, _, ok, err := w.Onto(ctx, r.with, with)
+		if err != nil || !ok {
+			return false, err
+		}
+		if with, err = problems.CommitTree(ctx, r.with, tree, "with "+id, with); err != nil {
+			return false, err
+		}
+	}
+	if had, err := r.has(ctx, before, with); err != nil || had {
+		return false, err
+	}
+	return r.has(ctx, l.commit, with)
+}
+
+// Stands says what became of work that the branch took in with a commit: nil if
+// the branch at to doesn't have the commit.
+func (r *Repo) Stands(ctx context.Context, commit, to string) (*Landing, error) {
+	if ok, err := r.bring(ctx, commit); err != nil || !ok {
+		return nil, err
+	}
+	ls, err := r.landings(ctx, commit+"^", to)
+	if err != nil {
+		return nil, err
+	}
+	for i, l := range ls {
+		if l.commit == commit {
+			return became(ls[i:i+1], ls), nil
+		}
+	}
+	return nil, nil
 }
 
 // named finds the landing that says it took in pull request n, whose head was
@@ -175,7 +283,7 @@ const maxPaths = 1000
 // has says whether the branch at commit has all that head changes, so that
 // merging it would change nothing.
 func (r *Repo) has(ctx context.Context, commit, head string) (bool, error) {
-	merged, _, ok, err := r.merge(ctx, "--allow-unrelated-histories", commit, head)
+	merged, _, ok, err := beta.Merge(ctx, r.with, "--allow-unrelated-histories", commit, head)
 	if err != nil || !ok { // what git makes of a conflict can be the branch's own
 		return false, err
 	}
@@ -202,6 +310,12 @@ type landing struct {
 	written []string
 	// messages are what all of those say, its own first.
 	messages []string
+	// takes are the hand-ins that it names as those whose changes it has. Where
+	// a merge brought a commit for each, those are its parts: landings of their
+	// own, right before it. One can be reverted without the others.
+	takes  []string
+	parts  []*landing
+	inside bool // it is a part
 	// undid are the earlier landings that this one reverted, and redid the
 	// ones it brought back.
 	undid, redid []*landing
@@ -213,6 +327,9 @@ type landing struct {
 // again, then, and what it had brought back is out.
 func (l *landing) undo(by *landing) {
 	l.undoneBy = by
+	for _, x := range l.parts {
+		x.undo(by)
+	}
 	for _, x := range l.undid {
 		x.redo(by)
 	}
@@ -224,6 +341,9 @@ func (l *landing) undo(by *landing) {
 // redo brings a landing back in, as by does, with all it did.
 func (l *landing) redo(by *landing) {
 	l.undoneBy = nil
+	for _, x := range l.parts {
+		x.redo(by)
+	}
 	for _, x := range l.undid {
 		x.undo(by)
 	}
@@ -311,8 +431,28 @@ func (r *Repo) landings(ctx context.Context, from, to string) ([]*landing, error
 			todo = append(todo, c.parents...)
 		}
 	}
-	r.settle(ls)
-	return ls, nil
+
+	var all []*landing
+	for _, l := range ls {
+		if l.takes = beta.Taken(commits[l.commit].message); l.merge {
+			// Its commits come newest first.
+			for _, id := range slices.Backward(l.changes) {
+				c := commits[id]
+				if takes := beta.Taken(c.message); len(takes) > 0 {
+					subject, _, _ := strings.Cut(c.message, "\n")
+					l.parts = append(l.parts, &landing{commit: id, at: c.at, subject: strings.TrimSpace(subject), inside: true,
+						root: len(c.parents) == 0, brought: map[string]bool{id: true}, changes: []string{id}, written: []string{c.written},
+						messages: []string{c.message}, takes: takes})
+				}
+			}
+			if len(l.parts) > 0 {
+				l.takes = nil
+			}
+		}
+		all = append(append(all, l.parts...), l)
+	}
+	r.settle(all)
+	return all, nil
 }
 
 // settle works out what became of each landing.
@@ -399,9 +539,10 @@ func (l *landing) settle(earlier []*landing, repository string) {
 }
 
 // pull is the number of the pull request that a landing took in, as GitHub
-// writes it in the subject of a squash merge and of a merge, or "".
+// writes it in the subject of a squash merge and of a merge, or "". What a
+// merge brought in says nothing of the branch's pull requests.
 func (l *landing) pull() string {
-	if l.number != "" {
+	if l.number != "" || l.inside {
 		return l.number
 	}
 	for _, re := range []*regexp.Regexp{pullSubject, mergeSubject} {

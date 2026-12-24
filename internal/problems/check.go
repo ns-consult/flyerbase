@@ -376,11 +376,13 @@ func (c Checker) Resolve(ctx context.Context, in Input) (Resolved, error) {
 	if r.Head, err = c.commit(ctx, repo, in.Head); err != nil {
 		return Resolved{}, fmt.Errorf("head %s: %w", in.Head, err)
 	}
-	mb, err := c.git(ctx, repo, nil, "merge-base", r.Base, r.Head)
+	fork, err := Fork(ctx, func(ctx context.Context, env []string, args ...string) ([]byte, error) {
+		return c.gitWith(ctx, repo, env, nil, args...)
+	}, r.Base, r.Head)
 	if err != nil {
 		return Resolved{}, fmt.Errorf("no merge base for %s and %s: %w", base, in.Head, err)
 	}
-	r.Patch, err = c.git(ctx, repo, nil, append(slices.Clone(diffPatch), strings.TrimSpace(string(mb)), r.Head)...)
+	r.Patch, err = c.git(ctx, repo, nil, append(slices.Clone(diffPatch), fork, r.Head)...)
 	if err != nil {
 		return Resolved{}, err
 	}
@@ -996,12 +998,17 @@ func (c Checker) commit(ctx context.Context, repo, rev string) (string, error) {
 // git runs git in dir with hooks off, so checking out a hand-in runs
 // nothing it brought.
 func (c Checker) git(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
+	return c.gitWith(ctx, dir, nil, stdin, args...)
+}
+
+// gitWith is git with more environment.
+func (c Checker) gitWith(ctx context.Context, dir string, env []string, stdin []byte, args ...string) ([]byte, error) {
 	full := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=off", "-C", dir}, args...)
 	cmd := exec.CommandContext(ctx, firstOf(c.Git, "git"), full...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"), env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -718,6 +718,31 @@ func TestAttackWhereRulesLock(t *testing.T) {
 	}
 }
 
+// Where a problem's work collects on a branch, the assistant attacks what is there:
+// the checker tries its fakes on that.
+func TestAttackOnTheBranch(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, waiting("t1"), stub+fine, stub+fine)
+	w.desk.waits[0].Review.Branch = "beta"
+	remote, added := w.Repo.Remote, "// What passed before, on beta alone.\n"
+	git(t, remote, "checkout", "-q", "-b", "beta")
+	if err := os.WriteFile(filepath.Join(remote, "calc", "double.go"), []byte(doubleGo+added), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, remote, "commit", "-q", "-a", "-m", "on beta")
+	git(t, remote, "checkout", "-q", "main")
+	if err := w.once(t, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(w.model.said(0), added) {
+		t.Errorf("the model wasn't shown what is on beta:\n%s", w.model.said(0))
+	}
+	fakes := w.desk.attacks[0].Fakes
+	if len(fakes) != 1 || !strings.Contains(fakes[0].Patch, "\n-"+added) {
+		t.Errorf("the fakes aren't changes to beta: %+v", fakes)
+	}
+}
+
 // When none of the earlier fakes can be checked, it is the checks that are
 // broken, until the spec's next turn says that it is the fakes.
 func TestAttackWhenEarlierFakesCannotBeChecked(t *testing.T) {

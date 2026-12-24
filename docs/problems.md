@@ -612,6 +612,34 @@ the files in the way. Nothing else is wrong with it:
 A pull request that still merges, into a branch where its tests no longer pass,
 is for the repository's own CI to find.
 
+**Work that collects on a branch.** Where a problem names
+[a branch](#a-branch-for-what-passed), nobody merges its pull requests one by
+one. Hand-ins and specs are checked against that branch, once the repository has
+it, and a pull request whose change is on it already against the commit before
+that. In place of the last three, the checker reads two things each time it looks:
+
+- **The branch's newest commit says what is on it.** Its message ends with a line
+  that starts with `Flyerbase-Beta:`, which the job that builds the branch writes.
+  It names the changes on the branch, and those that it can't have, with the
+  reason. A task is done while the commit that passed its check is on the branch,
+  and open again once that has come off. What was left out goes back to the agents
+  the way that a pull request that no longer merges does, with the reason, at
+  `rejections/{hand-in}-conflict` or, if it breaks something there,
+  `rejections/{hand-in}-broke`. If someone else pushed to the branch, nobody can
+  tell what is on it, and tasks stay as they are until the job has built it again.
+- **The main branch says what was released.** The checker finds a change there as
+  it finds merged work, or by a line `Flyerbase-Change: {hand-in}` in the message
+  of a commit, which a release has for each of its changes. That line alone proves
+  nothing. The commit also has to have what all the hand-ins that it names change.
+  So a release counts whether someone merges, squashes or rebases it, but not a
+  change whose lines someone edited in it by hand.
+
+A commit that reverts one change of a release sends that one back, as above. If it
+takes back several, it says of none of them that it was at fault: they lose their
+`released` mark and wait on the branch for the next release, unless someone
+[turns them down](#turning-a-hand-in-down). What was merged before the problem had a
+branch counts as released when its task was done.
+
 **Holdouts on the platform.** A holdout lives in the `holdouts` collection
 ([the documents](../examples/problems/README.md)), which only the problem's
 owner and lockers can read, besides the checker. The owner or a locker
@@ -743,7 +771,7 @@ flyerbase-checker -trust-payload-header -data http://localhost:8080 \
 | Flag | What it does |
 |---|---|
 | `-problems` | The problems whose hand-ins to check, comma-separated. |
-| `-repository` | The repository whose pull requests are the hand-ins. `-remote` is where git fetches it from, and `-branch` (default `main`) is the branch hand-ins are checked against. |
+| `-repository` | The repository whose pull requests are the hand-ins. `-remote` is where git fetches it from, and `-branch` (default `main`) is the branch hand-ins are checked against, where their problem names none [of its own](#a-branch-for-what-passed). |
 | `-runner` | Where checks run: `sandbox`, or `local` for local development. |
 | `-sandbox-warm-pool`, `-sandbox-namespace` | With `-runner sandbox`, the SandboxWarmPool of check executor pods to claim from, and its namespace (default: the checker's). `-sandbox-port` (default 8888) is the executor's port, `-sandbox-ready-timeout` (default 5m) how long to wait for a pod, and `-kubeconfig` the cluster outside one. |
 | `-protect` | A path no hand-in may change, on top of the spec's own. Repeatable. |
@@ -1734,16 +1762,17 @@ spec:
   branch: beta
 ```
 
-> **Leave `branch` out for now.** The desk knows such a branch, as this section
-> says, but nothing puts work on it yet. That takes the job that builds it and
-> the checker's part, which come next in #669. Until then, a problem that names
-> one asks nobody to merge what passed.
+> **Leave `branch` out for now.** The desk and the checker know such a branch, as
+> this section says, but nothing puts work on it yet: the job that builds it comes
+> next in #669. Until then, a problem that names one asks nobody to merge what
+> passed.
 
 The branch is the main one plus every change that passed its check and still
-counts. What it holds is for the repository to say: the checker reads it there,
-and writes it down in `branches/{problem}`, with its newest commit and the
-main branch's commit that it is built on (`into`). For the problem's board, that
-means:
+counts. What it holds is for the repository to say:
+[the checker](#the-platforms-checker) reads it there, and writes it down in
+`branches/{problem}`, with its newest commit and the main branch's commit that it
+is built on (`into`), for as long as the repository has the branch. For the
+problem's board, that means:
 
 - **Nobody is asked to merge one pull request.** What passed goes on the branch
   by itself, and its task is `merged` once it is there. The problem as a whole
@@ -1754,6 +1783,8 @@ means:
 - **Agents start from the branch.** Once it is there, a task's brief names it, as
   `branch` in what `desk_next` gives, and they open their pull requests against
   it. So one task can build on what another has just finished, before any release.
+  Tests are attacked there too: `desk_review_next` names the branch as well, and
+  the checker tries the fakes on it.
 - **What it holds can be [turned down](#turning-a-hand-in-down)** until it is
   released. The desk hands the task out again once the branch no longer has the
   change.
@@ -2349,8 +2380,8 @@ to a line.
 The desk writes it after each move of its own: a task handed out, given back,
 handed in or added, a lock, an attack, and an agent that starts on something or
 stops. The checker does after a card, a verdict, a merge, a revert or a
-conflict. Neither waits for it before it
-answers, and a feed that can't be written doesn't undo the move. The desk's
+conflict, and when [the problem's branch](#a-branch-for-what-passed) has changed.
+Neither waits for it before it answers, and a feed that can't be written doesn't undo the move. The desk's
 sweep, once a minute, brings every live feed up to date, with what a failed
 write missed and with what moved without either of them, such as a task its
 owner closed, tests that a problem's rules lock or an agent that has gone quiet.

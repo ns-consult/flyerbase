@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/beta"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
@@ -24,30 +24,8 @@ import (
 // files it can't. It works that out in the mirror, with no checkout, so
 // nothing of either runs.
 func (r *Repo) Merges(ctx context.Context, base, head string) (ok bool, conflicts []string, err error) {
-	_, conflicts, ok, err = r.merge(ctx, base, head)
+	_, conflicts, ok, err = beta.Merge(ctx, r.with, base, head)
 	return ok, conflicts, err
-}
-
-// merge merges two commits in the mirror, which git merge-tree gets as its
-// last arguments, and returns the tree that makes. It isn't ok if they
-// conflict, in these files.
-func (r *Repo) merge(ctx context.Context, commits ...string) (tree string, conflicts []string, ok bool, err error) {
-	out, err := r.git(ctx, append([]string{"merge-tree", "--write-tree", "--name-only", "--no-messages"}, commits...)...)
-	tree, files, _ := strings.Cut(string(out), "\n")
-	if err == nil {
-		return tree, nil, true, nil
-	}
-	// Status 1 is a merge with conflicts, which prints the tree it got to,
-	// then the files. A conflict between renamed directories can have none.
-	// A commit that git can't find ends in status 1 too, and prints nothing.
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 || tree == "" {
-		return "", nil, false, err
-	}
-	for file := range strings.Lines(files) {
-		conflicts = append(conflicts, strings.TrimSuffix(file, "\n"))
-	}
-	return tree, conflicts, false, nil
 }
 
 // Conflicting puts back the work whose pull request no longer merges into
@@ -58,10 +36,17 @@ func (r *Repo) merge(ctx context.Context, commits ...string) (tree string, confl
 // has to be there on two looks in a row, with nothing new in the pull request
 // between them. One that couldn't be looked at is logged, and the next look
 // tries again; the error is the first problem that couldn't be read at all.
+// Where a problem's hand-ins collect on a branch of their own, the job that
+// keeps the branch finds the conflicts, and Merged acts on them.
 func (w *Worker) Conflicting(ctx context.Context) (int, error) {
 	back, now := 0, map[string]string{}
 	d := &desk.Desk{Data: w.Data}
 	for _, p := range w.Problems {
+		if own, err := w.ownBranch(ctx, d, p); err != nil {
+			return back, fmt.Errorf("problem %s: %w", p, err)
+		} else if own != "" {
+			continue
+		}
 		handins, err := d.Unmerged(ctx, p)
 		if err != nil {
 			return back, fmt.Errorf("problem %s: %w", p, err)

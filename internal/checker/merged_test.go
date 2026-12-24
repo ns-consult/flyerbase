@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/beta"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/desk"
@@ -122,6 +123,13 @@ func TestRepoMerged(t *testing.T) {
 		{"another repository's", nil, func(t *testing.T, r string) {
 			git(t, r, "checkout", "-q", "-b", "theirs")
 			commit(t, r, "Theirs (#2)")
+			git(t, r, "checkout", "-q", "main")
+			git(t, r, "merge", "-q", "--no-ff", "-m", "Take in theirs", "theirs")
+		}, false, "main"},
+		// A release's commits say what they are, but that may be anyone's.
+		{"another repository's, with a line of a release", nil, func(t *testing.T, r string) {
+			git(t, r, "checkout", "-q", "-b", "theirs")
+			commit(t, r, "Theirs (#2)\n\n"+beta.ChangeLine("h2"))
 			git(t, r, "checkout", "-q", "main")
 			git(t, r, "merge", "-q", "--no-ff", "-m", "Take in theirs", "theirs")
 		}, false, "main"},
@@ -365,21 +373,34 @@ func update(path string, data map[string]any) dataapi.BatchWrite {
 // the checker's verdict that it passed on the head of main.
 func (w *world) passed(who caller.Claims, task string, n int) {
 	w.t.Helper()
+	w.ready(task)
+	w.passedAs(who, "h-"+task, task, n)
+}
+
+// ready makes a new task with a locked spec that has no holdout.
+func (w *world) ready(task string) {
+	w.t.Helper()
 	body := specBody(task, "")
 	w.write(olivia, create("tasks/"+task, map[string]any{"problem": "p1", "title": "Double, again", "contentHash": sha(task),
 		"status": "open", "createdAt": w.stamp(4)}))
 	w.spec(task, "s-"+task, body)
 	w.lock(task, "s-"+task, body)
-	w.passedAs(who, "h-"+task, task, n)
 }
 
 // passedAs records another hand-in on a task that passed made.
 func (w *world) passedAs(who caller.Claims, id, task string, n int) {
 	w.t.Helper()
+	w.passedOn(who, id, task, n, "main")
+}
+
+// passedOn records a hand-in on a task that ready made, and that it passed on a
+// commit.
+func (w *world) passedOn(who caller.Claims, id, task string, n int, on string) {
+	w.t.Helper()
 	body := specBody(task, "")
 	w.handin(who, id, task, body, pr(n), 10+n)
 	w.write(checkerToken, create("verdicts/"+id, map[string]any{"problem": "p1", "task": task, "handin": id,
-		"specHash": sha(body), "outcome": "pass", "author": who.Sub, "base": git(w.t, w.remote, "rev-parse", "main"),
+		"specHash": sha(body), "outcome": "pass", "author": who.Sub, "base": git(w.t, w.remote, "rev-parse", on),
 		"head": git(w.t, w.remote, "rev-parse", fmt.Sprintf("refs/pull/%d/head", n)), "createdAt": w.stamp(10 + n)}),
 		update("handins/"+id, map[string]any{"verified": true}))
 }

@@ -37,10 +37,10 @@ type Rejected struct {
 	At            time.Time `json:"at,omitzero"`
 }
 
-// unfit says that the hand-in only stopped fitting in with what the branch
+// Unfit says that the hand-in only stopped fitting in with what the branch
 // has by now: they conflict, or something fails with both. It did what its
 // task asks for, so it isn't one of the tries that a task has.
-func (r *Rejected) unfit() bool {
+func (r *Rejected) Unfit() bool {
 	return r != nil && (r.ConflictsWith != "" || len(r.Broke) > 0)
 }
 
@@ -50,7 +50,7 @@ func (r *Rejected) unfit() bool {
 func rejectedBy(rejections []dataapi.Doc) map[string]*Rejected {
 	out := map[string]*Rejected{}
 	for _, doc := range rejections {
-		if id := str(doc.Data, "handin"); out[id] == nil || out[id].unfit() {
+		if id := str(doc.Data, "handin"); out[id] == nil || out[id].Unfit() {
 			out[id] = &Rejected{By: str(doc.Data, "by"), Commit: str(doc.Data, "commit"), ConflictsWith: str(doc.Data, "conflictsWith"),
 				Broke: strs(doc.Data, "broke"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
 		}

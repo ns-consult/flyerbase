@@ -19,6 +19,9 @@ import (
 // a hand-in names.
 var ErrNoPullRequest = errors.New("no such pull request")
 
+// errNoBranch means the repository doesn't have the branch.
+var errNoBranch = errors.New("no such branch")
+
 // Repo is the repository a checker checks hand-ins to: each hand-in is
 // one of its pull requests, checked against the head of its branch.
 type Repo struct {
@@ -35,6 +38,8 @@ type Repo struct {
 	Dir string
 	// Git is the git binary: "git" from PATH by default.
 	Git string
+
+	other bool // Branch isn't the one that the checker was given
 }
 
 // PullRequest is the number of the pull request patch names, or an error
@@ -70,10 +75,10 @@ func (r *Repo) fetch(ctx context.Context, n int) (branch, head, into string, err
 	if err := r.init(ctx); err != nil {
 		return "", "", "", err
 	}
-	if head, err = r.pull(ctx, n, "+refs/heads/"+r.branch()+":refs/flyerbase/base"); err != nil {
+	if head, err = r.pull(ctx, n, r.refspec()); err != nil {
 		return "", "", "", err
 	}
-	if branch, err = r.commit(ctx, "refs/flyerbase/base"); err != nil {
+	if branch, err = r.commit(ctx, r.ref()); err != nil {
 		return "", "", "", err
 	}
 	if into, err = r.mergedInto(ctx, n, head, head, branch); err != nil {
@@ -117,11 +122,30 @@ func (r *Repo) Head(ctx context.Context) (string, error) {
 	if err := r.init(ctx); err != nil {
 		return "", err
 	}
-	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(),
-		"+refs/heads/"+r.branch()+":refs/flyerbase/base"); err != nil {
+	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(), r.refspec()); err != nil {
+		if strings.Contains(err.Error(), "couldn't find remote ref refs/heads/") {
+			return "", fmt.Errorf("%w: %s has no branch %s", errNoBranch, strings.TrimSuffix(r.URL, "/"), r.branch())
+		}
 		return "", err
 	}
-	return r.commit(ctx, "refs/flyerbase/base")
+	return r.commit(ctx, r.ref())
+}
+
+// On is the repository for a problem whose hand-ins collect on another of its
+// branches (issue #669), with that branch's head: they are checked against it.
+// While there is no such branch, nothing has collected yet. Then it is the
+// repository as it was, and no head.
+func (r *Repo) On(ctx context.Context, branch string) (*Repo, string, error) {
+	if branch == "" || branch == r.branch() {
+		return r, "", nil
+	}
+	on := *r
+	on.Branch, on.other = branch, true
+	head, err := on.Head(ctx)
+	if errors.Is(err, errNoBranch) {
+		return r, "", nil
+	}
+	return &on, head, err
 }
 
 // Merged says whether the branch took in pull request n, whose head was
@@ -266,6 +290,18 @@ func (r *Repo) branch() string {
 	return "main"
 }
 
+// ref is where the mirror has the branch.
+func (r *Repo) ref() string {
+	if r.other {
+		// One name can't be a directory of another's.
+		return "refs/flyerbase/on/" + strings.ReplaceAll(r.branch(), "/", "+")
+	}
+	return "refs/flyerbase/base"
+}
+
+// refspec has git fetch the branch into the mirror.
+func (r *Repo) refspec() string { return "+refs/heads/" + r.branch() + ":" + r.ref() }
+
 func (r *Repo) remote() string {
 	if r.Remote != "" {
 		return r.Remote
@@ -304,6 +340,11 @@ func (r *Repo) commit(ctx context.Context, ref string) (string, error) {
 // while a check reads it or once its caller is done with it.
 func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
 	return r.gitWith(ctx, nil, nil, args...)
+}
+
+// with is git with more environment.
+func (r *Repo) with(ctx context.Context, env []string, args ...string) ([]byte, error) {
+	return r.gitWith(ctx, env, nil, args...)
 }
 
 // gitWith is git with more environment, and with stdin as its input. It

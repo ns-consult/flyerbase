@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
@@ -42,6 +44,8 @@ type Branch struct {
 	Changes []BranchChange `json:"changes"`
 	// At is when the checker read it.
 	At time.Time `json:"at"`
+
+	version uint64 // the document's, as it was read
 }
 
 // BranchChange is a hand-in on a problem's branch.
@@ -66,6 +70,11 @@ func (b *Branch) of(task string) (BranchChange, bool) {
 	return BranchChange{}, false
 }
 
+// Has says whether a hand-in is on the branch.
+func (b *Branch) Has(handin string) bool {
+	return b != nil && slices.ContainsFunc(b.Changes, func(c BranchChange) bool { return c.Handin == handin })
+}
+
 // onBranch reads what a problem's branch holds, with the desk's own
 // credentials: nil for a problem without one, and until the checker has read
 // it.
@@ -73,14 +82,39 @@ func (d *Desk) onBranch(ctx context.Context, p problem) (*Branch, error) {
 	if p.branch == "" {
 		return nil, nil
 	}
-	doc, err := d.Data.Get(ctx, "branches/"+p.id)
+	b, err := d.LastBranch(ctx, p.id)
+	if err != nil || b == nil || b.Branch != p.branch { // the owner has named another one since
+		return nil, err
+	}
+	return b, nil
+}
+
+// CollectsOn is the branch that a problem's hand-ins collect on until a release,
+// or "" when each goes to the main one by itself, and for a problem that nobody has
+// opened yet. The checker asks it, with its own credentials, as it does the rest of
+// what follows.
+func (d *Desk) CollectsOn(ctx context.Context, problemID string) (string, error) {
+	doc, err := d.Data.Get(ctx, "problems/"+problemID)
+	if status(err) == http.StatusNotFound {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return branchOf(doc.Data), nil
+}
+
+// LastBranch is what the checker wrote down last of the branch that a problem's
+// work collects on, whichever that was then, and nil if it never has.
+func (d *Desk) LastBranch(ctx context.Context, problemID string) (*Branch, error) {
+	doc, err := d.Data.Get(ctx, "branches/"+problemID)
 	if status(err) == http.StatusNotFound {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var b Branch
+	b := Branch{version: doc.Version}
 	raw, err := json.Marshal(doc.Data)
 	if err == nil {
 		err = json.Unmarshal(raw, &b)
@@ -88,10 +122,28 @@ func (d *Desk) onBranch(ctx context.Context, p problem) (*Branch, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", doc.Path, err)
 	}
-	if b.Branch != p.branch { // the owner has named another one since
-		return nil, nil
-	}
 	return &b, nil
+}
+
+// WriteBranch writes down what a problem's branch holds now, in place of was,
+// which LastBranch returned. Of two writes at once, the later one fails.
+func (d *Desk) WriteBranch(ctx context.Context, was *Branch, now Branch) error {
+	w := dataapi.BatchWrite{Op: "create", Path: "branches/" + now.Problem, Data: map[string]any{"branch": now.Branch,
+		"commit": now.Commit, "into": now.Into, "changes": now.Changes, "at": stamp(now.At)}}
+	if was == nil {
+		w.Data["problem"] = now.Problem
+	} else {
+		w.Op, w.UpdateMask, w.IfVersion = "update", slices.Sorted(maps.Keys(w.Data)), &was.version
+	}
+	_, err := d.Data.Commit(ctx, w)
+	return err
+}
+
+// ForgetBranch takes back what LastBranch returned, once the repository doesn't
+// have the branch any more.
+func (d *Desk) ForgetBranch(ctx context.Context, was *Branch) error {
+	_, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "delete", Path: "branches/" + was.Problem, IfVersion: &was.version})
+	return err
 }
 
 // Changes are what passed on a problem and isn't on its repository's main

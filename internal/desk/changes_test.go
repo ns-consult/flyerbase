@@ -2,7 +2,6 @@ package desk
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"reflect"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/query"
 )
 
 // commitOf makes up a commit's id.
@@ -24,25 +24,27 @@ func (w *world) collects() {
 	w.write(olivia, update("problems/p1", map[string]any{"branch": "beta"}))
 }
 
-// onBeta has the checker write down what p1's branch holds, together with what
-// else it changes for that, as it does in one commit.
+// onBeta has the checker write down what p1's branch holds, and what else it
+// changes for that.
 func (w *world) onBeta(commit string, changes []BranchChange, also ...dataapi.BatchWrite) {
 	w.t.Helper()
-	raw, err := json.Marshal(Branch{Problem: "p1", Branch: "beta", Commit: commit, Into: commitOf("e0"), Changes: append([]BranchChange{}, changes...), At: w.now()})
+	ctx, d := context.Background(), &Desk{Data: as(w.url, checkerClaims)}
+	was, err := d.LastBranch(ctx, "p1")
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil {
+	if err := d.WriteBranch(ctx, was, Branch{Problem: "p1", Branch: "beta", Commit: commit, Into: commitOf("e0"),
+		Changes: append([]BranchChange{}, changes...), At: w.now()}); err != nil {
 		w.t.Fatal(err)
 	}
-	checkSchema(w.t, "branches", data)
-	holds := create("branches/p1", data)
-	if _, err := w.desk.Data.Get(context.Background(), "branches/p1"); err == nil {
-		delete(data, "problem")
-		holds = update("branches/p1", data)
+	if len(also) > 0 {
+		w.write(checkerClaims, also...)
 	}
-	w.write(checkerClaims, append([]dataapi.BatchWrite{holds}, also...)...)
+	docs, err := d.Data.QueryLatest(ctx, query.Query{Collection: "branches", Where: []query.Filter{{Field: "problem", Op: "==", Value: "p1"}}})
+	if err != nil || len(docs) != 1 || docs[0].Path != "branches/p1" {
+		w.t.Fatalf("what the checker wrote down: %+v, %v", docs, err)
+	}
+	checkSchema(w.t, "branches", docs[0].Data)
 }
 
 func (w *world) changes(c caller.Claims, person string) Changes {
@@ -175,6 +177,51 @@ func TestWorkCollectsOnABranch(t *testing.T) {
 	says("with all of it released")
 	if got := w.changes(asOlivia, "olivia"); strings.Contains(mustJSON(t, got), `"changes":null`) {
 		t.Fatal("no changes are null, not an empty list")
+	}
+}
+
+// The checker writes down what is on a problem's branch and forgets it once there
+// is no such branch, unless someone else wrote there since it read that.
+func TestWriteBranch(t *testing.T) {
+	w := newWorld(t)
+	w.collects()
+	ctx, d := context.Background(), &Desk{Data: as(w.url, checkerClaims)}
+	if b, err := d.LastBranch(ctx, "p1"); err != nil || b != nil || b.Has("h1") {
+		t.Fatalf("before any: %+v, %v", b, err)
+	}
+	if name, err := d.CollectsOn(ctx, "p1"); err != nil || name != "beta" {
+		t.Fatalf("it collects on %q, %v", name, err)
+	}
+	if name, err := d.CollectsOn(ctx, "nope"); err != nil || name != "" {
+		t.Fatalf("a problem that nobody has opened collects on %q, %v", name, err)
+	}
+	if name, err := (&Desk{Data: as(w.url, caller.Claims{Sub: "mallory"})}).CollectsOn(ctx, "p1"); err == nil {
+		t.Fatalf("to someone who can't read the problem it collects on %q", name)
+	}
+	w.onBeta(commitOf("b1"), []BranchChange{{Task: "t1", Handin: "h1", Head: passedHead}})
+	was, err := d.LastBranch(ctx, "p1")
+	if err != nil || was.Branch != "beta" || was.Commit != commitOf("b1") || was.Into != commitOf("e0") || !was.At.Equal(w.now()) || !was.Has("h1") || was.Has("h3") {
+		t.Fatalf("written down %+v, %v", was, err)
+	}
+	w.onBeta(commitOf("b2"), nil)
+	for what, err := range map[string]error{"another state": d.WriteBranch(ctx, was, *was), "a first one": d.WriteBranch(ctx, nil, *was), "its end": d.ForgetBranch(ctx, was)} {
+		if status(err) != http.StatusConflict {
+			t.Errorf("%s, on top of what someone else wrote: %v", what, err)
+		}
+	}
+	if was, err = d.LastBranch(ctx, "p1"); err != nil || was.Commit != commitOf("b2") || len(was.Changes) != 0 {
+		t.Fatalf("written down %+v, %v", was, err)
+	}
+	if err := d.ForgetBranch(ctx, was); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(w.desk.Data, "branches", "problem", "p1", 0)
+	w.onBeta(commitOf("b3"), nil)
+	if was, err = d.LastBranch(ctx, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Desk{Data: as(w.url, deskClaims)}).ForgetBranch(ctx, was); status(err) != http.StatusForbidden {
+		t.Errorf("the desk itself: %v", err)
 	}
 }
 

@@ -134,6 +134,23 @@ func TestReviewNext(t *testing.T) {
 	}
 }
 
+// The checker tries fakes on the branch that a problem's work collects on, once
+// there is one, so whoever writes them has to know.
+func TestReviewNamesTheBranch(t *testing.T) {
+	w := attackWorld(t)
+	w.collects()
+	names := func(want string) {
+		t.Helper()
+		r, err := w.review(bobsAssistant)
+		if err != nil || r.Branch != want || strings.Contains(r.Render(), "\nBranch: beta. The checker tries your fakes on its newest commit, ") != (want != "") {
+			t.Fatalf("branch %q, %v; want %q\n%s", r.Branch, err, want, r.Render())
+		}
+	}
+	names("")
+	w.onBeta(commitOf("b1"), nil)
+	names("beta")
+}
+
 // An assistant that couldn't attack a spec asks for the ones behind it.
 // What it skips still waits.
 func TestReviewNextSkips(t *testing.T) {

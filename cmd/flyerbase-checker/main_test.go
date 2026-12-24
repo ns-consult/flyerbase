@@ -127,38 +127,37 @@ type handinsOnly struct{ checker.Runner }
 // tasks whose work has merged, takes back the ones whose work was reverted,
 // and exits; a Data API it can't read is an error.
 func TestRunOnce(t *testing.T) {
-	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/query" && r.Header.Get(caller.PayloadHeader) != "" {
-			_, _ = w.Write([]byte(`{"documents":[]}`))
-			return
-		}
-		http.Error(w, `{"error":"no"}`, http.StatusForbidden)
-	}))
-	t.Cleanup(data.Close)
-	const nothing = "recorded 0 verdicts, wrote 0 cards, marked 0 tasks done, found reverted work on 0 tasks\n"
-	var out strings.Builder
-	if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err != nil || out.String() != nothing {
-		t.Fatalf("%q, %v", out.String(), err)
-	}
-	if err := run(append([]string{"-once", "-data", data.URL + "/nope", "-mirror", t.TempDir()}, base...), &out); err == nil {
-		t.Fatal("a Data API that refuses, no error")
-	}
-	// Any part failing is an error: only the first reads verdicts, the
-	// second cards, and the third the hand-ins that passed.
-	for _, refused := range []string{"verdicts", "cards", "verified"} {
+	// empty is a Data API with nothing in it, not even the problem, that refuses
+	// what is about one thing.
+	empty := func(refused string) string {
 		data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var q dataapi.QueryRequest
-			if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Collection == refused ||
-				slices.ContainsFunc(q.Where, func(f query.Filter) bool { return f.Field == refused }) {
+			switch {
+			case r.Header.Get(caller.PayloadHeader) == "" || strings.Contains(r.URL.Path, "/"+refused+"/"):
 				http.Error(w, `{"error":"no"}`, http.StatusForbidden)
-				return
+			case r.URL.Path != "/v1/query":
+				http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+			case json.NewDecoder(r.Body).Decode(&q) != nil || q.Collection == refused ||
+				slices.ContainsFunc(q.Where, func(f query.Filter) bool { return f.Field == refused }):
+				http.Error(w, `{"error":"no"}`, http.StatusForbidden)
+			default:
+				_, _ = w.Write([]byte(`{"documents":[]}`))
 			}
-			_, _ = w.Write([]byte(`{"documents":[]}`))
 		}))
 		t.Cleanup(data.Close)
+		return data.URL
+	}
+	const nothing = "recorded 0 verdicts, wrote 0 cards, marked 0 tasks done, found reverted work on 0 tasks\n"
+	var out strings.Builder
+	if err := run(append([]string{"-once", "-data", empty("nothing"), "-mirror", t.TempDir()}, base...), &out); err != nil || out.String() != nothing {
+		t.Fatalf("%q, %v", out.String(), err)
+	}
+	// Any part failing is an error: only the first reads verdicts, the second cards,
+	// and the third the hand-ins that passed. That one and the last read the problem.
+	for _, refused := range []string{"verdicts", "cards", "verified", "problems"} {
 		out.Reset()
-		if err := run(append([]string{"-once", "-data", data.URL, "-mirror", t.TempDir()}, base...), &out); err == nil ||
-			out.String() != nothing {
+		err := run(append([]string{"-once", "-data", empty(refused), "-mirror", t.TempDir()}, base...), &out)
+		if err == nil || !strings.Contains(err.Error(), "403") || out.String() != nothing {
 			t.Fatalf("a Data API that refuses the %s: %q, %v", refused, out.String(), err)
 		}
 	}

@@ -1090,22 +1090,8 @@ func TestPassed(t *testing.T) {
 	list := func(when string, since time.Time, want ...string) {
 		t.Helper()
 		got, err := checker.Passed(context.Background(), "p1", since)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var ids []string
-		for _, u := range got {
-			id := lastSegment(u.Handin.Path)
-			if u.Verdict.Path != "verdicts/"+id || u.Task.Path != "tasks/"+str(u.Handin.Data, "task") {
-				t.Fatalf("%s: %+v", when, u)
-			}
-			if u.Rejected != nil {
-				id += " no"
-			}
-			ids = append(ids, id)
-		}
-		if !slices.Equal(ids, want) {
-			t.Fatalf("%s: %v, want %v", when, ids, want)
+		if ids := passedIDs(t, got); err != nil || !slices.Equal(ids, want) {
+			t.Fatalf("%s: %v, %v; want %v", when, ids, err, want)
 		}
 	}
 	list("with no hand-in", time.Time{})
@@ -1124,6 +1110,52 @@ func TestPassed(t *testing.T) {
 	list("with t3 done for long", done.Add(time.Nanosecond), id1+" no")
 	w.write(olivia, update("tasks/t3", map[string]any{"status": "closed"}))
 	list("with t3 closed", time.Time{}, id1+" no")
+}
+
+// passedIDs are the hand-ins listed, in order, and which of them were turned down.
+func passedIDs(t *testing.T, ps []Passed) []string {
+	t.Helper()
+	var ids []string
+	for _, p := range ps {
+		id := lastSegment(p.Handin.Path)
+		if p.Verdict.Path != "verdicts/"+id || p.Task.Path != "tasks/"+str(p.Handin.Data, "task") {
+			t.Fatalf("listed %+v", p)
+		}
+		if p.Rejected != nil {
+			id += " no"
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// Collected lists those of done tasks until a release has taken their work to the
+// main branch, and for a while after that.
+func TestCollected(t *testing.T) {
+	w := newWorld(t)
+	w.collects()
+	checker := &Desk{Data: as(w.url, checkerClaims)}
+	at := w.now()
+	list := func(when string, since time.Time, want ...string) {
+		t.Helper()
+		got, err := checker.Collected(context.Background(), "p1", since)
+		if ids := passedIDs(t, got); err != nil || !slices.Equal(ids, want) {
+			t.Fatalf("%s: %v, %v; want %v", when, ids, err, want)
+		}
+	}
+	list("with no hand-in", at)
+	id1 := w.passed(w.next(alice), "https://github.com/o/r/pull/7")
+	w.advance(time.Second)
+	id3 := w.passed(w.waitUntilNext(t, "t3"), "https://github.com/o/r/pull/8")
+	list("with both open", at.Add(24*time.Hour), id1, id3)
+	w.write(checkerClaims, merged("t1"))
+	w.write(checkerClaims, merged("t3"))
+	list("with both on the branch", at.Add(24*time.Hour), id1, id3)
+	w.write(checkerClaims, released("t1", commitOf("a1"), at))
+	list("with t1 released", at, id1, id3)
+	list("with t1 released for long", at.Add(time.Nanosecond), id3)
+	w.write(olivia, update("tasks/t3", map[string]any{"status": "closed"}))
+	list("with t3 closed", at, id1)
 }
 
 // A stuck task's newer spec is its fix only if nobody has locked it yet.

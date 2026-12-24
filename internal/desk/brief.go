@@ -315,7 +315,7 @@ func (b Brief) text() string {
 		}
 	}
 	// Only the newest of them: what came after an older one took its place.
-	if n := len(b.rejected); n > 0 && b.rejected[n-1].unfit() {
+	if n := len(b.rejected); n > 0 && b.rejected[n-1].Unfit() {
 		r := b.rejected[n-1]
 		but, then, do := "for a conflict", "the branch changed", "keep what both of them do"
 		if len(r.Broke) > 0 {

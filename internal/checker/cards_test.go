@@ -247,6 +247,26 @@ func TestCheckerWritesCards(t *testing.T) {
 	w.cards(0)
 }
 
+// Where a problem's work collects on a branch, its hand-ins are checked against
+// that, and so are its specs, once the repository has it.
+func TestCheckerWritesCardsOnTheBranch(t *testing.T) {
+	w, s := cardsWorld(t)
+	w.collects()
+	w.attack(reviewer, "s2", map[string]string{"plus-one": wrongDouble})
+	w.cards(1)
+	git(t, w.remote, "checkout", "-q", "-b", "beta")
+	change(t, w.remote, "calc/half.go", halfDouble)
+	git(t, w.remote, "checkout", "-q", "main")
+	w.attack(critic, "s2", map[string]string{"inputs": fakeDouble})
+	w.cards(1)
+	if got, want := []string{s.jobs[0].Base, s.jobs[1].Base}, strings.Fields(git(t, w.remote, "rev-parse", "main", "beta")); !slices.Equal(got, want) {
+		t.Fatalf("checked on %v, want %v", got, want)
+	}
+	if j := s.jobs[1]; j.Repo != w.worker.Repo.Dir {
+		t.Fatalf("in the mirror %s", j.Repo)
+	}
+}
+
 // A fake that got past a version of a spec is on the card of each later one,
 // whether or not somebody attacks that with it, and says whether the tests
 // catch it by now.
