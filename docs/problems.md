@@ -2108,6 +2108,9 @@ anyone. The pages link to it where the desk has that tool.
 - **A card for each change** says what it does and what it makes true, in the words
   of its spec, who made it, whether it is on the problem's branch, and which
   other changes it can't go out without.
+- **Before and After** show what the change's demo printed without it and with
+  it, side by side, with the lines that differ set apart. A change without a demo
+  says that its locked tests failed before it and pass with it.
 - **How it was checked** opens its locked tests, how much of its new code they
   run, the wrong fixes that they don't notice and where to look first.
 - Links open its pull request, and its task on the map, where a person can turn

@@ -216,4 +216,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .change ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
 .change summary { cursor: pointer; font-weight: 600; }
 .change .checked { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.demo { display: flex; flex-direction: column; gap: 10px; }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.side pre.code { white-space: pre-wrap; overflow-wrap: anywhere; animation: none; }
+.side .line { display: block; }
+.side .differs { background: rgba(253, 224, 71, .16); box-shadow: -8px 0 0 rgba(253, 224, 71, .16), 8px 0 0 rgba(253, 224, 71, .16); }
 .links { display: flex; gap: 16px; flex-wrap: wrap; }

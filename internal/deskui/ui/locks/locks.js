@@ -135,6 +135,7 @@ const findingText = {
   "fake-passes-must-pass": "a wrong fix was caught only by other tests", "fake-untested": "a wrong fix couldn't be tested", "no-fakes": "no wrong fixes were tried",
   "no-clauses": "nothing says when it is done", "unmapped-clause": "a clause has no test", "clause-test-not-must-pass": "a clause's test needn't pass",
   "unmapped-test": "a test checks no clause", "family-unknown": "model family not known", "assistant-flag": "a lock assistant's doubt",
+  "demo-prints-nothing": "the before and after has no before",
 };
 
 // reasonsBox says why a spec is risky. A lock assistant's own verdict on the

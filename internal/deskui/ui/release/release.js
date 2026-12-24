@@ -35,6 +35,30 @@ function checksOf(c) {
       })) : null);
 }
 
+// shownSide is one side of a change's demo: what its test printed, as plain
+// text, with the lines that the other side doesn't have set apart.
+function shownSide(name, s, other) {
+  const has = new Set(other && other.printed ? other.printed.split("\n") : []);
+  const why = s.result === "timeout" ? "It didn't come to an end in time." : s.printed ? "" :
+    s.result === "build-failed" ? "Not possible: the code that it uses isn't there." : "It printed nothing.";
+  return el("div", { class: "side" }, el("b", { text: name }),
+    s.printed ? el("pre", { class: "code", tabindex: "0", "aria-label": name },
+      s.printed.split("\n").map((l) => el("span", { class: has.size && l.trim() && !has.has(l) ? "line differs" : "line", text: l + "\n" })),
+      s.cut ? el("span", { class: "line", text: "…\n" }) : null) : null,
+    why ? el("p", { class: "muted", text: why }) : null);
+}
+
+// demoBox shows what a change does, before it and with it. A spec without a
+// demo has its locked tests to say so.
+function demoBox(c) {
+  const d = c.demo || {}, n = (c.tests || []).reduce((sum, p) => sum + (p.tests || []).length, 0);
+  if (d.before || d.after) {
+    return el("div", { class: "demo" }, d.watch ? el("p", {}, el("b", { text: "Watch: " }), d.watch) : null,
+      el("div", { class: "sides" }, d.before ? shownSide("Before", d.before, d.after) : null, d.after ? shownSide("After", d.after, d.before) : null));
+  }
+  return n ? el("p", { class: "muted", text: `It has no before and after to look at. ${n === 1 ? "Its locked test" : `Its ${n} locked tests`} failed before the change and ${n === 1 ? "passes" : "pass"} with it.` }) : null;
+}
+
 function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
   return el("section", { class: "card change" },
@@ -43,6 +67,7 @@ function changeCard(c) {
       el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
         !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
+    demoBox(c),
     (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,
     needs.length ? el("div", { class: "banner info", text: `It can only go out together with ${needs.map((t) => `"${titleOf(t)}"`).join(" and ")}.` }) : null,
     el("details", { open, ontoggle: (e) => { if (e.target.open) unfolded.add(c.task); else unfolded.delete(c.task); } },
