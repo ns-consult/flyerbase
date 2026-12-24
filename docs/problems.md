@@ -1964,9 +1964,9 @@ tests a commit needs a read-only token and no secrets.
 - Git 2.40 or newer, and a clone with the whole history whose remote it may
   push to.
 - In `$GITHUB_TOKEN`, a token that may write contents, actions and pull requests.
-- Someone to open each release request. The job says where, which takes a person one
-  click, and goes on with the request from there. It opens them itself if the
-  repository lets GitHub Actions
+- Someone to open each release request. The job says where, and so does the desk
+  ([`request`](#what-a-release-would-bring)). That takes a person one click, and the job
+  writes the rest. It opens them itself if the repository lets GitHub Actions
   [create and approve pull requests](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests),
   in its settings under Actions, General. Mind the second half of that: where the main
   branch asks for an approval, one from a person is what keeps workflows from getting
@@ -2035,6 +2035,9 @@ t7  Say which fields a merge left alone
   Can't go without: t5.
   A merge's result names the fields that it left as they were.
   Passed: ./internal/store TestMergeResult
+
+To release what is on beta, open this pull request, or merge it if it is open:
+https://github.com/acme/app/compare/beta-release?body=A+job+writes+here+what+this+brings%2C+within+a+few+minutes.+Merge+it+after+that.&quick_pull=1&title=Release+from+beta
 ```
 
 Each change has:
@@ -2055,7 +2058,9 @@ Each change has:
 - how much of its new code the tests run (`coverage`), and
   [where a review starts](#what-a-reviewer-reads-first) (`readFirst`).
 
-`last` is the newest release: its `commit`, when (`at`) and the `tasks` it
+`request` is where a person opens [the release request](#keeping-the-branch), or finds
+it if it is open. It is there once something is on the branch, if the repository is on
+GitHub. `last` is the newest release: its `commit`, when (`at`) and the `tasks` it
 brought. `commit` and `readAt` say what the checker last read of the branch.
 
 ### Turning a hand-in down

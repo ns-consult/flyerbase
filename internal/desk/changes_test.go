@@ -248,6 +248,37 @@ func TestChangesWithoutABranch(t *testing.T) {
 	}
 }
 
+// It says where a person opens the pull request that releases what is on the branch, once
+// there is something on it.
+func TestChangesLinkToTheirRelease(t *testing.T) {
+	w := newWorld(t)
+	w.write(olivia, update("problems/pub", map[string]any{"branch": "beta"}))
+	l, err := w.desk.Next(context.Background(), houseCaller, "pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := w.handIn(house, houseCaller, l, pubRepo+"/pull/7")
+	w.verdict(l, id, "pass")
+	is := func(when string, on bool, want string) {
+		t.Helper()
+		got, err := w.desk.Changes(context.Background(), Client{URL: w.url}, Caller{}, "pub")
+		if err != nil || len(got.Changes) != 1 || got.Changes[0].OnBranch != on || got.Request != want {
+			t.Fatalf("%s: %v, %s\nwant the link %q", when, err, mustJSON(t, got), want)
+		}
+	}
+	w.feed(nil, Caller{}, "pub", stateIs("pt1", StateVerified))
+	is("before it is on the branch", false, "")
+	d := &Desk{Data: as(w.url, checkerClaims)}
+	if err := d.WriteBranch(context.Background(), nil, Branch{Problem: "pub", Branch: "beta", Commit: commitOf("b1"), Into: commitOf("e0"),
+		Changes: []BranchChange{{Task: "pt1", Handin: id, Head: passedHead}}, At: w.now()}); err != nil {
+		t.Fatal(err)
+	}
+	w.write(checkerClaims, merged("pt1"))
+	w.feed(nil, Caller{}, "pub", stateIs("pt1", StateMerged))
+	is("on the branch", true, "https://github.com/acme/calc/compare/beta-release?"+
+		"body=A+job+writes+here+what+this+brings%2C+within+a+few+minutes.+Merge+it+after+that.&quick_pull=1&title=Release+from+beta")
+}
+
 // Whoever approves a change gets what its locked spec has for them: a sentence, and what
 // a test printed before the change and with it.
 func TestChangesShowWhatTheyDo(t *testing.T) {

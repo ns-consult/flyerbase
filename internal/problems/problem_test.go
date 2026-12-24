@@ -159,6 +159,26 @@ func TestLoadProblem(t *testing.T) {
 	}
 }
 
+// Only a repository on GitHub has a page where a person opens a pull request.
+func TestReleaseLink(t *testing.T) {
+	const at = "https://github.com/acme/app/compare/"
+	const says = "?body=A+job+writes+here+what+this+brings%2C+within+a+few+minutes.+Merge+it+after+that.&quick_pull=1&title=Release+from+"
+	for _, tc := range []struct{ repository, into, branch, want string }{
+		{"https://github.com/acme/app", "", "beta", at + "beta-release" + says + "beta"},
+		{"https://github.com/acme/app.git", "main", "beta", at + "main...beta-release" + says + "beta"},
+		{"https://github.com/acme/app", "", "teams/a.b", at + "teams/a.b-release" + says + "teams%2Fa.b"},
+		{"https://github.com/acme", "", "beta", ""},
+		{"https://github.com/acme/app/tree", "", "beta", ""},
+		{"https://github.example.com/acme/app", "", "beta", ""},
+		{"https://git.example.com/acme/app", "", "beta", ""},
+		{"", "", "beta", ""},
+	} {
+		if got := ReleaseLink(tc.repository, tc.into, tc.branch); got != tc.want {
+			t.Errorf("of %s in %q into %q: %q, want %q", tc.branch, tc.repository, tc.into, got, tc.want)
+		}
+	}
+}
+
 // This repository's own problems, which problems-publish.yml puts on the
 // public desk, are ones the desk takes.
 func TestThisRepositorysProblems(t *testing.T) {

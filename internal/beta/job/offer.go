@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // offer brings the release request up to date with what the branch has: a pull request
@@ -167,8 +169,8 @@ func (k *keeper) request(ctx context.Context, from, name, text string, draft boo
 	}
 	p, err := k.gh.open(ctx, from, k.main, name, text, draft)
 	if isStatus(err, http.StatusForbidden) { // a repository's setting, which its owner may have chosen
-		k.say("Open the release request by hand, and the next run goes on with it: https://github.com/%s/compare/%s...%s?expand=1. Or let GitHub Actions create pull requests, "+
-			"in the repository's settings under Actions, General, Workflow permissions. (%v)", k.Repository, k.main, from, err)
+		k.say("Open the release request by hand, and the next run goes on with it: %s", problems.ReleaseLink("https://github.com/"+k.Repository, k.main, k.branch))
+		k.say("It can do that by itself if you let GitHub Actions create pull requests, in the repository's settings under Actions, General, Workflow permissions. (%v)", err)
 		return nil
 	}
 	if err != nil {

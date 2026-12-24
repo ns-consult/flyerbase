@@ -48,6 +48,7 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 		case "collected":
 			out.Branch, out.Changes = "beta", []desk.Change{full, bare}
 			out.Last = &desk.LastRelease{Commit: "5762dea0c1b2", At: at.Add(-time.Hour), Tasks: []string{"c3", "c9\x1b"}}
+			out.Request = "https://github.com/o/r/compare/beta-release\x1b"
 		case "late":
 			out.Branch, out.Changes = "beta", []desk.Change{bare}
 		case "all":
@@ -91,7 +92,8 @@ func TestDeskChanges(t *testing.T) {
 		"  Its tests are known to let wrong fixes through: stub, abababababab. a review sees it\n" +
 		"  Look at first:\n    calc.go:10  compares with \uFFFD\"0\"\n    calc.go:20-21  compares with \uFFFD\"1\"\n    calc.go:30-32  compares with \uFFFD\"2\"\n" +
 		"    calc.go:40-43  compares with \uFFFD\"3\"\n    calc.go:50-54  compares with \uFFFD\"4\"\n    and 2 more, which -json shows\n" +
-		"\nc1  One\n  https://github.com/o/r/pull/1, by agent:house (house), passed under a minute ago\n  Not on beta yet.\n"; out != want {
+		"\nc1  One\n  https://github.com/o/r/pull/1, by agent:house (house), passed under a minute ago\n  Not on beta yet.\n" +
+		"\nTo release what is on beta, open this pull request, or merge it if it is open:\nhttps://github.com/o/r/compare/beta-release\uFFFD\n"; out != want {
 		t.Fatalf("printed\n%s\nwant\n%s", out, want)
 	}
 	for problem, want := range map[string]string{
@@ -104,7 +106,7 @@ func TestDeskChanges(t *testing.T) {
 		if head, _, _ := strings.Cut(out, "\n\n"); strings.TrimSpace(head)+"\n" != "Problem "+problem+" (Flyerbase \uFFFD[2Jroadmap): "+want || w.lastCall().who != "" {
 			t.Errorf("%s, to %q:\n%s\nwant %s", problem, w.lastCall().who, out, want)
 		}
-		if strings.Contains(out, "Not on") != (problem == "late") {
+		if strings.Contains(out, "Not on") != (problem == "late") || strings.Contains(out, "To release") {
 			t.Errorf("%s:\n%s", problem, out)
 		}
 	}
