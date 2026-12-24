@@ -126,6 +126,11 @@ Opening a problem and saying what it needs:
              write its tests. FILE has the title on its first line and what
              you want below it, and -file - reads that from standard input.
              It takes your own token and -desk as confirm does
+  close      -problem P -task T [-open] [-yes]: take a task off the desk, as
+             yourself, after showing it and asking: whoever works on it has
+             to stop, and no release brings it. -open puts a closed one back
+             where it stood. It takes your own token and -desk as confirm
+             does
   publish    -problem P [-repo DIR] [-if-open] [TASK...]: put the tasks in
              the repository's problems/P on the desk, or the ones named:
              what an item.md asks for is added as a task, a new task.yaml
@@ -329,6 +334,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.open(rest)
 	case "add":
 		return d.add(rest)
+	case "close":
+		return d.closeTask(rest)
 	case "publish":
 		return d.publish(rest)
 	case "help", "-h", "-help", "--help":

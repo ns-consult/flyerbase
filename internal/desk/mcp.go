@@ -135,6 +135,8 @@ const (
 	ToolOpen    = "desk_open"
 	ToolAdd     = "desk_add"
 	ToolPublish = "desk_publish"
+	// The tool that takes a task off the desk again.
+	ToolClose = "desk_close"
 )
 
 // ProblemIn names a problem.
@@ -208,6 +210,13 @@ type RejectIn struct {
 	Problem string `json:"problem"`
 	Handin  string `json:"handin" jsonschema:"the hand-in's id, from desk_status"`
 	Reason  string `json:"reason" jsonschema:"what is wrong with it, in up to 1000 characters; whoever takes the task next reads it"`
+}
+
+// CloseIn closes a task, or opens a closed one again.
+type CloseIn struct {
+	Problem string `json:"problem"`
+	Task    string `json:"task" jsonschema:"the task's name, from desk_status"`
+	Open    bool   `json:"open,omitempty" jsonschema:"open the closed task again instead"`
 }
 
 // ReviewIn asks for a spec to attack.
@@ -510,6 +519,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, TurnedDown{}, fmt.Errorf("%w: turning a hand-in down is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Reject(ctx, s.as(req), p.ID, in.Problem, in.Handin, in.Reason)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolClose,
+			Description: "Close a task of a problem you own, as yourself: nobody works on it or on its tests any more, and no release brings it. Whoever has it loses it at once. Its words never change, so to ask for something else instead, close it and add a new one with desk_add. With open, a closed task goes back to where it stood. A task whose work is on the main branch can't be closed."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in CloseIn) (*mcp.CallToolResult, Closed, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, Closed{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, Closed{}, fmt.Errorf("%w: closing a task is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Close(ctx, s.as(req), p.ID, in.Problem, in.Task, in.Open)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolOpen,

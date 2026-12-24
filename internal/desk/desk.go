@@ -40,6 +40,7 @@ const (
 	ReasonDone    = "done"
 	ReasonGaveUp  = "gave-up"
 	ReasonExpired = "expired"
+	ReasonRevoked = "revoked" // the problem's owner closed the task
 )
 
 // Why a holder gives a task back. They are the swarm's release reasons, so
@@ -271,6 +272,13 @@ func (r Release) withheld(merged time.Time) bool {
 		return !merged.After(r.began())
 	}
 	return false
+}
+
+// tried says whether an attempt is one of the tries that a task has on its
+// spec. It isn't if the problem's owner closed the task under it, or if what it
+// handed in passed and only stopped fitting in since.
+func (r Release) tried(verdicts map[string]verdict) bool {
+	return r.Reason != ReasonRevoked && !verdicts[r.id].rejected.Unfit()
 }
 
 // lastMerged is when the last of a problem's tasks to be done was marked
@@ -655,7 +663,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			if r.logged.After(last) {
 				last = r.logged
 			}
-			if verdicts[r.id].rejected.Unfit() {
+			if !r.tried(verdicts) {
 				continue
 			}
 			cd.attempts++
@@ -824,7 +832,7 @@ func (d *Desk) onHeld(ctx context.Context, c Caller, task string, fn func(Lease)
 		case err != nil:
 			return err
 		case !ok:
-			return fmt.Errorf("%w: nobody holds task %s", ErrNotHolder, task)
+			return d.nobodyHolds(ctx, task)
 		case !l.heldBy(c):
 			return fmt.Errorf("%w: task %s is held by someone else", ErrNotHolder, task)
 		}
@@ -887,9 +895,9 @@ func (d *Desk) Finish(ctx context.Context, c Caller, task, note string, tokens i
 }
 
 // Sweep releases every lapsed lease on a problem, as expired, so its tasks
-// go back on the desk with the attempt recorded. It returns how many it
-// released. The desk runs it on a timer; Next also lapses a lease before
-// handing its task out again.
+// go back on the desk with the attempt recorded, and every lease on a task that
+// was closed, as revoked. It returns how many it released. The desk runs it on
+// a timer; Next also lapses a lease before handing its task out again.
 func (d *Desk) Sweep(ctx context.Context, problemID string) (int, error) {
 	docs, err := d.byProblem(ctx, "leases", problemID)
 	if err != nil {
@@ -898,8 +906,8 @@ func (d *Desk) Sweep(ctx context.Context, problemID string) (int, error) {
 	return d.sweep(ctx, docs)
 }
 
-// SweepAll releases every lapsed lease on every problem, as Sweep does for
-// one. The desk runs it on a timer.
+// SweepAll releases the leases on every problem that Sweep does on one. The
+// desk runs it on a timer.
 func (d *Desk) SweepAll(ctx context.Context) (int, error) {
 	docs, err := d.Data.Query(ctx, query.Query{Collection: "leases"})
 	if err != nil {
@@ -911,11 +919,18 @@ func (d *Desk) SweepAll(ctx context.Context) (int, error) {
 func (d *Desk) sweep(ctx context.Context, docs []dataapi.Doc) (int, error) {
 	now, n := d.now(), 0
 	for _, doc := range docs {
-		l := d.leaseOf(doc)
+		l, end := d.leaseOf(doc), d.lapse
 		if lapsed, _ := l.lapsed(now, d.lease()); !lapsed {
-			continue
+			t, err := d.Data.Get(ctx, "tasks/"+l.Task)
+			if err != nil {
+				return n, err
+			}
+			if str(t.Data, "status") != "closed" {
+				continue
+			}
+			end = d.revoke
 		}
-		switch err := d.lapse(ctx, l, now); {
+		switch err := end(ctx, l, now); {
 		case err == nil:
 			n++
 		case status(err) == 404, status(err) == 409:
@@ -1024,13 +1039,13 @@ func (d *Desk) leaseOn(ctx context.Context, task string, minVersion uint64) (Lea
 		path, v := conflict(err)
 		switch {
 		case err == nil:
-			return Lease{}, fmt.Errorf("%w: nobody holds task %s", ErrNotHolder, task)
+			return Lease{}, d.nobodyHolds(ctx, task)
 		case path == p && v > 0:
 			doc, err = d.Data.GetAt(ctx, p, v)
 		}
 	}
 	if status(err) == 404 {
-		return Lease{}, fmt.Errorf("%w: nobody holds task %s", ErrNotHolder, task)
+		return Lease{}, d.nobodyHolds(ctx, task)
 	}
 	if err != nil {
 		return Lease{}, err
