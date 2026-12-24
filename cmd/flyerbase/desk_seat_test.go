@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
 
@@ -136,6 +138,37 @@ func TestDeskNextWaits(t *testing.T) {
 	}
 	if want := "Waiting for a task until " + localTime(w.clock().Add(time.Hour)) + ": " + errNoneReady.Error() + ".\n"; s.log.String() != want {
 		t.Errorf("said %q, want %q", s.log.String(), want)
+	}
+	// The board can say until when it waits, each time it asked.
+	if n := w.asked(desk.ToolNext, desk.NextIn{Problem: "followed", Until: w.clock().Add(time.Hour)}); n != 3 {
+		t.Errorf("said until when %d times: %+v", n, w.calls)
+	}
+}
+
+// A desk that is older than the command doesn't know that an agent may say
+// until when it waits, and has it wait all the same.
+func TestDeskNextWaitsAtAnOlderDesk(t *testing.T) {
+	w := newDeskWorld(t) // without a live feed
+	w.login()
+	type olderIn struct {
+		Problem string `json:"problem"`
+		Files   bool   `json:"files,omitempty"`
+	}
+	mcp.AddTool(w.agents, &mcp.Tool{Name: desk.ToolNext}, func(_ context.Context, req *mcp.CallToolRequest, in olderIn) (*mcp.CallToolResult, desk.NextOut, error) {
+		w.record(req, desk.ToolNext, in)
+		if w.count(desk.ToolNext) == 1 {
+			return nil, desk.NextOut{}, errNoneReady
+		}
+		return nil, desk.NextOut{Lease: desk.Lease{Problem: in.Problem, Task: "t1"}, Brief: "the brief"}, nil
+	})
+	s := w.seat("next", "-problem", "pilot", "-wait", "1h")
+	s.rest()
+	s.wake()
+	if err := s.ends(); err != nil || !strings.HasPrefix(s.out.String(), "You hold task t1 of problem pilot.") {
+		t.Fatalf("ended with %v, and printed %q", err, s.out.String())
+	}
+	if n := w.asked(desk.ToolNext, olderIn{Problem: "pilot"}); n != 2 {
+		t.Errorf("it answered %d calls: %+v", n, w.calls)
 	}
 }
 
@@ -272,7 +305,7 @@ func TestDeskHeartbeatKeeps(t *testing.T) {
 		"You no longer hold task t1, so there is no lease to keep.\n"; got != want {
 		t.Errorf("printed %q, want %q", got, want)
 	}
-	if !w.called(desk.ToolHeartbeat, desk.HeartbeatIn{Task: "t1", Note: "reading", Tokens: 40}) || !w.called(desk.ToolHeartbeat, desk.HeartbeatIn{Task: "t1", Tokens: 40}) {
+	if w.asked(desk.ToolHeartbeat, desk.HeartbeatIn{Task: "t1", Note: "reading", Tokens: 40}) == 0 || w.asked(desk.ToolHeartbeat, desk.HeartbeatIn{Task: "t1", Tokens: 40}) == 0 {
 		t.Errorf("the desk got %+v", w.calls)
 	}
 	w.mu.Lock()

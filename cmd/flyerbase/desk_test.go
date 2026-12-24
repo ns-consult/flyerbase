@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -39,6 +38,7 @@ type deskWorld struct {
 	desk   *httptest.Server
 	config string
 	env    map[string]string
+	agents *mcp.Server // the tools that an agent or a guest gets
 
 	mu        sync.Mutex
 	now       time.Time
@@ -98,6 +98,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	t.Cleanup(w.auth.Close)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
+	w.agents = srv
 	at := func(i int) time.Time { return time.Date(2026, 12, 23, 12, i, 0, 0, time.UTC) }
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolProblems}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, desk.ProblemsOut, error) {
 		who := w.record(req, desk.ToolProblems, nil)
@@ -263,16 +264,25 @@ func (w *deskWorld) record(req *mcp.CallToolRequest, tool string, in any) string
 	return who
 }
 
-// called says whether the desk got a call of tool with in.
-func (w *deskWorld) called(tool string, in any) bool {
+// asked is how many calls of tool with in the desk got.
+func (w *deskWorld) asked(tool string, in any) int {
+	w.t.Helper()
+	said := func(in any) string {
+		b, err := json.Marshal(in)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		return string(b)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	n := 0
 	for _, c := range w.calls {
-		if c.tool == tool && reflect.DeepEqual(c.in, in) {
-			return true
+		if c.tool == tool && said(c.in) == said(in) {
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 // count is how many calls of tool the desk got.

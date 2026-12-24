@@ -16,8 +16,9 @@ const (
 	// callTime is how long one call of a desk tool may take.
 	callTime = 2 * time.Minute
 	// askAgain is how often a -wait asks without a word from the live feed,
-	// for what the feed doesn't say, such as a raised budget. blindly is how
-	// often when it can't follow the feed.
+	// for what the feed doesn't say, such as a raised budget, and so that the
+	// board goes on saying that the agent waits (desk.QuietWait). blindly is
+	// how often when it can't follow the feed.
 	askAgain, blindly = 5 * time.Minute, time.Minute
 	// beatSoonest and beatLatest bound the time between two heartbeats of
 	// heartbeat -keep, which is a fifth of what is left of the lease.
@@ -32,7 +33,7 @@ var errTokenRefused = errors.New("the desk refused the agent's token")
 type awaited struct {
 	what    string // "a task"
 	tool    string
-	in      any
+	in      func(until time.Time) any // what the tool takes of one that waits until then
 	problem string
 	mayBe   func(desk.FeedTask) bool // whether a task on the live feed may have one
 	noneYet []error                  // the refusals that only mean there is none for now
@@ -40,7 +41,8 @@ type awaited struct {
 
 // nextTask asks the desk for a task, and waits up to wait for one.
 func (d *deskCLI) nextTask(path, guest string, in desk.NextIn, wait time.Duration) (desk.NextOut, error) {
-	return await[desk.NextOut](d, path, guest, wait, awaited{what: "a task", tool: desk.ToolNext, in: in, problem: in.Problem,
+	return await[desk.NextOut](d, path, guest, wait, awaited{what: "a task", tool: desk.ToolNext, problem: in.Problem,
+		in:    func(until time.Time) any { in.Until = until; return in },
 		mayBe: func(t desk.FeedTask) bool { return t.State == desk.StateOpen },
 		// None is ready, or the caller's other agents hold as many as they may.
 		noneYet: []error{desk.ErrNoTask, desk.ErrAtLimit}})
@@ -48,7 +50,8 @@ func (d *deskCLI) nextTask(path, guest string, in desk.NextIn, wait time.Duratio
 
 // nextReview asks the desk for a spec to attack, and waits up to wait for one.
 func (d *deskCLI) nextReview(path string, in desk.ReviewIn, wait time.Duration) (desk.ReviewOut, error) {
-	return await[desk.ReviewOut](d, path, "", wait, awaited{what: "a spec to attack", tool: desk.ToolReviewNext, in: in, problem: in.Problem,
+	return await[desk.ReviewOut](d, path, "", wait, awaited{what: "a spec to attack", tool: desk.ToolReviewNext, problem: in.Problem,
+		in: func(until time.Time) any { in.Until = until; return in },
 		// A task may get a new spec wherever it stands.
 		mayBe:   func(desk.FeedTask) bool { return true },
 		noneYet: []error{desk.ErrNoReview}})
@@ -57,14 +60,23 @@ func (d *deskCLI) nextReview(path string, in desk.ReviewIn, wait time.Duration) 
 // await asks the desk for something. While there is none, it stays for up to
 // wait, and asks again each time the problem's live feed has a task move and
 // one may have it, and now and then besides. The agent spends no tokens
-// meanwhile, and has it seconds after it is there.
+// meanwhile, and has it seconds after it is there. The board says that it
+// waits, and until when.
 func await[T any](d *deskCLI, path, guest string, wait time.Duration, a awaited) (T, error) {
+	var until time.Time
+	if wait > 0 {
+		until = d.now().Add(wait)
+	}
 	// A call ends in its own time, not with a wait or a Ctrl-C: the desk may
 	// have given a lease by then, and nobody would know.
 	ask := func() (out T, err error) {
 		ctx, cancel := context.WithTimeout(context.Background(), callTime)
 		defer cancel()
-		err = d.callDesk(ctx, path, guest, a.tool, a.in, &out)
+		err = d.callDesk(ctx, path, guest, a.tool, a.in(until), &out)
+		if !until.IsZero() && strings.Contains(refusal(err), `additional properties ["until"]`) {
+			until = time.Time{} // an older desk, which doesn't say who waits
+			err = d.callDesk(ctx, path, guest, a.tool, a.in(until), &out)
+		}
 		return out, err
 	}
 	out, err := ask()

@@ -38,6 +38,10 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		case "planning":
 			st.Summary = &desk.Summary{Text: "Planning the first tasks.", Agent: "house", At: at.Add(-10 * time.Second)}
 			return nil, st, nil
+		case "awaited":
+			st.Agents = []desk.AgentStatus{{ID: "a1", Holder: "alice", Agent: "client:codex:alice", Seat: desk.SeatOwn, Doing: desk.DoingWaitTask,
+				Since: at.Add(-5 * time.Minute), Last: desk.LastVisit{Did: desk.DidFindNoTask, At: at.Add(-5 * time.Minute)}, Seen: at}}
+			return nil, st, nil
 		case "tried":
 			at := func(verdict, spec, pr string, failed ...desk.FailedCheck) desk.Attempt {
 				return desk.Attempt{Holder: "alice", Seat: desk.SeatOwn, Outcome: desk.ReasonDone, SpecHash: spec, Verdict: verdict,
@@ -79,6 +83,8 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		st.Summary = &desk.Summary{Text: "Squares are in.\nDoubles \x1b[2Jcome next.", Agent: "house", Model: "gpt-\x1b5.1", At: at.Add(-85 * time.Minute)}
 		st.Attention = []desk.Attention{{Reason: desk.NeedsBudgetLow, Detail: "The problem has spent 82% of its \x1b[0mbudget.",
 			Fix: "Raise the problem's budget."}}
+		st.Agents = []desk.AgentStatus{{ID: "a1", Holder: "alice", Agent: "client:antigravity:alice", Model: "gemini-3-pro", Seat: desk.SeatOwn,
+			Doing: desk.DoingAttack, Task: "t2", Since: at.Add(-12 * time.Minute)}}
 		return nil, st, nil
 	})
 }
@@ -102,7 +108,8 @@ func TestDeskTasks(t *testing.T) {
 		`(?m)^leased +t3 +- +agent:house \(house\) +0 +- +Triple$`,
 		`(?m)^merged +t4 +calc +- +0 +- +Square$`,
 		`(?m)^Doing now:\n  t1  alice \(own, claude-opus-5\), for 1h12m: writing \x{FFFD}\]0;owned\x{FFFD}Double\n` +
-			`  t3  agent:house \(house\), for under a minute: no word yet$`,
+			`  t3  agent:house \(house\), for under a minute: no word yet\n\n` +
+			`Agents:\n  antigravity \(own, gemini-3-pro\)  attacks the tests of t2, for 12m\n\nNeeds a person:$`,
 		`(?m)^Needs a person:\n  budget-low: The problem has spent 82% of its \x{FFFD}\[0mbudget\.\n      Raise the problem's budget\.\n` +
 			`  t2  no-spec: Nobody has drafted a spec for it yet\.\n      Draft its spec\.$`,
 	} {
@@ -148,6 +155,9 @@ func TestDeskTasks(t *testing.T) {
 	}
 	if out := w.must("tasks", "-problem", "planning"); out != "Problem planning has no tasks yet.\nSummary by house, under a minute ago:\n  Planning the first tasks.\n" {
 		t.Fatalf("no tasks, but a summary: %q", out)
+	}
+	if out := w.must("tasks", "-problem", "awaited"); out != "Problem awaited has no tasks yet.\n\nAgents:\n  codex (own)  waits for a task, for 5m\n" {
+		t.Fatalf("no tasks, but an agent that waits for one: %q", out)
 	}
 	if _, _, err := w.run("tasks"); err == nil || !strings.Contains(err.Error(), "-problem is required") {
 		t.Fatalf("no problem: %v", err)

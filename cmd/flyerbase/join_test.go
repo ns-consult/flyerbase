@@ -164,7 +164,7 @@ func TestJoinTextCommands(t *testing.T) {
 		desk.ToolHeartbeat:  desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
 		desk.ToolHandin:     desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
 		desk.ToolRelease:    desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
-		if !w.called(tool, in) {
+		if w.asked(tool, in) == 0 {
 			t.Errorf("the desk got no %s call with %+v", tool, in)
 		}
 	}

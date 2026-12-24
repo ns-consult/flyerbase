@@ -156,6 +156,24 @@ func (p *realDesk) wants(state string, reasons ...string) desk.TaskStatus {
 	}
 }
 
+// sees waits until the board has the person's agent of this client do so, or
+// have done so last. Nobody told it.
+func (p *realDesk) sees(client, does string) {
+	p.t.Helper()
+	for late := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		board := p.must("tasks", "-problem", "app", "-guest", p.desk.URL)
+		_, agents, _ := strings.Cut(board, "\nAgents:\n")
+		for _, l := range strings.Split(agents, "\n") {
+			if who, what, _ := strings.Cut(l, ")  "); strings.HasPrefix(who, "  "+client+" (") && strings.HasPrefix(what, does) {
+				return
+			}
+		}
+		if time.Now().After(late) {
+			p.t.Fatalf("no %s that %s on the board:\n%s", client, does, board)
+		}
+	}
+}
+
 func (p *realDesk) write(root, name, body string) {
 	p.t.Helper()
 	f := filepath.Join(root, filepath.FromSlash(name))
@@ -355,6 +373,7 @@ func TestDeskWholePath(t *testing.T) {
 	fakes := filepath.Join(t.TempDir(), "attack")
 	stands := p.seat("review", "-problem", "app", "-dir", fakes, "-wait", "1h", "-config", attacker)
 	stands.rest()
+	p.sees("antigravity", "waits for tests to attack, for under a minute, until "+localTime(p.clock().Add(time.Hour)))
 	p.publish()
 	if err := stands.ends(); err != nil || !strings.HasPrefix(stands.out.String(), "Attack spec doubles-") {
 		t.Fatalf("the agent that waited for tests to attack: %v\n%s%s", err, stands.out.String(), stands.log.String())
@@ -362,18 +381,22 @@ func TestDeskWholePath(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(fakes, "testdata", "double_test.go")); err != nil || string(b) != doubles {
 		t.Fatalf("the tests to attack: %q, %v", b, err)
 	}
+	p.sees("antigravity", "attacks the tests of doubles")
 	p.attack(attacker)
+	p.sees("antigravity", "attacked the tests of doubles")
 
 	// An agent waits for work, and has the task as soon as the person locks it.
 	p.agent = p.signIn("claude-code", "claude-opus-5")
 	dir := filepath.Join(t.TempDir(), "first")
 	waits := p.seat("next", "-problem", "app", "-dir", dir, "-wait", "1h", "-config", p.agent)
 	waits.rest()
+	p.sees("claude-code", "waits for a task")
 	p.lock()
 	if err := waits.ends(); err != nil || !strings.HasPrefix(waits.out.String(), "You hold task doubles of problem app.") {
 		t.Fatalf("the agent that waited: %v\n%s%s", err, waits.out.String(), waits.log.String())
 	}
 	p.wants(desk.StateLeased)
+	p.sees("claude-code", "works on doubles")
 
 	// Its first try fails, on its own machine and at the checker alike.
 	spec := filepath.Join(dir, "task.yaml")
@@ -383,6 +406,7 @@ func TestDeskWholePath(t *testing.T) {
 	}
 	p.handIn(url)
 	p.wants(desk.StateOpen)
+	p.sees("claude-code", "handed doubles in")
 
 	// The next brief says what was wrong. The second try passes, and waits
 	// for the person to merge it.

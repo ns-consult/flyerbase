@@ -322,7 +322,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, out, nil
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolStatus, Annotations: ro,
-		Description: "Read a problem's status: each task's state on its map, who holds it and what they are doing, its attempts and their hand-ins, and why it needs a person, if it does. checking is what the checker is on right now. Needs no sign-in for a public problem."},
+		Description: "Read a problem's status: each task's state on its map, who holds it and what they are doing, its attempts and their hand-ins, and why it needs a person, if it does. agents say where each of its agents is: what it does now, such as attack a task's tests or wait for a task, or what it did last, and when it was last here. checking is what the checker is on right now. Needs no sign-in for a public problem."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Status, error) {
 			c := s.viewer(ctx, req)
 			st, err := s.Desk.Status(ctx, s.as(req), c, in.Problem)

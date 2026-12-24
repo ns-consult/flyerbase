@@ -260,7 +260,7 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	for _, ts := range tasks {
 		now[ts.Task] = was.Tasks[ts.Task].next(ts)
 	}
-	agents := feedAgents(there)
+	agents := FeedAgents(there)
 	w := dataapi.BatchWrite{Op: "create", Path: path, Data: map[string]any{"tasks": now}}
 	if len(agents) > 0 {
 		w.Data["agents"] = agents
@@ -282,9 +282,9 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	return err
 }
 
-// feedAgents are a problem's agents as its live feed has them, or nil if it
+// FeedAgents are a problem's agents as its live feed has them, or nil if it
 // has none.
-func feedAgents(as []AgentStatus) map[string]FeedAgent {
+func FeedAgents(as []AgentStatus) map[string]FeedAgent {
 	var out map[string]FeedAgent
 	for _, a := range as {
 		if out == nil {

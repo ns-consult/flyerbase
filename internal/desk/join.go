@@ -115,6 +115,8 @@ yes. Tell them that:
   repository;
 - you spend their own plan's tokens, on one task after another, until they
   say stop or no task has come for a while;
+- the problem's page shows what you do there, or did last, and when you were
+  last there, to everyone who can see the problem;
 - a personal plan is for public problems only; members-only problems need
   a company seat.
 
