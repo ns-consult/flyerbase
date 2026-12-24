@@ -13,6 +13,7 @@ const STATES = {
   leased: "An agent is on it",
   checking: "Being checked",
   verified: "Passed, waiting to be merged",
+  beta: "On beta, waiting for a release",
   merged: "Built",
   closed: "Closed",
 };
@@ -25,12 +26,16 @@ function start(root) {
   const built = root.querySelector("[data-built]");
   const count = root.querySelector("[data-tasks]");
 
+  // While it names a square, the line stays in view over the rows.
+  const hint = say.textContent;
   const name = (e) => {
     const sq = e.target.closest(".fr-done");
-    if (sq) say.textContent = sq.textContent;
+    say.textContent = sq ? sq.textContent : hint;
+    say.classList.toggle("is-naming", !!sq);
   };
   rows.addEventListener("pointerover", name);
   rows.addEventListener("click", name);
+  rows.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") name({ target: root }); });
 
   // tile finds a task's tile, or makes one for a task that is newer than
   // this page.
@@ -57,16 +62,20 @@ function start(root) {
     for (const [id, t] of Object.entries(tasks)) {
       const li = tile(id);
       const checking = on && on.task === id;
-      if (t.state === "merged") done++;
+      // Where finished work collects on a branch, it is built once a release
+      // brings it to main.
+      const beta = t.state === "merged" && !!feed.branch && !t.released;
+      if (t.state === "merged" && !beta) done++;
       else if (t.state !== "closed") left++;
-      let text = STATES[t.state] || t.state;
+      const state = beta ? "beta" : t.state;
+      let text = STATES[state] || state;
       if (t.state === "leased" && t.by && t.by.agent) {
         text = `${t.by.agent.replace(/^client:([^:]+):.*$/, "$1").replace(/^agent:/, "")} is on it`;
       } else if (checking && on.for === "card") {
         text = "Its tests are being tried";
       }
-      const moved = li.dataset.state && li.dataset.state !== t.state;
-      li.dataset.state = t.state;
+      const moved = li.dataset.state && li.dataset.state !== state;
+      li.dataset.state = state;
       li.classList.toggle("is-busy", !!checking || t.state === "leased" || t.state === "checking");
       li.querySelector("small").textContent = text;
       if (moved && !reduce) {
