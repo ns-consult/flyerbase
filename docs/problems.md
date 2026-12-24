@@ -2153,6 +2153,8 @@ included on a public one:
 - When tasks are free and nobody works on any, the page says so at the top,
   with the last agent that went quiet on one, since it may only need its
   connection back.
+- A task that passed and only waits for its merge is drawn as finished work, with
+  a tick, not as something that went wrong.
 - **Needs a person** lists each task's attention entry with its fix, tasks
   that need the same thing in one row, and
   sends lock waits to the lock queue page. Where the fix is to tell an agent
