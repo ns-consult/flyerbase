@@ -100,7 +100,7 @@ func matchFilter(f Filter, d Document) bool {
 		}
 		return c >= 0
 	case OpIn:
-		return ok && !isNaN(v) && containsEqual(f.Value, v)
+		return ok && !isNaN(v) && containsEqual(f.comparedValue(), v)
 	case OpNotIn:
 		// As in Firestore, a null in the list matches nothing.
 		return present && !slices.Contains(asList(f.Value), nil) && (isNaN(v) || !containsEqual(f.Value, v))
@@ -113,7 +113,7 @@ func matchFilter(f Filter, d Document) bool {
 		if !isArr {
 			return false
 		}
-		for _, want := range withoutNaN(asList(f.Value)) {
+		for _, want := range withoutNaN(asList(f.comparedValue())) {
 			want, _ = spelled(want)
 			if containsEqual(arr, want) {
 				return true
@@ -121,6 +121,18 @@ func matchFilter(f Filter, d Document) bool {
 		}
 	}
 	return false
+}
+
+// comparedValue is what a filter compares with: its value, but for the nulls
+// in the list of an in or array-contains-any, which match nothing, as in
+// Firestore. They stay in the filter itself, where they count towards its
+// limits.
+func (f Filter) comparedValue() any {
+	l, ok := f.Value.([]any)
+	if !ok || (f.Op != OpIn && f.Op != OpArrayContainsAny) {
+		return f.Value
+	}
+	return slices.DeleteFunc(slices.Clone(l), func(v any) bool { return v == nil })
 }
 
 func asList(v any) []any {
