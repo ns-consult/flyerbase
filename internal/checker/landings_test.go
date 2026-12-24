@@ -8,23 +8,61 @@ import (
 	"testing"
 )
 
+// revert reverts commits as git does.
+func revert(t *testing.T, r string, args ...string) {
+	t.Helper()
+	git(t, r, append([]string{"revert", "--no-edit"}, args...)...)
+}
+
+// undo takes the last commit's change back out in one of its own, with the
+// message a squash merge gives it. ID in it is the last commit's id.
+func undo(t *testing.T, r, message string) {
+	t.Helper()
+	id := git(t, r, "rev-parse", "HEAD")
+	git(t, r, "revert", "--no-commit", id)
+	git(t, r, "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-m", strings.ReplaceAll(message, "ID", id))
+}
+
+// What became of a pull request that the branch took in: it stands, or it is
+// out, and why.
+const stands, out = "", "reverted"
+
+// landed fails the test unless pull request 2, whose head was head when it was
+// checked at from, landed on the remote's main and is what want says since.
+func landed(t *testing.T, r *Repo, head, from, want string) {
+	t.Helper()
+	ctx := context.Background()
+	to, err := r.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := r.Landed(ctx, 2, head, from, to)
+	if err != nil || l == nil {
+		t.Fatalf("landed %+v, %v", l, err)
+	}
+	got := stands
+	if rv := l.Revert; rv != nil {
+		got = out
+		if rv.Why != "" {
+			got += ": " + rv.Why
+		}
+		if at := git(t, r.Remote, "show", "-s", "--format=%ct", rv.Commit); fmt.Sprint(rv.At.Unix()) != at {
+			t.Errorf("reverted at %v, want %s", rv.At, at)
+		}
+	}
+	if got != want {
+		t.Errorf("got %q, want %q\n%s", got, want, git(t, r.Remote, "log", "--format=%h %p %s"))
+	}
+	if merged, err := r.Merged(ctx, 2, head, from, to); err != nil || merged != (want == stands) {
+		t.Errorf("merged %v, %v", merged, err)
+	}
+}
+
 // The branch's own messages say whether a pull request's work still stands:
 // what git and GitHub write in a revert, and in a revert of that, whichever
 // way the two were merged.
 func TestRepoLanded(t *testing.T) {
 	ctx := context.Background()
-	revert := func(t *testing.T, r string, args ...string) {
-		t.Helper()
-		git(t, r, append([]string{"revert", "--no-edit"}, args...)...)
-	}
-	// undo takes the last commit's change back out in one of its own, with
-	// the message a squash merge gives it. ID in it is the last commit's id.
-	undo := func(t *testing.T, r, message string) {
-		t.Helper()
-		id := git(t, r, "rev-parse", "HEAD")
-		git(t, r, "revert", "--no-commit", id)
-		git(t, r, "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-m", strings.ReplaceAll(message, "ID", id))
-	}
 	// mergeTwo merges the pull request with a second commit on it.
 	mergeTwo := func(t *testing.T, r string) {
 		t.Helper()
@@ -35,7 +73,6 @@ func TestRepoLanded(t *testing.T) {
 		git(t, r, "checkout", "-q", "main")
 		git(t, r, "merge", "-q", "--no-ff", "-m", "Bring it in", "pr-2")
 	}
-	const stands, out = "", "reverted"
 	for _, c := range []struct {
 		name string
 		do   func(t *testing.T, remote string)
@@ -268,6 +305,33 @@ func TestRepoLanded(t *testing.T) {
 				revert(t, r, "HEAD")
 			}
 		}, stands},
+		{"a rebase", func(t *testing.T, r string) { rebase(t, r, 2); revert(t, r, "HEAD") }, out},
+		{"what changed it since a rebase, and then the rebase", func(t *testing.T, r string) {
+			rebase(t, r, 2)
+			it := git(t, r, "rev-parse", "HEAD")
+			onMain(t, r, "calc/double.go", otherRight)
+			revert(t, r, "HEAD")
+			revert(t, r, it)
+		}, out},
+		{"what changed it since a rebase", func(t *testing.T, r string) {
+			rebase(t, r, 2)
+			onMain(t, r, "calc/double.go", otherRight)
+			revert(t, r, "HEAD")
+		}, stands},
+		{"a squash merge under its own title", func(t *testing.T, r string) {
+			squashAs(t, r, 2, "Twice a number is that number and itself")
+			commit(t, r, "More")
+			revert(t, r, "HEAD~1")
+		}, out},
+		{"that, by the pull request's number", func(t *testing.T, r string) {
+			squashAs(t, r, 2, "Twice a number is that number and itself")
+			commit(t, r, "Take it out (#3)\n\nReverts acme/calc#2")
+		}, out + ": Take it out"},
+		{"that, and brought back by hand", func(t *testing.T, r string) {
+			squashAs(t, r, 2, "Twice a number is that number and itself")
+			revert(t, r, "HEAD")
+			git(t, r, "cherry-pick", "HEAD~1")
+		}, stands},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -278,30 +342,64 @@ func TestRepoLanded(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.do(t, remote)
-			to, err := r.Head(ctx)
+			landed(t, r, head, from, c.want)
+		})
+	}
+}
+
+// A rebase puts each of a pull request's commits on the branch by itself. Its
+// work is out once all that passed the check are.
+func TestRepoLandedRebased(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		do   func(t *testing.T, remote, first, second string) // its commits on the branch
+		want string
+	}{
+		{"one by one", func(t *testing.T, r, first, second string) {
+			revert(t, r, second, first)
+			commit(t, r, "More")
+		}, out},
+		{"and only the first of these says why", func(t *testing.T, r, first, _ string) {
+			undo(t, r, "Revert \"Change calc/half.go\"\n\nThis reverts commit ID.\n\nGuests couldn't sign in.")
+			revert(t, r, first)
+		}, out + ": Guests couldn't sign in."},
+		{"and each of these says why", func(t *testing.T, r, first, _ string) {
+			undo(t, r, "Revert \"Change calc/half.go\"\n\nThis reverts commit ID.\n\nIt halves.")
+			commit(t, r, "Take the rest out\n\nThis reverts commit "+first+".")
+		}, out + ": Take the rest out"},
+		{"at once", func(t *testing.T, r, first, second string) {
+			git(t, r, "revert", "--no-commit", second, first)
+			commit(t, r, "Take both out\n\nThis reverts commit "+first+".\nThis reverts commit "+second+".")
+		}, out + ": Take both out"},
+		{"by the pull request's number", func(t *testing.T, r, _, _ string) {
+			commit(t, r, "Take it out (#3)\n\nReverts #2")
+		}, out + ": Take it out"},
+		{"all but what the pull request got after its check", func(t *testing.T, r, first, second string) {
+			onPull(t, r, 2, "calc/third.go", "package calc\n")
+			pick(t, r, "pr-2")
+			revert(t, r, second, first)
+		}, out},
+		{"the first alone", func(t *testing.T, r, first, _ string) { revert(t, r, first) }, stands},
+		{"the second alone", func(t *testing.T, r, _, second string) { revert(t, r, second) }, stands},
+		{"both, and one is back", func(t *testing.T, r, first, second string) {
+			revert(t, r, second, first)
+			revert(t, r, "HEAD")
+		}, stands},
+		{"what came in before", func(t *testing.T, r, first, _ string) { revert(t, r, first+"^") }, stands},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			remote := newRemote(t, map[int]string{2: rightDouble})
+			onPull(t, remote, 2, "calc/half.go", "package calc\n")
+			r := &Repo{URL: repoURL, Remote: remote, Dir: filepath.Join(t.TempDir(), "mirror")}
+			from, head, err := r.Fetch(context.Background(), 2)
 			if err != nil {
 				t.Fatal(err)
 			}
-			l, err := r.Landed(ctx, 2, head, from, to)
-			if err != nil || l == nil {
-				t.Fatalf("landed %+v, %v", l, err)
-			}
-			got := stands
-			if rv := l.Revert; rv != nil {
-				got = out
-				if rv.Why != "" {
-					got += ": " + rv.Why
-				}
-				if at := git(t, remote, "show", "-s", "--format=%ct", rv.Commit); fmt.Sprint(rv.At.Unix()) != at {
-					t.Errorf("reverted at %v, want %s", rv.At, at)
-				}
-			}
-			if got != c.want {
-				t.Errorf("got %q, want %q\n%s", got, c.want, git(t, remote, "log", "--format=%h %p %s"))
-			}
-			if merged, err := r.Merged(ctx, 2, head, from, to); err != nil || merged != (c.want == stands) {
-				t.Errorf("merged %v, %v", merged, err)
-			}
+			onMain(t, remote, "calc/triple.go", "package calc\n")
+			rebase(t, remote, 2)
+			c.do(t, remote, git(t, remote, "rev-parse", "main~1"), git(t, remote, "rev-parse", "main"))
+			landed(t, r, head, from, c.want)
 		})
 	}
 }

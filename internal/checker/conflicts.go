@@ -24,22 +24,30 @@ import (
 // files it can't. It works that out in the mirror, with no checkout, so
 // nothing of either runs.
 func (r *Repo) Merges(ctx context.Context, base, head string) (ok bool, conflicts []string, err error) {
-	out, err := r.git(ctx, "merge-tree", "--write-tree", "--name-only", "--no-messages", base, head)
+	_, conflicts, ok, err = r.merge(ctx, base, head)
+	return ok, conflicts, err
+}
+
+// merge merges two commits in the mirror, which git merge-tree gets as its
+// last arguments, and returns the tree that makes. It isn't ok if they
+// conflict, in these files.
+func (r *Repo) merge(ctx context.Context, commits ...string) (tree string, conflicts []string, ok bool, err error) {
+	out, err := r.git(ctx, append([]string{"merge-tree", "--write-tree", "--name-only", "--no-messages"}, commits...)...)
+	tree, files, _ := strings.Cut(string(out), "\n")
 	if err == nil {
-		return true, nil, nil
+		return tree, nil, true, nil
 	}
 	// Status 1 is a merge with conflicts, which prints the tree it got to,
 	// then the files. A conflict between renamed directories can have none.
 	// A commit that git can't find ends in status 1 too, and prints nothing.
 	var exit *exec.ExitError
-	tree, files, _ := strings.Cut(string(out), "\n")
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 || tree == "" {
-		return false, nil, err
+		return "", nil, false, err
 	}
 	for file := range strings.Lines(files) {
 		conflicts = append(conflicts, strings.TrimSuffix(file, "\n"))
 	}
-	return false, conflicts, nil
+	return tree, conflicts, false, nil
 }
 
 // Conflicting puts back the work whose pull request no longer merges into

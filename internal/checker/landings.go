@@ -2,7 +2,9 @@ package checker
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -11,13 +13,12 @@ import (
 )
 
 // What the branch's own history says about a pull request: that it merged,
-// and that its work was taken back since (issue #344). A revert says what it
-// reverts, in words that git and GitHub write, so this needs no access to
-// the forge.
+// in whichever way (issue #654), and that its work was taken back since (issue
+// #344). A revert says what it reverts, in words that git and GitHub write, so
+// this needs no access to the forge.
 
-// Landing is the commit of the branch that took a pull request in.
+// Landing is what became of a pull request that the branch took in.
 type Landing struct {
-	Commit string
 	// Revert is the commit of the branch that took it back out, or nil
 	// while it stands: nothing reverted it, or that was reverted too.
 	Revert *Revert
@@ -32,30 +33,154 @@ type Revert struct {
 	Why string
 }
 
-// Landed finds the commit of the branch that took in pull request n, whose
-// head was head when it was checked, between two of the branch's commits,
-// from and to, and what became of it by to. It is nil if none did. A pull
-// request rebased onto the branch leaves nothing to tell it by.
+// Landed says what became of pull request n, whose head was head when it was
+// checked, once the branch had taken it in between two of its commits, from
+// and to. It is nil if the branch didn't.
 func (r *Repo) Landed(ctx context.Context, n int, head, from, to string) (*Landing, error) {
 	ls, err := r.landings(ctx, from, to)
+	if err != nil || len(ls) == 0 {
+		return nil, err
+	}
+	took := named(ls, n, head)
+	if took == nil {
+		// Then the work that passed its check is what counts. The pull request
+		// may have another head by now, and whoever may push to it could make
+		// that a copy of anything the branch took in.
+		if ok, err := r.bring(ctx, head); err != nil || !ok {
+			return nil, err
+		}
+		if took, err = r.unnamed(ctx, head, ls, from, to); err != nil || took == nil {
+			return nil, err
+		}
+		for _, l := range took {
+			l.number = strconv.Itoa(n)
+		}
+		r.settle(ls)
+	}
+	if slices.ContainsFunc(took, func(l *landing) bool { return l.undoneBy == nil }) {
+		return &Landing{}, nil // some of it stands
+	}
+	// The newest revert completed it. Any of them may say why.
+	var out *Revert
+	for _, by := range slices.Backward(ls) {
+		if !slices.ContainsFunc(took, func(l *landing) bool { return l.undoneBy == by }) {
+			continue
+		}
+		if out == nil {
+			out = &Revert{Commit: by.commit, At: by.at}
+		}
+		if out.Why = by.why(); out.Why != "" {
+			break
+		}
+	}
+	return &Landing{Revert: out}, nil
+}
+
+// named finds the landing that says it took in pull request n, whose head was
+// head: the newest if several do.
+func named(ls []*landing, n int, head string) []*landing {
+	for i, l := range slices.Backward(ls) {
+		// A merge or a fast-forward brings head in, and so does a merge that
+		// took in later commits of the pull request. A squash merge is one
+		// commit whose subject ends with the pull request's number, and a
+		// merge's starts with it, as GitHub writes them: "Fix the total (#12)"
+		// and "Merge pull request #12 from al/total".
+		if l.brought[head] || !l.root && l.pull() == strconv.Itoa(n) {
+			return ls[i : i+1]
+		}
+	}
+	return nil
+}
+
+// unnamed finds the landings that took in all that a pull request changed up
+// to head without saying so. A rebase puts new commits on the branch, one for
+// each of the pull request's, with the authors and the messages they had, and a
+// squash merge can have any subject. What tells is that the branch has all of
+// it: merging head would change nothing, and would have before. Work that came
+// in with a merge, or with a commit that says it is another pull request, was
+// theirs, and a revert only brings back what was there before.
+func (r *Repo) unnamed(ctx context.Context, head string, ls []*landing, from, to string) ([]*landing, error) {
+	touched, err := r.touching(ctx, head, from, to)
+	if err != nil || len(touched) == 0 {
+		return nil, err
+	}
+	commits, err := r.log(ctx, to+".."+head)
 	if err != nil {
 		return nil, err
 	}
-	for _, l := range slices.Backward(ls) {
-		// A merge or a fast-forward brings head in, and so does a merge that
-		// took in later commits of the pull request. A squash merge is one
-		// commit whose subject ends with the pull request's number, as
-		// GitHub writes it: "Fix the total (#12)".
-		if !l.brought[head] && (l.root || !strings.HasSuffix(l.subject, "(#"+strconv.Itoa(n)+")")) {
+	its := map[string]bool{}
+	for _, c := range commits {
+		its[c.written] = true
+	}
+	rebased := func(l *landing) bool {
+		return slices.ContainsFunc(l.written, func(w string) bool { return its[w] })
+	}
+	for i, l := range slices.Backward(ls) {
+		if !touched[l.commit] || l.root || !rebased(l) && (l.merge || l.pull() != "" || len(l.undid)+len(l.redid) > 0) {
 			continue
 		}
-		out := &Landing{Commit: l.commit}
-		if by := l.undoneBy; by != nil {
-			out.Revert = &Revert{Commit: by.commit, At: by.at, Why: by.why()}
+		if has, err := r.has(ctx, l.commit, head); err != nil {
+			return nil, err
+		} else if !has {
+			continue
 		}
-		return out, nil
+		if had, err := r.has(ctx, l.commit+"^", head); err != nil {
+			return nil, err
+		} else if had {
+			continue
+		}
+		// A rebase put the rest of it right before.
+		first := i
+		for first > 0 && rebased(ls[first-1]) {
+			first--
+		}
+		return ls[first : i+1], nil
 	}
 	return nil, nil
+}
+
+// touching are the branch's own commits between from and to that change a
+// file which the pull request whose head is head changes too.
+func (r *Repo) touching(ctx context.Context, head, from, to string) (map[string]bool, error) {
+	base, err := r.git(ctx, "merge-base", to, head)
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return nil, nil // they have no commit in common
+		}
+		return nil, err
+	}
+	out, err := r.git(ctx, "diff-tree", "-r", "-z", "--name-only", strings.TrimSpace(string(base)), head)
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	args := []string{"rev-list", "--first-parent", from + ".." + to, "--"}
+	if files := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"); len(files) <= maxPaths {
+		args = append(args, files...)
+	}
+	// The names are names, whatever a pattern would make of them.
+	if out, err = r.gitWith(ctx, []string{"GIT_LITERAL_PATHSPECS=1"}, nil, args...); err != nil {
+		return nil, err
+	}
+	commits := map[string]bool{}
+	for _, id := range strings.Fields(string(out)) {
+		commits[id] = true
+	}
+	return commits, nil
+}
+
+// maxPaths is how many paths one git command is given.
+const maxPaths = 1000
+
+// has says whether the branch at commit has all that head changes, so that
+// merging it would change nothing.
+func (r *Repo) has(ctx context.Context, commit, head string) (bool, error) {
+	merged, _, ok, err := r.merge(ctx, "--allow-unrelated-histories", commit, head)
+	if err != nil || !ok { // what git makes of a conflict can be the branch's own
+		return false, err
+	}
+	tree, err := r.git(ctx, "rev-parse", "--verify", "--quiet", commit+"^{tree}")
+	return err == nil && merged == strings.TrimSpace(string(tree)), err
 }
 
 // landing is one of the branch's own commits, with what it brought in and
@@ -65,10 +190,16 @@ type landing struct {
 	at      time.Time
 	subject string
 	root    bool // it has no parent
+	merge   bool // it has several
+	// number is that of the pull request it took in, when its subject
+	// doesn't say so.
+	number string
 	// brought are the ids of the commits it brought in: itself, and what it
-	// merged. changes are those of them that aren't merges.
+	// merged. changes are those of them that aren't merges, and written what
+	// a rebase keeps of each.
 	brought map[string]bool
 	changes []string
+	written []string
 	// messages are what all of those say, its own first.
 	messages []string
 	// undid are the earlier landings that this one reverted, and redid the
@@ -101,32 +232,47 @@ func (l *landing) redo(by *landing) {
 	}
 }
 
-// landings are the branch's own commits between from and to, oldest first,
-// each with what became of it by to.
-func (r *Repo) landings(ctx context.Context, from, to string) ([]*landing, error) {
-	out, err := r.git(ctx, "log", "-z", "--format=%H%x1f%P%x1f%ct%x1f%B", from+".."+to)
+// logEntry is what git log says of a commit.
+type logEntry struct {
+	parents []string
+	at      time.Time
+	message string
+	// written is what a rebase keeps of it: its author, when they wrote it,
+	// and its message.
+	written string
+}
+
+// log is the commits in a range, by their ids.
+func (r *Repo) log(ctx context.Context, commits string) (map[string]logEntry, error) {
+	out, err := r.git(ctx, "log", "-z", "--format=%H%x1f%P%x1f%ct%x1f%at %ae%x1f%B", commits)
 	if err != nil {
 		return nil, err
 	}
-	type commit struct {
-		parents []string
-		at      time.Time
-		message string
-	}
-	commits := map[string]commit{}
+	all := map[string]logEntry{}
 	for e := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
 		if e == "" {
 			continue
 		}
-		f := strings.SplitN(e, "\x1f", 4)
-		if len(f) != 4 {
+		f := strings.SplitN(e, "\x1f", 5)
+		if len(f) != 5 {
 			return nil, fmt.Errorf("git log: a commit in %d parts", len(f))
 		}
 		sec, err := strconv.ParseInt(f[2], 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("git log: the time of %s: %w", f[0], err)
 		}
-		commits[f[0]] = commit{parents: strings.Fields(f[1]), at: time.Unix(sec, 0).UTC(), message: f[3]}
+		all[f[0]] = logEntry{parents: strings.Fields(f[1]), at: time.Unix(sec, 0).UTC(), message: f[4],
+			written: f[3] + "\n" + strings.TrimSpace(f[4])}
+	}
+	return all, nil
+}
+
+// landings are the branch's own commits between from and to, oldest first,
+// each with what became of it by to.
+func (r *Repo) landings(ctx context.Context, from, to string) ([]*landing, error) {
+	commits, err := r.log(ctx, from+".."+to)
+	if err != nil {
+		return nil, err
 	}
 
 	// The branch's own commits are each other's first parents. Another
@@ -138,7 +284,8 @@ func (r *Repo) landings(ctx context.Context, from, to string) ([]*landing, error
 			break
 		}
 		subject, _, _ := strings.Cut(c.message, "\n")
-		ls = append(ls, &landing{commit: id, at: c.at, subject: strings.TrimSpace(subject), root: len(c.parents) == 0, brought: map[string]bool{}})
+		ls = append(ls, &landing{commit: id, at: c.at, subject: strings.TrimSpace(subject), root: len(c.parents) == 0,
+			merge: len(c.parents) > 1, brought: map[string]bool{}})
 		if len(c.parents) == 0 {
 			break
 		}
@@ -147,7 +294,7 @@ func (r *Repo) landings(ctx context.Context, from, to string) ([]*landing, error
 	slices.Reverse(ls)
 
 	seen := map[string]bool{}
-	for i, l := range ls {
+	for _, l := range ls {
 		todo := []string{l.commit}
 		for len(todo) > 0 {
 			id := todo[0]
@@ -158,13 +305,24 @@ func (r *Repo) landings(ctx context.Context, from, to string) ([]*landing, error
 			seen[id], l.brought[id] = true, true
 			if len(c.parents) < 2 {
 				l.changes = append(l.changes, id)
+				l.written = append(l.written, c.written)
 			}
 			l.messages = append(l.messages, c.message)
 			todo = append(todo, c.parents...)
 		}
+	}
+	r.settle(ls)
+	return ls, nil
+}
+
+// settle works out what became of each landing.
+func (r *Repo) settle(ls []*landing) {
+	for _, l := range ls {
+		l.undid, l.redid, l.undoneBy = nil, nil, nil
+	}
+	for i, l := range ls {
 		l.settle(ls[:i], r.repository())
 	}
-	return ls, nil
 }
 
 var (
@@ -243,6 +401,9 @@ func (l *landing) settle(earlier []*landing, repository string) {
 // pull is the number of the pull request that a landing took in, as GitHub
 // writes it in the subject of a squash merge and of a merge, or "".
 func (l *landing) pull() string {
+	if l.number != "" {
+		return l.number
+	}
 	for _, re := range []*regexp.Regexp{pullSubject, mergeSubject} {
 		if m := re.FindStringSubmatch(l.subject); m != nil {
 			return m[1]

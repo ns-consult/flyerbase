@@ -127,6 +127,9 @@ type Worker struct {
 	// conflicts are the hand-ins whose pull request conflicted at the last
 	// look, by path, with its head then. Only Conflicting uses it.
 	conflicts map[string]string
+	// unmerged are the hand-ins whose pull request hadn't merged at the last
+	// look, by path, with the branch's head then. Only merged uses it.
+	unmerged map[string]string
 }
 
 // retry is when a hand-in that couldn't be checked is tried again.
@@ -442,12 +445,23 @@ func (w *Worker) Merged(ctx context.Context) (int, error) {
 // when it hasn't, and when the task has changed since it was read: then the
 // next look decides.
 func (w *Worker) merged(ctx context.Context, h desk.Passed, branch string) (bool, error) {
+	if w.unmerged[h.Handin.Path] == branch {
+		return false, nil // the branch has nothing new since the last look
+	}
 	n, err := w.Repo.PullRequest(str(h.Handin.Data, "patch"))
 	if err != nil {
 		return false, err
 	}
-	if ok, err := w.Repo.Merged(ctx, n, str(h.Verdict.Data, "head"), str(h.Verdict.Data, "base"), branch); err != nil || !ok {
+	ok, err := w.Repo.Merged(ctx, n, str(h.Verdict.Data, "head"), str(h.Verdict.Data, "base"), branch)
+	if err != nil {
 		return false, err
+	}
+	if !ok {
+		if w.unmerged == nil {
+			w.unmerged = map[string]string{}
+		}
+		w.unmerged[h.Handin.Path] = branch
+		return false, nil
 	}
 	_, err = w.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: h.Task.Path, Data: map[string]any{"status": "done"},
 		UpdateMask: []string{"status"}, IfVersion: &h.Task.Version})
