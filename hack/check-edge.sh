@@ -51,8 +51,20 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 PY
 
 mapfile -t files < <(find "$ROOT/deploy/gateway" "$ROOT/deploy/dev/envoyproxy.yaml" "$ROOT/deploy/dev/seaweedfs.yaml" -name '*.yaml' ! -name kustomization.yaml | sort)
-./kubeconform -strict -summary -schema-location default \
-  -schema-location 'schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' "${files[@]}"
+# Only the core kinds' schemas come over the network, from a server that turns a busy
+# runner down now and then. What came is kept, and the rest is asked for again.
+mkdir -p cache
+for pause in 5 20 60 ""; do
+  rc=0
+  ./kubeconform -strict -summary -cache cache \
+    -schema-location 'schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -schema-location default \
+    "${files[@]}" > conform.log || rc=$?
+  if [ "$rc" = 0 ] || [ -z "$pause" ] || ! grep -q 'failed downloading schema' conform.log; then break; fi
+  echo "a schema didn't come, trying again in $pause seconds"
+  sleep "$pause"
+done
+cat conform.log
+[ "$rc" = 0 ]
 
 # Offline translation of the base plus the example env, with stand-in
 # Services. The offline translator does not see namespace labels, so the

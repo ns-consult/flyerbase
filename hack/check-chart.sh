@@ -8,13 +8,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 KUBECONFORM_VERSION=v0.7.0
 CHART="$ROOT/deploy/charts/flyerbase-env"
 WORK="${CHART_CHECK_DIR:-$ROOT/.dev/chart-check}"
-mkdir -p "$WORK"
+mkdir -p "$WORK/cache"
 if [ ! -x "$WORK/kubeconform" ]; then
   curl -fsSL --retry 3 "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" | tar xz -C "$WORK" kubeconform
 fi
 
 render() { helm template demo-dev "$CHART" -n fb-demo-dev "$@"; }
-check() { "$WORK/kubeconform" -strict -summary -skip Cluster,ObjectStore,ScheduledBackup,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 -; }
+check() { "$WORK/kubeconform" -cache "$WORK/cache" -strict -summary -skip Cluster,ObjectStore,ScheduledBackup,Function,SandboxTemplate,SandboxWarmPool -kubernetes-version 1.36.0 -; }
 
 helm lint --strict "$CHART" --set rules.files.a=b --set storage.bucket=b
 echo "-- production-like"
