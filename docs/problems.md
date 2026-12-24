@@ -390,6 +390,10 @@ its writer needs to write a new version. A card checks the spec on the head
 of the branch when it was written, not on the base the spec names, because
 that head is what hand-ins are checked against.
 
+A card takes minutes, and a hand-in's check much less. So before each card,
+the checker checks the hand-ins that came during the last one, and marks
+what merged: agents don't wait for all the cards of a roadmap.
+
 The checker looks at what waits before each spec check, and every half a
 minute (`-poll`) during one. It gives a check up once the spec no longer
 waits for that card: a newer version of the spec is out, another attack on
