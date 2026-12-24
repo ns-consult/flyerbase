@@ -56,8 +56,9 @@ the controller makes:
 - the namespace `fb-{project}-{env}`, labelled as the Function controller
   expects
 - the nkey Secret and the NATS account
-- network policies: no traffic from other envs, and functions reach the
-  internet but no other cluster address
+- network policies: no traffic from other envs, and functions reach
+  their own env, the internet, and in the cluster only NATS, sign-in and
+  traces
 - a `ResourceQuota` and a `LimitRange`
 
 Its `Ready` condition is true once NATS accepts the env's key. The chart

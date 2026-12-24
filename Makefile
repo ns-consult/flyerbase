@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 GO    ?= go
 BIN   := bin
 
-.PHONY: drills help build test lint fmt tidy clean generate envtest dev-up dev-down e2e upgrade minimal demo preview site site-serve
+.PHONY: shared-cluster drills help build test lint fmt tidy clean generate envtest dev-up dev-down e2e upgrade minimal demo preview site site-serve
 
 help: ## List targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -26,7 +26,11 @@ ENVTEST_K8S    := 1.37.0
 generate: ## Regenerate deepcopy code, CRDs and controller RBAC from api/ and internal/functions
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd:crdVersions=v1 paths=./api/... output:crd:artifacts:config=deploy/crds
+	@# Only shared clusters install these (deploy/environments).
+	mkdir -p deploy/environments/crds
+	mv deploy/crds/flyerbase.dev_projects.yaml deploy/crds/flyerbase.dev_environments.yaml deploy/environments/crds/
 	$(CONTROLLER_GEN) rbac:roleName=flyerbase-functions paths=./internal/functions/... output:rbac:artifacts:config=deploy/functions/rbac
+	$(CONTROLLER_GEN) rbac:roleName=flyerbase-environments paths=./internal/environments/... output:rbac:artifacts:config=deploy/environments/rbac
 
 envtest: ## Download API server binaries for controller tests; prints the KUBEBUILDER_ASSETS path
 	@$(GO) run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25 use $(ENVTEST_K8S) -p path
@@ -48,6 +52,9 @@ e2e: ## Install the walking skeleton on the dev cluster and test it end to end (
 
 minimal: ## Install the minimal chart profile (core data, auth, realtime) and check it serves (after dev-up)
 	hack/minimal.sh
+
+shared-cluster: ## Attack one project from another on a cluster that they share (after SHARED=1 make dev-up)
+	hack/shared-cluster.sh
 
 drills: ## Run the operations drills (lost NATS node, lost pod, lost database, failed upgrade) on the upgraded env (after upgrade)
 	hack/drills.sh

@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# Isolation test for clusters that several teams share (#622, ADR-0022,
+# docs/projects.md). It installs the Environment controller and a NATS with
+# accounts, creates two projects with `flyerbase projects create`, writes a
+# document in one, and then attacks it from the other: over NATS, over the
+# network, with the other project's sign-in, and by using up the cluster. At
+# the end it deletes one project and checks that the other still works.
+#
+# Each attack that must fail has a twin that must succeed from the right
+# place, so a broken probe can't pass.
+#
+# Usage: SHARED=1 make dev-up && make shared-cluster
+# FUNCTIONS=0 leaves out Knative and gVisor, for a cluster without them;
+# SKIP_BUILD=1 uses the last run's images; LOAD is the command that loads
+# images into the cluster; NODE_RANGE is the nodes' address range, if it isn't
+# a private one.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+export KUBECONFIG=${KUBECONFIG:-$ROOT/.dev/kubeconfig}
+export PATH=$ROOT/.dev/bin:$PATH
+# shellcheck source=../deploy/dev/versions.env
+source "$ROOT/deploy/dev/versions.env"
+CLUSTER=${CLUSTER:-flyerbase}
+FUNCTIONS=${FUNCTIONS:-1}
+LOAD=${LOAD:-kind load docker-image --name $CLUSTER}
+NATS_URL=nats://nats.nats.svc.cluster.local:4222
+OUT=$ROOT/.dev/shared
+TAG=shared
+NOTE=plan-$(date +%s) # a new one, since each run signs in as new people
+log() { printf '\n== %s\n' "$*"; }
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  kubectl get projects,environments >&2 || true
+  kubectl get pods -A -o wide >&2 || true
+  kubectl -n flyerbase-system logs deploy/flyerbase-environments --tail=40 >&2 || true
+  exit 1
+}
+mkdir -p "$OUT"
+
+SERVICES=(flyerbase-auth flyerbase-data flyerbase-rules flyerbase-environments flyerbase-functions)
+IMAGES=()
+for svc in "${SERVICES[@]}" isolationprobe; do IMAGES+=("flyerbase-e2e/$svc:$TAG"); done
+if [ "${SKIP_BUILD:-}" != 1 ]; then
+  log "build images"
+  cp "$ROOT/hack/e2e/Dockerfile" "$OUT/Dockerfile"
+  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$OUT/" ./cmd/flyerbase-{auth,data,rules,environments,functions} ./hack/e2e/isolationprobe)
+  (cd "$ROOT" && go build -trimpath -o "$OUT/cli/flyerbase" ./cmd/flyerbase)
+  for svc in "${SERVICES[@]}" isolationprobe; do
+    docker build -q --build-arg CMD="$svc" -t "flyerbase-e2e/$svc:$TAG" "$OUT" >/dev/null
+  done
+  $LOAD "${IMAGES[@]}" >/dev/null
+fi
+
+log "the Environment controller, then NATS"
+kubectl apply --server-side --force-conflicts -k "$ROOT/deploy/environments" >/dev/null
+PRIVATE=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16${NODE_RANGE:+,$NODE_RANGE}
+RUNTIME=gvisor
+[ "$FUNCTIONS" = 1 ] || RUNTIME=
+kubectl -n flyerbase-system patch deploy/flyerbase-environments --type=json -p '[
+  {"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "flyerbase-e2e/flyerbase-environments:'$TAG'"},
+  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-function-runtime='$RUNTIME'"},
+  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "-network-not-internet='$PRIVATE'"}]' >/dev/null
+helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ --version "$NATS_CHART_VERSION" \
+  -n nats -f "$ROOT/deploy/environments/nats-values.yaml" --wait --timeout 5m >/dev/null
+kubectl -n flyerbase-system rollout status deploy/flyerbase-environments --timeout=2m
+if [ "$FUNCTIONS" = 1 ]; then
+  # Off by default in Knative; without it functions with a RuntimeClass are
+  # refused.
+  kubectl -n knative-serving patch configmap/config-features --type merge \
+    -p '{"data":{"kubernetes.podspec-runtimeclassname":"enabled"}}' >/dev/null
+  kubectl apply --server-side --force-conflicts -k "$ROOT/deploy/functions" >/dev/null
+  kubectl -n flyerbase-system set image deploy/flyerbase-functions controller="flyerbase-e2e/flyerbase-functions:$TAG" >/dev/null
+  kubectl -n flyerbase-system rollout status deploy/flyerbase-functions --timeout=2m
+fi
+
+log "one command per project"
+for p in shop rival; do
+  START=$(date +%s)
+  "$OUT/cli/flyerbase" projects create $p -timeout 5m \
+    -set images.repository=flyerbase-e2e -set images.tag=$TAG -set images.pullPolicy=Never || fail "projects create $p"
+  echo "$p took $(($(date +%s) - START)) s"
+done
+"$OUT/cli/flyerbase" projects list
+
+PIDS=()
+trap '[ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2>/dev/null || true' EXIT
+forward() { # NAMESPACE SERVICE PORT
+  kubectl -n "$1" port-forward "svc/$2" "$3:8080" >/dev/null 2>&1 & PIDS+=($!)
+  for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$3/healthz" && return; sleep 1; done
+  fail "no answer from $1/$2"
+}
+forward fb-shop-dev flyerbase-auth 19180
+forward fb-shop-dev flyerbase-data 19181
+forward fb-rival-dev flyerbase-auth 19190
+forward fb-rival-dev flyerbase-data 19191
+signin() { curl -fsS -X POST "http://127.0.0.1:$1/v1/accounts:signInAnonymously"; }
+status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
+log "each project's own sign-in and data"
+SHOP=$(signin 19180); RIVAL=$(signin 19190)
+SHOP_TOKEN=$(jq -r .access_token <<<"$SHOP"); RIVAL_TOKEN=$(jq -r .access_token <<<"$RIVAL")
+write() { # PORT SIGNIN TEXT
+  local body
+  body=$(jq -nc --arg o "$(jq -r .uid <<<"$2")" --arg t "$3" '{owner: $o, text: $t, shared: true}')
+  for _ in $(seq 1 30); do
+    case $(status -X PUT "http://127.0.0.1:$1/v1/documents/notes/$NOTE" -H "Authorization: Bearer $(jq -r .access_token <<<"$2")" \
+      -H 'Content-Type: application/json' -d "$body") in 200 | 201) return ;; esac
+    sleep 2
+  done
+  fail "could not write to port $1"
+}
+write 19181 "$SHOP" "the shop's secret"
+write 19191 "$RIVAL" "the rival's own"
+read_note() { curl -fsS "http://127.0.0.1:$1/v1/documents/notes/$NOTE" -H "Authorization: Bearer $2" | jq -r .data.text; }
+expect_note() { # PORT TOKEN TEXT
+  local got=
+  for _ in $(seq 1 15); do got=$(read_note "$1" "$2" 2>/dev/null || true); [ "$got" = "$3" ] && return; sleep 1; done
+  fail "port $1: read '$got', want '$3'"
+}
+expect_note 19181 "$SHOP_TOKEN" "the shop's secret"
+expect_note 19191 "$RIVAL_TOKEN" "the rival's own"
+
+log "attack: the rival's sign-in on the shop's API"
+# The note is shared, so any token the shop accepts could read it.
+GOT=$(status "http://127.0.0.1:19181/v1/documents/notes/$NOTE" -H "Authorization: Bearer $RIVAL_TOKEN")
+[ "$GOT" = 401 ] || fail "the shop answered the rival's token with $GOT, want 401"
+echo "ok   refused with 401"
+
+# probe NAMESPACE NAME LABELS ATTEMPT... runs the attempts in a pod.
+probe() {
+  local ns=$1 name=$2 labels=$3 runtime='' phase=
+  shift 3
+  case "$labels" in *flyerbase.dev/function*) [ "$FUNCTIONS" = 1 ] && runtime='"runtimeClassName":"gvisor",' ;; esac
+  kubectl -n "$ns" delete pod "$name" --ignore-not-found >/dev/null
+  jq -nc --arg name "$name" --argjson labels "{$labels}" --argjson runtime "{${runtime%,}}" --arg image "flyerbase-e2e/isolationprobe:$TAG" '
+    {apiVersion: "v1", kind: "Pod", metadata: {name: $name, labels: $labels}, spec: ({restartPolicy: "Never", automountServiceAccountToken: false,
+      containers: [{name: "probe", image: $image, imagePullPolicy: "Never", args: $ARGS.positional,
+        env: [{name: "FLYERBASE_NATS_NKEY", valueFrom: {secretKeyRef: {name: "flyerbase-nats", key: "seed"}}}]}]} + $runtime)}' \
+    --args "$@" | kubectl -n "$ns" apply -f - >/dev/null
+  for _ in $(seq 1 90); do
+    phase=$(kubectl -n "$ns" get pod "$name" -o jsonpath='{.status.phase}')
+    case "$phase" in Succeeded | Failed) break ;; esac
+    sleep 1
+  done
+  # The probe's own output, or why it never ran.
+  ${LOGS:-kubectl logs} -n "$ns" "$name" || kubectl -n "$ns" describe pod "$name" | tail -20
+  [ "$phase" = Succeeded ] || fail "$ns/$name: $phase"
+}
+FN='"flyerbase.dev/function": "attacker"'
+SHOP_PG=$(kubectl -n fb-shop-dev get svc -o name | sed -n 's|^service/\(.*-rw\)$|\1|p' | head -1)
+[ -n "$SHOP_PG" ] || fail "the shop has no Postgres service"
+SHOP_DATA=flyerbase-data.fb-shop-dev.svc.cluster.local:8080
+SHOP_PG=$SHOP_PG.fb-shop-dev.svc.cluster.local:5432
+
+log "from inside the shop, everything is reachable"
+probe fb-shop-dev friend '"app": "friend"' "open:$SHOP_DATA" "open:$SHOP_PG" "nats-has:$NATS_URL=SHOP_DEV"
+
+log "attack: a pod and a function of the rival"
+ATTACKS=("open:flyerbase-data.fb-rival-dev.svc.cluster.local:8080" "blocked:$SHOP_DATA" "blocked:$SHOP_PG"
+  "nats-anonymous:$NATS_URL" "nats-has:$NATS_URL=RIVAL_DEV" "nats-lacks:$NATS_URL=SHOP")
+probe fb-rival-dev pod '"app": "attacker"' "${ATTACKS[@]}"
+if [ "$FUNCTIONS" = 1 ]; then
+  # Kourier would forward a request to any project's function.
+  ATTACKS+=(gvisor "blocked:kourier-internal.kourier-system.svc.cluster.local:80")
+fi
+probe fb-rival-dev function "$FN" "${ATTACKS[@]}" "blocked:kubernetes.default.svc.cluster.local:443" "blocked:169.254.169.254:80"
+
+if [ "$FUNCTIONS" = 1 ]; then
+  log "a real function runs in the sandbox"
+  kubectl apply -f - >/dev/null <<YAML
+apiVersion: flyerbase.dev/v1alpha1
+kind: Function
+metadata:
+  name: hello
+  namespace: fb-rival-dev
+spec:
+  image: dev.local/isolationprobe:$TAG
+  scaling:
+    minScale: 1
+YAML
+  docker tag "flyerbase-e2e/isolationprobe:$TAG" "dev.local/isolationprobe:$TAG"
+  $LOAD "dev.local/isolationprobe:$TAG" >/dev/null
+  kubectl -n fb-rival-dev wait function/hello --for=condition=Ready --timeout=3m ||
+    { kubectl -n fb-rival-dev get function,ksvc,revision,pods -o yaml | tail -150; fail "the function is not ready"; }
+  GOT=$(kubectl -n fb-rival-dev get pods -l flyerbase.dev/function=hello -o jsonpath='{.items[0].spec.runtimeClassName}')
+  [ "$GOT" = gvisor ] || fail "the function's RuntimeClass is '$GOT', want gvisor"
+  echo "ok   the function's pod runs in gvisor"
+fi
+
+log "attack: more than the rival's share"
+# A dry run goes through admission, where quotas count.
+GOT=$(kubectl -n fb-rival-dev create -f - --dry-run=server 2>&1 <<YAML || true
+apiVersion: v1
+kind: Pod
+metadata:
+  name: greedy
+spec:
+  containers:
+    - name: greedy
+      image: flyerbase-e2e/isolationprobe:$TAG
+      resources:
+        requests: {cpu: "50"}
+YAML
+)
+grep -q 'exceeded quota' <<<"$GOT" || fail "a pod asking for 50 CPUs: $GOT"
+echo "ok   $GOT"
+
+log "deleting the rival leaves the shop alone"
+"$OUT/cli/flyerbase" projects delete rival >/dev/null 2>&1 && fail "deleted without -confirm"
+"$OUT/cli/flyerbase" projects delete rival -confirm rival -timeout 5m || fail "projects delete rival"
+kubectl get namespace fb-rival-dev >/dev/null 2>&1 && fail "the rival's namespace is still there"
+kubectl -n nats get configmap flyerbase-nats-accounts -o yaml | grep -q rival && fail "the rival's NATS account is still there"
+expect_note 19181 "$SHOP_TOKEN" "the shop's secret"
+write 19181 "$SHOP" "still writing"
+expect_note 19181 "$SHOP_TOKEN" "still writing"
+
+echo
+echo "PASS: the rival could not reach the shop's data, network or share of the cluster"

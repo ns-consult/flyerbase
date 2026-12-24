@@ -1,0 +1,64 @@
+name: shared cluster
+
+# Isolation between projects (#622, ADR-0022, docs/projects.md): two projects
+# on one kind cluster, and hack/shared-cluster.sh attacks one from the other.
+# Runs when something that separates them changes.
+on:
+  pull_request:
+    paths: &paths
+      - api/v1alpha1/environment_types.go
+      - cmd/flyerbase-environments/**
+      - cmd/flyerbase-functions/**
+      - cmd/flyerbase/projects.go
+      - deploy/charts/**
+      - deploy/dev/versions.env
+      - deploy/environments/**
+      - deploy/functions/**
+      - hack/dev-up.sh
+      - hack/e2e/isolationprobe/**
+      - hack/shared-cluster.sh
+      - internal/environments/**
+      - internal/functions/**
+      - internal/natsconn/**
+      - .github/workflows/shared-cluster.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shared-cluster-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free disk space for the cluster and images
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Raise inotify limits for a four-node cluster
+        run: sudo sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+      - run: make dev-up
+        env:
+          SHARED: "1"
+      - run: make shared-cluster
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          export KUBECONFIG=$PWD/.dev/kubeconfig PATH=$PWD/.dev/bin:$PATH
+          kubectl get pods -A -o wide || true
+          kubectl get environments -o yaml || true
+          kubectl -n nats logs statefulset/nats -c nats --tail=60 || true
+          kubectl -n flyerbase-system logs deploy/flyerbase-functions --tail=60 || true
+          for ns in fb-shop-dev fb-rival-dev; do
+            kubectl -n $ns describe pods | tail -120 || true
+          done
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true

@@ -1,0 +1,14 @@
+# For clusters that several teams share: the Project and Environment CRDs, the
+# controller and its RBAC. See docs/projects.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - crds/flyerbase.dev_projects.yaml
+  - crds/flyerbase.dev_environments.yaml
+  - rbac/role.yaml
+  - controller.yaml
+# The images workflow pins a digest here once it builds flyerbase-environments.
+images:
+  - name: flyerbase-environments
+    newName: us-east1-docker.pkg.dev/flyer-base/flyerbase/flyerbase-environments
+    newTag: main

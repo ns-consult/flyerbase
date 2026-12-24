@@ -1,0 +1,40 @@
+# NATS for a cluster that several teams share: every connection signs in to one
+# environment's account. The accounts come from the ConfigMap that the
+# Environment controller writes; NATS does not start before it exists.
+config:
+  cluster:
+    enabled: true
+    replicas: 3
+  jetstream:
+    enabled: true
+    fileStore:
+      pvc:
+        size: 10Gi # -nats-capacity in controller.yaml
+    memoryStore:
+      enabled: true
+      maxSize: 256Mi
+  merge:
+    # Relative to /etc/nats-config. The chart mounts it in the reloader too,
+    # which reloads NATS when it changes.
+    00$include: ../flyerbase-accounts/accounts.conf
+container:
+  patch:
+    - op: add
+      path: /volumeMounts/-
+      value:
+        name: flyerbase-accounts
+        mountPath: /etc/flyerbase-accounts
+podTemplate:
+  patch:
+    - op: add
+      path: /spec/volumes/-
+      value:
+        name: flyerbase-accounts
+        configMap:
+          name: flyerbase-nats-accounts
+          items:
+            - key: accounts.conf
+              path: accounts.conf
+# Anonymous connections are refused, so nats-box could not sign in.
+natsBox:
+  enabled: false

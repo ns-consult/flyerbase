@@ -105,6 +105,10 @@ install_knative() {
 }
 
 install_nats() {
+  if [ "${SHARED:-}" = 1 ]; then
+    log "NATS: skipped, hack/shared-cluster.sh installs one with accounts"
+    return
+  fi
   log "NATS chart $NATS_CHART_VERSION (JetStream on)"
   helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ \
     --version "$NATS_CHART_VERSION" --namespace nats --create-namespace \
