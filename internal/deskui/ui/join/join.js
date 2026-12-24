@@ -13,12 +13,6 @@ function shellWord(v) {
   return /^[A-Za-z0-9_./:@=-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'";
 }
 
-// claims reads a JWT's payload, or {}. It only decides what the page offers;
-// the desk checks the token itself.
-function claims(tok) {
-  try { return JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) || {}; } catch { return {}; }
-}
-
 function copyButton(label, value, done) {
   const b = el("button", { class: "btn pri", type: "button", text: label });
   b.addEventListener("click", async () => {

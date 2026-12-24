@@ -148,10 +148,44 @@ async function loadConfig() {
   if (config.siteAuth && !sessionStorage.getItem(TOKEN)) await siteToken();
 }
 
+// claims reads a JWT's payload, or {}. It only decides what the page offers
+// and who it calls "you";
+// the desk checks the token itself.
+function claims(tok) {
+  try { return JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) || {}; } catch { return {}; }
+}
+
+// The desk names a person by their uid, which no reader knows, and their own
+// agent client:{client}:{uid}. These put both in words.
+const UID = "[0-9A-HJKMNP-TV-Z]{26}";
+function viewer() { return String(claims(sessionStorage.getItem(TOKEN) || "").sub || "").split(":").pop(); }
+const tail = (uid) => `(…${uid.slice(-4)})`;
+
+function personName(uid) {
+  if (!uid) return "someone";
+  if (uid === viewer()) return "you";
+  return new RegExp(`^${UID}$`).test(uid) ? "someone " + tail(uid) : uid;
+}
+
+// agentName names an agent; many says that others here use the same client.
+function agentName(id, many) {
+  const m = /^client:([^:]+):(.+)$/.exec(id || "");
+  if (!m) return String(id || "").replace(/^agent:/, "");
+  return m[2] === viewer() ? "your " + m[1] : many ? `${m[1]} ${tail(m[2])}` : m[1];
+}
+
+// named puts the ids in a text of the desk's in words.
+function named(s) {
+  return String(s || "").replace(new RegExp(`client:[^:\\s]+:${UID}\\b`, "g"), (id) => agentName(id)).replace(new RegExp(`\\b${UID}\\b`, "g"), personName);
+}
+
+// begin starts a sentence with a name: an agent's own name stays as it is.
+const begin = (name) => /^(you|your|someone)\b/.test(name) ? name[0].toUpperCase() + name.slice(1) : name;
+
 // withoutIds drops the spec ids from the desk's words: a task has one newest
 // spec, and a fake fix goes by its short name.
 function withoutIds(s) {
-  return String(s || "").replace(/[\w-]+-[0-9a-f]{16}\//g, "").replace(/,? [\w-]+-[0-9a-f]{16}\b,?/g, "");
+  return named(s).replace(/[\w-]+-[0-9a-f]{16}\//g, "").replace(/,? [\w-]+-[0-9a-f]{16}\b,?/g, "");
 }
 
 // diffBox shows a patch with its added and removed lines colored.
