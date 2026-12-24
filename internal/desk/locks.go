@@ -131,6 +131,9 @@ type EarlierFake struct {
 type Queue struct {
 	Problem string      `json:"problem"`
 	Cards   []QueueCard `json:"cards"`
+	// Checking is what the checker is on right now, as the live feed has it:
+	// the card of an unchecked spec, or a hand-in.
+	Checking *Checking `json:"checking,omitempty"`
 	// YourLocks is the caller's record as a locker: how many of the
 	// problem's specs they locked, and how many of those let a wrong
 	// hand-in through. Nobody else's is given.
@@ -596,6 +599,11 @@ func (d *Desk) Locks(ctx context.Context, as Client, person, problemID string) (
 	if q.YourLocks, err = d.lockerRecord(ctx, b, person, problemID); err != nil {
 		return Queue{}, err
 	}
+	f, err := d.Feed(ctx, problemID)
+	if err != nil {
+		return Queue{}, err
+	}
+	q.Checking = f.Checking
 	return q, nil
 }
 

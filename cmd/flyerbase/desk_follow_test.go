@@ -19,10 +19,11 @@ import (
 // to opened, and gets the events the test sends until one is empty, which
 // ends it.
 type liveFeed struct {
-	t      *testing.T
-	opened chan *http.Request
-	events chan string
-	id     int
+	t        *testing.T
+	opened   chan *http.Request
+	events   chan string
+	id       int
+	checking *desk.Checking // what it says the checker is on
 }
 
 func (w *deskWorld) liveFeed() *liveFeed {
@@ -63,7 +64,7 @@ func (f *liveFeed) connection() *http.Request {
 // says sends the feed as an event of kind snapshot or change.
 func (f *liveFeed) says(kind string, tasks map[string]desk.FeedTask) {
 	f.t.Helper()
-	doc := map[string]any{"path": "feeds/followed", "version": f.id + 1, "data": desk.Feed{Problem: "followed", Tasks: tasks}}
+	doc := map[string]any{"path": "feeds/followed", "version": f.id + 1, "data": desk.Feed{Problem: "followed", Tasks: tasks, Checking: f.checking}}
 	if kind == "snapshot" {
 		doc = map[string]any{"documents": []any{doc}}
 	} else {
@@ -149,7 +150,9 @@ func TestDeskFollow(t *testing.T) {
 		"f2": {State: desk.StateOpen, At: at(2)}, // as it was before the table
 		"f3": {State: desk.StateNoLock, At: at(0), Attention: []string{desk.NeedsLock}},
 	}
+	feed.checking = &desk.Checking{Task: "f2", For: desk.ForHandin, Since: at(25), At: at(25)} // as the table has it
 	feed.says("snapshot", is)
+	feed.checking = nil
 	is["f2"] = desk.FeedTask{State: desk.StateLeased, From: desk.StateOpen, By: alice, At: at(29)} // as the table has it
 	feed.says("change", is)
 	is["f1"] = desk.FeedTask{State: desk.StateLeased, From: desk.StateOpen, By: &desk.Mover{Holder: "agent:house\x1b[2J", Agent: "house", Seat: desk.SeatHouse}, At: at(32)}
@@ -180,6 +183,26 @@ func TestDeskFollow(t *testing.T) {
 	moves("f1", desk.FeedTask{State: desk.StateLeased, From: desk.StateOpen, By: bob, At: at(34), Attention: []string{desk.NeedsSpecFix}},
 		clock(w.clock())+"  f1  leased; needs a person: spec-seems-wrong")
 	moves("f3", desk.FeedTask{State: desk.StateNoLock, At: at(0)}, clock(w.clock())+"  f3  waiting for a lock")
+	// It says what the checker starts on, and not each run of it.
+	on := func(minute int, c desk.Checking) {
+		t.Helper()
+		c.Since, c.At = at(minute), at(minute+c.Step)
+		feed.checking = &c
+	}
+	on(36, desk.Checking{Task: "f2", For: desk.ForHandin})
+	moves("f1", desk.FeedTask{State: desk.StateOpen, From: desk.StateLeased, By: bob, At: at(36)}, clock(at(36))+"  f1  open (was leased), by bob (person)")
+	if got, want := next(), clock(at(36))+"  f2  the checker starts on a hand-in"; got != want {
+		t.Errorf("printed %q, want %q", got, want)
+	}
+	on(37, desk.Checking{Task: "f3\x1b[2J", For: desk.ForCard, Step: 1, Steps: 3})
+	feed.says("change", is)
+	if got, want := next(), clock(at(37))+"  f3\uFFFD[2J  the checker starts on its card, in 3 runs"; got != want {
+		t.Errorf("printed %q, want %q", got, want)
+	}
+	on(37, desk.Checking{Task: "f3\x1b[2J", For: desk.ForCard, Step: 2, Steps: 3})
+	feed.says("change", is)
+	feed.checking = nil
+	moves("f4", desk.FeedTask{State: desk.StateLeased, From: desk.StateOpen, By: bob, At: at(39)}, clock(at(39))+"  f4  leased (was open), by bob (person)")
 
 	// The gateway ends each stream when its token lapses. If another command
 	// has renewed the agent's token by then, that one goes on.

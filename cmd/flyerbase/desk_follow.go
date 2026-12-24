@@ -17,9 +17,9 @@ import (
 )
 
 // follow prints each move of a problem's tasks as the desk's live feed has
-// it, from where st, just printed, says they stand, until ctx ends. With
-// asJSON it prints the whole feed at first and after each move, one to a
-// line.
+// it, from where st, just printed, says they stand, until ctx ends, and what
+// the checker starts on. With asJSON it prints the whole feed at first and
+// after each change, one to a line.
 func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st desk.Status, asJSON bool) error {
 	if st.Live == "" {
 		return errors.New("this desk has no live feed to follow: its operator turns it on with flyerbase-desk -realtime")
@@ -41,6 +41,7 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 		}
 		shown[ts.Task] = t
 	}
+	checking := st.Checking
 	for first := true; ; first = false {
 		v, err := l.Next(ctx)
 		if ctx.Err() != nil {
@@ -68,7 +69,23 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 		if err := d.printMoves(shown, f, since); err != nil {
 			return err
 		}
+		if c := f.Checking; c != nil && (checking == nil || !c.Since.Equal(checking.Since)) {
+			checking = c
+			if _, err := fmt.Fprintln(d.stdout, startLine(*c)); err != nil {
+				return err
+			}
+		}
 	}
+}
+
+// startLine says what the checker starts on: when, for which task, and in
+// how many runs.
+func startLine(c desk.Checking) string {
+	what := "a hand-in"
+	if c.For == desk.ForCard {
+		what = fmt.Sprintf("its card, in %d %s", c.Steps, plural(c.Steps, "run", "runs"))
+	}
+	return c.Since.Local().Format(time.TimeOnly) + "  " + printable(c.Task, false) + "  the checker starts on " + what
 }
 
 // printMoves prints the tasks of f that don't stand as shown has them, the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -426,6 +427,32 @@ func TestSpecCheckBaseFails(t *testing.T) {
 	card = f.specCheck(SpecInput{Runs: 1})
 	if card.Lockable || !slices.Contains(kinds(card), "base-fails! ./report") {
 		t.Fatalf("findings %v", kinds(card))
+	}
+}
+
+// The spec check tells each run as it starts: the tests on the base, then
+// each fake. One that is cut off when a run starts fails on that run.
+func TestSpecCheckSteps(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, mappedTask(), nil)
+	stub := f.patch(edits(map[string]string{"calc/calc.go": stubAdd}))
+	fakes := []Fake{{Name: "first", Patch: stub}, {Name: "second", Patch: f.patch(edits(map[string]string{"calc/calc.go": breaksSub}))}}
+	for cut, want := range []string{"", "", "fake first: ", "fake second: "} {
+		ctx, cancel := context.WithCancel(context.Background())
+		var told []string
+		_, err := Checker{TempDir: t.TempDir()}.SpecCheck(ctx, SpecInput{Spec: f.spec, Repo: f.repo, Runs: 1, Fakes: fakes, Step: func(step, steps int) {
+			if told = append(told, fmt.Sprintf("%d/%d", step, steps)); step == cut {
+				cancel()
+			}
+		}})
+		cancel()
+		all := []string{"1/3", "2/3", "3/3"}
+		if cut > 0 {
+			all = all[:cut]
+		}
+		if !slices.Equal(told, all) || (err == nil) != (cut == 0) || err != nil && !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("cut off at %d: told %v, want %v; %v", cut, told, all, err)
+		}
 	}
 }
 

@@ -47,6 +47,9 @@ type SpecJob struct {
 	// Runs is how many times the tests run on the base: problems.DefaultRuns
 	// by default.
 	Runs int
+	// Step, if set, is told by SpecCheck each run as it starts, and of how
+	// many: the tests on the base, then each fake.
+	Step func(step, steps int)
 }
 
 // SpecRunner runs spec checks somewhere, and returns the lock card. An
@@ -85,7 +88,7 @@ func (l Local) Run(ctx context.Context, j Job) (Result, error) {
 // SpecCheck implements SpecRunner.
 func (l Local) SpecCheck(ctx context.Context, j SpecJob) (*problems.Card, error) {
 	return l.Checker.SpecCheck(ctx, problems.SpecInput{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Fakes: j.Fakes,
-		Attacks: j.Attacks, Runs: j.Runs, Runner: "local"})
+		Attacks: j.Attacks, Runs: j.Runs, Runner: "local", Step: j.Step})
 }
 
 // TryFakes implements FakeRunner.

@@ -30,6 +30,7 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		case "followed":
 			st.Live = "v1/listen?doc=feeds%2Ffollowed"
 			st.Counts[desk.StateOpen], st.Counts[desk.StateLeased], st.Counts[desk.StateNoLock] = 1, 1, 1
+			st.Checking = &desk.Checking{Task: "f2", For: desk.ForHandin, Since: at.Add(-5 * time.Minute), At: at.Add(-5 * time.Minute)}
 			st.Tasks = []desk.TaskStatus{{Task: "f1", Title: "One", State: desk.StateOpen},
 				{Task: "f2", Title: "Two", State: desk.StateLeased, Holder: &desk.Holder{Holder: "alice", Seat: desk.SeatOwn, Since: at}},
 				{Task: "f3", Title: "Three", State: desk.StateNoLock, Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
@@ -188,6 +189,29 @@ func TestHeld(t *testing.T) {
 	}
 }
 
+// What the checker is on comes with how long it has been, and how far it is
+// with a card. One that stands still for long may have stopped.
+func TestCheckerLine(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC)
+	for _, c := range []struct {
+		c    desk.Checking
+		want string
+	}{
+		{desk.Checking{Task: "t2", For: desk.ForCard, Step: 2, Steps: 5, Since: now.Add(-72 * time.Second), At: now.Add(-30 * time.Second)},
+			"  t2  the checker, for 1m: its card, run 2 of 5"},
+		{desk.Checking{Task: "t\x1b[2J", For: desk.ForHandin, Since: now.Add(-20 * time.Second), At: now.Add(-20 * time.Second)},
+			"  t\uFFFD[2J  the checker, for under a minute: a hand-in"},
+		{desk.Checking{Task: "t2", For: desk.ForCard, Step: 1, Steps: 1, Since: now.Add(-10*time.Minute + time.Second), At: now.Add(-10*time.Minute + time.Second)},
+			"  t2  the checker, for 10m: its card, run 1 of 1"},
+		{desk.Checking{Task: "t2", For: desk.ForCard, Step: 3, Steps: 5, Since: now.Add(-12 * time.Minute), At: now.Add(-10 * time.Minute)},
+			"  t2  the checker, for 12m: its card, run 3 of 5. It got no further for 10m, so it may have stopped"},
+	} {
+		if got := checkerLine(c.c, now); got != c.want {
+			t.Errorf("%+v:\n%q, want\n%q", c.c, got, c.want)
+		}
+	}
+}
+
 // The counts say how many need a person, and the lists show only what has
 // lines in them.
 func TestPrintStatus(t *testing.T) {
@@ -212,6 +236,11 @@ func TestPrintStatus(t *testing.T) {
 	}
 	if strings.Contains(out, "Doing now") {
 		t.Fatalf("nobody holds a task:\n%s", out)
+	}
+	st.At = time.Date(2026, 12, 23, 12, 30, 0, 0, time.UTC)
+	st.Checking = &desk.Checking{Task: "t1", For: desk.ForCard, Step: 1, Steps: 3, Since: st.At.Add(-time.Minute), At: st.At}
+	if out := printed(st); !strings.Contains(out, "\n\nDoing now:\n  t1  the checker, for 1m: its card, run 1 of 3\n\nNeeds a person:\n") {
+		t.Fatalf("while the checker is on t1:\n%s", out)
 	}
 	st.NeedYou, st.Tasks[0].Attention, st.Tasks[1].Attention = 0, nil, nil
 	if out := printed(st); !strings.HasPrefix(out, "Problem p (P): 2 open.\n") || strings.Contains(out, "Needs a person") {

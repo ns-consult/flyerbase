@@ -28,6 +28,9 @@ import (
 type Feed struct {
 	Problem string              `json:"problem"`
 	Tasks   map[string]FeedTask `json:"tasks"`
+	// Checking is what the checker is on right now, if it is on anything of
+	// this problem's.
+	Checking *Checking `json:"checking,omitempty"`
 }
 
 // FeedTask is where a task stands in the live feed, and its last move.
@@ -43,6 +46,29 @@ type FeedTask struct {
 	// Attention are the reasons it needs a person, as in the status feed.
 	Attention []string `json:"attention,omitempty"`
 }
+
+// Checking is what the checker is on. It names a task, whose state says that
+// it waits for the checker already, and never the hand-in.
+type Checking struct {
+	Task string `json:"task"`
+	// For is what it checks for the task: ForCard or ForHandin.
+	For string `json:"for"`
+	// Step is the run it is on, of Steps: a card takes one of the spec's
+	// tests on the branch, and one for each fake. A hand-in's check is one
+	// run, and has neither.
+	Step  int `json:"step,omitempty"`
+	Steps int `json:"steps,omitempty"`
+	// Since is when it started, and At when it last got further: one that
+	// stands still has stopped, or its run hangs.
+	Since time.Time `json:"since"`
+	At    time.Time `json:"at"`
+}
+
+// What the checker checks for a task.
+const (
+	ForCard   = "card"    // its newest spec, for the lock card
+	ForHandin = "hand-in" // a hand-in on its locked spec
+)
 
 // Mover is who moved a task: a person or an agent, with the names and the
 // seat the status feed gives a holder, or the checker, with no seat.
@@ -138,16 +164,52 @@ func (t FeedTask) next(ts TaskStatus) FeedTask {
 // once can't undo each other: each write names the version it read, and the
 // one that loses works the feed out again.
 func (d *Desk) Track(ctx context.Context, problemID string) error {
+	return d.trackAnd(ctx, problemID, false)
+}
+
+// Checked is Track for the checker once it is through with what it said it
+// was on (Checking). The feed stops saying so in the write that moves the
+// task, so no screen shows it checked and being checked at once.
+func (d *Desk) Checked(ctx context.Context, problemID string) error {
+	return d.trackAnd(ctx, problemID, true)
+}
+
+// Checking has a problem's live feed say what the checker is on. A problem
+// that has no feed yet doesn't get one for it: the first move of a task
+// writes it.
+func (d *Desk) Checking(ctx context.Context, problemID string, c Checking) error {
+	_, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: "feeds/" + problemID, Data: map[string]any{"checking": c},
+		UpdateMask: []string{"checking"}})
+	if status(err) == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+// Feed reads a problem's live feed with the desk's Data credentials: an
+// empty one if none is written yet.
+func (d *Desk) Feed(ctx context.Context, problemID string) (Feed, error) {
+	doc, err := d.Data.Get(ctx, "feeds/"+problemID)
+	if status(err) == http.StatusNotFound {
+		return Feed{Problem: problemID}, nil
+	}
+	if err != nil {
+		return Feed{}, err
+	}
+	return feedOf(doc)
+}
+
+func (d *Desk) trackAnd(ctx context.Context, problemID string, checked bool) error {
 	var err error
 	for range tries {
-		if err = d.track(ctx, problemID); status(err) != http.StatusConflict {
+		if err = d.track(ctx, problemID, checked); status(err) != http.StatusConflict {
 			return err
 		}
 	}
 	return err
 }
 
-func (d *Desk) track(ctx context.Context, problemID string) error {
+func (d *Desk) track(ctx context.Context, problemID string, checked bool) error {
 	path := "feeds/" + problemID
 	// This read waits for every write committed before it, so that what is
 	// read next shows the move that this is called for, and whatever moved
@@ -177,11 +239,15 @@ func (d *Desk) track(ctx context.Context, problemID string) error {
 	}
 	w := dataapi.BatchWrite{Op: "create", Path: path, Data: map[string]any{"problem": problemID, "tasks": now}}
 	if i >= 0 {
-		if sameJSON(was.Tasks, now) {
+		checked = checked && was.Checking != nil
+		if sameJSON(was.Tasks, now) && !checked {
 			return nil
 		}
 		w = dataapi.BatchWrite{Op: "update", Path: path, Data: map[string]any{"tasks": now}, UpdateMask: []string{"tasks"},
 			IfVersion: &docs[i].Version}
+		if checked { // named and not given, so it goes
+			w.UpdateMask = append(w.UpdateMask, "checking")
+		}
 	}
 	_, err = d.Data.Commit(ctx, w)
 	return err
