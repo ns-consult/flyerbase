@@ -3,6 +3,7 @@ package desk
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -83,13 +84,13 @@ func TestConfirmAcceptsFakes(t *testing.T) {
 }
 
 // waitUntilNext takes tasks as alice until the desk hands her this one.
-func (w *world) waitUntilNext(t *testing.T, task string) {
+func (w *world) waitUntilNext(t *testing.T, task string) Lease {
 	t.Helper()
 	var got []string
 	for range 4 {
 		l := w.next(alice)
 		if l.Task == task {
-			return
+			return l
 		}
 		got = append(got, l.Task)
 		if err := w.desk.Release(context.Background(), alice, l.Task, WhyOther, "", 0); err != nil {
@@ -97,6 +98,78 @@ func (w *world) waitUntilNext(t *testing.T, task string) {
 		}
 	}
 	t.Fatalf("the desk handed out %v, never %s", got, task)
+	return Lease{}
+}
+
+// The board says which fakes a spec's locker accepted, and once a hand-in
+// waits for its merge, that it could be one like them. An agent that takes
+// the task reads that a person will look for such a fix, and not what the
+// tests let through.
+func TestBoardSaysWhatWasAccepted(t *testing.T) {
+	w, t2, want := passedBy(t)
+	ctx := context.Background()
+	feed := func(ok func(TaskStatus) bool) TaskStatus {
+		t.Helper()
+		var ts TaskStatus
+		w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool {
+			if g := taskIn(t, st, "t1").Gap; g != nil {
+				t.Fatalf("t1, whose locker accepted nothing, has %+v", g)
+			}
+			ts = taskIn(t, st, "t2")
+			return ok(ts)
+		})
+		return ts
+	}
+	if ts := feed(func(TaskStatus) bool { return true }); ts.Gap != nil {
+		t.Fatalf("before its lock t2 has %+v", ts.Gap)
+	}
+	if _, err := w.desk.Confirm(ctx, as(w.url, asOlivia), "olivia", "p1", []Confirmation{{Card: t2.Card, CardHash: t2.Hash, Opened: t2.TestFiles,
+		Accepted: []string{want[0].Patch, want[1].Patch}, Why: "a review sees both at once"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	gap := Gap{By: "olivia", Why: "a review sees both at once", Card: t2.Card, Fakes: want}
+	ts := feed(func(ts TaskStatus) bool { return ts.Gap != nil })
+	if !reflect.DeepEqual(*ts.Gap, gap) || len(ts.Attention) != 0 {
+		t.Fatalf("t2 %+v with %+v, want %+v", ts, ts.Gap, gap)
+	}
+
+	l := w.waitUntilNext(t, "t2")
+	b, err := w.desk.Brief(ctx, as(w.url, caller.Claims{Sub: "alice"}), "p1", "t2")
+	if text := b.Render(); err != nil || !b.KnownGap || !strings.Contains(text, "\nKnown gap: the locked tests let some wrong fixes through, so a person reviews") ||
+		strings.Contains(text, "special") || strings.Contains(text, gap.Why) {
+		t.Fatalf("t2's brief: %v\n%s", err, text)
+	}
+	if b, err := w.desk.Brief(ctx, as(w.url, caller.Claims{Sub: "alice"}), "p1", "t1"); err != nil || b.KnownGap || strings.Contains(b.Render(), "Known gap") {
+		t.Fatalf("t1's brief: %v\n%s", err, b.Render())
+	}
+	id := w.handIn(caller.Claims{Sub: "alice"}, alice, l, "https://github.com/o/r/pull/9")
+	w.verdict(l, id, "pass")
+	ts = feed(func(ts TaskStatus) bool { return ts.State == StateVerified })
+	if reasons(ts) != NeedsMerge || !reflect.DeepEqual(*ts.Gap, gap) ||
+		ts.Attention[0].Detail != "Its pull request passed every check, and hasn't been merged yet. But its tests are known to let wrong fixes through (stub, special). Whoever locked them accepted that: a review sees both at once" ||
+		ts.Attention[0].Fix != "Check that https://github.com/o/r/pull/9 is no fix like those, then merge it. See them with flyerbase desk card -card "+t2.Card {
+		t.Fatalf("t2 needs %+v, with %+v", ts.Attention, ts.Gap)
+	}
+}
+
+// A lock's fakes have no names while the board can't read its card, even if
+// another card on the spec has some.
+func TestGapWithoutItsCard(t *testing.T) {
+	other := card{id: "other", acceptable: []string{sum("c")}, body: problems.Card{Fakes: []problems.FakeCheck{{Name: "c", Patch: sum("c")}},
+		Findings: []problems.Finding{{Kind: problems.FindFakePasses, Blocks: true}}}}
+	if len(other.passing()) != 1 {
+		t.Fatal("the other card has no fake to accept")
+	}
+	b := &board{cards: map[string][]card{"s2": {other}}}
+	lock := dataapi.Doc{Data: map[string]any{"spec": "s2", "card": "gone", "by": "olivia", "why": "w", "accepted": []any{sum("a"), sum("b")}}}
+	g := b.gap(lock)
+	if want := (Gap{By: "olivia", Why: "w", Card: "gone", Fakes: []PassingFake{{Patch: sum("a")}, {Patch: sum("b")}}}); g == nil || !reflect.DeepEqual(*g, want) {
+		t.Fatalf("%+v, want %+v", g, want)
+	}
+	a := toMerge(TaskStatus{Gap: g}, nil, nil)
+	if want := "(" + sum("a")[:12] + ", " + sum("b")[:12] + ")"; !strings.Contains(a[0].Detail, want) {
+		t.Fatalf("%q doesn't say %q", a[0].Detail, want)
+	}
 }
 
 // Over MCP, the board and the queue tell anyone's agent what a locker of

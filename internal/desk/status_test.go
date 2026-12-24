@@ -492,7 +492,7 @@ func TestToMerge(t *testing.T) {
 			handin("first", "s2", false), handin("third", "s2", true)},
 		"marked": {handin("marked", "s2", true)}, // its verdict doesn't show yet
 	} {
-		got := toMerge("s2", hs, verdicts)
+		got := toMerge(TaskStatus{SpecHash: "s2"}, hs, verdicts)
 		if len(got) != 1 || got[0].Reason != NeedsMerge || got[0].Fix != "Review and merge pull "+want {
 			t.Errorf("%+v, want %s merged", got, want)
 		}

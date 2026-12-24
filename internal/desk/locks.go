@@ -307,6 +307,18 @@ func newer(at time.Time, v uint64, thanAt time.Time, thanV uint64) bool {
 	return v > thanV
 }
 
+// passing are the fakes a locker of the card may accept.
+func (c card) passing() []PassingFake {
+	if len(c.acceptable) == 0 {
+		return nil
+	}
+	var out []PassingFake
+	for _, f := range c.body.Acceptable() {
+		out = append(out, PassingFake{Name: f.Name, Attack: f.Attack, Patch: f.Patch})
+	}
+	return out
+}
+
 // older says the card is from before cards listed the fakes a locker may
 // accept, and has some: the rules can't let anyone accept them, so the
 // checker writes the card anew.
@@ -334,11 +346,7 @@ func (c card) entry(spec dataapi.Doc, taskTitle, person string) QueueCard {
 			q.Warnings++
 		}
 	}
-	if len(c.acceptable) > 0 {
-		for _, f := range c.body.Acceptable() {
-			q.Acceptable = append(q.Acceptable, PassingFake{Name: f.Name, Attack: f.Attack, Patch: f.Patch})
-		}
-	}
+	q.Acceptable = c.passing()
 	q.Yours = person != "" && q.Writer == person
 	return q
 }
