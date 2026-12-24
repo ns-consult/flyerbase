@@ -21,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -164,6 +165,17 @@ func create(t *testing.T, c client.Client, o client.Object) {
 	}
 }
 
+// update changes an object that the controller may be writing too.
+func update[T client.Object](c client.Client, o T, change func(T)) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(o), o); err != nil {
+			return err
+		}
+		change(o)
+		return c.Update(context.Background(), o)
+	})
+}
+
 func project(name string) *v1alpha1.Project {
 	return &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: name}}
 }
@@ -272,12 +284,7 @@ func TestEnvironments(t *testing.T) {
 
 	// A project's limit is its environments' default, and a deleted policy
 	// comes back.
-	var p v1alpha1.Project
-	if err := c.Get(ctx, client.ObjectKey{Name: "shop"}, &p); err != nil {
-		t.Fatal(err)
-	}
-	p.Spec.Limits.Pods = ptr.To(resource.MustParse("7"))
-	if err := c.Update(ctx, &p); err != nil {
+	if err := update(c, project("shop"), func(p *v1alpha1.Project) { p.Spec.Limits.Pods = ptr.To(resource.MustParse("7")) }); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Delete(ctx, &policies.Items[0]); err != nil {
@@ -357,11 +364,7 @@ func TestEnvironmentNotReady(t *testing.T) {
 	big.Spec.Limits.EventLog = ptr.To(resource.MustParse("2.5Gi"))
 	create(t, c, big)
 	waitReason(t, c, "ghost-big", "NoCapacity")
-	if err := c.Get(ctx, client.ObjectKeyFromObject(big), big); err != nil {
-		t.Fatal(err)
-	}
-	big.Spec.Limits.EventLog = ptr.To(resource.MustParse("2Gi"))
-	if err := c.Update(ctx, big); err != nil {
+	if err := update(c, big, func(e *v1alpha1.Environment) { e.Spec.Limits.EventLog = ptr.To(resource.MustParse("2Gi")) }); err != nil {
 		t.Fatal(err)
 	}
 	waitReason(t, c, "ghost-big", "Ready")
@@ -389,12 +392,7 @@ func TestNames(t *testing.T) {
 	if err := c.Create(ctx, environment("a", "b-c")); !apierrors.IsAlreadyExists(err) {
 		t.Errorf("a/b-c beside a-b/c: %v, want already exists", err)
 	}
-	moved := environment("a-b", "c")
-	if err := c.Get(ctx, client.ObjectKeyFromObject(moved), moved); err != nil {
-		t.Fatal(err)
-	}
-	moved.Spec.Project, moved.Spec.Environment = "a", "b-c"
-	if err := c.Update(ctx, moved); !apierrors.IsInvalid(err) {
+	if err := update(c, environment("a-b", "c"), func(e *v1alpha1.Environment) { e.Spec.Project, e.Spec.Environment = "a", "b-c" }); !apierrors.IsInvalid(err) {
 		t.Errorf("moving an environment to another project: %v, want invalid", err)
 	}
 }
