@@ -2,6 +2,7 @@ package environments
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -21,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -164,6 +166,32 @@ func create(t *testing.T, c client.Client, o client.Object) {
 	}
 }
 
+// settled calls the JetStream API again while nothing answers it: for a few
+// milliseconds of each reload NATS has no API in any account.
+func settled[T any](call func() (T, error)) (T, error) {
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		v, err := call()
+		if !errors.Is(err, nats.ErrNoResponders) || time.Now().After(deadline) {
+			return v, err
+		}
+	}
+}
+
+func streamInfo(js nats.JetStreamContext) (*nats.StreamInfo, error) {
+	return settled(func() (*nats.StreamInfo, error) { return js.StreamInfo("LOG") })
+}
+
+// update changes an object that the controller may be writing too.
+func update[T client.Object](c client.Client, o T, change func(T)) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(o), o); err != nil {
+			return err
+		}
+		change(o)
+		return c.Update(context.Background(), o)
+	})
+}
+
 func project(name string) *v1alpha1.Project {
 	return &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: name}}
 }
@@ -236,17 +264,19 @@ func TestEnvironments(t *testing.T) {
 	// The same stream name in both holds only its own env's messages.
 	a, b := jetstream(t, c, url, "fb-shop-dev"), jetstream(t, c, url, "fb-rival-dev")
 	for _, js := range []nats.JetStreamContext{a, b} {
-		if _, err := js.AddStream(&nats.StreamConfig{Name: "LOG", Subjects: []string{"fb.>"}}); err != nil {
+		if _, err := settled(func() (*nats.StreamInfo, error) {
+			return js.AddStream(&nats.StreamConfig{Name: "LOG", Subjects: []string{"fb.>"}})
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := a.Publish("fb.secret", []byte("shop's")); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := b.StreamInfo("LOG"); err != nil || info.State.Msgs != 0 {
+	if info, err := streamInfo(b); err != nil || info.State.Msgs != 0 {
 		t.Errorf("rival's stream = %+v, %v; want no messages", info, err)
 	}
-	if info, err := a.AccountInfo(); err != nil || info.Limits.MaxStore != 1<<30 {
+	if info, err := settled(func() (*nats.AccountInfo, error) { return a.AccountInfo() }); err != nil || info.Limits.MaxStore != 1<<30 {
 		t.Errorf("shop's account = %+v, %v; want 1 GiB", info, err)
 	}
 
@@ -272,12 +302,7 @@ func TestEnvironments(t *testing.T) {
 
 	// A project's limit is its environments' default, and a deleted policy
 	// comes back.
-	var p v1alpha1.Project
-	if err := c.Get(ctx, client.ObjectKey{Name: "shop"}, &p); err != nil {
-		t.Fatal(err)
-	}
-	p.Spec.Limits.Pods = ptr.To(resource.MustParse("7"))
-	if err := c.Update(ctx, &p); err != nil {
+	if err := update(c, project("shop"), func(p *v1alpha1.Project) { p.Spec.Limits.Pods = ptr.To(resource.MustParse("7")) }); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Delete(ctx, &policies.Items[0]); err != nil {
@@ -299,7 +324,7 @@ func TestEnvironments(t *testing.T) {
 		_ = c.Get(ctx, client.ObjectKey{Name: "fb-shop-dev"}, &ns)
 		return !ns.DeletionTimestamp.IsZero()
 	})
-	if _, err := a.StreamInfo("LOG"); err != nil {
+	if _, err := streamInfo(a); err != nil {
 		t.Errorf("the log went before the namespace: %v", err)
 	}
 	ns.Spec.Finalizers = nil
@@ -316,15 +341,15 @@ func TestEnvironments(t *testing.T) {
 	if strings.Contains(cm.Data[AccountsKey], "fb-shop-dev") {
 		t.Error("the deleted environment still has a NATS account")
 	}
-	if _, err := b.StreamInfo("LOG"); err != nil {
+	if _, err := streamInfo(b); err != nil {
 		t.Errorf("rival's stream is gone too: %v", err)
 	}
 
 	// The same name again starts empty: the old log was deleted, not hidden.
 	create(t, c, environment("shop", "dev"))
 	waitReason(t, c, "shop-dev", "Ready")
-	if _, err := jetstream(t, c, url, "fb-shop-dev").StreamInfo("LOG"); err == nil {
-		t.Error("a new environment sees the deleted one's log")
+	if _, err := streamInfo(jetstream(t, c, url, "fb-shop-dev")); !errors.Is(err, nats.ErrStreamNotFound) {
+		t.Errorf("the deleted environment's log in a new one: %v, want not found", err)
 	}
 }
 
@@ -357,11 +382,7 @@ func TestEnvironmentNotReady(t *testing.T) {
 	big.Spec.Limits.EventLog = ptr.To(resource.MustParse("2.5Gi"))
 	create(t, c, big)
 	waitReason(t, c, "ghost-big", "NoCapacity")
-	if err := c.Get(ctx, client.ObjectKeyFromObject(big), big); err != nil {
-		t.Fatal(err)
-	}
-	big.Spec.Limits.EventLog = ptr.To(resource.MustParse("2Gi"))
-	if err := c.Update(ctx, big); err != nil {
+	if err := update(c, big, func(e *v1alpha1.Environment) { e.Spec.Limits.EventLog = ptr.To(resource.MustParse("2Gi")) }); err != nil {
 		t.Fatal(err)
 	}
 	waitReason(t, c, "ghost-big", "Ready")
@@ -389,12 +410,7 @@ func TestNames(t *testing.T) {
 	if err := c.Create(ctx, environment("a", "b-c")); !apierrors.IsAlreadyExists(err) {
 		t.Errorf("a/b-c beside a-b/c: %v, want already exists", err)
 	}
-	moved := environment("a-b", "c")
-	if err := c.Get(ctx, client.ObjectKeyFromObject(moved), moved); err != nil {
-		t.Fatal(err)
-	}
-	moved.Spec.Project, moved.Spec.Environment = "a", "b-c"
-	if err := c.Update(ctx, moved); !apierrors.IsInvalid(err) {
+	if err := update(c, environment("a-b", "c"), func(e *v1alpha1.Environment) { e.Spec.Project, e.Spec.Environment = "a", "b-c" }); !apierrors.IsInvalid(err) {
 		t.Errorf("moving an environment to another project: %v, want invalid", err)
 	}
 }
