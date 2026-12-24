@@ -70,7 +70,7 @@ func parse(args []string) (config, error) {
 	fs.BoolVar(&c.trustHeader, "trust-payload-header", false, "read callers' claims from X-Jwt-Payload without verifying them and, without -auth, send the desk's own the same way (tests and local development only)")
 	fs.DurationVar(&c.lease, "lease", desk.DefaultLease, "how long a lease lasts without a heartbeat")
 	fs.DurationVar(&c.maxHold, "max-hold", desk.DefaultMaxHold, "how long a lease lasts at most, whatever the heartbeats")
-	fs.DurationVar(&c.sweep, "sweep", time.Minute, "time between sweeps that release lapsed leases and bring the live feeds up to date; 0 turns them off")
+	fs.DurationVar(&c.sweep, "sweep", time.Minute, "time between sweeps that release lapsed leases, lock the specs that their problems' rules lock and bring the live feeds up to date; 0 turns them off")
 	fs.StringVar(&c.pageAuth, "page-auth", "", "the Auth API's public URL, where the lock queue page at /locks/ signs people in with Google (empty: people paste a token), and where join.txt has people sign their agents in")
 	fs.StringVar(&c.pageGoogle, "page-google-client-id", "", "Google OAuth client ID for the lock queue page's sign-in button (needs -page-auth)")
 	fs.StringVar(&c.pageSiteAuth, "page-site-auth", "", "path of the sign-in of the site that serves the pages, such as /auth on a public flyerbase-console; the pages then sign people in there")
@@ -188,10 +188,11 @@ func handler(closing context.Context, c config, d *desk.Desk) http.Handler {
 	return mux
 }
 
-// sweep releases lapsed leases, and brings the live feeds up to date with
-// what moved a task without the desk, every interval until ctx ends.
-// Replicas may sweep at once: every release is conditional on the lease's
-// version, and every feed's write on the feed's.
+// sweep releases lapsed leases, locks the specs that their problems' rules
+// lock now, and brings the live feeds up to date with what moved a task
+// without the desk, every interval until ctx ends. Replicas may sweep at
+// once: every release is conditional on the lease's version, every feed's
+// write on the feed's, and a lock's id comes from the card it goes by.
 func sweep(ctx context.Context, d *desk.Desk, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -205,6 +206,13 @@ func sweep(ctx context.Context, d *desk.Desk, every time.Duration) {
 				slog.Warn("sweep lapsed leases", "err", err, "released", n)
 			case n > 0:
 				slog.Info("released lapsed leases", "released", n)
+			}
+			n, err := d.LockAll(ctx)
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("lock specs by their problems' rules", "err", err, "locked", n)
+			}
+			if n > 0 {
+				slog.Info("locked specs by their problems' rules", "locked", n)
 			}
 			if err := d.TrackAll(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("bring the live feeds up to date", "err", err)

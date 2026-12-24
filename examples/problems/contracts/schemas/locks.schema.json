@@ -5,8 +5,7 @@
     "problem",
     "task",
     "spec",
-    "specHash",
-    "by"
+    "specHash"
   ],
   "properties": {
     "problem": {
@@ -23,7 +22,13 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "by": {
-      "type": "string"
+      "type": "string",
+      "description": "The person who locked the spec. A lock the problem's rules made has none."
+    },
+    "attacks": {
+      "type": "integer",
+      "description": "On a lock the problem's rules made: how many versions of the task's tests had been attacked, this one included.",
+      "minimum": 1
     },
     "card": {
       "type": "string"

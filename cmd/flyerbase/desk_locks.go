@@ -83,9 +83,10 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 		_, err := fmt.Fprintf(d.stdout, "No spec of problem %s waits for a lock.\n%s", problem, yourLocks(q.YourLocks))
 		return err
 	}
-	n := map[string]int{}
+	n, byRules := map[string]int{}, map[string][]string{}
 	for _, c := range q.Cards {
 		n[countedState(c)]++
+		byRules[c.Rules] = append(byRules[c.Rules], printable(c.Task, false))
 	}
 	var counts []string
 	for _, s := range queueStates {
@@ -93,7 +94,7 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 			counts = append(counts, fmt.Sprintf("%d %s", n[s.state], s.say))
 		}
 	}
-	_, _ = fmt.Fprintf(d.stdout, "Lock queue of problem %s: %s.\n%s\n", problem, strings.Join(counts, ", "), yourLocks(q.YourLocks))
+	_, _ = fmt.Fprintf(d.stdout, "Lock queue of problem %s: %s.\n%s%s\n", problem, strings.Join(counts, ", "), rulesLock(q.LockAfterAttacks), yourLocks(q.YourLocks))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tRISK\tCARD\tBY\tTITLE")
 	for _, c := range q.Cards {
@@ -121,18 +122,28 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 		_, _ = fmt.Fprintf(d.stdout, "\nFakes that got past earlier versions of a spec, on its newest:\n%s", earlier)
 	}
 	var next []string
-	if n[desk.CardReady] > 0 {
+	for _, r := range []struct{ rules, say string }{
+		{desk.RulesLock, "The rules lock %s within a minute or so."},
+		{desk.RulesAttack, "Too few fakes ran against %s for the rules to count the attack, so the next agent that asks for tests to attack gets them."},
+		{desk.RulesRewrite, "The rules send %s back to the writer of its tests: flyerbase desk card -card CARD says what a new version has to catch or fix."},
+	} {
+		if tasks := byRules[r.rules]; len(tasks) > 0 {
+			next = append(next, fmt.Sprintf(r.say, strings.Join(tasks, ", ")))
+		}
+	}
+	people := q.LockAfterAttacks == 0 // else nobody has to lock anything
+	if people && n[desk.CardReady] > 0 {
 		next = append(next, "Lock the ready ones, after a look at the list: flyerbase desk confirm -problem "+problem+" -ready")
 	}
-	if n[desk.CardReadFirst] > 0 {
+	if people && n[desk.CardReadFirst] > 0 {
 		next = append(next, "Read a read-first card's test files before you lock it: flyerbase desk card -card CARD")
 	}
-	if n[desk.CardBlocked] > 0 {
+	if people && n[desk.CardBlocked] > 0 {
 		next = append(next, "A blocked card's spec needs a new version: flyerbase desk card -card CARD says what the check found.")
 	}
 	var onlyFakes []string
 	for _, c := range q.Cards {
-		if len(c.Acceptable) > 0 {
+		if people && len(c.Acceptable) > 0 {
 			onlyFakes = append(onlyFakes, printable(c.Task, false))
 		}
 	}
@@ -148,6 +159,20 @@ func (d *deskCLI) printQueue(q desk.Queue) error {
 	}
 	_, err := fmt.Fprintf(d.stdout, "\n%s\n", strings.Join(next, "\n"))
 	return err
+}
+
+// rulesLock says when a problem's rules lock its specs, or nothing where only
+// people do.
+func rulesLock(after int) string {
+	if after == 0 {
+		return ""
+	}
+	return "Its rules lock a task's tests: " + rulesWhen(after) + ". A locker can lock them before that.\n"
+}
+
+// rulesWhen says when a problem's rules lock a task's tests.
+func rulesWhen(after int) string {
+	return fmt.Sprintf("once an attack finds nothing that gets past them, or after %d %s at the latest", after, plural(after, "attack", "attacks"))
 }
 
 // earlierSays sums up what a card says of the fakes that got past earlier
@@ -321,6 +346,14 @@ func (d *deskCLI) printCard(v desk.CardView) error {
 			}
 			_, _ = fmt.Fprintf(w, "=== end of %s ===\n", name)
 		}
+	}
+	switch v.Rules {
+	case desk.RulesLock:
+		_, _ = fmt.Fprint(w, "\nThe problem's rules lock it within a minute or so.\n")
+	case desk.RulesAttack:
+		_, _ = fmt.Fprint(w, "\nToo few fakes ran against it for the problem's rules to count the attack, so it waits for another.\n")
+	case desk.RulesRewrite:
+		_, _ = fmt.Fprint(w, "\nThe problem's rules send it back to its writer.\n")
 	}
 	var next string
 	switch v.State {

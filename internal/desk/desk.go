@@ -324,6 +324,9 @@ type problem struct {
 	// budget is the tokens the problem's attempts may spend, or 0 for no
 	// limit.
 	budget int64
+	// lockAfter is the most attacks on a task's tests before the problem's
+	// rules lock them, or 0 where only people do.
+	lockAfter int
 }
 
 // NoProblem is the desk's answer for a problem that nobody has opened on
@@ -361,6 +364,9 @@ func problemOf(id string, m map[string]any) problem {
 	}
 	if n, ok := m["budget"].(float64); ok && n >= 1 {
 		p.budget = int64(n)
+	}
+	if n, ok := m["lockAfterAttacks"].(float64); ok && n >= 1 {
+		p.lockAfter = int(n)
 	}
 	return p
 }

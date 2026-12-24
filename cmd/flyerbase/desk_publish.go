@@ -231,7 +231,7 @@ func (d *deskCLI) printPublished(out publishedTasks) error {
 	if err := tw.Flush(); err != nil || waits == 0 {
 		return err
 	}
-	_, err := fmt.Fprintf(d.stdout, "\n%d new %s for a lock assistant's attack, then the checker's card, then a locker: flyerbase desk locks -problem %s\n",
+	_, err := fmt.Fprintf(d.stdout, "\n%d new %s for a lock assistant's attack, then the checker's card, then a lock: flyerbase desk locks -problem %s\n",
 		waits, plural(waits, "spec waits", "specs wait"), problem)
 	return err
 }

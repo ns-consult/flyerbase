@@ -40,6 +40,7 @@ entity Problem in [Collection] = {
   houseAgents: Set<Agent>,     // agents that work it as themselves
   maxLeases?: Long,            // leases one person may hold at once; 5 if unset
   maxAttempts?: Long,          // attempts a task's locked spec gets; 5 if unset
+  lockAfterAttacks?: Long,     // the desk locks specs itself, after at most this many attacks; people do if unset
   visibility?: String,         // "members" (the default) | "public": anyone reads it
 };
 
@@ -75,8 +76,9 @@ entity Lock in [Collection] = {
   task: Task,
   spec: Spec,
   specHash: String,
-  by: User,
-  card?: Card,                 // the lock card its locker saw
+  by?: User,                   // the person who locked it; nobody if the problem's rules did
+  attacks?: Long,              // then, how many versions of its task's tests had been attacked
+  card?: Card,                 // the lock card its locker saw, or the rules went by
   cardHash?: String,           // that card's hash, as the locker's screen showed it
   opened?: Set<String>,        // path@sha256 of each test file the locker opened
   accepted?: Set<String>,      // the patches, by sha256, of the fakes that passed every gate

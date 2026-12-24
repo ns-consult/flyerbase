@@ -142,6 +142,8 @@ func moveLine(id string, was, now desk.FeedTask, seen time.Time) string {
 		switch {
 		case by.Holder == desk.MovedByChecker:
 			who = "the checker"
+		case by.Holder == desk.MovedByRules:
+			who = "the problem's rules"
 		case by.Seat != "":
 			who += " (" + printable(by.Seat, false) + ")"
 		}

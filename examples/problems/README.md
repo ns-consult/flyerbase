@@ -7,18 +7,19 @@ checker (#338, #345), the lock queue and the lock assistant (#344) build on
 it.
 
 The rule of the design: people agree on the tests, agents make the attempts,
-the checker decides.
+the checker decides. A problem's owner can have its rules lock the tests
+instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-person)).
 
 ## Documents
 
 | Collection | Entity | What it is | Who writes it |
 |---|---|---|---|
-| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease and attempt limits, token budget, visibility, and the repository its hand-ins are pull requests on | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
+| `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease and attempt limits, token budget, whether its rules lock tests without a person, visibility, and the repository its hand-ins are pull requests on | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
 | `tasks` | `Task` | One small, checkable piece, with the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status` |
 | `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests, the file's hash and the model its drafting agent ran | A member or an agent, which names itself and its model. Create-only |
 | `attacks` | `Attack` | A lock assistant's attack on one spec version: its fakes, the tests it flags and its rating of the risk, as JSON with its hash | The desk only, for an assistant that didn't draft the spec, act for its writer or lead its task. Create-only |
 | `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk, the locked test files and the fakes a locker may accept, with the card's JSON and its hash | The checker only. Create-only |
-| `locks` | `Lock` | A person's yes to one exact spec version, naming the card they saw and any fakes they accept, with why | A locker who did not write the spec. Create-only |
+| `locks` | `Lock` | The yes to one exact spec version, by a person or by the problem's rules, naming the card it goes by and any fakes it accepts, with why | A locker who did not write the spec, or the desk where the owner set `lockAfterAttacks`. Create-only |
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
 | `leases` | `Lease` | Who works a task now, on which spec, and what they're doing (id = the task's id) | The desk only |
 | `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
@@ -68,6 +69,13 @@ cannot be edited, because a changed spec is a new spec with no lock.
   the [narrowing check](../../docs/rules.md#agents) must allow), so the writer
   is also the person whose agent wrote it. A house agent's spec has no writer.
   Agents never lock, not even for a locker.
+- **Or none, where the owner says so** (issue #668). On a problem with
+  `lockAfterAttacks`, which only its owner sets, the desk writes locks too, in
+  nobody's name: such a lock has no `by` and says in `attacks` how many
+  versions of the task's tests had been attacked. It follows the checker's
+  card as a person's does. One on a card with fakes that passed needs as many
+  attacks as the owner set, and what else blocks a card blocks this lock as
+  well. Agents still never lock.
 - **A lock follows the checker's card** (issue #344). A lock names a card for
   the same spec version, at the card's hash, and the card must say the spec
   can be locked. A card that isn't low risk is locked only when the lock's
@@ -78,7 +86,8 @@ cannot be edited, because a changed spec is a new spec with no lock.
   passed every gate are all that blocks a card, it lists them as
   `acceptable`, by the sha256 of their patches. A lock on such a card names
   exactly those in `accepted`, says `why`, and has every test file in
-  `opened`, whatever the risk. No other lock may name any.
+  `opened`, whatever the risk, unless the rules made it. No other lock may
+  name any.
 - **Only people turn a hand-in down** (issue #344). The problem's owner or a
   locker writes the rejection as themselves, never an agent for them. It names
   a hand-in that the checker marked `verified`, with its task and spec, while

@@ -149,7 +149,7 @@ func TestRenderEarlierFakes(t *testing.T) {
 		t.Errorf("a first version:\n%s", brief)
 	}
 	r.Earlier = []FakePatch{
-		{Name: "one", Kind: problems.FakeStub, Patch: strings.Repeat("1", maxEarlier-10)},
+		{Name: "one", Kind: problems.FakeStub, Patch: strings.Repeat("1", maxFakes-10)},
 		{Name: "two", Kind: problems.FakeOther, Patch: strings.Repeat("2", 11)},
 		{Name: "three", Kind: problems.FakeOther, Patch: strings.Repeat("3", 9) + "\n"},
 	}

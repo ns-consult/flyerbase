@@ -12,7 +12,7 @@ import (
 // hand-in through if one passed every visible gate on it and then failed
 // the hidden tests, or passed those too and a person turned it down or its
 // merge was reverted. That counts against the assistants that attacked the
-// spec and the person who locked it. A record gives numbers alone, never
+// spec and the person who locked it, if one did. A record gives numbers alone, never
 // the spec, the hand-in or its author: a failing verdict stays with its
 // author.
 
@@ -62,8 +62,11 @@ func (d *Desk) escapes(ctx context.Context, b *board, problemID string) (map[str
 }
 
 // lockerRecord is a person's record as a locker of a problem's specs, or
-// nil if they locked none.
+// nil if they locked none. What the problem's rules locked is nobody's.
 func (d *Desk) lockerRecord(ctx context.Context, b *board, person, problemID string) (*Record, error) {
+	if person == "" {
+		return nil, nil
+	}
 	var mine []string
 	for id, by := range b.locked {
 		if slices.Contains(by, person) {
@@ -82,8 +85,8 @@ func (d *Desk) lockerRecord(ctx context.Context, b *board, person, problemID str
 }
 
 // assistantRecords are the records of the lock assistants whose attacks a
-// card ran, on its problem, in the card's order. An assistant attacks a
-// spec once, so a card names each once, and an attack stands for a spec.
+// card ran, on its problem, in the card's order. Each has one, and a spec
+// counts once in it, however often they attacked it.
 func (d *Desk) assistantRecords(ctx context.Context, b *board, as []problems.AssistantCheck, problemID string) ([]AssistantRecord, error) {
 	escaped, err := d.escapes(ctx, b, problemID)
 	if err != nil {
@@ -92,13 +95,16 @@ func (d *Desk) assistantRecords(ctx context.Context, b *board, as []problems.Ass
 	attacked := map[string][]string{} // agent -> the locked specs it attacked
 	for id := range b.locked {
 		for _, a := range b.attacks[id] {
-			agent := str(a.Data, "assistant")
-			attacked[agent] = append(attacked[agent], id)
+			if agent := str(a.Data, "assistant"); !slices.Contains(attacked[agent], id) {
+				attacked[agent] = append(attacked[agent], id)
+			}
 		}
 	}
-	out := make([]AssistantRecord, len(as))
-	for i, a := range as {
-		out[i] = AssistantRecord{Agent: a.Agent, Model: a.Model, Record: record(attacked[a.Agent], escaped)}
+	var out []AssistantRecord
+	for _, a := range as {
+		if !slices.ContainsFunc(out, func(r AssistantRecord) bool { return r.Agent == a.Agent }) {
+			out = append(out, AssistantRecord{Agent: a.Agent, Model: a.Model, Record: record(attacked[a.Agent], escaped)})
+		}
 	}
 	return out, nil
 }

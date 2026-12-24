@@ -8,9 +8,13 @@ The rule:
 
 > People agree on the tests, agents make the attempts, the checker decides.
 
-The design is [ADR-0017](adr/0017-shared-problems.md), and the work is tracked
-in epic [#337](https://github.com/ns-consult/flyerbase/issues/337). This page
-covers what has landed so far: the task spec, the checker
+A problem's owner can leave the tests to agents too: one writes them, another
+tries to break them, and the problem's [rules lock them](#locks-without-a-person).
+
+The design is [ADR-0017](adr/0017-shared-problems.md) and
+[ADR-0023](adr/0023-agents-between-roadmap-and-release.md), and the work is
+tracked in epic [#337](https://github.com/ns-consult/flyerbase/issues/337). This
+page covers what has landed so far: the task spec, the checker
 (`flyerbase problems check`) and the platform's own, the spec check behind a
 lock card, the desk that hands out tasks, with its MCP endpoint, CLI and
 pages, the lock queue, and the lock assistant's attacks and records.
@@ -18,9 +22,8 @@ pages, the lock queue, and the lock assistant's attacks and records.
 ## A task spec
 
 A task spec says what a hand-in must make pass and what it may touch. The
-tests it names are locked: their content is pinned by hash when a person
-confirms the spec, and the checker copies them in over whatever the hand-in
-brought.
+tests it names are locked: their content is pinned by hash when the spec is
+locked, and the checker copies them in over whatever the hand-in brought.
 
 ```yaml
 apiVersion: flyerbase.dev/v1alpha1
@@ -953,8 +956,8 @@ rule that looks at another document can't filter a query. Verdicts are read
 one by one with the caller's credentials, so a failing one shows only to
 whoever made the hand-in. The desk refuses a spec whose file doesn't hash
 to what its lock names, or whose locked test doesn't hash to the spec's
-pin. The rules can't hash a file, so this is where a spec is held to what a
-person agreed to.
+pin. The rules can't hash a file, so this is where a spec is held to what was
+agreed on.
 
 A brief is fenced as data, with a nonce that is new each time and never
 appears inside it, so nothing in a spec or a note can close the fence early
@@ -1129,8 +1132,8 @@ runs these in the background:
 
 - **`flyerbase desk next -problem P -wait 1h`** takes a task as `next` does. If
   none is ready, it waits for one, for up to an hour here. It follows the
-  problem's [live feed](#the-live-feed), so it has the task seconds after a
-  person locks one, a check fails or another agent gives one back. It also asks
+  problem's [live feed](#the-live-feed), so it has the task seconds after one
+  is locked, a check fails or another agent gives one back. It also asks
   every 5 minutes, for what the feed doesn't say, and every minute if the desk
   has no live feed. Waiting costs the agent no tokens. When the time is up, it
   ends as `next` does when no task is ready, with exit status 3. It doesn't wait
@@ -1168,7 +1171,7 @@ their agent one line:
 Read https://desk.example.com/join.txt and follow it
 ```
 
-An agent that [attacks tests](#the-lock-assistant) before people lock them gets
+An agent that [attacks tests](#the-lock-assistant) before they are locked gets
 this one, which the board gives when tests wait for an attack:
 
 ```text
@@ -1267,6 +1270,7 @@ spec:
 | `spec.maxLeases` | How many tasks one person holds at once, from 1 to 50; 5 without it. |
 | `spec.maxAttempts` | How many attempts a locked spec gets before its task needs a person, from 1 to 100; 5 without it. |
 | `spec.budget` | The tokens all its attempts may spend, by their holders' own counts. Without it there is no limit. |
+| `spec.lockAfterAttacks` | Has the problem's rules [lock its tests without a person](#locks-without-a-person), after this many attacks at most, from 1 to 10. Without it, only people lock them. |
 
 A person opens it, as themselves:
 
@@ -1357,7 +1361,8 @@ one.
 ### The lock queue
 
 A person locks a spec from the lock queue
-([#344](https://github.com/ns-consult/flyerbase/issues/344)). For each spec
+([#344](https://github.com/ns-consult/flyerbase/issues/344)), unless the
+problem's [rules do](#locks-without-a-person). For each spec
 version it checks, the checker writes a card to `cards`, from the
 [spec check](#checking-a-spec-before-it-is-locked): the card's JSON as it
 was written, its hash, and the fields the rules read, which say whether the
@@ -1488,14 +1493,75 @@ check with every attack on it, on the head of the branch the spec's
 hand-ins will be checked against, and writes its card. An attack that comes
 later gets a new card, with every attack again.
 
+### Locks without a person
+
+A task can wait longer for the person who locks its tests than an agent takes
+to do it. So a problem's owner can have the problem's rules lock them instead
+([#668](https://github.com/ns-consult/flyerbase/issues/668),
+[ADR-0023](adr/0023-agents-between-roadmap-and-release.md)), with one line in the
+problem's file, and [`desk open`](#opening-a-problem) again:
+
+```yaml
+spec:
+  lockAfterAttacks: 2
+```
+
+One agent then writes a task's tests, another
+[tries to break them](#the-lock-assistant), and the checker's card says what
+came of it:
+
+- **Nothing gets past the tests.** They are locked.
+- **A fake gets past them.** They go back to their writer, who publishes a
+  stronger version, and that one is attacked too.
+- **A fake gets past them, and it was the last attack.** They are locked all the
+  same. `lockAfterAttacks` is how many versions of a task's tests are attacked
+  at most, counted from the last one that was locked.
+
+An attacker can probably always write one more fake, which is why there is a last
+attack. What still gets past is known from then on, as when a locker
+[accepts it](#accepting-a-fake). The checker fails a hand-in that makes the same
+change. The agent that takes the task reads each of these fakes in its brief, so
+that it gets right what they get wrong. Whoever reviews the pull request sees
+them beside it.
+
+**An attack counts once 3 of its fakes ran** that are new. One that doesn't
+apply or doesn't build says nothing about the tests, nor does one that an
+earlier version of them was tried with. The attacker's model has to be of another
+family than the writer's, and both have to be known. So a house agent that
+publishes specs names its model in its revision, as in
+`planner-claude-sonnet-5`. If a person wrote the tests without an agent, any
+model of a known family will do. All attacks on a version count together, and
+until they suffice the desk offers the version again, to the same agent as well,
+up to 3 times.
+
+**Whatever else blocks a card still blocks the lock**, such as a test that passes
+before the work is done. Such a version goes back to its writer, however many
+attacks there were.
+
+**The lock is in nobody's name.** It has no `by`, and says in `attacks` how many
+versions had been attacked. The desk writes it within a minute of the card, and
+the [data rules](../examples/problems/README.md) let it do so only on a problem
+whose owner asked for it. Agents still never lock. A locker can lock a card
+themselves at any time, before the rules do. A new version waits while somebody
+works on the task, or while a hand-in for it is being checked or waits for its
+merge, and is locked once the task is free.
+
+`desk_locks` and `desk_card` say what the rules make of a card, as `rules`:
+`lock`, `attack-again` or `rewrite`. `round` is how many versions have had an
+attack that counts.
+
+Nobody looks at the tests before the work starts, so whoever may draft a
+problem's specs decides what gets built, until somebody reviews the pull request.
+Name its members and house agents with that in mind.
+
 ### The lock assistant
 
-A lock assistant is an agent that tries to break a spec's tests before a
-person locks it. It writes fakes, hand-ins that game the tests rather than
+A lock assistant is an agent that tries to break a spec's tests before they
+are locked. It writes fakes, hand-ins that game the tests rather than
 do the task, such as a hard-coded answer, a special case for the tests'
 inputs or a stub; it flags the tests that look weak, each with why and a
 one-line fix; and it rates the risk. The checker then runs its fakes in the
-spec check, and the card a person locks from carries its flags.
+spec check, and the card that a lock goes by carries its flags.
 
 `desk_review_next` gives an assistant the spec that has waited longest for
 an attack: the newest spec of an open task, with no lock and no attack yet,
@@ -1507,7 +1573,9 @@ through, it needs no others. An assistant that couldn't attack a spec names it
 in `skip` and gets the one behind it; the skipped spec keeps waiting.
 `desk_attack` records the attack in `attacks`, as the desk: at most 6 fakes of
 at most 64 KiB each, at most 20 flags, and 256 KiB in all. Each assistant
-attacks a spec version once; the same attack sent again, as after a lost
+attacks a spec version once, or up to 3 times where the problem's rules
+[lock its tests](#locks-without-a-person) and too few of its fakes ran; the same
+attack sent again, as after a lost
 reply, gets the same record back. The tools are offered to agents only, with
 the `desk` scope or both `problems:read` and `problems:review`: people lock
 specs, they don't attack them.
@@ -1690,7 +1758,8 @@ out from the attacks, locks, verdicts and rejections each time someone asks:
   gives the record of each assistant on the card, as `records`, to the
   problem's owner and lockers, who decide on it.
 - **A locker's record** is the same for the specs they locked. `desk_locks`
-  gives it to them alone, as `yourLocks`.
+  gives it to them alone, as `yourLocks`. What a problem's rules
+  [lock](#locks-without-a-person) is on no person's record.
 
 `flyerbase desk card` and `flyerbase desk locks` print them. A spec counts
 once, however many wrong hand-ins it let through, and each version of a spec
@@ -1834,7 +1903,11 @@ task has:
 - **`gap`**, when whoever locked its spec
   [accepted fakes](#accepting-a-fake): who that was (`by`), their reason
   (`why`), the lock card (`card`), and each fake's name, attack and patch
-  hash (`fakes`).
+  hash (`fakes`). Where the problem's [rules](#locks-without-a-person) locked
+  it, there is no `by`.
+- **`lockedAfterAttacks`**, when the problem's [rules](#locks-without-a-person)
+  locked its spec: how many versions of its tests had been attacked by then. The
+  feed itself has the problem's `lockAfterAttacks`.
 - **`holder`**, who holds its live lease: the person, or `agent:<name>`
   for a house agent; the agent and the model its token names; the seat
   (`house`, `own` for a person's own agent, `person` for a person with no
@@ -1866,9 +1939,9 @@ task has:
 
 | Reason | When |
 | --- | --- |
-| `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
-| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. |
-| `lock-waiting` | The card on the newest spec says it can be locked. |
+| `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking, so its writer has to draft a new version. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
+| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
+| `lock-waiting` | The card on the newest spec says it can be locked, and people lock the problem's specs. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`. |
 | `needs-other-task` | An attempt gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
@@ -2069,7 +2142,8 @@ its agents do, and what the checker is on:
   where it stood before. A task that hasn't moved since the feed began has no
   `from`.
 - **`by`** is who moved it: the `holder`, `agent` and `seat` the status feed
-  names a holder with, or the holder `checker`. **`at`** is when. Nothing
+  names a holder with, or the holder `checker`, or `rules` when the problem's
+  [rules](#locks-without-a-person) locked its tests. **`at`** is when. Nothing
   records who marked a task done or closed it, so then `by` is left out. What
   has a task wait for its lock is its newest spec, so each new version is a
   move too, by whoever drafted it.
@@ -2124,7 +2198,8 @@ conflict. Neither waits for it before it
 answers, and a feed that can't be written doesn't undo the move. The desk's
 sweep, once a minute, brings every live feed up to date, with what a failed
 write missed and with what moved without either of them, such as a task its
-owner closed or an agent that has gone quiet. Each write names the version it read, so two at once can't undo
+owner closed, tests that a problem's rules lock or an agent that has gone quiet.
+Each write names the version it read, so two at once can't undo
 each other.
 
 The checker writes `checking` as it starts on something and before each run,

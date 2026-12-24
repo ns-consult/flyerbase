@@ -10,8 +10,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -281,18 +282,21 @@ func TestJoinTxt(t *testing.T) {
 // leases and brings the live feeds up to date. A try that fails doesn't end
 // it, and neither does it keep the other from its turn.
 func TestSweep(t *testing.T) {
-	var leases, problems atomic.Int32
+	// A sweep asks for the leases that lapsed, for the problems whose rules lock
+	// specs, and for the problems that have a live feed.
+	each := []string{"leases", "problems", "problems"}
+	var (
+		mu    sync.Mutex
+		asked []string
+	)
 	data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q struct{ Collection string }
 		_ = json.NewDecoder(r.Body).Decode(&q)
-		var n int32
-		switch q.Collection {
-		case "leases":
-			n = leases.Add(1)
-		case "problems":
-			n = problems.Add(1)
-		}
-		if n == 1 {
+		mu.Lock()
+		asked = append(asked, q.Collection)
+		n := len(asked)
+		mu.Unlock()
+		if n <= len(each) {
 			http.Error(w, "not now", http.StatusServiceUnavailable)
 			return
 		}
@@ -302,15 +306,20 @@ func TestSweep(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { sweep(ctx, &desk.Desk{Data: desk.Client{URL: data.URL}}, 10*time.Millisecond); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for leases.Load() < 3 || problems.Load() < 3 {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d sweeps of leases and %d of live feeds in 5s", leases.Load(), problems.Load())
-		}
+	got := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(asked)
+	}
+	want := slices.Repeat(each, 3)
+	for deadline := time.Now().Add(5 * time.Second); len(got()) < len(want) && time.Now().Before(deadline); {
 		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
 	<-done
+	if g := got(); len(g) < len(want) || !slices.Equal(g[:len(want)], want) {
+		t.Fatalf("in 5s the sweeps asked for %q, want at least %q", g, want)
+	}
 }
 
 // What the desk does shows in the problem's live feed by itself, with no
