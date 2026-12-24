@@ -49,9 +49,9 @@ jobs:
       - name: Install Hugo, Dart Sass and lychee
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -sSL "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin" hugo
-          curl -sSL "https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz" | tar -xz -C "$RUNNER_TEMP"
-          curl -sSL "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$RUNNER_TEMP/bin"
+          ../hack/fetch-tar.sh "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.tar.gz" "$RUNNER_TEMP/bin" hugo
+          ../hack/fetch-tar.sh "https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz" "$RUNNER_TEMP"
+          ../hack/fetch-tar.sh "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-x86_64-unknown-linux-gnu.tar.gz" "$RUNNER_TEMP/bin"
           find "$RUNNER_TEMP/bin" -name lychee -type f -exec mv {} "$RUNNER_TEMP/bin/lychee" \; 2>/dev/null || true
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/dart-sass" >> "$GITHUB_PATH"
