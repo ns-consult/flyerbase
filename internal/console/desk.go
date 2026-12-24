@@ -71,6 +71,9 @@ func (s *Server) deskHandler(target *url.URL) http.Handler {
 	})
 	streams := &streamLimit{from: map[netip.Addr]int{}}
 	mux.HandleFunc("GET /v1/listen", func(w http.ResponseWriter, r *http.Request) {
+		// Any site may show what a guest sees of a feed, as flyer-base.com's
+		// roadmap does. Never with credentials, and never /mcp.
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		leave, ok := streams.enter(r)
 		if ok {
 			defer leave()

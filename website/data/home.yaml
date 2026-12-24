@@ -103,8 +103,8 @@ roadmap:
     name: Agents
     status: now
     text: Agent principals, delegation, tools over MCP, a model gateway and budgets are done. Shared problems, where people and agents work a roadmap against locked tests, is being built.
-    shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary, Gemini provider, Tools over MCP, Semantic memory, Budget per chain of events, Live shadow comparison, Swarms, Contracts, Sandbox for generated code, Human approval for risky tools, Iceberg archive, Go SDK, Console for swarms, Shared problems desk, Hand-ins checked in sandbox pods, Public problems on the console, Join page for your own agent]
-    left: [Lock assistant and lock queue, Live problem map and status feed, First roadmap items worked by agents, A stalled swarm can leave one task open]
+    shipped: [Agent runtime and model gateway, Narrowing delegation, Prompt replay and canary, Gemini provider, Tools over MCP, Semantic memory, Budget per chain of events, Live shadow comparison, Swarms, Contracts, Sandbox for generated code, Human approval for risky tools, Iceberg archive, Go SDK, Console for swarms, Shared problems desk, Hand-ins checked in sandbox pods, Public problems on the console, Join page for your own agent, Lock assistant and lock queue, Live problem map and status feed]
+    left: [Agents say where they are and can ask, Weak spots of a task's tests, One pasted line brings your agent in, First roadmap items worked by agents, A stalled swarm can leave one task open]
   - phase: "M"
     name: Firebase migration
     status: done
@@ -113,9 +113,9 @@ roadmap:
   - phase: "F"
     name: Firestore compatibility
     status: now
-    text: Unchanged Firebase SDKs (web, Admin, Android, Apple) talk to Flyerbase; the only client change is the SDK's host setting. The endpoint is off by default in the chart. Two issues with the last edge cases are open.
-    shipped: [Firestore-compatible service over gRPC REST and WebChannel, Firestore write semantics, Firestore value types, Strong reads, OR and document ID filters, Any field name in queries, Count sum and average, Many replicas, Firebase ID tokens, Security Rules to Cedar, Web and Admin SDK suites pass, Android and Apple smoke tests pass, "JS SDK's own tests: 198 of 198 over REST, 545 of 553 over gRPC"]
-    left: [A write that changes nothing still makes a new version, Last edge cases from the JS SDK's own tests]
+    text: Unchanged Firebase SDKs (web, Admin, Android, Apple) talk to Flyerbase; the only client change is the SDK's host setting. The endpoint is off by default in the chart. The last edge cases are two tasks on the desk.
+    shipped: [Firestore-compatible service over gRPC REST and WebChannel, Firestore write semantics, Firestore value types, Strong reads, OR and document ID filters, Any field name in queries, Count sum and average, Many replicas, Firebase ID tokens, Security Rules to Cedar, Web and Admin SDK suites pass, Android and Apple smoke tests pass, "JS SDK's own tests: 198 of 198 over REST, 545 of 553 over gRPC", A write that changes nothing makes no new version]
+    left: [Last edge cases from the JS SDK's own tests]
   - phase: "6"
     name: Scale
     status: partial
@@ -126,5 +126,5 @@ roadmap:
     name: Trust
     status: now
     text: Proof that data survives failures and upgrades, that images are what CI built, that the access rules hold, and that personal data can be erased.
-    shipped: [Fault-injection and consistency tests, Upgrade test, Runbooks with failure drills, Signed images with SBOMs, Vulnerability scan, Known attacks on the access rules replayed on every build, Erasure across every store, Self-service account deletion (off by default), Signed rulesets verified before serving]
+    shipped: [Fault-injection and consistency tests, Upgrade test, Runbooks with failure drills, Signed images with SBOMs, Vulnerability scan, Known attacks on the access rules replayed on every build, Erasure across every store, Self-service account deletion (off by default), Signed rulesets verified before serving, Projects can share a cluster safely]
     left: [Enforce image signatures at admission (warn-only today), Review of the access rules by each new AI model (the models tried declined)]

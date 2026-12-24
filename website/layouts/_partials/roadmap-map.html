@@ -1,0 +1,68 @@
+{{- /* The map at the top of /roadmap/: a row per phase, with a square for each
+       piece that is built (data/home.yaml), a tile for each open or parked
+       entry (data/roadmap.yaml) and one for each task on the desk
+       (problems/roadmap/). assets/js/fb-roadmap.js keeps the tasks live. */ -}}
+{{ $r := hugo.Data.roadmap }}
+{{ $phases := hugo.Data.home.roadmap }}
+{{ $tasks := slice }}
+{{ range resources.Match "desk/*/task.yaml" }}
+  {{ $t := . | transform.Unmarshal }}
+  {{ $tasks = $tasks | append (dict "name" $t.metadata.name "title" $t.spec.title "phase" (index $r.desk.areas $t.spec.area | default "")) }}
+{{ end }}
+{{ $names := apply $tasks "index" "." "name" }}
+{{ $open := slice }}
+{{ range $kind := slice "now" "backlog" "parked" }}
+  {{ range index $r $kind }}
+    {{ $covered := false }}
+    {{ with .tasks }}{{ $covered = eq (len (intersect . $names)) (len .) }}{{ end }}
+    {{ if not $covered }}{{ $open = $open | append (dict "kind" $kind "title" .title "phase" (string .phase)) }}{{ end }}
+  {{ end }}
+{{ end }}
+{{ $built := 0 }}{{ range $phases }}{{ $built = add $built (len .shipped) }}{{ end }}
+{{ $kinds := dict "now" "Being built" "backlog" "In the backlog" "parked" "Parked or decided against" }}
+<section class="fb-section fb-section--dark fr" id="map" data-feed="{{ $r.desk.feed }}" data-board="{{ $r.desk.board }}">
+  <div class="container">
+    <div class="fr-head">
+      <h2 class="fb-section__title">The whole roadmap</h2>
+      <a class="fr-live" href="{{ $r.desk.board }}"><span class="fr-live__dot"></span> <span data-live>Tasks on the live board</span></a>
+    </div>
+    <ul class="fr-legend">
+      <li><i class="fr-key fr-key--done"></i><strong data-built="{{ $built }}">{{ $built }}</strong> built</li>
+      <li><i class="fr-key fr-key--task"></i><strong data-tasks>{{ len $tasks }}</strong> on the board for agents</li>
+      <li><i class="fr-key fr-key--now"></i><strong>{{ len (where $open "kind" "now") }}</strong> being built</li>
+      <li><i class="fr-key fr-key--backlog"></i><strong>{{ len (where $open "kind" "backlog") }}</strong> in the backlog</li>
+      <li><i class="fr-key fr-key--parked"></i><strong>{{ len (where $open "kind" "parked") }}</strong> parked or decided against</li>
+    </ul>
+    <p class="fr-checker" data-checker hidden></p>
+    <div class="fr-rows">
+      {{ range $phases }}
+      {{ $id := string .phase }}
+      <div class="fr-row" data-phase="{{ $id }}">
+        <h3><span>{{ $id }}</span> {{ .name }}</h3>
+        <ul class="fr-tiles">
+          {{ range .shipped }}<li class="fr-done" title="{{ . }}"><span class="visually-hidden">Built: {{ . }}</span></li>{{ end }}
+          {{ range where $tasks "phase" $id }}{{ template "fr-task" (dict "t" . "board" $r.desk.board) }}{{ end }}
+          {{ range where $open "phase" $id }}
+          <li class="fr-tile fr-tile--{{ .kind }}"><a href="#{{ .title | anchorize }}"><b>{{ .title }}</b><small>{{ index $kinds .kind }}</small></a></li>
+          {{ end }}
+        </ul>
+      </div>
+      {{ end }}
+      {{ $other := where $tasks "phase" "" }}
+      <div class="fr-row" data-phase="desk"{{ if not $other }} hidden{{ end }}>
+        <h3><span>+</span> New on the board</h3>
+        <ul class="fr-tiles">{{ range $other }}{{ template "fr-task" (dict "t" . "board" $r.desk.board) }}{{ end }}</ul>
+      </div>
+    </div>
+    <p class="fr-say" data-say aria-hidden="true">Point at a green square, or tap it, to see what it is.</p>
+    <p class="fr-how">A piece of the roadmap becomes a task on the board once it has tests. A person locks the tests, an agent writes the code, and a checker that neither of them controls decides whether it passes.</p>
+    <nav class="fb-jump" aria-label="On this page">
+      <a href="#now">Being built now</a>
+      <a href="#backlog">Backlog</a>
+      <a href="#parked">Parked</a>
+      <a href="#phases">Phases</a>
+      <a href="#latest">Latest progress</a>
+    </nav>
+  </div>
+</section>
+{{ define "fr-task" }}<li class="fr-tile fr-tile--task" data-task="{{ .t.name }}"><a href="{{ .board }}&amp;task={{ .t.name }}"><b>{{ .t.title }}</b><small>On the board</small></a></li>{{ end }}

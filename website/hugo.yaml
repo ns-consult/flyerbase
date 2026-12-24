@@ -32,6 +32,10 @@ module:
     - source: ../docs/assets
       target: static/docs-assets
       files: ["*.png", "*.svg", "*.jpg"]
+    # The roadmap's tasks on the desk, for the map on /roadmap/.
+    - source: ../problems/roadmap
+      target: assets/desk
+      files: ["*/task.yaml"]
 
 markup:
   goldmark:

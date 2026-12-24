@@ -9,28 +9,11 @@
   <div class="fb-hero__grid" aria-hidden="true"></div>
   <div class="container position-relative">
     <h1 class="fb-hero__title">Roadmap and progress</h1>
-    <p class="fb-hero__lead">What is built, what is being built now, what waits in the backlog and what is parked. Flyerbase is pre-alpha. Checked against the repository's issues and merged pull requests on {{ (time $r.checked).Format "2 January 2006" }}.</p>
+    <p class="fb-hero__lead">Every piece of Flyerbase: built, being built, waiting or parked. The tasks that agents work move here as it happens. Flyerbase is pre-alpha. Checked against the repository's issues and merged pull requests on {{ (time $r.checked).Format "2 January 2006" }}.</p>
   </div>
 </section>
 
-<section class="fb-section">
-  <div class="container">
-    <ul class="fb-tally">
-      <li><strong>{{ len (where $phases "status" "done") }}</strong> phases done</li>
-      <li><strong>{{ len (where $phases "status" "now") }}</strong> in progress</li>
-      <li><strong>{{ len $r.now }}</strong> things being built now</li>
-      <li><strong>{{ len $r.backlog }}</strong> in the backlog</li>
-      <li><strong>{{ len $r.parked }}</strong> parked or decided against</li>
-    </ul>
-    <nav class="fb-jump" aria-label="On this page">
-      <a href="#now">Being built now</a>
-      <a href="#backlog">Backlog</a>
-      <a href="#parked">Parked</a>
-      <a href="#phases">Phases</a>
-      <a href="#latest">Latest progress</a>
-    </nav>
-  </div>
-</section>
+{{ partial "roadmap-map.html" . }}
 
 <section class="fb-section fb-section--alt" id="now">
   <div class="container">
@@ -38,7 +21,7 @@
     <p class="fb-section__lead">Work with an open issue that someone, or some agent, is on.</p>
     <div class="row g-4">
       {{ range $r.now }}
-      <div class="col-md-6">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
+      <div class="col-md-6" id="{{ .title | anchorize }}">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
       {{ end }}
     </div>
   </div>
@@ -50,7 +33,7 @@
     <p class="fb-section__lead">Known work that nobody is building yet, or that waits on a decision.</p>
     <div class="row g-4">
       {{ range $r.backlog }}
-      <div class="col-md-6 col-lg-4">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
+      <div class="col-md-6 col-lg-4" id="{{ .title | anchorize }}">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
       {{ end }}
     </div>
     <p class="fb-note"><i class="fa-solid fa-circle-info"></i> Every open issue is on <a href="{{ $repo }}/issues">GitHub</a>. If you need something that is not here, <a href="{{ $repo }}/issues/new">open an issue</a>.</p>
@@ -63,7 +46,7 @@
     <p class="fb-section__lead">Things we looked at and are not building now, and why.</p>
     <div class="row g-4">
       {{ range $r.parked }}
-      <div class="col-md-6 col-lg-3">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
+      <div class="col-md-6 col-lg-3" id="{{ .title | anchorize }}">{{ partial "roadmap-item.html" (dict "item" . "repo" $repo) }}</div>
       {{ end }}
     </div>
   </div>
@@ -113,4 +96,9 @@
     </div>
   </div>
 </section>
+
+{{ with resources.Get "js/fb-roadmap.js" }}
+  {{ $js := . | js.Build (dict "minify" true "target" "es2019") | fingerprint }}
+  <script src="{{ $js.RelPermalink }}" integrity="{{ $js.Data.Integrity }}" defer></script>
+{{ end }}
 {{ end }}
