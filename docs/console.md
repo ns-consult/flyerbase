@@ -290,7 +290,7 @@ No agent starts an item before a person locks its tests, so the card says who
 is next: a person, when tests are ready to lock, or, before that, an agent
 that tries to cheat the tests and then the spec check. "Needs you" lists tests
 ready to lock, items that need a person (those that need the same thing in one
-entry), and a lock assistant that isn't running while new tests
+entry, with a button that copies what to tell an agent if that is the fix), and a lock assistant that isn't running while new tests
 wait for it. Tests that their card blocks aren't listed there, since a new
 version is the planner's to draft; the problem's card counts them. The cards
 read the desk again every 20 seconds, with the owner's token when they are

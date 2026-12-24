@@ -190,6 +190,8 @@ tr:last-child td { border-bottom: 0; }
 .need.k-run .glyph { background: #66708514; color: var(--muted); }
 .need .body { display: flex; flex-direction: column; gap: 3px; line-height: 1.45; }
 .need .body b { font-size: 15px; }
+.need .tell { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.need .tell code { font-size: 12.5px; background: #f2f4f7; border-radius: 6px; padding: 6px 10px; overflow-wrap: anywhere; min-width: 0; }
 .need .muted { font-size: 12px; }
 a.btn { display: inline-block; text-decoration: none; }
 @keyframes enter { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
