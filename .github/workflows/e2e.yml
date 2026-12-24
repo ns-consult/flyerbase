@@ -21,6 +21,7 @@ on:
       - deploy/functions/**
       - deploy/crds/**
       - hack/e2e*
+      - hack/operator-ready.sh
       - hack/e2e/**
       - hack/demo*
       - hack/demo/**

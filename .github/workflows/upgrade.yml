@@ -25,6 +25,7 @@ on:
       - internal/realtime/**
       - hack/rollprobe/**
       - hack/upgrade.sh
+      - hack/operator-ready.sh
       - hack/minimal.sh
       - hack/drills.sh
       - hack/dev-up.sh

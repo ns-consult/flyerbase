@@ -46,6 +46,7 @@ kubectl -n $NS create secret generic auth-keys --from-file=key.pem="$OUT/signing
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n $NS create configmap rules --from-file="$ROOT/examples/flyer-triage/rules" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+"$ROOT/hack/operator-ready.sh" $NS
 START=$(date +%s)
 helm upgrade --install $RELEASE "$ROOT/deploy/charts/flyerbase-env" -n $NS \
   -f "$ROOT/deploy/charts/flyerbase-env/values-minimal.yaml" \

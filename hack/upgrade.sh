@@ -58,24 +58,10 @@ install() {
   local src=$1 tag=$2
   kubectl -n $NS create configmap e2e-rules --from-file="$src/examples/flyer-triage/rules" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  "$ROOT/hack/operator-ready.sh" $NS
   helm upgrade --install $RELEASE "$src/deploy/charts/flyerbase-env" -n $NS \
     -f "$src/hack/e2e/values.yaml" --set images.tag="$tag" \
     --set auth.keysSecret=upgrade-keys "${OFF[@]}" --wait --timeout 10m
-}
-
-# operator_ready waits until the CloudNativePG webhook answers. Loading a
-# second set of images into four nodes can keep the API server busy for long
-# enough that the operators lose their leader leases and restart, and helm
-# fails at once when the webhook refuses its connection. A server-side dry
-# run goes through the webhook and changes nothing.
-operator_ready() {
-  local err
-  for _ in $(seq 1 60); do
-    err=$(kubectl -n $NS annotate cluster.postgresql.cnpg.io --all --overwrite \
-      flyerbase.dev/webhook-probe="$(date +%s)" --dry-run=server 2>&1 >/dev/null) && return
-    sleep 2
-  done
-  fail "the CloudNativePG webhook did not answer within 2 minutes: $err"
 }
 
 PIDS=()
@@ -176,7 +162,6 @@ unforward
 log "build this checkout"
 build "$ROOT" to
 
-operator_ready
 log "upgrade to ${TO_SHA:0:12}"
 install "$ROOT" to
 # Every deployment must run the new images, not just report ready.

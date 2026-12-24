@@ -92,6 +92,7 @@ fi
 
 say "install the demo on top of the e2e release"
 kubectl -n $NS create serviceaccount demo-admin --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+"$ROOT/hack/operator-ready.sh" $NS
 # The e2e run leaves hibernation on, so flyerbase-hibernate may own the
 # Cluster's cnpg.io/hibernation annotation; turning it off takes it back.
 helm upgrade --install demo-dev "$ROOT/deploy/charts/flyerbase-env" -n $NS --force-conflicts \
