@@ -21,13 +21,14 @@ const (
 	MaxRuns     = 10
 )
 
-// Kinds of finding on a lock card. The first six block the lock; the rest
+// Kinds of finding on a lock card. The first seven block the lock; the rest
 // are for the person confirming it to weigh.
 const (
 	FindNoSuchTest     = "no-such-test"
 	FindPassesOnBase   = "passes-on-base"
 	FindFlaky          = "flaky"
 	FindBaseFails      = "base-fails"
+	FindChangesFiles   = "changes-files"
 	FindFakePasses     = "fake-passes"
 	FindSameFamily     = "same-family"
 	FindSkipsOnBase    = "skips-on-base"
@@ -196,10 +197,11 @@ type Finding struct {
 // checkout of the base and no hand-in, each must-pass test has to exist
 // and not pass, and every test has to give the same result in each run;
 // every other test has to pass, unless it can't build or run without the
-// change the task asks for. Each fake, the lock assistant's included, goes
-// through the whole checker and has to fail it. The card also maps the
-// brief's clauses to tests, rates the risk of the allowed paths and
-// carries the assistant's flags.
+// change the task asks for; and the runs may change no file of the
+// checkout. Each fake, the lock assistant's included, goes through the
+// whole checker and has to fail it. The card also maps the brief's clauses
+// to tests, rates the risk of the allowed paths and carries the assistant's
+// flags.
 //
 // An error means the checks couldn't run: a bad spec, an unknown commit,
 // no git or go. A spec that fails them gets a card with Lockable false.
@@ -302,6 +304,10 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	if err := writeLocked(work, in.Spec, locked); err != nil {
 		return nil, err
 	}
+	before, err := c.readTree(ctx, work, in.Spec.lockedPaths()...)
+	if err != nil {
+		return nil, err
+	}
 	b := baseRuns{spec: in.Spec, locked: map[string]bool{}}
 	for range runs {
 		o, err := c.goTest(ctx, in.Spec, work, tmp, genv)
@@ -318,6 +324,11 @@ func (c Checker) SpecBase(ctx context.Context, in SpecInput) (*Card, error) {
 	var findings []Finding
 	card.Tests, findings = b.mustPass()
 	findings = append(findings, b.others()...)
+	if changed := before.changed(work); len(changed) > 0 {
+		findings = append(findings, Finding{Kind: FindChangesFiles, Blocks: true, Subject: listSome(changed, maxNoted),
+			Detail: fmt.Sprintf("The tests changed %s when they ran on the base. A hand-in fails if a file of the repository changes while its tests run, so none could pass.", listSome(changed, maxNoted)),
+			Fix:    "Have the tests write to t.TempDir(), or leave out the package that changes them."})
+	}
 	var more []Finding
 	card.Clauses, more = mapClauses(s.Brief.DoneWhen, card.Tests)
 	findings = append(findings, more...)

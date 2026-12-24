@@ -86,12 +86,19 @@ func validHoldout() Holdout {
 // and loads it.
 func writeHoldout(t *testing.T, h Holdout) LoadedHoldout {
 	t.Helper()
+	return writeHoldoutFiles(t, h, map[string]string{"hidden/add_test.go": hiddenAdd})
+}
+
+// writeHoldoutFiles is writeHoldout for other hidden files.
+func writeHoldoutFiles(t *testing.T, h Holdout, hidden map[string]string) LoadedHoldout {
+	t.Helper()
 	dir := t.TempDir()
 	b, err := yaml.Marshal(h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFiles(t, dir, map[string]string{"holdout.yaml": string(b), "hidden/add_test.go": hiddenAdd})
+	writeFiles(t, dir, map[string]string{"holdout.yaml": string(b)})
+	writeFiles(t, dir, hidden)
 	l, err := LoadHoldout(filepath.Join(dir, "holdout.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +204,21 @@ func TestCheckHoldout(t *testing.T) {
 	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": exiting})), Holdout: &h})
 	if r := v.HoldoutReport(); v.Passed || !gate(t, v, GateKeepPassing).Passed || r == nil || r.Passed || r.Tests[0].Result != "missing" {
 		t.Fatalf("a hand-in that exits in the hidden run: %+v %+v", v.Gates, r)
+	}
+
+	// Nor does one pass that changes a file in the hidden run, such as what
+	// the hidden tests compare with. Only the report names the file.
+	editing := strings.Replace(fixedCalc, "package calc\n", "package calc\n\nimport \"os\"\n", 1) + `
+func init() {
+	if _, err := os.Stat("hidden_test.go"); err == nil {
+		_ = os.WriteFile("hidden_test.go", nil, 0o644)
+	}
+}
+`
+	v = f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": editing})), Holdout: &h})
+	if r := v.HoldoutReport(); v.Passed || !gate(t, v, GateKeepPassing).Passed || gate(t, v, GateHoldout).Detail != holdoutFailed ||
+		r == nil || r.Passed || r.Tests[0].Result != "pass" || r.Detail != "the run changed calc/hidden_test.go" {
+		t.Fatalf("a hand-in that edits a hidden file: %+v %+v", v.Gates, r)
 	}
 
 	// A hand-in that fails another gate doesn't spend a hidden run.

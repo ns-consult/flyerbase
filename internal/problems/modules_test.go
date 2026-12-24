@@ -3,12 +3,11 @@ package problems
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"sigs.k8s.io/yaml"
 )
 
 // nowhere is a module no module cache has, and goSumNowhere the go.sum
@@ -74,16 +73,7 @@ func extraHoldout(t *testing.T, f *fixture) (Loaded, LoadedHoldout, string) {
 	h := validHoldout()
 	h.Spec.Files = []LockedFile{{Path: "extra/hidden_test.go", Source: "hidden/extra_test.go", SHA256: sum(hidden)}}
 	h.Spec.Tests = []PackageTests{{Package: "./extra", Tests: []string{"TestExtra"}}}
-	dir := t.TempDir()
-	b, err := yaml.Marshal(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFiles(t, dir, map[string]string{"holdout.yaml": string(b), "hidden/extra_test.go": hidden})
-	lh, err := LoadHoldout(filepath.Join(dir, "holdout.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	lh := writeHoldoutFiles(t, h, map[string]string{"hidden/extra_test.go": hidden})
 	task := fixtureTask()
 	task.Spec.Tests.KeepPassing = []string{"./calc"}
 	task.Spec.Tests.Holdout = lh.SHA256
@@ -134,33 +124,49 @@ func TestBaseLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A package the base doesn't have is the hand-in's to add.
-	if err := c.baseLoads(ctx, work, tmp, genv, []string{"./calc", "./fresh", "./..."}); err != nil {
-		t.Fatalf("a package to add: %v", err)
+	// A package the base doesn't have is the hand-in's to add. Of the others,
+	// it lists those with test files, but none that they only import.
+	writeFiles(t, work, map[string]string{"report/calc.go": "package report\n\nimport _ \"example.com/fixture/calc\"\n", "bare/bare.go": "package bare\n"})
+	for _, c2 := range []struct{ pkgs, named, want []string }{
+		{[]string{"./calc", "./fresh", "./..."}, []string{"./calc", "./fresh"}, []string{"example.com/fixture/calc"}},
+		{[]string{"./calc", "./fresh", "./..."}, []string{"./..."}, []string{"example.com/fixture/calc", "example.com/fixture/report"}},
+		{[]string{"./report"}, []string{"./report"}, []string{"example.com/fixture/report"}},
+	} {
+		tested, err := c.baseLoads(ctx, work, tmp, genv, c2.pkgs)
+		if got := tested.named(c2.named); err != nil || !slices.Equal(got, c2.want) {
+			t.Fatalf("%v of %v: %v, %v, want %v", c2.named, c2.pkgs, got, err, c2.want)
+		}
 	}
 	// No go.mod at all is not the environment's fault.
-	if err := c.baseLoads(ctx, filepath.Join(work, "calc"), tmp, genv, []string{"."}); err == nil ||
+	if _, err := c.baseLoads(ctx, filepath.Join(work, "calc"), tmp, genv, []string{"."}); err == nil ||
 		errors.Is(err, ErrEnvironment) || !strings.Contains(err.Error(), "no go.mod") {
 		t.Fatalf("no go.mod: %v", err)
 	}
 }
 
-func TestMissingModules(t *testing.T) {
+func TestReadPackages(t *testing.T) {
 	out := `{"ImportPath": "example.com/b/x", "Error": {"Err": "` + moduleMissing + `"}}
-{"ImportPath": "example.com/fixture/calc", "DepsErrors": [{"Err": "` + moduleMissing + `"}]}
+{"ImportPath": "example.com/dep", "TestGoFiles": ["dep_test.go"]}
+{"ImportPath": "example.com/fixture/report", "Match": ["./..."], "XTestGoFiles": ["report_test.go"]}
+{"ImportPath": "example.com/fixture/calc", "Match": ["./calc", "./..."], "TestGoFiles": ["calc_test.go"], "DepsErrors": [{"Err": "` + moduleMissing + `"}]}
+{"ImportPath": "example.com/fixture/calc [example.com/fixture/calc.test]", "Match": ["./calc"], "ForTest": "example.com/fixture/calc", "TestGoFiles": ["calc_test.go"]}
+{"ImportPath": "example.com/fixture/calc.test", "Match": ["./calc"]}
 {"ImportPath": "./fresh", "Error": {"Err": "stat /w/fresh: directory not found"}}
 {"ImportPath": "example.com/a/y", "Error": {"Err": "` + moduleMissing + `"}}
 {"ImportPath": "example.com/b/x", "Error": {"Err": "` + moduleMissing + `"}}
-{"ImportPath": "example.com/fixture/report"}
+{"ImportPath": "example.com/fixture/bare", "Match": ["./..."]}
 `
-	got, err := missingModules([]byte(out))
-	if err != nil || !slices.Equal(got, []string{"example.com/a/y", "example.com/b/x"}) {
-		t.Fatalf("%q, %v", got, err)
+	missing, tested, err := readPackages([]byte(out))
+	if err != nil || !slices.Equal(missing, []string{"example.com/a/y", "example.com/b/x"}) {
+		t.Errorf("missing %q, %v", missing, err)
 	}
-	if got, err := missingModules(nil); err != nil || got != nil {
-		t.Errorf("no output: %q, %v", got, err)
+	if want := (testedPackages{"example.com/fixture/calc": {"./calc", "./..."}, "example.com/fixture/report": {"./..."}}); !maps.EqualFunc(tested, want, slices.Equal) {
+		t.Errorf("tested %v, want %v", tested, want)
 	}
-	if _, err := missingModules([]byte(`{"ImportPath": `)); err == nil {
+	if missing, tested, err := readPackages(nil); err != nil || missing != nil || len(tested) != 0 {
+		t.Errorf("no output: %q, %v, %v", missing, tested, err)
+	}
+	if _, _, err := readPackages([]byte(`{"ImportPath": `)); err == nil {
 		t.Error("cut-off output")
 	}
 }

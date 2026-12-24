@@ -456,6 +456,28 @@ func TestSpecCheckSteps(t *testing.T) {
 	}
 }
 
+// Tests that change files of the repository as they run block the lock too,
+// since every hand-in would fail for it. New files don't matter.
+func TestSpecCheckChangesFiles(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, mappedTask(), nil)
+	writes := func(name string) {
+		writeFiles(t, f.repo, map[string]string{"report/writes_test.go": "package report\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestWrites(t *testing.T) {\n\tif err := os.WriteFile(\"" +
+			name + "\", []byte(\"written\"), 0o644); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"})
+		git(t, f.repo, "add", "-A")
+		git(t, f.repo, "commit", "-q", "-m", "a test that writes "+name)
+	}
+	writes("out.txt")
+	if card := f.specCheck(SpecInput{Runs: 2}); !card.Lockable {
+		t.Fatalf("a new file: findings %v", kinds(card))
+	}
+	writes("../README.md")
+	card := f.specCheck(SpecInput{Runs: 2})
+	if card.Lockable || !slices.Contains(kinds(card), "changes-files! README.md") {
+		t.Fatalf("findings %v", kinds(card))
+	}
+}
+
 func TestSpecCheckRuns(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, mappedTask(), nil)

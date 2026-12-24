@@ -432,6 +432,128 @@ func TestCheckKeepPassing(t *testing.T) {
 	})
 }
 
+// A package that has tests on the base stays one of the tested ones: a
+// hand-in can't change its test files, and can't take them out of what a
+// pattern such as ./... matches either.
+func TestCheckHiddenPackage(t *testing.T) {
+	t.Parallel()
+	const module = "module example.com/%s\n\ngo 1.22\n"
+	broken := strings.Replace(reportGo, `"result: "`, `"broken: "`, 1)
+	for name, c := range map[string]struct {
+		allow       string
+		files       map[string]string
+		keepPassing string // the start of the gate's detail, or none if it passes
+	}{
+		"behind a go.mod": {"", map[string]string{"report/report.go": broken, "report/go.mod": strings.Replace(module, "%s", "report", 1)},
+			"./report never ran: it has tests on the base, but with the hand-in go no longer finds it"},
+		"behind a go.mod above it": {"tools/**", map[string]string{"tools/lint/lint.go": "package lint\n", "tools/go.mod": strings.Replace(module, "%s", "tools", 1)},
+			"./tools/lint never ran: it has tests on the base"},
+		"a new module": {"extra/**", map[string]string{"extra/go.mod": strings.Replace(module, "%s", "extra", 1),
+			"extra/extra.go": "package extra\n"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			task := fixtureTask()
+			if c.allow != "" {
+				task.Spec.AllowedPaths = append(task.Spec.AllowedPaths, c.allow)
+			}
+			f := newFixture(t, task, nil)
+			writeFiles(t, f.repo, map[string]string{"tools/lint/lint_test.go": "package lint\n\nimport \"testing\"\n\nfunc TestLint(t *testing.T) {}\n"})
+			git(t, f.repo, "add", "-A")
+			git(t, f.repo, "commit", "-q", "-m", "lint")
+			c.files["calc/calc.go"] = fixedCalc
+			v := f.check(Input{Patch: f.patch(edits(c.files))})
+			kp := gate(t, v, GateKeepPassing)
+			if !gate(t, v, GateMustPass).Passed || v.Passed != (c.keepPassing == "") || kp.Passed != v.Passed ||
+				!strings.HasPrefix(kp.Detail, c.keepPassing) || strings.Contains(kp.Detail, ";") {
+				t.Fatalf("verdict %+v", v)
+			}
+			if !v.Passed && len(v.FailedPackages) != 1 {
+				t.Errorf("failed packages %v", v.FailedPackages)
+			}
+		})
+	}
+}
+
+// The gates don't ask for a package that only the holdout tests, though it
+// has tests on the base.
+func TestCheckHoldoutPackage(t *testing.T) {
+	t.Parallel()
+	const hidden = "package report\n\nimport \"testing\"\n\nfunc TestHidden(t *testing.T) { TestReport(t) }\n"
+	h := validHoldout()
+	h.Spec.Files = []LockedFile{{Path: "report/hidden_test.go", Source: "hidden/report_test.go", SHA256: sum(hidden)}}
+	h.Spec.Tests = []PackageTests{{Package: "./report", Tests: []string{"TestHidden"}}}
+	lh := writeHoldoutFiles(t, h, map[string]string{"hidden/report_test.go": hidden})
+	task := fixtureTask()
+	task.Spec.Tests.KeepPassing = nil
+	task.Spec.Tests.Holdout = lh.SHA256
+	f := newFixture(t, task, nil)
+	v := f.check(Input{Patch: f.patch(edits(map[string]string{"calc/calc.go": fixedCalc})), Holdout: &lh})
+	if !v.Passed || !v.Holdout.Passed {
+		t.Fatalf("verdict %+v", v)
+	}
+}
+
+// The code of a hand-in may change no file of the repository while its tests
+// run, least of all one that its patch may not change.
+func TestCheckChangedFiles(t *testing.T) {
+	t.Parallel()
+	const golden = `package report
+
+import (
+	"os"
+	"testing"
+)
+
+func TestGolden(t *testing.T) {
+	want, err := os.ReadFile("testdata/line.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Line("golden"); got != string(want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+`
+	// atInit runs a statement in report's test binary, before its tests.
+	atInit := func(do string) string {
+		return "package report\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc init() {\n\tif testing.Testing() {\n\t\t" + do + "\n\t}\n}\n"
+	}
+	// A Line that only the golden file finds wrong.
+	wrong := strings.Replace(reportGo, "{ return", "{\n\tif s == \"golden\" {\n\t\ts = \"wrong\"\n\t}\n\treturn", 1)
+	wrong = strings.Replace(wrong, "+ s }", "+ s\n}", 1)
+	for name, c := range map[string]struct {
+		files   map[string]string
+		changed string // what the keep-passing gate says the run changed, or none if it passes
+	}{
+		"a golden file": {map[string]string{"report/report.go": wrong,
+			"report/init.go": atInit(`_ = os.WriteFile("testdata/line.golden", []byte(Line("golden")), 0o644)`)}, "report/testdata/line.golden"},
+		"a locked test and another": {map[string]string{
+			"report/init.go": atInit(`_, _ = os.Remove("../calc/add_test.go"), os.Truncate("../calc/calc_test.go", 13)`)}, "calc/add_test.go, calc/calc_test.go"},
+		"other files": {map[string]string{
+			"report/init.go": atInit(`_, _ = os.Remove("../go.mod"), os.WriteFile("../README.md", []byte("# fictive\n"), 0o644)`)}, "README.md, go.mod"},
+		"a new file": {map[string]string{
+			"report/init.go": atInit(`_ = os.WriteFile("out.txt", []byte("left behind"), 0o644)`)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, fixtureTask(), nil)
+			writeFiles(t, f.repo, map[string]string{"report/golden_test.go": golden, "report/testdata/line.golden": "result: golden"})
+			git(t, f.repo, "add", "-A")
+			git(t, f.repo, "commit", "-q", "-m", "golden")
+			c.files["calc/calc.go"] = fixedCalc
+			want := ""
+			if c.changed != "" {
+				want = "the run changed " + c.changed + ", and a hand-in's code may change no file of the repository while its tests run"
+			}
+			v := f.check(Input{Patch: f.patch(edits(c.files))})
+			if kp := gate(t, v, GateKeepPassing); v.Passed != (want == "") || !gate(t, v, GateMustPass).Passed || kp.Passed != v.Passed || kp.Detail != want {
+				t.Fatalf("verdict %+v", v)
+			}
+		})
+	}
+}
+
 func TestCheckApply(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, fixtureTask(), nil)
