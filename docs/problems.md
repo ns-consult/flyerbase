@@ -919,9 +919,92 @@ for people you trust. It is not a sandbox:
   check there is.
 - Prefer several inputs over one. A test with one input invites a
   hard-coded answer.
+- Make up what doesn't matter, anew in each run: names, ids, numbers, how many
+  entries there are and their order. A wrong fix that only works for `boards`
+  then fails. Text needs other characters and lengths each time too, such as a
+  dash, an upper-case letter or a letter outside ASCII. Have a test that fails
+  print what it made up.
+- Look at everything that the change writes, and at what has to stay as it was.
+  A field that no test reads can hold anything.
+- Work out what is right in the test itself. A test that asks the repository's
+  own helper what to expect passes when the helper is wrong.
+- Try the empty case, a single entry and many entries.
 - Keep tests that need a service (a database, NATS) out of `mustPass` unless
   the check provides it, with `-env` locally or in CI.
 - Name, under each done-when clause, the must-pass tests that check it.
+
+## Finding what the tests leave open
+
+Most wrong fixes that get past a task's tests use something that the tests never vary,
+such as a collection that is always called `boards`, or something that the tests run but
+never look at. Whoever writes the tests can find both before anyone attacks them, in a
+minute or two, on their own machine and without tokens:
+
+```sh
+flyerbase problems weak-spots -spec problems/shop/count-items/task.yaml \
+  -fix ~/fixes/count-items.diff -mistakes
+```
+
+It starts from a right fix. You have one anyway, to see that the task can be done at
+all. It stays on your machine: don't commit it, since an agent that finds it has the
+task done.
+
+1. The fix has to pass every gate first. Give a second one that does it another way
+   with one more `-fix`, if you can. Tests that refuse it ask for more than the brief
+   does.
+2. It says which lines of the fix no test runs.
+3. It runs the must-pass tests three times, and notes what the functions that the fix
+   changes work with: their parameters, and their variables before each statement that
+   the fix changes. It says what never varies there. Then it runs the repository's other
+   tests, to show what else can come there.
+4. With `-mistakes`, it makes one small mistake at a time in and around the fix, up to
+   two calls away, and lists the ones that no test notices, the nearest to the fix
+   first. It leaves out a part of the fix, a call or a field, stops a loop after its
+   first round, or acts as if a condition were always or never so.
+
+```text
+shop/count-items: what its tests leave open (spec 3b4c9d1e2f70, base 0a7af21c94e3)
+  ok      count-items.diff passes every gate
+
+No test runs this part of the fix:
+  shop.go:33  return Bill{}
+
+In the functions that the fix changes, the agreed tests never vary this. A wrong fix that only works for it
+passes them:
+  shop.go  Make
+    currency: always "EUR" (other tests: "", "USD")
+    items: always 2 entries (other tests: 0 to 1 entries)
+    i.Name, items[].Name: always 8 characters long and only made of a-z (other tests: 3 long, also A-Z)
+    i.Gift, items[].Gift: never set
+
+Of 19 small mistakes in and around the fix, no test notices when the code does one of these 3 instead:
+  shop.go  Make, changed by the fix
+    line 35: leave out Pieces: pieces
+    line 36: leave out keep(&b)
+  text.go  keep, 1 call away
+    line 27: do nothing
+```
+
+Not everything on the list needs a test. For each line, ask whether a fix that relies
+on it could still be a right one. If not, make that part up in each run, or look at it
+in a test. If other tests have something else there, a wrong fix may only break those,
+and the check runs them too if they are in `keepPassing`.
+
+It finds what is close to a right fix. In a trial on the first three tasks of
+Flyerbase's roadmap, it named what 17 of the 22 wrong fixes used that had got past
+earlier versions of their tests. It doesn't name an answer that is wrong from the start,
+such as a stub. So the spec still needs an attack by [an agent of another model
+family](#locks-without-a-person).
+
+`-mistakes` runs code with a mistake in it on your machine, with your user's rights. It
+makes none in a function that works on files or processes itself, and stops a test that
+takes much longer than usual or too much memory. As in every check, the tests get
+nothing of your environment but what `go` needs. Tests that need a database skip, and
+can't notice anything, unless `-env` gives them one.
+
+The report is JSON on stdout, or in `-out FILE`, and the summary above goes to stderr.
+Exit status 0 means that it looked, 3 that the tests refuse a right fix, and 1 that it
+couldn't look. It reads Go only.
 
 ## Checking a spec before it is locked
 

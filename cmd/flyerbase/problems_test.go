@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
+	"github.com/ns-consult/flyerbase/internal/problems/weakspots"
 )
 
 const cliLockedTest = `package calc
@@ -214,7 +215,7 @@ func TestProblemsCmdUsage(t *testing.T) {
 		want string
 	}{
 		{nil, "want a subcommand"},
-		{[]string{"judge"}, "want a subcommand: check, add-tests, spec-check, task or beta"},
+		{[]string{"judge"}, "want a subcommand: check, add-tests, spec-check, weak-spots, task or beta"},
 		{[]string{"beta"}, "-problem is required"},
 		{[]string{"check", "-patch", "x.diff"}, "-spec is required"},
 		{[]string{"check", "-spec", spec}, "give one of -patch and -head"},
@@ -416,6 +417,65 @@ func TestProblemsSpecCheckCmd(t *testing.T) {
 		{[]string{"spec-check", "-spec", spec, "-repo", repo, "-attack", otherSpec}, "is on spec version"},
 	} {
 		if err := problemsCmd(c.args, nil, io.Discard, io.Discard); err == nil || errors.Is(err, errNotLockable) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v, want an error with %q", c.args, err, c.want)
+		}
+	}
+}
+
+// Whoever writes the tests sees what they leave open, from a right fix.
+func TestProblemsWeakSpotsCmd(t *testing.T) {
+	repo, spec := problemsFixture(t)
+	dir := t.TempDir()
+	right, wrong := filepath.Join(dir, "right.diff"), filepath.Join(dir, "wrong.diff")
+	for file, body := range map[string]string{right: diffFor("2 * n"), wrong: diffFor("n + 3")} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(dir, "report.json")
+	var out, errb bytes.Buffer
+	if err := problemsCmd([]string{"weak-spots", "-spec", spec, "-repo", repo, "-fix", right, "-mistakes", "-out", file}, nil, &out, &errb); err != nil {
+		t.Fatal(err, errb.String())
+	}
+	var report weakspots.Report
+	b, err := os.ReadFile(file)
+	if err != nil || json.Unmarshal(b, &report) != nil || out.Len() != 0 {
+		t.Fatalf("report file %s: %v, stdout %q", b, err, out.String())
+	}
+	if len(report.Same) != 1 || report.Same[0].Func != "Double" || report.Same[0].Is != "always 4" || report.Tried == 0 || len(report.Mistakes) != 0 {
+		t.Errorf("report %+v", report)
+	}
+	for _, want := range []string{"checking " + right + " ...\n", "n: always 4", "the tests notice each one"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("no %q in\n%s", want, errb.String())
+		}
+	}
+
+	// Without -out, the report goes to stdout, also when a right fix is
+	// refused.
+	out.Reset()
+	errb.Reset()
+	err = problemsCmd([]string{"weak-spots", "-spec", spec, "-repo", repo, "-fix", right, "-fix", wrong}, nil, &out, &errb)
+	if !errors.Is(err, errFixRefused) || json.Unmarshal(out.Bytes(), &report) != nil || report.Accepted() {
+		t.Errorf("a refused fix: %v, %s", err, out.String())
+	}
+	if !strings.Contains(errb.String(), "REFUSED "+wrong+" at must-pass") {
+		t.Errorf("summary %q", errb.String())
+	}
+
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "-spec is required"},
+		{[]string{"-spec", spec}, "-fix is required"},
+		{[]string{"-spec", spec, "-fix", right, "extra"}, "unexpected arguments"},
+		{[]string{"-spec", spec, "-fix", filepath.Join(dir, "none.diff")}, "none.diff"},
+		{[]string{"-spec", filepath.Join(dir, "none.yaml"), "-fix", right}, "none.yaml"},
+		{[]string{"-spec", spec, "-fix", right, "-env", "NOEQUALS"}, "not K=V"},
+		{[]string{"-spec", spec, "-fix", right, "-repo", dir}, "not a commit in " + dir},
+	} {
+		if err := problemsCmd(append([]string{"weak-spots"}, c.args...), nil, io.Discard, io.Discard); err == nil || errors.Is(err, errFixRefused) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v, want an error with %q", c.args, err, c.want)
 		}
 	}

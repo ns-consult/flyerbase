@@ -1,0 +1,64 @@
+package kinds; import flyerbaseweakspots "example.com/kinds/internal/flyerbaseweakspots"
+
+import "errors"
+
+type box[T any] struct{ in []T }
+
+func (b *box[T]) put(v T, _ int) (err error) { see(box.put b) see(box.put v) 
+    b.in = append(b.in, v) // changed
+    return nil
+}
+
+func untouched(a int) int { return a }
+
+func scopes(list []string, m map[string]int, ch chan int) (n int, err error) { see(scopes list) see(scopes m) see(scopes ch) 
+    first, _ := 1, 2
+    var second, third = 3, 4
+    for i, s := range list {
+        if v, ok := m[s]; ok && v > i {
+             see(scopes first) see(scopes second) see(scopes third) see(scopes i) see(scopes s) see(scopes v) n += v // changed
+        } else if w := v + 1; w > 0 {
+             see(scopes first) see(scopes second) see(scopes third) see(scopes i) see(scopes s) see(scopes v) see(scopes w) n -= w // changed
+        }
+    }
+    for i := 0; i < first; i++ {
+         see(scopes first) see(scopes second) see(scopes third) see(scopes i) n++ // changed
+    }
+    switch k := second; {
+    case k > 0:
+        l := k
+         see(scopes first) see(scopes second) see(scopes third) see(scopes k) see(scopes l) n += l // changed
+    default:
+        n = 0
+    }
+    switch x := any(third).(type) {
+    case int:
+         see(scopes first) see(scopes second) see(scopes third) n += x // changed
+    }
+    select {
+    case got := <-ch:
+         see(scopes first) see(scopes second) see(scopes third) see(scopes got) n += got // changed
+    default:
+    }
+outer:
+    for {
+        {
+            inner := 1
+             see(scopes first) see(scopes second) see(scopes third) see(scopes inner) n += inner // changed
+        }
+        break outer
+    }
+     see(scopes first) see(scopes second) see(scopes third) each := func(a, b int) { see(scopes a) see(scopes b) 
+        c := a + b
+         see(scopes c) n += c // changed
+    }
+    each(first, second)
+     see(scopes first) see(scopes second) see(scopes third) see(scopes each) if n > 3 { // changed
+        err = errors.New("three")
+    }
+     see(scopes first) see(scopes second) see(scopes third) see(scopes each) return n, err // changed
+}
+
+var table = map[string]func(int) int{
+    "one": func(a int) int { return a + 1 }, // changed
+}
