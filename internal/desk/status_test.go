@@ -585,11 +585,11 @@ func TestStatusAttention(t *testing.T) {
 		t.Fatalf("t1 %+v", t1.Attention)
 	}
 
-	// A fixed spec waits for its card; once the card says it can be
-	// locked, t1 needs only that lock, and once locked, nothing.
+	// With a fixed spec on its way, t1 needs nobody; once the card says it
+	// can be locked, only that lock, and once locked, nothing.
 	fixed := specBody("p1", "t1") + "# fixed\n"
 	w.spec("p1", "t1", "s-t1-2", fixed)
-	if t1 := get("t1", nil); len(t1.Attention) != 2 {
+	if t1 := get("t1", nil); len(t1.Attention) != 0 {
 		t.Fatalf("t1 %+v", t1.Attention)
 	}
 	w.card(testCard("p1", "t1", fixed, true, problems.RiskHigh), "s-t1-2", w.now())
@@ -672,6 +672,81 @@ func TestStatusCardMissesAnAttack(t *testing.T) {
 	}
 	w.card(covering(card, first, second), "s-t2", w.now().Add(time.Minute))
 	needs("with the next card", NeedsLock)
+}
+
+// A spec that no agent attacks needs a person who sends one: the checker
+// writes no card before that, and without a card nobody can lock it. A lock
+// assistant of the problem's own gets a quarter of an hour first. A stuck task
+// with a newer spec needs only what that spec waits for.
+func TestStatusNeedsAnAttack(t *testing.T) {
+	w := attackWorld(t)
+	needs := func(task, reason string) Attention {
+		t.Helper()
+		var ts TaskStatus
+		w.feed(&olivia, Caller{Person: "olivia"}, "p1", func(st Status) bool {
+			ts = taskIn(t, st, task)
+			return reasons(ts) == reason
+		})
+		if reason == "" {
+			return Attention{}
+		}
+		return ts.Attention[0]
+	}
+	// after sets the desk's clock to a time after the log had a spec.
+	after := func(spec string, d time.Duration) { w.clock = w.logged("specs/" + spec).Add(d) }
+	attack := func(a Assistant, spec string) problems.AttackRecord {
+		t.Helper()
+		rec, err := w.attack(a, spec, sampleAttack())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+
+	after("s-t2", 15*time.Minute-time.Second)
+	needs("t2", "")
+	after("s-t2", 15*time.Minute)
+	if a := needs("t2", NeedsAttack); a.Detail != "No agent has tried to cheat the tests of its newest spec, s-t2, yet. The checker writes the card that a lock needs once one has." ||
+		a.Fix != "Have one of your agents attack it: flyerbase desk review -problem p1 hands it the spec, as desk_review_next does." {
+		t.Fatalf("t2 says %+v", a)
+	}
+	needs("t4", NeedsLock) // it has a card, though no attack
+	rec := attack(bobsAssistant, "s-t2")
+	needs("t2", "")
+	w.card(covering(testCard("p1", "t2", specBody("p1", "t2"), true, problems.RiskLow), rec), "s-t2", w.now())
+	needs("t2", NeedsLock)
+
+	w.giveBack(alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail")
+	needs("t1", NeedsSpecFix)
+	fixed := specBody("p1", "t1") + "# fixed\n"
+	w.spec("p1", "t1", "s-t1-2", fixed)
+	after("s-t1-2", time.Second)
+	needs("t1", "")
+	after("s-t1-2", 15*time.Minute)
+	needs("t1", NeedsAttack)
+	rec = attack(bobsAssistant, "s-t1-2")
+	needs("t1", "")
+	w.card(covering(testCard("p1", "t1", fixed, false, problems.RiskLow), rec), "s-t1-2", w.now())
+	needs("t1", NeedsSpecFix) // the new spec can't be locked either
+	w.card(covering(testCard("p1", "t1", fixed, true, problems.RiskHigh), rec), "s-t1-2", w.now().Add(time.Second))
+	needs("t1", NeedsLock)
+}
+
+// The board says who can attack a spec: not its writer's agents, and none on
+// a model of the family that wrote it, as far as the spec says.
+func TestWhoAttacks(t *testing.T) {
+	const how = ": flyerbase desk review -problem roadmap hands it the spec, as desk_review_next does."
+	for _, c := range []struct{ writer, model, want string }{
+		{"", "house-1", "Have one of your agents attack it"},
+		{"", "roadmap-planner-claude-1", "Have one of your agents attack it, one whose model isn't from anthropic"},
+		{"alice", "", "Have someone other than its writer send an agent to attack it"},
+		{"alice", "gpt-5.1", "Have someone other than its writer send an agent to attack it, one whose model isn't from openai"},
+	} {
+		spec := dataapi.Doc{Path: "specs/s1", Data: map[string]any{"problem": "roadmap", "writer": c.writer, "model": c.model}}
+		if got := whoAttacks(spec); got != c.want+how {
+			t.Errorf("a spec by %q on %q: %q", c.writer, c.model, got)
+		}
+	}
 }
 
 // Anyone reads a public problem's feed, and only members a members-only
@@ -950,7 +1025,7 @@ func TestAttentionNewerSpecLocked(t *testing.T) {
 	b := &board{newest: map[string]dataapi.Doc{"t1": {Path: "specs/s2"}}, locked: map[string][]string{"s1": {"olivia"}, "s2": {"olivia"}},
 		cards: map[string][]card{"s2": {{lockable: true, risk: problems.RiskLow}}}}
 	ts := TaskStatus{Task: "t1", Spec: "s1", SpecHash: "h1"}
-	got := b.attention(ts, []Release{{Holder: "bob", SpecHash: "h1", Why: WhySpecSeemsWrong}}, 5)
+	got := b.attention(ts, []Release{{Holder: "bob", SpecHash: "h1", Why: WhySpecSeemsWrong}}, 5, time.Now())
 	if reasons(TaskStatus{Attention: got}) != NeedsSpecFix {
 		t.Fatalf("%+v", got)
 	}

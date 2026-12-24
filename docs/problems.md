@@ -1575,6 +1575,7 @@ task has:
 | Reason | When |
 | --- | --- |
 | `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
+| `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, and the checker writes no card before one has. The fix says whose agent can. |
 | `lock-waiting` | The card on the newest spec says it can be locked. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`. |
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`. |
@@ -1583,8 +1584,10 @@ task has:
 | `merge-waiting` | A hand-in passed the checker, and its pull request hasn't merged yet. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
 
 A task that is held or being checked needs nobody: it waits for its holder
-or the checker. Once a newer spec of a stuck task is ready to lock, the task
-needs only that lock. The feed also counts the tasks in each state, and those
+or the checker. Once someone has drafted a newer spec for a stuck task, the
+task needs only what that spec waits for: an attack or its lock, and nobody
+while the checker writes its card. A card that blocks locking leaves the task
+stuck. The feed also counts the tasks in each state, and those
 that need a person, and adds up the tokens every attempt spent, the same count
 the desk holds against the problem's `budget`.
 
