@@ -196,6 +196,12 @@ func TestThisRepositorysProblems(t *testing.T) {
 			t.Error(err)
 		}
 		for _, task := range tasks {
+			if _, err := LoadItem(repo, task); err != nil {
+				t.Error(err)
+			}
+			if !HasSpec(repo, task) {
+				continue // nobody has written its tests yet
+			}
 			l, err := LoadTaskDir(repo, task)
 			if err == nil {
 				_, _, err = l.Version()

@@ -54,10 +54,10 @@ func (w *deskWorld) ciToken(sub string) string {
 }
 
 // publishTool gives a stand-in desk server desk_publish. The problem has
-// every task named old, takes a new version of the ones named again, and
-// refuses the ones named taken. It says the problem isn't there for the
-// ones named early. After a task named last, it takes no more from the same
-// token.
+// every task named old, takes a new version of the ones named again, has a
+// newer one of the ones named behind, and refuses the ones named taken. It
+// says the problem isn't there for the ones named early. After a task named
+// last, it takes no more from the same token.
 func (w *deskWorld) publishTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolPublish}, func(_ context.Context, req *mcp.CallToolRequest, in desk.PublishIn) (*mcp.CallToolResult, desk.Published, error) {
 		w.record(req, desk.ToolPublish, in)
@@ -73,6 +73,8 @@ func (w *deskWorld) publishTool(srv *mcp.Server) {
 		switch {
 		case strings.HasPrefix(name, "taken"):
 			return nil, desk.Published{}, fmt.Errorf("the name %s is taken by a task of another problem on this desk: name this one something else", name)
+		case strings.HasPrefix(name, "behind"):
+			return nil, desk.Published{}, fmt.Errorf("%w: task %s had this very version before", desk.ErrReplaced, name)
 		case strings.HasPrefix(name, "old"):
 			out.New, out.NewTask = false, false
 		case strings.HasPrefix(name, "again"):
@@ -192,6 +194,121 @@ func TestDeskPublish(t *testing.T) {
 	w.must("publish", "-problem", "roadmap", "old-one", "a-new-one")
 	if got := w.published(w.saved().Agent); !reflect.DeepEqual(got, []string{"old-one", "a-new-one"}) {
 		t.Errorf("published %v", got)
+	}
+}
+
+// A directory with an item file asks for something: it is added before the
+// tests that are for it, or alone while nobody has written any.
+func TestDeskPublishItems(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	repo := roadmap(t, "again-one", "old-one", "taken-one", "two")
+	asks := func(task, text string) {
+		t.Helper()
+		dir := filepath.Join(repo, "problems", "roadmap", task)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "item.md"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, task := range []string{"a-wish", "again-one", "old-one", "old-wish", "other-one", "taken-one", "two"} {
+		asks(task, "# Do "+task+"\n\nI want "+task+".\n")
+	}
+	out, _, err := w.run("publish", "-problem", "roadmap", "-repo", repo)
+	want := "TASK       NOW          SPEC                        TITLE\n" +
+		"a-wish     new item     -                           Do a-wish\n" +
+		"again-one  new item     -                           Do again-one\n" +
+		"old-wish   no change    -                           Do old-wish\n" +
+		"taken-one  new item     -                           Do taken-one\n" +
+		"two        new item     -                           Do two\n" +
+		"again-one  new version  " + specID("again-one") + "  Do again-one\n" +
+		"old-one    no change    " + specID("old-one") + "    Do old-one\n" +
+		"two        new task     " + specID("two") + "        Do two\n" +
+		"other-one  refused      -                           the name is taken: task other-one asks for something else\n" +
+		"taken-one  refused      -                           the name taken-one is taken by a task of another problem on this desk: name this one something else\n" +
+		"\n1 new item waits for someone to write its tests.\n" +
+		"\n2 new specs wait for a lock assistant's attack, then the checker's card, then a lock: flyerbase desk locks -problem roadmap\n"
+	if !errors.Is(err, errDeskRefused) || err.Error() != "the desk refused 2 of 7 tasks" || out != want {
+		t.Errorf("publish: %v, and it printed\n%s\nwant\n%s", err, out, want)
+	}
+	var sent []string
+	for _, c := range w.sent() {
+		switch in := c.in.(type) {
+		case desk.AddIn:
+			if in.Problem != "roadmap" || in.Title != "Do "+in.Task || in.Wants != "I want "+in.Task+"." {
+				t.Errorf("it added %+v", in)
+			}
+			sent = append(sent, "+"+in.Task)
+		case desk.PublishIn:
+			l, err := problems.CheckVersion(in.Spec, in.Files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sent = append(sent, l.Metadata.Name)
+		}
+	}
+	if want := []string{"+a-wish", "+again-one", "again-one", "+old-one", "old-one", "+old-wish", "+other-one", "+taken-one", "taken-one", "+two", "two"}; !slices.Equal(sent, want) {
+		t.Errorf("it sent %v, want %v", sent, want)
+	}
+
+	// One item alone, as JSON.
+	var got publishedTasks
+	if out := w.must("publish", "-problem", "roadmap", "-repo", repo, "-json", "a-wish"); json.Unmarshal([]byte(out), &got) != nil ||
+		!reflect.DeepEqual(got, publishedTasks{Problem: "roadmap", Items: []desk.Added{{Problem: "roadmap", Task: "a-wish", Title: "Do a-wish", New: true}}, Published: []desk.Published{}}) {
+		t.Errorf("publish -json gave %+v", got)
+	}
+
+	// A problem that isn't open is asked for once, whatever comes first.
+	repo = t.TempDir()
+	asks("early-wish", "# A wish\n\nOne that comes early.\n")
+	asks("early-wish-2", "# A wish\n\nOne that comes early, too.\n")
+	w.sent()
+	if out := w.must("publish", "-problem", "roadmap", "-repo", repo, "-if-open"); !strings.HasPrefix(out, "Published nothing: problem roadmap isn't open on the desk yet") || len(w.sent()) != 1 {
+		t.Errorf("publish -if-open printed %q", out)
+	}
+
+	// Every mistake shows at once, and sends nothing.
+	repo = roadmap(t, "one", "two")
+	asks("a-wish", "# Only a title\n")
+	asks("one", "\n")
+	if err := os.WriteFile(filepath.Join(repo, "problems", "roadmap", "two", "task.yaml"), []byte("oops: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = w.run("publish", "-problem", "roadmap", "-repo", repo)
+	if err == nil || len(w.sent()) != 0 {
+		t.Fatalf("with mistakes: %v", err)
+	}
+	for _, want := range []string{"problems/roadmap/a-wish/item.md: item: it is only a title", "problems/roadmap/one/item.md: item: it has no title", `unknown field "oops"`} {
+		if strings.Count(err.Error(), want) != 1 {
+			t.Errorf("publish said %q, want %q in it once", err, want)
+		}
+	}
+	if n := len(strings.Split(err.Error(), "\n")); n != 3 {
+		t.Errorf("%d mistakes, want 3: %v", n, err)
+	}
+}
+
+// An agent can publish a newer version than the repository has. A job that
+// publishes every task leaves that one alone; a person who names it is told.
+func TestDeskPublishBehind(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	repo := roadmap(t, "behind-one", "old-one")
+	args := []string{"publish", "-problem", "roadmap", "-repo", repo}
+	want := "TASK        NOW                SPEC                      TITLE\n" +
+		"old-one     no change          " + specID("old-one") + "  Do old-one\n" +
+		"behind-one  newer on the desk  -                         \n"
+	if out := w.must(args...); out != want {
+		t.Errorf("publish printed\n%s\nwant\n%s", out, want)
+	}
+	var got publishedTasks
+	if out := w.must(append(args, "-json")...); json.Unmarshal([]byte(out), &got) != nil || !slices.Equal(got.Newer, []string{"behind-one"}) || got.Refused != nil {
+		t.Errorf("publish -json gave %+v", got)
+	}
+	if out, _, err := w.run(append(args, "behind-one")...); !errors.Is(err, errDeskRefused) || !strings.Contains(out, "behind-one  refused  -     replaced already: task behind-one had this very version before") {
+		t.Errorf("by its name: %q, %v", out, err)
 	}
 }
 

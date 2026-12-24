@@ -15,7 +15,7 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | Collection | Entity | What it is | Who writes it |
 |---|---|---|---|
 | `problems` | `Problem` | A shared problem: owner, members, lockers, house agents, lease and attempt limits, token budget, whether its rules lock tests without a person, visibility, the repository its hand-ins are pull requests on, and the branch of it that they collect on before a release, if any | Its owner, opened by someone with the `problem-owner` role; the repository is set when it opens and never changes |
-| `tasks` | `Task` | One small, checkable piece, with the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status`, and the checker alone `released`, the main branch's commit that a release took its work there with |
+| `tasks` | `Task` | One small, checkable piece, with what whoever added it asks for, the hash of its statement and the lead agent that planned it | The owner or a lead agent, which names itself as `lead`; desk and checker set `status`, and the checker alone `released`, the main branch's commit that a release took its work there with |
 | `specs` | `Spec` | One version of a task's tests: the spec file, its locked tests, the file's hash and the model its drafting agent ran | A member or an agent, which names itself and its model. Create-only |
 | `attacks` | `Attack` | A lock assistant's attack on one spec version: its fakes, the tests it flags and its rating of the risk, as JSON with its hash | The desk only, for an assistant that didn't draft the spec, act for its writer or lead its task. Create-only |
 | `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk, the locked test files and the fakes a locker may accept, with the card's JSON and its hash | The checker only. Create-only |
@@ -60,6 +60,10 @@ cannot be edited, because a changed spec is a new spec with no lock.
   named here. One person can run a problem alone: as its owner and only
   locker, they lock the specs a house agent drafts, which have no writer.
 
+- **What a task asks for never changes.** Whoever adds a task may say in `wants`
+  what should be true once it is done, for someone to write its tests by (issue
+  #674). `task-fields` lets nobody change that afterwards, the owner included, so
+  the tests, the attack on them and the change all answer to the same words.
 - **Only the checker writes verdicts.** `verdict-checker-only` refuses
   everyone else, people, agents and the desk included, and nobody changes a
   verdict after it is written. A verdict must name its hand-in's task and spec

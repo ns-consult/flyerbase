@@ -382,6 +382,16 @@ func (p problem) works(c Caller) bool {
 	return c.Agent != "" && slices.Contains(p.houseAgents, c.Agent)
 }
 
+// plans says whether c, who has the scope for it if they are an agent, may add
+// to the problem's tasks, as the rules have it: its owner, by themselves or
+// with an agent, and its house agents.
+func (p problem) plans(c Caller) bool {
+	if c.Person != "" {
+		return c.Person == p.owner
+	}
+	return c.Agent != "" && slices.Contains(p.houseAgents, c.Agent)
+}
+
 // decides says whether person decides which specs get locked: the owner,
 // who names the lockers, or a locker. It is false for "", nobody.
 func (p problem) decides(person string) bool {

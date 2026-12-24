@@ -38,6 +38,9 @@ type Brief struct {
 	Branch string `json:"branch,omitempty"`
 	Task   string `json:"task"`
 	Title  string `json:"title"`
+	// Wants is what the task is for, in the words of whoever asked for it, if
+	// it was asked for before it had tests.
+	Wants string `json:"wants,omitempty"`
 	// Spec is the locked spec's document id, SpecHash its hash and
 	// LockedBy the person who locked it. Where the problem's rules did, that
 	// is empty, and LockedAfterAttacks says after how many attacks.
@@ -130,7 +133,7 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	if str(t.Data, "problem") != problemID {
 		return Brief{}, fmt.Errorf("task %s is not part of problem %s", task, problemID)
 	}
-	b := Brief{Problem: problemID, Task: task, Title: str(t.Data, "title")}
+	b := Brief{Problem: problemID, Task: task, Title: str(t.Data, "title"), Wants: str(t.Data, "wants")}
 	if p, err := as.Get(ctx, "problems/"+problemID); err == nil {
 		b.ProblemTitle, b.Repository = str(p.Data, "title"), repositoryOf(p.Data)
 		// Until something is on it, the branch needn't exist.
@@ -261,6 +264,7 @@ func (b Brief) text() string {
 		line("Known gap", b.gap())
 	}
 	s := b.spec.Spec
+	line("Asked for", indent(b.Wants))
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
 		w.WriteString("Done when:\n")

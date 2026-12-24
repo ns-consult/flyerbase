@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
@@ -28,16 +26,8 @@ func (d *deskCLI) summary(args []string) error {
 	case (*text == "") == (*file == ""):
 		return errors.New("give the summary with -text or -file, one of them")
 	}
-	switch *file {
-	case "":
-	case "-":
-		b, err := io.ReadAll(d.stdin)
-		if err != nil {
-			return err
-		}
-		*text = string(b)
-	default:
-		b, err := os.ReadFile(*file)
+	if *file != "" {
+		b, err := d.readText(*file)
 		if err != nil {
 			return err
 		}

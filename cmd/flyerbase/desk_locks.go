@@ -678,8 +678,8 @@ func (d *deskCLI) ownToken(cmd, file string, yes bool) (token, person string, er
 
 // personOf reads whom a person's own token names, without checking it,
 // which the desk does. Any token but a person's is refused here, before it
-// goes anywhere: locking a spec, turning a hand-in down and opening a
-// problem are a person's acts.
+// goes anywhere: locking a spec, turning a hand-in down, opening a problem
+// and saying what it needs are a person's acts.
 func personOf(token string) (string, error) {
 	var cl struct {
 		Sub  string `json:"sub"`

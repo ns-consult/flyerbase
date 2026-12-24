@@ -14,6 +14,12 @@
     "title": {
       "type": "string"
     },
+    "wants": {
+      "type": "string",
+      "description": "What the task is for, in the words of whoever asked for it. It never changes. A task that was published with its tests has none.",
+      "minLength": 1,
+      "maxLength": 4000
+    },
     "contentHash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"

@@ -46,8 +46,11 @@ type Review struct {
 	Problem   string `json:"problem"`
 	Task      string `json:"task"`
 	TaskTitle string `json:"taskTitle,omitempty"`
-	Spec      string `json:"spec"`
-	SpecHash  string `json:"specHash"`
+	// Wants is what the task is for, in the words of whoever asked for it, if
+	// it was asked for before it had tests.
+	Wants    string `json:"wants,omitempty"`
+	Spec     string `json:"spec"`
+	SpecHash string `json:"specHash"`
 	// Writer and Agent are the person who wrote the spec, or whose agent
 	// did, and the agent that drafted it; WriterModel is that agent's
 	// model. WriterFamily and Family are the model families of the
@@ -165,7 +168,7 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 	}
 	m := spec.Data
 	task := str(m, "task")
-	r := Review{Problem: str(m, "problem"), Task: task, TaskTitle: str(b.tasks[task].Data, "title"), Spec: lastSegment(spec.Path),
+	r := Review{Problem: str(m, "problem"), Task: task, TaskTitle: str(b.tasks[task].Data, "title"), Wants: str(b.tasks[task].Data, "wants"), Spec: lastSegment(spec.Path),
 		SpecHash: str(m, "hash"), Writer: str(m, "writer"), Agent: str(m, "agent"), WriterModel: str(m, "model"),
 		WriterFamily: problems.ModelFamily(str(m, "model")), Family: problems.ModelFamily(a.Model), Body: str(m, "body")}
 	if sum := sha256.Sum256([]byte(r.Body)); hex.EncodeToString(sum[:]) != r.SpecHash {
@@ -439,6 +442,7 @@ func (r Review) Render() string {
 		line("Branch", r.Branch+". The checker tries your fakes on its newest commit, so write them against that: it has what passed on this problem so far, ahead of the main branch")
 	}
 	s := r.spec.Spec
+	line("Asked for", indent(r.Wants))
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
 		w.WriteString("Done when:\n")

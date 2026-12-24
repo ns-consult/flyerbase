@@ -360,6 +360,12 @@ func released(r rules.Ref) rules.Ref {
 	return r
 }
 
+// wanting is a task that says what whoever added it asks for.
+func wanting(r rules.Ref) rules.Ref {
+	r.Properties["wants"] = "A pasted picture becomes a task."
+	return r
+}
+
 func TestTasks(t *testing.T) {
 	run(t, []check{
 		{"a member reads a task", bob, get(task("p1", "open")), true},
@@ -383,6 +389,12 @@ func TestTasks(t *testing.T) {
 		{"nor can the desk", desk, update(task("p1", "done"), "released", "releasedAt"), false},
 		{"the owner cannot add a task that is released already", olivia, create(released(task("p1", "open"))), false},
 		{"nobody rewrites a task's statement", olivia, update(task("p1", "open"), "contentHash"), false},
+		{"the owner says what a task asks for as she adds it", olivia, create(wanting(task("p1", "open"))), true},
+		{"so does a lead agent", houseAgent("house", 1), create(wanting(led(task("p1", "open"), "house"))), true},
+		{"nobody changes it after that, the owner included", olivia, update(wanting(task("p1", "open")), "wants"), false},
+		{"nor a lead agent", houseAgent("house", 1), update(wanting(led(task("p1", "open"), "house")), "wants"), false},
+		{"nor the desk", desk, update(wanting(task("p1", "open")), "wants"), false},
+		{"nor together with what the desk may change", desk, update(wanting(task("p1", "open")), "status", "wants"), false},
 		{"a member cannot close a task", bob, update(task("p1", "open"), "status"), false},
 		{"a house agent reads tasks", houseAgent("house", 1), get(task("p1", "open")), true},
 		{"a house agent cannot read another problem's tasks", houseAgent("house", 1), get(task("p2", "open")), false},

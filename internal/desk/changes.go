@@ -186,6 +186,9 @@ type Change struct {
 	// approves it, and Demo shows it to them. Not every spec has them.
 	Says string `json:"says,omitempty"`
 	Demo *Demo  `json:"demo,omitempty"`
+	// Wants is what the task is for, in the words of whoever asked for it, if
+	// it was asked for before it had tests.
+	Wants string `json:"wants,omitempty"`
 	// Objective and DoneWhen are what the task asks for, as its locked spec
 	// says it.
 	Objective string   `json:"objective,omitempty"`
@@ -283,7 +286,7 @@ func (p problem) unreleased(tasks []TaskStatus) []TaskStatus {
 // change is what a person needs to decide about a task's hand-in that passed.
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
-	c := Change{Task: ts.Task, Title: ts.Title, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap}
+	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap}
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
 		c.Base, c.Head = body.Base, body.Head
