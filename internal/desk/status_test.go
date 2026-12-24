@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,7 +112,7 @@ func (w *world) handInSpent(claims caller.Claims, c Caller, l Lease, pr string, 
 
 // verdict has the checker judge a hand-in: a pass also marks it verified,
 // and a fail says that its must-pass test failed.
-func (w *world) verdict(l Lease, id, outcome string) {
+func (w *world) verdict(l Lease, id, outcome string, readFirst ...problems.Place) {
 	w.t.Helper()
 	v := map[string]any{"problem": l.Problem, "task": l.Task, "handin": id, "specHash": l.SpecHash, "outcome": outcome, "createdAt": stamp(w.now())}
 	h := w.handin("handins/" + id)
@@ -123,6 +124,11 @@ func (w *world) verdict(l Lease, id, outcome string) {
 	writes := []dataapi.BatchWrite{create("verdicts/"+id, v)}
 	if outcome == "pass" {
 		writes = append(writes, update("handins/"+id, map[string]any{"verified": true}))
+		body, err := json.Marshal(problems.Verdict{Task: l.Task, Passed: true, ReadFirst: readFirst})
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		v["body"] = string(body)
 	} else {
 		v["checks"] = []any{map[string]any{"name": "apply", "passed": true},
 			map[string]any{"name": "must-pass", "passed": false, "detail": "./calc TestDouble failed"}}
@@ -223,7 +229,8 @@ func TestStatus(t *testing.T) {
 	id3 := w.handIn(house, hc, l3, "https://github.com/o/r/pull/8")
 	w.waitFor(w.desk.Data, "releases", "task", "t3", 1)
 	w.advance(time.Minute)
-	w.verdict(l3, id3, "pass")
+	special := problems.Place{Kind: problems.PlaceFixedValue, Path: "calc/calc.go", Line: 7, Why: "compares with 1200", Code: "if n == 1200 {"}
+	w.verdict(l3, id3, "pass", special)
 	vd, err := w.desk.Data.Get(ctx, "verdicts/"+id3)
 	if err != nil {
 		t.Fatal(err)
@@ -243,6 +250,9 @@ func TestStatus(t *testing.T) {
 		}
 		if reasons(t3) != NeedsMerge || !strings.HasPrefix(t3.Attention[0].Fix, "Review and merge https://github.com/o/r/pull/8. ") {
 			t.Fatalf("%s sees that t3 needs %+v", who.c.Person, t3.Attention)
+		}
+		if r := t3.Attention[0].ReadFirst; len(r) != 1 || r[0].Place != special || !strings.HasPrefix(r[0].Link, "https://github.com/o/r/pull/8/files#diff-") {
+			t.Fatalf("%s reads first %+v", who.c.Person, r)
 		}
 		// It was done when it passed; t1's failing verdict doesn't make it
 		// done.
@@ -515,6 +525,69 @@ func TestToMerge(t *testing.T) {
 		got := toMerge(TaskStatus{SpecHash: "s2"}, "p1", hs, verdicts)
 		if len(got) != 1 || got[0].Reason != NeedsMerge || !strings.HasPrefix(got[0].Fix, "Review and merge pull "+want+". ") {
 			t.Errorf("%+v, want %s merged", got, want)
+		}
+	}
+}
+
+// A task that waits for its merge names the places in its pull request that
+// the checker found for a reviewer to read first, and where its diff shows
+// them. They are those of the pull request to merge, not of another.
+func TestReadFirst(t *testing.T) {
+	const pull = "https://github.com/ns-consult/flyerbase/pull/640"
+	at := time.Date(2026, 12, 24, 7, 0, 0, 0, time.UTC)
+	special := problems.Place{Kind: problems.PlaceFixedValue, Path: "internal/problems/check.go", Line: 206, EndLine: 208, Why: "compares with 1200", Code: "if n == 1200 {"}
+	object := problems.Place{Kind: problems.PlaceRarelyNeeded, Path: "internal/problems/x.syso", Line: 1, Why: "is built into its package, though it isn't Go"}
+	body := func(places ...problems.Place) string {
+		b, err := json.Marshal(problems.Verdict{Passed: true, ReadFirst: places})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	needs := func(pull, body string) Attention {
+		t.Helper()
+		handin := func(id, pull string) dataapi.Doc {
+			return dataapi.Doc{Path: "handins/" + id, Data: map[string]any{"specHash": "s1", "patch": pull, "verified": true}}
+		}
+		got := toMerge(TaskStatus{Task: "t1", SpecHash: "s1"}, "p1", []dataapi.Doc{handin("later", "https://github.com/o/r/pull/9"), handin("h1", pull)},
+			map[string]verdict{"h1": {outcome: "pass", at: at, body: body},
+				"later": {outcome: "pass", at: at.Add(time.Minute), body: `{"readFirst":[{"path":"later.go","line":1}]}`}})
+		if len(got) != 1 || got[0].Pull != pull {
+			t.Fatalf("needs %+v", got)
+		}
+		return got[0]
+	}
+	turnDown := " If it only suits the tests, turn it down: flyerbase desk reject -problem p1 -task t1 -why REASON"
+
+	// GitHub's own page of this pull request names the file and the line so.
+	const inCheck = pull + "/files#diff-40133cc25c96496f67f8eb61c9344efaa0da704954565c22acecf10952c98d8a"
+	a := needs(pull, body(special))
+	if !reflect.DeepEqual(a.ReadFirst, []Place{{special, inCheck + "R206"}}) ||
+		a.Fix != "Review and merge "+pull+". Start with the place in it that the checker names."+turnDown {
+		t.Errorf("one place: %+v", a)
+	}
+	a = needs(pull, body(special, object))
+	if len(a.ReadFirst) != 2 || a.ReadFirst[1].Place != object ||
+		a.ReadFirst[1].Link != pull+"/files#diff-"+sum("internal/problems/x.syso") || // the file: it has no lines
+		a.Fix != "Review and merge "+pull+". Start with the 2 places in it that the checker names."+turnDown {
+		t.Errorf("two places: %+v", a)
+	}
+	b, err := json.Marshal(a)
+	if err != nil || !strings.Contains(string(b), `"readFirst":[{"kind":"fixed-value","path":"internal/problems/check.go","line":206,"endLine":208,`+
+		`"why":"compares with 1200","code":"if n == 1200 {","link":"`+inCheck+`R206"},{"kind":`) || !strings.Contains(string(b), `"pull":"`+pull+`"`) {
+		t.Errorf("as JSON: %s, %v", b, err)
+	}
+
+	for name, body := range map[string]string{"none": body(), "a verdict from before": `{"passed":true}`, "no body": "", "not JSON": "{"} {
+		if a := needs(pull, body); a.ReadFirst != nil || a.Fix != "Review and merge "+pull+"."+turnDown {
+			t.Errorf("%s: %+v", name, a)
+		}
+	}
+	// Only github.com's links are known.
+	for _, pull := range []string{"https://git.example.com/o/r/pull/8", "http://github.com/o/r/pull/8", "https://github.com/o/r/pull/8/files", "https://github.com/o/r/pull/x",
+		"https://github.com/o/r/sub/pull/8", "https://github.com/o/r?a=/pull/8", "see https://github.com/o/r/pull/8", ""} {
+		if a := needs(pull, body(special)); !reflect.DeepEqual(a.ReadFirst, []Place{{special, ""}}) {
+			t.Errorf("in %q: %+v", pull, a.ReadFirst)
 		}
 	}
 }

@@ -3,8 +3,11 @@ package desk
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -241,6 +244,18 @@ type Attention struct {
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
+	// Pull is the pull request that the task waits for a person to merge, and
+	// ReadFirst the places in its new code where they start reading.
+	Pull      string  `json:"pull,omitempty"`
+	ReadFirst []Place `json:"readFirst,omitempty"`
+}
+
+// Place is a place in a pull request that a reviewer reads first, as the
+// checker's verdict names it.
+type Place struct {
+	problems.Place
+	// Link opens the pull request's diff there. Only one on github.com has it.
+	Link string `json:"link,omitempty"`
 }
 
 // Status is a problem's status feed for c, whose credentials as carries.
@@ -366,12 +381,14 @@ type verdict struct {
 	outcome string
 	at      time.Time
 	failed  []FailedCheck
+	// body is the whole verdict, as the checker wrote it.
+	body string
 	// rejected says why a hand-in that passed doesn't count any more.
 	rejected *Rejected
 }
 
 func verdictOf(doc dataapi.Doc) verdict {
-	v := verdict{outcome: str(doc.Data, "outcome"), at: bornAt(doc)}
+	v := verdict{outcome: str(doc.Data, "outcome"), at: bornAt(doc), body: str(doc.Data, "body")}
 	checks, _ := doc.Data["checks"].([]any)
 	for _, c := range checks {
 		m, _ := c.(map[string]any)
@@ -898,10 +915,12 @@ func (b *board) gap(lock dataapi.Doc) *Gap {
 
 // toMerge is what a verified task needs: a merge of the pull request that
 // passed on its locked spec, the first of them if several did, once a review
-// has looked for what the tests are known to let through. A person who finds
-// that it only suits the tests turns it down.
+// has looked at what the checker names in it and for what the tests are known
+// to let through. A person who finds that it only suits the tests turns it
+// down.
 func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[string]verdict) []Attention {
-	pull, at := "", time.Time{}
+	var pull string
+	var passed verdict
 	for _, h := range hs {
 		v := verdicts[lastSegment(h.Path)]
 		if str(h.Data, "specHash") != ts.SpecHash || v.rejected != nil {
@@ -910,11 +929,12 @@ func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[str
 		if verified, _ := h.Data["verified"].(bool); !verified && v.outcome != "pass" {
 			continue
 		}
-		if pull == "" || v.at.Before(at) {
-			pull, at = str(h.Data, "patch"), v.at
+		if pull == "" || v.at.Before(passed.at) {
+			pull, passed = str(h.Data, "patch"), v
 		}
 	}
-	a := Attention{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.", Fix: "Review and merge " + pull}
+	a := Attention{Reason: NeedsMerge, Detail: "Its pull request passed every check, and hasn't been merged yet.",
+		Fix: "Review and merge " + pull, Pull: pull, ReadFirst: passed.readFirst(pull)}
 	if g := ts.Gap; g != nil {
 		var names []string
 		for _, f := range g.Fakes {
@@ -923,8 +943,47 @@ func toMerge(ts TaskStatus, problemID string, hs []dataapi.Doc, verdicts map[str
 		a.Detail += fmt.Sprintf(" But its tests are known to let wrong fixes through (%s). Whoever locked them accepted that: %s", strings.Join(names, ", "), g.Why)
 		a.Fix = fmt.Sprintf("Check that %s is no fix like those, which flyerbase desk card -card %s shows, then merge it", pull, g.Card)
 	}
+	switch n := len(a.ReadFirst); n {
+	case 0:
+	case 1:
+		a.Fix += ". Start with the place in it that the checker names"
+	default:
+		a.Fix += fmt.Sprintf(". Start with the %d places in it that the checker names", n)
+	}
 	a.Fix += fmt.Sprintf(". If it only suits the tests, turn it down: flyerbase desk reject -problem %s -task %s -why REASON", problemID, ts.Task)
 	return []Attention{a}
+}
+
+// readFirst is where a reviewer of pull starts, as the verdict on it says.
+// One from before the checker named any has none.
+func (v verdict) readFirst(pull string) []Place {
+	var body struct {
+		ReadFirst []problems.Place `json:"readFirst"`
+	}
+	if json.Unmarshal([]byte(v.body), &body) != nil {
+		return nil
+	}
+	var out []Place
+	for _, p := range body.ReadFirst {
+		out = append(out, Place{Place: p, Link: inDiff(pull, p)})
+	}
+	return out
+}
+
+var gitHubPull = regexp.MustCompile(`^https://github\.com/[^/?#]+/[^/?#]+/pull/[0-9]+$`)
+
+// inDiff is where GitHub shows a place in pull's diff, or "" for a pull
+// request that isn't on github.com. GitHub names a file in a diff by the
+// hash of its path, and a line of its new version by R and its number.
+func inDiff(pull string, p problems.Place) string {
+	if !gitHubPull.MatchString(pull) {
+		return ""
+	}
+	link := fmt.Sprintf("%s/files#diff-%x", pull, sha256.Sum256([]byte(p.Path)))
+	if p.Code == "" { // the whole file, which need not have lines
+		return link
+	}
+	return fmt.Sprintf("%sR%d", link, p.Line)
 }
 
 // toLock is what a spec nobody has locked needs from a person at now: an

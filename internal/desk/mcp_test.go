@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // headerTransport sets headers on every MCP request, as an agent's MCP
@@ -364,6 +366,17 @@ func TestMCPStatus(t *testing.T) {
 	}
 	if a := attempt(connect(t, url, &caller.Claims{Sub: "bob"})); a.Handin != "" || a.Holder != "alice" {
 		t.Fatalf("bob sees %+v", a)
+	}
+
+	// Once it passed, it needs a person, who may be anyone's: the answer has
+	// where they start reading.
+	special := problems.Place{Kind: problems.PlaceFixedValue, Path: "calc/calc.go", Line: 7, Why: "compares with 1200", Code: "if n == 1200 {"}
+	w.verdict(n.Lease, lastSegment(h.Handin), "pass", special)
+	w.feed(&olivia, Caller{Person: "olivia"}, "p1", stateIs(n.Lease.Task, StateVerified))
+	must(t, connect(t, url, &caller.Claims{Sub: "bob"}), ToolStatus, ProblemIn{Problem: "p1"}, &st)
+	if a := taskIn(t, st, n.Lease.Task).Attention; len(a) != 1 || a[0].Pull != "https://github.com/o/r/pull/4" ||
+		!reflect.DeepEqual(a[0].ReadFirst, []Place{{special, "https://github.com/o/r/pull/4/files#diff-" + sum("calc/calc.go") + "R7"}}) {
+		t.Fatalf("bob's agent reads %+v", a)
 	}
 }
 

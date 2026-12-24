@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // reviewedTasks are the tasks of the stand-in desk's problem reviewed: v1
@@ -28,9 +30,13 @@ func reviewedTasks() []desk.TaskStatus {
 	no := func(by, reason string) *desk.Rejected { return &desk.Rejected{By: by, Reason: reason} }
 	return []desk.TaskStatus{
 		{Task: "v1", Title: "One \x1b[2J", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{
-			at("h0", "old", "0", true, nil), at("h1", "new", "1", false, nil), at("h2", "new", "2", true, nil)}},
+			at("h0", "old", "0", true, nil), at("h1", "new", "1", false, nil), at("h2", "new", "2", true, nil)},
+			Attention: []desk.Attention{{Reason: desk.NeedsMerge, Detail: "It hasn't been merged yet.", Fix: "Review and merge it.",
+				ReadFirst: placesToRead("calc.go", 2)}}},
 		{Task: "v2", Title: "Two", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{
-			at("h3", "new", "3", true, no("carol", "no")), at("h4", "new", "4", true, nil), at("h5", "new", "5", true, nil)}},
+			at("h3", "new", "3", true, no("carol", "no")), at("h4", "new", "4", true, nil), at("h5", "new", "5", true, nil)},
+			Attention: []desk.Attention{{Reason: desk.NeedsMerge, Detail: "It hasn't been merged yet.", Fix: "Review and merge it.",
+				ReadFirst: placesToRead("two \x1b[2J.go", 8)}}},
 		{Task: "v3", Title: "Three", State: desk.StateLeased, SpecHash: "new", Attempts: []desk.Attempt{
 			at("h6", "new", "6", true, no("olivia", "it only suits\nthe \x1b[2Jtests")), at("h7", "old", "7", true, no("olivia", "an older spec"))}},
 		{Task: "v4", Title: "Four", State: desk.StateMerged, SpecHash: "new", Attempts: []desk.Attempt{
@@ -39,6 +45,16 @@ func reviewedTasks() []desk.TaskStatus {
 			at("h10", "new", "10", true, &desk.Rejected{Commit: "5762dea0c1b2a39485f6e7d8c9b0a1f2e3d4c5b6", Reason: "it broke\nsign-in"}),
 			at("h11", "new", "11", true, &desk.Rejected{Commit: "5762dea", Reason: "it did again"})}},
 	}
+}
+
+// placesToRead are n places in a file that a reviewer reads first.
+func placesToRead(file string, n int) []desk.Place {
+	out := make([]desk.Place, n)
+	for i := range out {
+		out[i] = desk.Place{Place: problems.Place{Path: file, Line: 10 * (i + 1), EndLine: 10*(i+1) + i, Why: "compares with \x1b\"" + strconv.Itoa(i) + "\"",
+			Code: "a line of code"}, Link: "https://github.com/o/r/pull/2/files"}
+	}
+	return out
 }
 
 // rejectTool gives a stand-in desk server desk_reject. The reason "late"
