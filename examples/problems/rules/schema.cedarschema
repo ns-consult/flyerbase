@@ -110,9 +110,11 @@ entity Card in [Collection] = {
 // (issue #344): the fakes it wrote, the tests it flags and its rating of
 // the risk. body is the attack as JSON and hash its sha256. Only the desk
 // writes one, once it has checked that the assistant didn't draft the
-// spec, doesn't act for its writer, didn't plan the task as its lead and,
-// where both models are known, is of another model family than the
-// writer's. person is the person the assistant acts for.
+// spec, doesn't act for its writer unless that is the problem's owner,
+// didn't plan the task as its lead and, where both models are known, is of
+// another model family than the writer's. person is the person the
+// assistant acts for. family and writerFamily are there when the desk can
+// place the model, and writerModel unless a person wrote the spec by hand.
 entity Attack in [Collection] = {
   problem: Problem,
   task: Task,
@@ -120,6 +122,9 @@ entity Attack in [Collection] = {
   specHash: String,
   assistant: Agent,
   person?: User,
+  family?: String,
+  writerModel?: String,
+  writerFamily?: String,
   hash: String,
 };
 

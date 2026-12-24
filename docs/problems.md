@@ -1133,7 +1133,8 @@ does.
   it needs a person ([the status feed](#the-status-feed)). Nor is one whose
   last change was turned down and is still on [the problem's
   branch](#a-branch-for-what-passed), since the next try starts from there.
-  When no task is
+  And nobody gets a task whose tests they wrote themselves
+  ([who does what](#locks-without-a-person)). When no task is
   ready, the desk says what keeps the open ones. Once the problem's
   attempts have spent its `budget`, if its owner set one, no task is
   offered to anyone, and the desk says how much was spent of how much; a
@@ -1600,7 +1601,9 @@ spec that they or their agent wrote:
 | a house agent | `-workload-token-file`, `-auth` and `-desk` | with the `problems:plan` scope | nobody; the spec names the agent and its model |
 
 So a person who owns a problem and is its only locker publishes as a house
-agent. The desk refuses a spec that would leave nobody to lock it.
+agent. The desk refuses a spec that would leave nobody to lock it. Where [the
+problem's rules lock its specs](#locks-without-a-person), it refuses one that
+they would never lock.
 
 #### Publishing from CI
 
@@ -1818,6 +1821,24 @@ up to 3 times.
 before the work is done. Such a version goes back to its writer, however many
 attacks there were.
 
+**The rules lock Go tests and what those read, and nothing else.** A spec's locked
+files get into the repository with the change, whatever they are, and no person
+has read them. So the desk refuses to publish a version with a file that is
+neither a `_test.go` file nor in a `testdata` directory. If one is on the desk
+from before the owner turned the rules on, it goes back to its writer, and a
+locker who has read it all can still lock it.
+
+**Whoever wrote the tests leaves the rest to others.** An agent that misread what
+the task asks for would misread it the same way in the attack and in the change.
+So the desk doesn't let it attack the tests it wrote, and doesn't give it their
+task. That holds for the person it acts for and for their other agents too, with
+one exception: the problem's owner, who decides on its tests anyway, may do it
+all with agents of their own. Two are enough, on models of two families. One
+writes the tests, the other attacks them and makes the change, and they can swap
+from task to task. Only the desk checks who gets a task, since it alone writes
+leases. A hand-in that a program writes past it, as the
+[data rules](../examples/problems/README.md) allow, isn't held to this.
+
 **The lock is in nobody's name.** It has no `by`, and says in `attacks` how many
 versions had been attacked. The desk writes it within a minute of the card, and
 the [data rules](../examples/problems/README.md) let it do so only on a problem
@@ -1864,8 +1885,10 @@ specs, they don't attack them.
 
 An assistant doesn't attack its own side's work. The desk gives it no spec,
 and records no attack on one, that it drafted, whose writer it acts for, or
-whose task it planned as the lead. Nor one whose writer ran a model of the
-assistant's own family, since models of one family share blind spots: the
+whose task it planned as the lead. The problem's owner may have one of their
+agents attack what they or another of their agents wrote, if both models'
+families are known and differ. And no assistant gets a spec whose writer ran a
+model of its own family, since models of one family share blind spots: the
 desk reads the family from the model names in each agent's revision (Claude
 is anthropic, GPT and o3 are openai, Gemini is google, Llama is meta, and so
 on). Where either model names no known family, as for a house agent whose
@@ -1873,8 +1896,8 @@ revision is a deployment name, the assistant may attack it, and the card
 says nothing shows the families differ; a house agent's revision can name
 its model, as in `planner-claude-sonnet-5`, to say. The rules hold the
 same line on who: only the desk records an attack, never on a spec whose
-drafting agent is the assistant, whose writer is the assistant's person, or
-whose task names the assistant as its lead.
+drafting agent is the assistant, whose writer is the assistant's person, but for
+that exception, or whose task names the assistant as its lead.
 
 To know these, a task an agent plans names the agent as its `lead`, and a
 spec an agent drafts names the model it ran as `model`, which the rules hold

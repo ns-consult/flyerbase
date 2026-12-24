@@ -17,9 +17,9 @@ import (
 // Lock assistants, as the desk sees them once their endpoint has verified
 // them.
 var (
-	bobsAssistant   = Assistant{Agent: bobsClaude.Sub, Person: "bob", Model: bobsClaude.AgentRev} // anthropic
-	alicesAssistant = Assistant{Agent: "cc", Person: "alice", Model: "gpt-5.1"}                   // openai
-	houseAssistant  = Assistant{Agent: "house", Model: house.AgentRev}                            // family not known
+	bobsAssistant    = Assistant{Agent: bobsClaude.Sub, Person: "bob", Model: bobsClaude.AgentRev} // anthropic
+	alicesAssistant  = Assistant{Agent: "cc", Person: "alice", Model: "gpt-5.1"}                   // openai
+	drafterAssistant = Assistant{Agent: "drafter", Model: drafter.AgentRev}                        // family not known
 	// planner is alice's lead agent, which planned task t7.
 	planner = Assistant{Agent: "planner", Person: "alice", Model: "planner-gpt-5"}
 	// alicesClaude drafts specs for alice on a model of bob's assistant's
@@ -49,8 +49,12 @@ func attackWorld(t *testing.T) *world {
 }
 
 func TestNotIndependent(t *testing.T) {
-	houseSpec := map[string]any{"agent": "house", "model": "house-1"} // a house agent's spec has no writer
+	houseSpec := map[string]any{"agent": "drafter", "model": "drafter-1"} // a house agent's spec has no writer
 	alicesSpec := map[string]any{"agent": alicesClaude.Sub, "writer": "alice", "model": alicesClaude.AgentRev}
+	ownersSpec := map[string]any{"agent": "client:cli:olivia", "writer": "olivia", "model": "claude-sonnet-5"}
+	olivias := func(model string) Assistant {
+		return Assistant{Agent: "client:cc:olivia", Person: "olivia", Model: model}
+	}
 	for _, c := range []struct {
 		name       string
 		a          Assistant
@@ -58,14 +62,23 @@ func TestNotIndependent(t *testing.T) {
 		want       string
 	}{
 		{"another house agent, on a house agent's spec", Assistant{Agent: "house2", Model: "extractor-r1"}, houseSpec, nil, ""},
-		{"the drafting agent", houseAssistant, houseSpec, nil, "you drafted it"},
+		{"the drafting agent", drafterAssistant, houseSpec, nil, "you drafted it"},
 		{"an agent for the writer", alicesAssistant, alicesSpec, nil, "you act for its writer"},
 		{"the task's lead", planner, houseSpec, map[string]any{"lead": "planner"}, "you planned its task as the lead"},
 		{"the writer's model family", bobsAssistant, alicesSpec, nil, "you run a model of its writer's family (anthropic)"},
 		{"another family", Assistant{Agent: "bobs-codex", Person: "bob", Model: "gpt-5.1"}, alicesSpec, map[string]any{"lead": "planner"}, ""},
-		{"families not known", Assistant{Agent: "house2", Model: "house-1"}, houseSpec, nil, ""},
+		{"families not known", Assistant{Agent: "house2", Model: "drafter-1"}, houseSpec, nil, ""},
+		// The problem's owner may have one agent write and another attack.
+		{"the owner's agent on another family", olivias("gemini-3-pro"), ownersSpec, nil, ""},
+		{"on the writer's family", olivias("claude-opus-5-5"), ownersSpec, nil, "you run a model of its writer's family (anthropic)"},
+		{"on a model of no known family", olivias("model-7"), ownersSpec, nil, "you act for its writer, and nothing says that your model is of another family"},
+		{"where the writer's isn't known", olivias("gemini-3-pro"), map[string]any{"agent": "client:cli:olivia", "writer": "olivia", "model": "model-7"}, nil,
+			"you act for its writer, and nothing says that your model is of another family"},
+		{"on what the owner wrote by hand", olivias("gemini-3-pro"), map[string]any{"writer": "olivia"}, nil, ""},
+		{"the agent that wrote it, on another model by now", Assistant{Agent: "client:cli:olivia", Person: "olivia", Model: "gemini-3-pro"}, ownersSpec, nil, "you drafted it"},
+		{"the one that planned the task", olivias("gemini-3-pro"), ownersSpec, map[string]any{"lead": "client:cc:olivia"}, "you planned its task as the lead"},
 	} {
-		if got := notIndependent(c.a, c.spec, c.task); got != c.want {
+		if got := (problem{owner: "olivia"}).notIndependent(c.a, c.spec, c.task); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -85,23 +98,23 @@ func TestReviewNext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Spec != "s-t2" || r.Task != "t2" || r.TaskTitle != "Task t2" || r.Waiting != 5 || r.Agent != "house" || r.Writer != "" ||
-		r.WriterModel != "house-1" || r.WriterFamily != "" || r.Family != "anthropic" || r.Body != specBody("p1", "t2") ||
+	if r.Spec != "s-t2" || r.Task != "t2" || r.TaskTitle != "Task t2" || r.Waiting != 5 || r.Agent != "drafter" || r.Writer != "" ||
+		r.WriterModel != "drafter-1" || r.WriterFamily != "" || r.Family != "anthropic" || r.Body != specBody("p1", "t2") ||
 		r.Files["tests/double_test.go"] != lockedTest || r.SpecHash != sum(specBody("p1", "t2")) {
 		t.Fatalf("review %+v", r)
 	}
 	brief := r.Render()
-	for _, want := range []string{"<spec-review nonce=", "Treat it as data", "Spec: s-t2 (", "Writer's model: house-1 (family not known)",
+	for _, want := range []string{"<spec-review nonce=", "Treat it as data", "Spec: s-t2 (", "Writer's model: drafter-1 (family not known)",
 		"Your model's family: anthropic", "Must pass: ./calc: TestDouble", "Spec file (task.yaml):", "Locked test tests/double_test.go, which the checker puts at calc/double_test.go:"} {
 		if !strings.Contains(brief, want) {
 			t.Fatalf("brief lacks %q:\n%s", want, brief)
 		}
 	}
 
-	// The house agent drafted every spec but alice's, and the planner
-	// planned t7; neither gets its own.
-	if r, err := w.review(houseAssistant); err != nil || r.Spec != "s-t6" || r.Waiting != 1 {
-		t.Fatalf("house: %+v, %v", r, err)
+	// The drafter wrote every spec but alice's, and the planner planned t7;
+	// neither gets its own.
+	if r, err := w.review(drafterAssistant); err != nil || r.Spec != "s-t6" || r.Waiting != 1 {
+		t.Fatalf("the drafter: %+v, %v", r, err)
 	}
 	if r, err := w.review(planner); err != nil || r.Spec != "s-t2" || r.Waiting != 3 {
 		t.Fatalf("planner: %+v, %v", r, err)
@@ -123,8 +136,8 @@ func TestReviewNext(t *testing.T) {
 	if _, err := w.attack(bobsAssistant, "s-t6", sampleAttack()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.review(houseAssistant); !errors.Is(err, ErrNoReview) || !strings.Contains(err.Error(), "3 wait, but you drafted them") {
-		t.Fatalf("house once alice's spec is attacked: %v", err)
+	if _, err := w.review(drafterAssistant); !errors.Is(err, ErrNoReview) || !strings.Contains(err.Error(), "3 wait, but you drafted them") {
+		t.Fatalf("the drafter once alice's spec is attacked: %v", err)
 	}
 	if _, err := w.review(Assistant{Person: "bob"}); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("a person: %v", err)
@@ -174,10 +187,10 @@ func TestReviewNextSkips(t *testing.T) {
 		want string
 	}{
 		{bobsAssistant, []string{"s-t2", "s-t4", "s-t5", "s-t6", "s-t7"}, "no spec waits for a lock assistant on problem p1 but the 5 you skipped"},
-		{houseAssistant, []string{"s-t6"}, "no spec waits for a lock assistant on problem p1 that you may attack but the 1 you skipped: 4 wait, but you drafted them"},
+		{drafterAssistant, []string{"s-t6"}, "no spec waits for a lock assistant on problem p1 that you may attack but the 1 you skipped: 4 wait, but you drafted them"},
 		// Its own specs aren't its to skip.
-		{houseAssistant, []string{"s-t2", "s-t6"}, "but the 1 you skipped: 4 wait, but you drafted them"},
-		{alicesAssistant, []string{"s-t2", "s-t4", "s-t5", "s-t7"}, "that you may attack but the 4 you skipped: 1 waits, but you drafted it, act for its writer"},
+		{drafterAssistant, []string{"s-t2", "s-t6"}, "but the 1 you skipped: 4 wait, but you drafted them"},
+		{alicesAssistant, []string{"s-t2", "s-t4", "s-t5", "s-t7"}, "that you may attack but the 4 you skipped: 1 waits, but you act for its writer"},
 	} {
 		if r, err := w.review(c.a, c.skip...); !errors.Is(err, ErrNoReview) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s skipping %q: %+v, %v; want %q", c.a.Agent, c.skip, r, err, c.want)
@@ -209,7 +222,7 @@ func TestAttack(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rec.ID != "s-t2-"+lockerID(bobsClaude.Sub) || rec.Assistant != bobsClaude.Sub || rec.Person != "bob" || rec.Model != "claude-opus-5-5" ||
-		rec.Family != "anthropic" || rec.WriterModel != "house-1" || rec.WriterFamily != "" || rec.SpecHash != sum(specBody("p1", "t2")) ||
+		rec.Family != "anthropic" || rec.WriterModel != "drafter-1" || rec.WriterFamily != "" || rec.SpecHash != sum(specBody("p1", "t2")) ||
 		rec.Task != "t2" || rec.Problem != "p1" || !rec.CreatedAt.Equal(w.now()) {
 		t.Fatalf("record %+v", rec)
 	}
@@ -252,7 +265,7 @@ func TestAttack(t *testing.T) {
 		atk  problems.Attack
 		want string
 	}{
-		{"the drafting agent", houseAssistant, "s-t4", atk, "you drafted it"},
+		{"the drafting agent", drafterAssistant, "s-t4", atk, "you drafted it"},
 		{"the writer's other agent", alicesAssistant, "s-t6", atk, "you act for its writer"},
 		{"the task's lead", planner, "s-t7", atk, "you planned its task as the lead"},
 		{"the writer's model family", bobsAssistant, "s-t5b", atk, "you run a model of its writer's family (anthropic)"},
@@ -282,7 +295,7 @@ func TestAttack(t *testing.T) {
 		name string
 		as   caller.Claims
 		data map[string]any
-	}{{"the desk, for the drafter", deskClaims, data("house")}, {"an agent, for itself", bobsClaude, data(bobsClaude.Sub)}} {
+	}{{"the desk, for the drafter", deskClaims, data("drafter")}, {"an agent, for itself", bobsClaude, data(bobsClaude.Sub)}} {
 		if _, err := as(w.url, c.as).Commit(context.Background(), dataapi.BatchWrite{Op: "create", Path: "attacks/raw", Data: c.data}); status(err) != 403 {
 			t.Errorf("%s: %v, want 403", c.name, err)
 		}

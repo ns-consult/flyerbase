@@ -37,7 +37,9 @@ What lies between them runs without one.
   record. An attack counts only once three of its fakes ran that no earlier
   version was tried with, so a lazy one locks nothing. What isn't a matter of
   fakes, such as a test that passes before the work is done, still blocks every
-  lock. The lock is in nobody's name, and a locker can still lock a task's tests
+  lock. The rules lock Go tests and what those read, and no other file, since a
+  spec's locked files get into the repository with no person having read them.
+  The lock is in nobody's name, and a locker can still lock a task's tests
   before the rules do. See [docs/problems.md](../problems.md#locks-without-a-person)
   (#668).
 - **Verified work goes to a beta branch**, not to main. Beta is main plus every
@@ -54,7 +56,10 @@ What lies between them runs without one.
 Two more steps make up for the person who is gone from the middle. An agent on
 another model family than its writer reads each finished change, and can only
 send it back (#673). And an agent writes the tests of an item that a person
-adds to the roadmap (#674).
+adds to the roadmap (#674). Those tests are the only thing that says what the
+person's words were taken to mean, so the agent that wrote them neither attacks
+them nor makes the change. The problem's owner may run all of them, each with an
+agent of its own.
 
 ## Alternatives considered
 

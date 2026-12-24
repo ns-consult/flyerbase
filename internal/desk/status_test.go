@@ -833,9 +833,10 @@ func TestStatusNeedsAnAttack(t *testing.T) {
 	needs("t1", NeedsLock)
 }
 
-// The board says who can attack a spec: not its writer's agents, and none on
-// a model of the family that wrote it, as far as the spec says. It gives the
-// line to tell that agent, if the desk has a join.txt that says how.
+// The board says who can attack a spec: not its writer's agents, unless the
+// writer is the problem's owner and nobody has to guess at the model that wrote
+// it, and none on a model of the family that did, as far as the spec says. It
+// gives the line to tell that agent, if the desk has a join.txt that says how.
 func TestWhoAttacks(t *testing.T) {
 	const how = ": flyerbase desk review -problem roadmap hands out one spec at a time, as desk_review_next does."
 	const line = "Read https://desk.example.com/join.txt and attack the tests of problem roadmap."
@@ -844,12 +845,15 @@ func TestWhoAttacks(t *testing.T) {
 		{"", "roadmap-planner-claude-1", "Have one of your agents attack the tests, on a model that isn't from Anthropic"},
 		{"alice", "", "Have someone other than the writer send an agent to attack the tests"},
 		{"alice", "gpt-5.1", "Have someone other than the writer send an agent to attack the tests, on a model that isn't from OpenAI"},
+		{"olivia", "", "Have one of your agents attack the tests"},
+		{"olivia", "claude-opus-5-5", "Have one of your agents attack the tests, on a model that isn't from Anthropic"},
+		{"olivia", "model-7", "Have someone other than the writer send an agent to attack the tests"},
 	} {
 		spec := dataapi.Doc{Path: "specs/s1", Data: map[string]any{"problem": "roadmap", "writer": c.writer, "model": c.model}}
-		if fix, tell := (&board{}).whoAttacks(spec); fix != c.want+how || tell != "" {
+		if fix, tell := (&board{owner: "olivia"}).whoAttacks(spec); fix != c.want+how || tell != "" {
 			t.Errorf("a spec by %q on %q: %q, and tell it %q", c.writer, c.model, fix, tell)
 		}
-		if fix, tell := (&board{joinURL: "https://desk.example.com/join.txt"}).whoAttacks(spec); fix != c.want+". Tell it: "+line || tell != line {
+		if fix, tell := (&board{owner: "olivia", joinURL: "https://desk.example.com/join.txt"}).whoAttacks(spec); fix != c.want+". Tell it: "+line || tell != line {
 			t.Errorf("with a join.txt, a spec by %q on %q: %q, and tell it %q", c.writer, c.model, fix, tell)
 		}
 	}

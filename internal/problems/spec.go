@@ -41,10 +41,14 @@ const (
 	MaxSays  = 300
 )
 
+// testPaths are where Go tests and what they read are. No build of the
+// repository's own programs takes such a file in.
+var testPaths = []string{"**/*_test.go", "**/testdata/**"}
+
 // DefaultProtected are paths no hand-in may change, whatever the task
 // allows: tests and their fixtures belong to the spec, and CI belongs to the
 // repository. A task's locked test paths are protected too.
-var DefaultProtected = []string{"**/*_test.go", "**/testdata/**", ".github/**"}
+var DefaultProtected = append(slices.Clone(testPaths), ".github/**")
 
 // ErrSpec marks a task spec that can't be checked against: it doesn't
 // validate, or a locked test file doesn't match its pinned hash.
@@ -344,6 +348,20 @@ func (l Loaded) Protected(p string) bool {
 		}
 	}
 	return false
+}
+
+// NotTests lists the locked files that are neither Go tests nor in a testdata
+// directory. Every hand-in that passes brings the locked files along, so such
+// a one gets into the repository's own programs, its scripts or its CI, and
+// somebody has to have read it.
+func (l Loaded) NotTests() []string {
+	var out []string
+	for _, f := range l.Spec.Tests.Files {
+		if !slices.ContainsFunc(testPaths, func(pat string) bool { return Match(pat, f.Path) }) {
+			out = append(out, f.Path)
+		}
+	}
+	return out
 }
 
 // lockedFiles reads every locked test file and checks it against its

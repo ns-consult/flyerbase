@@ -375,6 +375,7 @@ type board struct {
 	locks   []dataapi.Doc            // the locks themselves
 	bad     []error                  // cards that don't hold together
 	joinURL string                   // the desk's join.txt
+	owner   string                   // the problem's owner
 	// lockAfter is the most attacks on a task's tests before the problem's
 	// rules lock them, or 0 where only people do.
 	lockAfter int
@@ -391,7 +392,7 @@ type board struct {
 // can't filter a query.
 func (d *Desk) board(ctx context.Context, p problem) (*board, error) {
 	b := &board{tasks: map[string]dataapi.Doc{}, newest: map[string]dataapi.Doc{}, specs: map[string]dataapi.Doc{},
-		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL, lockAfter: p.lockAfter}
+		cards: map[string][]card{}, locked: map[string][]string{}, attacks: map[string][]dataapi.Doc{}, joinURL: d.JoinURL, owner: p.owner, lockAfter: p.lockAfter}
 	tasks, err := d.byProblem(ctx, "tasks", p.id)
 	if err != nil {
 		return nil, err

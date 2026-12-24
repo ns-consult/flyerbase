@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,6 +214,23 @@ func TestMatch(t *testing.T) {
 		if got := Match(c.pattern, c.name); got != c.want {
 			t.Errorf("Match(%q, %q) = %v, want %v", c.pattern, c.name, got, c.want)
 		}
+	}
+}
+
+// Every locked file gets into the repository with the change that passes. The
+// ones that aren't tests, or what those read, could be its programs or its CI.
+func TestNotTests(t *testing.T) {
+	var l Loaded
+	if got := l.NotTests(); got != nil {
+		t.Errorf("of no files: %q", got)
+	}
+	tests := []string{"calc_test.go", "calc/x/double_test.go", "testdata/in.json", "calc/testdata/x/run.sh", "calc/testdata/cmd/main.go"}
+	others := []string{"calc/double.go", "calc/helper_test.go.txt", "calc/test_double.py", "calc/testdata.go", "hack/run.sh", ".github/workflows/ci.yml", "go.mod"}
+	for _, p := range append(slices.Clone(tests), others...) {
+		l.Spec.Tests.Files = append(l.Spec.Tests.Files, LockedFile{Path: p})
+	}
+	if got := l.NotTests(); !slices.Equal(got, others) {
+		t.Errorf("not tests: %q, want %q", got, others)
 	}
 }
 
