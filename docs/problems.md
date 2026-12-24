@@ -1899,6 +1899,15 @@ A hand-in that started from a broken commit of the main branch fails its own CI 
 that, and goes back to its agent though it isn't at fault. That is one more reason
 to start from the problem's branch.
 
+This repository runs the job from
+[`beta.yml`](https://github.com/ns-consult/flyerbase/blob/main/.github/workflows/beta.yml),
+for its own roadmap. That workflow always runs the code of `main`, also when someone
+sets it off by editing the release request. It can't bring anything to `main`: the
+rules of that branch ask for a pull request that somebody else approved, and don't
+count a workflow among those who may go around them. If something doesn't work, its run
+warns and the next one tries again. The board says so once the branch hasn't kept up
+for four hours.
+
 #### What a release would bring
 
 `desk_changes` lists what passed on a problem and isn't on the main branch yet,

@@ -1,0 +1,86 @@
+name: beta
+
+# Keeps the branch that a problem's finished work collects on, and the pull request
+# that releases it (docs/problems.md#keeping-the-branch). A person merges that one.
+# Nothing here pushes to main, merges or approves.
+#
+# This is the only workflow that may write to the repository while it handles what
+# agents wrote. So it runs main's own code, whatever started it, and never theirs: git
+# puts their commits together without checking them out, and the CI, which has a
+# read-only token, runs them on the branches that this pushes. A change after which a
+# file in .github/ would differ from main's stays off.
+
+on:
+  # The CI is through with an agent's pull request, or with main. GitHub doesn't say so
+  # of the runs that this starts, so it waits for those itself.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  # Someone opened the release request, took a tick off in it, or merged it.
+  pull_request:
+    types: [opened, edited, closed]
+    branches: [main]
+  # For what nothing else says, such as a change that was turned down on the board.
+  schedule:
+    - cron: "6,26,46 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only say what it would do
+        type: boolean
+        default: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  keep:
+    name: keep the branch
+    if: >-
+      github.repository == 'ns-consult/flyerbase' &&
+      (github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && endsWith(github.head_ref, '-release')
+      || github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        problem: [roadmap]
+    # One at a time. The next one starts where the last one got to.
+    concurrency:
+      group: beta-${{ matrix.problem }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: write # to push the branch and the two next to it
+      actions: write # to start the CI on those, run it again and stop it
+      pull-requests: write # to write the release request, and close what it released
+    env:
+      DESK: https://console.flyer-base.com/desk
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false # nothing that another run left behind
+      - run: go build -o "$RUNNER_TEMP/flyerbase" ./cmd/flyerbase
+      # What doesn't work now is tried again next time, and the board says so if the
+      # branch hasn't kept up for some hours. A run that failed would only mail someone
+      # each time.
+      - name: Take the next steps
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROBLEM: ${{ matrix.problem }}
+          DRY: ${{ inputs.dry-run }}
+        run: |
+          how=(-wait 5h)
+          [ "$DRY" != true ] || how=(-dry-run)
+          "$RUNNER_TEMP/flyerbase" problems beta -problem "$PROBLEM" -guest "$DESK" \
+            -markdown "$GITHUB_STEP_SUMMARY" "${how[@]}" ||
+            echo "::warning title=It couldn't do everything::The summary of this run says what."
