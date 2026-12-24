@@ -144,8 +144,26 @@ func newStallGoal() stallGoal {
 	return g
 }
 
-// free is the goal's tasks that nobody has touched, in its order. It starts
-// with the goal's first task, ends with its last and has one between them.
+// newSmallGoal is a goal with n tasks, up to five: one that nobody has
+// touched, then one just given back, one just claimed, one held, and another
+// that nobody has touched, in any order.
+func newSmallGoal(n int) stallGoal {
+	g := stallGoal{id: stallName()}
+	for range n {
+		g.tasks = append(g.tasks, stallName())
+	}
+	for i, task := range []*string{&g.released, &g.late, &g.held} {
+		if i+1 < n {
+			*task = g.tasks[i+1]
+		}
+	}
+	rand.Shuffle(n, func(i, j int) { g.tasks[i], g.tasks[j] = g.tasks[j], g.tasks[i] })
+	return g
+}
+
+// free is the goal's tasks that nobody has touched, in its order. In a goal
+// from newStallGoal it starts with the first task, ends with the last and
+// has one between them.
 func (g stallGoal) free() []string {
 	var out []string
 	for _, id := range g.tasks {
@@ -157,7 +175,16 @@ func (g stallGoal) free() []string {
 }
 
 // open is every task of the goal that no other member holds.
-func (g stallGoal) open() []string { return append(g.free(), g.released) }
+func (g stallGoal) open() []string {
+	if g.released == "" {
+		return g.free()
+	}
+	return append(g.free(), g.released)
+}
+
+// stallRuns counts the swarms made, to take turns with the settings that
+// don't matter here.
+var stallRuns int
 
 // rejectAndStall has the checker reject task id of a goal that is one setback
 // short of a stall, and returns the board and what the tool answered. setup,
@@ -179,13 +206,20 @@ func rejectAndStall(t *testing.T, g stallGoal, id string, maxAttempts int, setup
 	claimed := func() map[string]any {
 		return map[string]any{"status": BoardClaimed, "claim": map[string]any{"agent": stallName()}}
 	}
-	b.put(g.held, claimed())
-	b.put(g.released, claimed())
+	for _, task := range []string{g.held, g.released} {
+		if task != "" {
+			b.put(task, claimed())
+		}
+	}
 	b.put(id, map[string]any{"status": BoardClaimed, "claim": map[string]any{"agent": writer}})
 	b.put(id, map[string]any{"status": BoardDone, "result": map[string]any{"ok": true}})
 	b.settled = b.seq
-	b.put(g.late, claimed())
-	b.put(g.released, map[string]any{"status": BoardOpen, "claim": nil})
+	if g.late != "" {
+		b.put(g.late, claimed())
+	}
+	if g.released != "" {
+		b.put(g.released, map[string]any{"status": BoardOpen, "claim": nil})
+	}
 	if setup != nil {
 		setup(b)
 	}
@@ -197,16 +231,22 @@ func rejectAndStall(t *testing.T, g stallGoal, id string, maxAttempts int, setup
 		Lead:    &v1alpha1.SwarmLead{Agent: lead, MaxStalls: maxStalls},
 		Verify:  &v1alpha1.SwarmVerify{Agent: checker, Per: v1alpha1.VerifyTask, MaxAttempts: maxAttempts},
 	}}
+	stallRuns++
+	sw.Spec.Verify.Required = stallRuns%2 == 0
+	if stallRuns%4 < 2 {
+		sw.Spec.Lead.MaxTasks = len(g.tasks) + rand.IntN(20)
+		sw.Spec.Lead.MaxRounds = 2 + rand.IntN(5)
+	}
 	tools, err := SwarmTools(sw, checker, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr, err := event.New(event.DocumentCreated, "documents/inbox/x", event.Origin{Source: "//test", AuthType: event.AuthSystem}, nil)
+	tr, err := event.New(event.DocumentCreated, "documents/"+stallName()+"/"+stallName(), event.Origin{Source: "//test", AuthType: event.AuthSystem}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	in, _ := json.Marshal(map[string]any{"id": id, "verdict": BoardRejected, "findings": stallName()})
-	res, err := tools[ToolSwarmVerify].Run(context.Background(), Env{DataURL: srv.URL, Session: &Session{ID: "s", Trigger: tr}}, "c1", in)
+	res, err := tools[ToolSwarmVerify].Run(context.Background(), Env{DataURL: srv.URL, Session: &Session{ID: stallName(), Trigger: tr}}, "c1", in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,16 +261,23 @@ func rejectAndStall(t *testing.T, g stallGoal, id string, maxAttempts int, setup
 // open tasks, wherever it is in the goal's list, though a plain read still
 // shows it as done. Plain reads lag for the other tasks just the same.
 func TestStallPausesTheRejectedTask(t *testing.T) {
-	for _, c := range []struct {
+	type stallCase struct {
 		name string
+		goal func() stallGoal
 		pick func(free []string) string
-	}{
-		{"first", func(free []string) string { return free[0] }},
-		{"in the middle", func(free []string) string { return free[1+rand.IntN(len(free)-2)] }},
-		{"last", func(free []string) string { return free[len(free)-1] }},
-	} {
+	}
+	first := func(free []string) string { return free[0] }
+	cases := []stallCase{
+		{"first", newStallGoal, first},
+		{"in the middle", newStallGoal, func(free []string) string { return free[1+rand.IntN(len(free)-2)] }},
+		{"last", newStallGoal, func(free []string) string { return free[len(free)-1] }},
+	}
+	for n := 1; n <= 5; n++ {
+		cases = append(cases, stallCase{"in a goal of " + strconv.Itoa(n), func() stallGoal { return newSmallGoal(n) }, first})
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			g := newStallGoal()
+			g := c.goal()
 			id := c.pick(g.free())
 			b, _ := rejectAndStall(t, g, id, 2+rand.IntN(4), nil)
 			if s := b.newest(id)["status"]; s != BoardPaused {
@@ -245,6 +292,9 @@ func TestStallPausesTheRejectedTask(t *testing.T) {
 				}
 			}
 			for _, held := range []string{g.held, g.late} {
+				if held == "" {
+					continue
+				}
 				if s := b.newest(held)["status"]; s != BoardClaimed {
 					t.Errorf("task %s of %v, which another member holds, is %v", held, g, s)
 				}

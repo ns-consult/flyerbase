@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ns-consult/flyerbase/internal/query"
@@ -300,6 +301,11 @@ type maskEnv struct {
 	ctx  context.Context
 	data *maskData
 	c    pb.FirestoreClient
+	// db is the database, in a made-up project.
+	db string
+	// sent is the made-up name of each value written so far, by the value in
+	// its own type.
+	sent map[string]string
 }
 
 var maskOld = map[string]string{"title": "old", "keep": "me", "info.title": "in", "info.keep": "too"}
@@ -331,18 +337,53 @@ func newMaskEnv(t *testing.T) *maskEnv {
 	t.Cleanup(func() { _ = conn.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
-	return &maskEnv{n, t, ctx, m, pb.NewFirestoreClient(conn)}
+	db := "projects/demo-" + strings.ToLower(maskMade(maskLetters)) + "/databases/(default)"
+	return &maskEnv{n, t, ctx, m, pb.NewFirestoreClient(conn), db, map[string]string{}}
+}
+
+func (e *maskEnv) name(id string) string { return e.db + "/documents/" + e.doc(id) }
+
+func maskKey(v *pb.Value) string {
+	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// value is a value to write that goes by the name v, a string or one of the
+// types that JSON doesn't have or doesn't tell apart. show gives v back only
+// for that same value in that same type.
+func (e *maskEnv) value(v string, kind int) *pb.Value {
+	out := &pb.Value{ValueType: &pb.Value_StringValue{StringValue: v}}
+	switch kind % 6 {
+	case 1:
+		at := time.Unix(rand.Int64N(900_000_000), rand.Int64N(1_000_000)*1000)
+		out = &pb.Value{ValueType: &pb.Value_TimestampValue{TimestampValue: timestamppb.New(at)}}
+	case 2:
+		out = &pb.Value{ValueType: &pb.Value_BytesValue{BytesValue: []byte(v)}}
+	case 3:
+		out = &pb.Value{ValueType: &pb.Value_ReferenceValue{ReferenceValue: e.db + "/documents/" + e.of("notes") + "/" + v}}
+	case 4:
+		out = &pb.Value{ValueType: &pb.Value_IntegerValue{IntegerValue: rand.Int64N(1 << 50)}}
+	case 5:
+		out = &pb.Value{ValueType: &pb.Value_DoubleValue{DoubleValue: float64(rand.IntN(1<<30)) + 0.5}}
+	}
+	e.sent[maskKey(out)] = v
+	return out
 }
 
 // merge is setDoc(notes/{id}, fields, {mergeFields: mask}) with a server
 // timestamp in each field of stamps.
 func (e *maskEnv) merge(id string, fields map[string]string, mask []string, stamps ...string) *pb.Write {
 	vs := map[string]*pb.Value{}
+	kind := rand.IntN(6)
 	for k, v := range e.fields(fields) {
-		setPath(vs, maskSegs(k), &pb.Value{ValueType: &pb.Value_StringValue{StringValue: v}})
+		setPath(vs, maskSegs(k), e.value(v, kind))
+		kind++
 	}
 	w := &pb.Write{
-		Operation:  &pb.Write_Update{Update: &pb.Document{Name: root + "/" + e.doc(id), Fields: vs}},
+		Operation:  &pb.Write_Update{Update: &pb.Document{Name: e.name(id), Fields: vs}},
 		UpdateMask: &pb.DocumentMask{FieldPaths: e.paths(mask)},
 	}
 	for _, f := range e.paths(stamps) {
@@ -352,31 +393,41 @@ func (e *maskEnv) merge(id string, fields map[string]string, mask []string, stam
 	return w
 }
 
-func (e *maskEnv) commit(w *pb.Write) (*pb.CommitResponse, error) {
-	return e.c.Commit(e.ctx, &pb.CommitRequest{Database: "projects/" + testProject + "/databases/(default)", Writes: []*pb.Write{w}})
+func (e *maskEnv) commit(ws ...*pb.Write) (*pb.CommitResponse, error) {
+	return e.c.Commit(e.ctx, &pb.CommitRequest{Database: e.db, Writes: ws})
 }
 
-// must commits w and checks that each of its stamps comes back as a time of
-// the commit.
-func (e *maskEnv) must(w *pb.Write) {
+// must commits ws together and checks that each of their stamps comes back
+// as a time of the commit.
+func (e *maskEnv) must(ws ...*pb.Write) {
 	e.t.Helper()
-	res, err := e.commit(w)
+	res, err := e.commit(ws...)
 	if err != nil {
 		e.t.Fatalf("commit: %v (names %v)", err, e.maskNames)
 	}
-	if len(res.GetWriteResults()) != 1 || len(res.GetWriteResults()[0].GetTransformResults()) != len(w.GetUpdateTransforms()) {
-		e.t.Fatalf("results %v, want one with %d transform results", res.GetWriteResults(), len(w.GetUpdateTransforms()))
+	if len(res.GetWriteResults()) != len(ws) {
+		e.t.Fatalf("results %v, want %d", res.GetWriteResults(), len(ws))
 	}
-	for _, v := range res.GetWriteResults()[0].GetTransformResults() {
-		if got := e.show(v); got != "time" {
-			e.t.Errorf("transform result %s, want the commit's time", got)
+	for i, w := range ws {
+		got := res.GetWriteResults()[i].GetTransformResults()
+		if len(got) != len(w.GetUpdateTransforms()) {
+			e.t.Fatalf("write %d has the transform results %v, want %d", i, got, len(w.GetUpdateTransforms()))
+		}
+		for _, v := range got {
+			if got := e.show(v); got != "time" {
+				e.t.Errorf("transform result %s, want the commit's time", got)
+			}
 		}
 	}
 }
 
-// show is a string as it is, and a timestamp as "time" when it is the time
-// of the commit: the Data API's, or this machine's clock now.
+// show is the name of a value that was written, a stored string as it is,
+// and a timestamp as "time" when it is the time of the commit: the Data
+// API's, or this machine's clock now.
 func (e *maskEnv) show(v *pb.Value) string {
+	if name, ok := e.sent[maskKey(v)]; ok {
+		return name
+	}
 	switch x := v.GetValueType().(type) {
 	case *pb.Value_StringValue:
 		return x.StringValue
@@ -391,7 +442,7 @@ func (e *maskEnv) show(v *pb.Value) string {
 }
 
 func (e *maskEnv) read(id string) (*pb.Document, error) {
-	return e.c.GetDocument(e.ctx, &pb.GetDocumentRequest{Name: root + "/" + e.doc(id)})
+	return e.c.GetDocument(e.ctx, &pb.GetDocumentRequest{Name: e.name(id)})
 }
 
 // want checks the document id against its paths and values.
@@ -520,6 +571,41 @@ func TestMergeFieldsWithServerTimestamp(t *testing.T) {
 		e.stale(e.merge("a", map[string]string{"title": "new"}, []string{"title", "when"}, "when"),
 			with(map[string]string{"title": "new", "when": "time", "keep": "moved"}))
 	})
+	// Every kind of value beside every other, more fields than anyone lists by
+	// hand, and stamps all over the document.
+	t.Run("many fields and many stamps", func(t *testing.T) {
+		e := newMaskEnv(t)
+		fields, want := map[string]string{}, with(nil)
+		var mask, stamps []string
+		for i := range 12 + rand.IntN(20) {
+			f := []string{"", "info.", "info.more."}[i%3] + "written" + strconv.Itoa(i)
+			fields[f], want[f] = "value"+strconv.Itoa(i), "value"+strconv.Itoa(i)
+			mask = append(mask, f)
+		}
+		for i := range 6 + rand.IntN(20) {
+			f := []string{"", "info.", "info.more."}[i%3] + "stamped" + strconv.Itoa(i)
+			want[f] = "time"
+			mask, stamps = append(mask, f), append(stamps, f)
+		}
+		rand.Shuffle(len(mask), func(i, j int) { mask[i], mask[j] = mask[j], mask[i] })
+		e.must(e.merge("a", fields, mask, stamps...))
+		e.want("a", want)
+	})
+	t.Run("in a commit with other writes", func(t *testing.T) {
+		e := newMaskEnv(t)
+		ws := []*pb.Write{
+			e.merge("a", map[string]string{"title": "new"}, []string{"title", "when"}, "when"),
+			e.merge("b", map[string]string{"extra": "more"}, []string{"when", "extra", "seen"}, "seen", "when"),
+			e.merge("c", nil, []string{"when"}, "when"),
+			e.merge("d", map[string]string{"title": "other"}, []string{"title"}),
+		}
+		rand.Shuffle(len(ws), func(i, j int) { ws[i], ws[j] = ws[j], ws[i] })
+		e.must(ws...)
+		e.want("a", with(map[string]string{"title": "new", "when": "time"}))
+		e.want("b", map[string]string{"extra": "more", "when": "time", "seen": "time"})
+		e.want("c", map[string]string{"when": "time"})
+		e.want("d", map[string]string{"title": "other"})
+	})
 	t.Run("keeps its preconditions", func(t *testing.T) {
 		e := newMaskEnv(t)
 		merge := func(id string, pc *pb.Precondition) *pb.Write {
@@ -595,6 +681,29 @@ func TestMergeWithAnEmptyMask(t *testing.T) {
 	t.Run("keeps what another client writes meanwhile", func(t *testing.T) {
 		e := newMaskEnv(t)
 		e.stale(e.merge("a", data, nil, "when"), with(map[string]string{"when": "time", "keep": "moved"}))
+	})
+	t.Run("in a commit with other writes", func(t *testing.T) {
+		e := newMaskEnv(t)
+		many := []string{"when"}
+		for i := range 5 + rand.IntN(20) {
+			many = append(many, "stamped"+strconv.Itoa(i))
+		}
+		ws := []*pb.Write{
+			e.merge("a", data, nil, many...),
+			e.merge("b", data, nil),
+			e.merge("c", data, nil, "when"),
+			e.merge("d", map[string]string{"title": "other"}, []string{"title"}),
+		}
+		rand.Shuffle(len(ws), func(i, j int) { ws[i], ws[j] = ws[j], ws[i] })
+		e.must(ws...)
+		want := with(nil)
+		for _, f := range many {
+			want[f] = "time"
+		}
+		e.want("a", want)
+		e.want("b", map[string]string{})
+		e.want("c", map[string]string{"when": "time"})
+		e.want("d", map[string]string{"title": "other"})
 	})
 	t.Run("no mask replaces", func(t *testing.T) {
 		e := newMaskEnv(t)
