@@ -1776,11 +1776,12 @@ can do nothing the tools can't, and the rules still decide every lock.
   proved (fails on main, fake fixes caught, clauses with a test), the findings
   that don't block the lock, and a tab for each test file. Lock stays off until you have opened every file, and
   the page sends exactly those files as `opened`.
-- **Wrong fixes get past its tests** marks a card that only such fixes keep
-  from being locked (`acceptable`). A new version of the tests is the better
+- **Needs a person's decision** lists the cards that only wrong fixes, which
+  get past the tests, keep from being locked (`acceptable`). A new version of the tests is the better
   answer when an agent could plausibly write one. When it is too far-fetched
   to wait for, a locker can accept it: open every wrong fix and every test
-  file, say in one sentence why it is no reason to wait, and lock. The page
+  file, say in one sentence why it is no reason to wait, and lock. The card
+  numbers these steps, and tells a visitor to sign in for them. The page
   sends the fixes as `accepted` and the sentence as `why`.
 - **Can't lock yet** shows each blocking finding with its one-line fix, the
   wrong fixes the next version has to catch, and for a test that didn't fail

@@ -35,7 +35,7 @@ select { font: inherit; padding: 6px 9px; border-radius: 7px; border: 1px solid 
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; display: flex; gap: 8px; align-items: center; }
 .stat b { font-size: 18px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.d-ready { background: var(--ok); } .d-read-first { background: var(--bad); } .d-blocked { background: #f79009; } .d-unchecked { background: #98a2b3; }
+.d-ready { background: var(--ok); } .d-read-first { background: var(--bad); } .d-gap { background: var(--accent); } .d-blocked { background: #f79009; } .d-unchecked { background: #98a2b3; }
 .row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 6px; border-top: 1px solid #f2f4f7; border-radius: 6px; transition: background-color .6s; }
 .row .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row .meta { flex: none; font-size: 12px; color: var(--muted); text-align: right; }
