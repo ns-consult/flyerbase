@@ -31,6 +31,19 @@ function needsOf(d) {
 
 const needGlyph = { task: "!", budget: "¢", run: "×" };
 
+// tellAgent is a line for the owner to give an agent, with a button that
+// copies it.
+function tellAgent(tell) {
+  const label = "Copy for your agent";
+  const b = el("button", { class: "btn", type: "button", text: label });
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(tell); b.textContent = "Copied. Paste it to your agent."; }
+    catch { b.textContent = "Copy failed: select it by hand"; }
+    setTimeout(() => { b.textContent = label; }, 2500);
+  });
+  return el("div", { class: "tell" }, el("code", { text: tell }), b);
+}
+
 // inboxView fetches every swarm and lists what needs a person. It shows
 // nothing when nothing does, beyond one quiet line.
 async function inboxView(o) {
@@ -50,7 +63,8 @@ async function inboxView(o) {
     el("span", { class: "muted", text: `${needs.length} · the agents carry on with everything else` })),
     ...needs.slice(0, 12).map((x) => el("div", { class: "need k-" + x.kind },
       el("span", { class: "glyph", "aria-hidden": "true", text: needGlyph[x.kind] }),
-      el("div", { class: "body" }, el("b", { text: x.title }), el("div", { text: x.body }), el("div", { class: "muted", text: x.meta })),
+      el("div", { class: "body" }, el("b", { text: x.title }), el("div", { text: owner && x.tell ? x.body.replace(x.tell, "").trim() : x.body }),
+        owner && x.tell ? tellAgent(x.tell) : null, el("div", { class: "muted", text: x.meta })),
       el("a", { class: "btn", href: x.href, text: owner ? x.action : "Look" }))));
   return box;
 }

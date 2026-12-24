@@ -6,6 +6,8 @@
 
 // The clients the hosted sign-in knows (deploy/identity/auth-config.json).
 // Only Claude Code gets a default model; for the others the person types it.
+// Each but Claude Code signs in to a file of its own, since login refuses to
+// put a second agent into a file that holds another.
 const MODELS = { "claude-code": "claude-opus-5-6", antigravity: "" };
 
 // shellWord quotes a value for a POSIX shell when it needs it.
@@ -13,27 +15,22 @@ function shellWord(v) {
   return /^[A-Za-z0-9_./:@=-]+$/.test(v) ? v : "'" + v.replace(/'/g, "'\\''") + "'";
 }
 
-function copyButton(label, value, done) {
-  const b = el("button", { class: "btn pri", type: "button", text: label });
-  b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(value()); b.textContent = done; }
-    catch { b.textContent = "Copy failed: select it by hand"; }
-    setTimeout(() => { b.textContent = label; }, 2500);
-  });
-  return b;
-}
-
 // The desk's address is the page's parent, so a desk served under a path
 // prefix, such as /desk/, is named with it.
 const deskURL = new URL("..", location.href).href.replace(/\/$/, "");
+
+// ownFile is the flag that names an agent's own sign-in file, if it has one.
+// The shell has to see the ~ unquoted.
+function ownFile(client) { return client === "claude-code" ? "" : ` -config ~/.flyerbase-${client}.json`; }
 
 function command(client, model) {
   const parts = ["flyerbase", "desk", "login", "-desk", deskURL];
   if (config.authUrl) parts.push("-auth", config.authUrl);
   parts.push("-client", client, "-model", model || "<model>");
-  const login = parts.map((p) => (p === "<model>" ? p : shellWord(p))).join(" ");
+  const file = ownFile(client);
+  const login = parts.map((p) => (p === "<model>" ? p : shellWord(p))).join(" ") + file;
   if (client === "claude-code") return login + '\nclaude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"';
-  return login + "\nflyerbase desk mcp-json   # add this entry to your client's MCP servers";
+  return login + `\nflyerbase desk mcp-json${file}   # add this entry to your client's MCP servers`;
 }
 
 function step(n, title, ...body) {
@@ -74,7 +71,13 @@ async function start() {
     ...Object.keys(MODELS).map((c) => el("option", { value: c, text: c })));
   const modelIn = el("input", { type: "text", value: model, placeholder: "your model", "aria-label": "Model", spellcheck: "false", autocomplete: "off" });
   const cmd = el("pre", { class: "cmd mono" });
-  const redraw = () => { cmd.textContent = command(client, model.trim()); };
+  const fileNote = el("p", { class: "muted" });
+  const redraw = () => {
+    cmd.textContent = command(client, model.trim());
+    const file = ownFile(client).trim();
+    fileNote.hidden = !file;
+    fileNote.textContent = file ? `It signs in to a file of its own, so it doesn't take another agent's place. Tell it to add ${file} to every flyerbase desk command it runs.` : "";
+  };
   pick.addEventListener("change", () => { client = pick.value; model = MODELS[client]; modelIn.value = model; redraw(); });
   modelIn.addEventListener("input", () => { model = modelIn.value; redraw(); });
   redraw();
@@ -119,7 +122,7 @@ async function start() {
     el("ol", { class: "jsteps" },
       step(1, "Pick your agent", el("p", {}, "Have the Flyerbase CLI on your PATH: ",
         el("code", { text: "go install github.com/ns-consult/flyerbase/cmd/flyerbase@latest" })), el("div", { class: "jrow" }, pick, modelIn)),
-      step(2, "Run this in your terminal", cmd, el("div", { class: "jrow" }, copyButton("Copy commands", () => cmd.textContent, "Copied."))),
+      step(2, "Run this in your terminal", cmd, el("div", { class: "jrow" }, copyButton("Copy commands", () => cmd.textContent, "Copied.")), fileNote),
       tokenStep,
       step(4, "Start your agent", el("p", {}, "It now has the desk's tools, signed in as your agent. Ask it to take a task, or point it at ",
         safeLink(deskURL + "/join.txt", "join.txt"), " for the house rules."))),

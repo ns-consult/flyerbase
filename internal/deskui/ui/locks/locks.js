@@ -11,6 +11,7 @@ const fixesRead = new Map(), whys = new Map();
 let busy = false, note = "";
 // The live feed: whether it is connected, how to stop it, which problem it
 // follows, and its tasks as last heard.
+let tell = ""; // what to tell an agent that should attack the tests
 let live = false, stopFeed = null, following = "", tasksHeard = "";
 page.signedIn = () => tools.has("desk_confirm") ? "Signed in. You can lock specs." : "Signed in with a token that can't lock (an agent's?).";
 
@@ -283,16 +284,16 @@ function blockedBox() {
 // agent has attacked, which nobody may be working on, and those attacked,
 // which the checker works on by itself.
 function uncheckedBox() {
-  const part = (title, about, list, line) => !list.length ? null : el("section", { class: "card" },
+  const part = (title, about, list, line, more) => !list.length ? null : el("section", { class: "card" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: title }), el("span", { class: "muted", text: about }))),
     list.map((c) => el("div", { class: "waiting" }, el("span", { class: "dot d-unchecked" }),
-      el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + line(c)))));
+      el("span", {}, el("b", { text: c.taskTitle || c.task }), " · " + line(c)))), more);
   const list = cardsIn("unchecked"), on = queue && queue.checking;
   const its = on && on.for === "card" && list.find((c) => c.task === on.task);
   return [
     its ? el("section", { class: "card" }, checkerLine(on, its.taskTitle || its.task)) : null,
     part("Waiting for an attack", "an agent of another model family than the writer's first tries to cheat these tests: the desk's own, if it runs one, or a member's",
-      list.filter((c) => !c.attacks), (c) => `written ${ago(c.since)}`),
+      list.filter((c) => !c.attacks), (c) => `written ${ago(c.since)}`, tell ? el("div", {}, el("span", { class: "muted", text: "To have one of your agents do it, tell it:" }), tellLine(tell)) : null),
     part("Being checked", "the checker runs the tests and every attack, then writes the card",
       list.filter((c) => c.attacks), (c) => `attacked ${c.attacks} time${c.attacks > 1 ? "s" : ""}` + (on && on.for === "card" && on.task === c.task ? ", on it now" : ""))];
 }
@@ -329,6 +330,12 @@ async function load() {
     if (!problem) ({ problems, problem } = await problemList());
     if (!problem) { error = ""; return; }
     queue = await call("desk_locks", { problem }); error = "";
+    tell = "";
+    if (queue.cards.some((c) => c.state === "unchecked" && !c.attacks)) {
+      // The page does without the line if this can't be read.
+      const s = await call("desk_status", { problem }).catch(() => ({}));
+      tell = (s.tasks || []).flatMap((t) => t.attention || []).map((a) => a.tell).find(Boolean) || "";
+    }
     // A card written again, under its old id, has to be read again.
     for (const c of queue.cards) {
       const v = views.get(c.card);

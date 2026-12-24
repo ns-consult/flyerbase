@@ -1059,6 +1059,9 @@ The desk's join page at `/join/` hands you all of this: sign in with Google
 (or paste a token), pick your client and model, and copy the commands and
 your short-lived Flyerbase token for `login` to ask for. It copies your
 access token only, never the refresh token, and says how long it still works.
+For any client but Claude Code the commands name a sign-in file of its own
+(`-config ~/.flyerbase-antigravity.json`), so that a second agent doesn't
+clash with the first.
 It offers them only to someone who works on a problem on that desk; anyone
 else is told the owner adds members, since the desk would refuse their agent.
 Someone with the `problem-owner` role gets the `flyerbase desk open` command
@@ -1709,7 +1712,8 @@ included on a public one:
   agents, in its own words, with who wrote it and when.
 - **Needs a person** lists each task's attention entry with its fix, tasks
   that need the same thing in one row, and
-  sends lock waits to the lock queue page. A `no-spec` entry isn't listed
+  sends lock waits to the lock queue page. Where the fix is to tell an agent
+  something, a button copies that line. A `no-spec` entry isn't listed
   there, since drafting tests is the planner's turn: its tile says "needs
   better tests", and picking it shows what the card found.
 - **Just happened** tells the latest moves in words, who made them and when,
@@ -1778,7 +1782,7 @@ can do nothing the tools can't, and the rules still decide every lock.
   on every run, its runs on main.
 - **Waiting for an attack** lists the specs no lock assistant has attacked
   yet. Where the desk runs none of its own, they wait until a member's agent
-  does.
+  does, so a button copies the line to give one (`tell`).
 - **Being checked** lists the specs that were attacked and wait for the
   checker's card, below the one it is on now and how far it is.
 

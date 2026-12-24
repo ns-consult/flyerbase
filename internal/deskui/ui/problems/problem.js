@@ -196,7 +196,7 @@ function needsBox(s) {
       el("div", {}, el("b", { text: `${row.length > 1 ? row.length + " tasks" : t.title || t.task}: ${reasonText[a.reason] || a.reason}` }),
         row.length > 1 ? el("ul", {}, row.map((r) => el("li", {}, el("button", { type: "button", class: "link", text: r.t.title || r.t.task, onclick: () => open(r.t) }))))
           : el("div", { text: withoutIds(a.detail) }),
-        a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), "Review and merge ", safeLink(a.pull, pullName(a.pull)), startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), a.fix) : null),
+        a.pull ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), "Review and merge ", safeLink(a.pull, pullName(a.pull)), startWith(a)) : a.fix ? el("div", { class: "muted" }, el("b", { text: "Fix: " }), fixText(a)) : null),
       a.reason === "lock-waiting" ? el("a", { class: "btn", href: "../locks/?problem=" + encodeURIComponent(s.problem), text: "Lock tests" })
         : row.length > 1 ? el("span", {}) : el("button", { class: "btn", type: "button", text: "Open", onclick: () => open(t) }))));
 }
@@ -246,7 +246,8 @@ function moveText(m, t) {
     case "checking": return by ? `${by} handed in ${title}` : `${title} is being checked`;
     case "verified": return `${by || "The checker"} verified ${title}`;
     case "merged": return `${title} was merged`;
-    case "waiting-for-lock": return `The tests for ${title} wait for a lock`;
+    // A newer version of its tests moves it within the same state.
+    case "waiting-for-lock": return m.again ? `${title} has a new version of its tests` : `The tests for ${title} wait for a lock`;
     case "closed": return `${title} was closed`;
     case "open": if ((m.from === "verified" || m.from === "merged") && by) return reopened(m, title, t, by);
       return m.from === "waiting-for-lock" ? `The tests for ${title} are locked, so agents can take it` : `${title} is open again`;
@@ -330,7 +331,7 @@ function onFeed(f) {
     // The first feed tells of the moves before this page opened.
     if (!was) { if (t.from && t.at) moves.push({ task, ...t }); continue; }
     if (old && old.state === t.state && old.at === t.at) continue;
-    if (old || known.has(task)) fresh.push({ task, ...t, at: t.at || new Date().toISOString(), fresh: true });
+    if (old || known.has(task)) fresh.push({ task, ...t, at: t.at || new Date().toISOString(), fresh: true, again: !!old && old.state === t.state });
     heard.set(task, { ...t, when: Date.now() });
   }
   moves = [...fresh, ...moves].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 30);
@@ -508,7 +509,7 @@ function panel(s) {
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
-    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),
+    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
     gapNote(t),
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),

@@ -204,3 +204,30 @@ function safeLink(u, text) {
   try { const x = new URL(u); if (x.protocol === "https:") return el("a", { href: x.href, rel: "noopener noreferrer", target: "_blank", text }); } catch { /* not a URL */ }
   return el("span", { class: "mono", text: u });
 }
+
+// copyButton copies what value gives. A page that follows a live feed draws
+// itself again at any time, so what came of a copy is kept by its label.
+const copied = new Map(); // label → {text, until}
+function copyButton(label, value, done, cls) {
+  const now = copied.get(label);
+  const b = el("button", { class: cls || "btn pri", type: "button", "data-copy": label, text: now && now.until > Date.now() ? now.text : label });
+  const say = (text) => { for (const x of document.querySelectorAll("button[data-copy]")) if (x.dataset.copy === label) x.textContent = text; };
+  b.addEventListener("click", async () => {
+    let text = done;
+    try { await navigator.clipboard.writeText(value()); } catch { text = "Copy failed: select it by hand"; }
+    copied.set(label, { text, until: Date.now() + 2500 });
+    say(text);
+    setTimeout(() => { if (copied.get(label).until <= Date.now()) say(label); }, 2600);
+  });
+  return b;
+}
+
+// fixText is what an attention says to do about it. Where that is to tell an
+// agent something, the line stands by itself, with a button that copies it.
+function fixText(a) {
+  if (!a.tell) return a.fix;
+  return [a.fix.replace(a.tell, "").trim(), tellLine(a.tell)];
+}
+function tellLine(tell) {
+  return el("div", { class: "tell" }, el("code", { text: tell }), copyButton("Copy for your agent", () => tell, "Copied. Paste it to your agent.", "btn"));
+}
