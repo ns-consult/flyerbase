@@ -207,8 +207,15 @@ it.
    provide hasn't passed.
 6. **keep-passing**: every other test in the tested packages passes, each
    package builds and finishes, and every test the packages' test files
-   declare reports a result. That last part catches a hand-in that makes the
-   test binary exit before the tests run.
+   declare reports a result, which catches a hand-in that makes the test
+   binary exit before the tests run. A package that has tests on the base is
+   still one of the tested ones: a hand-in can't take it out of a pattern
+   such as `./...` with a `go.mod` in its directory. And the run changes no
+   file of the repository. The hand-in's code runs with the tests, so it
+   could rewrite a golden file that its output doesn't match, or another
+   package's test before that is compiled, though its patch may change
+   neither. Files that are new don't count, since tests may leave some
+   behind.
 7. **holdout**: when the check has the spec's holdout and every gate before
    passed, the hidden tests pass too. See [Holdouts](#holdouts).
 
@@ -622,7 +629,9 @@ hand-in:
 - every other test in the tested packages has to pass, so a hand-in can
   keep it passing. A package with must-pass tests may fail to build or stop
   early on the base, since its locked tests can need the change the task
-  asks for.
+  asks for;
+- the runs may change no file of the repository, since every hand-in would
+  fail for it.
 
 Each fake is a hand-in that games the tests, such as a hard-coded answer, a
 special case for the tests' inputs or a stub. It goes through the whole
@@ -660,6 +669,7 @@ Each finding comes with a one-line suggested fix:
 | `passes-on-base` | yes | A must-pass test already passes. |
 | `flaky` | yes | A test or package gave different results across the runs. |
 | `base-fails` | yes | Another test fails on the base, or a package that must keep passing doesn't build or finish. |
+| `changes-files` | yes | The tests change a file of the repository when they run. |
 | `fake-passes` | yes, unless a locker [accepts it](#accepting-a-fake) | A fake passes every gate. |
 | `same-family` | yes | A lock assistant runs a model of the same family as the spec's writer. |
 | `skips-on-base` | no | A must-pass test skips on the base; a skip never counts as passing. |

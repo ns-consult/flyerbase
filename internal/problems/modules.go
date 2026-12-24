@@ -29,16 +29,18 @@ const moduleMissing = "module lookup disabled by GOPROXY=off"
 // checkout of the base before the hand-in is applied, in the environment
 // the tests will run in. A module go would have to download, or a go line
 // newer than the installed Go, is ErrEnvironment. A package the base
-// doesn't have is fine: the hand-in may add it.
-func (c Checker) baseLoads(ctx context.Context, work, tmp string, genv goEnvVars, pkgs []string) error {
+// doesn't have is fine: the hand-in may add it. It returns those of pkgs
+// that have test files on the base.
+func (c Checker) baseLoads(ctx context.Context, work, tmp string, genv goEnvVars, pkgs []string) (testedPackages, error) {
 	if _, err := os.Stat(filepath.Join(work, "go.mod")); err != nil {
-		return fmt.Errorf("the base has no go.mod at its root: %w", err)
+		return nil, fmt.Errorf("the base has no go.mod at its root: %w", err)
 	}
 	env, err := c.testEnv(genv, tmp)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	args := append([]string{"list", "-e", "-deps", "-test", "-json=ImportPath,Error,DepsErrors"}, pkgs...)
+	args := append([]string{"list", "-e", "-deps", "-test",
+		"-json=ImportPath,Match,Error,DepsErrors,ForTest,TestGoFiles,XTestGoFiles"}, pkgs...)
 	cmd := exec.CommandContext(ctx, firstOf(c.Go, "go"), args...)
 	var stderr tail
 	cmd.Dir, cmd.Env = work, env
@@ -47,41 +49,66 @@ func (c Checker) baseLoads(ctx context.Context, work, tmp string, genv goEnvVars
 	if err != nil {
 		// With -e, go list fails only when it can't load the module at
 		// all, as when the base's go line is newer than this Go.
-		return fmt.Errorf("%w: go list: %s", ErrEnvironment, firstOf(strings.TrimSpace(stderr.String()), err.Error()))
+		return nil, fmt.Errorf("%w: go list: %s", ErrEnvironment, firstOf(strings.TrimSpace(stderr.String()), err.Error()))
 	}
-	missing, err := missingModules(out)
+	missing, tested, err := readPackages(out)
 	if err != nil {
-		return fmt.Errorf("go list: %w", err)
+		return nil, fmt.Errorf("go list: %w", err)
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("%w: %s: %s", ErrEnvironment, moduleMissing, strings.Join(missing, ", "))
+		return nil, fmt.Errorf("%w: %s: %s", ErrEnvironment, moduleMissing, strings.Join(missing, ", "))
 	}
-	return nil
+	return tested, nil
 }
 
-// missingModules reads go list -json output and returns, sorted, the
-// packages go couldn't load because their module isn't in the cache.
-func missingModules(out []byte) ([]string, error) {
+// testedPackages are packages that have test files, by import path, each
+// with the patterns that name it.
+type testedPackages map[string][]string
+
+// named lists, sorted, the import paths of those that one of patterns names.
+func (t testedPackages) named(patterns []string) []string {
+	var out []string
+	for ip, match := range t {
+		if slices.ContainsFunc(match, func(m string) bool { return slices.Contains(patterns, m) }) {
+			out = append(out, ip)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// readPackages reads go list -json output and returns, sorted, the
+// packages go couldn't load because their module isn't in the cache, and
+// those that a pattern names and that have test files.
+func readPackages(out []byte) (missing []string, tested testedPackages, err error) {
 	type loadErr struct{ Err string }
-	var missing []string
+	tested = testedPackages{}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for {
 		var p struct {
-			ImportPath string
-			Error      *loadErr
-			DepsErrors []loadErr
+			ImportPath                string
+			Match                     []string
+			Error                     *loadErr
+			DepsErrors                []loadErr
+			ForTest                   string
+			TestGoFiles, XTestGoFiles []string
 		}
 		if err := dec.Decode(&p); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// A package that imports one go couldn't load says so in its
 		// DepsErrors too: name only the package itself.
 		if p.Error != nil && strings.Contains(p.Error.Err, moduleMissing) && !slices.Contains(missing, p.ImportPath) {
 			missing = append(missing, p.ImportPath)
 		}
+		// No pattern names a package that others only import. With -test, go
+		// list also gives each package as built for its tests: ForTest.
+		if len(p.Match) > 0 && p.ForTest == "" && len(p.TestGoFiles)+len(p.XTestGoFiles) > 0 {
+			tested[p.ImportPath] = p.Match
+		}
 	}
 	slices.Sort(missing)
-	return missing, nil
+	return missing, tested, nil
 }

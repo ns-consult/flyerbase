@@ -359,7 +359,7 @@ func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, pat
 		return nil, err
 	}
 	defer done()
-	if err := c.baseLoads(ctx, work, htmp, genv, h.packages()); err != nil {
+	if _, err := c.baseLoads(ctx, work, htmp, genv, h.packages()); err != nil {
 		return nil, err
 	}
 	if _, err := c.git(ctx, work, patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
@@ -372,6 +372,14 @@ func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, pat
 		if err := writeInside(work, f.Path, hidden[i]); err != nil {
 			return nil, fmt.Errorf("hidden test %s: %w", f.Path, err)
 		}
+	}
+	paths := in.Spec.lockedPaths()
+	for _, f := range h.Spec.Files {
+		paths = append(paths, f.Path)
+	}
+	before, err := c.readTree(ctx, work, paths...)
+	if err != nil {
+		return nil, err
 	}
 	o, err := c.runTests(ctx, work, htmp, genv, h.packages(), in.Spec.Timeout, h.runPattern(), false)
 	if err != nil {
@@ -420,6 +428,10 @@ func (c Checker) hiddenRun(ctx context.Context, in Input, repo, base string, pat
 	if o.killedAfter > 0 {
 		r.Passed = false
 		why = append(why, fmt.Sprintf("go test didn't finish within %s and was stopped", o.killedAfter))
+	}
+	if changed := before.changed(work); len(changed) > 0 {
+		r.Passed = false
+		why = append(why, "the run changed "+listSome(changed, maxNoted))
 	}
 	r.Detail = strings.Join(why, "; ")
 	return r, nil

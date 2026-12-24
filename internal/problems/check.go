@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,7 +141,8 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 	if in.Holdout != nil {
 		pkgs = append(pkgs, in.Holdout.packages()...)
 	}
-	if err := c.baseLoads(ctx, work, tmp, genv, pkgs); err != nil {
+	tested, err := c.baseLoads(ctx, work, tmp, genv, pkgs)
+	if err != nil {
 		return nil, err
 	}
 
@@ -198,11 +200,18 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		return nil, err
 	}
 
-	// Gates 4 and 5 come from one go test run.
+	// Gates 4 and 5 come from one go test run. What it did to the checkout
+	// counts too: the hand-in's code runs now, and could change a file that
+	// its patch may not.
+	before, err := c.readTree(ctx, work, in.Spec.lockedPaths()...)
+	if err != nil {
+		return nil, err
+	}
 	o, err := c.goTest(ctx, in.Spec, work, tmp, genv)
 	if err != nil {
 		return nil, err
 	}
+	o.onBase, o.changed = tested.named(testPackages(in.Spec)), before.changed(work)
 	o.judge(in.Spec, v)
 
 	// Gate 6: the hidden tests pass too. They run only for a hand-in that
@@ -309,6 +318,15 @@ func (c Checker) checkoutAt(ctx context.Context, repo, commit, work string) (don
 	}, nil
 }
 
+// lockedPaths are the paths of the locked tests.
+func (l Loaded) lockedPaths() []string {
+	out := make([]string, len(l.Spec.Tests.Files))
+	for i, f := range l.Spec.Tests.Files {
+		out[i] = f.Path
+	}
+	return out
+}
+
 // writeLocked copies the locked tests into work, over whatever is there.
 func writeLocked(work string, spec Loaded, locked [][]byte) error {
 	for i, f := range spec.Spec.Tests.Files {
@@ -402,11 +420,20 @@ type outcome struct {
 	timeout  time.Duration
 	// killedAfter is set when go test as a whole ran out of time.
 	killedAfter time.Duration
+	// onBase are the spec's packages that have test files on the base, by
+	// import path, and changed the files of the checkout that the run
+	// changed. Only a hand-in's run has them.
+	onBase, changed []string
 }
+
+// maxNoted is how many files a note names.
+const maxNoted = 10
 
 // judge adds the must-pass and keep-passing gates. Each must-pass test has
 // to report passed. Every other test the tested packages declare has to
-// report a result and not fail, and each package has to build and finish.
+// report a result and not fail, and each package has to build and finish,
+// those that had tests on the base included. The run may change no file of
+// the checkout.
 func (o outcome) judge(spec Loaded, v *Verdict) {
 	musts := map[string]map[string]bool{}
 	mp := Gate{Name: GateMustPass, Passed: true}
@@ -439,8 +466,8 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 	var notes []string
 	ips := make([]string, 0, len(o.run.pkgs)+len(o.declared))
 	seen := map[string]bool{}
-	for _, set := range []map[string]bool{keys(o.run.pkgs), keys(o.declared)} {
-		for ip := range set {
+	for _, set := range [][]string{slices.Collect(maps.Keys(o.run.pkgs)), slices.Collect(maps.Keys(o.declared)), o.onBase} {
+		for _, ip := range set {
 			if !seen[ip] {
 				seen[ip] = true
 				ips = append(ips, ip)
@@ -456,6 +483,10 @@ func (o outcome) judge(spec Loaded, v *Verdict) {
 	}
 	if len(o.run.pkgs) == 0 {
 		notes = append(notes, "go test ran no package: "+strings.TrimSpace(o.stderr))
+	}
+	if len(o.changed) > 0 {
+		notes = append(notes, fmt.Sprintf("the run changed %s, and a hand-in's code may change no file of the repository while its tests run",
+			listSome(o.changed, maxNoted)))
 	}
 	if o.killedAfter > 0 {
 		msg := fmt.Sprintf("go test didn't finish within %s and was stopped", o.killedAfter)
@@ -476,6 +507,9 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 	if p == nil {
 		if len(o.run.pkgs) == 0 {
 			return "" // reported once for the whole run
+		}
+		if o.declared[ip] == nil {
+			return rel + " never ran: it has tests on the base, but with the hand-in go no longer finds it, as when its directory gets a go.mod of its own"
 		}
 		return rel + " never ran"
 	}
@@ -509,14 +543,6 @@ func (o outcome) packageNote(ip string, musts map[string]bool) string {
 		return rel + " never finished"
 	}
 	return ""
-}
-
-func keys[V any](m map[string]V) map[string]bool {
-	out := make(map[string]bool, len(m))
-	for k := range m {
-		out[k] = true
-	}
-	return out
 }
 
 // resultOf is a test's result in a package's run: pass, fail or skip as
