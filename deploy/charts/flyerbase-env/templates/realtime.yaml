@@ -82,6 +82,7 @@ spec:
                   name: {{ include "fb.pgSecret" . }}
                   key: uri
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-realtime") .) | trim | nindent 12 }}
+            {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080

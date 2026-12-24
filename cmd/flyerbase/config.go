@@ -17,6 +17,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/config"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 )
 
 const configUsage = `usage: flyerbase config [flags] <command>
@@ -56,7 +57,7 @@ func configCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	nc, err := nats.Connect(*natsURL)
+	nc, err := natsconn.Connect(*natsURL)
 	if err != nil {
 		return fmt.Errorf("nats: %w", err)
 	}

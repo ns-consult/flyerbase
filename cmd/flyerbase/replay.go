@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/dispatch"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/storage"
 	"github.com/ns-consult/flyerbase/internal/subject"
 )
@@ -109,7 +110,7 @@ func replayCmd(args []string) error {
 			AccessKey: os.Getenv("S3_ACCESS_KEY_ID"), SecretKey: os.Getenv("S3_SECRET_ACCESS_KEY")})
 		r.ArchivePrefix = *archivePrefix
 	} else {
-		nc, err := nats.Connect(*natsURL)
+		nc, err := natsconn.Connect(*natsURL)
 		if err != nil {
 			return fmt.Errorf("nats: %w", err)
 		}

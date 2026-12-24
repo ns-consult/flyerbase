@@ -41,3 +41,4 @@ our minds. Spikes and production data are checked against it.
 | [0019](0019-cross-project-sharing.md) | Cross-project sharing as read-only grants held by the owning project | Proposed |
 | [0020](0020-multi-cluster-placement.md) | Place each env on one named cluster with Argo CD, not Karmada | Proposed |
 | [0021](0021-realtime-database-scope.md) | Realtime Database: migrate to documents first, wire protocol only on demand | Proposed |
+| [0022](0022-shared-cluster-isolation.md) | Projects share a cluster behind a NATS account, a namespace and a network policy each | Accepted |

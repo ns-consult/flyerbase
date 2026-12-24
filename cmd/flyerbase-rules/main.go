@@ -23,6 +23,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/event"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/projection"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rules"
@@ -92,7 +93,7 @@ func run() error {
 
 	var js jetstream.JetStream
 	if *natsURL != "" {
-		nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
+		nc, err := natsconn.Connect(*natsURL, nats.MaxReconnects(-1))
 		if err != nil {
 			return fmt.Errorf("nats: %w", err)
 		}

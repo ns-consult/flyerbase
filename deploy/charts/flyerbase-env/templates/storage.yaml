@@ -61,6 +61,7 @@ spec:
                 name: {{ .Values.storage.s3.credentialsSecret }}
           env:
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-storage") .) | trim | nindent 12 }}
+            {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080

@@ -22,6 +22,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/erasure"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -82,7 +83,7 @@ func run() error {
 		return fmt.Errorf("telemetry: %w", err)
 	}
 	defer func() { _ = shutdown(context.Background()) }()
-	nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
+	nc, err := natsconn.Connect(*natsURL, nats.MaxReconnects(-1))
 	if err != nil {
 		return fmt.Errorf("nats: %w", err)
 	}

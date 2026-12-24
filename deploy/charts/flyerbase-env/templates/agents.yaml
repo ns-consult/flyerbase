@@ -43,6 +43,7 @@ spec:
     {{- end }}
   env:
     {{- include "fb.otelEnv" (merge (dict "name" (printf "flyerbase-agent-%s" .name)) $) | trim | nindent 4 }}
+    {{- include "fb.natsEnv" $ | trim | nindent 4 }}
   {{- with .scaling }}
   scaling:
     {{- toYaml . | nindent 4 }}

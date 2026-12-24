@@ -28,6 +28,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/console"
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/siteauth"
 	"github.com/ns-consult/flyerbase/internal/subject"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
@@ -128,7 +129,7 @@ func run() error {
 			return err
 		}
 	}
-	nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
+	nc, err := natsconn.Connect(*natsURL, nats.MaxReconnects(-1))
 	if err != nil {
 		return fmt.Errorf("nats: %w", err)
 	}

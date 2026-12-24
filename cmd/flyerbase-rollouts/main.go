@@ -18,6 +18,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/ns-consult/flyerbase/internal/drain"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/rollout"
 	"github.com/ns-consult/flyerbase/internal/rollout/knative"
 	"github.com/ns-consult/flyerbase/internal/subject"
@@ -55,7 +56,7 @@ func run() error {
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 
-	nc, err := nats.Connect(*natsURL, nats.Name("flyerbase-rollouts"), nats.MaxReconnects(-1))
+	nc, err := natsconn.Connect(*natsURL, nats.Name("flyerbase-rollouts"), nats.MaxReconnects(-1))
 	if err != nil {
 		return fmt.Errorf("nats: %w", err)
 	}

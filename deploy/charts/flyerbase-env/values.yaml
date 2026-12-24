@@ -16,6 +16,10 @@ images:
 
 nats:
   url: nats://nats.nats.svc:4222
+  # Secret with the nkey seed, under key "seed", that signs this env in to its
+  # own NATS account (ADR-0022). Needed on a cluster whose NATS has accounts.
+  # Empty connects without credentials.
+  nkeySecret: ""
   # JetStream replicas for the streams the services create.
   replicas: 3
   # Size of the JetStream file storage volume (deploy/argocd/nats.yaml), so

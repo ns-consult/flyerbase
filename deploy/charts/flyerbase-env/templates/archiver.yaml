@@ -97,6 +97,7 @@ spec:
                   key: client-secret
             {{- end }}
             {{- include "fb.otelEnv" (merge (dict "name" "flyerbase-archiver") .) | trim | nindent 12 }}
+            {{- include "fb.natsEnv" . | trim | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080

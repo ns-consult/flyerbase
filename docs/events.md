@@ -226,6 +226,9 @@ fb.{project}.{env}.topic.{name}
 - Each database has one stream, which is its commit log: `FB_{PROJECT}_{ENV}_DB_{DATABASE}`.
   Each other family gets one stream per project environment:
   `FB_{PROJECT}_{ENV}_{FAMILY}`.
-- Each project environment is one NATS account, `fb-{project}-{env}`, so tenants
-  are isolated inside the backbone. The install chart (#20) generates the account
-  configuration.
+- On a cluster shared between teams, each project environment is one NATS
+  account, `fb-{project}-{env}`, and its services sign in to it with an nkey
+  (chart value `nats.nkeySecret`, CLI variable `FLYERBASE_NATS_NKEY_FILE`).
+  Accounts can't see each other's streams or subjects
+  ([ADR-0022](adr/0022-shared-cluster-isolation.md)). Without accounts, every
+  env on the cluster shares one, and only one team should use it.

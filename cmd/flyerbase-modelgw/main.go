@@ -26,6 +26,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/drain"
 	"github.com/ns-consult/flyerbase/internal/liveauth"
 	"github.com/ns-consult/flyerbase/internal/modelgw"
+	"github.com/ns-consult/flyerbase/internal/natsconn"
 	"github.com/ns-consult/flyerbase/internal/telemetry"
 )
 
@@ -112,7 +113,7 @@ func run() error {
 		}
 	}
 
-	nc, err := nats.Connect(*natsURL, nats.MaxReconnects(-1))
+	nc, err := natsconn.Connect(*natsURL, nats.MaxReconnects(-1))
 	if err != nil {
 		return err
 	}
