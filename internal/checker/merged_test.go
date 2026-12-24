@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -29,34 +31,75 @@ func squash(t *testing.T, remote string, n int) {
 	commit(t, remote, fmt.Sprintf("Double doubles (#%d)", n))
 }
 
+// rebase merges pull request n into the remote's main as GitHub's "Rebase and
+// merge" does, each of its commits by itself.
+func rebase(t *testing.T, remote string, n int) {
+	t.Helper()
+	pick(t, remote, fmt.Sprintf("main..pr-%d", n))
+}
+
+// pick makes commits once more, by their authors and with their messages, but
+// with another committer and so with other ids, even within the same second.
+func pick(t *testing.T, remote, commits string) {
+	t.Helper()
+	cmd := exec.Command("git", "-C", remote, "-c", "commit.gpgsign=false", "cherry-pick", commits)
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_NAME=GitHub", "GIT_COMMITTER_EMAIL=noreply@example.com")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cherry-pick %s: %v\n%s", commits, err, out)
+	}
+}
+
+// squashAs merges pull request n into the remote's main as one commit with
+// this message.
+func squashAs(t *testing.T, remote string, n int, message string) {
+	t.Helper()
+	git(t, remote, "merge", "-q", "--squash", fmt.Sprintf("pr-%d", n))
+	commit(t, remote, message)
+}
+
+// pushOver has pull request n start over from another commit, with these on
+// it.
+func pushOver(t *testing.T, remote string, n int, from string, commits ...string) {
+	t.Helper()
+	git(t, remote, "checkout", "-q", "--detach", from)
+	for _, c := range commits {
+		pick(t, remote, c)
+	}
+	head := git(t, remote, "rev-parse", "HEAD")
+	git(t, remote, "update-ref", fmt.Sprintf("refs/pull/%d/head", n), head)
+	git(t, remote, "branch", "-q", "-f", fmt.Sprintf("pr-%d", n), head)
+	git(t, remote, "checkout", "-q", "main")
+}
+
 // A pull request has merged when the branch has its commit, or a commit of
-// the branch's own that says it is the pull request. One that has is
-// checked against the commit it merged into.
+// the branch's own that says it is the pull request, or all that it changes.
+// One that has is checked against the commit it merged into.
 func TestRepoMerged(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
 		name string
-		do   func(t *testing.T, remote string)
+		pull func(t *testing.T, remote string) // what the pull request has besides, when it is checked
+		do   func(t *testing.T, remote string) // what happens after that
 		want bool
 		base string // what Fetch checks it against after that
 	}{
-		{"nothing since", func(*testing.T, string) {}, false, "main"},
-		{"other work", func(t *testing.T, r string) {
+		{"nothing since", nil, func(*testing.T, string) {}, false, "main"},
+		{"other work", nil, func(t *testing.T, r string) {
 			commit(t, r, "Triple (#12)")
 			commit(t, r, "Quadruple (#22)")
 			commit(t, r, "Halve (#20)")
 		}, false, "main"},
-		{"a squash merge", func(t *testing.T, r string) {
+		{"a squash merge", nil, func(t *testing.T, r string) {
 			commit(t, r, "Triple (#12)")
 			squash(t, r, 2)
 			commit(t, r, "More")
 		}, true, "main~2"},
-		{"a merge", func(t *testing.T, r string) {
+		{"a merge", nil, func(t *testing.T, r string) {
 			commit(t, r, "Triple (#12)")
 			git(t, r, "merge", "-q", "--no-ff", "-m", "Bring it in", "pr-2")
 			commit(t, r, "More")
 		}, true, "main~2"},
-		{"a merge after more commits on it", func(t *testing.T, r string) {
+		{"a merge after more commits on it", nil, func(t *testing.T, r string) {
 			git(t, r, "checkout", "-q", "pr-2")
 			commit(t, r, "A comment")
 			git(t, r, "update-ref", "refs/pull/2/head", "pr-2")
@@ -64,28 +107,157 @@ func TestRepoMerged(t *testing.T) {
 			git(t, r, "merge", "-q", "--no-ff", "-m", "Bring it in", "pr-2")
 		}, true, "main~1"},
 		// Nothing says where the branch was before, so it changes nothing.
-		{"a fast forward", func(t *testing.T, r string) { git(t, r, "merge", "-q", "--ff-only", "pr-2") }, true, "main"},
-		{"named in passing", func(t *testing.T, r string) {
+		{"a fast forward", nil, func(t *testing.T, r string) { git(t, r, "merge", "-q", "--ff-only", "pr-2") }, true, "main"},
+		{"named in passing", nil, func(t *testing.T, r string) {
 			commit(t, r, "Follow up on (#2) with a test")
 			commit(t, r, "Triple (#12)\n\nAfter (#2)")
 			commit(t, r, `Revert "Double doubles (#2)"`)
 		}, false, "main"},
-		{"pushed over with another history", func(t *testing.T, r string) {
+		{"pushed over with another history", nil, func(t *testing.T, r string) {
 			git(t, r, "checkout", "-q", "--orphan", "new")
 			commit(t, r, "Start over (#2)")
 			git(t, r, "update-ref", "refs/pull/2/head", "new")
 			git(t, r, "checkout", "-q", "main")
 		}, false, "main"},
-		{"another repository's", func(t *testing.T, r string) {
+		{"another repository's", nil, func(t *testing.T, r string) {
 			git(t, r, "checkout", "-q", "-b", "theirs")
 			commit(t, r, "Theirs (#2)")
 			git(t, r, "checkout", "-q", "main")
 			git(t, r, "merge", "-q", "--no-ff", "-m", "Take in theirs", "theirs")
 		}, false, "main"},
+		{"a rebase", nil, func(t *testing.T, r string) { rebase(t, r, 2) }, true, "main~1"},
+		{"a rebase onto other work, and more since", func(t *testing.T, r string) {
+			onPull(t, r, 2, "calc/half.go", "package calc\n")
+			onPull(t, r, 2, "calc/third.go", "package calc\n")
+		}, func(t *testing.T, r string) {
+			onMain(t, r, "calc/triple.go", "package calc\n")
+			rebase(t, r, 2)
+			onMain(t, r, "calc/triple.go", "")
+			onMain(t, r, "calc/half.go", "")
+		}, true, "main~5"},
+		{"a rebase, and the same line changed since", nil, func(t *testing.T, r string) {
+			rebase(t, r, 2)
+			onMain(t, r, "calc/double.go", otherRight)
+		}, true, "main~2"},
+		// The number of an issue, or of whatever else.
+		{"a rebase of a commit with a number", func(t *testing.T, r string) {
+			git(t, r, "checkout", "-q", "pr-2")
+			git(t, r, "commit", "-q", "--amend", "-m", "Double doubles (#7)")
+			git(t, r, "update-ref", "refs/pull/2/head", "pr-2")
+			git(t, r, "checkout", "-q", "main")
+		}, func(t *testing.T, r string) { rebase(t, r, 2) }, true, "main~1"},
+		{"a rebase whose last commit takes some of it back", func(t *testing.T, r string) {
+			onPull(t, r, 2, "calc/half.go", "package calc\n")
+			onPull(t, r, 2, "calc/half.go", "")
+		}, func(t *testing.T, r string) { rebase(t, r, 2) }, true, "main~3"},
+		{"a rebase of a file named like a pattern", func(t *testing.T, r string) { onPull(t, r, 2, ":(glob)calc/[a].txt", "a\n") },
+			func(t *testing.T, r string) { rebase(t, r, 2) }, true, "main~2"},
+		{"a rebase of a great many files", func(t *testing.T, r string) {
+			for i := range maxPaths {
+				writeFile(t, r, fmt.Sprintf("calc/testdata/%d.txt", i), "a\n")
+			}
+			onPull(t, r, 2, "calc/half.go", "package calc\n")
+		}, func(t *testing.T, r string) { rebase(t, r, 2) }, true, "main~2"},
+		{"a rebase of only some of it", func(t *testing.T, r string) { onPull(t, r, 2, "calc/half.go", "package calc\n") }, func(t *testing.T, r string) {
+			pick(t, r, "pr-2~1")
+		}, false, "main"},
+		// Merging it would leave that file as the branch has it, in conflict.
+		{"some of it, and a new version of the file that the rest deletes", func(t *testing.T, r string) { onPull(t, r, 2, "go.mod", "") }, func(t *testing.T, r string) {
+			pick(t, r, "pr-2~1")
+			onMain(t, r, "go.mod", "module example.com/calc\n\ngo 1.25\n")
+		}, false, "main"},
+		{"a rebase by hand, and then a merge", nil, func(t *testing.T, r string) {
+			onMain(t, r, "calc/triple.go", "package calc\n")
+			git(t, r, "checkout", "-q", "-b", "newer")
+			rebase(t, r, 2)
+			git(t, r, "checkout", "-q", "main")
+			git(t, r, "merge", "-q", "--no-ff", "-m", "Bring it in", "newer")
+		}, true, "main~1"},
+		{"a squash merge under a title of its own", func(t *testing.T, r string) { onPull(t, r, 2, "calc/half.go", "package calc\n") }, func(t *testing.T, r string) {
+			squashAs(t, r, 2, "Twice a number is that number and itself")
+			commit(t, r, "More")
+		}, true, "main~2"},
+		{"a commit of it, and a squash merge of the rest", func(t *testing.T, r string) { onPull(t, r, 2, "calc/half.go", "package calc\n") }, func(t *testing.T, r string) {
+			pick(t, r, "pr-2~1")
+			squashAs(t, r, 2, "Halve, too")
+		}, true, "main~2"},
+		{"a rebase after more commits on it", nil, func(t *testing.T, r string) {
+			onPull(t, r, 2, "calc/double.go", otherRight)
+			rebase(t, r, 2)
+		}, true, "main~2"},
+		{"a squash merge under a title of its own, after more commits on it", nil, func(t *testing.T, r string) {
+			onPull(t, r, 2, "calc/half.go", "package calc\n")
+			squashAs(t, r, 2, "Twice a number is that number and itself")
+		}, true, "main~1"},
+		{"a rebase of what it was pushed over with", nil, func(t *testing.T, r string) {
+			onMain(t, r, "calc/triple.go", "package calc\n")
+			pushOver(t, r, 2, "main", "pr-2")
+			onMain(t, r, "calc/triple.go", "")
+			rebase(t, r, 2)
+		}, true, "main~1"},
+		{"a merge of what it was pushed over with", nil, func(t *testing.T, r string) {
+			pushOver(t, r, 2, "main")
+			onPull(t, r, 2, "calc/double.go", otherRight)
+			git(t, r, "merge", "-q", "--no-ff", "-m", "Merge pull request #2 from al/double", "pr-2")
+		}, true, "main~1"},
+		{"a rebase, and it is gone", nil, func(t *testing.T, r string) {
+			rebase(t, r, 2)
+			git(t, r, "update-ref", "-d", "refs/pull/2/head")
+		}, true, ""},
+		// Its work isn't on the branch, whatever its agent makes of it now.
+		{"pushed over with a copy of what the branch got", nil, func(t *testing.T, r string) {
+			onMain(t, r, "calc/triple.go", "package calc\n")
+			pushOver(t, r, 2, "main~1", "main")
+		}, false, "main~1"},
+		{"the same change, in another pull request", nil, func(t *testing.T, r string) { squashAs(t, r, 2, "Double doubles (#12)") }, false, "main"},
+		{"the same change, in another pull request, gone and back", nil, func(t *testing.T, r string) {
+			squashAs(t, r, 2, "Double doubles (#12)")
+			onMain(t, r, "calc/double.go", otherRight)
+			git(t, r, "revert", "--no-edit", "HEAD")
+			git(t, r, "revert", "--no-edit", "HEAD")
+			git(t, r, "revert", "--no-edit", "HEAD")
+		}, false, "main"},
+		{"the same change, in someone's merge", nil, func(t *testing.T, r string) {
+			git(t, r, "checkout", "-q", "-b", "theirs")
+			squashAs(t, r, 2, "Double, my way")
+			git(t, r, "checkout", "-q", "main")
+			git(t, r, "merge", "-q", "--no-ff", "-m", "Take in theirs", "theirs")
+			// What touches the same file afterwards isn't it, either.
+			onMain(t, r, "calc/double.go", "// Package calc calculates.\n"+rightDouble)
+		}, false, "main"},
+		{"the same change, taken out and in again by its title", nil, func(t *testing.T, r string) {
+			squashAs(t, r, 2, "Double doubles (#12)")
+			for _, message := range []string{`Revert "Double doubles"`, `Reapply "Double doubles"`} {
+				git(t, r, "revert", "--no-commit", "HEAD")
+				commit(t, r, message)
+			}
+		}, false, "main"},
+		{"the same change, in a history of its own", nil, func(t *testing.T, r string) {
+			git(t, r, "checkout", "-q", "--orphan", "new", "pr-2")
+			commit(t, r, "Start over")
+			onMain(t, r, "calc/double.go", otherRight)
+			git(t, r, "merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "Take in the old one", "main")
+			git(t, r, "branch", "-f", "main", "new")
+			git(t, r, "checkout", "-q", "main")
+		}, false, "main"},
+		{"nothing in it", func(t *testing.T, r string) {
+			git(t, r, "checkout", "-q", "pr-2")
+			git(t, r, "reset", "-q", "--hard", "main")
+			commit(t, r, "Nothing")
+			git(t, r, "update-ref", "refs/pull/2/head", "pr-2")
+			git(t, r, "checkout", "-q", "main")
+		}, func(t *testing.T, r string) { commit(t, r, "More") }, false, "main"},
+		{"it is gone", nil, func(t *testing.T, r string) {
+			git(t, r, "update-ref", "-d", "refs/pull/2/head")
+			commit(t, r, "More")
+		}, false, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			remote := newRemote(t, map[int]string{2: rightDouble})
+			if c.pull != nil {
+				c.pull(t, remote)
+			}
 			r := &Repo{URL: repoURL, Remote: remote, Dir: filepath.Join(t.TempDir(), "mirror")}
 			from, head, err := r.Fetch(ctx, 2)
 			if err != nil {
@@ -105,6 +277,12 @@ func TestRepoMerged(t *testing.T) {
 					t.Errorf("since the branch's head: %v, %v", got, err)
 				}
 				base, _, err := r.Fetch(ctx, 2)
+				if c.base == "" {
+					if !errors.Is(err, ErrNoPullRequest) {
+						t.Errorf("checked against %s, %v", base, err)
+					}
+					continue
+				}
 				if want := git(t, remote, "rev-parse", c.base); err != nil || base != want {
 					t.Errorf("checked against %s, %v; want %s", base, err, want)
 				}
@@ -113,6 +291,40 @@ func TestRepoMerged(t *testing.T) {
 				t.Errorf("since a commit nobody has: %v, %v", got, err)
 			}
 		})
+	}
+}
+
+// A commit that a pull request was pushed over with another may be gone. Then
+// nothing can tell whether the branch has its work, unless the branch says so.
+func TestRepoMergedGone(t *testing.T) {
+	ctx := context.Background()
+	remote := newRemote(t, map[int]string{2: rightDouble})
+	from := git(t, remote, "rev-parse", "main")
+	commit(t, remote, "More")
+	r := &Repo{URL: repoURL, Remote: remote, Dir: filepath.Join(t.TempDir(), "mirror")}
+	gone := strings.Repeat("0", 39) + "1"
+	merged := func(want bool) {
+		t.Helper()
+		to, err := r.Head(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.Merged(ctx, 2, gone, from, to); err != nil || got != want {
+			t.Fatalf("%v, %v; want %v", got, err, want)
+		}
+	}
+	merged(false)
+	squash(t, remote, 2)
+	merged(true)
+	// Any other trouble is tried again.
+	onMain(t, remote, "calc/triple.go", "package calc\n")
+	to, err := r.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Remote = filepath.Join(t.TempDir(), "nowhere")
+	if got, err := r.Merged(ctx, 3, gone, from, to); err == nil || got {
+		t.Fatalf("with no way to the repository: %v, %v", got, err)
 	}
 }
 
@@ -215,19 +427,86 @@ func TestCheckerMarksMergedAfterANo(t *testing.T) {
 	w.statusIs("t2", "done")
 }
 
+// A person who rebases a pull request onto the branch merges it like any
+// other. It isn't one that no longer merges, though a later change to the
+// same lines is in its way, and its work can be reverted.
+func TestCheckerMarksRebased(t *testing.T) {
+	w := newWorld(t, map[int]string{1: rightDouble})
+	onPull(t, w.remote, 1, "calc/half.go", "package calc\n")
+	w.passed(alice, "t2", 1)
+	w.merged(0)
+	rebase(t, w.remote, 1)
+	onMain(t, w.remote, "calc/double.go", otherRight)
+	w.conflicting(0)
+	w.conflicting(0)
+	w.missing("rejections/h-t2-conflict")
+	w.statusIs("t2", "open")
+	w.merged(1)
+	w.statusIs("t2", "done")
+	w.takeOut("The other way was fine.", "")
+	w.reverted(0)
+	git(t, w.remote, "revert", "--no-edit", "main~2", "main~3")
+	w.reverted(1)
+	w.statusIs("t2", "open")
+	if r := w.get("rejections/h-t2"); r["commit"] != git(t, w.remote, "rev-parse", "main") {
+		t.Fatalf("the record %v", r)
+	}
+}
+
+// The checker looks at a pull request once for each new commit of the
+// branch, not on every round, and fetches what it checked if a new mirror
+// doesn't have it.
+func TestCheckerLooksOnce(t *testing.T) {
+	w := newWorld(t, map[int]string{1: rightDouble, 2: rightDouble})
+	w.passed(alice, "t2", 1)
+	log := filepath.Join(t.TempDir(), "log")
+	w.worker.Repo.Git = filepath.Join(filepath.Dir(log), "git")
+	if err := os.WriteFile(w.worker.Repo.Git, []byte("#!/bin/sh\necho \"$*\" >> '"+log+"'\nexec git \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fetched := regexp.MustCompile(`(?m) fetch .* [0-9a-f]{40}$`)
+	so := func(looks, fetches, merges int) {
+		t.Helper()
+		w.merged(0)
+		b, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := string(b)
+		if l, f, m := strings.Count(said, " diff-tree "), len(fetched.FindAllString(said, -1)), strings.Count(said, " merge-tree "); l != looks || f != fetches || m != merges {
+			t.Fatalf("so far %d looks, %d fetches and %d merges, want %d, %d and %d:\n%s", l, f, m, looks, fetches, merges, said)
+		}
+	}
+	so(0, 0, 0) // the branch has nothing since the check
+	commit(t, w.remote, "More")
+	so(1, 1, 0)
+	so(1, 1, 0)
+	w.passed(bob, "t3", 2)
+	so(1, 1, 0)
+	// Only this one touches a file that the pull requests change.
+	onMain(t, w.remote, "calc/double.go", otherRight)
+	commit(t, w.remote, "And more")
+	so(3, 2, 2)
+	so(3, 2, 2)
+}
+
 // A pull request that merged before its check is checked against the commit
 // it merged into, so work that is done isn't handed out again.
 func TestCheckerChecksWhatMerged(t *testing.T) {
-	w := newWorld(t, map[int]string{1: rightDouble})
-	before := git(t, w.remote, "rev-parse", "main")
-	squash(t, w.remote, 1)
-	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
-	w.once(1)
-	if v := w.get("verdicts/h1"); v["outcome"] != "pass" || v["base"] != before {
-		t.Fatalf("outcome %v on %v, want a pass on %s: %v", v["outcome"], v["base"], before, v["checks"])
+	for name, merge := range map[string]func(*testing.T, string, int){"squashed": squash, "rebased": rebase} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, map[int]string{1: rightDouble})
+			before := git(t, w.remote, "rev-parse", "main")
+			merge(t, w.remote, 1)
+			w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+			w.once(1)
+			if v := w.get("verdicts/h1"); v["outcome"] != "pass" || v["base"] != before {
+				t.Fatalf("outcome %v on %v, want a pass on %s: %v", v["outcome"], v["base"], before, v["checks"])
+			}
+			w.merged(1)
+			w.statusIs("t1", "done")
+		})
 	}
-	w.merged(1)
-	w.statusIs("t1", "done")
 }
 
 // A task its owner closed stays closed, and one that changed since it was

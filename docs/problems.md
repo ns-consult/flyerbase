@@ -539,22 +539,31 @@ their cards sooner.
 **Merged work.** A task whose hand-in passed waits for the pull request to
 merge. The checker marks the task done once it has, so nobody has to say
 so. It reads that from the branch, which it fetches for the checks anyway,
-and needs no access to the forge's API. A pull request has merged when the
-branch, since the commit the hand-in was checked against, took in one of:
+and needs no access to the forge's API. A pull request has merged, in
+whichever way, when the branch took in one of these since the commit the
+hand-in was checked against:
 
 - the commit the verdict names as `head`, as a merge or a fast-forward
   does;
-- a commit of the branch's own whose subject ends with the pull request's
-  number, as in `Fix the total (#12)`. GitHub writes a squash merge so.
+- a commit of the branch's own whose subject names the pull request the way
+  GitHub does: `Fix the total (#12)` for a squash merge, and
+  `Merge pull request #12 from al/total` for a merge;
+- all that the pull request changed when it was checked, in one commit or in
+  several. A rebase leaves nothing else to tell it by, nor does a squash merge
+  under a title of its own. What came in with a merge, or in a commit that
+  names another pull request, doesn't count, unless it is one of this pull
+  request's own commits, by their author, date and message.
+
+The last one goes by the work that passed the check. So nobody can have a task
+marked done by pushing something else to its pull request. It misses one whose
+lines were changed again after the check, and that was then squashed under a
+title without its number: the problem's owner sets that task's `status` to
+`done`.
 
 A pull request that merged before its check is checked against the commit
-it merged into, because it changes nothing on a branch that has it.
-
-A pull request rebased onto the branch leaves neither. So its check fails
-if it merged first, and if it merged after, the problem's owner sets the
-task's `status` to `done`. A hand-in that failed, or whose spec a newer
-lock has replaced, never marks its task done, whether its pull request
-merges or not.
+it merged into, because it changes nothing on a branch that has it. A hand-in
+that failed, or whose spec a newer lock has replaced, never marks its task
+done, whether its pull request merges or not.
 
 **Reverted work.** If the branch takes the work back out within 14 days of its
 task being marked done, the checker puts the task back on the desk. It looks
@@ -563,9 +572,10 @@ git and GitHub write:
 
 - `This reverts commit <id>.`, in a commit of the branch or in one it merged.
   A merge counts as reverted when the merge itself was, or every commit it
-  brought in, and not when only some of them were;
+  brought in, and not when only some of them were. So does a pull request that
+  a rebase left as several commits, when every one of them was;
 - `Reverts #12` or `Reverts acme/shop#12` on a line of its own, about the
-  checker's own repository;
+  checker's own repository, whichever way that pull request merged;
 - a subject such as `Revert "Fix the total"`, when the message has neither, or
   names a commit that the branch doesn't have.
 

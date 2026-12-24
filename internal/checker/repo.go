@@ -70,25 +70,45 @@ func (r *Repo) fetch(ctx context.Context, n int) (branch, head, into string, err
 	if err := r.init(ctx); err != nil {
 		return "", "", "", err
 	}
-	pull := "refs/flyerbase/pull/" + strconv.Itoa(n)
-	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(),
-		"+refs/heads/"+r.branch()+":refs/flyerbase/base",
-		"+refs/pull/"+strconv.Itoa(n)+"/head:"+pull); err != nil {
-		if strings.Contains(err.Error(), "couldn't find remote ref refs/pull/") {
-			return "", "", "", fmt.Errorf("%w: %s has no pull request %d", ErrNoPullRequest, strings.TrimSuffix(r.URL, "/"), n)
-		}
+	if head, err = r.pull(ctx, n, "+refs/heads/"+r.branch()+":refs/flyerbase/base"); err != nil {
 		return "", "", "", err
 	}
 	if branch, err = r.commit(ctx, "refs/flyerbase/base"); err != nil {
-		return "", "", "", err
-	}
-	if head, err = r.commit(ctx, pull); err != nil {
 		return "", "", "", err
 	}
 	if into, err = r.mergedInto(ctx, n, head, head, branch); err != nil {
 		return "", "", "", err
 	}
 	return branch, head, into, nil
+}
+
+// pull brings pull request n into the mirror, and more refs with it, and
+// returns the head it has now.
+func (r *Repo) pull(ctx context.Context, n int, more ...string) (string, error) {
+	num := strconv.Itoa(n)
+	ref := "refs/flyerbase/pull/" + num
+	if _, err := r.git(ctx, append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(),
+		"+refs/pull/" + num + "/head:" + ref}, more...)...); err != nil {
+		if strings.Contains(err.Error(), "couldn't find remote ref refs/pull/") {
+			return "", fmt.Errorf("%w: %s has no pull request %d", ErrNoPullRequest, strings.TrimSuffix(r.URL, "/"), n)
+		}
+		return "", err
+	}
+	return r.commit(ctx, ref)
+}
+
+// bring brings a commit into the mirror unless it is there already, and says
+// whether the repository still has it: one that a pull request was pushed
+// over with another may be gone.
+func (r *Repo) bring(ctx context.Context, id string) (bool, error) {
+	if _, err := r.commit(ctx, id); err == nil {
+		return true, nil
+	}
+	_, err := r.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", r.remote(), id)
+	if err != nil && strings.Contains(err.Error(), "not our ref") {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Head brings the branch into the mirror and returns its head: the base
@@ -113,10 +133,10 @@ func (r *Repo) Merged(ctx context.Context, n int, head, from, to string) (bool, 
 }
 
 // mergedInto is the commit that pull request n merged into: the one before
-// the branch's commit between from and to that took it in, or "" if none
-// did. A merge has the pull request's head as a parent. A squash merge is
-// one commit whose subject ends with the pull request's number, as GitHub
-// writes it: "Fix the total (#12)".
+// what the branch took it in with, between from and to, or "" if it didn't.
+// A merge has the pull request's head as a parent. A squash merge is one
+// commit whose subject ends with the pull request's number, as GitHub
+// writes it: "Fix the total (#12)". A rebase leaves its work alone.
 func (r *Repo) mergedInto(ctx context.Context, n int, head, from, to string) (string, error) {
 	// The branch's own commits only: another repository's, merged into it,
 	// could have the same number.
@@ -131,7 +151,15 @@ func (r *Repo) mergedInto(ctx context.Context, n int, head, from, to string) (st
 			return parents[0], nil
 		}
 	}
-	return "", nil
+	ls, err := r.landings(ctx, from, to)
+	if err != nil {
+		return "", err
+	}
+	took, err := r.unnamed(ctx, head, ls, from, to)
+	if err != nil || took == nil {
+		return "", err
+	}
+	return r.commit(ctx, took[0].commit+"^")
 }
 
 // File is a file of a commit.
