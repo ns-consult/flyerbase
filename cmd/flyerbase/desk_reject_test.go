@@ -30,7 +30,8 @@ func reviewedTasks() []desk.TaskStatus {
 	no := func(by, reason string) *desk.Rejected { return &desk.Rejected{By: by, Reason: reason} }
 	return []desk.TaskStatus{
 		{Task: "v1", Title: "One \x1b[2J", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{
-			at("h0", "old", "0", true, nil), at("h1", "new", "1", false, nil), at("h2", "new", "2", true, nil)},
+			at("h0", "old", "0", true, nil), at("h1", "new", "1", false, nil),
+			at("h14", "new", "14", true, &desk.Rejected{ConflictsWith: "5762dea0c1b2", Reason: "It conflicts with main."}), at("h2", "new", "2", true, nil)},
 			Attention: []desk.Attention{{Reason: desk.NeedsMerge, Detail: "It hasn't been merged yet.", Fix: "Review and merge it.",
 				ReadFirst: placesToRead("calc.go", 2)}}},
 		{Task: "v2", Title: "Two", State: desk.StateVerified, SpecHash: "new", Attempts: []desk.Attempt{

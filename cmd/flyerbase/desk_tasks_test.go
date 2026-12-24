@@ -133,7 +133,7 @@ func TestDeskTasks(t *testing.T) {
 		"  v3  https://github.com/o/r/pull/6\n      olivia: it only suits\n        the \uFFFD[2Jtests\n"+
 		"  v5  https://github.com/o/r/pull/10\n      reverted in 5762dea0c1b2: it broke\n        sign-in\n"+
 		"  v5  https://github.com/o/r/pull/11\n      reverted in 5762dea: it did again\n"+
-		"  v5  https://github.com/o/r/pull/12\n      no longer merges: It conflicts with main in \uFFFD[2Jcalc.go.\n"+
+		"  v5  https://github.com/o/r/pull/12\n      stopped merging: It conflicts with main in \uFFFD[2Jcalc.go.\n"+
 		"\nNeeds a person:\n"+
 		"  v1  merge-waiting: It hasn't been merged yet.\n      Review and merge it.\n"+
 		"        calc.go:10  compares with \uFFFD\"0\"\n        calc.go:20-21  compares with \uFFFD\"1\"\n"+

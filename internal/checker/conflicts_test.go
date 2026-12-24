@@ -132,6 +132,10 @@ func TestCheckerPutsBackConflicts(t *testing.T) {
 	w.conflicting(0)
 	onMain(t, w.remote, "calc/double.go", otherRight)
 	w.conflicting(0)
+	onMain(t, w.remote, "calc/double.go", baseDouble)
+	w.conflicting(0)
+	onMain(t, w.remote, "calc/double.go", otherRight)
+	w.conflicting(0) // the first look since it merged again
 	onPull(t, w.remote, 1, "calc/triple.go", "package calc\n")
 	w.conflicting(0) // someone is at it
 	w.missing("rejections/h1-conflict")
@@ -172,17 +176,19 @@ func TestCheckerPutsBackOnlyConflicts(t *testing.T) {
 	git(t, w.remote, "branch", "pr-2")
 	onPull(t, w.remote, 2, "calc/half.go", "package calc\n")
 	w.passed(alice, "t2", 1)
+	w.passedAs(bob, "refused", "t2", 1)
+	w.write(olivia, create("rejections/refused", map[string]any{"problem": "p1", "task": "t2", "handin": "refused", "specHash": sha(specBody("t2", "")),
+		"by": "olivia", "reason": "it only suits the tests", "createdAt": w.stamp(20)}))
+	w.get("rejections/refused")
 	w.passedAs(bob, "merges", "t2", 2)
 	w.passed(alice, "t3", 3)
 	w.passed(bob, "t4", 4)
 	onMain(t, w.remote, "calc/double.go", otherRight)
 	w.conflicting(0)
 	// Someone merges t3's by hand, before the checker has seen that.
-	head := git(t, w.remote, "rev-parse", "refs/pull/3/head")
-	tree := git(t, w.remote, "rev-parse", "main^{tree}")
-	git(t, w.remote, "reset", "-q", "--hard", git(t, w.remote, "commit-tree", "-p", "main", "-p", head, "-m", "Bring it in", tree))
+	commit(t, w.remote, "Double doubles, by hand (#3)")
 	w.conflicting(2)
-	for id, back := range map[string]bool{"h-t2": true, "merges": false, "h-t3": false, "h-t4": true} {
+	for id, back := range map[string]bool{"h-t2": true, "refused": false, "merges": false, "h-t3": false, "h-t4": true} {
 		if !back {
 			w.missing("rejections/" + id + "-conflict")
 		} else if r := w.get("rejections/" + id + "-conflict"); r["conflictsWith"] != git(t, w.remote, "rev-parse", "main") {

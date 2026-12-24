@@ -67,7 +67,7 @@ function shared(id) {
 // which only its author sees when it failed.
 const outcomes = { "gave-up": "given back", expired: "ran out of time", revoked: "taken back" };
 function howEnded(a) {
-  if (a.rejected) return a.rejected.conflictsWith ? ["no longer merges", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
+  if (a.rejected) return a.rejected.conflictsWith ? ["stopped merging", "expired"] : a.rejected.commit ? ["reverted", "rejected"] : ["turned down", "rejected"];
   if (a.verified) return ["verified", "verified"];
   if (a.outcome === "done") return a.verdict === "fail" ? ["failed its check", "failed"] : ["handed in", "handed-in"];
   return [outcomes[a.outcome] || a.outcome, a.outcome];
@@ -389,12 +389,19 @@ function gapNote(t) {
     shown.map((p) => el("div", {}, el("b", { text: p.name }), diffBox(p.patch))));
 }
 
+// startsFrom says whether a task's next try starts from a hand-in's pull
+// request: it was finished, but for a conflict, and nothing came of the task since.
+function startsFrom(t, a) {
+  const last = (t.attempts || []).filter((x) => x.rejected && x.specHash === t.specHash).sort((x, y) => new Date(y.rejected.at) - new Date(x.rejected.at))[0];
+  return !["verified", "merged", "closed"].includes(t.state) && a === last && !!a.rejected.conflictsWith;
+}
+
 // canRefuse says whether to offer turning a hand-in down: to a person, while
-// it is what makes the task verified, or no longer merges and is what the
-// next try starts from. The desk decides whether they may.
+// it is what makes the task verified, or what its next try starts from. The
+// desk decides whether they may.
 function canRefuse(t, a) {
-  const counts = t.state === "verified" ? !a.rejected : t.state !== "merged" && t.state !== "closed" && a.rejected && a.rejected.conflictsWith;
-  return tools.has("desk_reject") && counts && a.verified && a.handin && a.specHash === t.specHash;
+  const counts = t.state === "verified" ? !a.rejected && a.specHash === t.specHash : startsFrom(t, a);
+  return tools.has("desk_reject") && counts && a.verified && a.handin;
 }
 
 // refuseBox asks for the reason and then turns a hand-in down. Nobody can
@@ -430,7 +437,7 @@ function attemptRow(a, n, t) {
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
-    no ? el("span", { text: no.conflictsWith ? `It passed its tests, but no longer merges. ${no.reason} Whoever takes the task next starts from it.`
+    no ? el("span", { text: no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${startsFrom(t, a) ? " Whoever takes the task next starts from it." : ""}`
       : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
       : `It passed its tests, but ${personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
     canRefuse(t, a) ? refuseBox(t, a) : null);

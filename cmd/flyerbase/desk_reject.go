@@ -152,8 +152,8 @@ func madeBy(a desk.Attempt) string {
 }
 
 // turnedDownLines say which hand-ins on a task's locked spec people turned
-// down after they had passed, or were merged and reverted, or no longer merge,
-// and why, until the task is done.
+// down after they had passed, or were merged and reverted, or stopped
+// merging, and why, until the task is done.
 func turnedDownLines(ts desk.TaskStatus) []string {
 	if ts.State == desk.StateMerged || ts.State == desk.StateClosed {
 		return nil
@@ -165,8 +165,10 @@ func turnedDownLines(ts desk.TaskStatus) []string {
 			switch {
 			case r.Commit != "":
 				who = "reverted in " + r.Commit[:min(len(r.Commit), 12)]
+			case r.ConflictsWith != "" && ts.State == desk.StateVerified:
+				continue // whoever finished the task has seen to it
 			case r.ConflictsWith != "":
-				who = "no longer merges"
+				who = "stopped merging"
 			}
 			out = append(out, "  "+printable(ts.Task, false)+"  "+printable(a.Patch, false),
 				"      "+printable(who, false)+": "+strings.ReplaceAll(printable(r.Reason, true), "\n", "\n        "))

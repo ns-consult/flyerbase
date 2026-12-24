@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 )
 
 // passed has alice hand in a pull request for l's task, and the checker
@@ -183,15 +184,15 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	w.track()
 	w.advance(time.Minute)
 	branch, reason := strings.Repeat("5c", 20), "It conflicts with main in calc/double.go."
-	conflicts := func(id string) *Rejected {
+	conflicts := func(l Lease, id string) *Rejected {
 		t.Helper()
-		w.write(checkerClaims, create("rejections/"+id+"-conflict", map[string]any{"problem": "p1", "task": "t1", "handin": id, "specHash": l.SpecHash,
+		w.write(checkerClaims, create("rejections/"+id+"-conflict", map[string]any{"problem": "p1", "task": l.Task, "handin": id, "specHash": l.SpecHash,
 			"conflictsWith": branch, "reason": reason, "createdAt": w.now().Format(time.RFC3339Nano)}))
 		doc := w.written("rejections/" + id + "-conflict")
 		checkSchema(t, "rejections", doc.Data)
 		return &Rejected{ConflictsWith: branch, Reason: reason, At: *doc.CreateTime}
 	}
-	no := conflicts(id)
+	no := conflicts(l, id)
 	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 3}))
 	st := w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", func(s Status) bool { return s.MaxAttempts == 3 })
 	t1 := taskIn(t, st, "t1")
@@ -247,9 +248,10 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	if b := brief(); !strings.Contains(b, no2) || strings.Contains(b, "Finished") {
 		t.Fatalf("t1's brief after a no:\n%s", b)
 	}
+	w.giveBack(alice, "t3", WhyOther, "")
 	again = w.passed(w.waitUntilNext(t, "t1"), "https://github.com/o/r/pull/7")
 	w.advance(time.Minute)
-	conflicts(again)
+	conflicts(l, again)
 	if b := brief(); !strings.Contains(b, no2+finished[1:]) {
 		t.Fatalf("t1's brief after another conflict:\n%s", b)
 	}
@@ -270,6 +272,35 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	}
 	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); reasons(t1) != NeedsOverAttempts || t1.Attempts[len(t1.Attempts)-1].Rejected.By != "olivia" {
 		t.Fatalf("t1 needs %+v after %+v", t1.Attention, t1.Attempts)
+	}
+
+	// A new spec asks for new work, so nobody starts from what conflicted on
+	// the old one: an older task goes first.
+	l3 := w.next(alice)
+	id3 := w.passed(l3, "https://github.com/o/r/pull/9")
+	w.advance(time.Minute)
+	conflicts(l3, id3)
+	next := specBody("p1", "t3") + "# v2\n"
+	w.spec("p1", "t3", "s-t3b", next)
+	w.lock("p1", "t3", "s-t3b", next, 1)
+	w.lock("p1", "t2", "s-t2", specBody("p1", "t2"), 1)
+	w.written("locks/l-s-t2")
+	if l := w.next(bob); l3.Task != "t3" || l.Task != "t2" {
+		t.Fatalf("alice got %s, and then bob %s", l3.Task, l.Task)
+	}
+}
+
+// Whatever is said of a hand-in after it stopped merging is what counts, in
+// whichever order the records come.
+func TestRejectedBy(t *testing.T) {
+	doc := func(handin, field, reason string) dataapi.Doc {
+		return dataapi.Doc{Data: map[string]any{"handin": handin, field: "x", "reason": reason}}
+	}
+	got := rejectedBy([]dataapi.Doc{doc("h1", "by", "no"), doc("h1", "conflictsWith", "a.go"), doc("h2", "conflictsWith", "b.go"),
+		doc("h2", "commit", "reverted"), doc("h3", "conflictsWith", "c.go")})
+	want := map[string]*Rejected{"h1": {By: "x", Reason: "no"}, "h2": {Commit: "x", Reason: "reverted"}, "h3": {ConflictsWith: "x", Reason: "c.go"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v, want %+v", got, want)
 	}
 }
 
