@@ -16,6 +16,7 @@ import (
 )
 
 const problemsUsage = `usage: flyerbase problems check -spec FILE (-patch FILE | -head REF) [flags]
+       flyerbase problems add-tests -spec FILE [-repo DIR]
        flyerbase problems spec-check -spec FILE [-fake FILE]... [-attack FILE]... [flags]
        flyerbase problems task [-body FILE] [-repo DIR]
 
@@ -27,8 +28,9 @@ task's allowed paths, to protected paths, symlinks and submodules, and
 dependency changes the task doesn't allow, copies the locked tests in, and
 runs go test without module downloads and with a scrubbed environment. If
 the tests pass, it runs them again with each made to fail, so a hand-in that
-writes test results itself is caught. Run go mod download first. See
-docs/problems.md.
+writes test results itself is caught. A commit also has to have the locked
+tests, as they were locked, since a pull request brings them along: add-tests
+puts them in their places. Run go mod download first. See docs/problems.md.
 
 Flags:
   -spec FILE     the task spec (required)
@@ -59,6 +61,10 @@ Exit status 0
 means the hand-in passed, 3 that it failed a gate, and 1 that the check
 couldn't run: a bad spec, a locked test that doesn't match its hash, an
 unknown commit.
+
+add-tests puts the locked tests of the spec at -spec in their places in the
+repository at -repo (default .), over whatever is there. Commit them with your
+change, as they are.
 
 spec-check checks a spec before anyone locks it, and writes its lock card:
 what the person confirming the lock reads. With the locked tests in a clean
@@ -104,6 +110,8 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		switch args[0] {
 		case "check":
 			return problemsCheck(args[1:], stdin, stdout, stderr)
+		case "add-tests":
+			return problemsAddTests(args[1:], stdout, stderr)
 		case "spec-check":
 			return problemsSpecCheck(args[1:], stdout, stderr)
 		case "task":
@@ -111,7 +119,39 @@ func problemsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		}
 	}
 	_, _ = fmt.Fprintln(stderr, problemsUsage)
-	return errors.New("want a subcommand: check, spec-check or task")
+	return errors.New("want a subcommand: check, add-tests, spec-check or task")
+}
+
+// problemsAddTests puts a task's locked tests in their places in a checkout.
+func problemsAddTests(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("problems add-tests", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, problemsUsage) }
+	specFile := fs.String("spec", "", "task spec")
+	repo := fs.String("repo", ".", "git repository")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	switch {
+	case fs.NArg() > 0:
+		return fmt.Errorf("unexpected arguments %q", fs.Args())
+	case *specFile == "":
+		return errors.New("-spec is required")
+	}
+	spec, err := problems.Load(*specFile)
+	if err != nil {
+		return err
+	}
+	paths, err := problems.Checker{}.AddTests(context.Background(), *repo, spec)
+	if err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		_, err = fmt.Fprintln(stdout, "The task locks no test files, so there is nothing to add.")
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "The locked tests are in their places. Commit them with your change, as they are:\n  %s\n", strings.Join(paths, "\n  "))
+	return err
 }
 
 func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -155,7 +195,7 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	default:
 		return fmt.Errorf("-runner %q: want local, ci or sandbox", *runner)
 	}
-	in := problems.Input{Repo: *repo, Base: *base, Head: *head, Runner: *runner, Protected: protect, Coverage: true}
+	in := problems.Input{Repo: *repo, Base: *base, Head: *head, PullRequest: *head != "", Runner: *runner, Protected: protect, Coverage: true}
 	if *holdout != "" {
 		h, err := problems.LoadHoldout(*holdout)
 		if err != nil {
@@ -398,7 +438,10 @@ func summarize(w io.Writer, v *problems.Verdict) {
 	for _, g := range v.Gates {
 		line := "passed"
 		if !g.Passed {
-			line = "failed: " + g.Detail
+			line = "failed"
+		}
+		if g.Detail != "" {
+			line += ": " + g.Detail
 		}
 		_, _ = fmt.Fprintf(w, "  %-13s %s\n", g.Name, line)
 	}

@@ -18,6 +18,14 @@ import (
 // remote's main, and returns the commit.
 func onMain(t *testing.T, remote, name, body string) string {
 	t.Helper()
+	change(t, remote, name, body)
+	return git(t, remote, "rev-parse", "main")
+}
+
+// change commits a file's new content to the branch the remote is on, or its
+// end without any.
+func change(t *testing.T, remote, name, body string) {
+	t.Helper()
 	if body == "" {
 		git(t, remote, "rm", "-q", name)
 	} else {
@@ -25,16 +33,13 @@ func onMain(t *testing.T, remote, name, body string) string {
 		git(t, remote, "add", "-A")
 	}
 	git(t, remote, "commit", "-q", "-m", "Change "+name)
-	return git(t, remote, "rev-parse", "main")
 }
 
 // onPull commits a file's new content to pull request n, and returns its head.
 func onPull(t *testing.T, remote string, n int, name, body string) string {
 	t.Helper()
 	git(t, remote, "checkout", "-q", fmt.Sprintf("pr-%d", n))
-	writeFile(t, remote, name, body)
-	git(t, remote, "add", "-A")
-	git(t, remote, "commit", "-q", "-m", "More of it")
+	change(t, remote, name, body)
 	head := git(t, remote, "rev-parse", "HEAD")
 	git(t, remote, "update-ref", fmt.Sprintf("refs/pull/%d/head", n), head)
 	git(t, remote, "checkout", "-q", "main")

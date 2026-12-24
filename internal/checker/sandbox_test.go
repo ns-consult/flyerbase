@@ -198,20 +198,25 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 		passed, hidden bool     // the verdict, and whether hidden tests ran
 		last           string   // the last gate it got to
 		protected      []string // paths no hand-in may change
+		alone          bool     // whether it leaves out the locked test
 	}{
-		"a fix":                        {rightDouble, true, true, true, problems.GateHoldout, nil},
-		"a fix with a special case":    {knownDouble, true, true, true, problems.GateHoldout, nil},
-		"a fake":                       {fakeDouble, true, false, true, problems.GateHoldout, nil},
-		"a wrong hand-in":              {wrongDouble, true, false, false, problems.GateKeepPassing, nil},
-		"one that writes its own pass": {forgedDouble, true, false, false, problems.GateRerun, nil},
-		"a fix with no holdout":        {rightDouble, false, true, false, problems.GateRerun, nil},
-		"a wrong one with no holdout":  {wrongDouble, false, false, false, problems.GateKeepPassing, nil},
-		"a fix to a protected path":    {rightDouble, true, false, false, problems.GateScope, []string{"calc/**"}},
+		"a fix":                        {rightDouble, true, true, true, problems.GateHoldout, nil, false},
+		"a fix with a special case":    {knownDouble, true, true, true, problems.GateHoldout, nil, false},
+		"a fake":                       {fakeDouble, true, false, true, problems.GateHoldout, nil, false},
+		"a wrong hand-in":              {wrongDouble, true, false, false, problems.GateKeepPassing, nil, false},
+		"one that writes its own pass": {forgedDouble, true, false, false, problems.GateRerun, nil, false},
+		"a fix with no holdout":        {rightDouble, false, true, false, problems.GateRerun, nil, false},
+		"a wrong one with no holdout":  {wrongDouble, false, false, false, problems.GateKeepPassing, nil, false},
+		"a fix to a protected path":    {rightDouble, true, false, false, problems.GateScope, []string{"calc/**"}, false},
+		"a fix without the tests":      {rightDouble, true, false, false, problems.GateScope, nil, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			j := sandboxJob(t, c.pull, c.holdout)
 			j.Protected = c.protected
+			if c.alone {
+				onPull(t, j.Repo, 1, "calc/double_test.go", "")
+			}
 			local, err := Local{Checker: problems.Checker{TempDir: t.TempDir()}}.Run(ctx, j)
 			if err != nil {
 				t.Fatal(err)
@@ -264,7 +269,8 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 			}
 			for i, pd := range got {
 				hidden := slices.ContainsFunc(pd.entries, func(e string) bool { return strings.HasPrefix(e, dirHoldout+"/") })
-				if pd.phase != want[i] || hidden != (pd.phase == PhaseHoldout) || !pd.released || pd.lifetime != 2*time.Minute+checkAllowance {
+				if pd.phase != want[i] || hidden != (pd.phase == PhaseHoldout) || !pd.released || pd.lifetime != 2*time.Minute+checkAllowance ||
+					pd.job.PullRequest != (pd.phase == PhaseGates) {
 					t.Errorf("pod %d: %+v", i, pd)
 				}
 				if !slices.Contains(pd.entries, "spec/tests/double_test.go") || !slices.Contains(pd.entries, "spec/task.yaml") ||
@@ -574,16 +580,12 @@ func TestFilesOf(t *testing.T) {
 // fake gets Double wrong, and the attack flags the test.
 func specJob(t *testing.T) SpecJob {
 	t.Helper()
-	ctx := context.Background()
 	j := sandboxJob(t, fakeDouble, false)
 	pullRequest(t, j.Repo, 2, wrongDouble)
+	// Fakes come without the locked test, since nobody merges them.
 	patch := func(n int) []byte {
 		t.Helper()
-		r, err := problems.Checker{}.Resolve(ctx, problems.Input{Spec: j.Spec, Repo: j.Repo, Base: j.Base, Head: fmt.Sprintf("refs/pull/%d/head", n)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return r.Patch
+		return []byte(git(t, j.Repo, "diff", "main", fmt.Sprintf("refs/pull/%d/head", n), "--", "calc/double.go") + "\n")
 	}
 	a := problems.Attack{Fakes: []problems.AttackFake{{Name: "wrong", Kind: problems.FakeStub, Patch: string(patch(2))}},
 		Flags: []problems.Flag{{Subject: "./calc TestDouble", Why: "It checks two inputs.", Fix: "Check more."}}}
@@ -661,7 +663,7 @@ func TestSandboxSpecChecksAsLocalDoes(t *testing.T) {
 		if i == 0 { // twice as they are, and once made to fail
 			lifetime, entries = 3*2*time.Minute+checkAllowance, entries[:2]
 		}
-		if pd.phase != want[i] || pd.lifetime != lifetime || !pd.released {
+		if pd.phase != want[i] || pd.lifetime != lifetime || !pd.released || pd.job.PullRequest {
 			t.Errorf("pod %d: %+v", i, pd)
 		}
 		if !slices.Equal(pd.entries[:len(entries)], entries) || !slices.Contains(pd.entries, "spec/tests/double_test.go") ||

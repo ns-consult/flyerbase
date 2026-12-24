@@ -39,7 +39,9 @@ decide whether a hand-in counts.
   "done when" clauses), the paths a hand-in may change, locked test files
   pinned by sha256, the tests that must pass, the packages that must keep
   passing, a pinned image and a timeout. Test files, `testdata` and CI are
-  always protected. See [docs/problems.md](../problems.md).
+  always protected. A pull request that finishes a task brings the locked tests
+  along as they are, so they stay in the repository and hold for every later
+  change. See [docs/problems.md](../problems.md).
 - **AI-assisted locking.** An AI drafts each spec's tests. Spec checks run
   them (each must fail on the base and give the same result three times), and
   a lock assistant on a different model family than the writer attacks them

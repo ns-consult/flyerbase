@@ -225,6 +225,11 @@ func (b Brief) text() string {
 		}
 	}
 	line("Change only", strings.Join(s.AllowedPaths, ", "))
+	var tests []string
+	for _, f := range s.Tests.Files {
+		tests = append(tests, f.Path)
+	}
+	line("Commit the locked tests along, as they are", strings.Join(tests, ", "))
 	for _, m := range s.Tests.MustPass {
 		line("Must pass", m.Package+": "+strings.Join(m.Tests, ", "))
 	}
@@ -277,7 +282,7 @@ func (b Brief) text() string {
 		w.WriteString("\n")
 	}
 	for _, f := range b.spec.Spec.Tests.Files {
-		fmt.Fprintf(&w, "\nLocked test %s, which the checker puts at %s:\n%s", path.Clean(f.Source), f.Path, b.Files[f.Source])
+		fmt.Fprintf(&w, "\nLocked test %s, which goes to %s:\n%s", path.Clean(f.Source), f.Path, b.Files[f.Source])
 		if !strings.HasSuffix(b.Files[f.Source], "\n") {
 			w.WriteString("\n")
 		}

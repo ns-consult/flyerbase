@@ -859,14 +859,18 @@ func (d *deskCLI) writeSpec(dir string, files map[string]string) error {
 	return err
 }
 
-// wroteSpec says where the spec went and how to check a hand-in with it,
-// after err, the brief's own printing, came out fine.
+// wroteSpec says where the spec went and what to do with it, after err, the
+// brief's own printing, came out fine.
 func (d *deskCLI) wroteSpec(dir string, err error) error {
 	if err != nil || dir == "" {
 		return err
 	}
-	_, err = fmt.Fprintf(d.stdout, "\nWrote the spec file and its locked tests to %s. Check your hand-in with:\n  flyerbase problems check -spec %s -base origin/main -head HEAD\n",
-		dir, filepath.Join(dir, desk.SpecFile))
+	_, err = fmt.Fprintf(d.stdout, `
+Wrote the spec file and its locked tests to %[1]s. Put the tests in their places in the repository, and commit them with your change as they are:
+  flyerbase problems add-tests -spec %[2]s
+Check your hand-in with:
+  flyerbase problems check -spec %[2]s -base origin/main -head HEAD
+`, dir, filepath.Join(dir, desk.SpecFile))
 	return err
 }
 

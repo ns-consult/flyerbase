@@ -150,7 +150,7 @@ func TestNullInListsMatch(t *testing.T) {
 				}
 				value = l
 			}
-			var data any = value
+			data := value
 			for _, seg := range slices.Backward(field) {
 				data = map[string]any{seg: data}
 			}

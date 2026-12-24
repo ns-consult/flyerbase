@@ -72,11 +72,12 @@ func TestCheckerImageModules(t *testing.T) {
 	git(t, repo, "fetch", "-q", "--depth=1", "file://"+top, "HEAD")
 	git(t, repo, "reset", "-q", "--hard", "FETCH_HEAD")
 	git(t, repo, "checkout", "-q", "-b", "hand-in")
+	locked := "package sandbox\n\nimport \"testing\"\n\nfunc TestNamed(t *testing.T) {\n\tif !named() {\n\t\tt.Fatal(\"no name\")\n\t}\n}\n"
 	writeFile(t, repo, "internal/sandbox/named.go", "package sandbox\n\nfunc named() bool { return true }\n")
+	writeFile(t, repo, "internal/sandbox/named_test.go", locked)
 	git(t, repo, "add", "-A")
 	git(t, repo, "commit", "-q", "-m", "Name it")
 
-	locked := "package sandbox\n\nimport \"testing\"\n\nfunc TestNamed(t *testing.T) {\n\tif !named() {\n\t\tt.Fatal(\"no name\")\n\t}\n}\n"
 	file, err := writeFiles(t.TempDir(), desk.SpecFile, fmt.Sprintf(`apiVersion: flyerbase.dev/v1alpha1
 kind: ProblemTask
 metadata:

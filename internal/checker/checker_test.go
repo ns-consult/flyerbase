@@ -236,12 +236,15 @@ func newRemote(t *testing.T, pulls map[int]string) string {
 }
 
 // pullRequest points refs/pull/n/head at a commit on main that changes
-// calc/double.go to body, as a forge would for pull request n.
+// calc/double.go to body and brings the locked test along, as a forge would
+// for pull request n.
 func pullRequest(t *testing.T, remote string, n int, body string) string {
 	t.Helper()
 	git(t, remote, "checkout", "-q", "-B", fmt.Sprintf("pr-%d", n), "main")
 	writeFile(t, remote, "calc/double.go", body)
-	git(t, remote, "commit", "-q", "-am", fmt.Sprintf("pull request %d", n))
+	writeFile(t, remote, "calc/double_test.go", lockedTest)
+	git(t, remote, "add", "-A")
+	git(t, remote, "commit", "-q", "-m", fmt.Sprintf("pull request %d", n))
 	head := git(t, remote, "rev-parse", "HEAD")
 	git(t, remote, "update-ref", fmt.Sprintf("refs/pull/%d/head", n), head)
 	git(t, remote, "checkout", "-q", "main")
@@ -635,6 +638,21 @@ func TestCheckerWithoutAHoldout(t *testing.T) {
 	}
 	if h := w.get("handins/h1"); h["verified"] != true {
 		t.Fatalf("h1 isn't verified: %v", h)
+	}
+}
+
+// A pull request without the locked tests would finish its task and leave
+// nothing in the repository that keeps it finished, so it fails.
+func TestCheckerWantsTheLockedTests(t *testing.T) {
+	w := newWorld(t, map[int]string{1: rightDouble})
+	onPull(t, w.remote, 1, "calc/double_test.go", "")
+	w.handin(alice, "h1", "t1", specBody("t1", sha(holdoutBody("t1"))), pr(1), 10)
+	w.once(1)
+	v := w.get("verdicts/h1")
+	passed, detail := checks(t, v)
+	if want := "leaves out these locked tests, which have to be merged with the change: calc/double_test.go;"; v["outcome"] != "fail" ||
+		len(passed) != 2 || passed["scope"] || !strings.HasPrefix(detail["scope"], want) {
+		t.Fatalf("h1's verdict %v", v)
 	}
 }
 

@@ -24,7 +24,7 @@ spec:
     files:
     - path: internal/query/null_lists_test.go
       source: testdata/null_lists_test.go
-      sha256: 9d12a7205e056ee6237996e0d1f4785db145e9b716d92dd2bfa14c27a19b78a9
+      sha256: 47e55a2947d233df78a802ff9d3218e5b3eff0fff121fc4c64d3f264f5fc85eb
     mustPass:
     - package: ./internal/query
       tests: [TestNullInListsMatch, TestNullInListsSQL]
