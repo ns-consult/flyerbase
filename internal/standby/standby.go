@@ -135,6 +135,9 @@ func (t *Turns) use(ctx, turn context.Context, work func(context.Context)) {
 		t.log().Warn("this pod lost its turn: it couldn't reach the cluster for too long")
 		stop()
 	})()
+	// The elector says who the leader is in a goroutine of its own, which may
+	// come after this.
+	t.ready.Store(true)
 	t.log().Info("it is this pod's turn")
 	work(ctx)
 }
