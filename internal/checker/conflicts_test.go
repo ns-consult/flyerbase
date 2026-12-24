@@ -134,12 +134,12 @@ func TestCheckerPutsBackConflicts(t *testing.T) {
 	w.conflicting(0)
 	onPull(t, w.remote, 1, "calc/triple.go", "package calc\n")
 	w.conflicting(0) // someone is at it
-	w.missing("rejections/h1")
+	w.missing("rejections/h1-conflict")
 	branch := onMain(t, w.remote, "calc/half.go", "")
 	w.conflicting(1)
 	want := map[string]any{"problem": "p1", "task": "t1", "handin": "h1", "specHash": sha(body), "conflictsWith": branch,
 		"reason": "It conflicts with main in calc/double.go.", "createdAt": w.stamp(0)}
-	if got := w.get("rejections/h1"); !maps.Equal(got, want) {
+	if got := w.get("rejections/h1-conflict"); !maps.Equal(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
 	}
 	w.statusIs("t1", "open")
@@ -158,7 +158,7 @@ func TestCheckerPutsBackConflicts(t *testing.T) {
 	}
 	w.conflicting(0)
 	w.conflicting(0)
-	w.missing("rejections/h2")
+	w.missing("rejections/h2-conflict")
 	squash(t, w.remote, 2)
 	w.merged(1)
 	w.statusIs("t1", "done")
@@ -166,7 +166,7 @@ func TestCheckerPutsBackConflicts(t *testing.T) {
 
 // Each hand-in is looked at by itself. Its task is done all the same when a
 // person merges it with the conflict resolved, whether it had gone back or
-// not.
+// not, and that can be reverted like any other.
 func TestCheckerPutsBackOnlyConflicts(t *testing.T) {
 	w := newWorld(t, map[int]string{1: rightDouble, 3: rightDouble, 4: rightDouble})
 	git(t, w.remote, "branch", "pr-2")
@@ -184,8 +184,8 @@ func TestCheckerPutsBackOnlyConflicts(t *testing.T) {
 	w.conflicting(2)
 	for id, back := range map[string]bool{"h-t2": true, "merges": false, "h-t3": false, "h-t4": true} {
 		if !back {
-			w.missing("rejections/" + id)
-		} else if r := w.get("rejections/" + id); r["conflictsWith"] != git(t, w.remote, "rev-parse", "main") {
+			w.missing("rejections/" + id + "-conflict")
+		} else if r := w.get("rejections/" + id + "-conflict"); r["conflictsWith"] != git(t, w.remote, "rev-parse", "main") {
 			t.Errorf("%s: %v", id, r)
 		}
 	}
@@ -194,6 +194,13 @@ func TestCheckerPutsBackOnlyConflicts(t *testing.T) {
 	commit(t, w.remote, "Double doubles, by hand (#4)")
 	w.merged(1)
 	w.statusIs("t4", "done")
+	w.takeOut("It broke sign-in.", "")
+	w.reverted(1)
+	w.statusIs("t4", "open")
+	if r := w.get("rejections/h-t4"); r["reason"] != "It broke sign-in." || r["commit"] != git(t, w.remote, "rev-parse", "main") {
+		t.Fatalf("the revert's record is %v", r)
+	}
+	w.reverted(0)
 }
 
 // One that it can't look at doesn't hold up the others, and keeps what the
@@ -206,7 +213,7 @@ func TestCheckerCantLookForConflicts(t *testing.T) {
 	w.conflicting(0)
 	git(t, w.remote, "update-ref", "-d", "refs/pull/1/head")
 	w.conflicting(1)
-	w.missing("rejections/h-t2")
+	w.missing("rejections/h-t2-conflict")
 	git(t, w.remote, "update-ref", "refs/pull/1/head", "pr-1")
 	w.worker.Repo.URL = "https://github.com/acme/new"
 	w.conflicting(0)
@@ -214,7 +221,7 @@ func TestCheckerCantLookForConflicts(t *testing.T) {
 
 	ctx := context.Background()
 	un, err := (&desk.Desk{Data: w.worker.Data}).Unmerged(ctx, "p1")
-	if err != nil || len(un) != 2 || un[0].Rejected || !un[1].Rejected {
+	if err != nil || len(un) != 2 || un[0].Rejected != nil || un[1].Rejected == nil {
 		t.Fatalf("unmerged %+v, %v", un, err)
 	}
 	head := git(t, w.remote, "rev-parse", "pr-1")

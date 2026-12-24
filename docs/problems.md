@@ -546,7 +546,7 @@ changed. Every 10 minutes the checker tries to merge each one that waits, in
 its own mirror, with `git merge-tree`. So nothing of the pull request runs, and
 the forge isn't asked. One that conflicts on two looks in a row, with no new
 commit in between, goes back to the agents. The checker writes that to
-`rejections/{hand-in}` as well, with the branch's commit as `conflictsWith` and
+`rejections/{hand-in}-conflict`, with the branch's commit as `conflictsWith` and
 the files in the way. Nothing else is wrong with it:
 
 - the desk offers its task to whoever asks next, before any other, and the
@@ -554,8 +554,9 @@ the files in the way. Nothing else is wrong with it:
   someone has had the task since, it takes its turn like the others;
 - it doesn't count toward the problem's `maxAttempts`, nor in the
   [lock records](#lock-records), and the same change passes again;
-- if a person resolves the conflict and merges it all the same, its task is
-  done.
+- a person can still [turn it down](#turning-a-hand-in-down), so nobody starts
+  from it;
+- if one resolves the conflict and merges it all the same, its task is done.
 
 A pull request that still merges, into a branch where its tests no longer pass,
 is for the repository's own CI to find.

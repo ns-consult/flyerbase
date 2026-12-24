@@ -1079,7 +1079,7 @@ func TestPassed(t *testing.T) {
 			if u.Verdict.Path != "verdicts/"+id || u.Task.Path != "tasks/"+str(u.Handin.Data, "task") {
 				t.Fatalf("%s: %+v", when, u)
 			}
-			if u.Rejected {
+			if u.Rejected != nil {
 				id += " no"
 			}
 			ids = append(ids, id)

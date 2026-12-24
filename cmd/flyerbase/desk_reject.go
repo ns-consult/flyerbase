@@ -85,7 +85,9 @@ func (d *deskCLI) reject(args []string) error {
 		return d.printJSON(out)
 	}
 	next := fmt.Sprintf("Task %s goes back to the agents, and the next one reads why.", name)
-	if n := len(waiting) - 1; n > 0 {
+	if a.Rejected != nil {
+		next = fmt.Sprintf("Task %s was back with the agents already. The next one reads why, instead of starting from it.", name)
+	} else if n := len(waiting) - 1; n > 0 {
 		next = fmt.Sprintf("Task %s has %d more %s that passed, so it still waits for a merge.", name, n, plural(n, "hand-in", "hand-ins"))
 	}
 	_, err = fmt.Fprintf(d.stdout, "Turned down. %s\nThe desk doesn't close pull requests, and merging this one would still finish the task, so close it: %s\n",
@@ -94,19 +96,23 @@ func (d *deskCLI) reject(args []string) error {
 }
 
 // waitingHandins finds a task in a problem's status, and its hand-ins that
-// have passed and wait for a person to merge them or turn them down.
+// have passed and wait for a person to merge them or turn them down. If its
+// next try starts from one that no longer merges, it is that one instead.
 func waitingHandins(st desk.Status, task string) (desk.TaskStatus, []desk.Attempt, error) {
 	for _, ts := range st.Tasks {
 		if ts.Task != task {
 			continue
 		}
+		verified := ts.State == desk.StateVerified
+		done := ts.State == desk.StateMerged || ts.State == desk.StateClosed
 		var waiting []desk.Attempt
 		for _, a := range ts.Attempts {
-			if a.Verified && a.Rejected == nil && a.SpecHash == ts.SpecHash {
+			conflicts := a.Rejected != nil && a.Rejected.ConflictsWith != ""
+			if a.Verified && a.SpecHash == ts.SpecHash && (verified && a.Rejected == nil || !verified && !done && conflicts) {
 				waiting = append(waiting, a)
 			}
 		}
-		if ts.State != desk.StateVerified || len(waiting) == 0 {
+		if len(waiting) == 0 {
 			fix := ""
 			if ts.State == desk.StateMerged {
 				fix = "; to take merged work back, revert its pull request, and the checker puts the task back"

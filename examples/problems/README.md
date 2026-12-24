@@ -26,7 +26,7 @@ the checker decides.
 | `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
-| `rejections` | `Rejection` | Why a hand-in that passed doesn't count any more (id = the hand-in's id): a person's no after a review of its pull request, the commit that reverted it once it had merged, or the one that it conflicts with instead of merging | The problem's owner or a locker, while the task is open, or the checker for a revert or a conflict. Create-only |
+| `rejections` | `Rejection` | Why a hand-in that passed doesn't count any more (id = the hand-in's id): a person's no after a review of its pull request, or the commit that reverted it once it had merged. The one that it conflicts with instead of merging has the id `{hand-in}-conflict` | The problem's owner or a locker, while the task is open, or the checker for a revert or a conflict. Create-only |
 | `holdouts` | `Holdout` | A task's hidden tests: the holdout file, its test sources and the file's hash, which a spec pins | The problem's owner or a locker, or their own agent. Create-only |
 | `holdoutRuns` | `HoldoutRun` | What a holdout's hidden tests made of one hand-in, in one of the holdout's three slots (id `{task}-{hash}-{n}`) | The checker only, with the hand-in's verdict. Create-only |
 

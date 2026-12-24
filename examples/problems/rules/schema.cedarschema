@@ -187,7 +187,8 @@ entity Verdict in [Collection] = {
 // rejections/{handin}: a hand-in that had passed doesn't count any more. A
 // person turned it down (issue #344): its pull request suits the tests and
 // doesn't do what the task asks for. Or the checker found that its work was
-// reverted, or that it no longer merges (issue #646). reason says how, for
+// reverted. rejections/{handin}-conflict is one that no longer merges (issue
+// #646), so either of the others can still follow. reason says how, for
 // whoever takes the task next.
 entity Rejection in [Collection] = {
   problem: Problem,

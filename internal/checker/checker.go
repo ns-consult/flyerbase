@@ -533,7 +533,7 @@ func (w *Worker) reverted(ctx context.Context, passed []desk.Passed, branch stri
 			stands = stands || l != nil
 			continue
 		}
-		if h.Rejected {
+		if no := h.Rejected; no != nil && no.ConflictsWith == "" {
 			// Whoever marked the task done after this revert knew of it.
 			news = news || marked && l.Revert.At.After(task.UpdateTime.Add(-markDelay))
 			continue

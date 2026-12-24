@@ -185,9 +185,9 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	branch, reason := strings.Repeat("5c", 20), "It conflicts with main in calc/double.go."
 	conflicts := func(id string) *Rejected {
 		t.Helper()
-		w.write(checkerClaims, create("rejections/"+id, map[string]any{"problem": "p1", "task": "t1", "handin": id, "specHash": l.SpecHash,
+		w.write(checkerClaims, create("rejections/"+id+"-conflict", map[string]any{"problem": "p1", "task": "t1", "handin": id, "specHash": l.SpecHash,
 			"conflictsWith": branch, "reason": reason, "createdAt": w.now().Format(time.RFC3339Nano)}))
-		doc := w.written("rejections/" + id)
+		doc := w.written("rejections/" + id + "-conflict")
 		checkSchema(t, "rejections", doc.Data)
 		return &Rejected{ConflictsWith: branch, Reason: reason, At: *doc.CreateTime}
 	}
@@ -234,7 +234,7 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 		t.Fatalf("t1 needs %+v, done at %v", t1.Attention, t1.DoneAt)
 	}
 	un, err := w.desk.Unmerged(ctx, "p1")
-	if err != nil || len(un) != 2 || !un[0].Rejected || un[1].Rejected {
+	if err != nil || len(un) != 2 || un[0].Rejected == nil || un[1].Rejected != nil {
 		t.Fatalf("%d hand-ins can merge, %+v, %v", len(un), un, err)
 	}
 	// What a person said of it later is what counts, until it conflicts again.
@@ -252,6 +252,24 @@ func TestConflictSendsTheTaskBack(t *testing.T) {
 	conflicts(again)
 	if b := brief(); !strings.Contains(b, no2+finished[1:]) {
 		t.Fatalf("t1's brief after another conflict:\n%s", b)
+	}
+	// Someone who reads it all the same can still find it wrong. Then nobody
+	// starts from it, and it is a try like any other.
+	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 5}))
+	five := func(s Status) bool { return s.MaxAttempts == 5 }
+	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); len(t1.Attention) != 0 {
+		t.Fatalf("t1 needs %+v", t1.Attention)
+	}
+	w.advance(time.Minute)
+	if _, err := w.desk.Reject(ctx, as(w.url, asOlivia), "olivia", "p1", again, "too slow again"); err != nil {
+		t.Fatal(err)
+	}
+	w.written("rejections/" + again)
+	if b := brief(); !strings.Contains(b, no2+"- https://github.com/o/r/pull/7: too slow again\n") || strings.Contains(b, "Finished") {
+		t.Fatalf("t1's brief after a no to one in conflict:\n%s", b)
+	}
+	if t1 := taskIn(t, w.feed(&asOlivia, Caller{Person: "olivia"}, "p1", five), "t1"); reasons(t1) != NeedsOverAttempts || t1.Attempts[len(t1.Attempts)-1].Rejected.By != "olivia" {
+		t.Fatalf("t1 needs %+v after %+v", t1.Attention, t1.Attempts)
 	}
 }
 

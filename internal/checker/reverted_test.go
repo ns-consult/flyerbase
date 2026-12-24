@@ -197,7 +197,7 @@ func TestCheckerTakesBackOnlyWhatItRead(t *testing.T) {
 	w.statusIs("t2", "done")
 	w.takeOut("Too slow.", "")
 	read, err := (&desk.Desk{Data: w.worker.Data}).Passed(ctx, "p1", w.now())
-	if err != nil || len(read) != 1 || read[0].Rejected {
+	if err != nil || len(read) != 1 || read[0].Rejected != nil {
 		t.Fatalf("passed %+v, %v", read, err)
 	}
 	branch, err := w.worker.Repo.Head(ctx)

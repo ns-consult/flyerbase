@@ -580,7 +580,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			if r.logged.After(last) {
 				last = r.logged
 			}
-			if verdicts[r.id].conflicts() {
+			if verdicts[r.id].rejected.conflicts() {
 				continue
 			}
 			cd.attempts++
@@ -589,7 +589,7 @@ func (d *Desk) candidates(ctx context.Context, c Caller, p problem, held map[str
 			}
 		}
 		for _, h := range handins[id] {
-			if v := verdicts[lastSegment(h.Path)]; str(h.Data, "specHash") == hash && v.conflicts() && v.rejected.At.After(last) {
+			if r := verdicts[lastSegment(h.Path)].rejected; str(h.Data, "specHash") == hash && r.conflicts() && r.At.After(last) {
 				cd.finished = true
 			}
 		}

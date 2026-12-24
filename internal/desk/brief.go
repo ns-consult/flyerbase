@@ -266,7 +266,7 @@ func (b Brief) text() string {
 		}
 	}
 	// Only the newest of them: what came after an older one took its place.
-	if n := len(b.rejected); n > 0 && b.rejected[n-1].ConflictsWith != "" {
+	if n := len(b.rejected); n > 0 && b.rejected[n-1].conflicts() {
 		r := b.rejected[n-1]
 		fmt.Fprintf(&w, "Finished, but for a conflict: %s passed every check, and then the branch changed. %s\n"+
 			"Start from it instead of from nothing: bring it up to date with the branch, keep what both of them do, and hand it in\n"+

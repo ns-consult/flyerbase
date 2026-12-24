@@ -59,7 +59,7 @@ func (w *Worker) Conflicting(ctx context.Context) (int, error) {
 			return back, fmt.Errorf("problem %s: %w", p, err)
 		}
 		for _, h := range handins {
-			if h.Rejected {
+			if h.Rejected != nil {
 				continue
 			}
 			before := w.conflicts[h.Handin.Path]
@@ -101,13 +101,15 @@ func (w *Worker) conflicting(ctx context.Context, h desk.Passed, before string) 
 	if head != before {
 		return head, false, nil
 	}
+	// It has a path of its own: a person can still turn the hand-in down, and
+	// if one resolves the conflict and merges it, that can be reverted.
 	id := path.Base(h.Handin.Path)
-	_, err = w.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: "rejections/" + id, Data: map[string]any{
+	_, err = w.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: "rejections/" + id + "-conflict", Data: map[string]any{
 		"problem": str(h.Handin.Data, "problem"), "task": path.Base(h.Task.Path), "handin": id, "specHash": str(h.Handin.Data, "specHash"),
 		"conflictsWith": branch, "reason": conflictsIn(w.Repo.branch(), files), "createdAt": w.now().UTC().Format(time.RFC3339Nano)}})
 	var e *desk.Error
 	if errors.As(err, &e) && e.Status == http.StatusConflict {
-		return "", false, nil // a person turned it down meanwhile
+		return "", false, nil // another checker was first
 	}
 	if err != nil {
 		return "", false, fmt.Errorf("put %s back: %w", h.Task.Path, err)

@@ -448,7 +448,7 @@ func TestWorkerRun(t *testing.T) {
 	onMain(t, w.remote, "calc/double.go", otherRight)
 	wait("second look at h3", func() bool {
 		w.advance(looksEvery)
-		_, err := w.reader.Get(context.Background(), "rejections/h3")
+		_, err := w.reader.Get(context.Background(), "rejections/h3-conflict")
 		return err == nil
 	})
 	cancel()

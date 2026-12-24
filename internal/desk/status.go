@@ -389,10 +389,6 @@ type verdict struct {
 	rejected *Rejected
 }
 
-// conflicts says that the hand-in passed and then only stopped merging.
-// Nothing was wrong with it, so it isn't one of the tries that a task has.
-func (v verdict) conflicts() bool { return v.rejected != nil && v.rejected.ConflictsWith != "" }
-
 func verdictOf(doc dataapi.Doc) verdict {
 	v := verdict{outcome: str(doc.Data, "outcome"), at: bornAt(doc), body: str(doc.Data, "body")}
 	checks, _ := doc.Data["checks"].([]any)
@@ -448,10 +444,10 @@ func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, doc := range rejections {
-		v := verdicts[str(doc.Data, "handin")]
-		v.rejected = rejectedOf(doc)
-		verdicts[str(doc.Data, "handin")] = v
+	for id, r := range rejectedBy(rejections) {
+		v := verdicts[id]
+		v.rejected = r
+		verdicts[id] = v
 	}
 	return byTask, verdicts, nil
 }
@@ -460,9 +456,8 @@ func (d *Desk) handins(ctx context.Context, problemID string) (byTask map[string
 // checker's verdict on it.
 type Passed struct {
 	Task, Handin, Verdict dataapi.Doc
-	// Rejected says that it was turned down since, or reverted, or that it
-	// no longer merges.
-	Rejected bool
+	// Rejected says why it doesn't count any more, nil while it does.
+	Rejected *Rejected
 }
 
 // Unmerged lists a problem's hand-ins that passed on tasks that aren't done
@@ -523,10 +518,7 @@ func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task da
 	if err != nil {
 		return nil, err
 	}
-	no := map[string]bool{}
-	for _, r := range rejections {
-		no[str(r.Data, "handin")] = true
-	}
+	no := rejectedBy(rejections)
 	for i := range out {
 		out[i].Rejected = no[lastSegment(out[i].Handin.Path)]
 	}
@@ -833,7 +825,7 @@ func (b *board) attention(ts TaskStatus, rs []Release, verdicts map[string]verdi
 	var out []Attention
 	tries := 0
 	for _, r := range rs {
-		if r.SpecHash != ts.SpecHash || verdicts[r.id].conflicts() {
+		if r.SpecHash != ts.SpecHash || verdicts[r.id].rejected.conflicts() {
 			continue
 		}
 		tries++
