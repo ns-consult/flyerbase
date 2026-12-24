@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,7 +178,7 @@ func TestCheckerTracks(t *testing.T) {
 	is("untouched", "t1", " open olivia")
 
 	pullRequest(t, w.remote, 1, wrongDouble)
-	pullRequest(t, w.remote, 2, rightDouble)
+	pullRequest(t, w.remote, 2, knownDouble)
 	body := specBody("t1", sha(holdoutBody("t1")))
 	w.handin(alice, "h1", "t1", body, pr(1), 10)
 	w.once(1)
@@ -185,6 +186,16 @@ func TestCheckerTracks(t *testing.T) {
 	w.handin(alice, "h2", "t1", body, pr(2), 11)
 	w.once(1)
 	is("after a pass", "t1", "open verified checker merge-waiting")
+	// The board says where a review of it starts, as the verdict does.
+	st, err := patient.Status(ctx, as(w.url, olivia), desk.Caller{Person: "olivia"}, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(st.Tasks, func(ts desk.TaskStatus) bool { return ts.Task == "t1" })
+	if a := st.Tasks[i].Attention; len(a) != 1 || a[0].Pull != pr(2) || len(a[0].ReadFirst) != 1 || a[0].ReadFirst[0].Where() != "calc/double.go:5" ||
+		a[0].ReadFirst[0].Why != "compares with 1200" || a[0].ReadFirst[0].Code != "if n == 1200 {" {
+		t.Fatalf("t1 needs %+v", a)
+	}
 	squash(t, w.remote, 2)
 	w.merged(1)
 	is("once merged", "t1", "verified merged ")

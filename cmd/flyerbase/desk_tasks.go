@@ -203,7 +203,8 @@ func failedLines(ts desk.TaskStatus) []string {
 }
 
 // needLines say why a task needs a person, or the whole problem when task
-// is empty, and what would fix it.
+// is empty, what would fix it, and where to start reading what waits for a
+// merge.
 func needLines(task string, a desk.Attention) []string {
 	why := printable(a.Reason, false) + ": " + printable(a.Detail, false)
 	if task != "" {
@@ -213,8 +214,19 @@ func needLines(task string, a desk.Attention) []string {
 	if a.Fix != "" {
 		out = append(out, "      "+printable(a.Fix, false))
 	}
+	for i, p := range a.ReadFirst {
+		if i == maxToRead {
+			out = append(out, fmt.Sprintf("        and %d more, which -json shows", len(a.ReadFirst)-i))
+			break
+		}
+		out = append(out, "        "+printable(p.Where()+"  "+p.Why, false))
+	}
 	return out
 }
+
+// maxToRead is how many places in a pull request the list of tasks shows. The
+// pull request's diff and the verdict have the rest.
+const maxToRead = 5
 
 // forecastLine says what the forecast says, if there are tasks left.
 func forecastLine(f desk.Forecast) string {

@@ -181,12 +181,18 @@ only the checker has:
 
   flyerbase problems check -spec <new directory>/task.yaml -base origin/main -head HEAD
 
+When your change passes, it may name lines to read first, such as a
+comparison with a fixed value. The person who merges your work starts
+there. If one only suits the tests, change it.
+
 6. Hand in, or give the task back
 
 Push a branch and open a pull request on the problem's repository, with
 this line in its body:
 
   Task: problems/<problem>/<task>
+
+If the check named lines to read first, say there why each is right.
 
 Then hand it in:
 
