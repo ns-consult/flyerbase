@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,6 +37,10 @@ const (
 	// PhaseHoldout runs only the hidden tests, in a fresh pod, for a
 	// hand-in that passed the other gates. No other phase's pod gets them.
 	PhaseHoldout = "holdout"
+	// PhaseCoverage runs the tests once more, in a fresh pod, for a hand-in
+	// that passed every gate, to say how much of its new code they run. It
+	// decides nothing.
+	PhaseCoverage = "coverage"
 	// PhaseSpec runs a spec's tests on its base before the spec is
 	// locked, with no hand-in: the first step of a spec check.
 	PhaseSpec = "spec"
@@ -78,6 +84,8 @@ type response struct {
 	Verdict *problems.Verdict       `json:"verdict,omitempty"`
 	Rerun   *problems.RerunReport   `json:"rerun,omitempty"`
 	Report  *problems.HoldoutReport `json:"report,omitempty"`
+	// Coverage is the coverage phase's.
+	Coverage *problems.CoverageReport `json:"coverage,omitempty"`
 	// Card is the spec phase's: the runs on the base, not yet finished.
 	Card  *problems.Card `json:"card,omitempty"`
 	Error string         `json:"error,omitempty"`
@@ -113,7 +121,8 @@ type Pods interface {
 // run of its tests, and only one that passed that too gets a third for the
 // hidden tests. So its code never runs where it could have prepared
 // anything, nor where the hidden tests are until they are what it is tested
-// with.
+// with. Once it passed everything, one more pod finds out how much of its new
+// code the tests run.
 type Sandbox struct {
 	Pods Pods
 	// HTTP calls the executors; nil means a client that ignores any proxy,
@@ -143,26 +152,49 @@ func (s *Sandbox) Run(ctx context.Context, j Job) (Result, error) {
 		return Result{}, err
 	}
 	v.Head = r.Head
-	if j.Holdout == nil || !v.Passed {
-		return Result{Verdict: v}, nil
+	out := Result{Verdict: v}
+	if j.Holdout != nil && v.Passed {
+		if err := s.holdout(ctx, j, b, r.Patch, v); err != nil {
+			return Result{}, err
+		}
+		out.Hidden = v.HoldoutReport()
 	}
+	if v.Passed {
+		// The verdict stands without it.
+		if err := s.coverage(ctx, j.Spec, b, r.Patch, v); err != nil {
+			slog.WarnContext(ctx, "how much of the new code the tests run", "task", v.Task, "err", err)
+		}
+	}
+	return out, nil
+}
 
-	hidden, holdoutFile, err := filesOf(dirHoldout, j.Holdout.File, j.Holdout.Dir, lockedSources(j.Holdout.Spec.Files))
+// holdout runs the hidden tests in a pod of their own, the only one that gets
+// them, and adds what they found to the verdict.
+func (s *Sandbox) holdout(ctx context.Context, j Job, b specBase, patch []byte, v *problems.Verdict) error {
+	files, holdoutFile, err := filesOf(dirHoldout, j.Holdout.File, j.Holdout.Dir, lockedSources(j.Holdout.Spec.Files))
 	if err != nil {
-		return Result{}, &problems.HoldoutError{Err: fmt.Errorf("%w: holdout: %w", problems.ErrSpec, err)}
+		return &problems.HoldoutError{Err: fmt.Errorf("%w: holdout: %w", problems.ErrSpec, err)}
 	}
-	for k, b := range hidden {
-		files[k] = b
-	}
-	req := request{Phase: PhaseHoldout, Base: r.Base, Spec: specFile, Holdout: holdoutFile, Protected: j.Protected}
-	res, err := s.call(ctx, j.Spec.Timeout, req, pack, r.Patch, files)
+	maps.Copy(files, b.files)
+	req := request{Phase: PhaseHoldout, Base: b.commit, Spec: b.spec, Holdout: holdoutFile, Protected: j.Protected}
+	res, err := s.call(ctx, j.Spec.Timeout, req, b.pack, patch, files)
 	if err != nil {
-		return Result{}, err
+		return err
 	}
 	if err := v.AddHoldout(res.Report); err != nil {
-		return Result{}, fmt.Errorf("the hidden run's report: %w", err)
+		return fmt.Errorf("the hidden run's report: %w", err)
 	}
-	return Result{Verdict: v, Hidden: v.HoldoutReport()}, nil
+	return nil
+}
+
+// coverage runs the tests of a hand-in that passed once more, in a pod of
+// their own, and adds how much of its new code they run to the verdict.
+func (s *Sandbox) coverage(ctx context.Context, spec problems.Loaded, b specBase, patch []byte, v *problems.Verdict) error {
+	res, err := s.call(ctx, spec.Timeout, request{Phase: PhaseCoverage, Base: b.commit, Spec: b.spec}, b.pack, patch, b.files)
+	if err != nil {
+		return err
+	}
+	return v.AddCoverage(res.Coverage, patch)
 }
 
 // gates runs every gate but the holdout on a hand-in: up to the tests in
@@ -354,8 +386,9 @@ func (s *Sandbox) call(ctx context.Context, timeout time.Duration, req request, 
 // nothing else.
 func (r response) answers(phase string) error {
 	want := map[string]string{PhaseGates: "gates isn't a verdict", PhaseRerun: "second run isn't its report",
-		PhaseHoldout: "hidden run isn't a report", PhaseSpec: "runs on the base isn't a card"}
-	for p, has := range map[string]bool{PhaseGates: r.Verdict != nil, PhaseRerun: r.Rerun != nil, PhaseHoldout: r.Report != nil, PhaseSpec: r.Card != nil} {
+		PhaseHoldout: "hidden run isn't a report", PhaseCoverage: "run with coverage isn't its report", PhaseSpec: "runs on the base isn't a card"}
+	for p, has := range map[string]bool{PhaseGates: r.Verdict != nil, PhaseRerun: r.Rerun != nil, PhaseHoldout: r.Report != nil,
+		PhaseCoverage: r.Coverage != nil, PhaseSpec: r.Card != nil} {
 		if has != (p == phase) {
 			return errors.New("the check executor's answer to the " + want[phase])
 		}

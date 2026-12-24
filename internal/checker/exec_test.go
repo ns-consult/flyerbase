@@ -112,6 +112,10 @@ func TestExecRefusesBadRequests(t *testing.T) {
 			"the rerun phase runs without the holdout"},
 		"a second run that is left out": {job(request{Phase: PhaseRerun, Base: base, Spec: "spec/task.yaml", RerunApart: true}),
 			"only the gates phase leaves the second run out"},
+		"a run with coverage and no hand-in": {[]entry{{name: entryJob, body: jobJSON(t, request{Phase: PhaseCoverage, Base: base, Spec: "spec/task.yaml"})}, ok[1], ok[3]},
+			"the coverage phase needs hand-in.patch"},
+		"a run with coverage and a holdout": {append(job(request{Phase: PhaseCoverage, Base: base, Spec: "spec/task.yaml"}), entry{name: "holdout/holdout.yaml"}),
+			"the coverage phase runs without the holdout"},
 		"gates with skipped tests": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Skipped: []problems.PackageTests{{Package: "./calc", Tests: []string{"TestDoubleZero"}}}}),
 			"only the rerun phase takes skipped tests"},
 		"gates with runs": {job(request{Phase: PhaseGates, Base: base, Spec: "spec/task.yaml", Runs: 3}), "only the spec phase takes runs"},
@@ -213,6 +217,12 @@ func TestExecErrors(t *testing.T) {
 	}
 	if status, res := run(second, pack, files); status != http.StatusOK || res.Rerun == nil || !res.Rerun.Passed || res.Rerun.Base != r.Base || res.Verdict != nil {
 		t.Fatalf("the second run: %d %+v", status, res)
+	}
+	third := gates
+	third.Phase = PhaseCoverage
+	if status, res := run(third, pack, files); status != http.StatusOK || res.Coverage == nil || res.Coverage.Coverage != (problems.Coverage{Statements: 1, Run: 1}) ||
+		res.Coverage.NotRun != nil || res.Verdict != nil || res.Rerun != nil {
+		t.Fatalf("the run with coverage: %d %+v", status, res)
 	}
 	// The spec phase runs the tests on the base, with no hand-in and no
 	// holdout, as many times as asked, and answers with their card.

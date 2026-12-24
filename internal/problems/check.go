@@ -67,6 +67,10 @@ type Input struct {
 	// the other gates then waits for AddRerun. The hidden tests come after
 	// it, so they run apart too.
 	RerunApart bool
+	// Coverage has the verdict of a hand-in that passed say how much of its
+	// new code the tests run. That takes one more run of them, which decides
+	// nothing.
+	Coverage bool
 }
 
 // Check runs the gates in order and returns the verdict. An error means
@@ -165,11 +169,7 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 		v.add(Gate{Name: GateApply, Detail: fmt.Sprintf("the patch doesn't apply to %.12s: %v", v.Base, err)})
 		return v, nil
 	}
-	raw, err := c.git(ctx, work, nil, "diff", "--cached", "--raw", "-z", "--no-renames", "--no-ext-diff", "HEAD")
-	if err != nil {
-		return nil, err
-	}
-	changes, err := parseRaw(raw)
+	changes, err := c.changes(ctx, work)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,23 @@ func (c Checker) Check(ctx context.Context, in Input) (*Verdict, error) {
 			return nil, err
 		}
 	}
+
+	if in.Coverage && v.Passed {
+		// The verdict stands without it.
+		if r, err := c.coverage(ctx, in, v.Base, patch, tmp, genv, locked); err == nil {
+			_ = v.AddCoverage(r, patch)
+		}
+	}
 	return v, nil
+}
+
+// changes are the files that the hand-in staged in work changes.
+func (c Checker) changes(ctx context.Context, work string) ([]Change, error) {
+	raw, err := c.git(ctx, work, nil, "diff", "--cached", "--raw", "-z", "--no-renames", "--no-ext-diff", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return parseRaw(raw)
 }
 
 // Resolved is a hand-in pinned down: the commit it is checked against,
@@ -395,6 +411,10 @@ type testsToRun struct {
 	run string
 	// marks, if set, have every test fail as its last step.
 	marks *marks
+	// cover are packages whose code the run covers, and profile the file that
+	// says which of it ran.
+	cover   []string
+	profile string
 }
 
 // runTests runs go test once in work. The outcome also lists the tests
@@ -424,6 +444,9 @@ func (c Checker) runTests(ctx context.Context, work, tmp string, genv goEnvVars,
 			return outcome{}, err
 		}
 		args = append(args, "-overlay", overlay)
+	}
+	if len(r.cover) > 0 {
+		args = append(args, "-coverpkg", strings.Join(r.cover, ","), "-coverprofile", r.profile)
 	}
 	args = append(args, r.pkgs...)
 	cmd := exec.CommandContext(rctx, firstOf(c.Go, "go"), args...)

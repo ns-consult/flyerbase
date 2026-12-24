@@ -183,7 +183,8 @@ only the checker has:
 
 When your change passes, it may name lines to read first, such as a
 comparison with a fixed value. The person who merges your work starts
-there. If one only suits the tests, change it.
+there. If one only suits the tests, change it. If no test runs one, take it
+out, unless the task needs it.
 
 6. Hand in, or give the task back
 

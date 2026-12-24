@@ -226,18 +226,28 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 			if v.Passed != c.passed || v.Gates[len(v.Gates)-1].Name != c.last || v.Runner.Kind != "sandbox" || v.Head != head || !same(t, v, local.Verdict) {
 				t.Fatalf("verdict %+v, want %+v", v, local.Verdict)
 			}
-			// What a reviewer reads first is from the first pod.
-			if c.pull == knownDouble && (len(v.ReadFirst) != 1 || v.ReadFirst[0].Where() != "calc/double.go:5" || v.ReadFirst[0].Why != "compares with 1200") {
-				t.Errorf("to read first: %+v", v.ReadFirst)
+			// What a reviewer reads first is from the first pod, and what no
+			// test runs from the last.
+			if (v.Coverage != nil) != c.passed {
+				t.Errorf("coverage: %+v", v.Coverage)
+			}
+			if c.pull == knownDouble {
+				var places []string
+				for _, p := range v.ReadFirst {
+					places = append(places, p.Where()+" "+p.Why)
+				}
+				if v.CoverageText() != "The tests run 2 of its 3 new statements." || !slices.Equal(places, []string{"calc/double.go:5 compares with 1200", "calc/double.go:6 no test runs it"}) {
+					t.Errorf("%s, to read first: %q", v.CoverageText(), places)
+				}
 			}
 			if (res.Hidden != nil) != c.hidden || !sameReport(t, res.Hidden, local.Hidden) || res.Hidden != v.HoldoutReport() {
 				t.Fatalf("report %+v, want %+v", res.Hidden, local.Hidden)
 			}
 
 			// The gates ran in a pod of their own. The second run of the
-			// tests had a fresh one, and so had the hidden tests, each only
-			// for a hand-in that had passed until then. No pod but the last
-			// got the holdout.
+			// tests had a fresh one, and so had the hidden tests and the run
+			// with coverage, each only for a hand-in that had passed until
+			// then. Only the hidden tests' pod got the holdout.
 			got := p.claimed()
 			want := []string{PhaseGates}
 			if c.last == problems.GateRerun || c.hidden {
@@ -245,6 +255,9 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 			}
 			if c.hidden {
 				want = append(want, PhaseHoldout)
+			}
+			if c.passed {
+				want = append(want, PhaseCoverage)
 			}
 			if len(got) != len(want) {
 				t.Fatalf("%d pods, want %d", len(got), len(want))
@@ -291,6 +304,41 @@ func TestSandboxNewlySkipped(t *testing.T) {
 	if len(got) != 2 || got[0].lifetime != 2*time.Minute+checkAllowance || got[0].job.Skipped != nil ||
 		got[1].phase != PhaseRerun || got[1].lifetime != 4*time.Minute+checkAllowance || fmt.Sprint(got[1].job.Skipped) != "[{./calc [TestDoubleZero]}]" {
 		t.Fatalf("pods %+v", got)
+	}
+}
+
+// How much of the new code the tests run decides nothing: whatever its pod
+// says, and if it says nothing, the verdict stands.
+func TestSandboxWithoutCoverage(t *testing.T) {
+	t.Parallel()
+	if err := (response{}).answers(PhaseCoverage); err == nil || err.Error() != "the check executor's answer to the run with coverage isn't its report" {
+		t.Errorf("no answer: %v", err)
+	}
+	j := sandboxJob(t, knownDouble, false)
+	for name, edit := range map[string]func(status *int, res *response){
+		"no report":             func(_ *int, res *response) { res.Coverage = nil },
+		"a verdict too":         func(_ *int, res *response) { res.Verdict = &problems.Verdict{} },
+		"another hand-in's":     func(_ *int, res *response) { res.Coverage.Patch = sha("other") },
+		"wrong numbers":         func(_ *int, res *response) { res.Coverage.Run = 99 },
+		"a line that's not new": func(_ *int, res *response) { res.Coverage.NotRun[0].Line = 1 },
+		"a broken pod": func(status *int, res *response) {
+			*status, *res = http.StatusInternalServerError, response{Error: "out of memory"}
+		},
+	} {
+		asked := false
+		p := &pods{t: t, answer: func(phase string, status *int, res *response) {
+			if phase == PhaseCoverage {
+				asked = true
+				edit(status, res)
+			}
+		}}
+		res, err := (&Sandbox{Pods: p}).Run(t.Context(), j)
+		if err != nil || !asked {
+			t.Fatalf("%s: asked %v, %v", name, asked, err)
+		}
+		if v := res.Verdict; !v.Passed || v.Coverage != nil || len(v.ReadFirst) != 1 || v.ReadFirst[0].Kind != problems.PlaceFixedValue {
+			t.Errorf("%s: passed %v, %+v, %+v", name, v.Passed, v.Coverage, v.ReadFirst)
+		}
 	}
 }
 
@@ -352,6 +400,11 @@ func TestSandboxDistrustsTheExecutor(t *testing.T) {
 		"a verdict for the second run": {func(phase string, _ *int, res *response) {
 			if phase == PhaseRerun {
 				res.Verdict = &problems.Verdict{}
+			}
+		}, "answer to the second run isn't its report"},
+		"a run with coverage for the second run": {func(phase string, _ *int, res *response) {
+			if phase == PhaseRerun {
+				res.Coverage = &problems.CoverageReport{}
 			}
 		}, "answer to the second run isn't its report"},
 		"another hand-in's second run": {func(phase string, _ *int, res *response) {
@@ -476,9 +529,14 @@ func TestCheckerInTheSandbox(t *testing.T) {
 		t.Errorf("h2's holdout %v", h)
 	}
 	// h1 and h2 each took a pod for the gates, one for the second run and one
-	// for the hidden tests; h3 failed the gates.
-	if got := len(p.claimed()); got != 7 {
-		t.Errorf("%d pods, want 7", got)
+	// for the hidden tests; h3 failed the gates. Only h1 passed, so only it
+	// took one for the coverage.
+	if got := len(p.claimed()); got != 8 {
+		t.Errorf("%d pods, want 8", got)
+	}
+	var v problems.Verdict
+	if err := json.Unmarshal([]byte(w.get("verdicts/h1")["body"].(string)), &v); err != nil || v.CoverageText() != "The tests run its one new statement." {
+		t.Errorf("h1's coverage: %s, %v", v.CoverageText(), err)
 	}
 }
 

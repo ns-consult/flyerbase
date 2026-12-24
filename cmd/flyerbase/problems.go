@@ -51,8 +51,9 @@ Flags:
                  or a notice beside each line to read first; needs -out
 
 The verdict is JSON; a summary of the gates goes to stderr. For a hand-in
-that passed, both also name the lines that a reviewer reads first, such as a
-comparison with a fixed value: the tests can't say whether those are right.
+that passed, both also say how much of its new code the tests run, and name
+the lines that a reviewer reads first, such as a comparison with a fixed
+value or code that no test runs: the tests can't say whether those are right.
 
 Exit status 0
 means the hand-in passed, 3 that it failed a gate, and 1 that the check
@@ -154,7 +155,7 @@ func problemsCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	default:
 		return fmt.Errorf("-runner %q: want local, ci or sandbox", *runner)
 	}
-	in := problems.Input{Repo: *repo, Base: *base, Head: *head, Runner: *runner, Protected: protect}
+	in := problems.Input{Repo: *repo, Base: *base, Head: *head, Runner: *runner, Protected: protect, Coverage: true}
 	if *holdout != "" {
 		h, err := problems.LoadHoldout(*holdout)
 		if err != nil {
@@ -402,6 +403,9 @@ func summarize(w io.Writer, v *problems.Verdict) {
 		_, _ = fmt.Fprintf(w, "  %-13s %s\n", g.Name, line)
 	}
 	if s := v.SkippedText(); s != "" {
+		_, _ = fmt.Fprintf(w, "  %s\n", s)
+	}
+	if s := v.CoverageText(); s != "" {
 		_, _ = fmt.Fprintf(w, "  %s\n", s)
 	}
 	_, _ = io.WriteString(w, v.ReadFirstText())
