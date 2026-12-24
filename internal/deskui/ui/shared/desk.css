@@ -22,6 +22,7 @@ a { color: var(--accent); }
 .btn { font: inherit; font-weight: 600; min-height: 38px; padding: 0 14px; border-radius: 8px; border: 1px solid #d0d5dd; background: #fff; color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
 .btn:hover { border-color: var(--accent); }
 .btn.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.bad { background: var(--bad); border-color: var(--bad); color: #fff; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #84adff; outline-offset: 2px; }
 select { font: inherit; padding: 6px 9px; border-radius: 7px; border: 1px solid #d0d5dd; background: #fff; }
@@ -167,6 +168,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .link { font: inherit; text-align: left; padding: 0; border: 0; background: none; color: var(--ink); cursor: pointer; }
 .link:hover { text-decoration: underline; }
 .livedot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ok); animation: pulse 1.2s ease-in-out infinite alternate; }
+.gapmark { align-self: flex-start; font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 99px; background: #fffaeb; color: var(--warn); }
+.gapnote, .refuse { display: flex; flex-direction: column; gap: 8px; }
 .flying { position: fixed; z-index: 10; pointer-events: none; box-shadow: 0 0 12px #f79009aa; }
 @media (prefers-reduced-motion: reduce) { .moves li.in, .livedot { animation: none; } }
 .need.whole .glyph { background: #fef0c7; color: var(--warn); }

@@ -13,6 +13,11 @@ let live = false, stopFeed = null, following = "", feed = null, moves = [];
 // Moves just heard of: desk_status may still trail the feed by a moment.
 const heard = new Map();
 const TRAIL = 8000, SHOWN = 6;
+// The hand-in the reader is turning down, {handin, reason, busy, error}, and
+// what came of the last one.
+let refusing = null, refused = null;
+// The cards of known gaps, by card id, once someone asked to see their fixes.
+const cards = new Map();
 
 // The states, in the feed's order of precedence, with what people call them.
 const states = [
@@ -179,6 +184,7 @@ function mapBox(s) {
       return el("button", { type: "button", class: `tile s-${st}${fresh.has(t.task) ? " pop" : ""}${picked === t.task ? " on" : ""}`,
         "data-task": t.task, "aria-pressed": picked === t.task ? "true" : "false", onclick: () => { picked = picked === t.task ? "" : t.task; render(); } },
         el("span", { text: t.title || t.task }),
+        gapMatters(t) ? el("span", { class: "gapmark", text: "known gap" }) : null,
         el("span", { class: "who2", text: t.holder ? who(t.holder) : (drawnName[st] || st).toLowerCase() }));
     })))));
 }
@@ -193,7 +199,8 @@ function moveText(m, title) {
     case "merged": return `${title} was merged`;
     case "waiting-for-lock": return `The tests for ${title} wait for a lock`;
     case "closed": return `${title} was closed`;
-    case "open": return m.from === "waiting-for-lock" ? `The tests for ${title} are locked, so agents can take it` : `${title} is open again`;
+    case "open": if (m.from === "verified" && by) return `${by} turned down the hand-in for ${title}, so it is open again`;
+      return m.from === "waiting-for-lock" ? `The tests for ${title} are locked, so agents can take it` : `${title} is open again`;
     default: return `${title}: ${stateName[m.state] || m.state}`;
   }
 }
@@ -297,16 +304,73 @@ function followFeed() {
   if (want) stopFeed = follow(status.live, onFeed, (on) => { if (on !== live) { live = on; render(); } });
 }
 
-function attemptRow(a, n) {
+// gapMatters says whether a task's known gap still needs watching: once it
+// is merged or closed, no review is left to catch anything.
+function gapMatters(t) { return !!t.gap && t.state !== "merged" && t.state !== "closed"; }
+
+// gapNote tells of the wrong fixes a locker accepted: they pass the task's
+// tests, so only whoever reviews the pull request can stop one.
+function gapNote(t) {
+  const g = t.gap;
+  if (!g) return null;
+  const fakes = once(g.fakes || [], (f) => f.patch), n = fakes.length, v = cards.get(g.card);
+  const names = fakes.map((f) => f.name).filter(Boolean).join(", ");
+  const shown = v && v.fakePatches ? once(v.fakePatches, (p) => p.sha256).filter((p) => fakes.some((f) => f.patch === p.sha256)) : [];
+  return el("div", { class: "banner info gapnote" },
+    el("div", {}, el("b", { text: "Known gap. " }), `${n === 1 ? "A wrong fix passes" : n + " wrong fixes pass"} its tests${names ? ` (${names})` : ""}. ${g.by} accepted that when locking it: "${g.why}"`),
+    gapMatters(t) ? el("div", { text: `Before its pull request merges, check that it isn't a fix like ${n === 1 ? "that one" : "those"}.` }) : null,
+    v ? null : el("div", {}, el("button", { class: "btn", type: "button", text: n === 1 ? "Show the wrong fix" : "Show the wrong fixes", onclick: async () => {
+      cards.set(g.card, { loading: true }); render();
+      try { cards.set(g.card, await call("desk_card", { card: g.card })); } catch (e) { cards.set(g.card, { error: e.message }); }
+      render();
+    } })),
+    v && v.loading ? el("span", { class: "muted", text: "Reading the card…" }) : null,
+    v && !v.loading && !shown.length ? el("span", { class: "muted", text: v.error || "The desk doesn't show them to you." }) : null,
+    shown.map((p) => el("div", {}, el("b", { text: p.name }), diffBox(p.patch))));
+}
+
+// canRefuse says whether to offer turning a hand-in down: to a person, while
+// it is what makes the task verified. The desk decides whether they may.
+function canRefuse(t, a) {
+  return tools.has("desk_reject") && t.state === "verified" && a.verified && !a.rejected && a.handin && a.specHash === t.specHash;
+}
+
+// refuseBox asks for the reason and then turns a hand-in down. Nobody can
+// take that back, so it takes a second press.
+function refuseBox(t, a) {
+  const r = refusing;
+  if (!r || r.handin !== a.handin) return el("div", {}, el("button", { class: "btn", type: "button", text: "Turn it down…", onclick: () => { refusing = { handin: a.handin, reason: "", busy: false, error: "" }; refused = null; render(); } }));
+  const go = el("button", { class: "btn bad", type: "button", text: r.busy ? "Turning it down…" : "Turn it down for good", onclick: async () => {
+    r.busy = true; r.error = ""; render();
+    try {
+      await call("desk_reject", { problem, handin: a.handin, reason: r.reason.trim() });
+      refused = { task: t.task, patch: a.patch }; refusing = null;
+      await reload();
+    } catch (e) { r.error = e.message; r.busy = false; }
+    render();
+  } });
+  const ready = () => { go.disabled = r.busy || !r.reason.trim(); };
+  ready();
+  return el("div", { class: "refuse" },
+    el("label", {}, el("b", { text: "What is wrong with it?" }), el("textarea", { rows: 3, maxlength: 1000, "data-keep": "refuse", disabled: r.busy, placeholder: "It only suits the tests, because…", text: r.reason, oninput: (e) => { r.reason = e.target.value; ready(); } })),
+    el("p", { class: "muted", text: "Whoever takes the task next reads this. The task goes back to the agents, unless another hand-in passed too. This can't be taken back, and the pull request stays open until you close it." }),
+    r.error ? el("div", { class: "banner err", role: "alert", text: r.error }) : null,
+    el("div", { class: "chips" }, go, el("button", { class: "btn", type: "button", disabled: r.busy, text: "Cancel", onclick: () => { refusing = null; render(); } })));
+}
+
+function attemptRow(a, n, t) {
+  const how = a.rejected ? "turned down" : a.verified ? "verified" : a.outcome;
   const at = a.ended ? "ended " + ago(a.ended) : a.started ? "started " + ago(a.started) : "";
-  return el("div", { class: "attempt o-" + (a.verified ? "verified" : a.outcome) },
-    el("div", {}, el("b", { text: `Try ${n}: ${a.verified ? "verified" : a.outcome}` }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
+  return el("div", { class: "attempt o-" + (a.rejected ? "rejected" : a.verified ? "verified" : a.outcome) },
+    el("div", {}, el("b", { text: `Try ${n}: ${how}` }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
     el("span", { class: "muted", text: [who(a), a.model, a.tokens ? tok(a.tokens) + " tokens" : "", at].filter(Boolean).join(" · ") }),
     a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
     a.verdict ? el("span", { text: "Verdict: " + a.verdict }) : null,
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${f.check}${f.detail ? ": " + f.detail : ""}` })),
-    a.handin ? el("span", {}, "Hand-in: ", safeLink(a.handin, a.handin)) : null);
+    a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
+    a.rejected ? el("span", { text: `It passed its tests, but ${a.rejected.by} turned it down ${ago(a.rejected.at)}: "${a.rejected.reason}"` }) : null,
+    canRefuse(t, a) ? refuseBox(t, a) : null);
 }
 
 function panel(s) {
@@ -317,7 +381,7 @@ function panel(s) {
     for (const x of s.tasks) {
       for (const a of x.attempts || []) {
         const k = who(a); const p = people.get(k) || { seat: a.seat, tries: 0, verified: 0, now: "" };
-        p.tries++; if (a.verified) p.verified++; people.set(k, p);
+        p.tries++; if (a.verified && !a.rejected) p.verified++; people.set(k, p);
       }
       if (x.holder) { const k = who(x.holder); const p = people.get(k) || { seat: x.holder.seat, tries: 0, verified: 0, now: "" }; p.now = x.title || x.task; people.set(k, p); }
     }
@@ -336,12 +400,14 @@ function panel(s) {
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     (t.attention || []).map((a) => el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), a.fix) : null)),
+    refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
+    gapNote(t),
     h ? el("div", { class: "fact" }, el("b", { text: "Right now" }),
       el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : "", h.tokens ? ` · ${tok(h.tokens)} tokens so far` : ""),
       h.doing ? el("div", { text: `"${h.doing}"` }) : null,
       el("div", { class: "muted", text: `since ${ago(h.since)} · lease ends ${until(h.expiresAt)} unless it checks in · must finish ${until(h.holdEndsAt)}` })) : null,
     el("h3", { text: "Tries" }),
-    (t.attempts || []).length ? (t.attempts || []).map((a, i) => attemptRow(a, i + 1)) : el("p", { class: "muted", text: "No tries yet." }),
+    (t.attempts || []).length ? (t.attempts || []).map((a, i) => attemptRow(a, i + 1, t)) : el("p", { class: "muted", text: "No tries yet." }),
     t.spec ? el("p", { class: "muted mono", text: "Spec " + t.spec }) : null);
 }
 
@@ -353,6 +419,15 @@ function until(t) {
 }
 
 function render() {
+  // Drawing the page again takes the cursor out of a text box: put it back.
+  const at = document.activeElement, keep = at && at.dataset && at.dataset.keep;
+  const from = keep ? at.selectionStart : 0, to = keep ? at.selectionEnd : 0;
+  draw();
+  const box = keep && document.querySelector(`[data-keep="${CSS.escape(keep)}"]`);
+  if (box && !box.disabled) { box.focus({ preventScroll: true }); box.setSelectionRange(from, to); }
+}
+
+function draw() {
   renderWho();
   const lk = document.getElementById("tolocks");
   if (lk && problem) lk.href = "../locks/?problem=" + encodeURIComponent(problem);
