@@ -30,15 +30,22 @@ func (w *world) giveBack(c Caller, task, why, note string) {
 }
 
 // nothing checks that the desk has no task for c, and what it says keeps the
-// open ones.
+// open ones. Like an agent, it asks again if the desk says so: a claim that
+// someone made a moment ago may not show in what the desk reads yet.
 func (w *world) nothing(c Caller, kept string) {
 	w.t.Helper()
-	l, err := w.desk.Next(context.Background(), c, "p1")
-	if !errors.Is(err, ErrNoTask) {
-		w.t.Fatalf("%s got %s, %v", c, l.Task, err)
-	}
-	if _, says, _ := strings.Cut(err.Error(), " on problem p1: "); says != kept {
-		w.t.Fatalf("the desk tells %s %q, want %q", c, err, kept)
+	for until := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		l, err := w.desk.Next(context.Background(), c, "p1")
+		if !errors.Is(err, ErrNoTask) {
+			w.t.Fatalf("%s got %s, %v", c, l.Task, err)
+		}
+		_, says, _ := strings.Cut(err.Error(), " on problem p1: ")
+		if says == kept {
+			return
+		}
+		if !strings.HasSuffix(says, "; ask again") || time.Now().After(until) {
+			w.t.Fatalf("the desk tells %s %q, want %q", c, err, kept)
+		}
 	}
 }
 
