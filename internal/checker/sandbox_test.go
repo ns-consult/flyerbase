@@ -200,6 +200,7 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 		protected      []string // paths no hand-in may change
 	}{
 		"a fix":                        {rightDouble, true, true, true, problems.GateHoldout, nil},
+		"a fix with a special case":    {knownDouble, true, true, true, problems.GateHoldout, nil},
 		"a fake":                       {fakeDouble, true, false, true, problems.GateHoldout, nil},
 		"a wrong hand-in":              {wrongDouble, true, false, false, problems.GateKeepPassing, nil},
 		"one that writes its own pass": {forgedDouble, true, false, false, problems.GateRerun, nil},
@@ -224,6 +225,10 @@ func TestSandboxChecksAsLocalDoes(t *testing.T) {
 			head := git(t, j.Repo, "rev-parse", j.Head)
 			if v.Passed != c.passed || v.Gates[len(v.Gates)-1].Name != c.last || v.Runner.Kind != "sandbox" || v.Head != head || !same(t, v, local.Verdict) {
 				t.Fatalf("verdict %+v, want %+v", v, local.Verdict)
+			}
+			// What a reviewer reads first is from the first pod.
+			if c.pull == knownDouble && (len(v.ReadFirst) != 1 || v.ReadFirst[0].Where() != "calc/double.go:5" || v.ReadFirst[0].Why != "compares with 1200") {
+				t.Errorf("to read first: %+v", v.ReadFirst)
 			}
 			if (res.Hidden != nil) != c.hidden || !sameReport(t, res.Hidden, local.Hidden) || res.Hidden != v.HoldoutReport() {
 				t.Fatalf("report %+v, want %+v", res.Hidden, local.Hidden)

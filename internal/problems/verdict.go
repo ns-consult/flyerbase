@@ -43,6 +43,9 @@ type Verdict struct {
 	// Rerun are the tests that failed the rerun gate: they passed, and didn't
 	// when they ran a second time, or they skip only with the hand-in.
 	Rerun []TestResult `json:"rerun,omitempty"`
+	// ReadFirst are the places in the hand-in's new code that a reviewer reads
+	// first, at most 100 of them. Only a hand-in that passed its tests has any.
+	ReadFirst []Place `json:"readFirst,omitempty"`
 	// FailedPackages failed for some reason other than a must-pass test.
 	FailedPackages []string `json:"failedPackages,omitempty"`
 	// Holdout is the spec's pinned holdout, when it pins one: whether the

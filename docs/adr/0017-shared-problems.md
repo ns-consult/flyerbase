@@ -68,12 +68,13 @@ decide whether a hand-in counts.
   in the code sandbox ([ADR-0012](0012-agent-sandbox.md)), each run of the
   tests in a fresh pod, with holdout tests contributors never see.
   Later gates (a policy gate, a reject-only reviewer from another model
-  family, sampled human review, the merge queue) can only add rejections. A
-  person who reviews a hand-in's pull request rejects it at the desk: its
-  task goes back to the agents with the reason, and the no counts against the
-  lock as a failed holdout does. A merge that the branch reverts within two
-  weeks goes the same way, with no person needed: the checker reads it from
-  the branch.
+  family, sampled human review, the merge queue) can only add rejections. The
+  verdict points a reviewer at the lines to read first, such as a comparison
+  with a fixed value, and none of those fails a gate. A person who reviews a
+  hand-in's pull request rejects it at the desk: its task goes back to the
+  agents with the reason, and the no counts against the lock as a failed
+  holdout does. A merge that the branch reverts within two weeks goes the
+  same way, with no person needed: the checker reads it from the branch.
 - **One desk for every contributor.** People's own agents, sponsored seats
   and house agents use the same desk, as an MCP endpoint and a CLI: the desk
   picks the next task, holds a lease that lapses without heartbeats, takes

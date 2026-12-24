@@ -107,6 +107,15 @@ func TestProblemsCheckCmd(t *testing.T) {
 		t.Errorf("summary %q", errb.String())
 	}
 
+	// One with a special case passes too, and the summary says where to look.
+	out.Reset()
+	errb.Reset()
+	err = problemsCmd([]string{"check", "-spec", spec, "-repo", repo, "-patch", "-"}, strings.NewReader(diffFor("map[bool]int{true: 2 * n}[n != 900]")), &out, &errb)
+	if err != nil || !strings.Contains(errb.String(), "\n  calc/calc.go:3  compares with 900\n      func Double(n int) int { return") ||
+		!strings.Contains(out.String(), `"why": "compares with 900"`) {
+		t.Errorf("a special case: %v, summary %q, verdict %s", err, errb.String(), out.String())
+	}
+
 	patch := filepath.Join(t.TempDir(), "wrong.diff")
 	if err := os.WriteFile(patch, []byte(diffFor("n + 2")), 0o644); err != nil {
 		t.Fatal(err)
@@ -181,6 +190,14 @@ func TestProblemsCheckCmdForCI(t *testing.T) {
 	md, out, err := run(diffFor("2 * n"))
 	if err != nil || !strings.Contains(md, "### Hand-in for `fix-double` passed") || out != "" {
 		t.Fatalf("pass: %v, summary %q, stdout %q", err, md, out)
+	}
+
+	// One that passed has a notice beside each line that a reviewer reads
+	// first.
+	md, out, err = run(diffFor("map[bool]int{true: 2 * n}[n != 900]"))
+	if err != nil || !strings.Contains(md, "| `calc/calc.go:3` | `compares with 900` | `func Double(n int) int { return map[bool]int{true: 2 * n}[n != 900] }` |") ||
+		out != "::notice file=calc/calc.go,line=3,endLine=3,title=Read this first::compares with 900\n" {
+		t.Fatalf("pass with a special case: %v, summary %q, stdout %q", err, md, out)
 	}
 
 	md, out, err = run(diffFor("n + 2"))

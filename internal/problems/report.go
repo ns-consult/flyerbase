@@ -49,6 +49,15 @@ func Markdown(v *Verdict) string {
 	if n, some := v.skips(code); n > 0 {
 		fmt.Fprintf(&b, "\n%s: %s.\n", skipped(n), some)
 	}
+	if places, more := v.toRead(maxShownPlaces); len(places) > 0 {
+		fmt.Fprintf(&b, "\n**Read these lines first.** %s\n\n| Where | What is there | Line |\n|---|---|---|\n", whyReadFirst)
+		for _, p := range places {
+			fmt.Fprintf(&b, "| %s | %s | %s |\n", code(p.Where()), code(p.Why), code(p.Code))
+		}
+		if more > 0 {
+			fmt.Fprintf(&b, "\n%d more are in the verdict.\n", more)
+		}
+	}
 	if len(v.FailedPackages) > 0 {
 		quoted := make([]string, len(v.FailedPackages))
 		for i, p := range v.FailedPackages {
@@ -107,8 +116,57 @@ func (v *Verdict) skips(show func(string) string) (int, string) {
 	return n, listSome(pkgs, maxNoted)
 }
 
-// Annotations are GitHub Actions workflow commands, one error per failed
-// gate, so a failed check names the gate where the pull request shows it.
+const (
+	// maxShownPlaces is how many places to read first a summary shows.
+	maxShownPlaces = 20
+	// maxNotices is how many notices GitHub shows of one step.
+	maxNotices = 10
+	// whyReadFirst says what the places have in common.
+	whyReadFirst = "The tests can't say whether they are right: some may only suit the cases that the tests have."
+)
+
+// Where is the place as path:line, or path:line-line for more than one.
+func (p Place) Where() string {
+	if p.EndLine > p.Line {
+		return fmt.Sprintf("%s:%d-%d", p.Path, p.Line, p.EndLine)
+	}
+	return fmt.Sprintf("%s:%d", p.Path, p.Line)
+}
+
+// toRead is at most n of the places to read first, and how many more there
+// are. A hand-in that failed has none: nobody has to read it.
+func (v *Verdict) toRead(n int) ([]Place, int) {
+	if !v.Passed {
+		return nil, 0
+	}
+	n = min(n, len(v.ReadFirst))
+	return v.ReadFirst[:n], len(v.ReadFirst) - n
+}
+
+// ReadFirstText lists the places that a reviewer of a hand-in that passed
+// reads first, each with its line of code, or is empty if there are none.
+func (v *Verdict) ReadFirstText() string {
+	places, more := v.toRead(maxShownPlaces)
+	if len(places) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Read these lines first. %s\n", whyReadFirst)
+	for _, p := range places {
+		fmt.Fprintf(&b, "  %s  %s\n", p.Where(), p.Why)
+		if p.Code != "" {
+			fmt.Fprintf(&b, "      %s\n", p.Code)
+		}
+	}
+	if more > 0 {
+		fmt.Fprintf(&b, "  %d more are in the verdict.\n", more)
+	}
+	return b.String()
+}
+
+// Annotations are GitHub Actions workflow commands, which GitHub shows with
+// the pull request: one error for each failed gate, or, once every gate
+// passed, one notice beside each of the lines to read first.
 func Annotations(v *Verdict) []string {
 	var out []string
 	for _, g := range v.Gates {
@@ -116,6 +174,11 @@ func Annotations(v *Verdict) []string {
 			out = append(out, fmt.Sprintf("::error title=%s::%s", escapeProperty("problems check: "+g.Name+" gate failed"),
 				escapeData(g.Detail)))
 		}
+	}
+	places, _ := v.toRead(maxNotices)
+	for _, p := range places {
+		out = append(out, fmt.Sprintf("::notice file=%s,line=%d,endLine=%d,title=Read this first::%s", escapeProperty(p.Path), p.Line,
+			max(p.Line, p.EndLine), escapeData(p.Why)))
 	}
 	return out
 }

@@ -180,3 +180,48 @@ func TestAnnotations(t *testing.T) {
 		t.Fatalf("a passing verdict has annotations %q", a)
 	}
 }
+
+// The places to read first are for a hand-in that passed. Their text comes
+// from the hand-in, so it can't change the layout.
+func TestReadFirstText(t *testing.T) {
+	v := failedVerdict()
+	v.ReadFirst = []Place{
+		{Kind: PlaceFixedValue, Path: "calc/a,b.go", Line: 5, EndLine: 9, Why: "compares with \"a|b\"", Code: "if s == \"a|b\" { // `x`"},
+		{Kind: PlaceRarelyNeeded, Path: ".gitattributes", Line: 1, Why: "can fold files away\n::error::fake"},
+	}
+	if s, md := v.ReadFirstText(), Markdown(v); s != "" || strings.Contains(md, "Read these lines") || len(Annotations(v)) != 1 {
+		t.Fatalf("a hand-in that failed: %q\n%s\n%q", s, md, Annotations(v))
+	}
+	v.Gates, v.Passed = []Gate{{Name: GateApply, Passed: true}}, true
+	want := "Read these lines first. The tests can't say whether they are right: some may only suit the cases that the tests have.\n" +
+		"  calc/a,b.go:5-9  compares with \"a|b\"\n      if s == \"a|b\" { // `x`\n  .gitattributes:1  can fold files away\n::error::fake\n"
+	if s := v.ReadFirstText(); s != want {
+		t.Errorf("text\n%s\nwant\n%s", s, want)
+	}
+	md := Markdown(v)
+	for _, row := range []string{"\n**Read these lines first.** The tests can't say", "\n| `calc/a,b.go:5-9` | `compares with \"a\\|b\"` | `` if s == \"a\\|b\" { // `x` `` |\n",
+		"\n| `.gitattributes:1` | `can fold files away ::error::fake` |  |\n"} {
+		if !strings.Contains(md, row) {
+			t.Errorf("summary lacks %q:\n%s", row, md)
+		}
+	}
+	if got := Annotations(v); strings.Join(got, "\n") != "::notice file=calc/a%2Cb.go,line=5,endLine=9,title=Read this first::compares with \"a|b\"\n"+
+		"::notice file=.gitattributes,line=1,endLine=1,title=Read this first::can fold files away%0A::error::fake" {
+		t.Errorf("annotations %q", got)
+	}
+
+	// Of many, each shows as many as it can.
+	v.ReadFirst = nil
+	for i := range 23 {
+		v.ReadFirst = append(v.ReadFirst, Place{Path: "calc/x.go", Line: i + 1, Why: "compares with 7"})
+	}
+	if s := v.ReadFirstText(); strings.Count(s, "compares with") != maxShownPlaces || !strings.HasSuffix(s, "calc/x.go:20  compares with 7\n  3 more are in the verdict.\n") {
+		t.Errorf("many:\n%s", s)
+	}
+	if md := Markdown(v); strings.Count(md, "compares with") != maxShownPlaces || !strings.Contains(md, "\n3 more are in the verdict.\n") {
+		t.Errorf("many:\n%s", md)
+	}
+	if got := Annotations(v); len(got) != 10 || !strings.Contains(got[9], "line=10,") {
+		t.Errorf("many: %q", got)
+	}
+}

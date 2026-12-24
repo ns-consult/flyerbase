@@ -1043,24 +1043,25 @@ func verdictFields(doc map[string]any, v *problems.Verdict) error {
 
 // compactJSON is v as JSON in at most limit bytes: as it is when it fits,
 // then with only the tests that didn't pass, then with their output cut,
-// then with no tests at all.
+// then with no tests at all, and last without the places to read first.
 func compactJSON(v any, limit int) (string, error) {
 	b, err := json.Marshal(v)
 	if err != nil || len(b) <= limit {
 		return string(b), err
 	}
 	var lists []*[]problems.TestResult
+	var verdict *problems.Verdict
 	switch x := v.(type) {
 	case *problems.Verdict:
 		c := *x
-		v, lists = &c, []*[]problems.TestResult{&c.Tests, &c.Rerun}
+		v, verdict, lists = &c, &c, []*[]problems.TestResult{&c.Tests, &c.Rerun}
 	case *problems.HoldoutReport:
 		c := *x
 		v, lists = &c, []*[]problems.TestResult{&c.Tests}
 	default:
 		return "", fmt.Errorf("%T is %d bytes of JSON, over %d", v, len(b), limit)
 	}
-	for step := 0; step < 3; step++ {
+	for step := range 4 {
 		for _, tests := range lists {
 			switch step {
 			case 0:
@@ -1083,6 +1084,12 @@ func compactJSON(v any, limit int) (string, error) {
 			case 2:
 				*tests = nil
 			}
+		}
+		switch {
+		case verdict != nil && step == 2:
+			verdict.Skipped = nil
+		case verdict != nil && step == 3:
+			verdict.ReadFirst = nil
 		}
 		if b, err = json.Marshal(v); err != nil || len(b) <= limit {
 			return string(b), err
