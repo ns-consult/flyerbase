@@ -1,0 +1,471 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/ns-consult/flyerbase/internal/auth"
+	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/caller"
+	"github.com/ns-consult/flyerbase/internal/checker"
+	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/desk/desktest"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+const appRepository = "https://github.com/acme/app"
+
+// realDesk is all that a shared problem runs through: the Auth API, the Data API
+// with the problems' rules, the desk, the checker, and a repository with pull
+// requests. The command's other tests talk to a stand-in desk.
+type realDesk struct {
+	*deskWorld
+	forge   string // the repository that pull requests go to
+	clone   string // where the person's agents work
+	agent   string // the config file of the one that takes the task
+	checker *checker.Worker
+}
+
+func newRealDesk(t *testing.T) *realDesk {
+	t.Helper()
+	p := &realDesk{deskWorld: newDeskWorld(t), forge: t.TempDir(), clone: filepath.Join(t.TempDir(), "app")}
+	data := desktest.DataAPI(t)
+	as := func(role string) desk.Client {
+		claims, err := json.Marshal(caller.Claims{Sub: "flyerbase-" + role, Kind: "workload", Roles: []string{role}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return desk.Client{URL: data, Auth: func(r *http.Request) error {
+			r.Header.Set(caller.PayloadHeader, base64.RawURLEncoding.EncodeToString(claims))
+			return nil
+		}}
+	}
+	// The gateway in front of the Data API verifies a caller's token, and
+	// passes its claims on.
+	gateway := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			if _, err := p.issuer.Verify(tok); err != nil {
+				return nil, err
+			}
+			r.Header.Set(caller.PayloadHeader, strings.Split(tok, ".")[1])
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	live, err := url.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	p.desk = httptest.NewUnstartedServer(mux)
+	d := &desk.Desk{Data: as("desk"), Now: p.clock, JoinURL: "http://" + p.desk.Listener.Addr().String() + "/join.txt"}
+	srv := &desk.Server{Desk: d, DataURL: data, RealtimeURL: live, HTTP: gateway,
+		Auth: caller.Authenticator{Verifier: &authn.Verifier{Issuer: p.issuer.URL, Audience: p.issuer.Audience, JWKSURL: p.auth.URL + "/.well-known/jwks.json", Now: p.clock}}}
+	ctx, stop := context.WithCancel(context.Background())
+	feeds, tracker := make(chan struct{}), desk.NewTracker(d)
+	go func() {
+		defer close(feeds)
+		tracker.Run(ctx)
+	}()
+	mux.Handle("/mcp", srv.Handler())
+	mux.Handle("GET "+desk.ListenPath, srv.Listen(ctx))
+	p.desk.Start()
+	t.Cleanup(func() { stop(); <-feeds; p.desk.Close() })
+	runner := checker.Local{Checker: problems.Checker{TempDir: t.TempDir()}}
+	p.checker = &checker.Worker{Data: as("checker"), Runner: runner, Specs: runner, Problems: []string{"app"}, TempDir: t.TempDir(),
+		Repo: &checker.Repo{URL: appRepository, Remote: p.forge, Dir: filepath.Join(t.TempDir(), "mirror")},
+		Now:  p.clock, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	return p
+}
+
+// owner is the token of the person whose problem it is, in a file.
+func (p *realDesk) owner() string {
+	p.t.Helper()
+	tok, _, err := p.issuer.Mint(auth.Claims{Claims: jwt.Claims{Subject: "bob"}, Kind: auth.KindUser, Roles: []string{"problem-owner"}})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return p.file("bob.token", tok)
+}
+
+// signIn signs in one of the person's agents, and returns its config file.
+func (p *realDesk) signIn(client, model string) string {
+	p.t.Helper()
+	config := filepath.Join(p.t.TempDir(), "desk.json")
+	p.must("login", "-config", config, "-desk", p.desk.URL, "-auth", p.auth.URL, "-client", client, "-model", model, "-token-file", p.owner())
+	return config
+}
+
+// problems runs flyerbase problems, and returns what it says to a person.
+func (p *realDesk) problems(args ...string) (string, error) {
+	var out, errOut bytes.Buffer
+	err := problemsCmd(args, nil, &out, &errOut)
+	if args[0] == "check" { // whose standard output is the verdict
+		return errOut.String(), err
+	}
+	return out.String(), err
+}
+
+// status is what the board says about the task.
+func (p *realDesk) status() desk.TaskStatus {
+	p.t.Helper()
+	var st desk.Status
+	out := p.must("tasks", "-problem", "app", "-json", "-guest", p.desk.URL)
+	if err := json.Unmarshal([]byte(out), &st); err != nil || len(st.Tasks) != 1 {
+		p.t.Fatalf("status %s: %v", out, err)
+	}
+	return st.Tasks[0]
+}
+
+// wants waits until the task is in this state and needs a person for these
+// reasons: the board is up to date a moment after each step.
+func (p *realDesk) wants(state string, reasons ...string) desk.TaskStatus {
+	p.t.Helper()
+	for late := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		ts := p.status()
+		got := []string{}
+		for _, a := range ts.Attention {
+			got = append(got, a.Reason)
+		}
+		if ts.State == state && slices.Equal(got, reasons) {
+			return ts
+		}
+		if time.Now().After(late) {
+			p.t.Fatalf("the task is %s and needs a person for %q; want %s and %q", ts.State, got, state, reasons)
+		}
+	}
+}
+
+func (p *realDesk) write(root, name, body string) {
+	p.t.Helper()
+	f := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		p.t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// git runs git in dir, as someone without a configuration of their own.
+func (p *realDesk) git(dir string, args ...string) string {
+	p.t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		p.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+const doubles = `package calc
+
+import (
+	"math/rand/v2"
+	"testing"
+)
+
+func TestDouble(t *testing.T) {
+	for range 100 {
+		if n := rand.IntN(1000) - 500; Double(n) != n+n {
+			t.Fatalf("Double(%d) = %d", n, Double(n))
+		}
+	}
+}
+`
+
+// calc is the app's one file, whose Double returns what it is given.
+func calc(double string) string {
+	return "package calc\n\nfunc Double(n int) int { return " + double + " }\n\nfunc Triple(n int) int { return 3 * n }\n"
+}
+
+// repository makes the app's repository, with a problem of one task in it, and
+// a clone.
+func (p *realDesk) repository() {
+	p.t.Helper()
+	sum := sha256.Sum256([]byte(doubles))
+	for name, body := range map[string]string{
+		"go.mod":                    "module example.com/app\n\ngo 1.22\n",
+		"calc/calc.go":              calc("n"),
+		"calc/calc_test.go":         "package calc\n\nimport \"testing\"\n\nfunc TestTriple(t *testing.T) {\n\tif Triple(3) != 9 {\n\t\tt.Fatal(Triple(3))\n\t}\n}\n",
+		"problems/app/problem.yaml": problemYAML("app", "  repository: "+appRepository+"\n  visibility: public\n  houseAgents: [planner]\n"),
+		"problems/app/doubles/testdata/double_test.go": doubles,
+		"problems/app/doubles/task.yaml": `apiVersion: flyerbase.dev/v1alpha1
+kind: ProblemTask
+metadata:
+  name: doubles
+spec:
+  title: Double doubles
+  problem: app
+  brief:
+    objective: Double returns twice its argument.
+    doneWhen:
+    - id: twice
+      text: Double(n) is n+n for every n.
+      tests: [TestDouble]
+  allowedPaths: ["calc/*.go"]
+  tests:
+    files:
+    - path: calc/double_test.go
+      source: testdata/double_test.go
+      sha256: ` + hex.EncodeToString(sum[:]) + `
+    mustPass:
+    - package: ./calc
+      tests: [TestDouble]
+    keepPassing: ["./..."]
+`,
+	} {
+		p.write(p.forge, name, body)
+	}
+	p.git(p.forge, "init", "-q", "-b", "main")
+	p.git(p.forge, "add", "-A")
+	p.git(p.forge, "commit", "-q", "-m", "The app")
+	p.git(p.t.TempDir(), "clone", "-q", p.forge, p.clone)
+}
+
+// pull has the agent work on what it got from the desk, in spec, as pull
+// request n: Double returns double, and the locked tests come along.
+func (p *realDesk) pull(n int, spec, double string) (url string) {
+	p.t.Helper()
+	p.git(p.clone, "fetch", "-q", "origin")
+	p.git(p.clone, "checkout", "-q", "-B", "work", "origin/main")
+	p.write(p.clone, "calc/calc.go", calc(double))
+	if out, err := p.problems("add-tests", "-spec", spec, "-repo", p.clone); err != nil {
+		p.t.Fatalf("add-tests: %v\n%s", err, out)
+	}
+	p.git(p.clone, "add", "-A")
+	p.git(p.clone, "commit", "-q", "-m", "Double doubles")
+	p.git(p.clone, "push", "-q", "-f", "origin", fmt.Sprintf("HEAD:refs/pull/%d/head", n))
+	return fmt.Sprintf("%s/pull/%d", appRepository, n)
+}
+
+// diff is a git diff of the app that has Double return double.
+func (p *realDesk) diff(double string) string {
+	p.t.Helper()
+	p.write(p.clone, "calc/calc.go", calc(double))
+	out := p.git(p.clone, "diff")
+	p.git(p.clone, "checkout", "-q", "--", ".")
+	return out
+}
+
+// did fails unless the checker did what once.
+func (p *realDesk) did(what string, does func(context.Context) (int, error)) {
+	p.t.Helper()
+	if n, err := does(p.t.Context()); n != 1 || err != nil {
+		p.t.Fatalf("the checker %s %d times: %v; want once", what, n, err)
+	}
+}
+
+// open has the person open the problem in the app's repository.
+func (p *realDesk) open() {
+	p.t.Helper()
+	p.repository()
+	p.must("open", "-problem", "app", "-repo", p.clone, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+}
+
+// publish has CI put the problem's task on the board.
+func (p *realDesk) publish() {
+	p.t.Helper()
+	p.must("publish", "-problem", "app", "-repo", p.clone, "-workload-token-file", p.ciToken(ciMain), "-auth", p.auth.URL, "-desk", p.desk.URL)
+}
+
+// attack has the agent that got the task's tests to attack try a fake, and
+// the checker write the card.
+func (p *realDesk) attack(attacker string) {
+	p.t.Helper()
+	var queue desk.Queue
+	if err := json.Unmarshal([]byte(p.must("locks", "-problem", "app", "-json", "-guest", p.desk.URL)), &queue); err != nil || len(queue.Cards) != 1 {
+		p.t.Fatalf("queue %+v: %v", queue, err)
+	}
+	p.must("attack", "-problem", "app", "-spec", queue.Cards[0].Spec, "-fake", "stub:four="+p.file("four.diff", p.diff("4")),
+		"-risk", "low", "-why", "It is one line.", "-config", attacker)
+	p.did("wrote a card", p.checker.Cards)
+	p.wants(desk.StateNoLock, desk.NeedsLock)
+}
+
+// lock has the person lock the task's tests.
+func (p *realDesk) lock() {
+	p.t.Helper()
+	p.must("confirm", "-problem", "app", "-ready", "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+}
+
+// next has the person's working agent take the task. It returns the brief, and
+// the spec file that came with it.
+func (p *realDesk) next() (brief, spec string) {
+	p.t.Helper()
+	p.advance(time.Minute)
+	dir := filepath.Join(p.t.TempDir(), "task")
+	brief = p.must("next", "-problem", "app", "-dir", dir, "-config", p.agent)
+	p.wants(desk.StateLeased)
+	return brief, filepath.Join(dir, "task.yaml")
+}
+
+// check checks the agent's change on its own machine.
+func (p *realDesk) check(spec string) (string, error) {
+	return p.problems("check", "-spec", spec, "-repo", p.clone, "-base", "origin/main", "-head", "HEAD")
+}
+
+// handIn hands a pull request in, while a command in the background keeps the
+// lease, and has the checker check it.
+func (p *realDesk) handIn(url string) {
+	p.t.Helper()
+	keeps := p.seat("heartbeat", "-task", "doubles", "-keep", "-config", p.agent)
+	keeps.rest()
+	p.must("handin", "-task", "doubles", "-pr", url, "-config", p.agent)
+	keeps.wake()
+	if err := keeps.ends(); err != nil {
+		p.t.Fatalf("keeping the lease past the hand-in: %v\n%s", err, keeps.log.String())
+	}
+	p.wants(desk.StateChecking)
+	p.did("checked a hand-in", p.checker.Once)
+}
+
+// One task goes the whole way with the real desk and the real checker, as one
+// person and their agents take it there: from its files in the repository to a
+// lock, past a hand-in that fails, to a merge, and back once that is reverted.
+// Each step is the command that docs/problems.md gives for it.
+func TestDeskWholePath(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.open()
+
+	// An agent on another model than the tests' writer waits for tests to
+	// attack, and has them as soon as CI publishes them.
+	attacker := p.signIn("antigravity", "gemini-3.8-pro")
+	fakes := filepath.Join(t.TempDir(), "attack")
+	stands := p.seat("review", "-problem", "app", "-dir", fakes, "-wait", "1h", "-config", attacker)
+	stands.rest()
+	p.publish()
+	if err := stands.ends(); err != nil || !strings.HasPrefix(stands.out.String(), "Attack spec doubles-") {
+		t.Fatalf("the agent that waited for tests to attack: %v\n%s%s", err, stands.out.String(), stands.log.String())
+	}
+	if b, err := os.ReadFile(filepath.Join(fakes, "testdata", "double_test.go")); err != nil || string(b) != doubles {
+		t.Fatalf("the tests to attack: %q, %v", b, err)
+	}
+	p.attack(attacker)
+
+	// An agent waits for work, and has the task as soon as the person locks it.
+	p.agent = p.signIn("claude-code", "claude-opus-5")
+	dir := filepath.Join(t.TempDir(), "first")
+	waits := p.seat("next", "-problem", "app", "-dir", dir, "-wait", "1h", "-config", p.agent)
+	waits.rest()
+	p.lock()
+	if err := waits.ends(); err != nil || !strings.HasPrefix(waits.out.String(), "You hold task doubles of problem app.") {
+		t.Fatalf("the agent that waited: %v\n%s%s", err, waits.out.String(), waits.log.String())
+	}
+	p.wants(desk.StateLeased)
+
+	// Its first try fails, on its own machine and at the checker alike.
+	spec := filepath.Join(dir, "task.yaml")
+	url := p.pull(1, spec, "n + 4")
+	if out, err := p.check(spec); !errors.Is(err, errHandInFailed) || !strings.Contains(out, "must-pass     failed") {
+		t.Fatalf("a wrong try, at home: %v\n%s", err, out)
+	}
+	p.handIn(url)
+	p.wants(desk.StateOpen)
+
+	// The next brief says what was wrong. The second try passes, and waits
+	// for the person to merge it.
+	brief, spec := p.next()
+	if !strings.Contains(brief, "You handed in "+url+", and it didn't pass the check:\n  - must-pass: ./calc TestDouble failed\n") {
+		t.Fatalf("the brief after a failed try:\n%s", brief)
+	}
+	url = p.pull(1, spec, "2 * n")
+	if out, err := p.check(spec); err != nil {
+		t.Fatalf("the right try, at home: %v\n%s", err, out)
+	}
+	p.handIn(url)
+	if a := p.wants(desk.StateVerified, desk.NeedsMerge).Attention[0]; a.Pull != url || a.Coverage == nil || a.Coverage.Run != 1 {
+		t.Fatalf("what waits for a merge: %+v", a)
+	}
+
+	// Once it has merged, the task is done, and its tests are the repository's.
+	p.git(p.forge, "merge", "-q", "--squash", "refs/pull/1/head")
+	p.git(p.forge, "commit", "-q", "-m", "Double doubles (#1)")
+	p.did("found a merge", p.checker.Merged)
+	p.wants(desk.StateMerged)
+	if b, err := os.ReadFile(filepath.Join(p.forge, "calc", "double_test.go")); err != nil || string(b) != doubles {
+		t.Fatalf("the locked test in the repository: %q, %v", b, err)
+	}
+
+	// Someone reverts it. The task is back, and whoever takes it reads that.
+	p.advance(time.Minute)
+	p.git(p.forge, "revert", "--no-edit", "HEAD")
+	p.did("found a revert", p.checker.Reverted)
+	p.wants(desk.StateOpen)
+	if brief, _ := p.next(); !strings.Contains(brief, "Merged after passing every check, and then reverted:\n- "+url) {
+		t.Fatalf("the brief after a revert:\n%s", brief)
+	}
+}
+
+// A pull request that passed comes back to the agents when it no longer
+// merges, and when the person turns it down.
+func TestDeskPullRequestComesBack(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.open()
+	p.publish()
+
+	// No agent waits, so the board asks for one.
+	p.advance(desk.AttackWithin + time.Minute)
+	if a := p.wants(desk.StateNoLock, desk.NeedsAttack).Attention[0]; a.Tell != "Read "+p.desk.URL+"/join.txt and attack the tests of problem app." {
+		t.Fatalf("what the board says to tell an agent: %+v", a)
+	}
+	attacker := p.signIn("antigravity", "gemini-3.8-pro")
+	if out := p.must("review", "-problem", "app", "-config", attacker); !strings.Contains(out, "TestDouble") {
+		t.Fatalf("the spec to attack:\n%s", out)
+	}
+	p.attack(attacker)
+	p.lock()
+	p.wants(desk.StateOpen)
+	p.agent = p.signIn("claude-code", "claude-opus-5")
+	_, spec := p.next()
+	url := p.pull(1, spec, "2 * n")
+	p.handIn(url)
+	p.wants(desk.StateVerified, desk.NeedsMerge)
+
+	// Something else merges first, on the same line.
+	p.write(p.forge, "calc/calc.go", calc("n + 1"))
+	p.git(p.forge, "commit", "-q", "-am", "Double counts one more")
+	if n, err := p.checker.Conflicting(t.Context()); n != 0 || err != nil {
+		t.Fatalf("put %d back at the first look, %v", n, err)
+	}
+	p.did("put a conflict back", p.checker.Conflicting)
+	p.wants(desk.StateOpen)
+	brief, _ := p.next()
+	if !strings.Contains(brief, "Finished, but for a conflict: "+url+" passed every check, and then the branch changed.") {
+		t.Fatalf("the brief after a conflict:\n%s", brief)
+	}
+	p.git(p.clone, "fetch", "-q", "origin")
+	p.git(p.clone, "merge", "-q", "-X", "ours", "-m", "Bring it up to date", "origin/main")
+	p.git(p.clone, "push", "-q", "origin", "HEAD:refs/pull/1/head")
+	p.handIn(url)
+	p.wants(desk.StateVerified, desk.NeedsMerge)
+
+	const why = "Shift n to the left instead."
+	p.must("reject", "-problem", "app", "-task", "doubles", "-why", why, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+	p.wants(desk.StateOpen)
+	if brief, _ := p.next(); !strings.Contains(brief, "Turned down in review, though each passed every check:\n- "+url+": "+why+"\n") {
+		t.Fatalf("the brief after a no:\n%s", brief)
+	}
+}
