@@ -95,6 +95,10 @@ Shared clusters set gVisor, as agent-written code already does
   cluster, so it is as sensitive as the cluster's admin and runs no user input
   as code. A new env waits for the kubelet to deliver the accounts file to each
   NATS pod, up to about a minute.
+- **A short gap at each change.** NATS reloads when an env is added or
+  removed. Connections stay up and publishes go through, but for a few
+  milliseconds JetStream API calls in every account, such as creating a
+  consumer, can fail with "no responders". The commit log already retries.
 - **Existing installs do not switch in place.** NATS can add accounts beside
   the anonymous one while it runs, but after a restart JetStream no longer
   serves the anonymous account and its streams disappear from view. So an
