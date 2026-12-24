@@ -68,7 +68,9 @@ spec:
           resources:
             {{- toYaml .Values.resources | trim | nindent 12 }}
           {{- include "fb.containerSecurity" . | nindent 10 }}
-{{- if and .Values.tools.restrictAgentEgress .Values.agents }}
+{{- /* Policies add up, so this one would widen what the Environment controller
+allows functions on a shared cluster. */}}
+{{- if and .Values.tools.restrictAgentEgress .Values.agents (not .Values.nats.nkeySecret) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

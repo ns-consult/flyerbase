@@ -48,8 +48,8 @@ const (
 	DefaultFetchImage   = "alpine/git:latest"
 	// PlatformAPI is the Buildpacks platform API version for the lifecycle.
 	PlatformAPI = "0.13"
-	// buildLabel marks build Jobs with their Function.
-	buildLabel = "flyerbase.dev/build-of"
+	// BuildLabel marks build Jobs with their Function.
+	BuildLabel = "flyerbase.dev/build-of"
 )
 
 // SourceKey identifies a source spec: a build is reused while it is equal.
@@ -70,7 +70,7 @@ const (
 
 // ensureBuild returns the image for fn's source, starting a build Job if
 // none exists for this source yet. st.Build tracks it.
-func (r *Reconciler) ensureBuild(ctx context.Context, fn *v1alpha1.Function, st *v1alpha1.FunctionStatus) (string, buildState, string, error) {
+func (r *Reconciler) ensureBuild(ctx context.Context, fn *v1alpha1.Function, st *v1alpha1.FunctionStatus, runtimeClass string) (string, buildState, string, error) {
 	b := r.Builder
 	if b == nil || b.Registry == "" {
 		return "", buildFailed, "this controller has no registry for builds (-registry); set spec.image", nil
@@ -86,6 +86,10 @@ func (r *Reconciler) ensureBuild(ctx context.Context, fn *v1alpha1.Function, st 
 	err := r.Get(ctx, client.ObjectKey{Namespace: fn.Namespace, Name: name}, &job)
 	if apierrors.IsNotFound(err) {
 		job := b.job(fn, name, key)
+		if runtimeClass != "" {
+			// Builds run the source's install scripts.
+			job.Spec.Template.Spec.RuntimeClassName = &runtimeClass
+		}
 		if err := controllerutil.SetControllerReference(fn, job, r.Scheme()); err != nil {
 			return "", buildFailed, "", err
 		}
@@ -210,7 +214,7 @@ func (b *Builder) job(fn *v1alpha1.Function, name, key string) *batchv1.Job {
 		creatorEnv = append(creatorEnv, corev1.EnvVar{Name: "DOCKER_CONFIG", Value: "/docker"})
 	}
 
-	labels := map[string]string{buildLabel: fn.Name}
+	labels := map[string]string{BuildLabel: fn.Name}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: fn.Namespace, Labels: labels},
 		Spec: batchv1.JobSpec{

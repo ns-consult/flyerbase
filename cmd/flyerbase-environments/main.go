@@ -1,0 +1,116 @@
+// Command flyerbase-environments is the Environment controller, for clusters
+// that several teams share: it makes each project environment's namespace,
+// NATS account, network policies and quota. See docs/projects.md.
+package main
+
+import (
+	"errors"
+	"flag"
+	"os"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	"github.com/ns-consult/flyerbase/api/v1alpha1"
+	"github.com/ns-consult/flyerbase/internal/environments"
+)
+
+func main() {
+	metricsAddr := flag.String("metrics-addr", ":8080", "metrics address")
+	probeAddr := flag.String("probe-addr", ":8081", "health probe address")
+	leaderElect := flag.Bool("leader-elect", true, "elect a leader, so replicas can run side by side")
+	natsNamespace := flag.String("nats-namespace", "nats", "namespace of NATS, for its accounts file and system key")
+	natsURL := flag.String("nats-url", "nats://nats-headless.nats.svc.cluster.local:4222", "NATS URL whose name resolves to every server")
+	natsServers := flag.Int64("nats-servers", 3, "NATS servers in the cluster")
+	natsReplicas := flag.Int64("nats-replicas", 3, "replicas of each environment's streams")
+	natsCapacity := resourceFlag("nats-capacity", "10Gi", "file storage of one NATS server; environments that don't fit are refused")
+	functionRuntime := flag.String("function-runtime", "gvisor", "RuntimeClass of functions and their builds; empty runs them unsandboxed")
+	limits := environments.DefaultLimits()
+	limits.CPU = resourceFlag("default-cpu", limits.CPU.String(), "default sum of an environment's CPU requests")
+	limits.Memory = resourceFlag("default-memory", limits.Memory.String(), "default sum of an environment's memory limits")
+	limits.Storage = resourceFlag("default-storage", limits.Storage.String(), "default sum of an environment's volumes")
+	limits.Pods = resourceFlag("default-pods", limits.Pods.String(), "default number of an environment's pods")
+	limits.EventLog = resourceFlag("default-event-log", limits.EventLog.String(), "default size of an environment's event log")
+	network := environments.DefaultNetwork()
+	from := flag.String("network-from", strings.Join(network.From, ","), "namespaces whose pods may connect to every environment")
+	functionsTo := flag.String("network-functions-to", strings.Join(network.FunctionsTo, ","), "namespaces that functions may connect to")
+	notInternet := flag.String("network-not-internet", strings.Join(network.NotInternet, ","), "address ranges that functions may not reach: the cluster's pods, services and nodes")
+	opts := zap.Options{}
+	opts.BindFlags(flag.CommandLine)
+	flag.Parse()
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	log := ctrl.Log.WithName("flyerbase-environments")
+
+	network.From, network.FunctionsTo, network.NotInternet = split(*from), split(*functionsTo), split(*notInternet)
+	if err := environments.Validate(limits); err != nil {
+		log.Error(err, "limits")
+		os.Exit(2)
+	}
+	if *natsServers < 1 || *natsReplicas < 1 || *natsReplicas > *natsServers {
+		log.Error(errors.New("-nats-replicas must be between 1 and -nats-servers"), "flags")
+		os.Exit(2)
+	}
+
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		log.Error(err, "scheme")
+		os.Exit(1)
+	}
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		log.Error(err, "scheme")
+		os.Exit(1)
+	}
+	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+		Scheme:                 scheme,
+		Metrics:                metricsserver.Options{BindAddress: *metricsAddr},
+		HealthProbeBindAddress: *probeAddr,
+		LeaderElection:         *leaderElect,
+		// Reading through the cache would list every Secret in the cluster.
+		Client:           client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}}}},
+		LeaderElectionID: "environments.flyerbase.dev",
+	})
+	if err != nil {
+		log.Error(err, "manager")
+		os.Exit(1)
+	}
+	accounts := &environments.Accounts{Client: mgr.GetClient(), Namespace: *natsNamespace, URL: *natsURL,
+		Servers: *natsServers, Replicas: *natsReplicas, Capacity: natsCapacity.Value()}
+	// NATS waits for the accounts file, so write it before there is any
+	// environment.
+	if err := mgr.Add(manager.RunnableFunc(accounts.Init)); err != nil {
+		log.Error(err, "accounts")
+		os.Exit(1)
+	}
+	if err := (&environments.Reconciler{Client: mgr.GetClient(), NATS: accounts, NATSReplicas: *natsReplicas, Defaults: limits,
+		Network: network, FunctionRuntime: *functionRuntime, Retry: 5 * time.Second}).SetupWithManager(mgr); err != nil {
+		log.Error(err, "controller")
+		os.Exit(1)
+	}
+	_ = mgr.AddHealthzCheck("healthz", healthz.Ping)
+	_ = mgr.AddReadyzCheck("readyz", healthz.Ping)
+	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
+		log.Error(err, "run")
+		os.Exit(1)
+	}
+}
+
+// resourceFlag is a flag that takes a quantity, such as 10Gi.
+func resourceFlag(name, value, usage string) *resource.Quantity {
+	v := &resource.QuantityValue{Quantity: resource.MustParse(value)}
+	flag.Var(v, name, usage)
+	return &v.Quantity
+}
+
+func split(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' })
+}

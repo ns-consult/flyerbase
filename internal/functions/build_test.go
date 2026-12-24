@@ -87,7 +87,7 @@ func TestBuildFromSource(t *testing.T) {
 	})
 	ctx := context.Background()
 	const ns = "fb-demo-dev"
-	namespace(t, c, ns, map[string]string{ProjectLabel: "demo", EnvLabel: "dev"})
+	namespace(t, c, ns, map[string]string{ProjectLabel: "demo", EnvLabel: "dev", RuntimeLabel: "gvisor"})
 	src := &v1alpha1.FunctionSource{
 		Git: "https://github.com/ns-consult/flyerbase", Revision: "v1", GitSecretName: "github",
 		Path: "examples/flyer-triage/functions/publisher",
@@ -110,6 +110,9 @@ func TestBuildFromSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	pod := job.Spec.Template.Spec
+	if pod.RuntimeClassName == nil || *pod.RuntimeClassName != "gvisor" {
+		t.Errorf("the build's runtime class is %v, want the namespace's", pod.RuntimeClassName)
+	}
 	fetch := strings.Join(pod.InitContainers[0].Command, " ")
 	build := strings.Join(pod.Containers[0].Command, " ")
 	for _, want := range []string{"git clone", "/platform/env/BP_NODE_RUN_SCRIPTS", "GIT_USERNAME"} {

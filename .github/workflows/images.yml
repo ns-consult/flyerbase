@@ -47,6 +47,8 @@ jobs:
             kustomization: deploy/rollouts/kustomization.yaml
           - name: flyerbase-functions
             kustomization: deploy/functions/kustomization.yaml
+          - name: flyerbase-environments
+            kustomization: deploy/environments/kustomization.yaml
           - name: flyerbase-dispatcher
             kustomization: deploy/functions/env/kustomization.yaml
             values: deploy/demo/values.yaml

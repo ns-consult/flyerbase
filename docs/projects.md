@@ -1,0 +1,139 @@
+# Projects on a shared cluster
+
+Several teams can run their projects on one cluster without being able to
+reach each other's data. This page is for whoever runs that cluster. For one
+team, [the plain install](install-minimal.md) needs none of it.
+
+```sh
+flyerbase projects create shop
+```
+
+That makes the environment `shop-dev` and installs Flyerbase in it: sign-in,
+the Data API with its Postgres, rules and realtime. Each environment is a
+project's own copy, such as `dev` or `prod`.
+
+## What separates two environments
+
+| | Each environment has |
+|---|---|
+| Event log | A NATS account with its own key and storage limit. Accounts can't see each other's streams, and NATS refuses connections without a key |
+| Network | Policies that accept connections only from the environment itself and the cluster's own services |
+| Sign-in | Its own signing key and token audience, so another project's tokens are refused |
+| Share of the cluster | A quota on CPU, memory, volumes and pods |
+| User code | Functions and their builds run in gVisor. They reach their own environment, NATS, sign-in, traces and the internet, but no other address in the cluster |
+
+`make shared-cluster` attacks one project from another in each of these ways
+on a test cluster, and the same test runs on pull requests that change them.
+
+What environments still share: the nodes (except functions), the gateway and
+Knative. Traffic to NATS inside the cluster is not encrypted. If a customer
+needs more than that, give them a cluster of their own
+([ADR-0020](adr/0020-multi-cluster-placement.md)). The design is
+[ADR-0022](adr/0022-shared-cluster-isolation.md).
+
+People who use a project need no access to Kubernetes. Whoever can write to an
+environment's namespace, or read its Secrets, controls that environment.
+
+## Set up the cluster
+
+You need a cluster whose network enforces NetworkPolicies, the CloudNativePG
+operator, and for functions Knative and a `RuntimeClass` named `gvisor`.
+Install the controller first: it writes the accounts file, and NATS waits for
+it.
+
+```sh
+kubectl apply --server-side -k deploy/environments
+helm upgrade --install nats nats --repo https://nats-io.github.io/k8s/helm/charts/ \
+  -n nats -f deploy/environments/nats-values.yaml --wait
+kubectl -n knative-serving patch configmap/config-features --type merge \
+  -p '{"data":{"kubernetes.podspec-runtimeclassname":"enabled"}}'
+```
+
+The last line lets Knative run functions in gVisor. Without it Knative refuses
+them, so a function never runs outside the sandbox by mistake.
+
+Check the flags in
+[`controller.yaml`](../deploy/environments/controller.yaml) against your
+cluster:
+
+- `-nats-servers`, `-nats-replicas` and `-nats-capacity` match
+  `nats-values.yaml`. The controller refuses an environment whose event log
+  would not fit.
+- `-network-not-internet` holds the address ranges of your pods, Services,
+  nodes and Kubernetes API. The default is every private range. Add yours if
+  one of them is public, or functions can reach it.
+- `-network-from` lists the namespaces that may connect to every environment:
+  the gateway, Knative, the Postgres operator and monitoring.
+- `-function-runtime` is the `RuntimeClass`.
+
+**An existing NATS does not switch in place.** After a restart, streams made
+without accounts disappear from view. Start with accounts, or back the streams
+up and restore them into the new accounts.
+
+## Create
+
+```sh
+flyerbase projects create shop -name "Shop" -memory 16Gi -rules ./rules -f values.yaml
+flyerbase projects create shop -env prod
+flyerbase projects list
+```
+
+The command waits until NATS accepts the environment's key, which takes up to
+about a minute. Then it installs the [minimal profile](install-minimal.md) with
+your chart values on top. Without `-rules` it starts with the quickstart's:
+people write notes, and may share them.
+
+Run it again to change values or rules, or to finish an install that failed.
+It keeps the values, signing key and rules that you don't give again.
+
+Limits that you don't set come from the project, then from the controller's
+`-default-*` flags: 2 CPUs, 8 GiB of memory, 10 GiB of volumes, 30 pods and a
+1 GiB event log.
+
+## With GitOps
+
+The command creates two resources, which you can keep in Git instead:
+
+```yaml
+apiVersion: flyerbase.dev/v1alpha1
+kind: Project
+metadata:
+  name: shop
+spec:
+  limits:
+    memory: 16Gi
+---
+apiVersion: flyerbase.dev/v1alpha1
+kind: Environment
+metadata:
+  name: shop-prod # {project}-{environment}
+spec:
+  project: shop
+  environment: prod
+```
+
+Once the `Environment` is `Ready`, install the `flyerbase-env` chart in the
+namespace `fb-shop-prod` with `nats.nkeySecret: flyerbase-nats`, and with
+`nats.replicas` as in the environment's status.
+
+## Delete
+
+```sh
+flyerbase projects delete shop -env dev -confirm shop-dev
+flyerbase projects delete shop -confirm shop
+```
+
+This deletes the namespace, the Postgres data and the event log, with no undo.
+Deleting the `Environment` or `Project` resource does the same, without asking.
+
+## When an environment is not ready
+
+`flyerbase projects list` shows the reason, and `kubectl describe environment`
+the details.
+
+| Reason | What to do |
+|---|---|
+| `NoProject` | Create the `Project` it names |
+| `NamespaceExists` | The namespace was there before. The controller won't take it over: choose another name or delete it |
+| `NoCapacity` | NATS has no room for the event log. Lower `eventLog`, or grow the NATS volumes and `-nats-capacity` |
+| `WaitingForNATS` | Normal for about a minute. After that, check that NATS runs with `nats-values.yaml` |

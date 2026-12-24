@@ -34,6 +34,10 @@ const (
 	ProjectLabel  = "flyerbase.dev/project"
 	EnvLabel      = "flyerbase.dev/env"
 	FunctionLabel = "flyerbase.dev/function"
+	// RuntimeLabel names the RuntimeClass that the namespace's functions
+	// and builds run in, such as gvisor. The Environment controller sets it
+	// on clusters that several teams share.
+	RuntimeLabel = "flyerbase.dev/function-runtime"
 	// TriggersConfigMap holds the namespace's triggers for the dispatcher,
 	// under TriggersKey.
 	TriggersConfigMap = "flyerbase-triggers"
@@ -136,7 +140,7 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	image := fn.Spec.Image
 	var buildErr error
 	if fn.Spec.Source != nil {
-		built, state, msg, err := r.ensureBuild(ctx, fn, st)
+		built, state, msg, err := r.ensureBuild(ctx, fn, st, ns.Labels[RuntimeLabel])
 		reason := map[buildState]string{buildDone: "Built", buildRunning: "Building", buildFailed: "BuildFailed"}[state]
 		if err != nil {
 			msg, buildErr = err.Error(), transientError{err}
@@ -198,7 +202,7 @@ func (r *Reconciler) reconcile(ctx context.Context, fn *v1alpha1.Function, st *v
 	}
 	st.Trigger = ct
 
-	ksvc, err := r.applyService(ctx, fn, image, project, env)
+	ksvc, err := r.applyService(ctx, fn, image, project, env, ns.Labels[RuntimeLabel])
 	if err != nil {
 		return notReady(st, fn, "ServiceFailed", err.Error(), transient)
 	}
@@ -245,7 +249,7 @@ var reservedEnv = map[string]bool{
 
 // applyService server-side applies the Knative Service, so fields Knative
 // defaults are left alone and an unchanged spec is a no-op.
-func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env string) (*unstructured.Unstructured, error) {
+func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, image, project, env, runtimeClass string) (*unstructured.Unstructured, error) {
 	envVars := []any{
 		map[string]any{"name": "FLYERBASE_PROJECT", "value": project},
 		map[string]any{"name": "FLYERBASE_ENV", "value": env},
@@ -294,6 +298,11 @@ func (r *Reconciler) applyService(ctx context.Context, fn *v1alpha1.Function, im
 	}
 	if fn.Spec.ServiceAccountName != "" {
 		podSpec["serviceAccountName"] = fn.Spec.ServiceAccountName
+	}
+	if runtimeClass != "" {
+		// Knative refuses this field unless its feature flag is on, so a
+		// function never runs unsandboxed by mistake.
+		podSpec["runtimeClassName"] = runtimeClass
 	}
 	if c := fn.Spec.Scaling.Concurrency; c != nil {
 		podSpec["containerConcurrency"] = *c

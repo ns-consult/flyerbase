@@ -135,7 +135,7 @@ func TestFunctionLifecycle(t *testing.T) {
 	c := setup(t)
 	ctx := context.Background()
 	ns := "fb-demo-dev"
-	namespace(t, c, ns, map[string]string{ProjectLabel: "demo", EnvLabel: "dev"})
+	namespace(t, c, ns, map[string]string{ProjectLabel: "demo", EnvLabel: "dev", RuntimeLabel: "gvisor"})
 
 	fn := &v1alpha1.Function{
 		ObjectMeta: metav1.ObjectMeta{Name: "publisher", Namespace: ns},
@@ -170,6 +170,9 @@ func TestFunctionLifecycle(t *testing.T) {
 	if cs[0].Image != fn.Spec.Image || envs["FLYERBASE_PROJECT"] != "demo" || envs["FLYERBASE_FUNCTION"] != "publisher" || envs["SITE"] != "flyer-base.com" || envs["FLYERBASE_DATA_URL"] != "http://data" ||
 		strings.Join(cs[0].Args, " ") != "-agent /agents/checker/agent.yaml" {
 		t.Fatalf("container %+v", cs[0])
+	}
+	if rc, _, _ := unstructured.NestedString(ksvc.Object, "spec", "template", "spec", "runtimeClassName"); rc != "gvisor" {
+		t.Errorf("runtimeClassName %q, want the namespace's", rc)
 	}
 	// A projected token for the Auth API, where FLYERBASE_SA_TOKEN_FILE says.
 	vols, _, _ := unstructured.NestedSlice(ksvc.Object, "spec", "template", "spec", "volumes")
