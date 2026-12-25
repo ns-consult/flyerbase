@@ -120,13 +120,14 @@ const mayAnswer = (n) => n.agent ? mayTell(n.holder) : canSay();
 
 // questionBox is an open question, with a box to answer it.
 function questionBox(s, n) {
+  const big = askedParts(s, n);
   const to = n.to && agentsNow(s).find((a) => agentId(a) === n.to);
   return el("div", { class: "question", id: "q-" + n.id },
     el("div", {}, el("b", { text: `${begin(writer(n))} asks${to ? " " + who(to) : ""}` }), el("span", { class: "muted", text: `${n.task ? " about " + taskTitle(s, n.task) : ""} · ${ago(n.at)}` })),
-    el("div", { class: "said", text: n.text }),
-    mayAnswer(n) ? sayBox(s, "answer-" + n.id, "Your answer", "Send answer", { answers: n.id, ...(n.task ? { task: n.task } : {}) },
+    big ? partsAsk(s, n, big) : el("div", { class: "said", text: n.text }),
+    mayAnswer(n) ? sayBox(s, "answer-" + n.id, big ? "Or say what should be different" : "Your answer", "Send answer", { answers: n.id, ...(n.task ? { task: n.task } : {}) },
       mayTell(n.holder) ? el("button", { class: "btn", type: "button", disabled: draftOf("answer-" + n.id).busy, text: "Close without an answer", onclick: () => closeAsk(s, n) }) : null)
-      : el("span", { class: "muted", text: n.agent ? "The problem's owner can answer it here, and so can the person whom the agent works for." : "Whoever works on the problem can answer it here." }));
+      : big && big.split.mayAgree ? null : el("span", { class: "muted", text: big ? "The problem's owner can say yes to this, and so can those who may lock its tests." : n.agent ? "The problem's owner can answer it here, and so can the person whom the agent works for." : "Whoever works on the problem can answer it here." }));
 }
 
 // noteRow is one note of a conversation. What someone wrote to an agent (to) says

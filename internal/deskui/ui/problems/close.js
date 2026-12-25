@@ -37,7 +37,7 @@ function closeBox(t) {
   const pulls = (t.attempts || []).some((a) => a.patch) || (t.attention || []).some((a) => a.pull);
   return el("div", { class: "refuse" },
     el("p", {}, el("b", { text: "Take it off the board? " }), [
-      t.writing && !t.holder ? `${begin(who(t.writing))} is writing its tests now and loses it at once.` : t.holder ? `${begin(who(t.holder))} works on it now and loses it at once.` : "Nobody will work on it any more.",
+      t.writing && !t.holder ? `${begin(who(t.writing))} is writing its tests now and loses it at once.` : t.holder ? `${begin(who(t.holder))} works on it now and loses it at once.` : inParts(t) ? "Its parts that aren't done go off the board with it." : "Nobody will work on it any more.",
       waitsToGoOut(t) ? `Its change leaves ${status.branch}, so no release brings it.` : "",
       pulls ? "Its pull requests stay open on GitHub until you close them." : "",
       "You can put it back later.",

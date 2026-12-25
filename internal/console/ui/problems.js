@@ -49,7 +49,11 @@ function loadProblems(o) {
 
 const problemHref = (p, page) => `desk/${page || "problems"}/?problem=` + encodeURIComponent(p.id);
 const items = (k) => `${k} item${k === 1 ? "" : "s"}`;
-const doneOf = (st) => ((st.counts || {}).verified || 0) + ((st.counts || {}).merged || 0);
+// realItems leaves out what is made in parts: its parts are the work.
+const realItems = (st) => (st.tasks || []).filter((t) => !(t.parts || []).length);
+const doneOf = (st) => realItems(st).filter((t) => t.state === "verified" || t.state === "merged").length;
+// laterOf counts the parts that nobody can start on before others are done.
+const laterOf = (st) => realItems(st).filter((t) => t.state === "waiting-for-lock" && (t.waitsFor || []).length).length;
 
 // waitingOn splits the tasks waiting for a lock by whose turn it is.
 // assistantDown: nothing checks new tests until it runs again.
@@ -63,11 +67,12 @@ function waitingOn(p, o) {
 
 // problemLines says in words where a problem stands.
 function problemLines(p, o) {
-  const st = p.status, c = st.counts || {}, total = (st.tasks || []).length, w = waitingOn(p, o);
+  const st = p.status, c = st.counts || {}, total = realItems(st).length, w = waitingOn(p, o), later = laterOf(st);
   if (!total) return ["Open, with no items yet."];
   const busy = [c.leased && `${c.leased} being worked`, c.checking && `${c.checking} being checked`, c.open && `${c.open} ready for an agent`].filter(Boolean);
   const out = [`${doneOf(st)} of ${items(total)} done.` + (busy.length ? ` ${busy.join(", ")}.` : "")];
-  const waiting = c["waiting-for-lock"] || 0;
+  if (later) out.push(`${later} wait${later === 1 ? "s" : ""} for another part to be done first.`);
+  const waiting = (c["waiting-for-lock"] || 0) - later;
   if (!waiting) return out;
   out.push(`${waiting === total ? (total === 1 ? "It waits" : `All ${total} wait`) : `${waiting} wait${waiting === 1 ? "s" : ""}`} for ${waiting === 1 ? "its" : "their"} tests to be locked. No agent starts an item before that.`);
   if (w.person) out.push(`${w.person} ${w.person === 1 ? "is" : "are"} ready for a person to lock.`);
@@ -94,7 +99,7 @@ function problemCard(p, o) {
     return el("a", { class: "card problem", href: problemHref(p) }, el("h3", {}, state("down"), p.title || p.id),
       el("div", { class: "muted", text: "Shared problem" }), el("p", { text: "Its state couldn't be read: " + p.error }));
   }
-  const st = p.status, c = st.counts || {}, total = (st.tasks || []).length;
+  const st = p.status, c = st.counts || {}, total = realItems(st).length;
   const moving = (c.leased || 0) + (c.checking || 0) > 0;
   const bar = el("div", { class: "mapbar", role: "img", "aria-label": `${doneOf(st)} of ${items(total)} done` },
     [["verified", doneOf(st)], ["checking", c.checking], ["working", c.leased], ["open", c.open], ["halted", c["waiting-for-lock"]]].map(([k, v]) => {
@@ -157,7 +162,7 @@ function problemNeeds(p, o) {
 function problemsNav(o) {
   const box = document.getElementById("nav-problems");
   loadProblems(o).then((ps) => box.replaceChildren(...ps.map((p) => el("a", { href: problemHref(p), title: "Shared problem" },
-    p.title || p.id, p.error ? null : el("span", { class: "muted", text: `${doneOf(p.status)}/${(p.status.tasks || []).length} done` })))))
+    p.title || p.id, p.error ? null : el("span", { class: "muted", text: `${doneOf(p.status)}/${realItems(p.status).length} done` })))))
     .catch(() => box.replaceChildren());
 }
 

@@ -2896,6 +2896,13 @@ included on a public one:
 - They can also take a task off the board in its panel, and put it back
   (`desk_close`). Before the second press, the page says who loses the task and that
   its pull requests stay open. Work that is on the main branch has no such button.
+- When an agent finds an item too big for one change, its question shows the parts that
+  it would make, with what each one asks for. Whoever may say yes (`split.mayAgree`)
+  does so with one button, and the answer box beside it takes what should be different.
+  The item is then **Made in parts**: its tile counts the parts that are done, picking it
+  or a part outlines the others, and its panel lists them. A part that others have to be
+  done before (`waitsFor`) says so. Totals count the parts and not the item, so that
+  nothing counts twice.
 - A task that passed and only waits for its merge is drawn as finished work, with
   a tick, not as something that went wrong.
 - **Needs a person** lists each task's attention entry with its fix, tasks
@@ -2971,6 +2978,8 @@ anyone. The pages link to it where the desk has that tool.
 - **A card for each change** says what it does and what it makes true, in the words
   of its spec, who made it, whether it is on the problem's branch, and which
   other changes it can't go out without.
+- A change for one part of an item says so (`whole`): what the item asks for, and which
+  of its other parts are done.
 - **Before and After** show what the change's demo printed without it and with
   it, side by side, with the lines that differ set apart. A change without a demo
   says that its locked tests failed before it and pass with it.
