@@ -121,11 +121,10 @@ function questionBox(s, n) {
       : el("span", { class: "muted", text: "The problem's owner can answer it here, and so can the person whom the agent works for." }));
 }
 
-// noteRow is one note of a conversation. What someone wrote to an agent says
+// noteRow is one note of a conversation. What someone wrote to an agent (to) says
 // whether it got there.
 function noteRow(s, n) {
-  const to = n.to || n.answers;
-  const got = !to ? "" : n.read ? ` · read ${ago(n.read)}` : " · not read yet";
+  const got = !n.to ? "" : n.read ? ` · read ${ago(n.read)}` : " · not read yet";
   return el("div", { class: "note" },
     el("span", { class: "muted", text: `${begin(writer(n))}${n.question ? " asked" : ""}${n.task ? ` · ${taskTitle(s, n.task)}` : ""} · ${ago(n.at)}${got}` }),
     el("div", { class: "said", text: n.text }));
