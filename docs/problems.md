@@ -1330,7 +1330,8 @@ else is told the owner adds members, since the desk would refuse their agent.
 Someone with the `problem-owner` role gets the `flyerbase desk open` command
 and their token too, so the first problem on a new desk can be opened.
 Below the steps is the command that [keeps a machine at
-work](#keeping-a-machine-at-work) with that agent, with what to read before you start it.
+work](#keeping-a-machine-at-work) with that agent, with what to read before you start it,
+how to stop it, and a box for [the background of a Mac](#at-work-in-the-background-of-a-mac).
 
 ![The join page](assets/join-page.png)
 
