@@ -1508,9 +1508,14 @@ other work, whatever it asks for.
 - **The lease** on a task is kept for the agent for as long as that works. Once it is
   over, such as after the agent has handed its change in, the agent has two minutes to
   end. For work without a lease it has two hours.
+- **An agent that stops halfway**, as to report or to ask something, is told that nobody is
+  there, and goes on in the same session, once. That goes for Claude Code when it ended by
+  itself and the desk doesn't have its work yet.
 - **What an agent leaves unfinished** is somebody else's again. A task goes back on the
   desk with a note about how the agent ended. Tests to attack, a change to read and so on
   go to another agent, and this machine isn't given them again.
+- **A Mac doesn't go to sleep** by itself while this runs, as long as it is plugged in.
+  Any other machine is yours to keep awake.
 - **To stop it**, press `Ctrl-C`: it stops once the agent is through with what it is at.
   A second one stops both at once, and so does closing the terminal, unless you started
   it with `nohup`. If the command is killed, its agent is stopped within half a minute,
@@ -1524,8 +1529,9 @@ doesn't get at the address that the problem names, such as
 It says what each agent did, and [how many tokens](#what-the-work-takes) that took. The
 directory keeps that of all pieces of work in `pieces.jsonl`, and the newest ten with
 what the agent was told (`brief.md`), its clone (`repo`) and what it said (`agent.out`
-and `agent.err`). `claude --resume` in `repo` with the `session_id` that `agent.out` has
-opens the agent's session, to see what it did and to ask it why.
+and `agent.err`). If it went on after that, the same is in `again.md`, `again.out` and
+`again.err`. `claude --resume` in `repo` with the `session_id` that `agent.out` has opens
+the agent's session, to see what it did and to ask it why.
 
 **When something is wrong**, the command finds out by itself, says so, and goes on once
 it can:
@@ -1544,6 +1550,11 @@ it can:
   after an hour, and if that comes to nothing, too, the one after it in two, then in four,
   and so on up to a day. Start the command again to go on at once.
 - While the desk is away or the problem's budget is spent, it waits and asks again.
+- A change needs a branch on the problem's repository, and a pull request. So when it
+  starts, the command tries whether git could push there, which changes nothing, and
+  whether `gh` is signed in if that is on GitHub. If not, it says so and takes no changes
+  to make, but all other work. It doesn't look if you name the kinds of work with `-only`,
+  such as `-only change,read` for agents that push to a fork.
 
 So it ends by itself only once it has done what you asked for, by `-pieces` or `-tokens`,
 or over something that you have to change, such as a sign-in that has ended.
@@ -1567,7 +1578,8 @@ All of this is a strong habit and no wall. For a wall, run it in a container or 
 virtual machine, or as a user of its own, with a sign-in to GitHub that can do no more
 than push branches and open pull requests.
 
-**What it costs.** Claude Code draws on your plan if it is signed in with one, and on
+**What it costs.** Claude Code draws on your plan if it is signed in with one, so on the
+same limits as your own work with it, and on
 [usage credits](https://code.claude.com/docs/en/costs#add-usage-credits-to-your-subscription)
 after that if you have switched them on. With an API key, tokens are billed as they are
 used. The command says so when it starts. The problem's budget holds for this machine as
