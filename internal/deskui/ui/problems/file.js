@@ -53,7 +53,7 @@ function changeText(text, field) {
       if (gone) return "People lock the tests again. The rules no longer do.";
       return num ? `Nobody has to lock tests any more. The problem's rules lock them once an attack finds nothing that gets past them, or after ${n} attacked version${n === 1 ? "" : "s"} at most, whatever still does.` : "The rules for locking tests change.";
     case "branch": return gone ? "What passes no longer collects on a branch of its own: a person merges each pull request." : v ? `What passes collects on the branch ${v} by itself, and goes to the main branch in releases.` : "The branch for finished work changes.";
-    case "budget": return gone ? "The token budget is lifted: there is no limit." : num ? `The token budget becomes ${tok(n)}.` : "The token budget changes.";
+    case "budget": case "budgetPer": return budgetChange(text);
     case "maxAttempts": return num ? `A task needs a person after ${n} failed tr${n === 1 ? "y" : "ies"}.` : "The number of tries for a task changes.";
     case "maxLeases": return num ? `One person can hold ${n} task${n === 1 ? "" : "s"} at once.` : "The number of tasks one person holds at once changes.";
     case "visibility": return v === "public" ? "The problem becomes public: anyone can read it, signed in or not." : "Only the problem's members can read it.";
@@ -62,6 +62,15 @@ function changeText(text, field) {
     case "description": return "The description changes.";
     default: return `${field} changes.`;
   }
+}
+
+// budgetChange says the budget and how often it renews in one line, whichever of them
+// changes.
+function budgetChange(text) {
+  const n = Number(valueIn(text, "budget")), per = valueIn(text, "budgetPer");
+  if (!hasField(text, "budget")) return "The token budget is lifted: there is no limit.";
+  if (!(n > 0) || per && !budgetSpans[per]) return "The token budget changes.";
+  return per ? `The token budget becomes ${tok(n)} for the work in any ${spanText(per)}, so it renews by itself.` : `The token budget becomes ${tok(n)}, for all the work on it.`;
 }
 
 function fileBox() {
@@ -83,7 +92,7 @@ function fileBox() {
   return el("section", { class: "card filenews" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "The problem's file has changed" }), el("span", { class: "muted", text: "only you, its owner, see this" })),
       el("button", { class: "btn pri", type: "button", disabled: f.busy, text: f.busy ? "Applying…" : "Apply the changes", onclick: go })),
-    el("ul", {}, f.changed.map((c) => el("li", { text: changeText(f.text, c) }))),
+    el("ul", {}, f.changed.filter((c) => c !== "budgetPer" || !f.changed.includes("budget")).map((c) => el("li", { text: changeText(f.text, c) }))),
     f.error ? el("div", { class: "banner err", role: "alert", text: f.error }) : null,
     el("span", { class: "muted" }, "From ", safeLink(f.url, "problem.yaml"), ". Its members and lockers stay as they are."));
 }

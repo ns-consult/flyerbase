@@ -3109,7 +3109,9 @@ included on a public one:
   or "None counted". With a token budget, a bar
   shows what is spent, the forecast's range on top of it and the budget's
   end, and **Needs a person** opens with the problem's own `budget-low` or
-  `budget-spent` item and its fix.
+  `budget-spent` item and its fix. For a budget that renews (`budgetPer`), the bar shows
+  only what counts against it now, and once that is all of it, from when on there is
+  more. That is nobody's turn, so it isn't listed as one.
 - **Where it stands** is the newest summary from one of the problem's house
   agents, in its own words, with who wrote it and when.
 - **Agents** says where each agent is: what it works on or waits for and since

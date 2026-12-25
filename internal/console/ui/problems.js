@@ -71,6 +71,7 @@ function problemLines(p, o) {
   if (!total) return ["Open, with no items yet."];
   const busy = [c.leased && `${c.leased} being worked`, c.checking && `${c.checking} being checked`, c.open && `${c.open} ready for an agent`].filter(Boolean);
   const out = [`${doneOf(st)} of ${items(total)} done.` + (busy.length ? ` ${busy.join(", ")}.` : "")];
+  if (st.budgetPer && (st.budgetSpent || 0) >= st.budget) out.push("The token budget is spent for now, so agents get no new work until it renews.");
   if (later) out.push(`${later} wait${later === 1 ? "s" : ""} for another part to be done first.`);
   const waiting = (c["waiting-for-lock"] || 0) - later;
   if (!waiting) return out;
@@ -87,9 +88,13 @@ function problemLines(p, o) {
   return out;
 }
 
+// How far back a budget that renews counts, by its budgetPer.
+const budgetSpans = { day: "24 hours", week: "7 days", month: "30 days" };
+
 // budgetText is what a problem has spent of its budget. Work that ended without
 // a word on what it took is not work that took nothing.
 function budgetText(st) {
+  if (st.budgetPer) return `${n(st.budgetSpent)} of ${n(st.budget)} tokens in the last ${budgetSpans[st.budgetPer] || st.budgetPer}`;
   if (st.untold && !st.tokens) return `budget of ${n(st.budget)} tokens, none counted yet`;
   return `${st.untold ? "at least " : ""}${n(st.tokens)} of ${n(st.budget)} tokens`;
 }
