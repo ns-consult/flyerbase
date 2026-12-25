@@ -61,9 +61,12 @@ type runner struct {
 	agent  agentCommand
 	budget budget
 	guard  guard
+	// awake ends what keeps the machine from going to sleep, if anything does.
+	awake func()
 	// soon ends when it is to stop once its agent is through, and now when it is to stop
-	// at once.
+	// at once. toldSo is whether it said that it does the former.
 	soon, now context.Context
+	toldSo    bool
 	// skip is what the desk is to pass over, since an agent couldn't do it.
 	skip []string
 }
@@ -269,6 +272,16 @@ var unitWords = map[string]struct{ has, through string }{
 // has is what an agent has when it gets the work.
 func (u unit) has() string { return fmt.Sprintf(unitWords[u.kind].has, printable(u.task, false)) }
 
+// until says to an agent when it is through with the work, and what to do if it can't get
+// there.
+func (u unit) until() string {
+	cant := "If you can't do that, end without it, and another agent gets the work."
+	if u.lease.Task != "" {
+		cant = "If you can't do that, give the task back and say why: whoever gets it next reads that."
+	}
+	return "You are through once you have " + unitWords[u.kind].through + ". " + cant
+}
+
 // ending is what came of a piece of work.
 type ending struct {
 	// did is what the agent did if it got through with it. If not, left says how it ended,
@@ -328,6 +341,12 @@ func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 	}
 	r.says("Took %s. Its agent works in %s.", u.has(), dir)
 	why := r.mind(a, over)
+	if why == "" && r.goesOn(u, l, a) {
+		if again, err := r.startAgain(u, dir, session); err == nil {
+			r.says("The agent ended before it was through, so it goes on in the same session, once.")
+			a, why = again, r.mind(again, over)
+		}
+	}
 	atIt := r.d.now().Sub(began)
 	end = r.ended(u, l, a, why)
 	letGo()
@@ -360,8 +379,20 @@ func (r *runner) piece(o desk.WorkOut) (end ending, err error) {
 	if end.failed != nil {
 		said = r.agent.said(dir)
 	}
-	r.says("The agent %s (%s). %s%s What it said is there, in %s and %s%s.%s", end.left, inAll, end.back, r.agent.refused(dir), agentOut, agentErr, opens, said)
+	r.says("The agent %s (%s). %s%s What it said is there, in %s%s.%s", end.left, inAll, end.back, r.agent.refused(dir), strings.Join(prints(dir), " and "), opens, said)
 	return end, err
+}
+
+// goesOn says whether an agent that has ended by itself is to go on once in the same
+// session: it isn't through, and could be. As a rule it stopped to report or to ask
+// something. What it knows by then would be lost with it, and cost another agent as much
+// again.
+func (r *runner) goesOn(u unit, l logged, a *started) bool {
+	if a.err != nil || r.agent.model == "" || r.budget.spent(r.d.now(), r.spent(l)) {
+		return false
+	}
+	did, back, err := r.did(u)
+	return did == "" && back == "" && err == nil
 }
 
 // ended finds out what came of a piece of work whose agent has ended, or was stopped for
@@ -453,8 +484,9 @@ func (r *runner) mind(a *started, over <-chan string) (why string) {
 			a.stop(r.d.sleep)
 			return stopped
 		case <-soon:
-			if soon = nil; r.now.Err() == nil {
+			if soon = nil; r.now.Err() == nil && !r.toldSo {
 				r.says("This stops once the agent is through. Ctrl-C again stops it at once.")
+				r.toldSo = true
 			}
 		}
 	}
@@ -591,6 +623,9 @@ const (
 	repoDir   = "repo"      // a clone of the problem's repository
 	agentOut  = "agent.out" // what the agent printed
 	agentErr  = "agent.err"
+	againFile = "again.md" // what it is told if it is to go on, and what it printed then
+	againOut  = "again.out"
+	againErr  = "again.err"
 )
 
 // prepare fills the directory of a piece of work with all that its agent needs, which
@@ -621,11 +656,9 @@ func (r *runner) brief(u unit, o desk.WorkOut, dir, branch string) (string, erro
 	if _, err := os.Stat(files); err == nil {
 		came = "The files that came with your work are in " + files + ". "
 	}
-	cant := "If you can't do that, end without it, and another agent gets the work."
 	var lines []string
 	if u.lease.Task != "" {
 		lines = append(lines, "Your lease on the task is kept for as long as you work. Send a heartbeat only to say what you are doing.")
-		cant = "If you can't do that, give the task back and say why: whoever gets it next reads that."
 	}
 	if u.kind != desk.WorkChange {
 		lines = append(lines, "Push nothing, and open no pull request.")
@@ -636,7 +669,7 @@ func (r *runner) brief(u unit, o desk.WorkOut, dir, branch string) (string, erro
 		came + "Put whatever you need that isn't part of a change into " + dir + ", and not into the clone.",
 		"Where the text below names a tool of the desk, such as desk_release, run the command for it: flyerbase desk release.",
 	}, append(lines,
-		fmt.Sprintf("You are through once you have %s. %s", unitWords[u.kind].through, cant),
+		u.until(),
 		"Then end, and leave no program running. Never ask the desk for more work, whatever the text below says: another agent gets that, and starts as fresh as you did.")...)
 
 	title := ""

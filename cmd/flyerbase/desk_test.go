@@ -81,6 +81,8 @@ type deskWorld struct {
 	kept desk.Changes
 	// strangers has the desk take every person for an agent.
 	strangers bool
+	// awake, when set, keeps this machine from going to sleep.
+	awake func() (end func())
 	// told is what somebody said to the agent, which comes with its next call,
 	// unless that is one whose answer it says that no agent reads.
 	told []desk.Message
@@ -435,7 +437,7 @@ func (w *deskWorld) cli(stdin string, run func(*deskCLI) error) (string, string,
 	err := run(&deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
 		sleep: w.sleep, getenv: func(k string) string { return w.env[k] },
 		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
-		signals:     func() (<-chan os.Signal, func()) { return nil, func() {} }})
+		signals:     func() (<-chan os.Signal, func()) { return nil, func() {} }, self: program})
 	return out.String(), errOut.String(), err
 }
 
