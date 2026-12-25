@@ -89,6 +89,12 @@ function howEnded(a) {
 // not because the time for the task was up.
 const silent = (a) => a.outcome === "expired" && /^no heartbeat/.test(a.note || "");
 
+// stopped says that a program gave the task back for an agent that it stopped or that
+// couldn't work. That says nothing about the task, so it is no try at it.
+const stopped = (a) => a.why === "stopped";
+// numbered gives each try its number, and none to those that were stopped.
+function numbered(list) { let n = 0; return list.map((a) => [a, stopped(a) ? 0 : ++n]); }
+
 // idleBox says when tasks could be taken and nobody is on any, which a board
 // full of open tiles doesn't tell by itself. A spent budget has its own line.
 function idleBox(s) {
@@ -486,9 +492,9 @@ function attemptRow(a, n, t) {
   const no = a.rejected, [how, kind] = howEnded(a);
   const at = a.ended ? "ended " + ago(a.ended) : a.started ? "started " + ago(a.started) : "";
   return el("div", { class: "attempt o-" + kind },
-    el("div", {}, el("b", { text: `Try ${n}: ${how}` }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
+    el("div", {}, el("b", { text: n ? `Try ${n}: ${how}` : "No try: its agent was stopped or couldn't work" }), " ", el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat })),
     el("span", { class: "muted", text: [who(a), a.model, a.tokens ? tok(a.tokens) + " tokens" : "", at].filter(Boolean).join(" · ") }),
-    a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : silent(a) ? el("span", { text: "The desk stopped hearing from it, so the task went back to the others." }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
+    stopped(a) ? a.note ? el("span", { text: a.note }) : null : a.why ? el("span", { text: "Why: " + a.why.replace(/_/g, " ") + (a.note ? `, "${a.note}"` : "") }) : silent(a) ? el("span", { text: "The desk stopped hearing from it, so the task went back to the others." }) : a.note ? el("span", { text: `"${a.note}"` }) : null,
     // Which checks refused it: the desk tells whoever made the hand-in.
     (a.failed || []).map((f) => el("span", { text: `Didn't pass ${checkText[f.check] || f.check}${f.detail ? ": " + f.detail : ""}` })),
     a.patch ? el("span", {}, "Pull request: ", safeLink(a.patch, a.patch)) : a.handin ? el("span", { class: "mono", text: "Hand-in " + a.handin }) : null,
@@ -537,12 +543,12 @@ function panel(s) {
     // Who is helping: every holder now, and everyone with an attempt.
     const people = new Map();
     for (const x of s.tasks) {
-      for (const a of x.attempts || []) {
+      for (const a of (x.attempts || []).filter((w) => !stopped(w))) {
         const k = who(a); const p = people.get(k) || { seat: a.seat, tries: 0, verified: 0, now: "" };
         p.tries++; if (a.verified && (!a.rejected || a.rejected.conflictsWith || a.rejected.broke)) p.verified++; people.set(k, p);
       }
       if (x.holder) { const k = who(x.holder); const p = people.get(k) || { seat: x.holder.seat, tries: 0, verified: 0, now: "" }; p.now = x.title || x.task; people.set(k, p); }
-      for (const a of x.writes || []) { const k = who(a); if (!people.has(k)) people.set(k, { seat: a.seat, tries: 0, verified: 0, now: "" }); }
+      for (const a of (x.writes || []).filter((w) => !stopped(w))) { const k = who(a); if (!people.has(k)) people.set(k, { seat: a.seat, tries: 0, verified: 0, now: "" }); }
       if (x.writing) { const k = who(x.writing); const p = people.get(k) || { seat: x.writing.seat, tries: 0, verified: 0, now: "" }; p.now = "the tests of " + (x.title || x.task); people.set(k, p); }
     }
     return el("aside", { class: "card panel" }, el("h2", { text: "Who's helping" }),
@@ -553,9 +559,11 @@ function panel(s) {
       el("p", { class: "muted", text: "Pick a task on the map to see who holds it and every try so far." }));
   }
   const h = t.holder;
-  // What the desk counts toward maxAttempts: tries at the locked spec, and
+  // What the desk counts toward maxAttempts: tries at the locked spec, a stopped one
+  // only once there were as many as the task gets tries, none that the desk took back and
   // none that only stopped merging.
-  const tries = (t.attempts || []).filter((a) => a.specHash === t.specHash && !(a.rejected && (a.rejected.conflictsWith || a.rejected.broke))).length;
+  const own = (t.attempts || []).filter((a) => a.specHash === t.specHash && a.outcome !== "revoked" && !(a.rejected && (a.rejected.conflictsWith || a.rejected.broke)));
+  const tries = own.length - Math.min(own.filter(stopped).length, s.maxAttempts || Infinity);
   return el("aside", { class: "card panel" },
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
     el("div", { class: "chips" }, el("span", { class: "chip", text: waitsForPart(t) || forJudge(t).length ? drawnName[stateOf(t)] : forPerson(t).some((a) => a.reason === "too-big") ? reasonText["too-big"] : t.writing || (t.wants && !t.spec && t.state === "waiting-for-lock") ? drawnName[t.writing ? "writing" : "to-write"] : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
@@ -577,7 +585,7 @@ function panel(s) {
     t.agreed ? el("p", { class: "muted", text: `Two agents have agreed ${t.agreed === 1 ? "once" : t.agreed + " times"} to send its finished work back.` + (t.agreed >= 2 ? " The next objection waits for a person." : "") }) : null,
     writersBox(t),
     inParts(t) && !(t.attempts || []).length ? null : el("h3", { text: "Tries" }),
-    inParts(t) && !(t.attempts || []).length ? null : (t.attempts || []).length ? (t.attempts || []).map((a, i) => attemptRow(a, i + 1, t)) : el("p", { class: "muted", text: "No tries yet." }),
+    inParts(t) && !(t.attempts || []).length ? null : (t.attempts || []).length ? numbered(t.attempts).map(([a, n]) => attemptRow(a, n, t)) : el("p", { class: "muted", text: "No tries yet." }),
     closeBox(t),
     t.spec ? el("p", { class: "muted mono", text: "Spec " + t.spec }) : null);
 }

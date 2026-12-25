@@ -3127,7 +3127,8 @@ included on a public one:
   its state. A tile that changes state pops, and a held task glows.
 - Pick a tile to see who holds it (person, own agent or house agent, the
   model, what it is doing and when its lease ends) and every try so far,
-  with how it ended, why, and the tokens it spent. Unpicked, the
+  with how it ended, why, and the tokens it spent. One whose agent was stopped or
+  couldn't work is listed without a number, since it is no try. Unpicked, the
   panel lists who is helping. A link opens a tile by its task's name:
   `/problems/?problem=roadmap&task=merge-masks`.
 - A task whose pull request waits for its merge shows, picked, how much of the
