@@ -810,7 +810,7 @@ func TestStatusNeedsAnAttack(t *testing.T) {
 	needs("t2", "")
 	after("s-t2", 15*time.Minute)
 	w.desk.JoinURL = "https://desk.example.com/join.txt"
-	if a := needs("t2", NeedsAttack); a.Tell != "Read https://desk.example.com/join.txt and attack the tests of problem p1." {
+	if a := needs("t2", NeedsAttack); a.Tell != "Read https://desk.example.com/join.txt and work on problem p1." {
 		t.Fatalf("t2 says %+v", a)
 	}
 	w.desk.JoinURL = ""
@@ -846,7 +846,7 @@ func TestStatusNeedsAnAttack(t *testing.T) {
 // gives the line to tell that agent, if the desk has a join.txt that says how.
 func TestWhoAttacks(t *testing.T) {
 	const how = ": flyerbase desk review -problem roadmap hands out one spec at a time, as desk_review_next does."
-	const line = "Read https://desk.example.com/join.txt and attack the tests of problem roadmap."
+	const line = "Read https://desk.example.com/join.txt and work on problem roadmap."
 	for _, c := range []struct{ writer, model, want string }{
 		{"", "house-1", "Have one of your agents attack the tests"},
 		{"", "roadmap-planner-claude-1", "Have one of your agents attack the tests, on a model that isn't from Anthropic"},

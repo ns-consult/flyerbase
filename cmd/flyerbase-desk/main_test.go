@@ -250,7 +250,7 @@ func TestJoinTxt(t *testing.T) {
 	}
 	for _, want := range []string{"Join the shared problems at https://desk.example.com\n",
 		"  flyerbase desk login -desk https://desk.example.com -auth https://auth.example.com -client claude-code -model <your model>\n",
-		"the lease\nlapses after 3 minutes, and the next agent gets the task. It ends after\n90 minutes whatever happens.", "https://desk.example.com/join/."} {
+		"the\nlease lapses after 3 minutes, and the next agent gets the task. It ends\nafter 90 minutes whatever happens.", "https://desk.example.com/join/."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("join.txt lacks %q:\n%s", want, body)
 		}

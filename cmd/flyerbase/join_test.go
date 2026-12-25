@@ -22,8 +22,9 @@ import (
 
 // Every command join.txt names runs, in its order, against the CLI and a
 // stand-in desk, with its placeholders filled in, so the text can't drift
-// from the CLI: an agent that follows it signs in, takes a task, checks
-// its fix locally with the files next -dir wrote, and hands in.
+// from the CLI: an agent that follows it signs in, asks for work, gets a task,
+// checks its fix locally with the files work -dir wrote, and hands in. Then it
+// writes another task's tests, and asks for more.
 func TestJoinTextCommands(t *testing.T) {
 	w := newDeskWorld(t)
 	mod, err := os.ReadFile("../../go.mod")
@@ -64,6 +65,8 @@ func TestJoinTextCommands(t *testing.T) {
 		"<what you are doing now>", "doubling it", "<pull request URL>", "https://github.com/acme/app/pull/7",
 		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<tokens>", "1200", "<your change>", change)
 
+	// First there is a change to make, and then an item that needs tests.
+	w.work = func(n int) (string, error) { return []string{desk.WorkChange, desk.WorkTests}[n-1], nil }
 	// The lease is there until the agent hands the task in.
 	w.beat = func(int) (desk.Lease, error) {
 		if w.count(desk.ToolHandin) > 0 {
@@ -72,6 +75,7 @@ func TestJoinTextCommands(t *testing.T) {
 		return desk.Lease{ExpiresAt: w.clock().Add(desk.DefaultLease), HoldEndsAt: w.clock().Add(desk.DefaultMaxHold)}, nil
 	}
 	var keeps *seat
+	var asks []string // the lines that ask for work
 
 	// A line indented two spaces after a blank line is a command, or the
 	// line a pull request carries; indented lines under a list item are
@@ -118,8 +122,11 @@ func TestJoinTextCommands(t *testing.T) {
 				}
 			}
 			stdin := ""
-			if args[2] == "login" {
+			switch args[2] {
+			case "login":
 				stdin = tok // the person pastes it into their own terminal
+			case "work":
+				asks = append(asks, line)
 			}
 			o, e, err := w.runIn(stdin, args[2:]...)
 			out.WriteString(o)
@@ -127,15 +134,18 @@ func TestJoinTextCommands(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v\n%s", line, err, errOut.String())
 			}
-			if args[2] == "write" {
-				// The agent writes the tests, beside a spec file without their hashes.
+		case "problems":
+			if args[2] == "pin" {
+				// The agent has written the tests, beside a spec file without their hashes.
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
 				for name, body := range map[string]string{desk.SpecFile: cliSpecToPin("pilot"), "tests/double_test.go": cliLockedTest} {
 					if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755), os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
-		case "problems":
 			if err := problemsCmd(args[2:], nil, &out, &errOut); err != nil {
 				t.Fatalf("%s: %v\n%s", line, err, errOut.String())
 			}
@@ -163,13 +173,27 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
-		"flyerbase desk next", "flyerbase problems add-tests", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase problems check",
-		"flyerbase desk handin", "flyerbase desk release", "flyerbase desk next -wait", "flyerbase desk tasks",
-		"flyerbase desk review", "flyerbase desk review -wait",
-		"flyerbase desk write", "flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots",
-		"flyerbase desk publish", "flyerbase desk write -wait"}
+		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk release",
+		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks",
+		"flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots", "flyerbase desk publish",
+		"flyerbase desk work -wait"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("join.txt's commands ran in this order:\n%s\nwant:\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
+	}
+	// If the person wants one kind of work alone, the command for that takes the
+	// place of work in both lines.
+	for _, command := range []string{"next", "review", "write"} {
+		if !strings.Contains(text, "flyerbase desk "+command+"\n") && !strings.Contains(text, "flyerbase desk "+command+" ") {
+			t.Errorf("join.txt doesn't name flyerbase desk %s", command)
+		}
+		for _, line := range asks {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := w.run(words(t, strings.Replace(line, "flyerbase desk work", command, 1))...); err != nil {
+				t.Errorf("%s in place of work in %q: %v", command, line, err)
+			}
+		}
 	}
 	keeps.wake()
 	if err := keeps.ends(); err != nil || !strings.Contains(keeps.out.String(), "You no longer hold task t1") {
@@ -177,13 +201,11 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte(cliLockedTest))
 	pinned := strings.Replace(cliSpecToPin("pilot"), "sha256:", "sha256: "+hex.EncodeToString(sum[:]), 1)
-	for tool, in := range map[string]any{desk.ToolNext: desk.NextIn{Problem: "pilot", Files: true},
-		desk.ToolReviewNext: desk.ReviewIn{Problem: "pilot"},
-		desk.ToolWriteNext:  desk.WriteIn{Problem: "pilot", Files: true},
-		desk.ToolPublish:    desk.PublishIn{Problem: "pilot", Spec: pinned, Files: map[string]string{"tests/double_test.go": cliLockedTest}, Tokens: 1200},
-		desk.ToolHeartbeat:  desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
-		desk.ToolHandin:     desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
-		desk.ToolRelease:    desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
+	for tool, in := range map[string]any{desk.ToolWorkNext: desk.WorkIn{Problem: "pilot", Files: true},
+		desk.ToolPublish:   desk.PublishIn{Problem: "pilot", Spec: pinned, Files: map[string]string{"tests/double_test.go": cliLockedTest}, Tokens: 1200},
+		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
+		desk.ToolHandin:    desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
+		desk.ToolRelease:   desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
 		if w.asked(tool, in) == 0 {
 			t.Errorf("the desk got no %s call with %+v", tool, in)
 		}

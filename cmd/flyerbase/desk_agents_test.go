@@ -35,6 +35,7 @@ func TestAgentLines(t *testing.T) {
 		{does(desk.DoingWaitTask, "", ago(5), time.Time{}), "waits for a task, for 5m"},
 		{does(desk.DoingWaitItem, "", ago(5), time.Time{}), "waits for a task that needs tests, for 5m"},
 		{does(desk.DoingWaitTests, "", ago(0), now.Add(time.Hour)), "waits for tests to attack, for under a minute, until " + localTime(now.Add(time.Hour))},
+		{does(desk.DoingWaitWork, "", ago(5), time.Time{}), "waits for work, for 5m"},
 		{does("sleeping\x1b[2J", "t1", ago(5), time.Time{}), "sleeping\uFFFD[2J t1, for 5m"},
 		{did(desk.DidTakeTask, "t1", ago(20), ago(20)), "took t1 20m ago"},
 		{did(desk.DidHandIn, "t1", ago(20), ago(19)), "handed t1 in 20m ago, last here 19m ago"},
@@ -47,6 +48,7 @@ func TestAgentLines(t *testing.T) {
 		{did(desk.DidFindNoTask, "", ago(20), ago(20)), "found no task to take 20m ago"},
 		{did(desk.DidFindNoItem, "", ago(20), ago(20)), "found no task that needs tests 20m ago"},
 		{did(desk.DidFindNoTests, "", ago(20), ago(20)), "found no tests to attack 20m ago"},
+		{did(desk.DidFindNoWork, "", ago(20), ago(20)), "found nothing to do 20m ago"},
 		{did(desk.DidLook, "", ago(20), ago(20)), "looked at the board 20m ago"},
 		{did("slept", "", ago(20), ago(20)), "slept 20m ago"},
 	} {

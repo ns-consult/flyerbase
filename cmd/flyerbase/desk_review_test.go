@@ -34,19 +34,10 @@ func (w *deskWorld) reviewTools(srv *mcp.Server) {
 				return nil, desk.ReviewOut{}, err
 			}
 		}
-		files := map[string]string{"tests/square_test.go": reviewTest}
-		switch in.Problem {
-		case "drained":
+		if in.Problem == "drained" {
 			return nil, desk.ReviewOut{}, fmt.Errorf("no spec waits for a lock assistant on problem %s", in.Problem)
-		case "escape":
-			files = map[string]string{"../../escaped_test.go": reviewTest}
 		}
-		r := desk.Review{Problem: in.Problem, Task: "t2", TaskTitle: "Square", Spec: "s-t2", SpecHash: strings.Repeat("2", 64),
-			Agent: "house", WriterModel: "house-1", Family: "anthropic", Body: reviewSpec, Files: files, Waiting: 3}
-		if in.Problem == "again" {
-			r.Earlier, r.Branch = stubFakes, "beta"
-		}
-		return nil, desk.ReviewOut{Review: r, Brief: "<spec-review>\nthe spec\x1b[2J\n</spec-review>", Then: desk.ReviewThen}, nil
+		return nil, reviewOut(in.Problem), nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolAttack}, func(_ context.Context, req *mcp.CallToolRequest, in desk.AttackIn) (*mcp.CallToolResult, problems.AttackRecord, error) {
 		who := w.record(req, desk.ToolAttack, in)
@@ -61,6 +52,19 @@ func (w *deskWorld) reviewTools(srv *mcp.Server) {
 		return nil, problems.AttackRecord{ID: in.Spec + "-00ab", Problem: in.Problem, Task: "t2", Spec: in.Spec, SpecHash: strings.Repeat("2", 64),
 			Assistant: who, Person: person(who), Model: "claude-opus-5", Family: "anthropic", Body: body, Hash: hash}, nil
 	})
+}
+
+// reviewOut is what the stand-in desk gives to attack.
+func reviewOut(problem string) desk.ReviewOut {
+	r := desk.Review{Problem: problem, Task: "t2", TaskTitle: "Square", Spec: "s-t2", SpecHash: strings.Repeat("2", 64),
+		Agent: "house", WriterModel: "house-1", Family: "anthropic", Body: reviewSpec, Files: map[string]string{"tests/square_test.go": reviewTest}, Waiting: 3}
+	switch problem {
+	case "escape":
+		r.Files = map[string]string{"../../escaped_test.go": reviewTest}
+	case "again":
+		r.Earlier, r.Branch = stubFakes, "beta"
+	}
+	return desk.ReviewOut{Review: r, Brief: "<spec-review>\nthe spec\x1b[2J\n</spec-review>", Then: desk.ReviewThen}
 }
 
 func TestDeskReview(t *testing.T) {

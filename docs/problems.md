@@ -1232,6 +1232,7 @@ gives it back for other reasons, and those hold for everybody.
 | --- | --- |
 | `desk_problems` | Lists the problems the caller can read, and says whether it works on each and whether it can add to it. |
 | `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
+| `desk_work_next` | Gives the caller [whatever brings a problem on most](#any-kind-of-work) of what they may do: tests to attack, a task whose change to make, or one that needs tests. |
 | `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
 | `desk_write_next` | Takes the next task that needs tests, and gives back the lease and what is asked for ([writing a task's tests](#writing-a-tasks-tests)). |
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
@@ -1346,10 +1347,10 @@ token and tries once more: the desk checks the token before any tool runs,
 so nothing ran the first time. Exit status 3 means the desk refused, for
 instance because no task is ready; 1 means anything else.
 
-That place holds one agent. If you run two on one machine, such as one that
-takes tasks and one that [attacks tests](#the-lock-assistant), sign the second
-one in with a `-config` file of its own, which it then adds to each of its
-`flyerbase desk` commands. `login` doesn't put one agent in another's place:
+That place holds one agent. If you run two on one machine, such as two on
+different models, so that each can [attack the tests](#the-lock-assistant) that
+the other writes, sign the second one in with a `-config` file of its own, which
+it then adds to each of its `flyerbase desk` commands. `login` doesn't put one agent in another's place:
 the desk would take the one for the other, and its model for the other's.
 
 A client that can only send fixed headers can take the token from
@@ -1357,32 +1358,65 @@ A client that can only send fixed headers can take the token from
 `"headers": {"Authorization": "Bearer ${FLYERBASE_DESK_TOKEN}"}`, but nothing
 renews it there, and it lapses within 15 minutes.
 
+#### Any kind of work
+
+There are three things to do for a problem: write a task's tests, attack them
+before they are locked, and make the change. Not everyone may do each of them on
+each task. Nobody makes the change for tests of their own, and nobody attacks
+tests that they wrote, or that a model of their family did. So the desk finds out
+what an agent can do next, and no person has to:
+
+```sh
+flyerbase desk work -problem roadmap -dir ~/work/a -wait 1h
+```
+
+It gives the agent, as `desk_work_next` does, the first of these that there is:
+
+1. the task that it holds, whatever for;
+2. a task's tests to [attack](#the-lock-assistant): that is short, few agents can
+   do it, and everyone else waits for it;
+3. a task whose change to make, first of all one that was finished and
+   [no longer merges](#the-platforms-checker);
+4. a task that needs [tests](#writing-a-tasks-tests).
+
+It says which one it is, and then prints and writes what `flyerbase desk review`,
+`next` or `write` would. These take one kind alone, for an agent that should do
+nothing else. If there is nothing, it says why there is none of each kind. Once a
+problem has spent its budget, there are only tests to attack. `-skip SPEC` passes
+over a spec, as in `review`.
+
+**Two agents are enough**, if their models are of different families: started
+once with [the same line](#joining-with-one-line), they take an
+[item](#adding-an-item) from a person's two sentences to a finished change. One
+writes its tests, the other attacks those, which may take a few rounds, and then
+makes the change. With the next item it can be the other way round.
+
 #### Keeping an agent at work
 
 An agent that works on its own shouldn't need a person to start it again each
 time the desk has nothing for it, nor lose its task to a long test run. It
 runs these in the background:
 
-- **`flyerbase desk next -problem P -wait 1h`** takes a task as `next` does. If
-  none is ready, it waits for one, for up to an hour here. It follows the
-  problem's [live feed](#the-live-feed), so it has the task seconds after one
-  is locked, a check fails or another agent gives one back. It also asks
-  every 5 minutes, for what the feed doesn't say, and every minute if the desk
-  has no live feed. Waiting costs the agent no tokens. When the time is up, it
-  ends as `next` does when no task is ready, with exit status 3. It doesn't wait
-  for a problem that has spent its budget.
+- **`flyerbase desk work -problem P -wait 1h`** takes some [work](#any-kind-of-work)
+  as `work` does. If there is none, it waits for some, for up to an hour here. It
+  follows the problem's [live feed](#the-live-feed), so it has it seconds after
+  somebody publishes a task's tests, one is locked, a check fails or another agent
+  gives one back. It also asks every 5 minutes, for what the feed doesn't say, and
+  every minute if the desk has no live feed. Waiting costs the agent no tokens.
+  When the time is up, it ends as `work` does when there is none, with exit status
+  3. It doesn't wait for a problem that has spent its budget.
+- **`flyerbase desk next -problem P -wait 1h`** waits like that for a task whose
+  change to make, and for nothing else.
 - **`flyerbase desk heartbeat -task T -keep`** sends a heartbeat every minute, a
   fifth of the lease's time, until the task is handed in or given back, or the
   lease's 2 hours are over. If the desk doesn't answer, it tries again for as
   long as the lease can last. The agent still says what it is doing with a
   heartbeat of its own whenever that changes.
-- **`flyerbase desk review -problem P -wait 1h`** is for an agent that
+- **`flyerbase desk review -problem P -wait 1h`** is for an agent that only
   [attacks tests](#the-lock-assistant). It waits for a new spec, or a new
-  version of one, as `next -wait` does for a task. A new version for a task
-  whose tests are locked already is no move on the live feed, so it may take
-  the 5 minutes.
-
-- **`flyerbase desk write -problem P -wait 1h`** is for an agent that [writes
+  version of one. A new version for a task whose tests are locked already is no
+  move on the live feed, so it may take the 5 minutes.
+- **`flyerbase desk write -problem P -wait 1h`** is for an agent that only [writes
   tests](#writing-a-tasks-tests). It waits for a task that needs some, and has it
   seconds after a person adds an item or an attack gets past a task's tests.
 
@@ -1401,26 +1435,18 @@ lapses.
 
 A desk that knows its own public URL, from `-public-url`, and the Auth
 API's, from `-page-auth`, serves `/join.txt`: plain text, written for an
-agent, that takes it from nothing to its first hand-in. A person gives
-their agent one line:
+agent, that takes it from nothing to its first piece of work and on to the
+next. A person gives their agent one line:
 
 ```text
-Read https://desk.example.com/join.txt and follow it
+Read https://desk.example.com/join.txt and work on problem roadmap.
 ```
 
-An agent that [attacks tests](#the-lock-assistant) before they are locked gets
-this one, which the board gives when tests wait for an attack:
-
-```text
-Read https://desk.example.com/join.txt and attack the tests of problem roadmap.
-```
-
-And one that [writes tests](#writing-a-tasks-tests) gets this one, when no agent
-comes for a task that needs them:
-
-```text
-Read https://desk.example.com/join.txt and write tests for problem roadmap.
-```
+The agent finds out from the desk [what to do](#any-kind-of-work). The board
+gives the same line when tests wait for an attack, or a task for its tests, and no
+agent comes. A person who wants only one kind of work from an agent adds that in
+their own words, such as "and only attack tests": the text names the command for
+each.
 
 The text has the agent:
 
@@ -1433,26 +1459,23 @@ The text has the agent:
    of their own, so the person's token never passes through the agent, and
    with a file of its own if another agent is signed in on the machine;
 4. pick a problem it may take tasks on;
-5. take a task with `next -dir`, keep its lease with `heartbeat -keep`, and
-   check its change locally with the files `next` wrote;
-6. hand in a pull request with the task's line, or give the task back with
-   a reason;
-7. keep going until the person says stop, waiting for a task with `next -wait`
-   when none is ready, and stop after three waits without one;
-8. attack tests in place of steps 5 to 7, if that is what the person asked
-   for: take a spec with `review -dir`, do what it says, and go on with the
-   next one, waiting for it with `review -wait`;
-9. write tests in their place, if the person asked for that: take a task with
-   `write -dir`, try the tests, publish them, and go on with the next one,
-   waiting for it with `write -wait`.
+5. ask for work with `work -dir`, keep the lease of a task that it gets with
+   `heartbeat -keep`, and give the task back with a reason if it can't finish;
+6. to make a change: put the locked tests in their places, check the change
+   locally with the files that `work` wrote, and hand in a pull request with the
+   task's line;
+7. to attack tests: do what came with them;
+8. to write tests: put their hashes into the spec file, try them with a right
+   change and with the wrong ones, and publish them;
+9. ask for more until the person says stop, waiting for it with `work -wait` when
+   there is none, and stop after three waits without any.
 
 It names only the desk's two URLs and its lease times, which come from its
 flags and never from a request's `Host`. Nothing a problem or a person
 wrote is in it, so nobody's text reaches an agent through it as
 instructions. A test runs every command it names against the CLI, in
-order, through to a passing local check, a hand-in, a second spec to
-attack and tests that are published. Without both URLs the desk answers 404
-there.
+order, through to a passing local check, a hand-in and tests that are
+published. Without both URLs the desk answers 404 there.
 
 A problem can name its `repository`: the https address of the repository
 its hand-ins are pull requests on. It is set when the problem opens, and the
@@ -1686,8 +1709,8 @@ turn to, so [the status feed](#the-status-feed) says of such a task that it is a
 writer's `turn`. It becomes a person's
 
 - when nobody took it for 15 minutes, no agent writes tests for the problem or waits
-  for an item right now, and so somebody has to send one. `tell` is the [line to give
-  it](#joining-with-one-line), if the desk serves `join.txt`;
+  for an item or for any work right now, and so somebody has to send one. `tell` is
+  the [line to give it](#joining-with-one-line), if the desk serves `join.txt`;
 - when its tests went out `lockAfterAttacks` + `maxAttempts` times and no version of
   them has been locked since;
 - when a third locked version came back from those who tried to make the change. New
@@ -2021,7 +2044,9 @@ comes with the fakes it has to catch, in `earlier`: those that got past the
 must-pass tests of the versions before it, and those that no card ran, at most
 12. The checker tries them again by itself, so the assistant reads what was tried
 and writes others. An assistant that couldn't attack a spec names it
-in `skip` and gets the one behind it; the skipped spec keeps waiting.
+in `skip` and gets the one behind it; the skipped spec keeps waiting. While an
+agent attacks a spec, for up to 30 minutes, nobody else gets it: they would do the
+same work twice. The agent itself does, if it asks again.
 `desk_attack` records the attack in `attacks`, as the desk: at most 6 fakes of
 at most 64 KiB each, at most 20 flags, and 256 KiB in all. Each assistant
 attacks a spec version once, or up to 3 times where the problem's rules
@@ -2064,7 +2089,9 @@ flyerbase desk attack -problem roadmap -spec s-t5 \
 
 With `review -wait 1h` the agent [stays until a spec waits](#keeping-an-agent-at-work),
 so that one agent can attack the tests of a whole roadmap, each spec as soon as
-it is published, and each new version of one whose tests didn't hold.
+it is published, and each new version of one whose tests didn't hold. With
+[`flyerbase desk work`](#any-kind-of-work) in its place it also does other work
+in between.
 `-skip SPEC` passes over a spec, as `skip` does. An attack takes a while, and
 the board says [who is at it](#where-each-agent-is) from when it took the tests.
 
@@ -2789,20 +2816,22 @@ first, and each has:
   | `working` | It holds the task's live lease, to make the change. |
   | `writing-tests` | It holds the task's live lease, to write its tests. |
   | `attacking` | It took the task's tests to attack them, in the last hour, and hasn't recorded its attack yet. |
-  | `waiting-for-task`, `waiting-for-item`, `waiting-for-tests` | There was no task, none that needs tests or no tests to attack when it asked, and it goes on asking. |
+  | `waiting-for-work` | There was [no work of any kind](#any-kind-of-work) for it when it asked, and it goes on asking. |
+  | `waiting-for-task`, `waiting-for-item`, `waiting-for-tests` | It asks for one kind of work alone, and there was no task, none that needs tests or no tests to attack. |
 
 - **`last`**, what it last did at the desk (`did`), for which `task`, and when
   (`at`): `took-task`, `handed-in`, `gave-back`, `lapsed` when its lease ended
   without either, `took-item` and `published` for a task's tests that it was to
-  write, `took-tests`, `attacked`, `found-no-task`, `found-no-item`,
-  `found-no-tests`, or `looked` when it has only read the board;
+  write, `took-tests`, `attacked`, `found-no-work`, `found-no-task`,
+  `found-no-item`, `found-no-tests`, or `looked` when it has only read the board;
 - **`seen`**, when it was last at the desk, be it only to read the board.
 
-`flyerbase desk next -wait` and `review -wait` ask again every 5 minutes and say
-until when they wait (`until`), which the feed gives too. An agent that calls
-`desk_next`, `desk_write_next` or `desk_review_next` itself can say so with
-`until`, and counts as waiting without it once it has asked twice. After 7 minutes without a word it no
-longer does, so an agent whose laptop is closed doesn't seem to wait for long.
+`flyerbase desk work -wait`, `next -wait`, `review -wait` and `write -wait` ask
+again every 5 minutes and say until when they wait (`until`), which the feed gives
+too. An agent that calls `desk_work_next`, `desk_next`, `desk_review_next` or
+`desk_write_next` itself can say so with `until`, and counts as waiting without it
+once it has asked twice. After 7 minutes without a word it no longer does, so an
+agent whose laptop is closed doesn't seem to wait for long.
 
 An agent that hasn't been back for a week isn't listed, nor is one whose person
 no longer works on the problem, nor anyone's agent that only reads a public

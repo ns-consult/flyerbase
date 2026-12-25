@@ -466,7 +466,7 @@ func TestAttackAgain(t *testing.T) {
 	w.clock = w.logged("cards/" + card).Add(AttackWithin)
 	w.desk.JoinURL = "https://desk.example/join.txt"
 	ts, _ := w.auto("a1")
-	if len(ts.Attention) != 1 || ts.Attention[0].Reason != NeedsAttack || ts.Attention[0].Tell != "Read https://desk.example/join.txt and attack the tests of problem auto." ||
+	if len(ts.Attention) != 1 || ts.Attention[0].Reason != NeedsAttack || ts.Attention[0].Tell != "Read https://desk.example/join.txt and work on problem auto." ||
 		ts.Attention[0].Detail != "The attack on its newest spec, one, doesn't count for the problem's rules: it takes 3 new fakes that run, and only 1 of its did." ||
 		!strings.HasPrefix(ts.Attention[0].Fix, "Have one of your agents attack the tests, on a model that isn't from Anthropic.") {
 		t.Fatalf("a1 needs %+v", ts.Attention)
@@ -484,6 +484,8 @@ func TestAttackAgain(t *testing.T) {
 	if err != nil || second.ID != first.ID+"-2" {
 		t.Fatalf("the second attack: %+v, %v", second, err)
 	}
+	// The endpoint notes it, so that others may have the tests again.
+	w.desk.Visited(ctx, codex.caller(), "auto", Visit{Did: DidAttack, Task: "a1", Spec: "one"})
 	w.waitFor(w.desk.Data, "attacks", "spec", "one", 2)
 	w.checked("a1", "one", map[string]string{"b": "untested", "c": "untested", "e": "untested"})
 	if _, e := w.auto("a1"); e.Rules != RulesAttack || e.Attacks != 2 {

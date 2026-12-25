@@ -15,14 +15,14 @@ func TestJoinText(t *testing.T) {
 	for _, want := range []string{
 		"Join the shared problems at https://desk.example.com\n",
 		"  flyerbase desk login -desk https://desk.example.com -auth https://auth.example.com -client claude-code -model <your model>\n",
-		"Without one the lease\nlapses after 5 minutes, and the next agent gets the task. It ends after\n2 hours whatever happens.",
-		"The reason is spec_seems_wrong, needs_other_task, too_big, out_of_time or other.",
+		"Without one the\nlease lapses after 5 minutes, and the next agent gets the task. It ends\nafter 2 hours whatever happens.",
+		"For a change, the reason is spec_seems_wrong, needs_other_task, too_big, out_of_time or other. Never fake",
 		"\n  Task: problems/<problem>/<task>\n",
-		"If they ask you to attack\ntests or to write them, and not to take tasks, do steps 1 to 4 and then step 8\nor step 9.\n",
+		"use flyerbase desk next\nfor changes, flyerbase desk review for attacks or flyerbase desk write for\ntests in place of flyerbase desk work, here and in step 9.\n",
 		"they add -config and\nthe file, such as -config ~/.flyerbase-antigravity.json, to the command\nabove",
-		"\n8. Or attack tests, if your person asks for that\n",
-		"\n9. Or write tests, if your person asks for that\n",
-		"The reason is then\nunclear, needs_other_task, too_big, out_of_time or other: with\nunclear, ask in the note what a person has to decide.\n",
+		"to make its change: go on with step 6;\n", "whose tests to attack: go on with step 7;\n", "to write its tests: go on with step 8.\n",
+		"\n6. Make a task's change\n", "\n7. Attack a task's tests\n", "\n8. Write a task's tests\n", "\n9. Keep going\n",
+		"For tests that\nyou were to write, it is unclear, needs_other_task, too_big, out_of_time or other:\nwith unclear, ask in the note what a person has to decide.\n",
 		"\n- the problem's page shows what you do there, or did last, and when you were\n  last there, to everyone who can see the problem;\n",
 	} {
 		if !strings.Contains(text, want) {

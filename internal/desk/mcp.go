@@ -139,6 +139,9 @@ const (
 	ToolPublish   = "desk_publish"
 	// The tool that takes a task off the desk again.
 	ToolClose = "desk_close"
+	// The tool that hands out any kind of work: tests to attack, a change to
+	// make or tests to write.
+	ToolWorkNext = "desk_work_next"
 )
 
 // ProblemIn names a problem.
@@ -348,6 +351,7 @@ func (s *Server) instructions(people bool) string {
 4. Hand in with a pull request whose body has the line Task: problems/<problem>/<task>, then call desk_handin with its URL. The person who merges it reads first where new code compares with a fixed value, does what few fixes need, such as starting a program, or is run by no test: say in the pull request why each is right. A check takes a few minutes. desk_status says how your hand-in did and which checks it failed, and so does the brief when you take the task again.
 5. If you can't finish, call desk_release with why and a note for whoever takes the task next.`, s.Desk.lease(), s.Desk.maxHold())
 	if !people {
+		text += "\nThere is more to do than changes. desk_work_next gives you whatever brings a problem on most of what you may do: a task whose change to make, tests to attack or an item that needs tests. It says which, and how to go about it. When there is none, flyerbase desk work -problem PROBLEM -wait 1h waits for some in a terminal."
 		text += "\nAn item that a person added needs tests before anyone can make its change: desk_write_next gives you one, or tests that need another version, and says how to go about it. desk_publish puts them on the desk. Somebody else attacks them and makes the change."
 		text += "\nA lock assistant attacks specs before they are locked: desk_review_next gives it a spec and how to attack it, and desk_attack records its fakes and flags."
 		text += "\nA house agent that leads a problem says where it stands with desk_summary, for everyone who reads the problem."
@@ -401,6 +405,12 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			}
 			s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidLook})
 			return nil, out, nil
+		})
+	mcp.AddTool(srv, &mcp.Tool{Name: ToolWorkNext,
+		Description: "Take whatever brings a problem on most of what you may do, and find out which kind of work it is: a task's tests to attack before they are locked, a task whose change to make, or a task that needs tests. You get what desk_review_next, desk_next or desk_write_next would give you, and what to do with it. If you already have a task, you get that one back. When you are through, ask again."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in WorkIn) (*mcp.CallToolResult, WorkOut, error) {
+			out, err := s.workNext(ctx, req, in)
+			return nil, out, err
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: ToolNext,
 		Description: "Take a task of a problem: you get a lease on it and its brief. If you already hold one, you get that one back. You don't get a task whose tests you wrote, or an agent of your person's, unless your person owns the problem and it was another of their agents."},
@@ -493,15 +503,11 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				if err != nil {
 					return nil, ReviewOut{}, err
 				}
-				r, err := s.Desk.ReviewNext(ctx, s.as(req), a, in.Problem, in.Skip...)
-				if err != nil {
-					if errors.Is(err, ErrNoReview) {
-						s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidFindNoTests, Until: in.Until})
-					}
-					return nil, ReviewOut{}, err
+				out, err := s.giveTests(ctx, req, a, in.Problem, in.Skip)
+				if errors.Is(err, ErrNoReview) {
+					s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidFindNoTests, Until: in.Until})
 				}
-				s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidTakeTests, Task: r.Task, Spec: r.Spec})
-				return nil, ReviewOut{Review: r, Brief: r.Render(), Then: ReviewThen}, nil
+				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolAttack,
 			Description: "As a lock assistant, record your attack on a spec: the fakes that try to game its tests, the tests you flag, each with a one-line fix, and your rating of the risk. The checker runs your fakes, and the card that the lock goes by carries your flags."},
@@ -786,12 +792,24 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, in NextIn) 
 	if err != nil {
 		return NextOut{}, err
 	}
-	problemID := in.Problem
+	out, err := s.giveTask(ctx, req, c, in.Problem, in.Files)
+	if noneNow(err) {
+		s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidFindNoTask, Until: in.Until})
+	}
+	return out, err
+}
+
+// noneNow says that the desk has nothing of a kind for a caller now, whom it
+// would give some otherwise.
+func noneNow(err error) bool {
+	return errors.Is(err, ErrNoReview) || errors.Is(err, ErrNoTask) || errors.Is(err, ErrNoItem) || errors.Is(err, ErrAtLimit) || errors.Is(err, ErrOverBudget)
+}
+
+// giveTask gives the caller a task to make its change: a lease on it, its brief
+// and, if they ask for them, its files.
+func (s *Server) giveTask(ctx context.Context, req *mcp.CallToolRequest, c Caller, problemID string, files bool) (NextOut, error) {
 	l, err := s.Desk.Next(ctx, c, problemID)
 	if err != nil {
-		if errors.Is(err, ErrNoTask) || errors.Is(err, ErrAtLimit) || errors.Is(err, ErrOverBudget) {
-			s.Desk.Visited(ctx, c, problemID, Visit{Did: DidFindNoTask, Until: in.Until})
-		}
 		return NextOut{}, err
 	}
 	s.Desk.Visited(ctx, c, problemID, Visit{Did: DidTakeTask, Task: l.Task})
@@ -817,10 +835,20 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, in NextIn) 
 	then := fmt.Sprintf("%sCall desk_heartbeat every minute or two while you work. Hand in with a pull request%s whose body has the line Task: problems/%s/%s, then call desk_handin with its URL. If you can't finish, call desk_release.",
 		from, on, problemID, l.Task)
 	out := NextOut{Lease: l, Brief: b.Render(), Then: then, Branch: b.Branch}
-	if in.Files {
+	if files {
 		out.Files = b.SpecFiles()
 	}
 	return out, nil
+}
+
+// giveTests gives a lock assistant a task's tests to attack.
+func (s *Server) giveTests(ctx context.Context, req *mcp.CallToolRequest, a Assistant, problemID string, skip []string) (ReviewOut, error) {
+	r, err := s.Desk.ReviewNext(ctx, s.as(req), a, problemID, skip...)
+	if err != nil {
+		return ReviewOut{}, err
+	}
+	s.Desk.Visited(ctx, a.caller(), problemID, Visit{Did: DidTakeTests, Task: r.Task, Spec: r.Spec})
+	return ReviewOut{Review: r, Brief: r.Render(), Then: ReviewThen}, nil
 }
 
 // writeNext gives the caller a task to write its tests, as next gives one to
@@ -830,20 +858,27 @@ func (s *Server) writeNext(ctx context.Context, req *mcp.CallToolRequest, in Wri
 	if err != nil {
 		return WriteOut{}, err
 	}
-	l, err := s.Desk.WriteNext(ctx, c, in.Problem)
+	out, err := s.giveItem(ctx, req, c, in.Problem, in.Files)
+	if noneNow(err) {
+		s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidFindNoItem, Until: in.Until})
+	}
+	return out, err
+}
+
+// giveItem gives the caller a task that needs tests: a lease on it, what is
+// asked for and, if they ask for them, the files to start from.
+func (s *Server) giveItem(ctx context.Context, req *mcp.CallToolRequest, c Caller, problemID string, files bool) (WriteOut, error) {
+	l, err := s.Desk.WriteNext(ctx, c, problemID)
 	if err != nil {
-		if errors.Is(err, ErrNoItem) || errors.Is(err, ErrAtLimit) || errors.Is(err, ErrOverBudget) {
-			s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidFindNoItem, Until: in.Until})
-		}
 		return WriteOut{}, err
 	}
-	s.Desk.Visited(ctx, c, in.Problem, Visit{Did: DidTakeItem, Task: l.Task})
-	b, err := s.Desk.WriterBrief(ctx, s.as(req), in.Problem, l.Task)
+	s.Desk.Visited(ctx, c, problemID, Visit{Did: DidTakeItem, Task: l.Task})
+	b, err := s.Desk.WriterBrief(ctx, s.as(req), problemID, l.Task)
 	if err != nil {
 		return WriteOut{}, s.takeBack(ctx, c, l, WhyOther, err)
 	}
 	out := WriteOut{Lease: l, Brief: b.Render(), Then: WriteThen, Branch: b.Branch}
-	if in.Files {
+	if files {
 		out.Files, out.Fakes = b.SpecFiles(), b.ToCatch
 	}
 	return out, nil

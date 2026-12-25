@@ -28,6 +28,7 @@ const (
 	DoingWaitTask  = "waiting-for-task"  // it keeps asking for a task
 	DoingWaitItem  = "waiting-for-item"  // it keeps asking for a task that needs tests
 	DoingWaitTests = "waiting-for-tests" // it keeps asking for tests to attack
+	DoingWaitWork  = "waiting-for-work"  // it keeps asking for any of these
 )
 
 // What an agent last did at the desk.
@@ -43,17 +44,22 @@ const (
 	DidFindNoTask  = "found-no-task"
 	DidFindNoItem  = "found-no-item"
 	DidFindNoTests = "found-no-tests"
-	DidLook        = "looked" // it read the board
+	DidFindNoWork  = "found-no-work" // of any kind
+	DidLook        = "looked"        // it read the board
 )
 
 const (
 	// QuietWait is how long after it last asked an agent still counts as
-	// waiting: flyerbase desk next, write and review ask again within 5 minutes.
+	// waiting: flyerbase desk work, next, write and review ask again within 5
+	// minutes.
 	QuietWait = 7 * time.Minute
 	// QuietAttack is how long an agent counts as attacking the tests it took.
 	// It works on its own machine meanwhile, and says nothing until it has
 	// recorded its attack.
 	QuietAttack = time.Hour
+	// attackTurn is how long the desk gives nobody else the tests that an agent
+	// took to attack.
+	attackTurn = 30 * time.Minute
 	// AgentGone is how long the status feed names an agent that hasn't been
 	// back.
 	AgentGone = 7 * 24 * time.Hour
@@ -262,6 +268,8 @@ func (p presence) doing(now time.Time) string {
 		return DoingWaitItem
 	case p.Did == DidFindNoTests && waits:
 		return DoingWaitTests
+	case p.Did == DidFindNoWork && waits:
+		return DoingWaitWork
 	}
 	return ""
 }
@@ -278,15 +286,32 @@ func attackers(ps []presence, now time.Time) map[string][]presence {
 	return out
 }
 
-// awaiting are the agents that wait at now for a task that needs tests.
-func awaiting(ps []presence, now time.Time) []seat {
+// awaiting are the agents that wait at now for a task of the problem that needs
+// tests, or for any kind of work if they may write tests.
+func (p problem) awaiting(ps []presence, now time.Time) []seat {
 	var out []seat
-	for _, p := range ps {
-		if p.doing(now) == DoingWaitItem {
-			out = append(out, seat{p.holder, p.agent})
+	for _, a := range ps {
+		switch a.doing(now) {
+		case DoingWaitItem:
+		case DoingWaitWork:
+			if p.writes(a.caller()) != nil {
+				continue
+			}
+		default:
+			continue
 		}
+		out = append(out, seat{a.holder, a.agent})
 	}
 	return out
+}
+
+// caller is the agent as someone who asks the desk for something.
+func (p presence) caller() Caller {
+	c := Caller{Agent: p.agent, Model: p.model}
+	if !strings.HasPrefix(p.holder, "agent:") {
+		c.Person = p.holder
+	}
+	return c
 }
 
 // presences are what the desk noted of a problem's agents. One that works on
@@ -299,11 +324,7 @@ func (d *Desk) presences(ctx context.Context, p problem) ([]presence, error) {
 	var out []presence
 	for _, doc := range docs {
 		a := presenceOf(doc)
-		c := Caller{Agent: a.agent}
-		if !strings.HasPrefix(a.holder, "agent:") {
-			c.Person = a.holder
-		}
-		if p.works(c) {
+		if p.works(a.caller()) {
 			out = append(out, a)
 		}
 	}
