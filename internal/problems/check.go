@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -962,6 +963,21 @@ func (c Checker) goEnv(ctx context.Context, dir string) (goEnvVars, error) {
 	return g, nil
 }
 
+// NoGoTelemetry turns Go's telemetry off for commands whose home directory is
+// home. In a new home, the first go command otherwise starts a process that can
+// outlive it and put the home back after whoever made it removed it. No
+// variable turns that off, only a file where Go keeps its settings.
+func NoGoTelemetry(home string) error {
+	dir := filepath.Join(home, ".config", "go", "telemetry")
+	if runtime.GOOS == "darwin" {
+		dir = filepath.Join(home, "Library", "Application Support", "go", "telemetry")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "mode"), []byte("off"), 0o600)
+}
+
 // testEnv is the environment tests run in: nothing from the caller's
 // environment but the path, the locale and the C compilers, so no token or
 // key reaches code the hand-in brought. Modules come only from the local
@@ -972,6 +988,9 @@ func (c Checker) testEnv(g goEnvVars, tmp string) ([]string, error) {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
+	}
+	if err := NoGoTelemetry(home); err != nil {
+		return nil, err
 	}
 	env := []string{
 		"HOME=" + home, "TMPDIR=" + tmpdir,

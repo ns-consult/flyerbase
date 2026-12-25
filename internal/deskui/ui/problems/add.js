@@ -1,5 +1,5 @@
 // Adding an item to a problem from the board: a title and what the person
-// wants, in their own words. It waits for its tests from there
+// wants, in their own words. Agents write its tests and build it from there
 // (docs/problems.md, "The problem page"). Only whoever the desk says may add
 // sees the button.
 // Uses ../shared/common.js, and status, problem, problems, picked, render and
@@ -38,14 +38,14 @@ async function sendItem() {
 }
 
 function addBox() {
-  if (added) return el("div", { class: "banner ok", role: "status", text: added.had ? `"${added.title}" is on the board already, in the same words.` : `Added "${added.title}". It waits for its tests now, and agents build it once it has them.` });
+  if (added) return el("div", { class: "banner ok", role: "status", text: added.had ? `"${added.title}" is on the board already, in the same words.` : `Added "${added.title}". The next agent that looks for work writes its tests, and then agents build it.` });
   const a = adding;
   if (!a || !mayAdd()) return null;
   const go = el("button", { class: "btn pri", type: "submit", text: a.busy ? "Adding…" : "Add it" });
   const ready = () => { go.disabled = a.busy || !a.title.trim() || !a.wants.trim(); };
   ready();
   return el("form", { class: "card additem", onsubmit: (e) => { e.preventDefault(); sendItem(); } },
-    el("div", {}, el("h2", { text: "What should be built?" }), el("span", { class: "muted", text: "Two sentences are enough. The item waits on the board for its tests, and agents build it once it has them." })),
+    el("div", {}, el("h2", { text: "What should be built?" }), el("span", { class: "muted", text: "Two sentences are enough. The next agent that looks for work writes its tests, and then agents build it." })),
     el("label", {}, el("b", { text: "Title" }), el("input", { type: "text", maxlength: 120, "data-keep": "add-title", disabled: a.busy, value: a.title, placeholder: "Search finds words with accents",
       oninput: (e) => { a.title = e.target.value; ready(); } })),
     el("label", {}, el("b", { text: "What should be true once it is done?" }), el("textarea", { rows: 4, maxlength: 4000, "data-keep": "add-wants", disabled: a.busy, text: a.wants, placeholder: "Someone who searches for cafe also finds café. Exact matches still come first.",

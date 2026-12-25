@@ -28,7 +28,7 @@ const states = [
 ];
 const stateName = Object.fromEntries(states);
 const reasonText = {
-  "no-spec": "It waits for its tests", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
+  "no-spec": "It waits for an agent to write its tests", "attack-waiting": "Tests wait for an attack", "lock-waiting": "Tests wait for a lock",
   "spec-seems-wrong": "The spec seems wrong", "too-big": "Too big for one task", "needs-other-task": "Needs another task first",
   "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
@@ -92,7 +92,7 @@ const silent = (a) => a.outcome === "expired" && /^no heartbeat/.test(a.note || 
 function idleBox(s) {
   const c = s.counts || {};
   if (!c.open || c.leased || c.checking || (s.attention || []).some((a) => a.reason === "budget-spent")) return null;
-  if (agentsNow(s).some((a) => a.doing === "working" || a.doing === "waiting-for-task")) return null;
+  if (agentsNow(s).some((a) => a.doing === "working" || a.doing === "waiting-for-task" || a.doing === "waiting-for-work")) return null;
   const free = s.tasks.filter((t) => t.state === "open" && !forPerson(t).length && !forWriter(t).length);
   if (!free.length) return null;
   // Whoever went quiet last may only need its connection back.
@@ -542,7 +542,7 @@ function panel(s) {
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
-    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.turn === "writer" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null)),
+    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.turn === "writer" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
     wantsNote(t),
     gapNote(t),

@@ -132,7 +132,7 @@ function problemNeeds(p, o) {
   // Items that need the same thing share one entry.
   const same = new Map();
   for (const t of p.status.tasks || []) {
-    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.turn !== "writer" && (x.reason !== "question" || !asks.some((q) => q.id === x.note)));
+    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.turn !== "writer" && !asks.some((q) => q.id === x.note));
     if (!a || (a.reason === "attack-waiting" && w.assistantDown)) continue;
     const key = a.reason + "\n" + (a.fix || "");
     same.set(key, [...(same.get(key) || []), { t, a }]);

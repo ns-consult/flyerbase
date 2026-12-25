@@ -44,7 +44,7 @@ function taskTitle(s, id) { const t = s.tasks.find((x) => x.task === id); return
 
 const didText = {
   "took-task": "took", "handed-in": "handed in", "gave-back": "gave back", "took-tests": "took the tests of", attacked: "attacked the tests of",
-  lapsed: "ran out of time on", "found-no-task": "found no task to do", "found-no-tests": "found no tests to attack", "found-no-item": "found no item to write tests for", looked: "read the board",
+  lapsed: "ran out of time on", "found-no-task": "found no task to do", "found-no-tests": "found no tests to attack", "found-no-work": "found nothing to do", "found-no-item": "found no item to write tests for", looked: "read the board",
   "took-item": "started on the tests of", published: "wrote the tests of",
 };
 
@@ -54,7 +54,7 @@ function whereItIs(s, a) {
   const now = {
     working: `is working on ${on || "a task"}${since}`, attacking: `is attacking the tests of ${on || "a task"}${since}`,
     "writing-tests": `is writing the tests of ${on || "an item"}${since}`,
-    "waiting-for-task": `is waiting for a task${since}`, "waiting-for-item": `is waiting for an item to write tests for${since}`, "waiting-for-tests": `is waiting for tests to attack${since}`,
+    "waiting-for-task": `is waiting for a task${since}`, "waiting-for-work": `is waiting for work${since}`, "waiting-for-item": `is waiting for an item to write tests for${since}`, "waiting-for-tests": `is waiting for tests to attack${since}`,
   }[a.doing];
   if (now) return now + (a.until && a.doing.startsWith("waiting") ? `, until ${clock(a.until)}` : "") + ".";
   const l = a.last, did = l && didText[l.did];
@@ -68,9 +68,28 @@ function canSay() {
   return tools.has("desk_say") && !!p && !!p.works;
 }
 
+// mayTell says whether the reader may answer holder's agent or write to it: the
+// problem's owner may, and the person whom the agent works for.
+function mayTell(holder) {
+  const p = problems.find((x) => x.id === problem);
+  return canSay() && (!!p.canAdd || (!!holder && holder === viewer()));
+}
+
+// closeAsk closes a question without an answer.
+async function closeAsk(s, n) {
+  const d = draftOf("answer-" + n.id);
+  d.busy = true; d.error = ""; render();
+  try {
+    await call("desk_say", { problem: s.problem, closes: n.id });
+    drafts.delete("answer-" + n.id);
+    await reload();
+  } catch (e) { d.error = e.message; d.busy = false; }
+  render();
+}
+
 // sayBox is a text box and its button. key keeps what is typed, and args are
 // what desk_say takes besides the text.
-function sayBox(s, key, label, button, args) {
+function sayBox(s, key, label, button, args, extra) {
   const d = draftOf(key);
   const go = el("button", { class: "btn pri", type: "button", text: d.busy ? "Sending…" : button, onclick: async () => {
     d.busy = true; d.error = ""; render();
@@ -86,7 +105,7 @@ function sayBox(s, key, label, button, args) {
   return el("div", { class: "refuse" },
     el("textarea", { rows: 2, maxlength: 1000, "aria-label": label, placeholder: label, "data-keep": "say-" + key, disabled: d.busy, text: d.text, oninput: (e) => { d.text = e.target.value; ready(); } }),
     d.error ? el("div", { class: "banner err", role: "alert", text: d.error }) : null,
-    el("div", { class: "chips" }, go, s.visibility === "public" ? el("span", { class: "muted", text: "Anyone can read what you write here." }) : null));
+    el("div", { class: "chips" }, go, extra, s.visibility === "public" ? el("span", { class: "muted", text: "Anyone can read what you write here." }) : null));
 }
 
 const openQuestions = (s) => (s.notes || []).filter((n) => n.question && !n.answered);
@@ -97,15 +116,15 @@ function questionBox(s, n) {
   return el("div", { class: "question", id: "q-" + n.id },
     el("div", {}, el("b", { text: `${begin(writer(n))} asks` }), el("span", { class: "muted", text: `${n.task ? " about " + taskTitle(s, n.task) : ""} · ${ago(n.at)}` })),
     el("div", { class: "said", text: n.text }),
-    canSay() ? sayBox(s, "answer-" + n.id, "Your answer", "Send answer", { answers: n.id, ...(n.task ? { task: n.task } : {}) })
-      : el("span", { class: "muted", text: "Someone who works on this problem can answer it here." }));
+    mayTell(n.holder) ? sayBox(s, "answer-" + n.id, "Your answer", "Send answer", { answers: n.id, ...(n.task ? { task: n.task } : {}) },
+      el("button", { class: "btn", type: "button", disabled: draftOf("answer-" + n.id).busy, text: "Close without an answer", onclick: () => closeAsk(s, n) }))
+      : el("span", { class: "muted", text: "The problem's owner can answer it here, and so can the person whom the agent works for." }));
 }
 
-// noteRow is one note of a conversation. What someone wrote to an agent says
+// noteRow is one note of a conversation. What someone wrote to an agent (to) says
 // whether it got there.
-function noteRow(s, n, a) {
-  const to = n.to || n.answers;
-  const got = !to ? "" : n.read ? ` · read ${ago(n.read)}` : a.doing ? " · on its way" : " · it reads this when it next starts";
+function noteRow(s, n) {
+  const got = !n.to ? "" : n.read ? ` · read ${ago(n.read)}` : " · not read yet";
   return el("div", { class: "note" },
     el("span", { class: "muted", text: `${begin(writer(n))}${n.question ? " asked" : ""}${n.task ? ` · ${taskTitle(s, n.task)}` : ""} · ${ago(n.at)}${got}` }),
     el("div", { class: "said", text: n.text }));
@@ -126,27 +145,47 @@ function agentRow(s, a, tell) {
     el("div", { class: "agenthead" }, el("span", { class: "dot " + (busy ? "s-verified on" : "s-waiting-for-lock"), "aria-hidden": "true" }),
       el("div", {}, el("b", { text: begin(who(a)) }), " ", whereItIs(s, a), " ",
         el("span", { class: "seat " + a.seat, text: seatName[a.seat] || a.seat }), a.model ? el("span", { class: "muted", text: " " + a.model }) : null),
-      canSay() && a.seat !== "person" ? el("button", { class: "btn", type: "button", "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Write to it", onclick: () => { d.open = !d.open; render(); } }) : null),
+      mayTell(a.holder) && a.seat !== "person" ? el("button", { class: "btn", type: "button", "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Write to it", onclick: () => { d.open = !d.open; render(); } }) : null),
     !a.doing && a.seat === "own" && a.holder === viewer() && tell ? el("div", { class: "muted" }, "To start it again, tell it:", tellLine(tell)) : null,
     all.length > notes.length || open && all.length > LAST_NOTES ? el("div", {}, el("button", { type: "button", class: "link", text: open ? "Show the latest only" : `Show all ${all.length} messages`,
       onclick: () => { if (open) allNotes.delete(id); else allNotes.add(id); render(); } })) : null,
-    notes.map((n) => noteRow(s, n, a)),
+    notes.map((n) => noteRow(s, n)),
     d.open ? sayBox(s, "to-" + id, `Write to ${who(a)}`, "Send", { to: id }) : null);
+}
+
+// boardNotes are the notes for everyone that no agent's row shows, such as a
+// person's.
+function boardNotes(s, list) {
+  const shown = new Set(list.flatMap((a) => talk(s, a)).concat(openQuestions(s)).map((n) => n.id));
+  return (s.notes || []).filter((n) => !shown.has(n.id)).slice().sort((x, y) => new Date(x.at) - new Date(y.at));
+}
+
+function boardBox(s, list) {
+  const all = boardNotes(s, list), open = allNotes.has("board"), d = draftOf("board");
+  if (!all.length && !canSay()) return null;
+  return el("div", { class: "agentrow" },
+    el("div", { class: "cardhead" }, el("b", { text: "Notes for everyone" }),
+      canSay() ? el("button", { class: "btn", type: "button", "aria-expanded": d.open ? "true" : "false", text: d.open ? "Close" : "Leave a note", onclick: () => { d.open = !d.open; render(); } }) : null),
+    all.length > LAST_NOTES ? el("div", {}, el("button", { type: "button", class: "link", text: open ? "Show the latest only" : `Show all ${all.length} notes`,
+      onclick: () => { if (open) allNotes.delete("board"); else allNotes.add("board"); render(); } })) : null,
+    (open ? all : all.slice(-LAST_NOTES)).map((n) => noteRow(s, n)),
+    d.open ? sayBox(s, "board", "A note for everyone who works on this", "Leave it", {}) : null);
 }
 
 // agentsBox is the whole strip: open questions first, then every agent. A
 // desk that doesn't say where agents are shows none.
 function agentsBox(s) {
   const list = agentsNow(s), asks = openQuestions(s);
-  if (!list.length && !asks.length) return null;
+  if (!list.length && !asks.length && !boardNotes(s, list).length) return null;
   const tell = s.tasks.flatMap((t) => t.attention || []).map((a) => a.tell).find(Boolean);
   return el("section", { class: "card agents" },
     el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: "Agents" }), el("span", { class: "muted", text: "where each one is, and what it asks" }))),
-    asks.map((n) => questionBox(s, n)), list.map((a) => agentRow(s, a, tell)));
+    asks.map((n) => questionBox(s, n)), list.map((a) => agentRow(s, a, tell)), boardBox(s, list));
 }
 
-// asked says whether an attention is a question that the strip shows.
-function asked(s, a) { return a.reason === "question" && openQuestions(s).some((n) => n.id === a.note); }
+// asked says whether an attention is a question that the strip shows, with its
+// answer box.
+function asked(s, a) { return !!a.note && openQuestions(s).some((n) => n.id === a.note); }
 
 // showAsked scrolls to the question in the page's address, once.
 let shownAsked = false;

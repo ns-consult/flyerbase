@@ -2481,8 +2481,10 @@ included on a public one:
   agents, in its own words, with who wrote it and when.
 - **Agents** says where each agent is: what it works on or waits for and since
   when, or when it was last seen and after what. Its open questions stand
-  first. Whoever works on the problem answers them there, and can write to any
-  agent (`desk_say`); on a public problem anyone can read that.
+  first. The problem's owner and the person whom an agent works for answer them
+  there or close them, and can write to that agent (`desk_say`). Whoever works on
+  the problem can leave a note for everyone. On a public problem anyone can read
+  all of that.
 - **The problem's file has changed** shows to the problem's owner when
   `problem.yaml` on the repository's default branch says something else than the
   desk has: what would change, in words, and a button that does what
