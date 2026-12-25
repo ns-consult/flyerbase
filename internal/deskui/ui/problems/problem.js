@@ -69,7 +69,7 @@ function who(h) {
 function shared(id) {
   const kin = id.split(":").slice(0, 2).join(":") + ":";
   const other = (h) => h && h.agent && h.agent.startsWith(kin) && h.agent !== id;
-  return (status ? status.tasks : []).some((t) => [t.holder, ...(t.attempts || [])].some(other))
+  return (status ? status.tasks : []).some((t) => [t.holder, ...(t.attempts || []).flatMap((a) => [a, ...(a.readings || [])])].some(other))
     || (status ? [...(status.agents || []), ...(status.notes || [])] : []).some(other);
 }
 
@@ -476,6 +476,7 @@ function attemptRow(a, n, t) {
     no ? el("span", { text: no.broke ? `It passed its own tests, and then broke others on the branch ${ago(no.at)}: ${no.broke.join(", ")}. ${no.reason || ""}` : no.conflictsWith ? `It passed its tests, and then stopped merging ${ago(no.at)}. ${no.reason}${a.handin === t.startsFrom ? " Whoever takes the task next starts from it." : ""}`
       : no.commit ? `It passed its tests, but its merge was reverted ${ago(no.at)} by commit ${no.commit.slice(0, 12)}${no.reason ? `: "${no.reason}"` : ""}`
       : `It passed its tests, but ${personName(no.by)} turned it down ${ago(no.at)}: "${no.reason}"` }) : null,
+    (a.readings || []).map((r) => readingRow(r, who(r))),
     canRefuse(t, a) ? refuseBox(t, a) : null);
 }
 
