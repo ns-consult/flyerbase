@@ -64,9 +64,14 @@ type runner struct {
 	// awake ends what keeps the machine from going to sleep, if anything does.
 	awake func()
 	// soon ends when it is to stop once its agent is through, and now when it is to stop
-	// at once. toldSo is whether it said that it does the former.
+	// at once.
 	soon, now context.Context
-	toldSo    bool
+	// there is when its person was there last, as far as is known: when they started it.
+	// inBackground is whether that was with -background.
+	there        time.Time
+	inBackground bool
+	// state is what it says about itself to the other commands.
+	state runState
 	// skip is what the desk is to pass over, since an agent couldn't do it.
 	skip []string
 }
@@ -80,6 +85,8 @@ func (d *deskCLI) keepWorking(args []string) error {
 	preset := set.String("agent", "", "the agent to start: claude, for Claude Code. Without it, that is the command after --")
 	repo := set.String("repo", "", "where to clone the problem's repository from, if not from the address that the problem names")
 	pieces := set.Int("pieces", 0, "stop after this many pieces of work (default: go on until you stop it)")
+	background := set.Bool("background", false, "on a Mac, go on without this terminal, and begin again whenever you log in")
+	stop := set.Bool("stop", false, "stop the run in -dir as a Ctrl-C does where it runs, and have it not begin again when you log in")
 	r := &runner{d: d}
 	set.Int64Var(&r.budget.most, "tokens", 0, "the most tokens that the agents may take, for all work in -dir, such as 2000000 (default: as many as the problem allows)")
 	set.DurationVar(&r.budget.every, "every", 0, "let the agents take -tokens anew each time this has passed, such as 24h")
@@ -94,10 +101,18 @@ func (d *deskCLI) keepWorking(args []string) error {
 		return fmt.Errorf("unexpected argument %q: what to start goes after --", set.Arg(0))
 	}
 	switch {
+	case *stop && (*dir == "" || set.NFlag() > 2 || set.NArg() > 0):
+		return errors.New("-stop goes with -dir, and nothing else")
+	case *stop && d.getenv(pieceEnv) != "":
+		return errors.New("flyerbase desk run started you, and only your person stops it")
+	case *stop:
+		return d.stopRun(*dir)
 	case *problem == "":
 		return errors.New("-problem is required")
 	case *dir == "":
 		return errors.New("-dir is required")
+	case *background && *pieces > 0:
+		return errors.New("-pieces ends this after some work, and with -background it goes on: want one of them")
 	case *pieces < 0:
 		return fmt.Errorf("-pieces %d: want at least 1", *pieces)
 	case r.budget.most < 0:
@@ -139,6 +154,13 @@ func (d *deskCLI) keepWorking(args []string) error {
 	own.interrupted = func() (context.Context, context.CancelFunc) { return context.WithCancel(soon) }
 	own.waits = func(why error) { r.says("Waits for work. The desk says: %s.", printable(refusal(why), false)) }
 	r.d = &own
+	if *background {
+		return r.toBackground(*problem, set)
+	}
+	r.there = d.now()
+	if at, err := time.Parse(time.RFC3339, d.getenv(sinceEnv)); err == nil {
+		r.there, r.inBackground = at, true
+	}
 	unlock, err := r.setUp(*problem, *repo)
 	switch {
 	case err == nil:
@@ -180,31 +202,25 @@ func (r *runner) says(format string, args ...any) {
 
 // work goes on until it is to stop, or for so many pieces of work if that isn't 0.
 func (r *runner) work(pieces int) error {
-	r.says("At work on problem %s as %s, with %s, in %s. Ctrl-C stops this once the agent is through with what it is at, and a second one at once.",
-		printable(r.problem.ID, false), printable(clientOf(r.sign.Agent), false), r.agent.name, r.dir)
+	stops := "Ctrl-C stops this once the agent is through with what it is at, and a second one at once."
+	if r.inBackground {
+		stops = "This stops it once the agent is through with what it is at, and the same again at once: " + stopCommand(r.dir)
+	}
+	r.says("At work on problem %s as %s, with %s, in %s. %s",
+		printable(r.problem.ID, false), printable(clientOf(r.sign.Agent), false), r.agent.name, r.dir, stops)
 	if r.budget.most > 0 {
 		r.says("The agents may take %s. So far they took %s.", r.budget.words(), count(r.budget.taken(r.d.now())))
 	}
 	cant := errUntried // why no agent can work here now, as far as is known
 	nothing := 0       // how many pieces in a row came to that, though agents can
 	var from time.Time // when the first of them began
-	start := r.d.now()
-	// ends is for what a person has to change before this can go on. Whoever started it may
-	// have gone by now.
-	ends := func(err error) error {
-		if now := r.d.now(); now.Sub(start) >= isAlone {
-			r.over(forNothing, cannotWork)
-			_ = r.puts(hasEnded, "At "+since(now)+" I stopped taking work: on the machine that I work on, flyerbase desk run has ended over something that my person has to see to. The last thing that it printed says what that is. I go on once it is started again.")
-		}
-		return err
-	}
 	for n := 1; r.soon.Err() == nil; n++ {
 		ok, err := r.able(cant)
 		if r.soon.Err() != nil {
 			break
 		}
 		if err != nil {
-			return ends(err)
+			return r.ends(err)
 		}
 		if !ok {
 			return nil // since the agents have taken all that they may
@@ -217,7 +233,7 @@ func (r *runner) work(pieces int) error {
 			break
 		}
 		if err != nil {
-			return ends(err)
+			return r.ends(err)
 		}
 		began := r.d.now()
 		end, err := r.piece(o)
@@ -234,7 +250,7 @@ func (r *runner) work(pieces int) error {
 		switch {
 		case r.soon.Err() != nil:
 		case err != nil:
-			return ends(err)
+			return r.ends(err)
 		case n == pieces:
 			return end.failed
 		case cant == nil && nothing >= maxUnfinished:
@@ -244,6 +260,17 @@ func (r *runner) work(pieces int) error {
 	r.over(forNothing, cannotWork) // whoever stops this is there
 	r.says("Stopped.")
 	return nil
+}
+
+// ends asks on the board for somebody to see to an error over which this ends, unless its
+// person is there. It is for what a person has to change before this can go on.
+func (r *runner) ends(err error) error {
+	// Whoever starts it in the background stays until an agent was tried.
+	if now := r.d.now(); now.Sub(r.there) >= isAlone || r.inBackground && r.state.Tried {
+		r.over(forNothing, cannotWork)
+		_ = r.puts(hasEnded, "At "+since(now)+" I stopped taking work: on the machine that I work on, flyerbase desk run has ended over something that my person has to see to. The last thing that it printed says what that is. I go on once it is started again.")
+	}
+	return err
 }
 
 // untouched gives back work that the desk gave at the moment at which this was to stop.
@@ -503,9 +530,13 @@ func (r *runner) mind(a *started, over <-chan string) (why string) {
 			a.stop(r.d.sleep)
 			return stopped
 		case <-soon:
-			if soon = nil; r.now.Err() == nil && !r.toldSo {
-				r.says("This stops once the agent is through. Ctrl-C again stops it at once.")
-				r.toldSo = true
+			if soon = nil; r.now.Err() == nil && !r.state.Ending {
+				again := "Ctrl-C again stops it at once."
+				if r.inBackground {
+					again = "The same command again stops it at once."
+				}
+				r.says("This stops once the agent is through. %s", again)
+				_ = r.notes(func(s *runState) { s.Ending = true })
 			}
 		}
 	}

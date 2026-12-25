@@ -123,6 +123,11 @@ Keeping this machine at work, with nobody at the keyboard:
   run        ... -- COMMAND [ARG...]: the same with an agent of your own,
              which gets what it has to do on its standard input, and in the
              file whose path takes the place of {brief} in an ARG
+  run        ... -background: on a Mac, go on after the terminal is closed,
+             and begin again whenever you log in. What it does is then in
+             run.log in DIR
+  run        -dir DIR -stop: stop the run in DIR as Ctrl-C does where it runs,
+             and have it not begin again when you log in
 
 Talking on a problem's board, for whoever works on it:
   say        -problem P -text TEXT | -file FILE [-task T] [-question]
@@ -422,6 +427,8 @@ type deskCLI struct {
 	awake func() (end func())
 	// self is where this very program is, for the agents and the guard of a run.
 	self func() (string, error)
+	// launchd starts programs when somebody logs in. It is nil where there is none.
+	launchd *launchd
 	// heard is what somebody said to the agent, which came with what this
 	// command asked the desk so far.
 	heard []desk.Message
@@ -453,7 +460,7 @@ func newDeskCLI(stdin io.Reader, stdout, stderr io.Writer) *deskCLI {
 			}
 			return ch, func() { signal.Stop(ch) }
 		},
-		awake: staysAwake, self: os.Executable}
+		awake: staysAwake, self: os.Executable, launchd: newLaunchd()}
 }
 
 func (d *deskCLI) run(args []string) error {

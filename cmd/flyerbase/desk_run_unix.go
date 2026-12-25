@@ -29,6 +29,15 @@ func terminate(p *os.Process) { _ = syscall.Kill(-p.Pid, syscall.SIGTERM) }
 // killAll ends an agent and all that it started.
 func killAll(p *os.Process) { _ = syscall.Kill(-p.Pid, syscall.SIGKILL) }
 
+// signalsOthers is whether a command can reach a run that somebody else started.
+const signalsOthers = true
+
+// interruptOther asks a run to stop, as a Ctrl-C where it runs would.
+func interruptOther(pid int) error { return syscall.Kill(pid, syscall.SIGINT) }
+
+// isThere is whether there is a process of this id.
+func isThere(pid int) bool { return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
+
 // lockFile holds a file for this program until that is closed or the program ends, and
 // for the programs that it gives the file to. It returns errTaken if another one holds it.
 func lockFile(path string) (*os.File, error) {

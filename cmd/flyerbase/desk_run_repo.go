@@ -29,6 +29,15 @@ const runMark = ".flyerbase-run"
 // setUp finds the problem and readies the directory, after making sure that nobody else
 // works in there or with this sign-in.
 func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
+	if r.inBackground {
+		if labelIn(r.dir) == "" {
+			return nil, fmt.Errorf("%s was taken away, and so this is over", r.dir)
+		}
+		// When somebody has just logged in, there may be no network yet.
+		if err := r.answers(); err != nil {
+			return nil, err
+		}
+	}
 	if r.problem, err = r.find(problemID); err != nil {
 		return nil, err
 	}
@@ -43,31 +52,22 @@ func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
 	if err := r.ownDir(); err != nil {
 		return nil, err
 	}
+	if err := r.holds(); err != nil {
+		return nil, err
+	}
 	unlock = func() {
 		if r.awake != nil {
 			r.awake()
 		}
 		r.guard.ends()
-		for _, l := range r.locks {
-			_ = l.Close()
-		}
+		r.letsGo()
 	}
-	for _, f := range []struct{ path, taken string }{
-		{filepath.Join(r.dir, runMark), "another flyerbase desk run is at work in " + r.dir},
-		{strings.TrimSuffix(r.config, filepath.Ext(r.config)) + ".run", "another flyerbase desk run works with this sign-in already (" + r.config + "): each one needs its own, for another client"},
-	} {
-		l, err := lockFile(f.path)
-		if err != nil {
-			unlock()
-			if errors.Is(err, errTaken) {
-				err = errors.New(f.taken)
-			}
-			return nil, err
-		}
-		r.locks = append(r.locks, l)
-	}
-	for _, step := range []func() error{r.readPieces, r.linkSelf, r.guards, r.ready, r.cloneOnce, r.pushes} {
+	isHere := func() error { return r.notes(func(s *runState) { s.PID = os.Getpid() }) }
+	for _, step := range []func() error{isHere, r.readPieces, r.linkSelf, r.guards, r.ready, r.cloneOnce, r.pushes} {
 		if err := step(); err != nil {
+			if r.soon.Err() == nil {
+				err = r.ends(err)
+			}
 			unlock()
 			return nil, err
 		}
@@ -80,6 +80,37 @@ func (r *runner) setUp(problemID, repo string) (unlock func(), err error) {
 		r.says("This machine doesn't go to sleep by itself while this runs, as long as it is plugged in.")
 	}
 	return unlock, nil
+}
+
+// holds makes sure that nobody else works in the directory or with the sign-in, until
+// letsGo.
+func (r *runner) holds() error {
+	here := "another flyerbase desk run is at work in " + r.dir
+	if signalsOthers {
+		here += ", and this stops it: " + stopCommand(r.dir)
+	}
+	for _, f := range []struct{ path, taken string }{
+		{filepath.Join(r.dir, runMark), here},
+		{strings.TrimSuffix(r.config, filepath.Ext(r.config)) + ".run", "another flyerbase desk run works with this sign-in already (" + r.config + "): each one needs its own, for another client"},
+	} {
+		l, err := lockFile(f.path)
+		if err != nil {
+			r.letsGo()
+			if errors.Is(err, errTaken) {
+				err = errors.New(f.taken)
+			}
+			return err
+		}
+		r.locks = append(r.locks, l)
+	}
+	return nil
+}
+
+func (r *runner) letsGo() {
+	for _, l := range r.locks {
+		_ = l.Close()
+	}
+	r.locks = nil
 }
 
 // find is the problem, if the agent may work on it.

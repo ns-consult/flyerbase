@@ -21,6 +21,12 @@ func terminate(*os.Process) {}
 
 func killAll(p *os.Process) { _ = p.Kill() }
 
+const signalsOthers = false
+
+func interruptOther(int) error { return nil }
+
+func isThere(int) bool { return false }
+
 // lockFile can't tell here whether another program is at work.
 func lockFile(string) (*os.File, error) { return nil, nil }
 

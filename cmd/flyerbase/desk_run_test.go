@@ -28,6 +28,13 @@ import (
 
 // TestMain keeps a place for the program that the agents of these tests run.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "launchctl" { // for a test that has a link of this name to this program
+		if err := launchctl(os.Args[1:]); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("", "flyerbase-test-")
 	if err != nil {
 		panic(err)
@@ -1287,6 +1294,11 @@ func TestDeskRunAgain(t *testing.T) {
 	}
 }
 
+// atWorkIn is why a run doesn't begin in a directory where another one goes on.
+func atWorkIn(dir string) string {
+	return "another flyerbase desk run is at work in " + dir + ", and this stops it: flyerbase desk run -dir " + dir + " -stop"
+}
+
 // One run at a time works in a directory, and with a sign-in.
 func TestDeskRunAlone(t *testing.T) {
 	w := newDeskWorld(t)
@@ -1298,7 +1310,7 @@ func TestDeskRunAlone(t *testing.T) {
 	appears(t, piece, "began")
 	other := filepath.Join(t.TempDir(), "other")
 	for want, args := range map[string][]string{
-		"another flyerbase desk run is at work in " + m.dir:                                                                         {"-dir", m.dir},
+		atWorkIn(m.dir): {"-dir", m.dir},
 		"another flyerbase desk run works with this sign-in already (" + w.config + "): each one needs its own, for another client": {"-dir", other},
 	} {
 		if out, _, err := w.run(append([]string{"run", "-problem", "pilot", "-pieces", "1"}, append(args, "--", agent)...)...); err == nil || err.Error() != want || out != "" {
