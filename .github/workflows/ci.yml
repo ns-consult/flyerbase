@@ -5,12 +5,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call: # from candidate.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }} # of the workflow that calls this, if one does
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

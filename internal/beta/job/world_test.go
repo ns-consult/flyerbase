@@ -77,7 +77,7 @@ fi
 	}
 	w.desk = desk.Changes{Problem: "roadmap", Title: "The roadmap", Repository: "https://github.com/acme/app", Branch: "beta"}
 	w.job = Job{Problem: "roadmap", Changes: func(context.Context) (desk.Changes, error) { return w.desk, nil },
-		Repository: "acme/app", Dir: clone, Remote: "origin", Main: "main", CI: "ci.yml", API: srv.URL, Token: "secret",
+		Repository: "acme/app", Dir: clone, Remote: "origin", Main: "main", CI: "ci.yml", Candidates: "candidate.yml", API: srv.URL, Token: "secret",
 		Page: "https://desk.example/release/?problem=roadmap", Every: 6 * time.Hour, Now: func() time.Time { return w.now },
 		Say: func(line string) { w.said = append(w.said, line) }}
 	return w

@@ -2717,8 +2717,14 @@ and writes the release request. It approves nothing, and never pushes to the mai
 branch unless it runs with `-releases`. It puts together what agents wrote, but checks
 none of that out and runs none of it, and leaves out a change after which any file
 under `.github/` would differ from the main branch's. The CI does run it, on
-`beta-next` and `beta-release`, with whatever its workflow gives a job there. So the
-workflow that tests a commit needs a read-only token and no secrets.
+`beta-next` and `beta-release`, before anyone has looked at it, and with whatever its
+workflow gives a job there. So that one needs a read-only token and no secrets, and it
+may only read GitHub's caches. A run on a branch can write that branch's caches
+otherwise, and the next run there takes them before the main branch's. The code of one
+change could leave a build cache behind in which the tests of the next one have passed
+already. A workflow of its own that calls the CI's and says
+[`cache-mode: read`](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#controlling-cache-access-with-cache-mode)
+sees to that, whatever the CI's jobs do (`-candidates`).
 
 **What it needs:**
 
@@ -2734,8 +2740,8 @@ workflow that tests a commit needs a read-only token and no secrets.
   in its settings under Actions, General. Mind the second half of that: where the main
   branch asks for an approval, one from a person is what keeps workflows from getting
   anything in there.
-- A CI workflow that runs on `workflow_dispatch`. Its jobs that run only for pull
-  requests test each change on its own one, and not all of them together.
+- A workflow with the CI's jobs that runs on `workflow_dispatch`. Those that run only
+  for pull requests test each change on its own one, and not all of them together.
 - Something that wakes it. GitHub starts no workflow when a run is through that
   another workflow's token started, and its `schedule` can be hours late. So have the
   workflow run on `workflow_run`, for what the CI says of the main branch and of each
@@ -2752,7 +2758,8 @@ workflow that tests a commit needs a read-only token and no secrets.
 | `-guest` | Read its desk at this URL as a guest, for a public problem. Without it, the command asks as the agent that signed in with `flyerbase desk login` (`-config`). |
 | `-repository` | The repository on GitHub, as `owner/name` (default `$GITHUB_REPOSITORY`). |
 | `-repo`, `-remote` | The clone (default `.`) and what it calls GitHub (default `origin`). |
-| `-main`, `-ci` | The main branch (default `main`) and the file of the workflow that tests a commit (default `ci.yml`). |
+| `-main`, `-ci` | The main branch (default `main`), and the file of the workflow that tests it and pull requests (default `ci.yml`). |
+| `-candidates` | The file of the workflow that the job starts for what it puts together (default: the one of `-ci`). |
 | `-every` | How old the branch may get while the main one moves on and nothing else is new (default 6h). |
 | `-releases` | Take what the problem's owner approves on the desk to the main branch, in place of the release request. The desk takes approvals once the branch says that the job does so. |
 | `-wait` | How long to go on, at most, while the CI is testing something for it (default 0: take the next steps once). It looks again every two minutes, or less often if a look takes many calls of GitHub's API. |

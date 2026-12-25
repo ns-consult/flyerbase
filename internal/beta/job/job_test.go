@@ -36,6 +36,29 @@ func (w *world) saw(want string) {
 	}
 }
 
+// A workflow of its own can test what the job puts together. What a person's push starts
+// stays with the CI's, whatever tests the rest.
+func TestCandidates(t *testing.T) {
+	t.Parallel()
+	for own, want := range map[string]string{"candidate.yml": "candidate.yml", "": "ci.yml"} {
+		w := newWorld(t)
+		w.job.Candidates = own
+		w.passes("apples", fruit("a.txt", "apples"))
+		w.settle()
+		w.has("apples", "")
+		w.offers("apples", true)
+		for _, r := range w.hub.Runs {
+			started := r.Event == "workflow_dispatch"
+			if started && r.Workflow != want || !started && r.Workflow != "ci.yml" {
+				t.Errorf("with %q, %s tested %s for a %s", own, r.Workflow, r.HeadBranch, r.Event)
+			}
+		}
+		if w.ci() == 0 {
+			t.Errorf("with %q, the job started nothing", own)
+		}
+	}
+}
+
 // What passes is on the branch by itself, and in a release request. From there a
 // person takes it to the main branch, all or some of it.
 func TestJob(t *testing.T) {

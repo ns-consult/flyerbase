@@ -49,9 +49,10 @@ type Job struct {
 	// Repository is the repository on GitHub, owner/name. Dir is a clone of it with
 	// its whole history, and Remote what git calls GitHub there.
 	Repository, Dir, Remote string
-	// Main is the repository's main branch, and CI the file of the workflow that
-	// tests a commit. It has to run on workflow_dispatch.
-	Main, CI string
+	// Main is the repository's main branch, and CI the file of the workflow that tests
+	// its commits and those of pull requests. Candidates is the file of the one that the
+	// job starts for what it puts together, on workflow_dispatch: CI, unless it is set.
+	Main, CI, Candidates string
 	// API and Token are for GitHub's API.
 	API, Token string
 
@@ -112,7 +113,7 @@ func (j Job) Run(ctx context.Context) (again time.Duration, err error) {
 		return 0, err
 	}
 	k := keeper{Job: j, ch: ch, builder: builder{main: j.Main, branch: ch.Branch, releases: j.Releases, held: map[string]string{}, repo: repo{run: j.exec, remote: j.Remote}},
-		gh:    github{api: j.API, token: j.Token, name: j.Repository, ci: j.CI, dry: j.Dry, http: &http.Client{Timeout: time.Minute}, calls: new(int)},
+		gh:    github{api: j.API, token: j.Token, name: j.Repository, ci: j.CI, candidates: firstOf(j.Candidates, j.CI), dry: j.Dry, http: &http.Client{Timeout: time.Minute}, calls: new(int)},
 		heads: map[string]string{}, listed: map[string]entry{}, about: map[string]desk.Change{}, writers: map[string]bool{}}
 	errs, err := k.look(ctx)
 	if err != nil {

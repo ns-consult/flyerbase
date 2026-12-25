@@ -29,7 +29,8 @@ type Hub struct {
 	// Now is the clock.
 	Now func() time.Time
 
-	// Runs are the CI's, oldest first.
+	// Runs are those of the workflows, oldest first. ci.yml runs on pushes to the main
+	// branch and on pull requests, and so that a job can start it, as candidate.yml does.
 	Runs []*Run
 	// Pulls are the pull requests by their numbers, and Comments what was written
 	// on them over the API.
@@ -51,8 +52,10 @@ type Hub struct {
 	Refuse func(r *http.Request) (status int, says string)
 }
 
-// Run is one run of the CI.
+// Run is one run of a workflow.
 type Run struct {
+	// Workflow is its file, such as ci.yml.
+	Workflow   string    `json:"-"`
 	ID         int64     `json:"id"`
 	HeadSHA    string    `json:"head_sha"`
 	HeadBranch string    `json:"head_branch"`
@@ -128,9 +131,11 @@ func (h *Hub) Busy() bool {
 }
 
 // Test has the CI start on a branch's commit.
-func (h *Hub) Test(event, branch, commit string) {
+func (h *Hub) Test(event, branch, commit string) { h.start("ci.yml", event, branch, commit) }
+
+func (h *Hub) start(workflow, event, branch, commit string) {
 	id := int64(len(h.Runs) + 1)
-	h.Runs = append(h.Runs, &Run{ID: id, HeadBranch: branch, HeadSHA: commit, Event: event, Status: "queued", RunAttempt: 1,
+	h.Runs = append(h.Runs, &Run{Workflow: workflow, ID: id, HeadBranch: branch, HeadSHA: commit, Event: event, Status: "queued", RunAttempt: 1,
 		HTMLURL: h.url("/actions/runs/%d", id), CreatedAt: h.Now()})
 }
 
@@ -161,6 +166,9 @@ func (h *Hub) Finish() {
 // path takes a call apart that is about one thing: a run of the CI or one of its
 // jobs, or a pull request.
 var path = regexp.MustCompile(`^/(?:actions/)?(runs|jobs|pulls|issues)/(\d+)(/\S+)?$`)
+
+// workflow is a call that is about one of the two workflows.
+var workflow = regexp.MustCompile(`^/actions/workflows/(ci\.yml|candidate\.yml)(/\S+)$`)
 
 // permission is the call that asks what someone may do to the repository.
 var permission = regexp.MustCompile(`^/collaborators/([^/]+)/permission$`)
@@ -203,12 +211,16 @@ func (h *Hub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		id, _ = strconv.Atoi(m[2])
 		about = m[1] + "/N" + m[3]
 	}
+	file := ""
+	if m := workflow.FindStringSubmatch(about); m != nil {
+		file, about = m[1], "/actions/workflows/FILE"+m[2]
+	}
 	who := ""
 	if m := permission.FindStringSubmatch(about); m != nil {
 		who, about = m[1], "/collaborators/WHO/permission"
 	}
 	switch r.Method + " " + about {
-	case "GET /actions/workflows/ci.yml/runs":
+	case "GET /actions/workflows/FILE/runs":
 		fits := func(key, is string) bool { return q.Get(key) == "" || q.Get(key) == is }
 		out, runs := []*Run{}, h.Runs
 		if h.Late > 0 && len(runs) > 0 {
@@ -216,14 +228,14 @@ func (h *Hub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			runs = runs[:len(runs)-1]
 		}
 		for _, r := range slices.Backward(runs) {
-			if fits("branch", r.HeadBranch) && fits("head_sha", r.HeadSHA) && fits("status", r.Conclusion) && fits("event", r.Event) {
+			if r.Workflow == file && fits("branch", r.HeadBranch) && fits("head_sha", r.HeadSHA) && fits("status", r.Conclusion) && fits("event", r.Event) {
 				out = append(out, r)
 			}
 		}
 		answer(http.StatusOK, map[string]any{"total_count": len(out), "workflow_runs": out})
-	case "POST /actions/workflows/ci.yml/dispatches":
+	case "POST /actions/workflows/FILE/dispatches":
 		branch := text("ref", "")
-		h.Test("workflow_dispatch", branch, h.Git("rev-parse", "refs/heads/"+branch))
+		h.start(file, "workflow_dispatch", branch, h.Git("rev-parse", "refs/heads/"+branch))
 		answer(http.StatusNoContent, nil)
 	case "POST runs/N/rerun-failed-jobs":
 		x := h.Runs[id-1]

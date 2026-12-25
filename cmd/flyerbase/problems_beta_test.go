@@ -87,6 +87,17 @@ func (w *betaWorld) beta(args ...string) (string, error) {
 
 const heading = "### Problem kept\n"
 
+// tested are the branches that the command had tested, and by which workflows.
+func (w *betaWorld) tested() string {
+	var by []string
+	for _, r := range w.hub.Runs {
+		if r.Event == "workflow_dispatch" {
+			by = append(by, r.HeadBranch+" "+r.Workflow)
+		}
+	}
+	return strings.Join(by, ", ")
+}
+
 // sums is what the summary has for a run that said this.
 func sums(said string) string {
 	return heading + "- " + strings.ReplaceAll(strings.TrimSpace(said), "\n", "\n- ") + "\n"
@@ -122,6 +133,9 @@ func TestProblemsBeta(t *testing.T) {
 	}
 	if got := w.git("log", "--format=%s", "main..beta-release"); got != "One [2J (#7)" {
 		t.Errorf("the release has %q", got)
+	}
+	if got := w.tested(); got != "beta-next ci.yml" {
+		t.Errorf("it had %q", got)
 	}
 
 	// What went wrong is in the summary too, since nobody else says it there.
@@ -170,7 +184,7 @@ func TestProblemsBetaReleases(t *testing.T) {
 		"beta has no change yet, on " + w.main[:12] + " of main.\nThe CI starts testing beta with c1 on it.\n",
 		"beta has c1, on " + w.main[:12] + " of main.\nReleased c1: main has it since ",
 	} {
-		if out, err := w.beta("-releases"); err != nil || !strings.HasPrefix(out, want) {
+		if out, err := w.beta("-releases", "-candidates", "candidate.yml"); err != nil || !strings.HasPrefix(out, want) {
 			t.Fatalf("%v, it said\n%s\nwant\n%s", err, out, want)
 		}
 	}
@@ -182,6 +196,9 @@ func TestProblemsBetaReleases(t *testing.T) {
 	}
 	if got := w.git("log", "-1", "--format=%B", "beta"); !strings.Contains(got, `"releases":true`) {
 		t.Errorf("beta says\n%s", got)
+	}
+	if got := w.tested(); got != "beta-next candidate.yml" {
+		t.Errorf("it had %q", got)
 	}
 }
 

@@ -151,7 +151,7 @@ func (k *keeper) withdraw(ctx context.Context) error {
 // sound says whether the main branch passes, as far as the CI has got there. If it
 // doesn't, nobody could tell what a release breaks, so none goes on top of that.
 func (k *keeper) sound(ctx context.Context) (bool, error) {
-	runs, err := k.gh.runs(ctx, url.Values{"branch": {k.main}})
+	runs, err := k.gh.runs(ctx, k.gh.ci, url.Values{"branch": {k.main}})
 	if err != nil {
 		return false, err
 	}
