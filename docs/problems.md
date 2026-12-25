@@ -2799,7 +2799,14 @@ anyone. The pages link to it where the desk has that tool.
   all, and what the last one brought.
 - **Open the release on GitHub** goes to the pull request that brings what is on
   the problem's branch to the main branch (`request`). It shows once something is
-  on that branch.
+  on that branch, and only where no job in the repository releases what the owner
+  approves.
+- **Approve** is for the problem's owner, where the repository has such a job
+  (`canApprove`): pick one change or all, and approve them at once (`desk_approve`). To
+  pick one picks those it can't go without. What came in on a change since it was
+  picked, such as an objection, drops it from the pick, and the page says so. An
+  approved change says who approved it, what it still waits for and why it can't go out
+  (`held`), and has a button to take the approval back.
 - **A card for each change** says what it does and what it makes true, in the words
   of its spec, who made it, whether it is on the problem's branch, and which
   other changes it can't go out without.
