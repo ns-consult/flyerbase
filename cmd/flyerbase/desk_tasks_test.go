@@ -166,6 +166,8 @@ func TestDeskTasks(t *testing.T) {
 	if out := w.must("tasks", "-problem", "reviewed"); !strings.HasSuffix(out, "  Five\n\nPassed their check, and don't count any more:\n"+
 		"  v2  https://github.com/o/r/pull/3\n      carol: no\n"+
 		"  v3  https://github.com/o/r/pull/6\n      olivia: it only suits\n        the \uFFFD[2Jtests\n"+
+		"  v3  https://github.com/o/r/pull/15\n      two agents: It fails tests\n        that two agree on.\n"+
+		"  v3  https://github.com/o/r/pull/16\n      carol: It fails a test.\n"+
 		"  v5  https://github.com/o/r/pull/10\n      reverted in 5762dea0c1b2: it broke\n        sign-in\n"+
 		"  v5  https://github.com/o/r/pull/11\n      reverted in 5762dea: it did again\n"+
 		"  v5  https://github.com/o/r/pull/12\n      stopped merging: It conflicts with main in \uFFFD[2Jcalc.go.\n"+

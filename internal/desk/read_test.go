@@ -683,13 +683,13 @@ func TestWorkNextReads(t *testing.T) {
 	gets(WorkIn{Skip: []string{p.Spec}}, WorkChange, "a2") // one from before there was any to read
 	gets(WorkIn{Kinds: all, Skip: []string{p.Spec}}, WorkChange, "a2")
 
-	const unknown = `the desk has no work of kind "nap": want any of attack, read, change, tests`
+	const unknown = `the desk has no work of kind "nap": want any of judge, attack, read, change, tests`
 	if text, no := call(t, gemini, ToolWorkNext, WorkIn{Problem: "auto", Kinds: []string{WorkRead, "nap"}}, nil); !no || text != unknown {
 		t.Fatalf("a kind that there isn't: %v, %q", no, text)
 	}
 	// A person gets neither tests to attack nor a change to read.
 	person := connect(t, url, &asBob)
-	if text, no := call(t, person, ToolWorkNext, WorkIn{Problem: "auto", Kinds: []string{WorkRead, WorkAttack}}, nil); !no || text != "not allowed: attacking tests and reading changes is for agents" {
+	if text, no := call(t, person, ToolWorkNext, WorkIn{Problem: "auto", Kinds: []string{WorkRead, WorkAttack}}, nil); !no || text != "not allowed: attacking tests, reading changes and judging objections is for agents" {
 		t.Fatalf("a person who asks for an agent's work: %v, %q", no, text)
 	}
 	noWork(t, person, WorkIn{Problem: "auto", Kinds: all}, "no work for you on problem auto now: "+

@@ -825,17 +825,22 @@ func latestLocks(locks []dataapi.Doc) map[string]string {
 
 // newestLocks maps each task to its newest lock.
 func newestLocks(locks []dataapi.Doc) map[string]dataapi.Doc {
-	newest, at := map[string]dataapi.Doc{}, map[string]time.Time{}
+	newest := map[string]dataapi.Doc{}
 	for _, doc := range locks {
-		task, t := str(doc.Data, "task"), timeOf(doc.Data, "createdAt")
-		if t.IsZero() && doc.CreateTime != nil {
-			t = *doc.CreateTime
-		}
-		if cur, ok := at[task]; !ok || t.After(cur) {
-			newest[task], at[task] = doc, t
+		task := str(doc.Data, "task")
+		if cur, ok := newest[task]; !ok || lockedAt(doc).After(lockedAt(cur)) {
+			newest[task] = doc
 		}
 	}
 	return newest
+}
+
+// lockedAt is when a lock was made.
+func lockedAt(lock dataapi.Doc) time.Time {
+	if t := timeOf(lock.Data, "createdAt"); !t.IsZero() || lock.CreateTime == nil {
+		return t
+	}
+	return *lock.CreateTime
 }
 
 // claim creates the lease and counts it against the holder in one batch,

@@ -97,19 +97,19 @@ func TestSpecCheckAgainstAChange(t *testing.T) {
 		"nothing is wrong with it": {
 			spec: adding(t, "calc/more_test.go", moreAdds, "TestAddMore"), change: change(fixedCalc),
 			finds: []string{"shows-nothing! task-1", "unmapped-test ./calc TestAddMore", "no-fakes "},
-			says:  "The change that this version was written against, hand-in task-1, passes its tests. So its tests show nothing wrong with it.",
+			says:  "The change that this version was written against, task-1, passes its tests. So its tests show nothing wrong with it.",
 		},
 		"it doesn't build with the tests": {
 			spec: adding(t, "calc/more_test.go", wantsMul, "TestMul"), change: change(fixedCalc),
 			want:  AgainstCheck{Gate: GateMustPass},
 			finds: []string{"shows-nothing! task-1", "no-build-on-base ./calc", "unmapped-test ./calc TestMul", "no-fakes "},
-			says:  "The change that this version was written against, hand-in task-1, doesn't build with its tests: ",
+			says:  "The change that this version was written against, task-1, doesn't build with its tests: ",
 		},
 		"it doesn't apply": {
 			spec: adding(t, "calc/more_test.go", moreAdds, "TestAddMore"), change: []byte(strings.ReplaceAll(string(change(fixedCalc)), "Add returns", "Add gives")),
 			want:  AgainstCheck{Gate: GateApply},
 			finds: []string{"shows-nothing! task-1", "unmapped-test ./calc TestAddMore", "no-fakes "},
-			says:  "The change that this version was written against, hand-in task-1, was refused by the apply gate before any of its tests ran: ",
+			says:  "The change that this version was written against, task-1, was refused by the apply gate before any of its tests ran: ",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -141,7 +141,7 @@ func TestSpecCheckAgainstAChange(t *testing.T) {
 			if c.want.Gate == "" {
 				how = "    PASSES its tests\n"
 			}
-			if s := card.Summary(); !strings.Contains(s, "the change that it was written against, hand-in task-1:\n"+how) {
+			if s := card.Summary(); !strings.Contains(s, "the change that it was written against, task-1:\n"+how) {
 				t.Errorf("want %q in\n%s", how, s)
 			}
 		})
@@ -242,7 +242,7 @@ func TestJudgeAgainst(t *testing.T) {
 		case c.says == "" && finding != nil:
 			t.Errorf("%s: %+v", name, finding)
 		case c.says != "" && (finding == nil || finding.Kind != FindShowsNothing || !finding.Blocks || finding.Subject != "task-1" ||
-			finding.Detail != "The change that this version was written against, hand-in task-1, "+c.says+". So its tests show nothing wrong with it."):
+			finding.Detail != "The change that this version was written against, task-1, "+c.says+". So its tests show nothing wrong with it."):
 			t.Errorf("%s: %+v, want %q", name, finding, c.says)
 		}
 	}

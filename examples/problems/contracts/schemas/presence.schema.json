@@ -39,6 +39,8 @@
         "published",
         "took-change",
         "read",
+        "took-objection",
+        "judged",
         "found-no-task",
         "found-no-tests",
         "found-no-item",
@@ -51,11 +53,11 @@
     },
     "spec": {
       "type": "string",
-      "description": "The version of the task's tests that it took to attack, attacked or published."
+      "description": "The version of the task's tests that it took to attack, attacked or published, or that an objection brought and it took to judge, or judged."
     },
     "handin": {
       "type": "string",
-      "description": "The hand-in whose change it took to read, or read."
+      "description": "The hand-in whose change it took to read, or read, or that the tests are against which it judges."
     },
     "since": {
       "type": "string",

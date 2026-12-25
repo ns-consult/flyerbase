@@ -12,14 +12,15 @@ import (
 )
 
 // Any kind of work (#674). An agent that is there for a problem needn't be told
-// whether to attack tests, read a change, make one or write tests: the desk
-// gives it what brings the problem on most, of what it may do. So a person starts
-// their agents with the same words, and each does what the others may not.
-// Nobody attacks tests or reads a change that a model like theirs wrote, or makes
-// the change for tests of their own.
+// whether to judge an objection, attack tests, read a change, make one or write
+// tests: the desk gives it what brings the problem on most, of what it may do. So a
+// person starts their agents with the same words, and each does what the others may
+// not. Nobody judges an objection, attacks tests or reads a change that a model like
+// theirs wrote, or makes the change for tests of their own.
 
 // The kinds of work.
 const (
+	WorkJudge  = "judge"  // say whether an objection to a change is right
 	WorkAttack = "attack" // try to get wrong fixes past a task's tests
 	WorkRead   = "read"   // read a task's change that passed its tests
 	WorkChange = "change" // make a task's change
@@ -27,10 +28,11 @@ const (
 )
 
 // workKinds are the kinds of work in the order in which the desk hands them out:
-// what is nearest to being done goes first, but for an attack and a reading.
-// Those are short, and few can do them. Everyone else waits for an attack, and a
-// person decides with what a reading found, or without it.
-var workKinds = []string{WorkAttack, WorkRead, WorkChange, WorkTests}
+// what is nearest to being done goes first, but for an opinion on an objection, an
+// attack and a reading. Those are short, and few can do them. An objection waits for
+// one opinion, and a release may take the change before. Everyone else waits for an
+// attack, and a person decides with what a reading found, or without it.
+var workKinds = []string{WorkJudge, WorkAttack, WorkRead, WorkChange, WorkTests}
 
 // ErrNoWork means that the desk has no work of any kind for the caller.
 var ErrNoWork = errors.New("no work for you")
@@ -39,17 +41,18 @@ var ErrNoWork = errors.New("no work for you")
 type WorkIn struct {
 	Problem string   `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Files   bool     `json:"files,omitempty" jsonschema:"also give the spec file, its tests and the wrong fixes to catch by path, byte for byte, to write them to disk"`
-	Skip    []string `json:"skip,omitempty" jsonschema:"ids of specs whose tests not to give you to attack, or of hand-ins whose change not to give you to read, such as ones you tried and couldn't"`
+	Skip    []string `json:"skip,omitempty" jsonschema:"ids of specs whose tests not to give you to attack or to judge, or of hand-ins whose change not to give you to read, such as ones you tried and couldn't"`
 	// Kinds are what the caller knows how to do. One from before there were
-	// changes to read doesn't say, and doesn't get one.
-	Kinds []string `json:"kinds,omitempty" jsonschema:"the kinds of work that you take: attack, read, change and tests. Without it, you get any of them but read"`
+	// changes to read and objections to judge doesn't say, and gets neither.
+	Kinds []string `json:"kinds,omitempty" jsonschema:"the kinds of work that you take: judge, attack, read, change and tests. Without it, you get any of them but judge and read"`
 	// Until is for a caller that asks again while there is none.
 	Until time.Time `json:"until,omitzero" jsonschema:"if you keep asking while there is no work for you: until when, as in 2026-01-02T15:04:05Z, so that the board says that you wait"`
 }
 
 // WorkOut is some work, in the field for its kind.
 type WorkOut struct {
-	Kind   string     `json:"kind" jsonschema:"attack (try to get wrong fixes past a task's tests), read (read a change that passed its tests), change (make a task's change) or tests (write a task's tests)"`
+	Kind   string     `json:"kind" jsonschema:"judge (say whether an objection to a change is right), attack (try to get wrong fixes past a task's tests), read (read a change that passed its tests), change (make a task's change) or tests (write a task's tests)"`
+	Judge  *JudgeOut  `json:"judge,omitempty" jsonschema:"the objection to judge, as from desk_judge_next"`
 	Attack *ReviewOut `json:"attack,omitempty" jsonschema:"the tests to attack, as from desk_review_next"`
 	Read   *ReadOut   `json:"read,omitempty" jsonschema:"the change to read, as from desk_read_next"`
 	Change *NextOut   `json:"change,omitempty" jsonschema:"the task whose change to make, as from desk_next"`
@@ -57,8 +60,8 @@ type WorkOut struct {
 }
 
 // takes are the kinds of work that a caller takes, the first to try in front:
-// what they have a lease for already, if they have one. People read tests and
-// changes, and decide about them, so they get neither.
+// what they have a lease for already, if they have one. People read tests, changes
+// and objections, and decide about them, so they get none of those.
 func (in WorkIn) takes(c Caller, mine *Lease) ([]string, error) {
 	kinds := in.Kinds
 	if len(kinds) == 0 {
@@ -79,7 +82,7 @@ func (in WorkIn) takes(c Caller, mine *Lease) ([]string, error) {
 	var out []string
 	for _, k := range workKinds {
 		switch {
-		case !slices.Contains(kinds, k), c.Agent == "" && (k == WorkAttack || k == WorkRead):
+		case !slices.Contains(kinds, k), c.Agent == "" && k != WorkChange && k != WorkTests:
 		case k == first:
 			out = slices.Insert(out, 0, k)
 		default:
@@ -87,14 +90,14 @@ func (in WorkIn) takes(c Caller, mine *Lease) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%w: attacking tests and reading changes is for agents", ErrNotAllowed)
+		return nil, fmt.Errorf("%w: attacking tests, reading changes and judging objections is for agents", ErrNotAllowed)
 	}
 	return out, nil
 }
 
-// workNext gives the caller some work: the task that they have, or else tests to
-// attack, a change to read, a task whose change to make or one that needs tests,
-// in this order.
+// workNext gives the caller some work: the task that they have, or else an objection
+// to judge, tests to attack, a change to read, a task whose change to make or one
+// that needs tests, in this order.
 func (s *Server) workNext(ctx context.Context, req *mcp.CallToolRequest, in WorkIn) (WorkOut, error) {
 	c := s.viewer(ctx, req)
 	if c == (Caller{}) {
@@ -145,6 +148,13 @@ func (s *Server) workNext(ctx context.Context, req *mcp.CallToolRequest, in Work
 // give gives the caller work of one kind.
 func (s *Server) give(ctx context.Context, req *mcp.CallToolRequest, kind string, in WorkIn) (WorkOut, error) {
 	switch kind {
+	case WorkJudge:
+		a, err := s.assistant(ctx, req)
+		if err != nil {
+			return WorkOut{}, err
+		}
+		out, err := s.giveObjection(ctx, req, a, in.Problem, in.Files, in.Skip)
+		return WorkOut{Kind: kind, Judge: &out}, err
 	case WorkAttack:
 		a, err := s.assistant(ctx, req)
 		if err != nil {
@@ -180,7 +190,7 @@ func (s *Server) give(ctx context.Context, req *mcp.CallToolRequest, kind string
 // name, for saying several of them in one sentence.
 func withoutProblem(err error, problemID string) string {
 	said := err.Error()
-	for _, none := range []error{ErrNoReview, ErrNoChange, ErrNoTask, ErrNoItem} {
+	for _, none := range []error{ErrNoObjection, ErrNoReview, ErrNoChange, ErrNoTask, ErrNoItem} {
 		if rest, ok := strings.CutPrefix(said, none.Error()+" on problem "+problemID); ok {
 			return none.Error() + rest
 		}

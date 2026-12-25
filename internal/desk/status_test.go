@@ -615,6 +615,58 @@ func TestReadFirst(t *testing.T) {
 	}
 }
 
+// What an agent has against a change comes before its merge, above all if the change
+// fails a test that shows it.
+func TestObjectionBeforeTheMerge(t *testing.T) {
+	const (
+		pull   = "https://github.com/o/r/pull/7"
+		passed = "Its pull request passed every check, and hasn't been merged yet."
+		merge  = "eview and merge " + pull
+		down   = ". If it only suits the tests, turn it down: flyerbase desk reject -problem p1 -task t1 -why REASON"
+		look   = "Look first at those tests, which flyerbase desk card -card c2 shows. If the task asks for what they check, lock them, which turns the change down. If it doesn't, "
+	)
+	objects := func(result string) []Reading {
+		r := Reading{Objects: true, Says: "It is wrong for 7. "}
+		if result != "none" {
+			r.Test = &Brought{Spec: "s2", Card: "c2", Result: result}
+		}
+		return []Reading{r, {Says: "Fine."}}
+	}
+	judged := func(agrees bool) []Reading {
+		rs := objects(TestsShow)
+		rs[0].Test.Opinion = &Opinion{Agrees: agrees, Says: "I tried 7.\n"}
+		return rs
+	}
+	for name, c := range map[string]struct {
+		readings    []Reading
+		gap         *Gap
+		detail, fix string
+	}{
+		"nobody read it":           {nil, nil, passed, "R" + merge},
+		"nobody objects":           {[]Reading{{Says: "Fine."}}, nil, passed, "R" + merge},
+		"one that brought no test": {objects("none"), nil, passed + " An agent that read it objects: It is wrong for 7.", "Find out first whether that agent is right. If it isn't, r" + merge},
+		"one whose test waits":     {objects(""), nil, passed + " An agent that read it objects: It is wrong for 7.", "Find out first whether that agent is right. If it isn't, r" + merge},
+		"one whose test shows nothing": {objects(TestsShowNothing), nil, passed + " An agent that read it objects: It is wrong for 7.",
+			"Find out first whether that agent is right. If it isn't, r" + merge},
+		"one whose test shows it": {objects(TestsShow), nil, passed + " An agent that read it objects, and it fails the tests that the agent brought: It is wrong for 7.",
+			look + "r" + merge},
+		"one that another agent agrees with": {judged(true), nil, passed + " An agent that read it objects, and it fails the tests that the agent brought: It is wrong for 7." +
+			" Another agent agrees with those tests: I tried 7.", look + "r" + merge},
+		"one that another agent doesn't agree with": {judged(false), nil, passed + " An agent that read it objects, and it fails the tests that the agent brought: It is wrong for 7." +
+			" Another agent doesn't agree with those tests: I tried 7.", look + "r" + merge},
+		"and its own tests have a gap": {objects(TestsShow), &Gap{Card: "c1", Why: "A review sees it.", By: "olivia", Fakes: []PassingFake{{Name: "stub"}}},
+			passed + " But its tests are known to let wrong fixes through (stub). Whoever locked them accepted that: A review sees it." +
+				" An agent that read it objects, and it fails the tests that the agent brought: It is wrong for 7.",
+			look + "check that " + pull + " is no fix like those, which flyerbase desk card -card c1 shows, then merge it"},
+	} {
+		ts := TaskStatus{Task: "t1", SpecHash: "s1", Gap: c.gap, Attempts: []Attempt{{Handin: "h0", Readings: objects("none")}, {Handin: "h1", Readings: c.readings}}}
+		ts.passing = &dataapi.Doc{Path: "handins/h1", Data: map[string]any{"patch": pull}}
+		if a := toMerge(ts, "p1"); len(a) != 1 || a[0].Detail != c.detail || a[0].Fix != c.fix+down {
+			t.Errorf("%s: %+v, want %q and %q", name, a, c.detail, c.fix+down)
+		}
+	}
+}
+
 // A task that needs a person says why and what would fix it: no spec, a
 // card that blocks locking, a spec waiting for its lock, an attempt that
 // says its spec is wrong, or too many attempts on one spec. Its state

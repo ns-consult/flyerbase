@@ -166,6 +166,9 @@ type CardView struct {
 	Wants string        `json:"wants,omitempty"`
 	Body  problems.Card `json:"body"`
 	Files []CardFile    `json:"files"`
+	// Objection is what the agent said that brought the tests against a change, if
+	// one did, with what the checker and a second agent make of them.
+	Objection *Reading `json:"objection,omitempty"`
 	// FakePatches are the lock assistants' fakes that got past the spec's
 	// must-pass tests, in full: what a new version of the spec has to
 	// catch. A reader who may not read an attack gets none from it.
@@ -398,10 +401,12 @@ type board struct {
 	attackers map[string][]presence
 	writers   []seat
 	// readers are the agents that read a change right now, and readings what
-	// agents found in one, both by its hand-in's id. Only the status feed fills
-	// them in.
+	// agents found in one, both by its hand-in's id. judges are those that judge
+	// tests which came with one, by the version that has them. Only the status
+	// feed fills them in.
 	readers  map[string][]presence
 	readings map[string][]Reading
+	judges   map[string][]presence
 	// notes are what stands on the problem's board, newest first, with every
 	// question that is open. Only the status feed fills them in.
 	notes []Note
@@ -792,6 +797,17 @@ func (d *Desk) Card(ctx context.Context, as Client, person, id string) (CardView
 	v.State, v.Earlier = b.stateOf(c), b.earlierFakes(c)
 	if v.State == CardAgainst && person == p.owner {
 		v.Yours = false // whose agent only added to tests that were locked before
+	}
+	if v.Against != "" {
+		readings, err := d.readings(ctx, b, c.problem)
+		if err != nil {
+			return CardView{}, err
+		}
+		for _, r := range readings[v.Against] {
+			if specOf(r) == c.spec {
+				v.Objection = &r
+			}
+		}
 	}
 	if v.State == c.state() && str(b.tasks[c.task].Data, "status") == "open" {
 		busy, err := d.busy(ctx, p, b)

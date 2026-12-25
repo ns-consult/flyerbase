@@ -30,6 +30,10 @@
       "description": "On a lock the problem's rules made: how many versions of the task's tests had been attacked, this one included.",
       "minimum": 1
     },
+    "opinion": {
+      "type": "string",
+      "description": "On a lock the problem's rules made on tests that an agent brought against a change: the opinion of the second agent, which agrees with them."
+    },
     "card": {
       "type": "string"
     },

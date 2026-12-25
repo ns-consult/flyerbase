@@ -82,7 +82,7 @@ func (c *Card) Summary() string {
 		case a.Gate != "":
 			how = fmt.Sprintf("shows nothing, by the %s gate: %s", a.Gate, a.Detail)
 		}
-		line("the change that it was written against, hand-in %s:", a.Handin)
+		line("the change that it was written against, %s:", a.Handin)
 		line("    %s", how)
 	}
 	if len(c.Assistants) > 0 {

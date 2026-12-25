@@ -179,10 +179,20 @@ func TestCheckerStopsForAChangeThatWent(t *testing.T) {
 	}
 }
 
-// A person who agrees with an objection locks the test that shows it. That takes the
+// Whoever agrees with an objection has the test locked that shows it: a person does
+// that, and the problem's rules do it once a second agent agrees. That takes the
 // change off the problem's branch, and its task goes out again: whoever has it next
 // starts without the last change, and has to pass the new test too.
 func TestObjectionTakesAChangeOffTheBranch(t *testing.T) {
+	for name, two := range map[string]bool{"a person agrees with it": false, "a second agent does": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			takesOffTheBranch(t, two)
+		})
+	}
+}
+
+func takesOffTheBranch(t *testing.T, two bool) {
 	w, _ := readWorld(t)
 	ctx, d := context.Background(), &desk.Desk{Data: as(w.url, deskToken), Now: w.now}
 	w.write(olivia, update("tasks/t1", map[string]any{"status": "closed"}))
@@ -191,13 +201,23 @@ func TestObjectionTakesAChangeOffTheBranch(t *testing.T) {
 	w.build("ht3 ht4")
 	w.merged(2)
 	w.tasksAre("open done done")
-	w.objects("ht3", "t3", largeTest)
+	brought := w.objects("ht3", "t3", largeTest)
 	w.cards(1)
 	card := w.found("ht3")[0].Test.Card
 	w.advance(time.Hour)
-	out, err := d.Confirm(ctx, as(w.url, olivia), "olivia", "p1", []desk.Confirmation{{Card: card, CardHash: str(w.get("cards/"+card), "hash")}}, "")
-	if err != nil || len(out.TurnedDown) != 1 || out.TurnedDown[0].Handin != "ht3" || out.TurnedDown[0].Reason != "It fails tests that an agent brought with its objection: It only knows a few numbers." {
+	reason := "It fails tests that an agent brought with its objection: It only knows a few numbers."
+	if two {
+		reason = "It fails tests that an agent brought with its objection, and another agent agrees with them: It only knows a few numbers."
+		by := desk.Assistant{Agent: "client:claude-code:alice", Person: "alice", Model: "claude-opus-5-6"}
+		if out, err := d.Judge(ctx, by, "p1", brought, desk.Judged{Agrees: true, Says: "Every number doubles."}); err != nil || !out.SentBack {
+			t.Fatalf("judged: %+v, %v", out, err)
+		}
+	} else if out, err := d.Confirm(ctx, as(w.url, olivia), "olivia", "p1", []desk.Confirmation{{Card: card, CardHash: str(w.get("cards/"+card), "hash")}}, ""); err != nil ||
+		len(out.TurnedDown) != 1 || out.TurnedDown[0].Handin != "ht3" {
 		t.Fatalf("locked: %+v, %v", out, err)
+	}
+	if no := w.get("rejections/ht3"); no["reason"] != reason {
+		t.Fatalf("the change is turned down as %v", no)
 	}
 	w.tasksAre("open open done")
 

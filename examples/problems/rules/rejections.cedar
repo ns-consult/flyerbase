@@ -4,7 +4,8 @@
 // asks for. This is where they say so, and why, and the desk hands the task
 // out again. When its work merged and was reverted, the checker does, and
 // also when it can't merge any more (issue #646), or breaks something on the
-// branch that the problem's work collects on (issue #669).
+// branch that the problem's work collects on (issue #669). Where the problem's own
+// rules lock tests, two agents can do it with a test that it fails (issue #673).
 
 @id("rejection-read")
 permit (
@@ -40,7 +41,7 @@ permit (
 )
 when {
   resource has by && resource.by == principal && !(resource has commit) &&
-  !(resource has conflictsWith) && !(resource has broke) &&
+  !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
   (resource.problem.owner == principal || resource.problem.lockers.contains(principal)) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
@@ -63,7 +64,7 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has commit && resource.commit != "" && !(resource has by) &&
-  !(resource has conflictsWith) && !(resource has broke) &&
+  !(resource has conflictsWith) && !(resource has broke) && !(resource has opinion) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
@@ -85,7 +86,7 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has conflictsWith && resource.conflictsWith != "" &&
-  !(resource has by) && !(resource has commit) && !(resource has broke) &&
+  !(resource has by) && !(resource has commit) && !(resource has broke) && !(resource has opinion) &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
@@ -106,7 +107,7 @@ permit (
 when {
   principal.roles.contains("checker") &&
   resource has broke && !(resource has by) && !(resource has commit) && !(resource has conflictsWith) &&
-  resource.problem has branch &&
+  !(resource has opinion) && resource.problem has branch &&
   resource.handin.problem == resource.problem &&
   resource.handin.task == resource.task &&
   resource.handin.specHash == resource.specHash &&
@@ -115,8 +116,30 @@ when {
   resource.reason != ""
 };
 
-// Like a lock, turning a hand-in down is a person's act, never an agent's,
-// not even one acting for a locker.
+// Where the problem's rules lock tests, the desk writes one for a hand-in that
+// fails tests which an agent brought against it, once another agent has agreed with
+// them (opinions.cedar, issue #673). It names that opinion, and nobody.
+@id("rejection-create-opinion")
+permit (
+  principal is Workload,
+  action == Action::"create",
+  resource is Rejection
+)
+when {
+  principal.roles.contains("desk") && resource.problem has lockAfterAttacks &&
+  resource has opinion && resource.opinion.agrees && resource.opinion.handin == resource.handin &&
+  !(resource has by) && !(resource has commit) && !(resource has conflictsWith) && !(resource has broke) &&
+  resource.handin.problem == resource.problem &&
+  resource.handin.task == resource.task &&
+  resource.handin.specHash == resource.specHash &&
+  resource.handin has verified && resource.handin.verified &&
+  (resource.task.status == "open" ||
+   (resource.task.status == "done" && resource.problem has branch && !(resource.task has released))) &&
+  resource.reason != ""
+};
+
+// Like a lock, turning a hand-in down is a person's act, or that of the
+// problem's own rules, never an agent's, not even one acting for a locker.
 @id("rejection-no-agents")
 forbid (
   principal,

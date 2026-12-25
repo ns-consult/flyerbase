@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # The desk, checker and beta branch of shared problems (docs/problems.md). Their tests
-  # take longer than all others together, so they run in a job of their own. A package
+  # take longer than all others together, so they run in jobs of their own. A package
   # that isn't in here runs with the others.
   SHARED_PROBLEMS: ^github\.com/ns-consult/flyerbase/(internal/(beta|checker|desk|deskui|lockassist|problems)|cmd/flyerbase-(check-exec|checker|desk|lock-assistant)|examples/problems)(/|$)
 
@@ -137,7 +137,15 @@ jobs:
           version: v2.16.0
 
   go-shared-problems:
-    name: Go tests, shared problems
+    name: Go tests, shared problems (${{ matrix.part }})
+    # Go stops a package's tests after ten minutes, and the desk's take about as long as
+    # those of all the others, so they have a runner to themselves.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: the desk, grep: -E }
+          - { part: the others, grep: -vE }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -161,7 +169,7 @@ jobs:
           go-version-file: go.mod
       - name: go test -race
         shell: bash # which fails when any command of a pipe does
-        run: go list ./... | grep -E "$SHARED_PROBLEMS" | xargs go test -race
+        run: go list ./... | grep -E "$SHARED_PROBLEMS" | grep ${{ matrix.grep }} '/internal/desk$' | xargs go test -race
 
   # A hand-in brings its task's locked tests along and may not change them, so
   # the linter has to take them before anyone locks them. That takes minutes,

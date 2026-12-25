@@ -23,16 +23,20 @@ import (
 // through. Their no takes the task back to the desk, with the reason.
 
 // Rejected says why a hand-in that had passed doesn't count any more: a
-// person turned it down, its work merged and was reverted, its pull request no
-// longer merges, or the problem's branch fails its own checks with it.
+// person turned it down, or two agents did with a test that it fails, its work
+// merged and was reverted, its pull request no longer merges, or the problem's
+// branch fails its own checks with it.
 type Rejected struct {
 	// By is the person, Commit the commit that reverted it, ConflictsWith the
-	// commit of the branch that it conflicts with, and Broke the tests or
-	// checks of the branch that fail with it. One of them is set.
+	// commit of the branch that it conflicts with, Broke the tests or checks of
+	// the branch that fail with it, and Opinion the version of its task's tests
+	// that it fails, where two agents agree on those and the problem's rules turned
+	// it down. One of them is set.
 	By            string    `json:"by,omitempty"`
 	Commit        string    `json:"commit,omitempty"`
 	ConflictsWith string    `json:"conflictsWith,omitempty"`
 	Broke         []string  `json:"broke,omitempty"`
+	Opinion       string    `json:"opinion,omitempty"`
 	Reason        string    `json:"reason"`
 	At            time.Time `json:"at,omitzero"`
 }
@@ -52,13 +56,14 @@ func rejectedBy(rejections []dataapi.Doc) map[string]*Rejected {
 	for _, doc := range rejections {
 		if id := str(doc.Data, "handin"); out[id] == nil || out[id].Unfit() {
 			out[id] = &Rejected{By: str(doc.Data, "by"), Commit: str(doc.Data, "commit"), ConflictsWith: str(doc.Data, "conflictsWith"),
-				Broke: strs(doc.Data, "broke"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
+				Broke: strs(doc.Data, "broke"), Opinion: str(doc.Data, "opinion"), Reason: str(doc.Data, "reason"), At: bornAt(doc)}
 		}
 	}
 	return out
 }
 
-// mover is who took the hand-in's task back to the desk.
+// mover is who took the hand-in's task back to the desk. One that two agents turned
+// down passed other tests than the ones that are locked since, so nobody asks.
 func (r *Rejected) mover() *Mover {
 	if r.By == "" {
 		return &Mover{Holder: MovedByChecker}
@@ -142,11 +147,18 @@ func turnedDown(h dataapi.Doc, r Rejected) TurnedDown {
 	return TurnedDown{Handin: lastSegment(h.Path), Task: str(h.Data, "task"), Patch: str(h.Data, "patch"), Rejected: r}
 }
 
-// rejection is what a person writes to turn a hand-in down.
+// rejection is what a person writes to turn a hand-in down, or the desk where two
+// agents do.
 func rejection(h dataapi.Doc, r Rejected) dataapi.BatchWrite {
 	id := lastSegment(h.Path)
-	return dataapi.BatchWrite{Op: "create", Path: "rejections/" + id, Data: map[string]any{"problem": str(h.Data, "problem"), "task": str(h.Data, "task"),
-		"handin": id, "specHash": str(h.Data, "specHash"), "by": r.By, "reason": r.Reason, "createdAt": stamp(r.At)}}
+	data := map[string]any{"problem": str(h.Data, "problem"), "task": str(h.Data, "task"), "handin": id,
+		"specHash": str(h.Data, "specHash"), "reason": r.Reason, "createdAt": stamp(r.At)}
+	if r.Opinion != "" {
+		data["opinion"] = r.Opinion
+	} else {
+		data["by"] = r.By
+	}
+	return dataapi.BatchWrite{Op: "create", Path: "rejections/" + id, Data: data}
 }
 
 // reopen puts a task back on the desk that was done with work on the problem's
@@ -154,15 +166,19 @@ func rejection(h dataapi.Doc, r Rejected) dataapi.BatchWrite {
 // locker may not change a task. If that fails, the checker opens the task when it
 // next looks at the branch.
 func (d *Desk) reopen(ctx context.Context, problemID string, task dataapi.Doc) {
-	_, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "update", Path: task.Path, Data: map[string]any{"status": "open"},
-		UpdateMask: []string{"status"}, IfVersion: &task.Version})
+	_, err := d.Data.Commit(ctx, opens(task))
 	if err != nil && status(err) != http.StatusConflict {
 		slog.WarnContext(ctx, "its change doesn't count any more, but the task isn't open yet", "problem", problemID, "task", lastSegment(task.Path), "err", err)
 	}
 }
 
-// sentBack is what becomes of the changes that tests were brought against once a
-// person locks those.
+// opens is what the desk writes to put a task back that is done.
+func opens(task dataapi.Doc) dataapi.BatchWrite {
+	return dataapi.BatchWrite{Op: "update", Path: task.Path, Data: map[string]any{"status": "open"}, UpdateMask: []string{"status"}, IfVersion: &task.Version}
+}
+
+// sentBack is what becomes of the changes that tests were brought against once
+// those are locked.
 type sentBack struct {
 	// down are the changes that the lock turns down, since they count until then
 	// and fail the tests, and writes what records that.
@@ -219,7 +235,11 @@ func (d *Desk) sendsBack(ctx context.Context, b *board, problemID string, agains
 		why := "It fails tests that an agent brought against it."
 		for _, r := range readings[handin] {
 			if r.Test != nil && r.Test.Spec == c.spec {
-				why = "It fails tests that an agent brought with its objection: " + r.Says
+				why = "It fails tests that an agent brought with its objection"
+				if o := r.Test.Opinion; o != nil && o.Agrees {
+					why += ", and another agent agrees with them"
+				}
+				why += ": " + r.Says
 			}
 		}
 		no.Reason = head(why, maxWhy-1)

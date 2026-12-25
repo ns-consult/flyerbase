@@ -45,6 +45,10 @@
         "maxLength": 200
       }
     },
+    "opinion": {
+      "type": "string",
+      "description": "The opinion of a second agent that agrees with tests which it fails, on whose word the problem's rules turned it down."
+    },
     "reason": {
       "type": "string",
       "minLength": 1,

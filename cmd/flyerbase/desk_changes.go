@@ -139,7 +139,7 @@ func changeLines(c desk.Change, branch string, getsRead bool, now time.Time) []s
 
 // readingSays says what an agent found that read a change.
 func readingSays(r desk.Reading) string {
-	who, does := clientOf(r.Agent)+" ("+strings.Join(nonEmpty(r.Seat, r.Model), ", ")+")", "read it and has no objection"
+	who, does := agentSays(r.Agent, r.Seat, r.Model), "read it and has no objection"
 	if r.WroteTests {
 		who += ", which also wrote its tests,"
 	}
@@ -153,17 +153,37 @@ func readingSays(r desk.Reading) string {
 	return printable(says, true)
 }
 
+// agentSays names an agent by its client, whose it is and its model.
+func agentSays(id, seat, model string) string {
+	return clientOf(id) + " (" + strings.Join(nonEmpty(seat, model), ", ") + ")"
+}
+
 // testSays says what the checker made of the tests that an agent brought with its
-// objection.
+// objection, and a second agent, if one judged them.
 func testSays(t desk.Brought) string {
 	switch t.Result {
 	case desk.TestsShow:
-		return "The change FAILS the tests that it brought, each time that the checker ran them: " + t.Detail +
-			"\nThis shows them, and how to make them the task's own: flyerbase desk card -card " + t.Card
+		says := "The change FAILS the tests that it brought, each time that the checker ran them: " + t.Detail
+		if t.Opinion != nil {
+			says += "\n" + opinionSays(*t.Opinion)
+		}
+		return says + "\nThis shows them, and how to make them the task's own: flyerbase desk card -card " + t.Card
 	case desk.TestsShowNothing:
 		return "The tests that it brought show nothing: " + t.Detail
 	}
 	return "The checker is yet to run the tests that it brought on the change."
+}
+
+// opinionSays says what a second agent makes of tests that came with an objection.
+func opinionSays(o desk.Opinion) string {
+	who, does := agentSays(o.Agent, o.Seat, o.Model), "DOESN'T agree"
+	if o.Maker {
+		who += ", which made the change,"
+	}
+	if o.Agrees {
+		does = "agrees"
+	}
+	return who + " " + does + " with these tests: " + o.Says
 }
 
 func changesWord(n int) string { return fmt.Sprintf("%d %s", n, plural(n, "change", "changes")) }

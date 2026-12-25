@@ -24,8 +24,9 @@ import (
 // stand-in desk, with its placeholders filled in, so the text can't drift
 // from the CLI: an agent that follows it signs in, asks for work, gets a task,
 // asks what it needs to know about it, checks its fix locally with the files
-// work -dir wrote, and hands in. Then it says what it found in another's change,
-// writes another task's tests, and asks for more.
+// work -dir wrote, and hands in. Then it says what it found in another's change and
+// whether an objection to one is right, writes another task's tests, and asks for
+// more.
 func TestJoinTextCommands(t *testing.T) {
 	w := newDeskWorld(t)
 	mod, err := os.ReadFile("../../go.mod")
@@ -64,7 +65,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<your question>", "Does it double negative numbers too?", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<tokens>", "1200", "<your change>", change)
+		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<why>", "The task says so.", "<tokens>", "1200", "<your change>", change)
 
 	// First there is a change to make, and then an item that needs tests.
 	w.work = func(n int) (string, error) { return []string{desk.WorkChange, desk.WorkTests}[n-1], nil }
@@ -175,7 +176,7 @@ func TestJoinTextCommands(t *testing.T) {
 
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
 		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release",
-		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read",
+		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read", "flyerbase desk judge",
 		"flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots", "flyerbase desk publish",
 		"flyerbase desk work -wait"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {

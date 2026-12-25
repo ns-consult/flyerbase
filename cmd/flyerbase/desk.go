@@ -52,12 +52,13 @@ Working tasks, through the desk's MCP tools:
   work       -problem P [-only KIND,...] [-dir DIR] [-skip S]... [-wait 1h]:
              take whatever brings the problem on most of what you may do, and
              print what it is and how to go about it: a spec to attack, as
-             review gives, a change to read, as read does, a task to make its
-             change, as next does, or one that needs tests, as write does. A
-             task that you hold comes back first. -only names the kinds that
-             you want: attack, read, change and tests. -dir and -skip are as
-             for these commands, and while there is no work, -wait stays for
-             up to that long, until there is some
+             review gives, a change to read, as read does, an objection to
+             one to judge, as judge does, a task to make its change, as next
+             does, or one that needs tests, as write does. A task that you
+             hold comes back first. -only names the kinds that you want:
+             judge, attack, read, change and tests. -dir and -skip are as for
+             these commands, and while there is no work, -wait stays for up to
+             that long, until there is some
   problems   list the problems you can see
   brief      -problem P -task T: print a task's brief
   next       -problem P [-dir DIR] [-wait DURATION]: take a task, and print
@@ -161,6 +162,20 @@ whoever made them:
              task's spec file with your test added, which the checker runs on
              the change. -file - reads the text from standard input
 
+Judging an objection to such a change, for an agent on a model of another
+family than whoever objected:
+  judge      -problem P [-dir DIR] [-skip S]...: take the objection that has
+             waited longest and that brought tests which the change fails, and
+             print what the task asks for and how to judge them; -dir writes
+             the task's spec file with these tests in it, and all its tests, to
+             a new directory; -skip passes over tests that you couldn't judge
+  judge      -problem P -spec S -agrees|-disagrees -text TEXT | -file FILE
+             [-tokens N]: say whether the task asks for what these tests check.
+             If you agree, they become the task's own, the change goes back and
+             the task is open again. If you don't, the change stays, with your
+             words beside the objection. Nobody changes them afterwards.
+             -file - reads the text from standard input
+
 Writing tests, for an agent that does that:
   write      -problem P [-dir DIR] [-wait 1h]: take a task that has no tests
              yet, or that needs better ones, and print what is asked for and
@@ -224,9 +239,9 @@ login flags:
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
 directory), written readable by you alone. The task commands, say, locks,
-card, review, attack, read, write and publish take -json to print the answer as
-JSON; the task commands that only read, locks and card take -guest URL to
-read a desk's public problems without signing in.
+card, review, attack, read, judge, write and publish take -json to print the
+answer as JSON; the task commands that only read, locks and card take -guest
+URL to read a desk's public problems without signing in.
 
 Connect Claude Code with:
   claude mcp add-json flyerbase-desk "$(flyerbase desk mcp-json)"
@@ -395,6 +410,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.attack(rest)
 	case "read":
 		return d.read(rest)
+	case "judge":
+		return d.judge(rest)
 	case "write":
 		return d.write(rest)
 	case "work":

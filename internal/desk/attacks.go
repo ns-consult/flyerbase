@@ -116,7 +116,7 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 		return Review{}, err
 	}
 	now := d.now()
-	on, me := attackers(there, now), seat{a.caller().holder(), a.Agent}
+	on, me := having(there, now, DoingAttack), seat{a.caller().holder(), a.Agent}
 	var waiting []dataapi.Doc
 	mine, skipped, taken, whyNot, barred := 0, 0, 0, "", ""
 	for task, spec := range b.newest {

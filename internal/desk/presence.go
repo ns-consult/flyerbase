@@ -26,6 +26,7 @@ const (
 	DoingWrite     = "writing-tests"     // it holds a task's live lease, to write its tests
 	DoingAttack    = "attacking"         // it has a task's tests, to attack them
 	DoingRead      = "reading"           // it has a task's change that passed, to read it
+	DoingJudge     = "judging"           // it has another agent's objection to one, to judge it
 	DoingWaitTask  = "waiting-for-task"  // it keeps asking for a task
 	DoingWaitItem  = "waiting-for-item"  // it keeps asking for a task that needs tests
 	DoingWaitTests = "waiting-for-tests" // it keeps asking for tests to attack
@@ -44,6 +45,8 @@ const (
 	DidAttack      = "attacked"
 	DidTakeChange  = "took-change" // one that passed, to read it
 	DidRead        = "read"
+	DidTakeProof   = "took-objection" // to a change, with tests that it fails, to judge them
+	DidJudge       = "judged"
 	DidFindNoTask  = "found-no-task"
 	DidFindNoItem  = "found-no-item"
 	DidFindNoTests = "found-no-tests"
@@ -57,11 +60,12 @@ const (
 	// minutes.
 	QuietWait = 7 * time.Minute
 	// QuietAttack is how long an agent counts as attacking the tests it took,
-	// or as reading the change it took. It works on its own machine meanwhile,
-	// and says nothing until it has recorded its attack, or what it found.
+	// or as reading the change or judging the objection that it took. It works on
+	// its own machine meanwhile, and says nothing until it has recorded its
+	// attack, or what it found.
 	QuietAttack = time.Hour
 	// attackTurn is how long the desk gives nobody else the tests that an agent
-	// took to attack, or the change that it took to read.
+	// took to attack, or the change or objection that it took.
 	attackTurn = 30 * time.Minute
 	// AgentGone is how long the status feed names an agent that hasn't been
 	// back.
@@ -109,8 +113,9 @@ type Visit struct {
 	// what it did before.
 	Did  string
 	Task string
-	// Spec is the version of the task's tests that it published, took or
-	// attacked, and Handin the one whose change it took to read, or read.
+	// Spec is the version of the task's tests that it published, took, attacked or
+	// judged, and Handin the one whose change it took to read, or read, or that
+	// the tests which it judges are against.
 	Spec   string
 	Handin string
 	// Until is until when it goes on asking for what there was none of.
@@ -253,7 +258,8 @@ func (d *Desk) note(ctx context.Context, c Caller, problemID string, was *presen
 // quiet is how long an agent that did something at the desk still counts as
 // being on it, when it hasn't been back for it.
 func quiet(did string) time.Duration {
-	if did == DidTakeTests || did == DidTakeChange {
+	switch did {
+	case DidTakeTests, DidTakeChange, DidTakeProof:
 		return QuietAttack
 	}
 	return QuietWait
@@ -272,6 +278,8 @@ func (p presence) doing(now time.Time) string {
 		return DoingAttack
 	case p.Did == DidTakeChange:
 		return DoingRead
+	case p.Did == DidTakeProof:
+		return DoingJudge
 	case p.Did == DidFindNoTask && waits:
 		return DoingWaitTask
 	case p.Did == DidFindNoItem && waits:
@@ -284,26 +292,20 @@ func (p presence) doing(now time.Time) string {
 	return ""
 }
 
-// readers are the agents that have a change at now, to read it, by its
-// hand-in's id.
-func readers(ps []presence, now time.Time) map[string][]presence {
+// having are the agents that have something from the desk at now, by what they do
+// with it and the id of what it is: a change's hand-in for one that reads it, and
+// else a version of a task's tests.
+func having(ps []presence, now time.Time, doing string) map[string][]presence {
 	out := map[string][]presence{}
 	for _, p := range ps {
-		if p.doing(now) == DoingRead {
-			out[p.Handin] = append(out[p.Handin], p)
+		if p.doing(now) != doing {
+			continue
 		}
-	}
-	return out
-}
-
-// attackers are the agents that have a spec's tests at now, to attack them,
-// by the spec's id.
-func attackers(ps []presence, now time.Time) map[string][]presence {
-	out := map[string][]presence{}
-	for _, p := range ps {
-		if p.doing(now) == DoingAttack {
-			out[p.Spec] = append(out[p.Spec], p)
+		of := p.Spec
+		if doing == DoingRead {
+			of = p.Handin
 		}
+		out[of] = append(out[of], p)
 	}
 	return out
 }
