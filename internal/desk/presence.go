@@ -164,6 +164,44 @@ func (d *Desk) Visited(ctx context.Context, c Caller, problemID string, v Visit)
 	}
 }
 
+// gives notes that an agent has something from now on, such as tests to attack, and says
+// whether it has. It hasn't if another agent got the same in the meantime, while the board
+// was read from which it was chosen: agents that wait all ask again at the moment at which
+// there is something new, and each would do the same work. So a desk gives one thing after
+// the other, and first looks at what the log says that the others have. Whoever had this
+// before since, had something else: an item's parts can be named anew.
+func (d *Desk) gives(ctx context.Context, c Caller, problemID string, v Visit, since time.Time) bool {
+	d.giving.Lock()
+	defer d.giving.Unlock()
+	taken, err := d.taken(ctx, c, problemID, v, since)
+	if err != nil {
+		slog.WarnContext(ctx, "what other agents have, not read", "problem", problemID, "agent", c.Agent, "err", err)
+	}
+	if taken {
+		return false
+	}
+	d.Visited(ctx, c, problemID, v)
+	return true
+}
+
+// taken says that another agent has what v is about, by all that the log has now.
+func (d *Desk) taken(ctx context.Context, c Caller, problemID string, v Visit, since time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, noteTime)
+	defer cancel()
+	p, err := d.problem(ctx, problemID)
+	if err != nil {
+		return false, err
+	}
+	docs, err := d.Data.QueryLatest(ctx, ofProblem("presence", problemID))
+	if err != nil {
+		return false, err
+	}
+	now, me := d.now(), seat{c.holder(), c.Agent}
+	return slices.ContainsFunc(p.there(docs), func(r presence) bool {
+		return (seat{r.holder, r.agent}) != me && r.same(v) && r.took(since, now)
+	}), nil
+}
+
 func (d *Desk) visited(ctx context.Context, c Caller, problemID string, v Visit) error {
 	was, err := d.presence(ctx, c, problemID)
 	if err != nil {
@@ -346,21 +384,22 @@ func (p presence) caller() Caller {
 	return c
 }
 
-// presences are what the desk noted of a problem's agents. One that works on
-// it no longer isn't among them.
+// presences are what the desk noted of a problem's agents.
 func (d *Desk) presences(ctx context.Context, p problem) ([]presence, error) {
 	docs, err := d.byProblem(ctx, "presence", p.id)
-	if err != nil {
-		return nil, err
-	}
+	return p.there(docs), err
+}
+
+// there is what the desk noted of the problem's agents. One that works on it no longer
+// isn't among them.
+func (p problem) there(docs []dataapi.Doc) []presence {
 	var out []presence
 	for _, doc := range docs {
-		a := presenceOf(doc)
-		if p.works(a.caller()) {
+		if a := presenceOf(doc); p.works(a.caller()) {
 			out = append(out, a)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // agents say where each of a problem's agents is at now, the one that was

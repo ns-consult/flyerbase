@@ -1048,24 +1048,53 @@ func (s *Server) giveTask(ctx context.Context, req *mcp.CallToolRequest, c Calle
 	return out, nil
 }
 
+// noneLeft is what the desk says when it has none of something for an agent, by what the
+// agent does when it takes that.
+var noneLeft = map[string]error{DidTakeTests: ErrNoReview, DidTakeChange: ErrNoChange, DidTakeProof: ErrNoObjection, DidTakeSplit: ErrNoSplit}
+
+// giveOne gives an agent what the desk finds for it, and which no other may have at the same
+// time: if one was faster, the desk looks again. has is what the agent then has, and since
+// when anyone can have had it.
+func giveOne[T any](ctx context.Context, d *Desk, a Assistant, problemID string, find func() (T, error), has func(T) (Visit, time.Time)) (T, error) {
+	var (
+		zero  T
+		v     Visit
+		since time.Time
+	)
+	for range tries {
+		found, err := find()
+		if err != nil {
+			return zero, err
+		}
+		if v, since = has(found); d.gives(ctx, a.caller(), problemID, v, since) {
+			return found, nil
+		}
+	}
+	return zero, fmt.Errorf("%w on problem %s: other agents were faster, %d times in a row. Ask again", noneLeft[v.Did], problemID, tries)
+}
+
 // giveTests gives a lock assistant a task's tests to attack.
 func (s *Server) giveTests(ctx context.Context, req *mcp.CallToolRequest, a Assistant, problemID string, skip []string) (ReviewOut, error) {
-	r, err := s.Desk.ReviewNext(ctx, s.as(req), a, problemID, skip...)
+	r, err := giveOne(ctx, s.Desk, a, problemID, func() (Review, error) { return s.Desk.ReviewNext(ctx, s.as(req), a, problemID, skip...) },
+		func(r Review) (Visit, time.Time) {
+			return Visit{Did: DidTakeTests, Task: r.Task, Spec: r.Spec}, time.Time{}
+		})
 	if err != nil {
 		return ReviewOut{}, err
 	}
-	s.Desk.Visited(ctx, a.caller(), problemID, Visit{Did: DidTakeTests, Task: r.Task, Spec: r.Spec})
 	return ReviewOut{Review: r, Brief: r.Render(), Then: ReviewThen}, nil
 }
 
 // giveChange gives an agent a change to read and, if it asks for them, the files
 // of its task's spec.
 func (s *Server) giveChange(ctx context.Context, req *mcp.CallToolRequest, a Assistant, problemID string, files bool, skip []string) (ReadOut, error) {
-	r, err := s.Desk.ReadNext(ctx, s.as(req), a, problemID, skip...)
+	r, err := giveOne(ctx, s.Desk, a, problemID, func() (ToRead, error) { return s.Desk.ReadNext(ctx, s.as(req), a, problemID, skip...) },
+		func(r ToRead) (Visit, time.Time) {
+			return Visit{Did: DidTakeChange, Task: r.Task, Handin: r.Handin}, time.Time{}
+		})
 	if err != nil {
 		return ReadOut{}, err
 	}
-	s.Desk.Visited(ctx, a.caller(), problemID, Visit{Did: DidTakeChange, Task: r.Task, Handin: r.Handin})
 	out := ReadOut{Change: r, Brief: r.Render(), Then: ReadThen}
 	if files {
 		out.Files, out.Fakes = r.brief.SpecFiles(), r.fakes
@@ -1076,11 +1105,13 @@ func (s *Server) giveChange(ctx context.Context, req *mcp.CallToolRequest, a Ass
 // giveObjection gives an agent an objection to judge and, if it asks for them, the
 // files of the version with the tests that came with it.
 func (s *Server) giveObjection(ctx context.Context, req *mcp.CallToolRequest, a Assistant, problemID string, files bool, skip []string) (JudgeOut, error) {
-	j, err := s.Desk.JudgeNext(ctx, s.as(req), a, problemID, skip...)
+	j, err := giveOne(ctx, s.Desk, a, problemID, func() (ToJudge, error) { return s.Desk.JudgeNext(ctx, s.as(req), a, problemID, skip...) },
+		func(j ToJudge) (Visit, time.Time) {
+			return Visit{Did: DidTakeProof, Task: j.Task, Spec: j.Spec}, time.Time{}
+		})
 	if err != nil {
 		return JudgeOut{}, err
 	}
-	s.Desk.Visited(ctx, a.caller(), problemID, Visit{Did: DidTakeProof, Task: j.Task, Spec: j.Spec})
 	out := JudgeOut{Objection: j, Brief: j.Render(), Then: JudgeThen}
 	if files {
 		out.Files = j.SpecFiles()
@@ -1091,11 +1122,11 @@ func (s *Server) giveObjection(ctx context.Context, req *mcp.CallToolRequest, a 
 // giveParts gives an agent the parts that another one would make an item in, to judge
 // them.
 func (s *Server) giveParts(ctx context.Context, req *mcp.CallToolRequest, a Assistant, problemID string, skip []string) (SplitOut, error) {
-	t, err := s.Desk.SplitNext(ctx, s.as(req), a, problemID, skip...)
+	t, err := giveOne(ctx, s.Desk, a, problemID, func() (ToSplit, error) { return s.Desk.SplitNext(ctx, s.as(req), a, problemID, skip...) },
+		func(t ToSplit) (Visit, time.Time) { return Visit{Did: DidTakeSplit, Task: t.Task}, t.by.At })
 	if err != nil {
 		return SplitOut{}, err
 	}
-	s.Desk.Visited(ctx, a.caller(), problemID, Visit{Did: DidTakeSplit, Task: t.Task})
 	return SplitOut{Item: t, Brief: t.Render(), Then: SplitThen}, nil
 }
 

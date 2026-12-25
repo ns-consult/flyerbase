@@ -132,7 +132,8 @@ type Desk struct {
 	// what to tell one; empty when the desk serves none.
 	JoinURL string
 
-	authors sync.Map // spec id -> []author, of the specs that authorsOf has read
+	authors sync.Map   // spec id -> []author, of the specs that authorsOf has read
+	giving  sync.Mutex // held while an agent is given something that no other may have (gives)
 }
 
 func (d *Desk) now() time.Time {
@@ -517,7 +518,11 @@ func (d *Desk) member(ctx context.Context, c Caller, problemID string) (problem,
 }
 
 func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]dataapi.Doc, error) {
-	return d.Data.Query(ctx, query.Query{Collection: collection, Where: []query.Filter{{Field: "problem", Op: "==", Value: problemID}}})
+	return d.Data.Query(ctx, ofProblem(collection, problemID))
+}
+
+func ofProblem(collection, problemID string) query.Query {
+	return query.Query{Collection: collection, Where: []query.Filter{{Field: "problem", Op: "==", Value: problemID}}}
 }
 
 // Next gives the caller a task and a lease on it. A caller that already

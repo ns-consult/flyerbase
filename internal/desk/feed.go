@@ -306,7 +306,7 @@ func (d *Desk) track(ctx context.Context, problemID string, checked bool) error 
 	// This read waits for every write committed before it, so that what is
 	// read next shows the move that this is called for, and whatever moved
 	// before the feed was written last.
-	docs, err := d.Data.QueryLatest(ctx, query.Query{Collection: "feeds", Where: []query.Filter{{Field: "problem", Op: "==", Value: problemID}}})
+	docs, err := d.Data.QueryLatest(ctx, ofProblem("feeds", problemID))
 	if err != nil {
 		return err
 	}
