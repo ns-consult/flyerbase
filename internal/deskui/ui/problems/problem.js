@@ -543,6 +543,7 @@ function panel(s) {
     el("div", { class: "chips" }, el("span", { class: "chip", text: t.writing || (t.wants && !t.spec && t.state === "waiting-for-lock") ? drawnName[t.writing ? "writing" : "to-write"] : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
+      t.approved && !t.released ? el("span", { class: "chip ok", text: "approved for release" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
     (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.turn === "writer" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null, asked(s, a) ? el("div", {}, el("a", { href: "#q-" + a.note, text: "Go to the question" })) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,

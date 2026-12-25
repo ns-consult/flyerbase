@@ -42,6 +42,9 @@ select { font: inherit; padding: 6px 9px; border-radius: 7px; border: 1px solid 
 .row.locked { background: #ecfdf3; }
 .tick { flex: none; width: 22px; height: 22px; margin-top: 1px; border-radius: 6px; border: 1px solid #d0d5dd; background: #fff; color: #fff; font: inherit; font-weight: 700; font-size: 13px; line-height: 1; padding: 0; cursor: pointer; }
 .tick[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.change .cardhead .grow { flex: 1 1 60%; min-width: 0; }
+.approvebar { position: sticky; bottom: 12px; box-shadow: 0 6px 24px rgb(16 24 40 / 14%); gap: 10px; }
+@media (max-width: 600px) { .approvebar > .muted { display: none; } .change .cardhead { align-items: flex-start; } }
 .tick:disabled { cursor: not-allowed; opacity: .5; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { align-self: flex-start; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: #f2f4f7; color: #344054; }

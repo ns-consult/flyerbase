@@ -122,10 +122,11 @@ function sentNote() {
 function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
   return el("section", { class: "card change" },
-    el("div", { class: "cardhead" }, el("div", {}, el("h2", { text: c.title || c.task }),
+    el("div", { class: "cardhead" }, pickBox(c), el("div", { class: "grow" }, el("h2", { text: c.title || c.task }),
       el("span", { class: "muted", text: [`by ${maker(c.by)}`, c.by.model, c.passedAt ? "passed " + ago(c.passedAt) : ""].filter(Boolean).join(" · ") })),
       el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
         !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
+    approvedBox(c),
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
     wantsNote(c),
     readingsBox(c),
@@ -140,14 +141,19 @@ function changeCard(c) {
 function standing() {
   const n = got.changes.length, b = got.branch, off = b ? got.changes.filter((c) => !c.onBranch).length : 0;
   const one = n === 1 ? "One change has" : `${n} changes have`;
-  if (!n) return "Nothing waits: all that passed is on the main branch.";
+  if (!n) return "Nothing waits for a release.";
   if (!b) return `${one} passed and ${n === 1 ? "waits" : "wait"} for a person to merge ${n === 1 ? "its pull request" : "their pull requests"}.`;
+  if (got.releases) {
+    const yes = got.changes.filter((c) => c.approved).length;
+    return `${one} passed and ${n === 1 ? "isn't" : "aren't"} on the main branch yet. ` + (yes === n ? `${n === 1 ? "It is" : "All of them are"} approved.` : yes ? `${yes} of them ${yes === 1 ? "is" : "are"} approved, and the rest ${n - yes === 1 ? "waits" : "wait"} for the owner's yes.` : `${n === 1 ? "It waits" : "They wait"} for the owner's yes.`);
+  }
   return `${one} passed and ${n === 1 ? "isn't" : "aren't"} on the main branch yet. ` + (off ? `${n - off} of them ${n - off === 1 ? "is" : "are"} on ${b}, where the next release starts from.` : `The next release can bring ${n === 1 ? "it" : "them all"} from ${b}.`);
 }
 
 // requestBox leads to the pull request that releases what is on the branch.
 // GitHub shows the open one, or a new one filled in: the desk can't tell which.
 function requestBox() {
+  if (got.releases) return null; // the owner approves on this page instead
   const n = got.changes.filter((c) => c.onBranch).length, link = got.request ? safeLink(got.request, "Open the release on GitHub") : null;
   if (!n || !link || link.tagName !== "A") return null;
   link.className = "btn pri";
@@ -176,7 +182,7 @@ function render() {
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
   document.getElementById("tomap").href = "../problems/" + q;
   document.getElementById("tolocks").href = "../locks/" + q;
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; sending = sent = null; unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; sending = sent = null; resetApproving(); unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const title = (problems.find((p) => p.id === problem) || {}).title || problem;
   document.getElementById("main").replaceChildren(...[
@@ -185,7 +191,7 @@ function render() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Finished work shows here") : null,
     problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
-    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), objections(), requestBox(), got.changes.map(changeCard)] : null,
+    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), objections(), requestBox(), got.changes.map(changeCard), approveBar()] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 
@@ -195,7 +201,7 @@ async function load() {
     if (!problem || !tools.has("desk_changes")) { error = ""; return; }
     const asked = problem, r = await call("desk_changes", { problem });
     if (asked !== problem) return; // another was picked meanwhile
-    got = r; error = ""; lastRead = Date.now();
+    got = r; checkPicks(); error = ""; lastRead = Date.now();
   } catch (e) { error = e.message; }
 }
 
@@ -228,7 +234,7 @@ function followFeed() {
 page.signedIn = () => "Signed in.";
 
 addEventListener("DOMContentLoaded", async () => {
-  page.start = async () => { problems = []; problem = ""; got = null; sending = sent = null; error = ""; await load(); render(); followFeed(); };
+  page.start = async () => { problems = []; problem = ""; got = null; sending = sent = null; resetApproving(); error = ""; await load(); render(); followFeed(); };
   await loadConfig();
   await page.start();
   setInterval(() => { if (document.visibilityState === "visible" && Date.now() - lastRead > (live ? 60000 : 15000)) reread(); }, 5000);
