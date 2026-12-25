@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: readings }
+spec:
+  owner: problems
+  schema: { ref: schemas/readings.schema.json, compatibility: backward }
+  storage:
+    collection: readings
+    entityType: Reading
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/readings.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

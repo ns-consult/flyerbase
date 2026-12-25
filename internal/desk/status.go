@@ -135,8 +135,8 @@ type Status struct {
 	// write its tests doesn't.
 	Counts  map[string]int `json:"counts"`
 	NeedYou int            `json:"needYou"`
-	// Tokens is what every attempt at the problem's tasks spent, by their
-	// holders' own counts, and Budget what its owner lets them spend, if
+	// Tokens is what all its tasks took so far, by the agents' own counts, and
+	// Budget what its owner lets them spend, if
 	// they set a limit: once Tokens reaches it, the desk hands out no new
 	// tasks.
 	Tokens int64 `json:"tokens"`
@@ -203,8 +203,8 @@ type TaskStatus struct {
 	// problem's branch. Nothing on the task has passed after that, or been
 	// turned down.
 	StartsFrom string `json:"startsFrom,omitempty"`
-	// Tokens is what its attempts and its tests took, by their holders' own
-	// counts, the holder's so far included.
+	// Tokens is what its attempts, its tests and the readings of its changes
+	// took, by the agents' own counts, the holder's so far included.
 	Tokens int64 `json:"tokens,omitempty"`
 	// DoneAt is when a verified or merged task was done: when a hand-in on
 	// its locked spec first passed the checker.
@@ -309,6 +309,8 @@ type Attempt struct {
 	Rejected *Rejected `json:"rejected,omitempty"`
 	// Failed are the checks it didn't pass.
 	Failed []FailedCheck `json:"failed,omitempty"`
+	// Readings are what agents found that read its change after it had passed.
+	Readings []Reading `json:"readings,omitempty"`
 }
 
 // FailedCheck is a check that a hand-in didn't pass, and why, as the
@@ -438,7 +440,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	if err != nil {
 		return nil, nil, err
 	}
-	b.attackers, b.writers = attackers(there, now), p.awaiting(there, now)
+	b.attackers, b.writers, b.readers = attackers(there, now), p.awaiting(there, now), readers(there, now)
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
@@ -447,6 +449,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	}
 	// After the releases, so that every question that one of those asks is there.
 	if b.notes, err = d.notes(ctx, p.id); err != nil {
+		return nil, nil, err
+	}
+	if b.readings, err = d.readings(ctx, p.id); err != nil {
 		return nil, nil, err
 	}
 	handins, verdicts, err := d.handins(ctx, p.id)
@@ -503,10 +508,13 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 			}
 		}
 		ts.Attempts, ts.Writes = attempts(releases[id], handins[id], verdicts, c), attempts(writes[id], nil, nil, c)
+		for i, a := range ts.Attempts {
+			ts.Attempts[i].Readings = b.readings[a.Handin]
+		}
 		// The same count as Next's, so the feed says the budget is spent
 		// when the desk does: a lapsed lease's tokens count until its
 		// release shows, and then only the release's.
-		ts.Tokens = spent(leases[id], slices.Concat(releases[id], writes[id]))
+		ts.Tokens = spent(leases[id], slices.Concat(releases[id], writes[id])) + readingTokens(b.readings, id)
 		ts.State = ts.state(handins[id], verdicts)
 		ts.DoneAt = doneAt(ts, handins[id], verdicts)
 		if ts.Status == "open" && ts.State != StateVerified {

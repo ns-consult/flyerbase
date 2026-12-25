@@ -240,6 +240,23 @@ entity Rejection in [Collection] = {
   reason: String,
 };
 
+// readings/{handin}-{key}: what an agent found when it read a change that had
+// passed (issue #673). It runs a model of another family than whoever made
+// the change, which has a makerModel unless that was a person by themselves.
+// person is whom the agent works for. Only the desk writes one, and nobody
+// changes it.
+entity Reading in [Collection] = {
+  problem: Problem,
+  task: Task,
+  handin: Handin,
+  specHash: String,
+  agent: Agent,
+  person?: User,
+  family: String,
+  makerModel?: String,
+  makerFamily?: String,
+};
+
 // holdouts/{id}: a task's hidden tests (issue #345): the holdout file and
 // its test sources. hash is the file's sha256, which a spec pins. Only
 // the problem's owner and lockers read it, and the checker; never a
@@ -274,6 +291,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, Reading, Holdout, HoldoutRun],
   context: RequestContext,
 };

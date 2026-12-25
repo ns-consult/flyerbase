@@ -50,7 +50,7 @@ forbid (
 )
 unless {
   context has updateMask &&
-  ["model", "did", "task", "spec", "since", "until", "at", "seen"].containsAll(context.updateMask)
+  ["model", "did", "task", "spec", "handin", "since", "until", "at", "seen"].containsAll(context.updateMask)
 };
 
 // Anyone sees who is at work on a public problem, as they see its leases.

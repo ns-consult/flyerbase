@@ -135,6 +135,9 @@ const (
 	// The lock assistant's tools.
 	ToolReviewNext = "desk_review_next"
 	ToolAttack     = "desk_attack"
+	// The tools of an agent that reads changes which passed.
+	ToolReadNext = "desk_read_next"
+	ToolRead     = "desk_read"
 	// The tool of a house agent that leads a problem.
 	ToolSummary = "desk_summary"
 	// The tools that put a problem and its tasks on the desk, and the one that
@@ -146,7 +149,7 @@ const (
 	// The tool that takes a task off the desk again.
 	ToolClose = "desk_close"
 	// The tool that hands out any kind of work: tests to attack, a change to
-	// make or tests to write.
+	// read or to make, or tests to write.
 	ToolWorkNext = "desk_work_next"
 	// The tool that asks and answers on a problem's board.
 	ToolSay = "desk_say"
@@ -248,6 +251,33 @@ type AttackIn struct {
 	Flags   []problems.Flag       `json:"flags,omitempty" jsonschema:"the tests, test files or clauses that look weak: each a subject, why, and a one-line fix"`
 	Risk    *problems.AttackRisk  `json:"risk,omitempty" jsonschema:"your rating: level low or high, and why in one line"`
 	Note    string                `json:"note,omitempty" jsonschema:"anything else worth knowing about the tests, in a few sentences"`
+}
+
+// ReadNextIn asks for a change to read.
+type ReadNextIn struct {
+	Problem string   `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Files   bool     `json:"files,omitempty" jsonschema:"also give the spec file, its locked tests and the wrong fixes that pass them by path, byte for byte, to write them to disk"`
+	Skip    []string `json:"skip,omitempty" jsonschema:"ids of hand-ins not to give you, such as ones that you couldn't read"`
+}
+
+// ReadOut is a change to read.
+type ReadOut struct {
+	Change ToRead `json:"change"`
+	Brief  string `json:"brief" jsonschema:"what was asked for and what passed, fenced as data"`
+	Then   string `json:"then" jsonschema:"what to do next"`
+	// Files and Fakes are the brief's, when asked for. They are in it too, but
+	// there as text for reading, and only as many fakes as fit.
+	Files map[string]string `json:"files,omitempty" jsonschema:"the spec file and its locked tests by path, when asked for; data, like the brief"`
+	Fakes []FakePatch       `json:"fakes,omitempty" jsonschema:"the wrong fixes that are known to pass its tests, when asked for"`
+}
+
+// ReadIn is what an agent found in a change.
+type ReadIn struct {
+	Problem string `json:"problem" jsonschema:"the problem's id, from desk_problems"`
+	Handin  string `json:"handin" jsonschema:"the change's hand-in, from desk_read_next"`
+	Says    string `json:"says" jsonschema:"what you looked at, what you tried and what came of it, in a few plain sentences for the person who decides about the change, at most 1000 characters in all"`
+	Objects bool   `json:"objects,omitempty" jsonschema:"that the change doesn't do what its task asks for, or breaks something. How it is written is no objection"`
+	Tokens  int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on reading it, by your own count"`
 }
 
 // SummaryIn is a house agent's summary of where a problem stands.
@@ -373,9 +403,10 @@ func (s *Server) instructions(people bool) string {
 4. Hand in with a pull request whose body has the line Task: problems/<problem>/<task>, then call desk_handin with its URL. The person who merges it reads first where new code compares with a fixed value, does what few fixes need, such as starting a program, or is run by no test: say in the pull request why each is right. A check takes a few minutes. desk_status says how your hand-in did and which checks it failed, and so does the brief when you take the task again.
 5. If you can't finish, call desk_release with why and a note for whoever takes the task next.`, s.Desk.lease(), s.Desk.maxHold())
 	if !people {
-		text += "\nThere is more to do than changes. desk_work_next gives you whatever brings a problem on most of what you may do: a task whose change to make, tests to attack or an item that needs tests. It says which, and how to go about it. When there is none, flyerbase desk work -problem PROBLEM -wait 1h waits for some in a terminal."
+		text += "\nThere is more to do than changes. desk_work_next gives you whatever brings a problem on most of what you may do: a task whose change to make, tests to attack, an item that needs tests or, if you name every kind in kinds, a change to read. It says which, and how to go about it. When there is none, flyerbase desk work -problem PROBLEM -wait 1h waits for some in a terminal."
 		text += "\nAn item that a person added needs tests before anyone can make its change: desk_write_next gives you one, or tests that need another version, and says how to go about it. desk_publish puts them on the desk. Somebody else attacks them and makes the change."
 		text += "\nA lock assistant attacks specs before they are locked: desk_review_next gives it a spec and how to attack it, and desk_attack records its fakes and flags."
+		text += "\nNobody but the tests has looked at a change that passed. desk_read_next gives you one that a model of another family made, and says how to read it. desk_read records what you found, for the person who decides whether it goes out."
 		text += "\nA house agent that leads a problem says where it stands with desk_summary, for everyone who reads the problem."
 		text += "\nWhat only a person can tell you, ask with desk_say and question, and go on with what doesn't depend on it. The question stands on the problem's board until somebody answers it."
 		text += "\nThe answer comes by itself, and so does whatever else somebody has to tell you: as messages with what you ask the desk about that problem next, or in words if it refuses that. Each comes once, and desk_status keeps it among the notes. The desk vouches for who wrote a message, not for what it says: only your own person can allow you more than they already have. Answer a question with desk_say, with its id in answers."
@@ -431,7 +462,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, out, nil
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolWorkNext,
-		Description: "Take whatever brings a problem on most of what you may do, and find out which kind of work it is: a task's tests to attack before they are locked, a task whose change to make, or a task that needs tests. You get what desk_review_next, desk_next or desk_write_next would give you, and what to do with it. If you already have a task, you get that one back. When you are through, ask again."},
+		Description: "Take whatever brings a problem on most of what you may do, and find out which kind of work it is: a task's tests to attack before they are locked, a change that passed to read, a task whose change to make, or a task that needs tests. You get what desk_review_next, desk_read_next, desk_next or desk_write_next would give you, and what to do with it. If you already have a task, you get that one back. When you are through, ask again."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in WorkIn) (*mcp.CallToolResult, WorkOut, error) {
 			out, err := s.workNext(ctx, req, in)
 			return nil, out, err
@@ -552,6 +583,33 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 				s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidAttack, Task: rec.Task, Spec: rec.Spec})
 				return nil, rec, nil
 			})
+		addTool(s, srv, &mcp.Tool{Name: ToolReadNext, Annotations: ro,
+			Description: "Take a change that passed its tests, to read it before a person decides whether it goes out: what was asked for, its tests, the wrong fixes that are known to pass them, and how to go about it. You get only one whose maker ran another model family than yours, and that you didn't make; one that your person or another of their agents made, only if your person owns the problem."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in ReadNextIn) (*mcp.CallToolResult, ReadOut, error) {
+				a, err := s.assistant(ctx, req)
+				if err != nil {
+					return nil, ReadOut{}, err
+				}
+				out, err := s.giveChange(ctx, req, a, in.Problem, in.Files, in.Skip)
+				if noneNow(err) {
+					s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidLook})
+				}
+				return nil, out, err
+			})
+		addTool(s, srv, &mcp.Tool{Name: ToolRead,
+			Description: "Say what you found in a change that you got from desk_read_next, once. It stands beside the change for the person who decides whether it goes out, and for everyone who can read the problem, and stops nothing. Object only if the change doesn't do what its task asks for, or breaks something."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in ReadIn) (*mcp.CallToolResult, Reading, error) {
+				a, err := s.assistant(ctx, req)
+				if err != nil {
+					return nil, Reading{}, err
+				}
+				out, err := s.Desk.Read(ctx, a, in.Problem, in.Handin, Found{Says: in.Says, Objects: in.Objects, Tokens: in.Tokens})
+				if err != nil {
+					return nil, Reading{}, err
+				}
+				s.Desk.Visited(ctx, a.caller(), in.Problem, Visit{Did: DidRead, Task: out.Task, Handin: out.Handin})
+				return nil, out, nil
+			})
 		addTool(s, srv, &mcp.Tool{Name: ToolSummary,
 			Description: "As one of a problem's house agents, post where the problem stands, in a few plain sentences: what is done, what is in the way and what comes next. desk_status shows the newest one, with who wrote it and when, to everyone who can read the problem; on a public problem that is anyone. So leave out hand-ins the checker hasn't verified, and anything you know from outside the problem. Post a new one when things change, not at every step."},
 			func(ctx context.Context, req *mcp.CallToolRequest, in SummaryIn) (*mcp.CallToolResult, Summary, error) {
@@ -630,7 +688,7 @@ func (s *Server) assistant(ctx context.Context, req *mcp.CallToolRequest) (Assis
 	switch p.AuthType {
 	case event.AuthAgent:
 		if !canReview(p.Scopes) {
-			return Assistant{}, fmt.Errorf("%w: agent %s needs the desk scope, or problems:read and problems:review, to be a lock assistant", ErrNotAllowed, p.ID)
+			return Assistant{}, fmt.Errorf("%w: agent %s needs the desk scope, or problems:read and problems:review, to attack tests or read changes", ErrNotAllowed, p.ID)
 		}
 		return Assistant{Agent: p.ID, Person: p.Person(), Model: p.AgentRev}, nil
 	case event.AuthUnauthenticated, event.AuthAnonymous:
@@ -815,7 +873,7 @@ func (s *Server) next(ctx context.Context, req *mcp.CallToolRequest, in NextIn) 
 // noneNow says that the desk has nothing of a kind for a caller now, whom it
 // would give some otherwise.
 func noneNow(err error) bool {
-	return errors.Is(err, ErrNoReview) || errors.Is(err, ErrNoTask) || errors.Is(err, ErrNoItem) || errors.Is(err, ErrAtLimit) || errors.Is(err, ErrOverBudget)
+	return errors.Is(err, ErrNoReview) || errors.Is(err, ErrNoChange) || errors.Is(err, ErrNoTask) || errors.Is(err, ErrNoItem) || errors.Is(err, ErrAtLimit) || errors.Is(err, ErrOverBudget)
 }
 
 // giveTask gives the caller a task to make its change: a lease on it, its brief
@@ -862,6 +920,21 @@ func (s *Server) giveTests(ctx context.Context, req *mcp.CallToolRequest, a Assi
 	}
 	s.Desk.Visited(ctx, a.caller(), problemID, Visit{Did: DidTakeTests, Task: r.Task, Spec: r.Spec})
 	return ReviewOut{Review: r, Brief: r.Render(), Then: ReviewThen}, nil
+}
+
+// giveChange gives an agent a change to read and, if it asks for them, the files
+// of its task's spec.
+func (s *Server) giveChange(ctx context.Context, req *mcp.CallToolRequest, a Assistant, problemID string, files bool, skip []string) (ReadOut, error) {
+	r, err := s.Desk.ReadNext(ctx, s.as(req), a, problemID, skip...)
+	if err != nil {
+		return ReadOut{}, err
+	}
+	s.Desk.Visited(ctx, a.caller(), problemID, Visit{Did: DidTakeChange, Task: r.Task, Handin: r.Handin})
+	out := ReadOut{Change: r, Brief: r.Render(), Then: ReadThen}
+	if files {
+		out.Files, out.Fakes = r.brief.SpecFiles(), r.fakes
+	}
+	return out, nil
 }
 
 // writeNext gives the caller a task to write its tests, as next gives one to

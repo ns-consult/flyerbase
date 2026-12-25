@@ -67,7 +67,7 @@ func (d *deskCLI) printChanges(out desk.Changes) error {
 		_, _ = fmt.Fprintf(d.stdout, "The last release, at %s, brought %s.\n", localTime(r.At), printable(strings.Join(r.Tasks, ", "), false))
 	}
 	for _, c := range out.Changes {
-		if _, err := fmt.Fprintln(d.stdout, "\n"+strings.Join(changeLines(c, branch, out.At), "\n")); err != nil {
+		if _, err := fmt.Fprintln(d.stdout, "\n"+strings.Join(changeLines(c, branch, out.GetsRead, out.At), "\n")); err != nil {
 			return err
 		}
 	}
@@ -77,8 +77,10 @@ func (d *deskCLI) printChanges(out desk.Changes) error {
 	return nil
 }
 
-// changeLines say what a person needs to decide about a change.
-func changeLines(c desk.Change, branch string, now time.Time) []string {
+// changeLines say what a person needs to decide about a change of a problem whose
+// work collects on branch, if that isn't empty, and whose changes the desk has
+// another agent read, if getsRead.
+func changeLines(c desk.Change, branch string, getsRead bool, now time.Time) []string {
 	out := []string{printable(c.Task, false) + "  " + printable(c.Title, false)}
 	add := func(format string, args ...any) { out = append(out, "  "+fmt.Sprintf(format, args...)) }
 	add("%s, by %s (%s), passed %s ago", printable(c.Pull, false), printable(c.By.Holder, false),
@@ -126,7 +128,25 @@ func changeLines(c desk.Change, branch string, now time.Time) []string {
 		}
 		add("  %s", printable(p.Where()+"  "+p.Why, false))
 	}
+	for _, r := range c.Readings {
+		add("%s", strings.ReplaceAll(readingSays(r), "\n", "\n    "))
+	}
+	if getsRead && len(c.Readings) == 0 {
+		add("No other agent has read it yet.")
+	}
 	return out
+}
+
+// readingSays says what an agent found that read a change.
+func readingSays(r desk.Reading) string {
+	who, does := clientOf(r.Agent)+" ("+strings.Join(nonEmpty(r.Seat, r.Model), ", ")+")", "read it and has no objection"
+	if r.WroteTests {
+		who += ", which also wrote its tests,"
+	}
+	if r.Objects {
+		does = "read it and OBJECTS"
+	}
+	return printable(who+" "+does+": "+r.Says, true)
 }
 
 func changesWord(n int) string { return fmt.Sprintf("%d %s", n, plural(n, "change", "changes")) }

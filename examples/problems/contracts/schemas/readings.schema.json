@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "handin",
+    "specHash",
+    "agent",
+    "model",
+    "family",
+    "objects",
+    "says",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "handin": {
+      "type": "string",
+      "description": "The hand-in whose change it read."
+    },
+    "specHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The spec that the change passed."
+    },
+    "agent": {
+      "type": "string"
+    },
+    "person": {
+      "type": "string",
+      "description": "The person whom the agent works for. A house agent has none."
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "family": {
+      "type": "string",
+      "description": "The agent's model family, which is another one than its maker's."
+    },
+    "makerModel": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "The model of the agent that made the change. A person who made it themselves has none."
+    },
+    "makerFamily": {
+      "type": "string"
+    },
+    "wroteTests": {
+      "type": "boolean",
+      "description": "That the agent also wrote the tests that the change passed."
+    },
+    "objects": {
+      "type": "boolean",
+      "description": "That the change doesn't do what its task asks for, or breaks something."
+    },
+    "says": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "What it looked at, and what it found."
+    },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "What the reading took, by the agent's own count."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

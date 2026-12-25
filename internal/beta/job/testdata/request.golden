@@ -2,6 +2,8 @@ Release 3 changes from beta
 
 **3 changes passed every check and are on `beta`.** Merging this puts them on `main`. Nothing else does. The tests [passed](https://github.com/acme/app/actions/runs/7) on exactly this.
 
+**An agent that read it objects to “A stalled goal pauses its rejected task”.** What it found is below. That doesn't stop a release: you decide.
+
 [See what they do](https://desk.example/release/?problem=roadmap) on the release page: what each makes true, who made it and how it was checked.
 
 ### What it brings
@@ -30,9 +32,13 @@ Release 3 changes from beta
 
   </details>
 
+  No other agent has read it yet.
+
 - [x] **Merges take server timestamps and empty masks** (#102) <!-- change:masks-2 -->
 
   Shown by TestMasks, TestMasks\_empty and TestStamps, which failed before this change and pass with it.
+
+  An agent (gemini-3-pro) read it and has no objection: I merged an empty mask into a document with \*two\* fields, and both stayed.
 
 - [x] **A stalled goal pauses its rejected task** (#103) <!-- change:stall-3 -->
 
@@ -54,11 +60,17 @@ Release 3 changes from beta
 
   Its tests are known to miss 2 wrong fixes (only-done-tasks, raw\_sql), so look whether this is one like them.
 
+  **An agent (gpt-5.1) read it and objects:** It also pauses a task that is done, as only-done-tasks does.
+
+  An agent (gemini-3-pro), which also wrote its tests, read it and has no objection: Fine.
+
 - [ ] **Lists sort \<b\>null\</b\> first** (#104) <!-- change:lists-4 -->
 
   Ask @<!-- -->nick, see \#<!-- -->12.
 
   Shown by TestLists, which failed before this change and passes with it.
+
+  No other agent has read it yet.
 
 ### Your part
 

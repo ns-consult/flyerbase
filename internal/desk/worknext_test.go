@@ -21,6 +21,9 @@ func (o WorkOut) about(t *testing.T) string {
 	if o.Attack != nil {
 		in[WorkAttack] = o.Attack.Review.Task
 	}
+	if o.Read != nil {
+		in[WorkRead] = o.Read.Change.Task
+	}
 	if o.Change != nil {
 		in[WorkChange] = o.Change.Lease.Task
 	}

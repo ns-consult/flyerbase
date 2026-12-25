@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
@@ -23,10 +24,17 @@ type item struct {
 	// a tick that it doesn't merge without.
 	off   bool
 	waits []string
+	// unread says that another agent is to read it, and none has yet.
+	unread bool
 }
 
 // goes says whether the release takes the change.
 func (i item) goes() bool { return !i.off && len(i.waits) == 0 }
+
+// objected says whether an agent that read the change objects to it.
+func (i item) objected() bool {
+	return slices.ContainsFunc(i.Readings, func(r desk.Reading) bool { return r.Objects })
+}
 
 // standing is how far the tests of a release request are.
 type standing struct {
@@ -65,11 +73,13 @@ func unticked(text string) map[string]bool {
 }
 
 // choose says which of a line's changes a release takes, when these ticks are off.
-func choose(l line, off map[string]bool, about map[string]desk.Change) []item {
+// read says that the desk has another agent read each change.
+func choose(l line, off map[string]bool, about map[string]desk.Change, read bool) []item {
 	var items []item
 	out := map[string]string{} // the tasks that don't go, with their titles
 	for i, e := range l.on {
 		it := item{entry: e, Change: about[e.handin], off: off[e.handin]}
+		it.unread = read && len(it.Readings) == 0
 		for _, t := range l.needs[i] {
 			if title, ok := out[t]; ok {
 				it.waits = append(it.waits, title)
@@ -106,15 +116,33 @@ func title(branch string, items []item, ready bool) string {
 	return name
 }
 
+// maxText is the most characters that GitHub takes in a pull request's text.
+const maxText = 65_536
+
 // text is what the release request says. page is the release page of the problem's
 // desk, or empty.
 func (b builder) text(items []item, st standing, page string) string {
+	for room := 60_000; ; room -= 10_000 {
+		if text := b.write(items, st, page, room); len(text) <= maxText || room < 0 {
+			return text
+		}
+	}
+}
+
+// write writes the release request's text. What has to be in it is, and what the
+// release page has as well only while there is room for so many characters.
+func (b builder) write(items []item, st standing, page string, room int) string {
 	var m strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&m, format+"\n\n", args...) }
 	n, goes := len(items), 0
+	var objected []string
 	for _, it := range items {
-		if it.goes() {
-			goes++
+		if !it.goes() {
+			continue
+		}
+		goes++
+		if it.objected() {
+			objected = append(objected, it.titled())
 		}
 	}
 	look := ""
@@ -137,6 +165,10 @@ func (b builder) text(items []item, st standing, page string) string {
 		p("**%s passed every check and %s on `%s`.** Merging this puts %s on `%s`. Nothing else does. The tests [passed](%s) on exactly this.",
 			upper(changesWord(goes)), plural(goes, "is", "are"), b.branch, plural(goes, "it", "them"), b.main, st.url)
 	}
+	if len(objected) > 0 {
+		p("**An agent that read %s objects to %s.** What it found is below. That doesn't stop a release: you decide.", plural(len(objected), "it", "them"),
+			list(quoted(objected)))
+	}
 	if page != "" {
 		p("[See what %s](%s) on the release page: what each makes true, who made it and how it was checked.", plural(n, "it does", "they do"), page)
 	}
@@ -148,8 +180,8 @@ func (b builder) text(items []item, st standing, page string) string {
 		}
 		p("- [%s] **%s** (#%d) <!-- change:%s -->", box, md(it.titled()), it.pull, it.handin)
 		in := func(format string, args ...any) { p("  "+format, args...) }
-		// GitHub takes 65,536 characters in all, so what comes after this needs room too.
-		fits := func(text string) bool { return m.Len()+len(text)+600*(n-i) < 60_000 }
+		// What comes after this needs room too.
+		fits := func(text string) bool { return m.Len()+len(text)+600*(n-i) < room }
 		if says := firstOf(it.Says, it.Objective); says != "" {
 			in("%s", md(cut(says, min(500, 15_000/n))))
 		}
@@ -187,6 +219,14 @@ func (b builder) text(items []item, st standing, page string) string {
 			in("Its tests are known to miss %d wrong %s%s, so look whether this is one like %s.", len(g.Fakes), plural(len(g.Fakes), "fix", "fixes"),
 				known, plural(len(g.Fakes), "it", "them"))
 		}
+		for _, r := range it.Readings {
+			if says := found(r, min(desk.MaxNoteText, 10_000/n)); fits(says) {
+				in("%s", says)
+			}
+		}
+		if none := "No other agent has read it yet."; it.unread && fits(none) {
+			in("%s", none)
+		}
 	}
 	m.WriteString("### Your part\n\n")
 	p("1. Take the tick off a change that should wait for the next release. Don't merge right after that: this has the change until its title says “Not ready”. " +
@@ -196,6 +236,19 @@ func (b builder) text(items []item, st standing, page string) string {
 		"If GitHub says that workflows wait for an approval here, leave them. The tests that count are the ones linked above.")
 	p("A job keeps this request up to date with `%s` and writes this text, so comments last and edits don't. Leave its branch alone too.", b.branch)
 	return strings.TrimSpace(m.String()) + "\n"
+}
+
+// found says what an agent found that read a change, in at most this many
+// characters of its own. Its model says more here than its name.
+func found(r desk.Reading, most int) string {
+	who, says := "An agent ("+md(r.Model)+")", md(cut(r.Says, most))
+	if r.WroteTests {
+		who += ", which also wrote its tests,"
+	}
+	if r.Objects {
+		return "**" + who + " read it and objects:** " + says
+	}
+	return who + " read it and has no objection: " + says
 }
 
 // beforeAfter shows what a change's demo printed, in a list item, folded in unless open.

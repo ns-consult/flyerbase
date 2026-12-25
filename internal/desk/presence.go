@@ -25,6 +25,7 @@ const (
 	DoingTask      = "working"           // it holds a task's live lease, to make its change
 	DoingWrite     = "writing-tests"     // it holds a task's live lease, to write its tests
 	DoingAttack    = "attacking"         // it has a task's tests, to attack them
+	DoingRead      = "reading"           // it has a task's change that passed, to read it
 	DoingWaitTask  = "waiting-for-task"  // it keeps asking for a task
 	DoingWaitItem  = "waiting-for-item"  // it keeps asking for a task that needs tests
 	DoingWaitTests = "waiting-for-tests" // it keeps asking for tests to attack
@@ -41,6 +42,8 @@ const (
 	DidPublish     = "published" // a version of a task's tests
 	DidTakeTests   = "took-tests"
 	DidAttack      = "attacked"
+	DidTakeChange  = "took-change" // one that passed, to read it
+	DidRead        = "read"
 	DidFindNoTask  = "found-no-task"
 	DidFindNoItem  = "found-no-item"
 	DidFindNoTests = "found-no-tests"
@@ -53,12 +56,12 @@ const (
 	// waiting: flyerbase desk work, next, write and review ask again within 5
 	// minutes.
 	QuietWait = 7 * time.Minute
-	// QuietAttack is how long an agent counts as attacking the tests it took.
-	// It works on its own machine meanwhile, and says nothing until it has
-	// recorded its attack.
+	// QuietAttack is how long an agent counts as attacking the tests it took,
+	// or as reading the change it took. It works on its own machine meanwhile,
+	// and says nothing until it has recorded its attack, or what it found.
 	QuietAttack = time.Hour
 	// attackTurn is how long the desk gives nobody else the tests that an agent
-	// took to attack.
+	// took to attack, or the change that it took to read.
 	attackTurn = 30 * time.Minute
 	// AgentGone is how long the status feed names an agent that hasn't been
 	// back.
@@ -107,10 +110,16 @@ type Visit struct {
 	Did  string
 	Task string
 	// Spec is the version of the task's tests that it published, took or
-	// attacked.
-	Spec string
+	// attacked, and Handin the one whose change it took to read, or read.
+	Spec   string
+	Handin string
 	// Until is until when it goes on asking for what there was none of.
 	Until time.Time
+}
+
+// same says that it did the same thing as w, about the same.
+func (v Visit) same(w Visit) bool {
+	return v.Did == w.Did && v.Task == w.Task && v.Spec == w.Spec && v.Handin == w.Handin
 }
 
 // presence is what the desk noted of an agent.
@@ -129,7 +138,7 @@ func presenceID(problemID, holder, agent string) string {
 func presenceOf(doc dataapi.Doc) presence {
 	m := doc.Data
 	return presence{id: lastSegment(doc.Path), holder: str(m, "holder"), agent: str(m, "agent"), model: str(m, "model"),
-		Visit: Visit{Did: str(m, "did"), Task: str(m, "task"), Spec: str(m, "spec"), Until: timeOf(m, "until")},
+		Visit: Visit{Did: str(m, "did"), Task: str(m, "task"), Spec: str(m, "spec"), Handin: str(m, "handin"), Until: timeOf(m, "until")},
 		since: timeOf(m, "since"), at: timeOf(m, "at"), seen: timeOf(m, "seen")}
 }
 
@@ -165,7 +174,7 @@ func (d *Desk) visited(ctx context.Context, c Caller, problemID string, v Visit)
 		}
 	case v.Did == DidLook:
 		is.Visit, is.since, is.at = was.Visit, was.since, was.at
-	case v.Did == was.Did && v.Task == was.Task && v.Spec == was.Spec && now.Sub(was.at) <= quiet(v.Did):
+	case v.same(was.Visit) && now.Sub(was.at) <= quiet(v.Did):
 		is.since = was.since // it hasn't stopped since
 	}
 	return d.note(ctx, c, problemID, was, is)
@@ -212,13 +221,12 @@ func (d *Desk) presence(ctx context.Context, c Caller, problemID string) (*prese
 // note writes what became of an agent, unless that is only that it was there
 // again a moment later.
 func (d *Desk) note(ctx context.Context, c Caller, problemID string, was *presence, is presence) error {
-	same := was != nil && is.Did == was.Did && is.Task == was.Task && is.Spec == was.Spec && is.model == was.model &&
-		is.Until.Equal(was.Until) && is.since.Equal(was.since)
+	same := was != nil && is.same(was.Visit) && is.model == was.model && is.Until.Equal(was.Until) && is.since.Equal(was.since)
 	if same && is.seen.Sub(was.seen) < seenEvery {
 		return nil
 	}
 	data := map[string]any{"did": is.Did, "since": stamp(is.since), "at": stamp(is.at), "seen": stamp(is.seen)}
-	for k, s := range map[string]string{"model": is.model, "task": is.Task, "spec": is.Spec} {
+	for k, s := range map[string]string{"model": is.model, "task": is.Task, "spec": is.Spec, "handin": is.Handin} {
 		if s != "" {
 			data[k] = s
 		}
@@ -228,7 +236,7 @@ func (d *Desk) note(ctx context.Context, c Caller, problemID string, was *presen
 	}
 	// What the mask names and the data doesn't have goes.
 	w := dataapi.BatchWrite{Op: "update", Path: "presence/" + presenceID(problemID, c.holder(), c.Agent), Data: data,
-		UpdateMask: []string{"model", "did", "task", "spec", "since", "until", "at", "seen"}}
+		UpdateMask: []string{"model", "did", "task", "spec", "handin", "since", "until", "at", "seen"}}
 	if was == nil {
 		data["problem"], data["holder"], data["agent"] = problemID, c.holder(), c.Agent
 		w.Op, w.UpdateMask = "create", nil
@@ -245,7 +253,7 @@ func (d *Desk) note(ctx context.Context, c Caller, problemID string, was *presen
 // quiet is how long an agent that did something at the desk still counts as
 // being on it, when it hasn't been back for it.
 func quiet(did string) time.Duration {
-	if did == DidTakeTests {
+	if did == DidTakeTests || did == DidTakeChange {
 		return QuietAttack
 	}
 	return QuietWait
@@ -262,6 +270,8 @@ func (p presence) doing(now time.Time) string {
 	switch {
 	case p.Did == DidTakeTests:
 		return DoingAttack
+	case p.Did == DidTakeChange:
+		return DoingRead
 	case p.Did == DidFindNoTask && waits:
 		return DoingWaitTask
 	case p.Did == DidFindNoItem && waits:
@@ -272,6 +282,18 @@ func (p presence) doing(now time.Time) string {
 		return DoingWaitWork
 	}
 	return ""
+}
+
+// readers are the agents that have a change at now, to read it, by its
+// hand-in's id.
+func readers(ps []presence, now time.Time) map[string][]presence {
+	out := map[string][]presence{}
+	for _, p := range ps {
+		if p.doing(now) == DoingRead {
+			out[p.Handin] = append(out[p.Handin], p)
+		}
+	}
+	return out
 }
 
 // attackers are the agents that have a spec's tests at now, to attack them,

@@ -34,6 +34,9 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 		case desk.WorkAttack:
 			a := reviewOut(in.Problem)
 			out.Attack = &a
+		case desk.WorkRead:
+			r := readOut(in.Problem, in.Files)
+			out.Read = &r
 		case desk.WorkChange:
 			c := nextOut(in.Problem, in.Files)
 			out.Change = &c
@@ -44,6 +47,9 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 		return nil, out, nil
 	})
 }
+
+// anyWork are the kinds of work that this flyerbase can say how to go about.
+var anyWork = []string{desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}
 
 // gives has desk_work_next give work of one kind.
 func (w *deskWorld) gives(kind string) {
@@ -80,7 +86,7 @@ func TestDeskWork(t *testing.T) {
 	more := func(problem string) string {
 		return "\nWhen you are through with it, ask for more:\n  flyerbase desk work -problem " + problem + " -dir NEW_DIR -config '" + w.config + "'\n"
 	}
-	for kind, command := range map[string]string{desk.WorkAttack: "review", desk.WorkChange: "next", desk.WorkTests: "write"} {
+	for kind, command := range map[string]string{desk.WorkAttack: "review", desk.WorkRead: "read", desk.WorkChange: "next", desk.WorkTests: "write"} {
 		w.gives(kind)
 		for _, problem := range []string{"pilot", "again", "collected"} {
 			dir := filepath.Join(t.TempDir(), "new")
@@ -103,15 +109,61 @@ func TestDeskWork(t *testing.T) {
 		// As JSON it is the desk's answer and nothing else. The files are there too.
 		dir := filepath.Join(t.TempDir(), "json")
 		var o desk.WorkOut
-		if err := json.Unmarshal([]byte(w.must("work", "-problem", "pilot", "-json", "-dir", dir, "-skip", "s-t7", "-skip", "s-t8")), &o); err != nil || o.Kind != kind || o.Attack == nil && o.Change == nil && o.Tests == nil {
+		if err := json.Unmarshal([]byte(w.must("work", "-problem", "pilot", "-json", "-dir", dir, "-skip", "s-t7", "-skip", "s-t8")), &o); err != nil || o.Kind != kind || o.Attack == nil && o.Read == nil && o.Change == nil && o.Tests == nil {
 			t.Errorf("%s as JSON: %+v, %v", kind, o, err)
 		}
-		if c := w.lastCall(); c.who == "" || !reflect.DeepEqual(c.in, desk.WorkIn{Problem: "pilot", Files: true, Skip: []string{"s-t7", "s-t8"}}) || len(tree(t, dir)) == 0 {
+		if c := w.lastCall(); c.who == "" || !reflect.DeepEqual(c.in, desk.WorkIn{Problem: "pilot", Files: true, Skip: []string{"s-t7", "s-t8"}, Kinds: anyWork}) || len(tree(t, dir)) == 0 {
 			t.Errorf("%s as JSON asked for %+v, and wrote %q", kind, c, tree(t, dir))
 		}
 	}
-	if w.count(desk.ToolWorkNext) != 15 || w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "again", Files: true}) != 3 || w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "pilot"}) != 3 {
+	if w.count(desk.ToolWorkNext) != 20 || w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "again", Files: true, Kinds: anyWork}) != 4 ||
+		w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "pilot", Kinds: anyWork}) != 4 {
 		t.Errorf("the desk got %+v", w.calls)
+	}
+}
+
+// A desk that is older than the command doesn't know that an agent may name the
+// kinds of work that it wants, and has nobody read a change. It gives the rest all
+// the same.
+func TestDeskWorkAtAnOlderDesk(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	type olderIn struct {
+		Problem string    `json:"problem"`
+		Files   bool      `json:"files,omitempty"`
+		Skip    []string  `json:"skip,omitempty"`
+		Until   time.Time `json:"until,omitzero"`
+	}
+	mcp.AddTool(w.agents, &mcp.Tool{Name: desk.ToolWorkNext}, func(_ context.Context, req *mcp.CallToolRequest, in olderIn) (*mcp.CallToolResult, desk.WorkOut, error) {
+		w.record(req, desk.ToolWorkNext, in)
+		a := reviewOut(in.Problem)
+		return nil, desk.WorkOut{Kind: desk.WorkAttack, Attack: &a}, nil
+	})
+	for _, wait := range [][]string{nil, {"-wait", "1h"}} {
+		if out := w.must(append([]string{"work", "-problem", "pilot"}, wait...)...); !strings.HasPrefix(out, "Attack spec s-t2 of task t2 (problem pilot)") {
+			t.Fatalf("it printed %q", out)
+		}
+	}
+	if n := w.count(desk.ToolWorkNext); n != 2 {
+		t.Errorf("it answered %d calls: %+v", n, w.calls)
+	}
+	// Whoever wants only some kinds doesn't get another.
+	if out, _, err := w.run("work", "-problem", "pilot", "-only", "read"); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), `additional properties ["kinds"]`) || out != "" {
+		t.Errorf("only changes to read: %v, and printed %q", err, out)
+	}
+}
+
+// work -only asks for no more than the kinds that the agent wants, and says what
+// the desk has to say about one that there isn't.
+func TestDeskWorkOnly(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	w.gives(desk.WorkRead)
+	for only, want := range map[string][]string{"read": {desk.WorkRead}, "attack,read": {desk.WorkAttack, desk.WorkRead}} {
+		w.must("work", "-problem", "pilot", "-only", only)
+		if in := (desk.WorkIn{Problem: "pilot", Kinds: want}); !reflect.DeepEqual(w.lastCall().in, in) {
+			t.Errorf("-only %s asks for %+v", only, w.lastCall())
+		}
 	}
 }
 
@@ -141,6 +193,7 @@ func TestDeskWorkMistakes(t *testing.T) {
 		"none":                         {says: none, args: []string{"-problem", "pilot"}, want: none.Error(), refused: true, calls: 1},
 		"another kind":                 {kind: "dance", args: []string{"-problem", "pilot"}, want: "the desk gave you work of a kind that this flyerbase doesn't know (dance): install the newest one", calls: 1},
 		"a file to attack elsewhere":   {kind: desk.WorkAttack, args: []string{"-problem", "escape", "-dir", elsewhere()}, want: "the desk sent a test file at", calls: 1},
+		"a change's file elsewhere":    {kind: desk.WorkRead, args: []string{"-problem", "escape", "-dir", elsewhere()}, want: "the desk sent a test file at", calls: 1},
 		"a task's test file elsewhere": {kind: desk.WorkChange, args: []string{"-problem", "escape", "-dir", elsewhere()}, want: "you hold task t1, but the desk sent a test file at", calls: 1},
 		"an item's file elsewhere":     {kind: desk.WorkTests, args: []string{"-problem", "escape", "-dir", elsewhere()}, want: "you hold task t2, but the desk sent a test file at", calls: 1},
 	} {
@@ -196,7 +249,7 @@ func TestDeskWorkWaits(t *testing.T) {
 	if want := "Waiting for some work until " + localTime(w.clock().Add(time.Hour)) + ": " + none.Error() + ".\n"; s.log.String() != want {
 		t.Errorf("said %q, want %q", s.log.String(), want)
 	}
-	if n := w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "followed", Files: true, Skip: []string{"s-t7"}, Until: w.clock().Add(time.Hour)}); n != 3 {
+	if n := w.asked(desk.ToolWorkNext, desk.WorkIn{Problem: "followed", Files: true, Skip: []string{"s-t7"}, Until: w.clock().Add(time.Hour), Kinds: anyWork}); n != 3 {
 		t.Errorf("said until when %d times: %+v", n, w.calls)
 	}
 

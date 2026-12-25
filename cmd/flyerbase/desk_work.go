@@ -3,15 +3,17 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
 
 // work takes whatever brings a problem on most of what the agent may do: tests
-// to attack, a task whose change to make, or a task that needs tests. It prints
-// what the command for only that would, which is review, next or write, and with
-// -dir writes what comes along. With -wait it stays until there is some.
+// to attack, a change to read, a task whose change to make, or a task that needs
+// tests. It prints what the command for only that would, which is review, read,
+// next or write, and with -dir writes what comes along. With -wait it stays until
+// there is some. With -only it takes no more than these kinds.
 func (d *deskCLI) work(args []string) error {
 	set, cfgFlag := d.flags("work")
 	asJSON := set.Bool("json", false, "print the tool's answer as JSON")
@@ -19,7 +21,11 @@ func (d *deskCLI) work(args []string) error {
 	dir := set.String("dir", "", "write the spec file, its tests and the wrong fixes that come along to this new directory")
 	wait := set.Duration("wait", 0, "wait up to this long for some when there is none")
 	in := desk.WorkIn{}
-	set.Func("skip", "a spec whose tests not to give you to attack, such as one you couldn't (repeatable)", func(s string) error {
+	set.Func("only", "take only these kinds of work, of attack, read, change and tests, such as -only attack,read", func(s string) error {
+		in.Kinds = strings.Split(s, ",")
+		return nil
+	})
+	set.Func("skip", "a spec whose tests not to give you to attack, or a hand-in not to give you to read, such as one you couldn't (repeatable)", func(s string) error {
 		in.Skip = append(in.Skip, s)
 		return nil
 	})
@@ -49,6 +55,8 @@ func (d *deskCLI) work(args []string) error {
 	switch {
 	case o.Attack != nil:
 		err = d.tookReview(*o.Attack, *dir, config, !*asJSON)
+	case o.Read != nil:
+		err = d.tookRead(*o.Read, *dir, config, !*asJSON)
 	case o.Change != nil:
 		err = d.tookTask(*o.Change, *dir, config, !*asJSON)
 	case o.Tests != nil:
@@ -68,9 +76,21 @@ func (d *deskCLI) work(args []string) error {
 
 // nextWork asks the desk for any kind of work, and waits up to wait for some.
 func (d *deskCLI) nextWork(path string, in desk.WorkIn, wait time.Duration) (desk.WorkOut, error) {
-	return await[desk.WorkOut](d, path, "", wait, awaited{what: "some work", tool: desk.ToolWorkNext, problem: in.Problem,
-		in: func(until time.Time) any { in.Until = until; return in },
-		// A task may get tests to attack wherever it stands.
-		mayBe:   func(desk.FeedTask) bool { return true },
-		noneYet: []error{desk.ErrNoWork}})
+	whatever := len(in.Kinds) == 0
+	if whatever {
+		in.Kinds = []string{desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}
+	}
+	ask := func() (desk.WorkOut, error) {
+		return await[desk.WorkOut](d, path, "", wait, awaited{what: "some work", tool: desk.ToolWorkNext, problem: in.Problem,
+			in: func(until time.Time) any { in.Until = until; return in },
+			// A task may get tests to attack wherever it stands.
+			mayBe:   func(desk.FeedTask) bool { return true },
+			noneYet: []error{desk.ErrNoWork}})
+	}
+	o, err := ask()
+	if whatever && strings.Contains(refusal(err), `additional properties ["kinds"]`) {
+		in.Kinds = nil // an older desk, which has nobody read a change
+		return ask()
+	}
+	return o, err
 }

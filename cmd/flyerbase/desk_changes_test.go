@@ -62,6 +62,11 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 			out.Changes = []desk.Change{bare, later}
 		case "reviewed":
 			out.Changes = []desk.Change{bare, bare}
+		case "read":
+			read := bare
+			read.Readings = []desk.Reading{{Holder: "alice", Agent: "client:antigravity:alice", Model: "gemini-3-pro", Seat: desk.SeatOwn, Objects: true, Says: "Wrong for -3:\nit \x1b[2Jis 6."},
+				{Holder: "agent:house", Agent: "house", Model: "gpt-5.1", Seat: desk.SeatHouse, WroteTests: true, Says: "Fine."}}
+			out.Changes, out.GetsRead = []desk.Change{read, bare}, true
 		case "kept":
 			out = w.kept
 		}
@@ -115,6 +120,14 @@ func TestDeskChanges(t *testing.T) {
 	if _, shown, _ := strings.Cut(w.must("changes", "-problem", "shown"), "\n\n"); shown != "c1  One\n"+byline+"\nc1  One\n"+byline+
 		"  Watch: The 3 becomes\uFFFD a 6.\n  Before:\n    > double 3\n    3\uFFFD\n  After:\n    > double 3\n    6\n    …\n" {
 		t.Errorf("with a demo it prints\n%s", shown)
+	}
+	// What agents found that read it, or that none has.
+	byline = strings.TrimSuffix(byline, "  Every number \uFFFD[2Jdoubles.\n")
+	if _, read, _ := strings.Cut(w.must("changes", "-problem", "read"), "\n\n"); read != "c1  One\n"+byline+
+		"  antigravity (own, gemini-3-pro) read it and OBJECTS: Wrong for -3:\n    it \uFFFD[2Jis 6.\n"+
+		"  house (house, gpt-5.1), which also wrote its tests, read it and has no objection: Fine.\n"+
+		"\nc1  One\n"+byline+"  No other agent has read it yet.\n" {
+		t.Errorf("where agents read the changes it prints\n%s", read)
 	}
 	var got desk.Changes
 	if err := json.Unmarshal([]byte(w.must("changes", "-problem", "collected", "-json")), &got); err != nil || len(got.Changes) != 2 || len(got.Changes[0].ReadFirst) != 7 || got.Last.Commit != "5762dea0c1b2" {

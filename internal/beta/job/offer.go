@@ -62,7 +62,7 @@ func (k *keeper) offer(ctx context.Context) error {
 	if p != nil {
 		off = unticked(p.Body)
 	}
-	items := choose(l, off, k.about)
+	items := choose(l, off, k.about, k.ch.GetsRead)
 	if len(st.anew) == 0 {
 		if st, err = k.ready(ctx, l, items); err != nil {
 			return err

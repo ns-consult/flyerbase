@@ -31,6 +31,7 @@ func TestAgentLines(t *testing.T) {
 	}{
 		{does(desk.DoingTask, "t1", ago(72), time.Time{}), "works on t1, for 1h12m"},
 		{does(desk.DoingAttack, "t1", ago(12), time.Time{}), "attacks the tests of t1, for 12m"},
+		{does(desk.DoingRead, "t1", ago(12), time.Time{}), "reads the change for t1, for 12m"},
 		{does(desk.DoingWrite, "t1", ago(12), time.Time{}), "writes the tests of t1, for 12m"},
 		{does(desk.DoingWaitTask, "", ago(5), time.Time{}), "waits for a task, for 5m"},
 		{does(desk.DoingWaitItem, "", ago(5), time.Time{}), "waits for a task that needs tests, for 5m"},
@@ -45,6 +46,8 @@ func TestAgentLines(t *testing.T) {
 		{did(desk.DidPublish, "t1", ago(20), ago(20)), "published tests for t1 20m ago"},
 		{did(desk.DidTakeTests, "t1", ago(90), ago(90)), "took the tests of t1 to attack them 1h30m ago"},
 		{did(desk.DidAttack, "t1", ago(20), ago(0)), "attacked the tests of t1 20m ago, last here under a minute ago"},
+		{did(desk.DidTakeChange, "t1", ago(90), ago(90)), "took the change for t1 to read it 1h30m ago"},
+		{did(desk.DidRead, "t1", ago(20), ago(20)), "read the change for t1 20m ago"},
 		{did(desk.DidFindNoTask, "", ago(20), ago(20)), "found no task to take 20m ago"},
 		{did(desk.DidFindNoItem, "", ago(20), ago(20)), "found no task that needs tests 20m ago"},
 		{did(desk.DidFindNoTests, "", ago(20), ago(20)), "found no tests to attack 20m ago"},

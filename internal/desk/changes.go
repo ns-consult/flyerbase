@@ -152,6 +152,10 @@ type Changes struct {
 	Problem    string `json:"problem"`
 	Title      string `json:"title"`
 	Repository string `json:"repository,omitempty"`
+	// GetsRead says that the desk gives each change to an agent to read, since
+	// the problem's rules lock its tests, and no person has weighed what those
+	// miss. Then nobody has read one yet that has no readings.
+	GetsRead bool `json:"getsRead,omitempty"`
 	// Branch is the branch that they collect on, and Commit its newest commit
 	// that the checker has read, at ReadAt. Without one, each waits for a
 	// person to merge its pull request.
@@ -215,6 +219,10 @@ type Change struct {
 	// places in it where a review starts.
 	Coverage  *problems.Coverage `json:"coverage,omitempty"`
 	ReadFirst []Place            `json:"readFirst,omitempty"`
+	// Readings are what agents found that read it, objections first, each
+	// with a model of another family than its maker's. Where people lock the
+	// tests, nobody is asked to read it.
+	Readings []Reading `json:"readings,omitempty"`
 }
 
 // Demo is what a locked test that shows a change printed without it and with it.
@@ -253,7 +261,7 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 	if err != nil {
 		return Changes{}, err
 	}
-	out := Changes{Problem: problemID, Title: str(pd.Data, "title"), Repository: repositoryOf(pd.Data), Branch: p.branch,
+	out := Changes{Problem: problemID, Title: str(pd.Data, "title"), Repository: repositoryOf(pd.Data), Branch: p.branch, GetsRead: p.getsRead(),
 		Changes: []Change{}, Last: lastRelease(tasks), At: now}
 	if b.branch != nil {
 		out.Commit, out.ReadAt = b.branch.Commit, b.branch.At
@@ -286,7 +294,7 @@ func (p problem) unreleased(tasks []TaskStatus) []TaskStatus {
 // change is what a person needs to decide about a task's hand-in that passed.
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
-	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap}
+	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id]}
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
 		c.Base, c.Head = body.Base, body.Head

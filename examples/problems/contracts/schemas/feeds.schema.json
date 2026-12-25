@@ -98,6 +98,11 @@
               }
             }
           },
+          "readings": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many agents have read the change that it is done with, and said what they found."
+          },
           "released": {
             "type": "boolean",
             "description": "A release took its work to the main branch, where the problem's hand-ins collect on another one first."
@@ -140,6 +145,7 @@
               "working",
               "attacking",
               "writing-tests",
+              "reading",
               "waiting-for-task",
               "waiting-for-tests",
               "waiting-for-item",
@@ -148,7 +154,7 @@
           },
           "task": {
             "type": "string",
-            "description": "The task it works on, or whose tests it attacks or writes."
+            "description": "The task it works on, or whose tests it attacks or writes, or whose change it reads."
           },
           "since": {
             "type": "string",

@@ -26,6 +26,12 @@ import (
 // package under internal/, and returns its address. It trusts the claims in
 // a request's X-Jwt-Payload header. The same address serves the realtime
 // gateway's listeners, as flyerbase-data -realtime does.
+//
+// Each answer goes by all that was written before the request came, as if every
+// read were a strong one. In a running system the projection is a moment behind
+// the log, and a test that looked at what it had just written would pass or fail
+// by how long that moment is. A test of what a program does with an old answer
+// hands it one.
 func DataAPI(t *testing.T) string {
 	t.Helper()
 	pool := testenv.Postgres(t)
@@ -75,9 +81,20 @@ func DataAPI(t *testing.T) string {
 		Source: "//flyerbase/projects/demo/envs/dev/databases/default", TrustPayloadHeader: true}
 	gw := &realtime.Gateway{API: api, JS: js, Scope: scope}
 	mux := http.NewServeMux()
-	mux.Handle("/", api.Handler())
-	mux.Handle("GET /v1/listen", gw.Handler())
+	mux.Handle("/", caughtUp(api, api.Handler()))
+	mux.Handle("GET /v1/listen", caughtUp(api, gw.Handler()))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close(); gw.Close() })
 	return srv.URL
+}
+
+// caughtUp has h serve each request once the projection has all that is in the log.
+func caughtUp(api *dataapi.API, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := api.WaitStrong(r.Context(), ""); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }

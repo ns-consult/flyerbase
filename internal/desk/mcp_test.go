@@ -117,7 +117,7 @@ func TestMCPToolList(t *testing.T) {
 	}
 	want := map[string]bool{"desk_problems": true, "desk_brief": true, "desk_next": false, "desk_heartbeat": false, "desk_handin": false, "desk_release": false,
 		"desk_locks": true, "desk_card": true, "desk_review_next": true, "desk_attack": false, "desk_status": true, "desk_changes": true, "desk_summary": false, "desk_publish": false, "desk_add": false,
-		"desk_write_next": false, "desk_work_next": false, "desk_say": false}
+		"desk_write_next": false, "desk_work_next": false, "desk_say": false, "desk_read_next": true, "desk_read": false}
 	if len(got) != len(want) {
 		t.Fatalf("tools %v", got)
 	}

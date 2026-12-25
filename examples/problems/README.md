@@ -30,6 +30,7 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | `notes` | `Note` | What a person or an agent wrote on a problem's board: a note to everyone who works on it, a question, an answer or a message to one of its agents, with who wrote it and when | The desk only, for whoever says it. Later it adds that a question was answered or closed, and that an agent got what was for it |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
+| `readings` | `Reading` | What an agent found that read a change which had passed, whether it objects, the family of its model and of whoever made the change, and what it took (id = `{hand-in}-{hash of the agent}`) | The desk only, for an agent on a model of another family than its maker's. Create-only |
 | `rejections` | `Rejection` | Why a hand-in that passed doesn't count any more (id = the hand-in's id): a person's no after a review of its pull request, or the commit that reverted it once it had merged. The one that it conflicts with instead of merging has the id `{hand-in}-conflict`, and the checks of the problem's branch that fail with it `{hand-in}-broke` | The problem's owner or a locker, while the task is open or its work on the problem's branch, or the checker for the rest. Create-only |
 | `holdouts` | `Holdout` | A task's hidden tests: the holdout file, its test sources and the file's hash, which a spec pins | The problem's owner or a locker, or their own agent. Create-only |
 | `holdoutRuns` | `HoldoutRun` | What a holdout's hidden tests made of one hand-in, in one of the holdout's three slots (id `{task}-{hash}-{n}`) | The checker only, with the hand-in's verdict. Create-only |
@@ -120,6 +121,11 @@ cannot be edited, because a changed spec is a new spec with no lock.
   owner is an exception (issue #674), since they decide on the tests anyway: one
   of their agents may write a spec and another attack it, once the attack says
   that their models are of two different families.
+- **Nobody reads their own change** (issue #673). Only the desk records what an agent
+  found in a change that passed, and never for the agent that made it, for one on a
+  model of the same family, or for another agent of the same person, unless that
+  person owns the problem and decides about the change anyway. Nobody edits or
+  deletes one.
 - **At most N leases per person** (the problem's `maxLeases`, or 5). Only the
   desk writes leases, and it bumps the person's `holders` count by one in the
   same transaction. `holder-cap` refuses a new claim while `claimed -

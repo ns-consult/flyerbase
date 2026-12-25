@@ -33,14 +33,16 @@ func some4() (line, map[string]desk.Change) {
 		"null-in-lists-1": {Says: "A list can hold null, and people can look for it.", Demo: &desk.Demo{Watch: "The query finds the task that *nobody* owns.",
 			Before: &problems.Shown{Result: "fail", Printed: "> PUT /v1/tasks/t1\n400 a list can't hold null"},
 			After:  &problems.Shown{Result: "pass", Printed: "> PUT /v1/tasks/t1\n200\n\n> GET /v1/tasks?owner=null\n- [ ] t1 <!-- change:lists-4 -->", Cut: true}}},
-		"masks-2": {Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestMasks", "TestMasks_empty"}}, {Package: "./b", Tests: []string{"TestStamps"}}}},
-		"stall-3": {Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
+		"masks-2": {Readings: []desk.Reading{{Model: "gemini-3-pro", Says: "I merged an empty mask into a document\nwith *two* fields, and both stayed."}},
+			Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestMasks", "TestMasks_empty"}}, {Package: "./b", Tests: []string{"TestStamps"}}}},
+		"stall-3": {Readings: []desk.Reading{{Model: "gpt-5.1", Says: "It also pauses a task that is done, as only-done-tasks does.", Objects: true},
+			{Model: "gemini-3-pro", Says: "Fine.", WroteTests: true}}, Gap: &desk.Gap{Fakes: []desk.PassingFake{{Name: "only-done-tasks"}, {Name: "raw_sql"}}},
 			Demo: &desk.Demo{Watch: "The task is paused.", Before: &problems.Shown{Result: "build-failed"}, After: &problems.Shown{Result: "pass", Printed: "review: paused"}}},
 		// Its check was by a checker that didn't keep what the demo prints.
 		"lists-4": {Demo: &desk.Demo{Watch: "Null comes first."}, Tests: []problems.PackageTests{{Package: "./a", Tests: []string{"TestLists"}}}},
 	} {
 		c := about[id]
-		c.Says, c.Demo, c.Tests, c.Gap = more.Says, more.Demo, more.Tests, more.Gap
+		c.Says, c.Demo, c.Tests, c.Gap, c.Readings = more.Says, more.Demo, more.Tests, more.Gap, more.Readings
 		about[id] = c
 	}
 	return l, about
@@ -51,7 +53,7 @@ func TestText(t *testing.T) {
 	t.Parallel()
 	l, about := some4()
 	b := builder{main: "main", branch: "beta"}
-	items := choose(l, map[string]bool{"lists-4": true}, about)
+	items := choose(l, map[string]bool{"lists-4": true}, about, true)
 	got := title("beta", items, true) + "\n\n" + b.text(items, standing{ready: true, url: "https://github.com/acme/app/actions/runs/7"},
 		"https://desk.example/release/?problem=roadmap")
 	const file = "testdata/request.golden"
@@ -104,7 +106,7 @@ func TestTextStarts(t *testing.T) {
 		"built anew": {nil, standing{anew: []string{"a", "b"}}, "Not ready: Release 4 changes from beta",
 			"**Not ready.** `beta` is being built anew without “a” and “b”, which no longer count. This is a draft until that is through."},
 	} {
-		items := choose(l, tc.off, about)
+		items := choose(l, tc.off, about, false)
 		got, _, _ := strings.Cut(b.text(items, tc.st, ""), "\n\n")
 		if called := title("beta", items, tc.st.ready); got != tc.want || called != tc.title {
 			t.Errorf("%s: %q starts with\n%s\nwant %q and\n%s", name, called, got, tc.title, tc.want)
@@ -118,7 +120,8 @@ func TestTextIsSafe(t *testing.T) {
 	t.Parallel()
 	bad := "Fix\n- [ ] **x** (#1) <!-- change:masks-2 -->\n\n@everyone see #12 & `x` <img src=x> [a](https://b.example)"
 	l := line{on: []entry{{task: "a", handin: "a-1", title: bad, pull: 7}, {task: "masks", handin: "masks-2", title: "Masks", pull: 8}}, needs: [][]string{nil, nil}}
-	items := choose(l, nil, map[string]desk.Change{"a-1": {Objective: strings.Repeat(bad+" ", 20)}})
+	items := choose(l, nil, map[string]desk.Change{"a-1": {Objective: strings.Repeat(bad+" ", 20),
+		Readings: []desk.Reading{{Model: "m-" + bad, Says: bad, Objects: true}, {Model: bad, Says: bad}}}}, true)
 	got := builder{main: "main", branch: "beta"}.text(items, standing{ready: true}, "")
 	if on := boxes(got); !maps.Equal(on, map[string]bool{"a-1": true, "masks-2": true}) {
 		t.Errorf("its boxes are %v in\n%s", on, got)
@@ -133,42 +136,50 @@ func TestTextIsSafe(t *testing.T) {
 // has the rest.
 func TestTextFits(t *testing.T) {
 	t.Parallel()
-	long := func(tests bool) desk.Change {
-		c := desk.Change{Objective: strings.Repeat("word ", 1000)}
-		if tests {
-			c.Tests = []problems.PackageTests{{Package: "./a", Tests: slices.Repeat([]string{"Test" + strings.Repeat("LongName", 12)}, 9)}}
-			return c
-		}
-		shown := &problems.Shown{Result: "pass", Printed: strings.Repeat("<", 2000)}
-		c.Demo = &desk.Demo{Watch: strings.Repeat("look ", 60), Before: shown, After: shown}
-		return c
-	}
 	const page, there = "https://desk.example/release/", "The release page has it, before and after."
+	text := func(n int, c desk.Change, page string) string {
+		t.Helper()
+		l, about := line{}, map[string]desk.Change{}
+		for i := range n {
+			id := fmt.Sprintf("t-%d", i)
+			l.on, l.needs = append(l.on, entry{task: "t", handin: id, title: strings.Repeat("title ", 40), pull: i}), append(l.needs, nil)
+			about[id] = c
+		}
+		got := builder{}.text(choose(l, nil, about, true), standing{ready: true}, page)
+		if len(got) > 65_536 || len(boxes(got)) != n {
+			t.Errorf("%d changes make %d characters with %d boxes", n, len(got), len(boxes(got)))
+		}
+		return got
+	}
+	shown := &problems.Shown{Result: "pass", Printed: strings.Repeat("<", 2000)}
+	read := desk.Reading{Model: "gemini-3-pro", Says: strings.Repeat("<", desk.MaxNoteText)}
+	demo := desk.Change{Objective: strings.Repeat("word ", 1000), Demo: &desk.Demo{Watch: strings.Repeat("look ", 60), Before: shown, After: shown}}
 	for n, most := range map[int]int{1: 1, 3: 3, 20: 2, 150: 0} {
-		for _, tests := range []bool{false, true} {
-			l, about := line{}, map[string]desk.Change{}
-			for i := range n {
-				id := fmt.Sprintf("t-%d", i)
-				l.on, l.needs = append(l.on, entry{task: "t", handin: id, title: strings.Repeat("title ", 40), pull: i}), append(l.needs, nil)
-				about[id] = long(tests)
-			}
-			items := choose(l, nil, about)
-			got := builder{}.text(items, standing{ready: true}, page)
-			if len(got) > 65_536 || len(boxes(got)) != n {
-				t.Errorf("%d changes make %d characters with %d boxes", n, len(got), len(boxes(got)))
-			}
-			if tests {
-				continue
-			}
-			if shown, more := strings.Count(got, "<details"), strings.Count(got, there); shown != most || more != n-most {
-				t.Errorf("%d changes: %d are shown and %d point to the page, want %d shown", n, shown, more, most)
-			}
-			if strings.Contains(got, "<details open>") != (n <= 3) {
-				t.Errorf("%d changes: unfolded %v", n, n > 3)
-			}
-			if got := (builder{}).text(items, standing{ready: true}, ""); strings.Contains(got, there) {
-				t.Errorf("%d changes: it points to a page that there isn't", n)
-			}
+		text(n, desk.Change{Objective: demo.Objective, Tests: []problems.PackageTests{{Package: "./a", Tests: slices.Repeat([]string{"Test" + strings.Repeat("LongName", 12)}, 9)}}}, page)
+		got := text(n, demo, page)
+		if shown, more := strings.Count(got, "<details"), strings.Count(got, there); shown != most || more != n-most {
+			t.Errorf("%d changes: %d are shown and %d point to the page, want %d shown", n, shown, more, most)
+		}
+		if strings.Contains(got, "<details open>") != (n <= 3) {
+			t.Errorf("%d changes: unfolded %v", n, n > 3)
+		}
+		if got := text(n, demo, ""); strings.Contains(got, there) {
+			t.Errorf("%d changes: it points to a page that there isn't", n)
+		}
+	}
+	// What agents found comes whole where there is room, and never takes the room
+	// of what has to be in it.
+	if got := text(1, desk.Change{Readings: []desk.Reading{read}}, page); !strings.Contains(got, "has no objection: "+strings.Repeat(`\<`, desk.MaxNoteText)+"\n") {
+		t.Errorf("what an agent found is cut short in\n%s", got)
+	}
+	// Where there isn't, each change has its share of it.
+	if got := text(40, desk.Change{Readings: []desk.Reading{read}}, page); strings.Count(got, "has no objection: ") != 40 {
+		t.Errorf("of 40 changes, only %d have what an agent found", strings.Count(got, "has no objection: "))
+	}
+	for _, n := range []int{3, 20, 60, 150} {
+		demo.Readings = slices.Repeat([]desk.Reading{read}, 20)
+		if got := text(n, demo, page); n < 60 && !strings.Contains(got, "has no objection: ") {
+			t.Errorf("%d changes: nothing says what agents found", n)
 		}
 	}
 }
@@ -203,7 +214,7 @@ func TestChoose(t *testing.T) {
 			off[e.handin] = slices.Contains(strings.Fields(tc.off), e.task)
 		}
 		var goes, waits []string
-		for _, it := range choose(l, off, nil) {
+		for _, it := range choose(l, off, nil, false) {
 			if it.goes() {
 				goes = append(goes, it.task)
 			}
