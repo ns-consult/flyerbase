@@ -720,7 +720,7 @@ func TestStopsOrphan(t *testing.T) {
 		}
 		select {
 		case <-ended:
-		default:
+		case <-time.After(10 * time.Second):
 			t.Errorf("%s: the agent is still there", name)
 		}
 		if has(at, "int") != slices.Contains(c.asked, "int") || has(at, "term") != slices.Contains(c.asked, "term") {

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -25,13 +26,13 @@ import (
 	"github.com/ns-consult/flyerbase/internal/desk"
 )
 
-// TestMain has this program be flyerbase for the agents that a test starts: they find it
-// under that name.
+// TestMain keeps a place for the program that the agents of these tests run.
 func TestMain(m *testing.M) {
-	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "flyerbase" {
-		main()
-		return
+	dir, err := os.MkdirTemp("", "flyerbase-test-")
+	if err != nil {
+		panic(err)
 	}
+	program = builds(filepath.Join(dir, "flyerbase"))
 	// In the background of a script a program ignores a Ctrl-C, and under nohup the end of
 	// its terminal, and so do the ones that it starts. Those of these tests should mind both
 	// wherever the tests run.
@@ -40,7 +41,34 @@ func TestMain(m *testing.M) {
 			signal.Notify(make(chan os.Signal, 1), s)
 		}
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// program is flyerbase as people have it, built once a test asks for it. Many tests start
+// it, some hundred times in all, and with -race a test's own program takes many times as
+// long to start.
+var program func() (string, error)
+
+// builds is what builds it there, with the environment and from the directory that these
+// tests start with, and not with those of the test that happens to ask first.
+func builds(file string) func() (string, error) {
+	if runtime.GOOS == "windows" {
+		file += ".exe"
+	}
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", file, ".")
+	here, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	build.Dir, build.Env = here, os.Environ()
+	return sync.OnceValues(func() (string, error) {
+		if out, err := build.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("go build: %w\n%s", err, out)
+		}
+		return file, nil
+	})
 }
 
 // machine is one on which flyerbase desk run is at work. The test stands in for its person,
@@ -190,7 +218,7 @@ func (w *deskWorld) machine(dir string) *machine {
 func (m *machine) starts(sleep func(context.Context, time.Duration) error, args ...string) {
 	d := &deskCLI{stdin: strings.NewReader(""), stdout: &lineWriter{to: m.lines}, stderr: &m.log, transport: http.DefaultTransport, now: m.w.clock, sleep: sleep,
 		getenv:  func(k string) string { return m.w.env[k] },
-		signals: func() (<-chan os.Signal, func()) { return m.signals, func() {} }, awake: m.w.awake}
+		signals: func() (<-chan os.Signal, func()) { return m.signals, func() {} }, awake: m.w.awake, self: program}
 	go func() {
 		defer close(m.done)
 		m.err = d.run(append([]string{"run", "-dir", m.dir}, args...))
@@ -217,12 +245,8 @@ func (m *machine) starts(sleep func(context.Context, time.Duration) error, args 
 // if there are any.
 func (m *machine) itself(with []string, args ...string) *exec.Cmd {
 	m.t.Helper()
-	me, err := os.Executable()
+	flyerbase, err := program()
 	if err != nil {
-		m.t.Fatal(err)
-	}
-	flyerbase := filepath.Join(m.t.TempDir(), "flyerbase")
-	if err := os.Symlink(me, flyerbase); err != nil {
 		m.t.Fatal(err)
 	}
 	command := append(append(slices.Clone(with), flyerbase, "desk", "run", "-config", m.w.config, "-problem", "pilot", "-dir", m.dir), args...)

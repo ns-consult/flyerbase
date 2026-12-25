@@ -437,7 +437,7 @@ func (w *deskWorld) cli(stdin string, run func(*deskCLI) error) (string, string,
 	err := run(&deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
 		sleep: w.sleep, getenv: func(k string) string { return w.env[k] },
 		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
-		signals:     func() (<-chan os.Signal, func()) { return nil, func() {} }})
+		signals:     func() (<-chan os.Signal, func()) { return nil, func() {} }, self: program})
 	return out.String(), errOut.String(), err
 }
 

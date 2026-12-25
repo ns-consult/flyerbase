@@ -420,6 +420,8 @@ type deskCLI struct {
 	// awake keeps the machine from going to sleep by itself, until the function that
 	// it returns is called. That is nil if nothing here can.
 	awake func() (end func())
+	// self is where this very program is, for the agents and the guard of a run.
+	self func() (string, error)
 	// heard is what somebody said to the agent, which came with what this
 	// command asked the desk so far.
 	heard []desk.Message
@@ -451,7 +453,7 @@ func newDeskCLI(stdin io.Reader, stdout, stderr io.Writer) *deskCLI {
 			}
 			return ch, func() { signal.Stop(ch) }
 		},
-		awake: staysAwake}
+		awake: staysAwake, self: os.Executable}
 }
 
 func (d *deskCLI) run(args []string) error {

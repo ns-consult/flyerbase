@@ -240,7 +240,8 @@ func prints(dir string) []string {
 // what it reads and prints.
 func (r *runner) startWith(args []string, dir, reads, out, errOut string) (*started, error) {
 	cmd := exec.Command(r.agent.argv[0], args...) //nolint:gosec // the command that the person gave to be run
-	cmd.Dir, cmd.Env = filepath.Join(dir, repoDir), r.agentEnv(dir)
+	cmd.Dir = filepath.Join(dir, repoDir)
+	cmd.Env = r.agentEnv(dir, cmd.Dir)
 	in, err := os.Open(filepath.Join(dir, reads))
 	if err != nil {
 		return nil, err
@@ -282,7 +283,7 @@ func (r *runner) asks(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(r.soon, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.agent.argv[0], args...) //nolint:gosec // the command that the person gave to be run
-	cmd.Dir, cmd.Env = r.dir, r.agentEnv(r.dir)
+	cmd.Dir, cmd.Env = r.dir, r.agentEnv(r.dir, r.dir)
 	out, err := cmd.Output()
 	if err != nil {
 		err = fmt.Errorf("%s %s: %w", filepath.Base(r.agent.argv[0]), strings.Join(args, " "), err)
@@ -305,10 +306,14 @@ var takesWork = []string{desk.ToolWorkNext, desk.ToolNext, desk.ToolReviewNext, 
 // errOnePiece is returned to an agent that asks for more work than it was started for.
 var errOnePiece = errors.New("you were started for one piece of work, and this asks for another: end once you are through with yours, since flyerbase desk run starts an agent for the next one, as fresh as you were")
 
-// agentEnv is the environment that an agent works in, whose piece of work is in dir: its
-// person's, but for what is theirs. Its flyerbase is this one, signed in as this one is.
-func (r *runner) agentEnv(dir string) []string {
+// agentEnv is the environment that an agent works in, whose piece of work is in dir, and
+// which starts in the directory at: its person's, but for what is theirs. Its flyerbase is
+// this one, signed in as this one is.
+func (r *runner) agentEnv(dir, at string) []string {
 	set := map[string]string{
+		// By the name that its brief uses, also where a part of that is a link, as /tmp is
+		// on a Mac.
+		"PWD":                   at,
 		"PATH":                  r.path + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"FLYERBASE_DESK_CONFIG": r.config,
 		pieceEnv:                dir,

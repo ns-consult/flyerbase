@@ -129,7 +129,7 @@ func (r *runner) ownDir() error {
 
 // linkSelf has the agents find this very program when they run flyerbase.
 func (r *runner) linkSelf() error {
-	self, err := os.Executable()
+	self, err := r.d.self()
 	if err != nil {
 		return err
 	}
