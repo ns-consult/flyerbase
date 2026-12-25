@@ -41,7 +41,7 @@ nothing, and the answer has the document's current `version` and `eventId`.
 | 409 | Version conflict: a document isn't at the version that the request asked for, with `If-Match`, `ifVersion`, a create or a transaction's `reads`. The body names it: `{"error", "path", "version"}`, with the document's version in the log. If the server can't tell which document moved, which is rare, only `error` is there |
 | 503 | `minVersion`, or the log head for `consistency=strong`, was not reached in time |
 | 503 + `Retry-After` | The projection database is unavailable, for example hibernated and waking ([#184](https://github.com/ns-consult/flyerbase/issues/184)); retry after the given seconds |
-| 503 + `Retry-After: 1` | A write without a precondition did not commit: concurrent writes kept moving its document until the request ran out of time. Or another write to the same document could not be replicated for a while. Safe to retry |
+| 503 + `Retry-After: 1` | A write without a precondition did not commit: concurrent writes kept moving its document until the request ran out of time. Or another write to the same document could not be replicated for a while. Or the commit log had no leader to take it. Safe to retry |
 | 504 + `"outcome": "unknown"` | A write may or may not have committed: its acknowledgement was lost and the check after it failed too. Read the document back before retrying a write that is not idempotent (an `If-Match` write is safe to retry: it gets 409 if the first one landed) |
 | 504 | The request timed out |
 

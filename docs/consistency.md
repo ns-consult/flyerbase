@@ -124,6 +124,17 @@ Data API tests print what each worker was doing and its last errors.
   one that never gets through fails with "not committed, safe to retry"
   (503). `TestBatchAfterALateAnswer` and `TestMoreBatchesThanAStreamTakes`
   hold them to it.
+- **Certain refusals reported as a 500.** Some seconds after a server has lost
+  the others, it answers message gets with "temporarily unavailable" (error
+  10008), while the stream leader still refuses writes to a busy document. A
+  write that had only been refused then asked whether it had landed, and
+  passed on that error as a 500, for about 13 seconds. Now only a write with
+  an unanswered attempt asks, since a refused one can't have landed. A write
+  that JetStream only refuses, or that finds no leader, fails with "not
+  committed, safe to retry" (503). A batch refused because its own unanswered
+  attempt was still being replicated (error 10158) also got a 500, as if it
+  were settled; its outcome is now unknown (504). `TestRefusedWithoutQuorum`
+  checks both, and that the refused writes are not in the log afterwards.
 - **Stale reads from followers.** The commit log streams allow direct gets,
   which any replica answers. About one read in 500 under load trailed the
   latest acknowledged write. Checking whether an ack-lost append had landed

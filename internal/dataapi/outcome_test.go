@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/nats-io/nats.go"
+
 	"github.com/ns-consult/flyerbase/internal/commitlog"
 )
 
@@ -26,6 +28,7 @@ func TestOutcomeStatuses(t *testing.T) {
 		{"unknown", fmt.Errorf("%w: %w", commitlog.ErrUnknownOutcome, context.DeadlineExceeded), http.StatusGatewayTimeout, "unknown", ""},
 		{"timeout", context.DeadlineExceeded, http.StatusGatewayTimeout, "", ""},
 		{"busy", fmt.Errorf("append: %w", ErrBusy), http.StatusServiceUnavailable, "", "1"},
+		{"no leader", fmt.Errorf("%w: %w", ErrBusy, nats.ErrNoResponders), http.StatusServiceUnavailable, "", "1"},
 		{"busy after a lost reply", fmt.Errorf("%w: %w", ErrUnknownOutcome, ErrBusy), http.StatusGatewayTimeout, "unknown", ""},
 		{"not committed", fmt.Errorf("%w: posts/a kept changing: %w", ErrNotCommitted, context.DeadlineExceeded), http.StatusServiceUnavailable, "", "1"},
 		{"internal", errors.New("boom"), http.StatusInternalServerError, "", ""},

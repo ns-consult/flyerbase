@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -29,11 +30,12 @@ var ErrConflict = errors.New("document version conflict")
 var ErrUnknownOutcome = errors.New("write outcome unknown")
 
 // ErrBusy means the append was refused for as long as it was retried because
-// the log was still busy with others: with one to the same document, as when
-// the stream leader has lost its followers, or with as many batches as a
-// stream takes at a time. Nothing was written and nothing says the document
-// changed, so it is not a conflict: the same append can be sent again.
-var ErrBusy = errors.New("the commit log is busy with other writes")
+// the log could not take it: it was still busy with another write to the same
+// document, as when the stream leader has lost its followers, or with as many
+// batches as a stream takes at a time, or it had no leader. Nothing was
+// written and nothing says the document changed, so it is not a conflict: the
+// same append can be sent again.
+var ErrBusy = errors.New("the commit log can't take the write now")
 
 // ErrFull means JetStream refused the append because its storage is full:
 // nothing was written. Writes work again once storage is freed (commit log
@@ -68,6 +70,23 @@ func settled(err error) bool { return unsent(err) || answered(err) }
 func unsent(err error) bool {
 	return errors.Is(err, nats.ErrNoResponders) || errors.Is(err, jetstream.ErrNoStreamResponse)
 }
+
+// refusal wraps a failed publish in ErrBusy if it certainly did not commit
+// and the same one may be taken later: no server took it, JetStream is
+// "temporarily unavailable" (503), or an earlier message with the same id is
+// still being replicated. Any other error stands as it is.
+func refusal(err error) error {
+	var apiErr *jetstream.APIError
+	if unsent(err) || errors.As(err, &apiErr) && !isFull(err) &&
+		(apiErr.Code == http.StatusServiceUnavailable || apiErr.ErrorCode == errCodeDuplicateInProcess) {
+		return fmt.Errorf("%w: %w", ErrBusy, err)
+	}
+	return err
+}
+
+// errCodeDuplicateInProcess is JetStream's answer to a message whose id is
+// that of one it is still replicating.
+const errCodeDuplicateInProcess jetstream.ErrorCode = 10158
 
 // outcome wraps err in ErrUnknownOutcome when an earlier attempt went
 // unanswered; otherwise nothing was written and err stands as it is.
@@ -198,8 +217,10 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 			return ack.Sequence, nil
 		}
 		if isWrongSeq(err) {
-			// Our own earlier attempt may have landed with its ack lost.
-			if attempt > 0 || busy > 0 {
+			// An unanswered earlier attempt may have landed. If all were
+			// refused, none did, and there is nothing to check: the check
+			// asks the leader, which may not be able to answer.
+			if uncertain {
 				seq, ok, err := l.landed(ctx, subj, msgID)
 				if err != nil {
 					return 0, outcome(uncertain, err)
@@ -226,7 +247,7 @@ func (l *Log) AppendKeyed(ctx context.Context, path string, expect uint64, ev *e
 			// every retry, and not as an unknown outcome.
 			return 0, outcome(uncertain, fmt.Errorf("%w: %w", ErrFull, err))
 		}
-		lastErr, uncertain = err, uncertain || !settled(err)
+		lastErr, uncertain = refusal(err), uncertain || !settled(err)
 	}
 	return 0, outcome(uncertain, lastErr)
 }
