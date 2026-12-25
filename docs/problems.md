@@ -2659,6 +2659,9 @@ anyone. The pages link to it where the desk has that tool.
   objects and why, or that nobody has read it yet. Changes that an agent objects to are
   named at the top as well. Nothing waits for a reading, and an objection stops no
   release: the person decides.
+  Where it came with a test, the card says what the checker made of that. If the test
+  shows the fault, whoever may lock the problem's tests can read it there and send
+  the change back with it (`desk_confirm`).
 - **How it was checked** opens its locked tests, how much of its new code they
   run, the wrong fixes that they don't notice and where to look first.
 - Links open its pull request, and its task on the map, where a person can turn
