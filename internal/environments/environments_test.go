@@ -327,6 +327,11 @@ func TestEnvironments(t *testing.T) {
 	if _, err := streamInfo(a); err != nil {
 		t.Errorf("the log went before the namespace: %v", err)
 	}
+	// That controller also empties the namespace. A key left behind would be
+	// the next environment's too, and NATS takes it until its next reload.
+	if err := c.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: SeedSecret}}); err != nil {
+		t.Fatal(err)
+	}
 	ns.Spec.Finalizers = nil
 	if err := c.SubResource("finalize").Update(ctx, &ns); err != nil {
 		t.Fatal(err)
