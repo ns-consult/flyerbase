@@ -35,7 +35,7 @@ func (w *world) onBeta(commit string, changes []BranchChange, also ...dataapi.Ba
 		w.t.Fatal(err)
 	}
 	if err := d.WriteBranch(ctx, was, Branch{Problem: "p1", Branch: "beta", Commit: commit, Into: commitOf("e0"),
-		Changes: append([]BranchChange{}, changes...), At: w.now()}); err != nil {
+		Changes: append([]BranchChange{}, changes...), Releases: w.releases, At: w.now()}); err != nil {
 		w.t.Fatal(err)
 	}
 	if len(also) > 0 {
@@ -98,6 +98,9 @@ func TestWorkCollectsOnABranch(t *testing.T) {
 	want := Changes{Problem: "p1", Title: "Pilot", Branch: "beta", Changes: []Change{c1, c3}, At: w.now()}
 	says := func(when string) {
 		t.Helper()
+		for i, c := range want.Changes {
+			want.Changes[i].View = c.view()
+		}
 		for person, c := range map[string]caller.Claims{"olivia": asOlivia, "bob": asBob} {
 			if got := w.changes(c, person); !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s, %s reads\n%s\nwant\n%s", when, person, mustJSON(t, got), mustJSON(t, want))
@@ -495,6 +498,15 @@ func TestBranchAttention(t *testing.T) {
 	out := passed("t9", StateMerged, 9*time.Hour)
 	out.Released = &Released{Commit: "a"}
 	const late = 5*time.Hour + 20*time.Minute
+	approved := func(task string, ago time.Duration) TaskStatus {
+		ts := passed(task, StateMerged, 9*time.Hour)
+		ts.Approved = &Approved{By: "olivia", At: now.Add(-ago)}
+		return ts
+	}
+	releases := func(b *Branch, lastNeeds ...string) *Branch {
+		b.Releases, b.Changes[len(b.Changes)-1].Needs = true, lastNeeds
+		return b
+	}
 	for _, c := range []struct {
 		name   string
 		branch *Branch
@@ -514,6 +526,14 @@ func TestBranchAttention(t *testing.T) {
 				"branch-late: The branch beta doesn't keep up: the change on it for t1 stopped counting more than 5 hours ago, and t3 passed 30 hours ago and isn't on it."}},
 		{"released or closed", on("t8", "t9"), []TaskStatus{out, without(passed("t8", StateClosed, 9*time.Hour))}, nil},
 		{"with no record of when", nil, []TaskStatus{{Task: "t1", State: StateVerified, passing: &dataapi.Doc{Path: "handins/t1-1"}}}, nil},
+		{"approved, and another isn't", releases(on("t1", "t2")), []TaskStatus{approved("t1", BranchWithin), passed("t2", StateMerged, late)},
+			[]string{"release-waiting: 1 change passed every check and is on beta: t2. It goes to the main branch once the problem's owner approves it."}},
+		{"approved, late", releases(on("t1", "t2")), []TaskStatus{approved("t1", late), approved("t2", time.Hour)},
+			[]string{"branch-late: The branch beta doesn't keep up: t1 was approved 5 hours ago and isn't on the main branch."}},
+		{"approved, and waits for another", releases(on("t1", "t2"), "t1"), []TaskStatus{passed("t1", StateMerged, late), approved("t2", late)},
+			[]string{"release-waiting: 1 change passed every check and is on beta: t1. It goes"}},
+		{"approved, and nothing releases it any more", on("t1"), []TaskStatus{approved("t1", late)},
+			[]string{"release-waiting: 1 change passed every check and is on beta: t1. No release has taken it to the main branch yet."}},
 	} {
 		got := (&board{branch: c.branch}).branchAttention(problem{id: "p1", branch: "beta"}, c.tasks, now)
 		if len(got) != len(c.want) {

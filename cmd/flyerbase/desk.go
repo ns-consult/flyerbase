@@ -131,6 +131,16 @@ Locking specs, for a problem's lockers:
              one when several have passed. It takes your own token and -desk
              as confirm does
 
+Releasing what passed, for a problem's owner:
+  approve    -problem P [-all] [-take-back] [-yes] [TASK...]: approve the
+             changes of these tasks for the main branch, or with -all every
+             one that waits for that, as yourself, after showing what each
+             does and what is known against it, and asking. A job in the
+             repository then takes them there, once its checks pass with
+             exactly these. -take-back takes your approval back, for as long
+             as no release has taken the change. It takes your own token and
+             -desk as confirm does
+
 Attacking specs, for an agent that is a lock assistant:
   review     -problem P [-dir DIR] [-skip S]... [-wait 1h]: take the spec
              that has waited longest for an attack, and print it with how to
@@ -404,6 +414,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.confirm(rest)
 	case "reject":
 		return d.reject(rest)
+	case "approve":
+		return d.approve(rest)
 	case "review":
 		return d.review(rest)
 	case "attack":

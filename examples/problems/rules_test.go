@@ -289,7 +289,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
 		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
-		"Opinion": "opinions",
+		"Opinion": "opinions", "ReleaseApproval": "releaseApprovals",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -1080,7 +1080,7 @@ func branch(problem string) rules.Ref {
 func TestBranches(t *testing.T) {
 	run(t, []check{
 		{"the checker writes down what a problem's branch holds", checker, create(branch("p1")), true},
-		{"and keeps it up to date", checker, update(branch("p1"), "branch", "commit", "into", "changes", "at"), true},
+		{"and keeps it up to date", checker, update(branch("p1"), "branch", "commit", "into", "changes", "releases", "at"), true},
 		{"it stays its problem's", checker, update(branch("p1"), "problem", "commit"), false},
 		{"the desk doesn't write it", desk, create(branch("p1")), false},
 		{"nor change it", desk, update(branch("p1"), "changes"), false},
@@ -1517,6 +1517,55 @@ func verdict(props map[string]any) rules.Ref {
 func pubVerdict(outcome string) rules.Ref {
 	return doc("Verdict", "pvn", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "specHash": "hp1",
 		"outcome": outcome, "agent": "house"})
+}
+
+func approval(by string, props map[string]any) rules.Ref {
+	p := map[string]any{"problem": "beta", "task": "bt2", "handin": "bh2", "approved": true, "by": by}
+	for k, v := range props {
+		p[k] = v
+	}
+	return doc("ReleaseApproval", "ap", p)
+}
+
+func TestApprovals(t *testing.T) {
+	yes, pub := approval("olivia", nil), approval("olivia", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1"})
+	run(t, []check{
+		{"the owner approves a release with a change that is on the branch", olivia, create(yes), true},
+		{"also with one that isn't there yet", olivia, create(approval("olivia", map[string]any{"task": "bt1", "handin": "bh1"})), true},
+		{"and takes a yes back", olivia, create(approval("olivia", map[string]any{"approved": false})), true},
+		{"in their own name", olivia, create(approval("bob", nil)), false},
+		{"a locker cannot", larry, create(approval("larry", nil)), false},
+		{"nor a member", bob, create(approval("bob", nil)), false},
+		{"nor an outsider", eve, create(approval("eve", nil)), false},
+		{"nor a visitor", guest, create(yes), false},
+		{"nor the owner's agent", agentFor("cc", "olivia", append(allScopes, "desk", "problems:review")...), create(yes), false},
+		{"nor a house agent", houseAgent("house", 1), create(yes), false},
+		{"nor the desk", desk, create(yes), false},
+		{"nor the checker", checker, create(yes), false},
+		{"what hasn't passed waits for the checker", olivia, create(approval("olivia", map[string]any{"handin": "bh2x"})), false},
+		{"a made-up hand-in does not count", olivia, create(approval("olivia", map[string]any{"handin": "nope"})), false},
+		{"it names the hand-in's task", olivia, create(approval("olivia", map[string]any{"task": "bt1"})), false},
+		{"and its problem", olivia, create(approval("olivia", map[string]any{"problem": "ab"})), false},
+		{"what a release has taken is past that", olivia, create(approval("olivia", map[string]any{"task": "bt3", "handin": "bh3"})), false},
+		{"and a closed task's isn't released", olivia, create(approval("olivia", map[string]any{"task": "bt4", "handin": "bh4"})), false},
+		{"a problem without a branch has no releases", olivia, create(pub), false},
+		{"nobody edits one", olivia, update(yes, "approved"), false},
+		{"nobody deletes one", olivia, del(yes), false},
+
+		{"the owner reads it", olivia, get(yes), true},
+		{"a member reads it", bob, get(yes), true},
+		{"a locker who isn't a member reads it", larry, get(yes), true},
+		{"an outsider cannot", eve, get(yes), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(yes), true},
+		{"a house agent reads it", houseAgent("house", 1), get(yes), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(yes), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(yes), false},
+		{"the desk reads it", desk, get(yes), true},
+		{"and the checker", checker, get(yes), true},
+		{"a visitor reads a public problem's", guest, get(pub), true},
+		{"but not another's", guest, get(yes), false},
+		{"nor a members-only one's", guest, get(approval("olivia", map[string]any{"problem": "p2"})), false},
+	})
 }
 
 func TestVerdicts(t *testing.T) {

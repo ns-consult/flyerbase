@@ -172,13 +172,14 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		return nil, out, nil
 	})
 	// As the desk does, only a person signed in as themselves is offered
-	// desk_confirm, desk_reject, desk_close and desk_open.
+	// desk_confirm, desk_reject, desk_approve, desk_close and desk_open.
 	people := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
 	people.AddReceivingMiddleware(w.tells)
 	w.lockTools(srv)
 	w.lockTools(people)
 	w.confirmTool(people)
 	w.rejectTool(people)
+	w.approveTool(people)
 	w.closeTool(people)
 	w.openTool(people)
 	w.reviewTools(srv) // as the desk does, for agents only

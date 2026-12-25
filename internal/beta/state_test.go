@@ -18,7 +18,8 @@ func state() State {
 	return State{Problem: "roadmap", Into: id1,
 		Changes: []Change{{Task: "t1", Handin: "t1-17", Head: id2}, {Task: "t2", Handin: "t2-18", Head: id3, Needs: []string{"t1"}}},
 		Out: []Out{{Change: Change{Task: "t3", Handin: "t3-19", Head: id2}, Why: "It conflicts with beta in a.go."},
-			{Change: Change{Task: "t1", Handin: "t1-20", Head: id1}, Broke: []string{"go", "TestAdd"}, Why: "With it, TestAdd\nfails: \u2028 <why>."}}}
+			{Change: Change{Task: "t1", Handin: "t1-20", Head: id1}, Broke: []string{"go", "TestAdd"}, Why: "With it, TestAdd\nfails: \u2028 <why>."}},
+		Releases: true}
 }
 
 // The newest commit's last line says what is on the branch. Whatever the lines

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -71,8 +72,11 @@ func (d *deskCLI) printChanges(out desk.Changes) error {
 			return err
 		}
 	}
-	if out.Request != "" {
+	switch {
+	case !out.Releases && out.Request != "":
 		_, _ = fmt.Fprintf(d.stdout, "\nTo release what is on %s, open this pull request, or merge it if it is open:\n%s\n", branch, printable(out.Request, false))
+	case out.Releases && slices.ContainsFunc(out.Changes, func(c desk.Change) bool { return c.Approved == nil }):
+		_, _ = fmt.Fprintf(d.stdout, "\nWhat the problem's owner approves goes to the main branch by itself:\nflyerbase desk approve -problem %s -all\n", printable(out.Problem, false))
 	}
 	return nil
 }
@@ -90,6 +94,13 @@ func changeLines(c desk.Change, branch string, getsRead bool, now time.Time) []s
 	}
 	if len(c.Needs) > 0 {
 		add("Can't go without: %s.", printable(strings.Join(c.Needs, ", "), false))
+	}
+	if a := c.Approved; a != nil {
+		does := "so it goes to the main branch by itself"
+		if n := len(c.Waits); n > 0 {
+			does = fmt.Sprintf("but it waits for %s, which %s go out yet", printable(strings.Join(c.Waits, " and "), false), plural(n, "doesn't", "don't"))
+		}
+		add("Approved by %s %s ago, %s.", printable(a.By, false), held(now.Sub(a.At)), does)
 	}
 	if says := cmpOr(c.Says, strings.TrimSpace(c.Objective)); says != "" {
 		add("%s", strings.ReplaceAll(printable(says, true), "\n", "\n  "))
@@ -194,18 +205,24 @@ func branchLine(st desk.Status) string {
 	if st.Branch == "" {
 		return ""
 	}
-	merged, released := 0, 0
+	merged, released, approved := 0, 0, 0
 	for _, ts := range st.Tasks {
 		if ts.State == desk.StateMerged {
 			merged++
-			if ts.Released != nil {
-				released++
-			}
+		}
+		switch {
+		case ts.Released != nil:
+			released++
+		case ts.Approved != nil:
+			approved++
 		}
 	}
 	line := fmt.Sprintf("What passes collects on %s until a release.", printable(st.Branch, false))
 	if merged > 0 {
 		line += fmt.Sprintf(" %d of its %d merged %s released.", released, merged, plural(merged, "task is", "tasks are"))
+	}
+	if approved > 0 {
+		line += fmt.Sprintf(" %d more %s approved for the main branch.", approved, plural(approved, "is", "are"))
 	}
 	return line
 }

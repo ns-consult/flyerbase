@@ -96,10 +96,11 @@ var forwarded = []string{"Authorization", caller.PayloadHeader,
 // expired, gets 401 before MCP sees it, so a client that fetches a fresh
 // token on 401 (Claude Code's headersHelper does) retries with it. A
 // request with no token is a guest's. Only a person signed in as
-// themselves is offered desk_confirm, desk_reject and desk_open: agents
-// never lock, turn a hand-in down or open a problem, so their tools don't
-// list them. People aren't offered the lock assistant's tools, or
-// desk_summary, which is a house agent's.
+// themselves is offered desk_confirm, desk_reject, desk_approve, desk_close
+// and desk_open: agents never lock, turn a hand-in down, approve a release,
+// close a task or open a problem, so their tools don't list them. People
+// aren't offered the lock assistant's tools, or desk_summary, which is a
+// house agent's.
 func (s *Server) Handler() http.Handler {
 	forAgents, forPeople := s.mcpServer(false), s.mcpServer(true)
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
@@ -130,6 +131,7 @@ const (
 	ToolCard      = "desk_card"
 	ToolConfirm   = "desk_confirm"
 	ToolReject    = "desk_reject"
+	ToolApprove   = "desk_approve"
 	ToolStatus    = "desk_status"
 	ToolChanges   = "desk_changes"
 	// The lock assistant's tools.
@@ -230,6 +232,14 @@ type RejectIn struct {
 	Problem string `json:"problem"`
 	Handin  string `json:"handin" jsonschema:"the hand-in's id, from desk_status"`
 	Reason  string `json:"reason" jsonschema:"what is wrong with it, in up to 1000 characters; whoever takes the task next reads it"`
+}
+
+// ApproveIn is the yes of a problem's owner to a release with some of what passed,
+// or takes one back.
+type ApproveIn struct {
+	Problem  string `json:"problem"`
+	Changes  []Seen `json:"changes" jsonschema:"the changes, each with the view of it that you saw; all of them go, or none"`
+	TakeBack bool   `json:"takeBack,omitempty" jsonschema:"take your approval of these back instead, which works until a release has taken them"`
 }
 
 // CloseIn closes a task, or opens a closed one again.
@@ -485,7 +495,7 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			return nil, st, nil
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolChanges, Annotations: ro,
-		Description: "List what passed every check on a problem and isn't on its repository's main branch yet, in the order it passed: for each change its task and what that asks for, its pull request, who made it, the tests that it passed and what those are known to let through, and where a review starts. Where the problem's work collects on a branch first, onBranch says which of them the next release can bring, needs which others one doesn't merge without, request where a person opens the pull request that releases them, or finds the open one, and last what the newest release brought. Needs no sign-in for a public problem."},
+		Description: "List what passed every check on a problem and isn't on its repository's main branch yet, in the order it passed: for each change its task and what that asks for, its pull request, who made it, the tests that it passed and what those are known to let through, and where a review starts. Where the problem's work collects on a branch first, onBranch says which of them the next release can bring, needs which others one doesn't merge without, request where a person opens the pull request that releases them, or finds the open one, and last what the newest release brought. If releases is set, a job in the repository releases what the problem's owner approves with desk_approve: approved says who did and when, waits which others such a change waits for, and view is what an approval names. Needs no sign-in for a public problem."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in ProblemIn) (*mcp.CallToolResult, Changes, error) {
 			c := s.viewer(ctx, req)
 			out, err := s.Desk.Changes(ctx, s.as(req), c, in.Problem)
@@ -712,6 +722,19 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 					return nil, TurnedDown{}, fmt.Errorf("%w: turning a hand-in down is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
 				}
 				out, err := s.Desk.Reject(ctx, s.as(req), p.ID, in.Problem, in.Handin, in.Reason)
+				return nil, out, err
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: ToolApprove,
+			Description: "Approve a release with one or many of the changes that passed on a problem you own, as yourself: a job in the repository then takes them to the main branch, once its own checks pass with exactly those. Look at each with desk_changes first and send the view that it gave: if there is something new to see on one of them, none is approved. A change goes together with those it doesn't merge without. With takeBack, your approval doesn't count any more, for as long as no release has taken the change. To say that a change is wrong, turn it down with desk_reject instead."},
+			func(ctx context.Context, req *mcp.CallToolRequest, in ApproveIn) (*mcp.CallToolResult, Approvals, error) {
+				p, err := s.principal(ctx, req)
+				if err != nil {
+					return nil, Approvals{}, err
+				}
+				if p.AuthType != event.AuthUser {
+					return nil, Approvals{}, fmt.Errorf("%w: approving a release is a person's act; sign in as yourself, not as an agent", ErrNotAllowed)
+				}
+				out, err := s.Desk.Approve(ctx, s.as(req), p.ID, in.Problem, in.Changes, in.TakeBack)
 				return nil, out, err
 			})
 		mcp.AddTool(srv, &mcp.Tool{Name: ToolClose,

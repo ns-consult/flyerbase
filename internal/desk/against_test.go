@@ -488,7 +488,7 @@ func (w *world) holds(changes ...BranchChange) {
 		w.t.Fatal(err)
 	}
 	if err := d.WriteBranch(ctx, was, Branch{Problem: "auto", Branch: "beta", Commit: commitOf("d4"), Into: commitOf("e0"),
-		Changes: append([]BranchChange{}, changes...), At: w.now()}); err != nil {
+		Changes: append([]BranchChange{}, changes...), Releases: w.releases, At: w.now()}); err != nil {
 		w.t.Fatal(err)
 	}
 }

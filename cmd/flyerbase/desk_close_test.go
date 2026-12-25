@@ -157,8 +157,9 @@ func TestDeskToolsForPeople(t *testing.T) {
 	w.strangers = true
 	olivia := w.userToken("olivia")
 	for tool, args := range map[string][]string{
-		desk.ToolClose:  {"close", "-problem", "closing", "-task", "k1"},
-		desk.ToolReject: {"reject", "-problem", "reviewed", "-task", "v1", "-why", "no"},
+		desk.ToolClose:   {"close", "-problem", "closing", "-task", "k1"},
+		desk.ToolReject:  {"reject", "-problem", "reviewed", "-task", "v1", "-why", "no"},
+		desk.ToolApprove: {"approve", "-problem", "approving", "-take-back", "-all"},
 	} {
 		want := "the desk offers " + tool + " only to a person signed in as themselves, and took this token for someone else's"
 		if out, _, err := w.run(append(args, "-yes", "-token-file", olivia)...); err == nil || !strings.Contains(err.Error(), want) || out != "" {

@@ -97,17 +97,20 @@ const (
 	// no new tasks.
 	NeedsBudgetSpent = "budget-spent"
 	// NeedsRelease: work that passed collects on the problem's branch, and
-	// waits for a person to release it to the main one.
+	// waits for a person to release it to the main one, or for the problem's
+	// owner to approve that, where a job in the repository does it then.
 	NeedsRelease = "release-waiting"
 	// NeedsBranch: something that passed didn't get on that branch within
-	// BranchWithin, or something turned down didn't get off it, so whatever
-	// keeps it up to date may have stopped.
+	// BranchWithin, or something turned down didn't get off it, or what the
+	// owner approved didn't get to the main one, so whatever does that may have
+	// stopped.
 	NeedsBranch = "branch-late"
 )
 
 // BranchWithin is how long the problem's branch may take to follow what passed
-// and what was turned down: time enough to test it with each change left out in
-// turn, when it fails its checks with all of them.
+// and what was turned down, and the main one to follow what was approved: time
+// enough to test it with each change left out in turn, when it fails its checks
+// with all of them.
 const BranchWithin = 4 * time.Hour
 
 // LowBudget is the share of its budget, in percent, that a problem has
@@ -217,8 +220,10 @@ type TaskStatus struct {
 	// DoneAt is when a verified or merged task was done: when a hand-in on
 	// its locked spec first passed the checker.
 	DoneAt time.Time `json:"doneAt,omitzero"`
-	// Released is where a release took a merged task's work to the main
-	// branch, where the problem's hand-ins collect on another one first.
+	// Approved is the yes of the problem's owner to a release with the change that
+	// it is done with, and Released where a release took that to the main branch,
+	// where the problem's hand-ins collect on another one first.
+	Approved *Approved `json:"approved,omitempty"`
 	Released *Released `json:"released,omitempty"`
 	// Attention says why the task needs somebody, when it does: an agent
 	// whose turn it is, or a person. Its state stays what it is: a task can be
@@ -463,6 +468,11 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 	if b.readings, err = d.readings(ctx, b, p.id); err != nil {
 		return nil, nil, err
 	}
+	if p.branch != "" {
+		if b.approved, err = d.approvals(ctx, p.id); err != nil {
+			return nil, nil, err
+		}
+	}
 	handins, verdicts, err := d.handins(ctx, p.id)
 	if err != nil {
 		return nil, nil, err
@@ -549,6 +559,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 			if c := str(t.Data, "released"); c != "" {
 				ts.Released = &Released{Commit: c, At: timeOf(t.Data, "releasedAt")}
 			}
+		}
+		if ts.passing != nil {
+			ts.Approved = b.approved[lastSegment(ts.passing.Path)]
 		}
 		if ts.State != StateClosed { // what an agent wants to know about that can wait
 			for _, q := range b.asked(p.id, id) {

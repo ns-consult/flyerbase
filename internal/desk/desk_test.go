@@ -86,6 +86,9 @@ type world struct {
 	desk  *Desk
 	mu    sync.Mutex
 	clock time.Time
+	// releases says that the job which keeps a problem's branch takes what its owner
+	// approves to the main one (onBeta, holds).
+	releases bool
 }
 
 func (w *world) now() time.Time {

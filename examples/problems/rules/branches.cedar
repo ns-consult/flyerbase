@@ -49,7 +49,7 @@ forbid (
   action == Action::"update",
   resource is Branch
 )
-unless { context has updateMask && ["branch", "commit", "into", "changes", "at"].containsAll(context.updateMask) };
+unless { context has updateMask && ["branch", "commit", "into", "changes", "releases", "at"].containsAll(context.updateMask) };
 
 // Anyone reads a public problem's: it names only hand-ins that passed.
 @id("public-read-branch")

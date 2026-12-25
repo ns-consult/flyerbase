@@ -752,6 +752,53 @@ func TestCheckerFollowsNewerTests(t *testing.T) {
 	}
 }
 
+// The branch says whether the job that keeps it takes what the problem's owner
+// approves to the main branch, and the checker tells the desk.
+func TestCheckerSaysWhoReleases(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, nil)
+	w.collects()
+	w.work(2, "calc/double.go", rightDouble)
+	says := func(releases bool, moved int) {
+		t.Helper()
+		did := w.did("ht2")
+		line, err := beta.State{Problem: "p1", Into: git(t, w.remote, "rev-parse", "main"), Releases: releases,
+			Changes: []beta.Change{{Task: "t2", Handin: "ht2", Head: did.Head}}}.Line()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.says("ht2", line)
+		w.merged(moved)
+	}
+	known := func(want bool) {
+		t.Helper()
+		if got := w.latest("branches")["p1"]["releases"]; got != want {
+			t.Fatalf("what is approved gets released: %v, want %v", got, want)
+		}
+		w.branchHas("ht2")
+	}
+	says(false, 1)
+	known(false)
+	says(true, 0)
+	known(true)
+	// A checker from before that wrote down the same commit without it.
+	w.write(checkerToken, update("branches/p1", map[string]any{"releases": false}))
+	w.merged(0)
+	known(true)
+	says(false, 0)
+	known(false)
+
+	// The branch goes while the task can't be looked at. What it wrote down stays, this
+	// too.
+	says(true, 0)
+	git(t, w.remote, "update-ref", "-d", "refs/heads/beta")
+	w.worker.failed("tasks/t2")
+	w.merged(0)
+	if b := w.latest("branches")["p1"]; b["releases"] != true || len(b["changes"].([]any)) != 1 {
+		t.Fatalf("what it wrote down is now %v", b)
+	}
+}
+
 // Only the commit that passed the check counts. Whatever else the branch has for a
 // hand-in isn't its work.
 func TestCheckerFollowsWhatPassed(t *testing.T) {

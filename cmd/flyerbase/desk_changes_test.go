@@ -34,7 +34,7 @@ func collectedTasks() []desk.TaskStatus {
 // changesTool gives a stand-in desk server desk_changes.
 func (w *deskWorld) changesTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolChanges}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ProblemIn) (*mcp.CallToolResult, desk.Changes, error) {
-		w.record(req, desk.ToolChanges, in)
+		who := w.record(req, desk.ToolChanges, in)
 		at := time.Date(2026, 12, 24, 12, 30, 0, 0, time.UTC)
 		out := desk.Changes{Problem: in.Problem, Title: "Flyerbase \x1b[2Jroadmap", Changes: []desk.Change{}, At: at}
 		full := desk.Change{Task: "c2", Title: "Two \x1b[2J", Objective: "Say what\n\x1b[2Jcame out.\n", DoneWhen: []string{"It is\n  said.", "It is true."}, Handin: "h2",
@@ -76,6 +76,13 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 				read.Readings = append(read.Readings, desk.Reading{Agent: "client:antigravity:alice", Model: "gemini-3-pro", Seat: desk.SeatOwn, Objects: true, Says: "Wrong for -3.", Test: &brought})
 			}
 			out.Changes, out.GetsRead = []desk.Change{read}, true
+		case "approving", "moving", "manual":
+			out = approving(in.Problem, who, at)
+		case "done":
+			out = approving(in.Problem, who, at)
+			out.Changes = out.Changes[2:3]
+		case "idle":
+			out.Branch, out.Releases, out.CanApprove = "beta", true, true
 		case "kept":
 			out = w.kept
 		}
@@ -199,6 +206,10 @@ func TestBranchLine(t *testing.T) {
 		"": {Tasks: []desk.TaskStatus{merged}},
 		"What passes collects on beta until a release.":                                     {Branch: "beta", Tasks: []desk.TaskStatus{{State: desk.StateVerified}}},
 		"What passes collects on beta until a release. 0 of its 1 merged task is released.": {Branch: "beta", Tasks: []desk.TaskStatus{merged}},
+		"What passes collects on beta until a release. 1 more is approved for the main branch.": {Branch: "beta",
+			Tasks: []desk.TaskStatus{{State: desk.StateVerified, Approved: &desk.Approved{}}}},
+		"What passes collects on beta until a release. 1 of its 3 merged tasks are released. 2 more are approved for the main branch.": {Branch: "beta", Tasks: []desk.TaskStatus{
+			{State: desk.StateMerged, Approved: &desk.Approved{}, Released: &desk.Released{}}, {State: desk.StateMerged, Approved: &desk.Approved{}}, {State: desk.StateMerged, Approved: &desk.Approved{}}}},
 	} {
 		if got := branchLine(st); got != want {
 			t.Errorf("%q, want %q", got, want)

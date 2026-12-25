@@ -142,8 +142,8 @@ func TestDeskFollow(t *testing.T) {
 		t.Fatalf("listens as %+v, %v", c, err)
 	}
 
-	// The table was read at 12:30, and says that f3's spec can be locked and
-	// that f0 waits for its tests.
+	// The table was read at 12:30, and says that f3's spec can be locked, that
+	// f0 waits for its tests and that f7 is approved.
 	at := func(minute int) time.Time { return time.Date(2026, 12, 23, 12, minute, 0, 0, time.UTC) }
 	clock := func(at time.Time) string { return at.Local().Format(time.TimeOnly) }
 	alice := &desk.Mover{Holder: "alice", Agent: "cc", Seat: desk.SeatOwn}
@@ -152,6 +152,7 @@ func TestDeskFollow(t *testing.T) {
 		"f2": {State: desk.StateOpen, At: at(2)}, // as it was before the table
 		"f3": {State: desk.StateNoLock, At: at(0), Attention: []string{desk.NeedsLock}},
 		"f0": {State: desk.StateNoLock, At: at(0), Turn: desk.TurnWriter},
+		"f7": {State: desk.StateMerged, At: at(0), Approved: true},
 	}
 	feed.checking = &desk.Checking{Task: "f2", For: desk.ForHandin, Since: at(25), At: at(25)} // as the table has it
 	feed.says("snapshot", is)
@@ -242,7 +243,11 @@ func TestDeskFollow(t *testing.T) {
 	moves("f2", desk.FeedTask{State: desk.StateVerified, From: desk.StateChecking, By: &desk.Mover{Holder: desk.MovedByChecker}, At: at(40)},
 		clock(at(40))+"  f2  verified (was being checked), by the checker")
 	moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41)}, clock(at(41))+"  f2  merged (was verified)")
-	moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41), Released: true}, clock(w.clock())+"  f2  released (was merged)")
+	// The problem's owner approves it, thinks better of it, and approves it again.
+	for _, yes := range []string{"  f2  approved for the main branch (was merged)", "  f2  merged (was approved for the main branch)", "  f2  approved for the main branch (was merged)"} {
+		moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41), Approved: strings.Contains(yes, "(was merged)")}, clock(w.clock())+yes)
+	}
+	moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41), Approved: true, Released: true}, clock(w.clock())+"  f2  released (was approved for the main branch)")
 	if err := stop(true); err != nil {
 		t.Errorf("stopped with %v", err)
 	}

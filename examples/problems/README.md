@@ -25,7 +25,8 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | `releases` | `Release` | A lease that ended: what it was for and on which spec, how it ended and why | The desk only. Create-only |
 | `summaries` | `Summary` | Where a problem stands, in a few sentences from one of its house agents, with which agent and when | The desk only, for an agent the problem names as a house agent. Create-only |
 | `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, who writes its tests, what each of its agents does, and when somebody last wrote on its board, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task, and the desk when an agent starts or stops something or somebody writes |
-| `branches` | `Branch` | What the branch holds that a problem's hand-ins collect on: its newest commit, the main branch's commit that it is built on, and the hand-ins on it, in order (id = the problem's id) | The checker only, which reads it from the repository, and deletes it once the branch is gone |
+| `branches` | `Branch` | What the branch holds that a problem's hand-ins collect on: its newest commit, the main branch's commit that it is built on, the hand-ins on it, in order, and whether the job that keeps it releases what the owner approves (id = the problem's id) | The checker only, which reads it from the repository, and deletes it once the branch is gone |
+| `releaseApprovals` | `ReleaseApproval` | The yes of a problem's owner to a release with one hand-in that passed, or their taking it back: `approved`, who and when (id = `{hand-in}-{nanoseconds}`). The newest one of a hand-in counts | The problem's owner, for a hand-in that passed and that no release has taken. Create-only |
 | `presence` | `Presence` | What one of a problem's agents last did at the desk, until when it says that it will wait, and when it was last there | The desk only |
 | `notes` | `Note` | What a person or an agent wrote on a problem's board: a note to everyone who works on it, a question, an answer or a message to one of its agents, with who wrote it and when | The desk only, for whoever says it. Later it adds that a question was answered or closed, and that an agent got what was for it |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
@@ -118,6 +119,10 @@ cannot be edited, because a changed spec is a new spec with no lock.
   of reach by calling it released.
 - **Only the repository says what a branch holds.** The checker reads it there and
   writes `branches` down, and nobody else does, the desk and the owner included.
+- **Only a problem's owner approves a release** (issue #672), as themselves: no agent,
+  member, locker or service does, the desk included. It names one hand-in that passed,
+  of a task that isn't closed or `released` and of a problem that names a `branch`.
+  Nobody changes or deletes one, so whoever takes a yes back writes another record.
 - **Nobody attacks their own side's spec** (issue #344). Only the desk records
   a lock assistant's attack, on the spec it names at that spec's hash, and
   never one by the agent that drafted the spec, by an agent acting for the

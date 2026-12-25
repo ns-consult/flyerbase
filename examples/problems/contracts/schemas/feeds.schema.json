@@ -113,6 +113,10 @@
             "minimum": 1,
             "description": "On how many of those a second agent has said whether they are right."
           },
+          "approved": {
+            "type": "boolean",
+            "description": "The problem's owner approved a release with its work."
+          },
           "released": {
             "type": "boolean",
             "description": "A release took its work to the main branch, where the problem's hand-ins collect on another one first."

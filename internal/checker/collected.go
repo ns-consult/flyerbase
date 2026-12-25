@@ -33,6 +33,9 @@ type branches struct {
 	// changes are on it, in the order they went on, and out were left out.
 	changes []beta.Change
 	out     []beta.Out
+	// releases says that the job which keeps it takes what the problem's owner
+	// approves to the main branch.
+	releases bool
 	// unread is why nobody can tell what is on it, or nil.
 	unread error
 	// works are the hand-ins that passed on the problem, by their ids.
@@ -155,7 +158,7 @@ func (w *Worker) look(ctx context.Context, problem, branch string, passed []desk
 		b.unread = err
 		return b, nil
 	}
-	b.into, b.changes, b.out = state.Into, state.Changes, state.Out
+	b.into, b.changes, b.out, b.releases = state.Into, state.Changes, state.Out, state.Releases
 	return b, nil
 }
 
@@ -211,7 +214,7 @@ func (w *Worker) still(ctx context.Context, b branches, passed []desk.Passed, st
 // that is news. Of a task that this look got nowhere with, it keeps what was says:
 // so the next look can tell that its work has come off since.
 func (b branches) note(ctx context.Context, d *desk.Desk, problem string, was *desk.Branch, stuck map[string]bool) (bool, error) {
-	now := desk.Branch{Problem: problem, Branch: b.name, Commit: b.commit, Into: b.into, Changes: []desk.BranchChange{}, At: b.at}
+	now := desk.Branch{Problem: problem, Branch: b.name, Commit: b.commit, Into: b.into, Changes: []desk.BranchChange{}, Releases: b.releases, At: b.at}
 	for _, c := range b.changes {
 		if !stuck[c.Task] {
 			now.Changes = append(now.Changes, desk.BranchChange{Task: c.Task, Handin: c.Handin, Head: c.Head, Needs: c.Needs})
@@ -231,9 +234,9 @@ func (b branches) note(ctx context.Context, d *desk.Desk, problem string, was *d
 	case len(now.Changes) == 0:
 		return true, d.ForgetBranch(ctx, was)
 	default:
-		now.Commit, now.Into = was.Commit, was.Into
+		now.Commit, now.Into, now.Releases = was.Commit, was.Into, was.Releases
 	}
-	if was != nil && now.Branch == was.Branch && now.Commit == was.Commit && now.Into == was.Into &&
+	if was != nil && now.Branch == was.Branch && now.Commit == was.Commit && now.Into == was.Into && now.Releases == was.Releases &&
 		slices.EqualFunc(now.Changes, was.Changes, func(x, y desk.BranchChange) bool { return reflect.DeepEqual(x, y) }) {
 		return false, nil
 	}
