@@ -71,6 +71,8 @@ type deskWorld struct {
 	work func(n int) (kind string, err error)
 	// release, when set, says what the desk answers to the nth call of desk_release.
 	release func(n int) error
+	// said, when set, says what the desk answers to the nth call of desk_say.
+	said func(n int, in desk.SayIn) (desk.Said, error)
 	// last, when set, is what the board of problem pilot has bob's claude-code do last.
 	last func() desk.LastVisit
 	// more are on the list of problems besides. list, when set, says what the desk answers

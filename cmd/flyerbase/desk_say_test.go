@@ -22,6 +22,10 @@ import (
 func (w *deskWorld) sayTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolSay}, func(_ context.Context, req *mcp.CallToolRequest, in desk.SayIn) (*mcp.CallToolResult, desk.Said, error) {
 		who := w.record(req, desk.ToolSay, in)
+		if w.said != nil {
+			out, err := w.said(w.count(desk.ToolSay), in)
+			return nil, out, err
+		}
 		n := desk.Note{ID: "n-7\x1b", Holder: who, Task: in.Task, Text: in.Text, Question: in.Question, Answers: in.Answers, To: in.To}
 		switch {
 		case in.Answers == "mine":

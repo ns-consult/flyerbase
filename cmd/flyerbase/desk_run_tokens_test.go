@@ -182,7 +182,7 @@ func TestDeskRunTokensReached(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login("-model", "claude-opus-5-6")
 	w.app()
-	w.claude(newClaude, onAPlan, "trap 'exit 130' INT\n"+untilItGoes+w.tokens()+"touch ../written\nwhile :; do sleep 0.02; done")
+	w.claude(newClaude, onAPlan, "trap 'exit 130' INT\n"+untilItGoes+w.tokens()+": > ../written\nwhile :; do "+rests+"; done")
 	machine := filepath.Join(t.TempDir(), "machine")
 	if err := os.MkdirAll(machine, 0o700); err != nil {
 		t.Fatal(err)

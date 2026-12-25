@@ -125,10 +125,9 @@ func TestDeskRunCannotWorkAgainAndAgain(t *testing.T) {
 		m.begins()
 		m.saysThat("The agent failed before it was through: exit status 2 (under a minute). Task t1 is back on the desk." + unread)
 	}
-	if got := m.says(); !strings.HasPrefix(got, "3 pieces of work in a row came to nothing, ") {
-		t.Errorf("it says %q", got)
-	}
-	m.waitsUntil(w.clock().Add(time.Hour))
+	at := m.breaks(3, 1)
+	m.saysThat(askedThere)
+	m.waitsUntil(at)
 	m.begins()
 	m.says() // that this one failed, too
 	m.cannotWork(5, "exit status 1")
@@ -650,7 +649,7 @@ func TestDeskRunKilled(t *testing.T) {
 	w.app()
 	w.leases()
 	m := w.machine(filepath.Join(t.TempDir(), "machine"))
-	cmd := m.itself(nil, "--", w.script("trap 'touch ../asked; while [ ! -e ../go ]; do sleep 0.02; done; exit 0' INT\ntouch ../began\nwhile :; do sleep 0.02; done"))
+	cmd := m.itself(nil, "--", w.script("trap 'touch ../asked; while [ ! -e ../go ]; do sleep 0.02; done; exit 0' INT\n: > ../began\nwhile :; do "+rests+"; done"))
 	dir := m.begins()
 	appears(t, dir, "began")
 	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil { // with all that its terminal would end
@@ -693,7 +692,7 @@ func TestStopsOrphan(t *testing.T) {
 		appears(t, at, "began")
 		return at, cmd.Process.Pid, ended
 	}
-	const works = "(while :; do echo >> alive; sleep 0.02; done) &\nwhile [ ! -e alive ]; do sleep 0.02; done\ntouch began\nwhile :; do sleep 0.02; done"
+	const works = "(while :; do echo >> alive; sleep 0.02; done) &\nwhile [ ! -e alive ]; do sleep 0.02; done\n: > began\nwhile :; do " + rests + "; done"
 	has := func(at, name string) bool { _, err := os.Stat(filepath.Join(at, name)); return err == nil }
 	grows := func(at string, within time.Duration) bool {
 		size := func() int {

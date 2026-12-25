@@ -155,7 +155,7 @@ func TestDeskRunStopsWhileItGoesOn(t *testing.T) {
 			w := newDeskWorld(t)
 			w.login("-model", "claude-opus-5-6")
 			w.app()
-			w.claude(newClaude, onAPlan, "trap 'exit 0' INT\n[ -e ../again.md ] || { "+untilItGoes+"exit; }\ntouch ../on; while [ ! -e ../ends ]; do sleep 0.02; done\n"+handsIn)
+			w.claude(newClaude, onAPlan, "trap 'exit 0' INT\n[ -e ../again.md ] || { "+untilItGoes+"exit; }\n: > ../on; while [ ! -e ../ends ]; do "+rests+"; done\n"+handsIn)
 			w.last = func() desk.LastVisit {
 				if w.count(desk.ToolHandin) == 0 {
 					return desk.LastVisit{}

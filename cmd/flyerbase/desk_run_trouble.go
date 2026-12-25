@@ -200,6 +200,7 @@ var errUntried = errors.New("none was tried")
 // and again. It says no if this is to end before, with an error if that is over something
 // that a person has to change.
 func (r *runner) able(cant error) (bool, error) {
+	var from time.Time // since when none can
 	for rest := firstRest; r.soon.Err() == nil && r.waitsForRoom(); {
 		if cant == nil {
 			return true, nil
@@ -209,8 +210,15 @@ func (r *runner) able(cant error) (bool, error) {
 			r.says("Starts an agent that has nothing to do, to see whether one can work here.")
 			limit = trialTime // since somebody may wait for the answer
 		} else {
-			at := r.d.now().Add(rest)
+			now := r.d.now()
+			if from.IsZero() {
+				from = now
+			}
+			at := now.Add(rest)
 			r.says("The agent can't work now. It gets no work before a trial works at which it has nothing to do, and the next one is at %s. What is wrong: %s", clockTime(at), printable(cant.Error(), false))
+			if now.Sub(from) >= cannotFor {
+				r.needs(cannotWork, "Since "+since(from)+" no agent has been able to work on the machine that I work on, so I take no work. I try again every hour, and go on by myself once one can. If that isn't just a plan that is used up for now, could my person look into it there? flyerbase desk run prints what goes wrong.")
+			}
 			r.until(at)
 			rest = min(2*rest, lastRest)
 		}
@@ -225,6 +233,7 @@ func (r *runner) able(cant error) (bool, error) {
 			if r.budget.most > 0 && tokens == 0 {
 				return false, errUncounted
 			}
+			r.over(cannotWork, hasEnded)
 		}
 	}
 	return false, nil
@@ -251,15 +260,16 @@ func (r *runner) asksAgain(why error) error {
 }
 
 // rests has the machine take a break after so many pieces of work in a row that came to
-// nothing. They can cost a lot, so without anybody who looks into it this tries only one
-// more after each break.
-func (r *runner) rests(nothing int) {
+// nothing, the first of which began at from. They can cost a lot, so without anybody who
+// looks into it this tries only one more after each break.
+func (r *runner) rests(nothing int, from time.Time) {
 	rest := longBreak
 	if n := nothing - maxUnfinished; n < 5 { // the next one is longer than that
 		rest = shortBreak << n
 	}
 	at := r.d.now().Add(rest)
 	r.says("%d pieces of work in a row came to nothing, so something is wrong with more than the work. What the agents said is in %s. The next one begins at %s, or once you start this again.", nothing, r.pieces(), clockTime(at))
+	r.needs(forNothing, "Since "+since(from)+" nothing has come of my work: one piece of it after the other ended without a result, so something must be wrong on the machine that I work on, and not only with the work. I try one more now and then, and wait longer each time. Could my person look into it there? flyerbase desk run prints how each of them ended.")
 	r.until(at)
 }
 

@@ -409,8 +409,12 @@ func goes(t *testing.T, dir string) {
 }
 
 const (
+	// rests has an agent wait for a moment. The bash of a Mac, 3.2, passes over a Ctrl-C that
+	// comes just when a program has ended that it runs, and hears each one while it is at
+	// wait. So an agent also says without a program that it can be stopped from then on.
+	rests = "sleep 0.02 & wait $!"
 	// untilItGoes has an agent say that it began, and wait until the test lets it go on.
-	untilItGoes = "touch ../began; while [ ! -e ../go ]; do sleep 0.02; done\n"
+	untilItGoes = ": > ../began; while [ ! -e ../go ]; do " + rests + "; done\n"
 	// handsIn has it hand in the change for task t1, which gets it through with that.
 	handsIn = "flyerbase desk handin -task t1 -pr https://github.com/acme/app/pull/7\n"
 	// unread is how a line on an agent ends that wasn't through.
@@ -650,6 +654,7 @@ func TestDeskRunUnfinished(t *testing.T) {
 		}
 		return desk.LastVisit{Did: desk.DidHandIn, Task: "t9"} // which isn't what it was started for
 	}
+	w.questions()
 	began := w.clock()
 	m := w.runs("--", w.script(`case $PWD in *-change-t1/repo) `+strings.TrimSpace(handsIn)+` ;; esac`))
 	for _, c := range []struct{ kind, says string }{
@@ -665,16 +670,13 @@ func TestDeskRunUnfinished(t *testing.T) {
 		}
 		m.saysThat(c.says)
 	}
-	nothing := func(n, hours int) time.Time {
-		t.Helper()
-		at := w.clock().Add(time.Duration(hours) * time.Hour)
-		m.saysThat(fmt.Sprintf("%d pieces of work in a row came to nothing, so something is wrong with more than the work. What the agents said is in DIR/work. The next one begins at %s, or once you start this again.",
-			n, at.Local().Format("2006-01-02 15:04")))
-		return at
-	}
 	const unfinished = "The agent ended before it was through (under a minute). That goes to another agent." + unread
 	for i, hours := range breaks {
-		m.waitsUntil(nothing(3+i, hours))
+		at := m.breaks(3+i, hours)
+		if i == 0 {
+			m.saysThat(askedThere)
+		}
+		m.waitsUntil(at)
 		if m.begins(); i < len(breaks)-1 {
 			m.saysThat(unfinished)
 		}
@@ -685,7 +687,8 @@ func TestDeskRunUnfinished(t *testing.T) {
 		m.begins()
 		m.saysThat(unfinished)
 	}
-	nothing(3, 1)
+	m.breaks(3, 1)
+	m.saysThat(askedThere)
 	m.signals <- os.Interrupt
 	m.saysThat("Stopped.")
 	if err := m.ends(); err != nil {

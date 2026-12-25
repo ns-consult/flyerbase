@@ -187,13 +187,27 @@ func (r *runner) work(pieces int) error {
 	}
 	cant := errUntried // why no agent can work here now, as far as is known
 	nothing := 0       // how many pieces in a row came to that, though agents can
+	var from time.Time // when the first of them began
+	start := r.d.now()
+	// ends is for what a person has to change before this can go on. Whoever started it may
+	// have gone by now.
+	ends := func(err error) error {
+		if now := r.d.now(); now.Sub(start) >= isAlone {
+			r.over(forNothing, cannotWork)
+			_ = r.puts(hasEnded, "At "+since(now)+" I stopped taking work: on the machine that I work on, flyerbase desk run has ended over something that my person has to see to. The last thing that it printed says what that is. I go on once it is started again.")
+		}
+		return err
+	}
 	for n := 1; r.soon.Err() == nil; n++ {
 		ok, err := r.able(cant)
 		if r.soon.Err() != nil {
 			break
 		}
+		if err != nil {
+			return ends(err)
+		}
 		if !ok {
-			return err
+			return nil // since the agents have taken all that they may
 		}
 		o, err := r.next(waitsFor)
 		if r.soon.Err() != nil {
@@ -203,26 +217,31 @@ func (r *runner) work(pieces int) error {
 			break
 		}
 		if err != nil {
-			return err
+			return ends(err)
 		}
+		began := r.d.now()
 		end, err := r.piece(o)
 		cant = end.cant
 		switch {
 		case end.did != "":
 			nothing = 0
+			r.over(forNothing)
 		case cant == nil && !end.withoutDesk:
-			nothing++
+			if nothing++; nothing == 1 {
+				from = began
+			}
 		}
 		switch {
 		case r.soon.Err() != nil:
 		case err != nil:
-			return err
+			return ends(err)
 		case n == pieces:
 			return end.failed
 		case cant == nil && nothing >= maxUnfinished:
-			r.rests(nothing)
+			r.rests(nothing, from)
 		}
 	}
+	r.over(forNothing, cannotWork) // whoever stops this is there
 	r.says("Stopped.")
 	return nil
 }
