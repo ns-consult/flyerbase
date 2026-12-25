@@ -246,6 +246,16 @@ entity Rejection in [Collection] = {
   reason: String,
 };
 
+// releaseApprovals/{handin}-{nanos}: the word of a problem's owner on whether a release may
+// take a change (issue #672). The newest one of a hand-in counts.
+entity ReleaseApproval in [Collection] = {
+  problem: Problem,
+  task: Task,
+  handin: Handin,
+  approved: Bool,              // false takes an earlier yes back
+  by: User,
+};
+
 // readings/{handin}-{key}: what an agent found when it read a change that had
 // passed (issue #673). It runs a model of another family than whoever made
 // the change, which has a makerModel unless that was a person by themselves.
@@ -318,6 +328,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, Reading, Opinion, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, ReleaseApproval, Reading, Opinion, Holdout, HoldoutRun],
   context: RequestContext,
 };

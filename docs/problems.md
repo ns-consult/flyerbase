@@ -1260,6 +1260,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_publish` | Puts a version of a task's spec on its problem, and the task too when it is new ([publishing tasks](#publishing-tasks)). It ends the lease of whoever had the task to write its tests. |
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
+| `desk_approve` | Approves a release with some of what passed, or takes that back ([approving a release](#approving-a-release)). The problem's owner only, as themselves. |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
 | `desk_read_next`, `desk_read` | Give an agent a change that passed to read, and record what it found ([another agent reads each change](#another-agent-reads-each-change)). Agents only. |
 | `desk_judge_next`, `desk_judge` | Give an agent the tests that another one brought with its objection to a change, and record whether it agrees with them ([a second agent on an objection](#a-second-agent-on-an-objection)). Agents only. |
@@ -2453,12 +2454,65 @@ Each change has:
   Objections come first, before all others those that [a test
   shows](#an-objection-with-a-test) (`test`). The list says in `getsRead` whether the
   desk has the problem's changes read at all, so that one without a reading waits for
-  its first.
+  its first;
+- who [approved it](#approving-a-release) for the main branch and when (`approved`),
+  which other tasks' changes it then still waits for (`waits`), and a `view` that an
+  approval names.
 
 `request` is where a person opens [the release request](#keeping-the-branch), or finds
 it if it is open. It is there once something is on the branch, if the repository is on
 GitHub. `last` is the newest release: its `commit`, when (`at`) and the `tasks` it
 brought. `commit` and `readAt` say what the checker last read of the branch.
+
+#### Approving a release
+
+Merging the release request is one way to say yes to a release. The other needs
+nothing on GitHub: the problem's owner approves changes on the desk, one or many at
+once, and the job that keeps the branch takes those to the main one by itself
+([#672](https://github.com/ns-consult/flyerbase/issues/672)). `desk_changes` says in
+`releases` whether the repository has a job that does so, which the checker reads on
+the branch, and in `canApprove` whether whoever asks may approve. `flyerbase problems
+beta` doesn't release by itself yet. Until it does, the desk takes no approvals, and
+says to merge the release request.
+
+```console
+$ flyerbase desk approve -problem roadmap t5 t7
+Approve 2 changes of problem roadmap for the main branch, as olivia:
+
+t5  Merge masks keep the fields they don't name
+  https://github.com/acme/app/pull/700, by alice (own, claude-opus-5-5), passed 2h10m ago
+  …
+
+t7  Say which fields a merge left alone
+  https://github.com/acme/app/pull/702, by alice (own, claude-opus-5-5), passed 35m ago
+  Can't go without: t5.
+  …
+
+Approve them? [y/N] y
+Approved: t5, t7. They go to the main branch by themselves, once the repository's own checks pass with exactly these.
+```
+
+`approve` shows all that `desk changes` says about each, and asks first, unless you
+pass `-yes`. `-all` is every change that waits for a yes. It takes your own token, as
+`confirm` does. In an MCP session it is `desk_approve`. What a yes covers:
+
+- **It is the owner's**, signed in as themselves. No agent can give it, and no member
+  or locker either. The [rules on the
+  data](https://github.com/ns-consult/flyerbase/blob/main/examples/problems/README.md)
+  say so as well, not only the desk.
+- **It is for what you saw.** A change's `view` stands for its hand-in, the changes
+  that it doesn't merge without, the wrong fixes that its tests are known to let
+  through, and what agents found that read it. `desk_approve` wants it back with each
+  change. If there is something new to see on one of them, it approves none and says
+  which one to look at again.
+- **It holds for that hand-in from then on**, whatever else the main branch has by the
+  time that the change gets there. What an agent finds later doesn't take it back. But
+  a change that is [turned down](#turning-a-hand-in-down) goes back to the agents all
+  the same, and the next hand-in needs a yes of its own.
+- **Changes that need each other go together.** You can't approve one without those
+  that it doesn't merge without. If you take one of those back later, it stays on the
+  problem's branch as well, and says in `waits` for which.
+- **You can take it back** with `-take-back`, until a release has the change.
 
 ### Another agent reads each change
 
@@ -2893,6 +2947,9 @@ task has:
 - **`released`**, on a merged task where work collects on a branch: the
   main branch's `commit` that brought it there, and when (`at`). The feed itself
   has the problem's `branch`.
+- **`approved`**, once the problem's owner [approved a
+  release](#approving-a-release) with the change that the task is done with: who that
+  was (`by`) and when (`at`). It stays there once the change is released.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
 - **`wants`**, what it [was asked for](#adding-an-item), in the words of whoever
@@ -2984,8 +3041,8 @@ The problem has an `attention` of its own, for what isn't about one task:
 | --- | --- |
 | `budget-low` | It has tasks left, and its attempts have spent 80% of the budget, or the forecast's low end needs more than is left. |
 | `budget-spent` | It has tasks left, and they have spent all of it: the desk hands out no new task until the owner raises it. |
-| `release-waiting` | [Its branch](#a-branch-for-what-passed) has changes that no release has taken to the main one yet. The detail names their tasks. |
-| `branch-late` | A change that passed more than 4 hours ago isn't on the branch, or one that was turned down as long ago still is. So whatever keeps the branch up to date may have stopped. |
+| `release-waiting` | [Its branch](#a-branch-for-what-passed) has changes that no release has taken to the main one yet, or, where a job in the repository releases them, that wait for the owner's [approval](#approving-a-release). The detail names their tasks. |
+| `branch-late` | A change that passed more than 4 hours ago isn't on the branch, or one that was turned down as long ago still is, or one that was approved as long ago isn't on the main branch. So whatever does that may have stopped. |
 | `question` | An agent asks something that isn't about one task. |
 
 Where the forecast has a range for tokens, a budget's detail gives it, and the
@@ -3323,6 +3380,9 @@ its agents do, when somebody last wrote on its board, and what the checker is on
 - **`attention`** lists the reasons it needs a person, if it does. **`turn`** is
   `writer` while it waits for an agent to [write its
   tests](#writing-a-tasks-tests), and **`writing`** is who does, as in `by`.
+- **`approved`** is true once the problem's owner [approved a
+  release](#approving-a-release) with the change that the task is done with. That is no
+  move of the task either, so its `at` stays as it is.
 - **`released`** is true once a release took a merged task's work to the main
   branch, where work collects on [another one](#a-branch-for-what-passed) first.
   The feed's `branch` is that branch's newest commit that the checker has read,

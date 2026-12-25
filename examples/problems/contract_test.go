@@ -9,7 +9,7 @@ import (
 	"github.com/ns-consult/flyerbase/internal/rules"
 )
 
-// The eighteen contracts compile, the committed values are current, and the
+// The contracts compile, the committed values are current, and the
 // rules files they generate load with the release's schema as one strict
 // ruleset, the way flyerbase-rules loads them.
 func TestContracts(t *testing.T) {
@@ -17,8 +17,8 @@ func TestContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) != 21 {
-		t.Fatalf("%d contracts, want 21", len(cs))
+	if len(cs) != 22 {
+		t.Fatalf("%d contracts, want 22", len(cs))
 	}
 	res, err := contract.Compile(cs)
 	if err != nil {
@@ -38,7 +38,7 @@ func TestContracts(t *testing.T) {
 
 	for coll, typ := range map[string]string{
 		"problems": "Problem", "tasks": "Task", "specs": "Spec", "locks": "Lock", "cards": "Card", "attacks": "Attack", "holders": "Holder",
-		"leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict", "rejections": "Rejection", "holdouts": "Holdout",
+		"leases": "Lease", "releases": "Release", "handins": "Handin", "verdicts": "Verdict", "rejections": "Rejection", "releaseApprovals": "ReleaseApproval", "holdouts": "Holdout",
 		"holdoutRuns": "HoldoutRun", "summaries": "Summary", "feeds": "Feed", "branches": "Branch", "presence": "Presence", "notes": "Note", "readings": "Reading",
 		"opinions": "Opinion",
 	} {

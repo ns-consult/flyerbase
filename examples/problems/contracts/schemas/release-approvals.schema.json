@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "task",
+    "handin",
+    "approved",
+    "by",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "handin": {
+      "type": "string",
+      "description": "The change: a hand-in that passed its check. It is for good at the commit that passed."
+    },
+    "approved": {
+      "type": "boolean",
+      "description": "Whether a release may take the change. The newest record of a hand-in counts, so a false one takes an earlier yes back."
+    },
+    "by": {
+      "type": "string",
+      "description": "The person who owns the problem."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

@@ -410,6 +410,9 @@ type board struct {
 	// notes are what stands on the problem's board, newest first, with every
 	// question that is open. Only the status feed fills them in.
 	notes []Note
+	// approved are the changes that the problem's owner has approved for a
+	// release, by their hand-ins. Only the status feed fills them in.
+	approved map[string]*Approved
 }
 
 // board lists a problem's tasks, specs, cards, locks and attacks with the

@@ -27,6 +27,7 @@ import (
 
 	"github.com/ns-consult/flyerbase/internal/auth"
 	"github.com/ns-consult/flyerbase/internal/authn"
+	"github.com/ns-consult/flyerbase/internal/beta"
 	"github.com/ns-consult/flyerbase/internal/caller"
 	"github.com/ns-consult/flyerbase/internal/checker"
 	"github.com/ns-consult/flyerbase/internal/desk"
@@ -1002,5 +1003,88 @@ func TestDeskPullRequestComesBack(t *testing.T) {
 	p.wants(desk.StateOpen)
 	if brief, _ := p.next(); !strings.Contains(brief, "Turned down in review, though each passed every check:\n- "+url+": "+why+"\n") {
 		t.Fatalf("the brief after a no:\n%s", brief)
+	}
+}
+
+// Where what passes collects on a branch, and a job takes what is approved from there
+// to the main one, the person who owns the problem approves a change on the terminal.
+// The job isn't here, so the test does to the repository what it would do.
+func TestDeskApproveARelease(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.open("  branch: beta\n")
+	p.publish()
+	p.attack(p.signIn("antigravity", "gemini-3.8-pro"), "4")
+	p.lock()
+	p.agent = p.signIn("claude-code", "claude-opus-5")
+	_, spec := p.next()
+	p.handIn(p.pull(1, spec, "2 * n"))
+	handin := p.wants(desk.StateVerified).Attempts[0].Handin
+
+	// It is on beta, which says that the job there releases.
+	state := beta.State{Problem: "app", Into: p.git(p.forge, "rev-parse", "main"), Releases: true,
+		Changes: []beta.Change{{Task: "doubles", Handin: handin, Head: p.git(p.forge, "rev-parse", "refs/pull/1/head")}}}
+	line, err := state.Line()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.git(p.forge, "checkout", "-q", "-b", "beta")
+	p.git(p.forge, "merge", "-q", "--squash", "refs/pull/1/head")
+	p.git(p.forge, "commit", "-q", "-m", "Double doubles (#1)\n\n"+beta.ChangeLine(handin))
+	p.git(p.forge, "commit", "-q", "--allow-empty", "-m", "What is on it\n\n"+line)
+	p.git(p.forge, "checkout", "-q", "main")
+	p.did("found it on beta", p.checker.Merged)
+	p.wants(desk.StateMerged)
+	const asks = "Approve what should be on the main branch. This shows what each change does, and asks: flyerbase desk approve -problem app -all"
+	if out := p.must("tasks", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, asks) {
+		t.Fatalf("what the board asks for, with a change on beta:\n%s", out)
+	}
+
+	owner := func(answer string, args ...string) (out, shown string) {
+		t.Helper()
+		out, shown, err := p.runIn(answer, append([]string{"approve", "-problem", "app", "-token-file", p.owner(), "-desk", p.desk.URL}, args...)...)
+		if err != nil {
+			t.Fatalf("approve %q: %v", args, err)
+		}
+		return out, shown
+	}
+	approved := func(is bool) {
+		t.Helper()
+		_, change, _ := strings.Cut(p.must("changes", "-problem", "app", "-guest", p.desk.URL), "\ndoubles  ")
+		says := regexp.MustCompile(`\n  Approved by bob .+ ago, so it goes to the main branch by itself\.\n`).MatchString(change)
+		if says != is || strings.Contains(change, "flyerbase desk approve") == is {
+			t.Fatalf("approved is %v, and the change says\n%s", is, change)
+		}
+		if out := p.must("tasks", "-problem", "app", "-guest", p.desk.URL); strings.Contains(out, asks) == is {
+			t.Fatalf("approved is %v, and the board says\n%s", is, out)
+		}
+	}
+	approved(false)
+	if out, shown := owner("y\n", "doubles"); out != "Approved: doubles. It goes to the main branch by itself, once the repository's own checks pass with it.\n" ||
+		!strings.HasPrefix(shown, "Approve 1 change of problem app for the main branch, as bob:\n\ndoubles  Double doubles\n") || !strings.Contains(shown, "Passed: ./calc TestDouble") {
+		t.Fatalf("it said %q, and showed\n%s", out, shown)
+	}
+	approved(true)
+	if out, shown := owner("", "-all"); out != "Nothing to approve: no change of problem app waits for that.\n" || shown != "" {
+		t.Fatalf("a second time: %q, and it showed\n%s", out, shown)
+	}
+	p.advance(time.Minute)
+	if out, _ := owner("", "-take-back", "-yes", "doubles"); !strings.HasPrefix(out, "Taken back: doubles.") {
+		t.Fatalf("taking it back: %q", out)
+	}
+	approved(false)
+	p.advance(time.Minute)
+	owner("", "-yes", "-all")
+	approved(true)
+
+	// The job takes it to the main branch, and nobody can say anything about it any more.
+	p.git(p.forge, "merge", "-q", "--ff-only", "beta~1")
+	p.did("found the release", p.checker.Merged)
+	if ts := p.wants(desk.StateMerged); ts.Released == nil || ts.Approved == nil || ts.Approved.By != "bob" {
+		t.Fatalf("released %+v, approved %+v", ts.Released, ts.Approved)
+	}
+	if _, _, err := p.run("approve", "-problem", "app", "-token-file", p.owner(), "-desk", p.desk.URL, "-take-back", "-yes", "doubles"); err == nil ||
+		err.Error() != "no change for task doubles waits for a release on problem app" {
+		t.Fatalf("taking back what is released: %v", err)
 	}
 }

@@ -59,6 +59,10 @@
         }
       }
     },
+    "releases": {
+      "type": "boolean",
+      "description": "The job in the repository that keeps the branch takes what the problem's owner approves to the main one."
+    },
     "at": {
       "type": "string",
       "format": "date-time",

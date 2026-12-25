@@ -35,7 +35,7 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 	}
 	shown := map[string]desk.FeedTask{}
 	for _, ts := range st.Tasks {
-		t := desk.FeedTask{State: ts.State, Released: ts.Released != nil}
+		t := desk.FeedTask{State: ts.State, Approved: ts.Approved != nil, Released: ts.Released != nil}
 		t.Attention, t.Turn = ts.Needs()
 		shown[ts.Task] = t
 	}
@@ -103,7 +103,8 @@ func (d *deskCLI) printMoves(shown map[string]desk.FeedTask, f desk.Feed, since 
 		now, was := f.Tasks[id], shown[id]
 		// One that waits no longer for somebody to write its tests has somebody
 		// who does, which the agents' lines say, or a version that moved it.
-		same := now.State == was.State && now.Released == was.Released && slices.Equal(now.Attention, was.Attention) && (now.Turn == "" || now.Turn == was.Turn)
+		same := now.State == was.State && now.Approved == was.Approved && now.Released == was.Released && slices.Equal(now.Attention, was.Attention) &&
+			(now.Turn == "" || now.Turn == was.Turn)
 		if same && stoodSince(was, now) {
 			shown[id] = now
 			continue
@@ -131,8 +132,11 @@ func stoodSince(was, now desk.FeedTask) bool {
 // didn't move: that happened by seen, when the feed said it.
 func moveLine(id string, was, now desk.FeedTask, seen time.Time) string {
 	stands := func(t desk.FeedTask) string {
-		if t.Released {
+		switch {
+		case t.Released:
 			return "released"
+		case t.Approved:
+			return "approved for the main branch"
 		}
 		return stateWord(t.State)
 	}

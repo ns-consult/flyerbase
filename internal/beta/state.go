@@ -24,6 +24,9 @@ type State struct {
 	Changes []Change `json:"changes"`
 	// Out are the ones that it can't have with the others on it.
 	Out []Out `json:"out,omitempty"`
+	// Releases says that the job which keeps it takes the changes that the
+	// problem's owner approves to the main branch.
+	Releases bool `json:"releases,omitempty"`
 }
 
 // Change is a hand-in that passed its check.

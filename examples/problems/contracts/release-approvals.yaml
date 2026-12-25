@@ -1,0 +1,14 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: release-approvals }
+spec:
+  owner: problems
+  schema: { ref: schemas/release-approvals.schema.json, compatibility: backward }
+  storage:
+    collection: releaseApprovals
+    entityType: ReleaseApproval
+    indexes:
+      - [problem, createdAt desc]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/release-approvals.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

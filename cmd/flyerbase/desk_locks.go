@@ -721,8 +721,8 @@ func (d *deskCLI) ownToken(cmd, file string, yes bool) (token, person string, er
 
 // personOf reads whom a person's own token names, without checking it,
 // which the desk does. Any token but a person's is refused here, before it
-// goes anywhere: locking a spec, turning a hand-in down, opening a problem
-// and saying what it needs are a person's acts.
+// goes anywhere: locking a spec, turning a hand-in down, approving a release,
+// opening a problem and saying what it needs are a person's acts.
 func personOf(token string) (string, error) {
 	var cl struct {
 		Sub  string `json:"sub"`
@@ -758,7 +758,7 @@ func (d *deskCLI) callAs(ctx context.Context, endpoint, token, tool string, in, 
 	switch {
 	case bt.unauthorized.Load():
 		return fmt.Errorf("the desk refused your token, which may have lapsed: get a fresh one and try again (%w)", err)
-	case slices.Contains([]string{desk.ToolConfirm, desk.ToolReject, desk.ToolOpen, desk.ToolClose}, tool) && err != nil && !errors.Is(err, errDeskRefused) && strings.Contains(err.Error(), "unknown tool"):
+	case slices.Contains([]string{desk.ToolConfirm, desk.ToolReject, desk.ToolApprove, desk.ToolOpen, desk.ToolClose}, tool) && err != nil && !errors.Is(err, errDeskRefused) && strings.Contains(err.Error(), "unknown tool"):
 		return fmt.Errorf("the desk offers %s only to a person signed in as themselves, and took this token for someone else's (%w)", tool, err)
 	}
 	return err

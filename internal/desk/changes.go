@@ -42,6 +42,9 @@ type Branch struct {
 	// Changes are the hand-ins that are on it and not on the main branch, in
 	// the order they went on.
 	Changes []BranchChange `json:"changes"`
+	// Releases says that the job in the repository which keeps it takes what the
+	// problem's owner approves to the main branch.
+	Releases bool `json:"releases,omitempty"`
 	// At is when the checker read it.
 	At time.Time `json:"at"`
 
@@ -129,7 +132,7 @@ func (d *Desk) LastBranch(ctx context.Context, problemID string) (*Branch, error
 // which LastBranch returned. Of two writes at once, the later one fails.
 func (d *Desk) WriteBranch(ctx context.Context, was *Branch, now Branch) error {
 	w := dataapi.BatchWrite{Op: "create", Path: "branches/" + now.Problem, Data: map[string]any{"branch": now.Branch,
-		"commit": now.Commit, "into": now.Into, "changes": now.Changes, "at": stamp(now.At)}}
+		"commit": now.Commit, "into": now.Into, "changes": now.Changes, "releases": now.Releases, "at": stamp(now.At)}}
 	if was == nil {
 		w.Data["problem"] = now.Problem
 	} else {
@@ -164,6 +167,11 @@ type Changes struct {
 	ReadAt time.Time `json:"readAt,omitzero"`
 	// Changes are in the order in which they passed, one for each task.
 	Changes []Change `json:"changes"`
+	// Releases says that a job in the repository takes what the problem's owner
+	// approves here to the main branch, and CanApprove that whoever asks is that
+	// owner, signed in as themselves.
+	Releases   bool `json:"releases,omitempty"`
+	CanApprove bool `json:"canApprove,omitempty"`
 	// Request is where a person opens the pull request that releases those on the
 	// branch, or finds it if it is open.
 	Request string `json:"request,omitempty"`
@@ -223,6 +231,13 @@ type Change struct {
 	// with a model of another family than its maker's. Where people lock the
 	// tests, nobody is asked to read it.
 	Readings []Reading `json:"readings,omitempty"`
+	// View names what there is to see of it now, for an approval of just that.
+	View string `json:"view"`
+	// Approved is the yes of the problem's owner to a release with it, and Waits
+	// the tasks whose changes it doesn't merge without and that don't go out: they
+	// aren't approved, or wait for one that isn't.
+	Approved *Approved `json:"approved,omitempty"`
+	Waits    []string  `json:"waits,omitempty"`
 }
 
 // Demo is what a locked test that shows a change printed without it and with it.
@@ -264,10 +279,15 @@ func (d *Desk) Changes(ctx context.Context, as Client, c Caller, problemID strin
 	out := Changes{Problem: problemID, Title: str(pd.Data, "title"), Repository: repositoryOf(pd.Data), Branch: p.branch, GetsRead: p.getsRead(),
 		Changes: []Change{}, Last: lastRelease(tasks), At: now}
 	if b.branch != nil {
-		out.Commit, out.ReadAt = b.branch.Commit, b.branch.At
+		out.Commit, out.ReadAt, out.Releases = b.branch.Commit, b.branch.At, b.branch.Releases
 	}
+	out.CanApprove = out.Releases && c.Agent == "" && c.Person != "" && c.Person == p.owner
 	for _, ts := range p.unreleased(tasks) {
 		out.Changes = append(out.Changes, b.change(ts))
+	}
+	for task, on := range waits(out.Changes) {
+		i := slices.IndexFunc(out.Changes, func(c Change) bool { return c.Task == task })
+		out.Changes[i].Waits = on
 	}
 	if slices.ContainsFunc(out.Changes, func(c Change) bool { return c.OnBranch }) {
 		out.Request = problems.ReleaseLink(out.Repository, "", p.branch)
@@ -302,7 +322,7 @@ func passedCommits(verdict string) (base, head string) {
 // change is what a person needs to decide about a task's hand-in that passed.
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
-	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id]}
+	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id], Approved: b.approved[id]}
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
 		c.Base, c.Head = body.Base, body.Head
@@ -330,6 +350,7 @@ func (b *board) change(ts TaskStatus) Change {
 	if on, ok := b.branch.of(ts.Task); ok && on.Handin == id {
 		c.OnBranch, c.Needs = true, on.Needs
 	}
+	c.View = c.view()
 	return c
 }
 
@@ -351,35 +372,53 @@ func lastRelease(tasks []TaskStatus) *LastRelease {
 }
 
 // branchAttention is what the branch that a problem's work collects on needs
-// at now: a release of what is on it, and a look at whatever keeps it up to
-// date, if it is late.
+// at now: a release of what is on it, or the owner's approval of one, and a look at
+// whatever keeps it up to date, if it is late.
 func (b *board) branchAttention(p problem, tasks []TaskStatus, now time.Time) []Attention {
 	if p.branch == "" {
 		return nil
 	}
+	releases := b.branch != nil && b.branch.Releases
 	var on, late []string
+	var there []Change
 	for _, ts := range tasks {
 		if ts.State == StateClosed || ts.Released != nil {
 			continue
 		}
-		c, there := b.branch.of(ts.Task)
+		c, is := b.branch.of(ts.Task)
 		wait := now.Sub(ts.at)
 		switch counts := ts.passing != nil; {
-		case counts && there && c.Handin == lastSegment(ts.passing.Path):
-			on = append(on, ts.Task)
+		case counts && is && c.Handin == lastSegment(ts.passing.Path):
+			there = append(there, Change{Task: ts.Task, Needs: c.Needs, Approved: ts.Approved})
+			if !releases || ts.Approved == nil {
+				on = append(on, ts.Task)
+			}
 		case ts.at.IsZero() || wait <= BranchWithin:
 		case ts.State == StateVerified:
 			late = append(late, fmt.Sprintf("%s passed %s ago and isn't on it", ts.Task, words(wait.Truncate(time.Hour))))
-		case there && !counts:
+		case is && !counts:
 			late = append(late, fmt.Sprintf("the change on it for %s stopped counting more than %s ago", ts.Task, words(wait.Truncate(time.Hour))))
+		}
+	}
+	if releases {
+		stay := waits(there)
+		for _, c := range there {
+			if c.Approved != nil && len(stay[c.Task]) == 0 && now.Sub(c.Approved.At) > BranchWithin {
+				late = append(late, fmt.Sprintf("%s was approved %s ago and isn't on the main branch", c.Task, words(now.Sub(c.Approved.At).Truncate(time.Hour))))
+			}
 		}
 	}
 	var out []Attention
 	if n := len(on); n > 0 {
-		out = append(out, Attention{Reason: NeedsRelease,
-			Detail: fmt.Sprintf("%s passed every check and %s on %s: %s. No release has taken %s to the main branch yet.",
-				changesWord(n), plural(n, "is", "are"), p.branch, strings.Join(on, ", "), plural(n, "it", "them")),
-			Fix: fmt.Sprintf("Release what should be on the main branch. This says what each change does: flyerbase desk changes -problem %s", p.id)})
+		a := Attention{Reason: NeedsRelease, Detail: fmt.Sprintf("%s passed every check and %s on %s: %s.", changesWord(n), plural(n, "is", "are"), p.branch, strings.Join(on, ", "))}
+		if releases {
+			a.Detail += fmt.Sprintf(" %s to the main branch once the problem's owner approves %s.", plural(n, "It goes", "They go"), plural(n, "it", "them"))
+			a.Fix = fmt.Sprintf("Approve what should be on the main branch. This shows what each change does, and asks: flyerbase desk approve -problem %s -all", p.id)
+		} else {
+			a.Detail += fmt.Sprintf(" No release has taken %s to the main branch yet.", plural(n, "it", "them"))
+			a.Fix = fmt.Sprintf("Release what should be on the main branch. This says what each change does: flyerbase desk changes -problem %s", p.id)
+		}
+		out = append(out, a)
 	}
 	if len(late) > 0 {
 		out = append(out, Attention{Reason: NeedsBranch,
