@@ -109,8 +109,8 @@ func (w *deskWorld) app(branches ...string) (repository string) {
 }
 
 // commit are the git commands that make a commit in the repository on this branch.
-func (w *deskWorld) commit(repository, says string) [][]string {
-	return [][]string{{"-C", repository, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", says}}
+func (w *deskWorld) commit(repository, says string, more ...string) [][]string {
+	return [][]string{append([]string{"-C", repository, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", says}, more...)}
 }
 
 func (w *deskWorld) git(args ...string) string {
@@ -1107,18 +1107,17 @@ func TestDeskRunAgain(t *testing.T) {
 	head := func(branch, subject string) string {
 		return w.git("-C", app, "rev-parse", branch) + "\n" + subject + "\n"
 	}
-	commit := func(branch, subject string) {
+	commit := func(branch, subject string, more ...string) {
 		t.Helper()
 		w.git("-C", app, "checkout", "-q", branch)
-		for _, args := range w.commit(app, subject) {
+		for _, args := range w.commit(app, subject, more...) {
 			w.git(args...)
 		}
 	}
 	if got, want := at("collected", "team/beta"), head("team/beta", "team/beta"); got != want {
 		t.Errorf("the agent starts at %q, want %q", got, want)
 	}
-	w.git("-C", app, "checkout", "-q", "team/beta")
-	w.git("-C", app, "commit", "-q", "--amend", "--allow-empty", "-m", "another") // which the owner may do
+	commit("team/beta", "another", "--amend") // which the owner may do
 	if got, want := at("collected", "team/beta"), head("team/beta", "another"); got != want {
 		t.Errorf("the agent starts at %q, want %q", got, want)
 	}
