@@ -94,10 +94,14 @@ func newSession(a agentCommand) string {
 }
 
 // args are the arguments of the agent's command for a piece of work, whose files are in
-// dir.
-func (r *runner) args(u unit, dir, session string) []string {
+// dir. With again, the agent goes on in its session.
+func (r *runner) args(u unit, dir, session string, again bool) []string {
 	var args []string
 	if r.agent.model != "" {
+		in := "--session-id"
+		if again {
+			in = "--resume"
+		}
 		args = []string{
 			// Nobody is there to allow anything. In auto mode Claude Code has what the
 			// agent is about to do looked at, and what that doesn't let through is refused.
@@ -106,7 +110,7 @@ func (r *runner) args(u unit, dir, session string) []string {
 			// also where nobody said that they trust that. This is a clone, in which
 			// anybody whose change was taken could have put such a thing.
 			"--setting-sources", "user", "--strict-mcp-config", "--add-dir", dir,
-			"--output-format", "json", "--model", r.agent.model, "--session-id", session,
+			"--output-format", "json", "--model", r.agent.model, in, session,
 		}
 	}
 	for _, arg := range r.agent.argv[1:] {
@@ -180,7 +184,7 @@ const maxSaid = 300
 // said is what an agent that failed printed last. The rest is in its files.
 func (a agentCommand) said(dir string) string {
 	var words []string
-	for _, name := range []string{agentOut, agentErr} {
+	for _, name := range prints(dir) {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			continue
@@ -211,24 +215,48 @@ type started struct {
 
 // start has an agent begin with a piece of work, whose files are in dir.
 func (r *runner) start(u unit, dir, session string) (*started, error) {
-	cmd := exec.Command(r.agent.argv[0], r.args(u, dir, session)...) //nolint:gosec // the command that the person gave to be run
+	return r.startWith(r.args(u, dir, session, false), dir, briefFile, agentOut, agentErr)
+}
+
+// startAgain has an agent go on with that where it ended.
+func (r *runner) startAgain(u unit, dir, session string) (*started, error) {
+	text := "You ended, but you aren't through: the desk doesn't have your work yet. Nobody reads what you answer here, and nobody can say anything to it. So decide yourself what is still open, and go on where you stopped. Whatever you left running was stopped.\n\n" +
+		u.until() + " Then end.\n"
+	if err := os.WriteFile(filepath.Join(dir, againFile), []byte(text), 0o600); err != nil {
+		return nil, err
+	}
+	return r.startWith(r.args(u, dir, session, true), dir, againFile, againOut, againErr)
+}
+
+// prints are the files that an agent printed into when it was last started.
+func prints(dir string) []string {
+	if _, err := os.Stat(filepath.Join(dir, againOut)); err == nil {
+		return []string{againOut, againErr}
+	}
+	return []string{agentOut, agentErr}
+}
+
+// startWith starts the agent's command with these arguments, and with files of dir for
+// what it reads and prints.
+func (r *runner) startWith(args []string, dir, reads, out, errOut string) (*started, error) {
+	cmd := exec.Command(r.agent.argv[0], args...) //nolint:gosec // the command that the person gave to be run
 	cmd.Dir, cmd.Env = filepath.Join(dir, repoDir), r.agentEnv(dir)
-	in, err := os.Open(filepath.Join(dir, briefFile))
+	in, err := os.Open(filepath.Join(dir, reads))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := newFile(dir, agentOut)
+	stdout, err := newFile(dir, out)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = out.Close() }()
-	errOut, err := newFile(dir, agentErr)
+	defer func() { _ = stdout.Close() }()
+	stderr, err := newFile(dir, errOut)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = errOut.Close() }()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
+	defer func() { _ = stderr.Close() }()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, stdout, stderr
 	apart(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err

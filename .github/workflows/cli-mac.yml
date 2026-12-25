@@ -1,0 +1,37 @@
+# People run `flyerbase` on their own machines, and many of those are Macs. Above all
+# `flyerbase desk run` starts, minds and stops programs there, goes by the clock while the
+# machine sleeps, and keeps it awake, which no test on Linux shows (docs/problems.md).
+name: The CLI on a Mac
+
+on:
+  pull_request:
+    paths: &paths
+      - cmd/flyerbase/**
+      - internal/antigravity/**
+      - internal/claudecode/**
+      - internal/problems/**
+      - .github/workflows/cli-mac.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-mac-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    name: The CLI on a Mac
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Tests that need Postgres or another service are skipped here.
+      - run: go test -count=1 ./cmd/flyerbase ./internal/antigravity ./internal/claudecode ./internal/problems

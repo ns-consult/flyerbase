@@ -88,7 +88,7 @@ func (l *lineWriter) Write(b []byte) (int, error) {
 }
 
 // app makes the repository of problem pilot, with some branches, and has git find it at
-// the address that the problem names.
+// the address that the problem names. Someone is signed in with gh there.
 func (w *deskWorld) app(branches ...string) (repository string) {
 	w.t.Helper()
 	repository = filepath.Join(w.t.TempDir(), "app")
@@ -105,7 +105,19 @@ func (w *deskWorld) app(branches ...string) (repository string) {
 	w.t.Setenv("GIT_CONFIG_COUNT", "1")
 	w.t.Setenv("GIT_CONFIG_KEY_0", "url."+repository+".insteadOf")
 	w.t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/acme/app")
+	w.program("gh", "echo a-token")
 	return repository
+}
+
+// program has one on this machine that does this in a shell, and returns where it is.
+func (w *deskWorld) program(name, does string) string {
+	w.t.Helper()
+	path := filepath.Join(w.t.TempDir(), name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+does+"\n"), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Setenv("PATH", filepath.Dir(path)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return path
 }
 
 // commit are the git commands that make a commit in the repository on this branch.
@@ -178,7 +190,7 @@ func (w *deskWorld) machine(dir string) *machine {
 func (m *machine) starts(sleep func(context.Context, time.Duration) error, args ...string) {
 	d := &deskCLI{stdin: strings.NewReader(""), stdout: &lineWriter{to: m.lines}, stderr: &m.log, transport: http.DefaultTransport, now: m.w.clock, sleep: sleep,
 		getenv:  func(k string) string { return m.w.env[k] },
-		signals: func() (<-chan os.Signal, func()) { return m.signals, func() {} }}
+		signals: func() (<-chan os.Signal, func()) { return m.signals, func() {} }, awake: m.w.awake}
 	go func() {
 		defer close(m.done)
 		m.err = d.run(append([]string{"run", "-dir", m.dir}, args...))
@@ -336,7 +348,7 @@ func (m *machine) begins() string {
 	m.t.Helper()
 	for {
 		line := m.says()
-		if slices.ContainsFunc([]string{"Cloning ", "At work on ", "The agents may take ", "Starts an agent ", "The agent can work ", "Waits for work. "}, func(s string) bool { return strings.HasPrefix(line, s) }) {
+		if slices.ContainsFunc([]string{"Cloning ", "This machine doesn't go to sleep ", "At work on ", "The agents may take ", "Starts an agent ", "The agent can work ", "Waits for work. "}, func(s string) bool { return strings.HasPrefix(line, s) }) {
 			continue
 		}
 		_, dir, ok := strings.Cut(strings.TrimSuffix(line, "."), "Its agent works in DIR/")
@@ -375,6 +387,8 @@ const (
 	handsIn = "flyerbase desk handin -task t1 -pr https://github.com/acme/app/pull/7\n"
 	// unread is how a line on an agent ends that wasn't through.
 	unread = " What it said is there, in agent.out and agent.err."
+	// goesOn is what a run says of a Claude Code that wasn't through either when it ended.
+	goesOn = "The agent ended before it was through, so it goes on in the same session, once."
 )
 
 // noLease is what the desk says when a lease is over, such as after a hand-in.
@@ -1339,9 +1353,11 @@ func (w *deskWorld) claude(version, auth, does string) {
 "--version ") echo '` + version + `'; exit ;;
 "auth status") echo '` + auth + `'; case $1$2$(echo '` + auth + `') in *'"loggedIn": true'*) exit 0 ;; esac; exit 1 ;;
 esac
-printf '%s\n' "$@" > ../args
-env > ../env
-while [ $# -gt 0 ]; do [ "$1" = --session-id ] && export CLAUDE_CODE_SESSION_ID=$2; shift; done
+again=
+for a; do [ "$a" = --resume ] && again=-again; done
+printf '%s\n' "$@" > ../args$again
+env > ../env$again
+while [ $# -gt 0 ]; do case $1 in --session-id|--resume) export CLAUDE_CODE_SESSION_ID=$2 ;; esac; shift; done
 ` + does)
 	if err := os.Rename(name, filepath.Join(filepath.Dir(name), "claude")); err != nil {
 		w.t.Fatal(err)

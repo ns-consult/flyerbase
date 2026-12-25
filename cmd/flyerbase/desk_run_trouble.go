@@ -283,25 +283,31 @@ func clockTime(t time.Time) string { return t.Local().Format("2006-01-02 15:04")
 // refused says what Claude Code didn't let an agent do, which can be why it didn't get
 // through with its work.
 func (a agentCommand) refused(dir string) string {
-	b, err := os.ReadFile(filepath.Join(dir, agentOut))
-	if a.model == "" || err != nil {
+	if a.model == "" {
 		return ""
 	}
-	var out struct {
-		Denied []struct {
-			Tool  string          `json:"tool_name"`
-			Input json.RawMessage `json:"tool_input"`
-		} `json:"permission_denials"`
+	type step struct {
+		Tool  string          `json:"tool_name"`
+		Input json.RawMessage `json:"tool_input"`
 	}
-	if json.Unmarshal(b, &out) != nil || len(out.Denied) == 0 {
+	var denied []step
+	for _, name := range []string{agentOut, againOut} {
+		var out struct {
+			Denied []step `json:"permission_denials"`
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil && json.Unmarshal(b, &out) == nil {
+			denied = append(denied, out.Denied...)
+		}
+	}
+	n := len(denied)
+	if n == 0 {
 		return ""
 	}
-	last := out.Denied[len(out.Denied)-1]
+	last := denied[n-1]
 	var in struct {
 		Command string `json:"command"`
 	}
 	_ = json.Unmarshal(last.Input, &in) // most tools take no command
-	n := len(out.Denied)
 	return fmt.Sprintf(" Claude Code didn't let it take %d %s, the last one %s.", n, plural(n, "step", "steps"), inShort(strings.Join(nonEmpty(last.Tool, in.Command), " ")))
 }
 

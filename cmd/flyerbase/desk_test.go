@@ -81,6 +81,8 @@ type deskWorld struct {
 	kept desk.Changes
 	// strangers has the desk take every person for an agent.
 	strangers bool
+	// awake, when set, keeps this machine from going to sleep.
+	awake func() (end func())
 	// told is what somebody said to the agent, which comes with its next call,
 	// unless that is one whose answer it says that no agent reads.
 	told []desk.Message

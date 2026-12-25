@@ -263,6 +263,7 @@ func TestDeskRunNoAnswer(t *testing.T) {
 			if c.says != "" {
 				m.passes(beatLatest)
 				goes(t, dir)
+				m.saysThat(goesOn)
 				if got, want := m.says(), "The agent ended before it was through ("+c.says+"). Task t1 is back on the desk."; !strings.HasPrefix(got, want) {
 					t.Errorf("it says %q, want %q", got, want)
 				}
@@ -602,26 +603,34 @@ func TestDeskRunOlderDesk(t *testing.T) {
 	}
 }
 
-// What Claude Code didn't let an agent do can be why that didn't get through.
+// What Claude Code didn't let an agent do can be why that didn't get through, also before it
+// went on.
 func TestDeskRunRefusedSteps(t *testing.T) {
-	for name, c := range map[string]struct{ out, says string }{
-		"two of them": {`{"result":"Well.","permission_denials":[{"tool_name":"Read","tool_input":{"file_path":"/x"}},{"tool_name":"Bash","tool_input":{"command":"git push \u001b[2J origin main"}}]}`,
-			" Claude Code didn't let it take 2 steps, the last one Bash git push \uFFFD[2J origin main."},
-		"one":             {`{"permission_denials":[{"tool_name":"Read","tool_input":{"file_path":"/x"}}]}`, " Claude Code didn't let it take 1 step, the last one Read."},
-		"none":            {`{"permission_denials":[]}`, ""},
-		"another agent's": {`{"permission_denials":[{"tool_name":"Read"}]}`, ""},
+	const none, read, push = `{"permission_denials":[]}`, `{"tool_name":"Read","tool_input":{"file_path":"/x"}}`, `{"tool_name":"Bash","tool_input":{"command":"git push \u001b[2J origin main"}}`
+	denied := func(steps ...string) string {
+		return `{"result":"Well.","permission_denials":[` + strings.Join(steps, ",") + `]}`
+	}
+	for name, c := range map[string]struct{ out, again, says string }{
+		"two at first":    {denied(read, push), none, " Claude Code didn't let it take 2 steps, the last one Bash git push \uFFFD[2J origin main."},
+		"one later":       {none, denied(read), " Claude Code didn't let it take 1 step, the last one Read."},
+		"some both times": {denied(read), denied(read, push), " Claude Code didn't let it take 3 steps, the last one Bash git push \uFFFD[2J origin main."},
+		"none":            {none, none, ""},
+		"another agent's": {out: denied(read)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newDeskWorld(t)
 			w.login("-model", "claude-opus-5-6")
 			w.app()
-			w.claude(newClaude, onAPlan, "cat <<'E'\n"+c.out+"\nE")
+			w.claude(newClaude, onAPlan, "[ -e ../again.md ] && { cat <<'E'\n"+c.again+"\nE\nexit; }\ncat <<'E'\n"+c.out+"\nE")
 			agent := []string{"-agent", "claude"}
-			if name == "another agent's" {
+			if c.again == "" {
 				agent = []string{"--", "claude"}
 			}
 			m := w.runs(append([]string{"-pieces", "1"}, agent...)...)
 			m.begins()
+			if c.again != "" {
+				m.saysThat(goesOn)
+			}
 			if got, want := m.says(), "The agent ended before it was through (under a minute). Task t1 is back on the desk."+c.says+" What it said is there"; !strings.HasPrefix(got, want) {
 				t.Errorf("it says %q, want %q", got, want)
 			}
