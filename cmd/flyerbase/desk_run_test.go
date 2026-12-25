@@ -551,6 +551,7 @@ func TestDeskRunBrief(t *testing.T) {
 	t.Setenv("FLYERBASE_TOKEN", "the person's")
 	t.Setenv(claudecode.SessionEnv, "another agent's")
 	t.Setenv("CLAUDECODE", "1")
+	t.Setenv(sinceEnv, "2026-12-25T22:00:00Z")
 	t.Setenv("GIT_TERMINAL_PROMPT", "1")
 	t.Setenv("KEPT", "kept")
 	other := w.script("exit 1") // an older flyerbase, which the agents don't get
@@ -600,7 +601,7 @@ env > ../env`), "{brief}")
 			}
 		}
 		if i := slices.IndexFunc(env, func(v string) bool {
-			return strings.HasPrefix(v, "FLYERBASE_TOKEN=") || strings.HasPrefix(v, "CLAUDE_CODE_SESSION_ID=") || strings.HasPrefix(v, "CLAUDECODE=")
+			return slices.Contains([]string{"FLYERBASE_TOKEN", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "FLYERBASE_DESK_RUN_SINCE"}, strings.SplitN(v, "=", 2)[0])
 		}); i >= 0 {
 			t.Errorf("%s: the agent's environment has %s", kind, env[i])
 		}

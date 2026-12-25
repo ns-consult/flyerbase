@@ -411,16 +411,8 @@ func TestDeskRunAtLogin(t *testing.T) {
 	for name, v := range map[string]string{"ANTHROPIC_API_KEY": "secret", "LANG": "C.UTF-8", "GH_CONFIG_DIR": "/a & b", "LC_ALL": ""} {
 		w.env[name] = v
 	}
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	near, err := filepath.Rel(wd, repository)
-	if err != nil {
-		t.Fatal(err)
-	}
 	began := time.Now().Truncate(time.Second)
-	if out, err := m.takes("-only", "attack,change", "-tokens", "2000000", "-every", "24h", "-repo", near, "-agent", "claude", "-background", "--", "--effort", "high", `it's "<so>"`); err != nil {
+	if out, err := m.takes("-only", "attack,change", "-tokens", "2000000", "-every", "24h", "-repo", near(t, repository), "-dir", near(t, m.dir), "-agent", "claude", "-background", "--", "--effort", "high", `it's "<so>"`); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	files := m.begins()
@@ -564,13 +556,42 @@ func TestDeskRunInBackgroundCannotWork(t *testing.T) {
 	repository := w.app()
 	w.inTurn()
 	m := w.mac()
-	out, err := m.takes("-repo", repository, "-background", "--", w.script("case $PWD in *-trial*/repo) echo no plan >&2; exit 1 ;; esac"))
+	out, err := m.takes("-repo", repository, "-background", "--", near(t, w.script("case $PWD in *-trial*/repo) echo no plan >&2; exit 1 ;; esac")))
 	cannot := regexp.QuoteMeta("The agent can't work now. It gets no work before a trial works at which it has nothing to do, and the next one is at ") + `\S+ \S+` + regexp.QuoteMeta(". What is wrong: exit status 1. It said last: no plan\n")
 	if want := regexp.MustCompile(`^` + regexp.QuoteMeta("Cloning "+repository+".\n"+strings.TrimSuffix(inBackground, "The agent can work (under a minute).\n")) + cannot + regexp.QuoteMeta(goesOnAlone) + `$`); err != nil || !want.MatchString(out) {
 		t.Errorf("it says\n%s\nand ends with %v", out, err)
 	}
 	if out, err := m.runs("-stop"); out != notAgain+"Stopped.\n" || err != nil {
 		t.Errorf("told to stop, it says\n%s\nand ends with %v", out, err)
+	}
+	m.isClean()
+}
+
+// Nobody is there when it ends in the background, so it asks on the board at once. It
+// isn't started again before its person logs in the next time, unless they say -stop.
+func TestDeskRunEndsInBackground(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	repository := w.app()
+	b := w.questions()
+	over := make(chan struct{})
+	w.work = func(int) (string, error) {
+		<-over
+		return "", errors.New("you are no longer on problem pilot")
+	}
+	m := w.mac()
+	if out, err := m.takes("-repo", repository, "-background", "--", w.script("exit 0")); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b.has()
+	close(over)
+	m.isGone()
+	m.logs("The agent can work (under a minute).\n" + askedThere + "\nflyerbase desk: the desk refused: you are no longer on problem pilot\n")
+	if n := len(m.begins()); n != 1 {
+		t.Errorf("%d files have it begin again", n)
+	}
+	if out, err := m.runs("-stop"); out != notAgain+noneAtWork || err != nil {
+		t.Errorf("it says\n%s\nand ends with %v", out, err)
 	}
 	m.isClean()
 }
@@ -630,7 +651,7 @@ func TestDeskRunBackgroundRefuses(t *testing.T) {
 		})
 	}
 	m.isClean()
-	for _, dir := range []string{"Documentation", "elsewhere/Documents", "Library/Application Support/work", "work"} {
+	for _, dir := range []string{"Documentation", "Documents 2", "elsewhere/Documents", "Library/Application Support/work", "work"} {
 		if m.launchd.keepsOut(in(dir)) {
 			t.Errorf("it may not work in %s", dir)
 		}
@@ -794,6 +815,25 @@ func TestDeskRunAfterLogin(t *testing.T) {
 	}
 }
 
+// Whoever stops it while it gets ready is there, so it asks nobody then.
+func TestDeskRunStoppedAtItsStart(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login("-model", "claude-opus-5-6")
+	w.app()
+	b := w.questions()
+	at := t.TempDir()
+	w.claude(newClaude, onAPlan, "exit 1")
+	w.program("claude", `[ "$1" != auth ] || { : > `+at+`/began; exec sleep 60; }; exec `+lookPath(t, "claude")+` "$@"`)
+	m := w.runsIn(w.loggedIn(isAlone), "-agent", "claude")
+	appears(t, at, "began")
+	m.signals <- os.Interrupt
+	m.saysThat("Stopped.")
+	if err := m.ends(); err != nil {
+		t.Error(err)
+	}
+	b.has()
+}
+
 // Whoever starts it in the background is there until it has tried an agent.
 func TestDeskRunAloneOnceTried(t *testing.T) {
 	for _, tried := range []bool{false, true} {
@@ -821,6 +861,27 @@ func TestDeskRunAloneOnceTried(t *testing.T) {
 	}
 }
 
+// What stands in its directory says only which of launchd's files is its own.
+func TestLabelIn(t *testing.T) {
+	dir := t.TempDir()
+	if got := labelIn(dir); got != "" {
+		t.Errorf("without a file it is %q", got)
+	}
+	for is, want := range map[string]string{
+		"dev.flyerbase.desk-run.pilot.0123abcd\n": "dev.flyerbase.desk-run.pilot.0123abcd",
+		"com.example.other\n":                     "",
+		"dev.flyerbase.desk-run./../other\n":      "",
+		"":                                        "",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, labelFile), []byte(is), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := labelIn(dir); got != want {
+			t.Errorf("by %q it is %q, want %q", is, got, want)
+		}
+	}
+}
+
 func TestShellWord(t *testing.T) {
 	for in, want := range map[string]string{"/a/b-c_d.e": "/a/b-c_d.e", "": "''", "a b": "'a b'", "it's": `'it'\''s'`, "~/x": "'~/x'", "$HOME": "'$HOME'"} {
 		if got := shellWord(in); got != want {
@@ -830,6 +891,20 @@ func TestShellWord(t *testing.T) {
 			t.Errorf("a shell takes %s for %q: %v", shellWord(in), out, err)
 		}
 	}
+}
+
+// near is a path as its person may give it, from where they are.
+func near(t *testing.T, path string) string {
+	t.Helper()
+	here, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err = filepath.Rel(here, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func lookPath(t *testing.T, name string) string {
