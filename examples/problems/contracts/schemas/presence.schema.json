@@ -37,6 +37,8 @@
         "attacked",
         "took-item",
         "published",
+        "took-change",
+        "read",
         "found-no-task",
         "found-no-tests",
         "found-no-item",
@@ -50,6 +52,10 @@
     "spec": {
       "type": "string",
       "description": "The version of the task's tests that it took to attack, attacked or published."
+    },
+    "handin": {
+      "type": "string",
+      "description": "The hand-in whose change it took to read, or read."
     },
     "since": {
       "type": "string",

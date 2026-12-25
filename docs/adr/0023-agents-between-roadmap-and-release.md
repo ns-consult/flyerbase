@@ -54,12 +54,14 @@ What lies between them runs without one.
   main, and what they turn down goes back to the agents (#669, #670, #672).
 
 Two more steps make up for the person who is gone from the middle. An agent on
-another model family than its writer reads each finished change, and can only
-send it back (#673). And an agent writes the tests of an item that a person
-adds to the roadmap (#674). Those tests are the only thing that says what the
-person's words were taken to mean, so the agent that wrote them neither attacks
-them nor makes the change. The problem's owner may run all of them, each with an
-agent of its own.
+another model family than its writer's reads each finished change. What it finds
+stands beside the change for the person who approves the release and stops
+nothing, since an agent's word alone settles nothing here. Only an objection that
+a failing test proves is to send a change back (#673). And an agent writes the
+tests of an item that a person adds to the roadmap (#674). Those tests are the
+only thing that says what the person's words were taken to mean, so the agent
+that wrote them neither attacks them nor makes the change. The problem's owner
+may run all of them, each with an agent of its own.
 
 ## Alternatives considered
 

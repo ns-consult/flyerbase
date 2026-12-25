@@ -536,13 +536,15 @@ func TestDeskLocksByRules(t *testing.T) {
 }
 
 // An item that a person adds in two sentences becomes a change that passed its
-// check, and all that they do on the way is to answer a question. Two of their
-// agents, on models of different families, only ever ask for work, and nobody
-// tells them what kind.
+// check and that somebody has read, and all that they do on the way is to answer
+// a question. Two of their agents, on models of different families, only ever ask
+// for work, and nobody tells them what kind.
 // One gets the item to write its tests, and the other one those to attack. The
 // first tests let a wrong fix through, so their writer gets them back with it,
-// and writes others that catch it. The rules lock those. Then the agent that
-// attacked them makes the change, since nobody does that for their own tests.
+// and writes others that catch it. The rules lock those, though a wrong fix gets
+// past them too. Then the agent that attacked them makes the change, since nobody
+// does that for their own tests, and the one that wrote them reads it, since
+// nobody does that for their own change.
 func TestDeskFromItemToChange(t *testing.T) {
 	t.Parallel()
 	p := newRealDesk(t)
@@ -631,9 +633,9 @@ func TestDeskFromItemToChange(t *testing.T) {
 		t.Errorf("the author hears it again:\n%s", said)
 	}
 
-	waits(claude) // to the end, since all that there is to do now is about its own tests
+	claudeGets = waits(claude) // for something other than its own tests again
 	geminiGets(toAttack)
-	p.attack(gemini, "n + 4", "-n", "3 * n")
+	p.attack(gemini, "n + 4", "-n", "min(2 * n, 998)")
 	if n, err := p.rules.LockAll(t.Context()); n != 1 || err != nil {
 		t.Fatalf("the rules lock %d specs, %v; want the second version", n, err)
 	}
@@ -650,7 +652,6 @@ func TestDeskFromItemToChange(t *testing.T) {
 	p.agent = gemini
 	p.handIn(p.pull(1, filepath.Join(change, "task.yaml"), "2 * n"))
 	p.wants(desk.StateVerified, desk.NeedsMerge)
-	p.sees("claude-code", "waits for work")
 
 	// The repository has nothing about the task, so its CI takes the tests from the
 	// desk to check the pull request.
@@ -661,6 +662,43 @@ func TestDeskFromItemToChange(t *testing.T) {
 	if out, err := p.check(strings.TrimSuffix(spec, "\n")); err != nil || !strings.HasPrefix(out, "hand-in for doubles passed") {
 		t.Fatalf("the pull request's own check: %v\n%s", err, out)
 	}
+
+	// The change comes with the wrong fix that passes its tests, and with the
+	// commands that show it in a clone of the repository.
+	const toRead = "Read the change for task doubles of problem app; 1 change waits for you to read.\n"
+	read := claudeGets(toRead, "\nAsked for: "+wants+"\n", "\n- Somebody asked: Of negative numbers too?\n", ", and the wrong fix that passes them to ")
+	p.sees("claude-code", "reads the change for doubles")
+	if _, err := os.Stat(filepath.Join(read, "fakes", "returns-3.diff")); err != nil {
+		t.Error(err)
+	}
+	out = p.must("read", "-problem", "app", "-config", claude) // once more, and it is the same one
+	_, commands, _ := strings.Cut(out, " and shows it:\n")
+	shows := strings.SplitN(commands, "\n", 3)
+	if !strings.HasPrefix(out, toRead) || len(shows) != 3 {
+		t.Fatalf("the change to read:\n%s", out)
+	}
+	clone := filepath.Join(t.TempDir(), "clone")
+	p.git(t.TempDir(), "clone", "-q", p.forge, clone)
+	p.git(clone, strings.Fields(shows[0])[1:]...)
+	if diff := p.git(clone, strings.Fields(shows[1])[1:]...); !strings.Contains(diff, "\n+func Double(n int) int { return 2 * n }\n") || !strings.Contains(diff, "\n+++ b/calc/double_test.go\n") {
+		t.Fatalf("%s shows:\n%s", shows[1], diff)
+	}
+
+	// What it found stands beside the change, and it goes on waiting for work.
+	var to desk.Changes
+	if err := json.Unmarshal([]byte(p.must("changes", "-problem", "app", "-json", "-guest", p.desk.URL)), &to); err != nil || len(to.Changes) != 1 {
+		t.Fatalf("the changes: %+v, %v", to, err)
+	}
+	const found = "I tried 499, 500 and the largest int. It is n+n for each."
+	p.must("read", "-problem", "app", "-handin", to.Changes[0].Handin, "-text", found, "-tokens", "9000", "-config", claude)
+	p.sees("claude-code", "read the change for doubles")
+	if out := p.must("changes", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, "\n  claude-code (own, claude-opus-5), which also wrote its tests, read it and has no objection: "+found+"\n") {
+		t.Fatalf("what a person reads before they decide:\n%s", out)
+	}
+	if ts := p.wants(desk.StateVerified, desk.NeedsMerge); ts.Tokens != 89000 {
+		t.Errorf("the task took %d tokens; want what its tests and the reading did", ts.Tokens)
+	}
+	waits(claude)
 }
 
 // An agent that needs to know something asks on the board and goes on, or waits.

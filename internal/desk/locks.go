@@ -386,6 +386,11 @@ type board struct {
 	// feed fills them in.
 	attackers map[string][]presence
 	writers   []seat
+	// readers are the agents that read a change right now, and readings what
+	// agents found in one, both by its hand-in's id. Only the status feed fills
+	// them in.
+	readers  map[string][]presence
+	readings map[string][]Reading
 	// notes are what stands on the problem's board, newest first, with every
 	// question that is open. Only the status feed fills them in.
 	notes []Note

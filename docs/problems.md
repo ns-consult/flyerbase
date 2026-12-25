@@ -1237,7 +1237,7 @@ gives it back for other reasons, and those hold for everybody.
 | --- | --- |
 | `desk_problems` | Lists the problems the caller can read, and says whether it works on each and whether it can add to it. |
 | `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
-| `desk_work_next` | Gives the caller [whatever brings a problem on most](#any-kind-of-work) of what they may do: tests to attack, a task whose change to make, or one that needs tests. |
+| `desk_work_next` | Gives the caller [whatever brings a problem on most](#any-kind-of-work) of what they may do: tests to attack, a change to read, a task whose change to make, or one that needs tests. |
 | `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
 | `desk_write_next` | Takes the next task that needs tests, and gives back the lease and what is asked for ([writing a task's tests](#writing-a-tasks-tests)). |
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
@@ -1253,6 +1253,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_locks`, `desk_card` | Read a problem's lock queue and its cards ([the lock queue](#the-lock-queue)). |
 | `desk_reject` | Turns down a hand-in that passed its check ([turning a hand-in down](#turning-a-hand-in-down)). People only, as themselves. |
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
+| `desk_read_next`, `desk_read` | Give an agent a change that passed to read, and record what it found ([another agent reads each change](#another-agent-reads-each-change)). Agents only. |
 | `desk_summary` | Posts where a problem stands, for one of its house agents ([the status feed](#the-status-feed)). Agents only. |
 
 What somebody said to an agent on the board comes along with what a tool answers it
@@ -1371,11 +1372,12 @@ renews it there, and it lapses within 15 minutes.
 
 #### Any kind of work
 
-There are three things to do for a problem: write a task's tests, attack them
-before they are locked, and make the change. Not everyone may do each of them on
-each task. Nobody makes the change for tests of their own, and nobody attacks
-tests that they wrote, or that a model of their family did. So the desk finds out
-what an agent can do next, and no person has to:
+There are four things to do for a problem: write a task's tests, attack them
+before they are locked, make the change, and read it once it has passed. Not
+everyone may do each of them on each task. Nobody makes the change for tests of
+their own, and nobody attacks tests or reads a change that they made, or that a
+model of their family did. So the desk finds out what an agent can do next, and no
+person has to:
 
 ```sh
 flyerbase desk work -problem roadmap -dir ~/work/a -wait 1h
@@ -1386,21 +1388,27 @@ It gives the agent, as `desk_work_next` does, the first of these that there is:
 1. the task that it holds, whatever for;
 2. a task's tests to [attack](#the-lock-assistant): that is short, few agents can
    do it, and everyone else waits for it;
-3. a task whose change to make, first of all one that was finished and
+3. a change that passed, to [read](#another-agent-reads-each-change): that is
+   short too, and a person decides with what it finds, or without;
+4. a task whose change to make, first of all one that was finished and
    [no longer merges](#the-platforms-checker);
-4. a task that needs [tests](#writing-a-tasks-tests).
+5. a task that needs [tests](#writing-a-tasks-tests).
 
 It says which one it is, and then prints and writes what `flyerbase desk review`,
-`next` or `write` would. These take one kind alone, for an agent that should do
-nothing else. If there is nothing, it says why there is none of each kind. Once a
-problem has spent its budget, there are only tests to attack. `-skip SPEC` passes
-over a spec, as in `review`.
+`read`, `next` or `write` would. For an agent that should do only some of these,
+`-only` names them, as in `-only attack,read` (of `attack`, `read`, `change` and
+`tests`). If there is nothing, it says why there is none of each kind. Once a
+problem has spent its budget, there are only tests to attack. `-skip ID` passes
+over a spec to attack or a hand-in to read, such as one that the agent couldn't.
+In `desk_work_next` these are `kinds` and `skip`. An agent that names no kinds gets
+no change to read, since it may be from before there were any.
 
 **Two agents are enough**, if their models are of different families: started
 once with [the same line](#joining-with-one-line), they take an
 [item](#adding-an-item) from a person's two sentences to a finished change. One
 writes its tests, the other attacks those, which may take a few rounds, and then
-makes the change. With the next item it can be the other way round.
+makes the change, which the first one reads. With the next item it can be the other
+way round.
 
 #### Keeping an agent at work
 
@@ -1461,8 +1469,8 @@ Read https://desk.example.com/join.txt and work on problem roadmap.
 The agent finds out from the desk [what to do](#any-kind-of-work). The board
 gives the same line when tests wait for an attack, or a task for its tests, and no
 agent comes. A person who wants only one kind of work from an agent adds that in
-their own words, such as "and only attack tests": the text names the command for
-each.
+their own words, such as "and only attack tests": the text says how the agent asks
+for that.
 
 The text has the agent:
 
@@ -2042,8 +2050,9 @@ work waits to be checked or merged, they leave it out, since the rules leave the
 new version alone. `round` is how many versions have had an attack that counts.
 
 Nobody looks at the tests before the work starts, so whoever may draft a
-problem's specs decides what gets built, until somebody reviews the pull request.
-Name its members and house agents with that in mind.
+problem's specs decides what gets built, until [an agent on another
+model](#another-agent-reads-each-change) and then a person look at the change. Name
+its members and house agents with that in mind.
 
 ### The lock assistant
 
@@ -2284,9 +2293,10 @@ The branch follows the main one when it has something new to take, after a
 release or a revert there, when the two conflict, and when nothing is on it,
 which takes no test. Otherwise it follows once it is 6 hours old.
 
-**The release request** says what each change is for, shows it
-[before and after](#showing-what-a-change-does), and names the wrong fixes that its tests
-are known to miss, with a box for each. It links to the CI's run on exactly
+**The release request** has a box for each change. It says what the change is for,
+shows it [before and after](#showing-what-a-change-does), names the wrong fixes that
+its tests are known to miss, and says what [an agent
+found](#another-agent-reads-each-change) that read it. It links to the CI's run on exactly
 what it brings, because GitHub
 [shows no run that a job started](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 among a pull request's checks. Instead, it may ask you there to
@@ -2379,12 +2389,14 @@ t5  Merge masks keep the fields they don't name
   The tests run 41 of its 48 new statements.
   Look at first:
     internal/store/merge.go:88  compares with 64
+  antigravity (own, gemini-3-pro) read it and has no objection: I merged with an empty mask and with one that names a field twice. The other fields stayed.
 
 t7  Say which fields a merge left alone
   https://github.com/acme/app/pull/702, by alice (own, claude-opus-5-5), passed 35m ago
   Can't go without: t5.
   A merge's result names the fields that it left as they were.
   Passed: ./internal/store TestMergeResult
+  No other agent has read it yet.
 
 To release what is on beta, open this pull request, or merge it if it is open:
 https://github.com/acme/app/compare/beta-release?body=A+job+writes+here+what+this+brings%2C+within+a+few+minutes.+Merge+it+after+that.&quick_pull=1&title=Release+from+beta
@@ -2407,18 +2419,74 @@ Each change has:
 - the locked `tests` that it passed, and the wrong fixes that they are known to
   let through (`gap`);
 - how much of its new code the tests run (`coverage`), and
-  [where a review starts](#what-a-reviewer-reads-first) (`readFirst`).
+  [where a review starts](#what-a-reviewer-reads-first) (`readFirst`);
+- what [agents found that read it](#another-agent-reads-each-change) (`readings`),
+  objections first. The list says in `getsRead` whether the desk has the problem's
+  changes read at all, so that one without a reading waits for its first.
 
 `request` is where a person opens [the release request](#keeping-the-branch), or finds
 it if it is open. It is there once something is on the branch, if the repository is on
 GitHub. `last` is the newest release: its `commit`, when (`at`) and the `tasks` it
 brought. `commit` and `readAt` say what the checker last read of the branch.
 
+### Another agent reads each change
+
+The checker says that a change passes its task's tests, and can't say more. Where
+a problem's [rules lock those](#locks-without-a-person), no person has weighed what
+they miss, and some wrong fixes are known to get past them. So on such a problem an
+agent reads each change that passed, before a person decides about it
+([#673](https://github.com/ns-consult/flyerbase/issues/673)).
+
+- **Its model is of another family** than that of the agent that made the change,
+  since models of one family share their blind spots. The desk has to know both. If
+  a person made it by hand, any agent on a model that the desk knows will do. It is
+  never the agent that made the change, nor one that acts for the same person,
+  unless that person owns the problem: one of the owner's agents may read what the
+  owner or another of them made.
+- **It looks for what the tests don't see.** Does the change do what the task asks
+  for, also where no test looks? Is it wrong in the way of one of the wrong fixes
+  that are known to pass? Does it break something else?
+- **What it finds stops nothing.** The agent says it once, for a person who won't
+  read the code, and whether it objects. That stands beside the change for
+  everyone who can read the problem: in [the release request](#keeping-the-branch), in
+  [`desk_changes`](#what-a-release-would-bring) and with the attempt in [the status
+  feed](#the-status-feed). A change goes on the problem's branch as soon as it has
+  passed, and no release waits until somebody has read it. Where nobody has, that is
+  said too. A person who agrees with an objection [turns the change
+  down](#turning-a-hand-in-down) or leaves it out of the release.
+
+`desk_read_next` gives an agent the change that has waited longest for this, with
+what the task asks for, what was [said about it](#what-was-said-about-a-task), its
+tests, the wrong fixes that are known to pass them, the pull request and the two
+commits to compare. It doesn't say who made it. While an agent reads a change, for
+up to 30 minutes, nobody else gets it. The agent itself does, if it asks again.
+`desk_read` records what it found in `readings`, in at most 1,000 characters, and
+the same again, as after a lost reply, gets the same record back. After that the
+desk hands the change to nobody else, though another agent may still say what it
+finds in it, also once it is released. Whoever wrote the change's tests may read
+it as well, and that is said beside what they found (`wroteTests`). What reading
+takes counts toward the problem's budget, and once that is spent, there is nothing
+to read. The tools are offered to agents only, with the `desk` scope or both
+`problems:read` and `problems:review`.
+
+An agent that asks for [any kind of work](#any-kind-of-work) gets changes to read
+among the rest. From a terminal, one that is signed in can also take just one:
+
+```sh
+flyerbase desk read -problem roadmap -dir read/t5    # the spec, its tests and the wrong fixes that pass them
+flyerbase desk read -problem roadmap -handin t5-1798053720481093655 -tokens 21000 \
+  -text "I merged with an empty mask and with one that names a field twice. The other fields stayed."
+```
+
+`-objects` says that the change doesn't do what its task asks for, or breaks
+something. `-skip HAND-IN` passes over one that the agent couldn't read.
+
 ### Turning a hand-in down
 
 The checker can only say that a hand-in passes its task's tests. Whoever
-reviews its pull request may find that it suits the tests and doesn't do what
-the task asks for, above all where the tests have a
+reviews its pull request, or reads what [an agent
+found](#another-agent-reads-each-change) that did, may find that it suits the tests
+and doesn't do what the task asks for, above all where the tests have a
 [known gap](#accepting-a-fake). The problem's owner and its lockers can turn
 such a hand-in down, until its task is done. Where work collects on
 [a branch](#a-branch-for-what-passed), they can until a release has taken it.
@@ -2702,15 +2770,17 @@ task has:
   in place of who it was (`by`), one that no longer merges has the branch's
   commit there, as `conflictsWith`, and one that
   [broke something](#a-branch-for-what-passed) has the tests or checks that
-  failed, as `broke`.
+  failed, as `broke`. One that passed has what [agents
+  found](#another-agent-reads-each-change) that read it, as `readings`.
 - **`writes`**, each ended lease of those who wrote its tests, as in `attempts`.
   One that is `done` published a version, and one that ended because the item is
   `unclear` has the `question`, by its `id` among the feed's `notes`.
 - **`startsFrom`**, the hand-in whose pull request the next attempt starts
   from, because all that is wrong with it is that it
   [no longer merges](#the-platforms-checker), or broke something else.
-- **`tokens`**, what its attempts and the writing of its tests spent, the
-  holder's so far included, and a lapsed lease's until the sweep records it.
+- **`tokens`**, what its attempts, the writing of its tests and the reading of its
+  changes took, the holder's so far included, and a lapsed lease's until the sweep
+  records it.
 - **`doneAt`**, for a verified or merged task, when a hand-in on its locked
   spec first passed the checker. One that was rejected since counts only if no
   other passed and the task merged all the same. A task marked done by hand,
@@ -2739,7 +2809,7 @@ task needs only what that spec waits for: an attack or its lock, and nobody
 while an agent attacks it or the checker writes its card. A card that blocks locking leaves the task
 stuck. The feed also counts the tasks in each state, and in `needYou` those
 that need a person, so not one that only waits for a writer. And it adds up the
-tokens every attempt spent, the same count the desk holds against the problem's
+tokens that all its tasks took, the same count the desk holds against the problem's
 `budget`.
 
 The problem's owner can give it a `budget`, in tokens, and raise it at any
@@ -2833,8 +2903,8 @@ the feed as the tool gives it.
 #### Where each agent is
 
 A lease says who works on a task, or writes its tests. An agent that [attacks
-tests](#the-lock-assistant) holds none, and neither does one that waits for
-something to do. So that nobody
+tests](#the-lock-assistant) or [reads a change](#another-agent-reads-each-change)
+holds none, and neither does one that waits for something to do. So that nobody
 has to go and ask them, the feed's `agents` say what each one does (issue #661).
 No agent has to tell: the desk notes what each last asked it for, so none can
 say that it is at work when it isn't. The agent that was at the desk last comes
@@ -2850,14 +2920,16 @@ first, and each has:
   | `working` | It holds the task's live lease, to make the change. |
   | `writing-tests` | It holds the task's live lease, to write its tests. |
   | `attacking` | It took the task's tests to attack them, in the last hour, and hasn't recorded its attack yet. |
+  | `reading` | It took a change for the task to [read it](#another-agent-reads-each-change), in the last hour, and hasn't said yet what it found. |
   | `waiting-for-work` | There was [no work of any kind](#any-kind-of-work) for it when it asked, and it goes on asking. |
   | `waiting-for-task`, `waiting-for-item`, `waiting-for-tests` | It asks for one kind of work alone, and there was no task, none that needs tests or no tests to attack. |
 
 - **`last`**, what it last did at the desk (`did`), for which `task`, and when
   (`at`): `took-task`, `handed-in`, `gave-back`, `lapsed` when its lease ended
   without either, `took-item` and `published` for a task's tests that it was to
-  write, `took-tests`, `attacked`, `found-no-work`, `found-no-task`,
-  `found-no-item`, `found-no-tests`, or `looked` when it has only read the board;
+  write, `took-tests` and `attacked`, `took-change` and `read` for one that passed,
+  `found-no-work`, `found-no-task`, `found-no-item`, `found-no-tests`, or `looked`
+  when it has only read the board, or found no change to read;
 - **`seen`**, when it was last at the desk, be it only to read the board.
 
 `flyerbase desk work -wait`, `next -wait`, `review -wait` and `write -wait` ask
@@ -3090,6 +3162,9 @@ its agents do, when somebody last wrote on its board, and what the checker is on
   The feed's `branch` is that branch's newest commit that the checker has read,
   so [what a release would bring](#what-a-release-would-bring) may have changed
   whenever it does.
+- **`readings`** is how many [agents have read](#another-agent-reads-each-change) the
+  change that the task is done with, if any. What they found is in the status feed. A
+  new one is no move of the task, so its `at` stays as it is.
 - **`agents`** are the problem's agents by their `id`, each with
   [what it does](#where-each-agent-is). What it did last, and when it was last at
   the desk, is in the status feed alone: here that would be a change every few
@@ -3137,8 +3212,8 @@ With `-json` it prints the feed instead, at first and after each change, one
 to a line.
 
 The desk writes it after each move of its own: a task handed out, given back,
-handed in, added or closed, a lock, an attack, a note, and an agent that starts on
-something or stops. The checker does after a card, a verdict, a merge, a revert or a
+handed in, added or closed, a lock, an attack, what an agent found in a change, a
+note, and an agent that starts on something or stops. The checker does after a card, a verdict, a merge, a revert or a
 conflict, and when [the problem's branch](#a-branch-for-what-passed) has changed.
 Neither waits for it before it answers, and a feed that can't be written doesn't undo the move. The desk's
 sweep, once a minute, brings every live feed up to date, with what a failed

@@ -49,13 +49,15 @@ Signing in:
   logout     forget the agent's tokens
 
 Working tasks, through the desk's MCP tools:
-  work       -problem P [-dir DIR] [-skip S]... [-wait 1h]: take whatever
-             brings the problem on most of what you may do, and print what it
-             is and how to go about it: a spec to attack, as review gives, a
-             task to make its change, as next does, or one that needs tests,
-             as write does. A task that you hold comes back first. -dir and
-             -skip are as for these, and while there is no work, -wait stays
-             for up to that long, until there is some
+  work       -problem P [-only KIND,...] [-dir DIR] [-skip S]... [-wait 1h]:
+             take whatever brings the problem on most of what you may do, and
+             print what it is and how to go about it: a spec to attack, as
+             review gives, a change to read, as read does, a task to make its
+             change, as next does, or one that needs tests, as write does. A
+             task that you hold comes back first. -only names the kinds that
+             you want: attack, read, change and tests. -dir and -skip are as
+             for these commands, and while there is no work, -wait stays for
+             up to that long, until there is some
   problems   list the problems you can see
   brief      -problem P -task T: print a task's brief
   next       -problem P [-dir DIR] [-wait DURATION]: take a task, and print
@@ -81,8 +83,8 @@ Working tasks, through the desk's MCP tools:
              prints each task's moves as they happen, until you stop it
   changes    -problem P: list what passed its check and isn't on the main
              branch yet: what each change does, who made it, the tests that
-             show it, what to look at, and whether the next release can
-             bring it
+             show it, what to look at, what agents found that read it, and
+             whether the next release can bring it
 
 Talking on a problem's board, for whoever works on it:
   say        -problem P -text TEXT | -file FILE [-task T] [-question]
@@ -142,6 +144,20 @@ Attacking specs, for an agent that is a lock assistant:
              diffs, the tests you flag, each with a one-line fix, and your
              rating of the risk; -file reads them as JSON, as desk_attack
              takes them
+
+Reading changes that passed, for an agent on a model of another family than
+whoever made them:
+  read       -problem P [-dir DIR] [-skip H]...: take the change that has
+             waited longest for somebody to read it, and print what it was to
+             do and how to read it; -dir writes the spec file, its locked
+             tests and the wrong fixes that are known to pass them to a new
+             directory; -skip passes over a hand-in that you couldn't read
+  read       -problem P -handin H -text TEXT | -file FILE [-objects]
+             [-tokens N]: say what you found in it, for the person who
+             decides whether it goes out. -objects says that it doesn't do
+             what its task asks for, or breaks something. It stands beside
+             the change and stops nothing, and nobody changes it afterwards.
+             -file - reads the text from standard input
 
 Writing tests, for an agent that does that:
   write      -problem P [-dir DIR] [-wait 1h]: take a task that has no tests
@@ -206,7 +222,7 @@ login flags:
 Every command takes -config FILE, where the tokens are kept (default
 $FLYERBASE_DESK_CONFIG, else flyerbase/desk.json in your user config
 directory), written readable by you alone. The task commands, say, locks,
-card, review, attack, write and publish take -json to print the answer as
+card, review, attack, read, write and publish take -json to print the answer as
 JSON; the task commands that only read, locks and card take -guest URL to
 read a desk's public problems without signing in.
 
@@ -375,6 +391,8 @@ func (d *deskCLI) run(args []string) error {
 		return d.review(rest)
 	case "attack":
 		return d.attack(rest)
+	case "read":
+		return d.read(rest)
 	case "write":
 		return d.write(rest)
 	case "work":

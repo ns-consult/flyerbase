@@ -138,6 +138,9 @@ func engine(t *testing.T) *rules.Engine {
 		uid("Handin", "hi3"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/4", "author": "bob", "verified": true}, Parents: coll("handins")},
 		uid("Handin", "hi4"): {Attrs: map[string]any{"problem": "p1", "task": "t2", "specHash": "h1", "patch": "pr/5", "author": "bob", "verified": true}, Parents: coll("handins")},
 		uid("Handin", "hi5"): {Attrs: map[string]any{"problem": "p1", "task": "tc", "specHash": "h1", "patch": "pr/6", "author": "bob", "verified": true}, Parents: coll("handins")},
+		// bob's agent "helper" made hi6, and olivia's agent "olivias" hi7.
+		uid("Handin", "hi6"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/7", "author": "bob", "agent": "helper", "verified": true}, Parents: coll("handins")},
+		uid("Handin", "hi7"): {Attrs: map[string]any{"problem": "p1", "task": "t1", "specHash": "h1", "patch": "pr/8", "author": "olivia", "agent": "olivias", "verified": true}, Parents: coll("handins")},
 		uid("Task", "tc"):    {Attrs: map[string]any{"problem": "p1", "title": "Dropped", "contentHash": "c6", "status": "closed"}, Parents: coll("tasks")},
 		// Cards: the checker's lock cards. c1 and c3 are low risk, c2 high
 		// risk with two test files. cx is blocked by something nobody can
@@ -226,7 +229,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
-		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes",
+		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes", "Reading": "readings",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -726,6 +729,72 @@ func TestAttacks(t *testing.T) {
 	})
 }
 
+// reading is what an agent found in a change, read for person, or as a house
+// agent for nobody. A model of the family maker made the change.
+func reading(handin, agent, person, family, maker string) rules.Ref {
+	m := map[string]any{"problem": "p1", "task": "t1", "handin": handin, "specHash": "h1", "agent": agent, "family": family, "objects": false, "says": "fine"}
+	if person != "" {
+		m["person"] = person
+	}
+	if maker != "" {
+		m["makerModel"], m["makerFamily"] = maker+"-1", maker
+	}
+	return doc("Reading", handin+"-k", m)
+}
+
+// but is a document with other values, or without the ones that are nil.
+func but(r rules.Ref, props map[string]any) rules.Ref {
+	r.Properties = maps.Clone(r.Properties)
+	for k, v := range props {
+		if v == nil {
+			delete(r.Properties, k)
+		} else {
+			r.Properties[k] = v
+		}
+	}
+	return r
+}
+
+func TestReadings(t *testing.T) {
+	alices := reading("hi6", "gemini", "alice", "google", "claude")
+	pub := doc("Reading", "phi1-k", map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1", "specHash": "hp1", "agent": "cc", "family": "google"})
+	run(t, []check{
+		{"the desk records what a member's agent found", desk, create(alices), true},
+		{"and a house agent", desk, create(reading("hi6", "house", "", "google", "claude")), true},
+		{"and about what a person made themselves", desk, create(reading("hi3", "gemini", "alice", "google", "")), true},
+		{"not about a hand-in that hasn't passed", desk, create(reading("hi2", "gemini", "alice", "google", "")), false},
+		{"it names the hand-in's problem", desk, create(but(alices, map[string]any{"problem": "p2"})), false},
+		{"and its task", desk, create(but(alices, map[string]any{"task": "t2"})), false},
+		{"and the spec that it passed", desk, create(but(alices, map[string]any{"specHash": "h2"})), false},
+		{"the agent that made it doesn't read it", desk, create(reading("hi6", "helper", "bob", "google", "claude")), false},
+		{"not even for someone else", desk, create(reading("hi6", "helper", "alice", "google", "claude")), false},
+		{"nor does another agent of its person's", desk, create(reading("hi6", "gemini", "bob", "google", "claude")), false},
+		{"nor an agent on a model of the same family", desk, create(reading("hi6", "gemini", "alice", "claude", "claude")), false},
+		{"nor any where the maker's family isn't known", desk, create(but(alices, map[string]any{"makerFamily": nil})), false},
+		{"the owner's other agent reads what one of theirs made", desk, create(reading("hi7", "gemini", "olivia", "google", "claude")), true},
+		{"not the one that made it", desk, create(reading("hi7", "olivias", "olivia", "google", "claude")), false},
+		{"nor on a model of the same family", desk, create(reading("hi7", "gemini", "olivia", "claude", "claude")), false},
+		{"the owner's agent reads what a member's made", desk, create(reading("hi6", "gemini", "olivia", "google", "claude")), true},
+		{"an agent doesn't record it by itself", agentFor("gemini", "alice", "desk"), create(alices), false},
+		{"nor does the checker", checker, create(alices), false},
+		{"nor a person", olivia, create(alices), false},
+		{"nobody edits one", desk, update(alices, "says"), false},
+		{"nobody deletes one", desk, del(alices), false},
+		{"not even the owner", olivia, del(alices), false},
+		{"the owner reads it", olivia, get(alices), true},
+		{"a member reads it", bob, get(alices), true},
+		{"a locker who isn't a member reads it", lena, get(alices), true},
+		{"an outsider cannot", eve, get(alices), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(alices), true},
+		{"a house agent reads it", houseAgent("house", 1), get(alices), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(alices), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(alices), false},
+		{"a visitor reads a public problem's", guest, get(pub), true},
+		{"a visitor cannot read a members-only problem's", guest, get(alices), false},
+		{"the desk reads it", desk, get(alices), true},
+	})
+}
+
 func feed(problem string) rules.Ref {
 	return doc("Feed", problem, map[string]any{"problem": problem, "tasks": map[string]any{"t1": map[string]any{"state": "open"}}})
 }
@@ -836,7 +905,7 @@ func presence(problem string) rules.Ref {
 func TestPresence(t *testing.T) {
 	run(t, []check{
 		{"the desk notes where an agent is", desk, create(presence("p1")), true},
-		{"and what it does next", desk, update(presence("p1"), "did", "task", "spec", "since", "until", "at", "seen", "model"), true},
+		{"and what it does next", desk, update(presence("p1"), "did", "task", "spec", "handin", "since", "until", "at", "seen", "model"), true},
 		{"it stays the same agent's", desk, update(presence("p1"), "agent", "seen"), false},
 		{"for the same person", desk, update(presence("p1"), "holder", "seen"), false},
 		{"on the same problem", desk, update(presence("p1"), "problem", "seen"), false},

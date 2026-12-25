@@ -500,7 +500,7 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 	if err != nil {
 		return Lease{}, err
 	}
-	if err := p.affords(held, releases); err != nil {
+	if err := d.affords(ctx, p, held, releases); err != nil {
 		return Lease{}, err
 	}
 	cands, kept, err := d.candidates(ctx, c, p, held, releases, now)
@@ -593,9 +593,22 @@ func (d *Desk) releases(ctx context.Context, problemID string) ([]Release, error
 	return out, nil
 }
 
-// affords refuses new work once the problem has spent its budget.
-func (p problem) affords(held map[string]Lease, releases []Release) error {
-	if n := spent(slices.Collect(maps.Values(held)), releases); p.budget > 0 && n >= p.budget {
+// affords refuses new work once the problem has spent its budget: with those
+// who have or had its tasks, and with those who read its changes.
+func (d *Desk) affords(ctx context.Context, p problem, held map[string]Lease, releases []Release) error {
+	if p.budget <= 0 {
+		return nil
+	}
+	readings, err := d.readings(ctx, p.id)
+	if err != nil {
+		return err
+	}
+	return p.within(spent(slices.Collect(maps.Values(held)), releases) + readingTokens(readings, ""))
+}
+
+// within refuses new work once n tokens are all that the problem's budget has.
+func (p problem) within(n int64) error {
+	if p.budget > 0 && n >= p.budget {
 		return fmt.Errorf("%w: problem %s has spent %d of its %d tokens; its owner can raise its budget", ErrOverBudget, p.id, n, p.budget)
 	}
 	return nil

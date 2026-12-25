@@ -774,6 +774,50 @@ func TestJobChoose(t *testing.T) {
 	w.has("apples pears jam figs", "")
 }
 
+// What an agent found that read a change is in the release request by the next run.
+// It stops nothing, and leaves alone what the person has chosen.
+func TestJobSaysWhatAgentsFound(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.passes("apples", fruit("a.txt", "apples"))
+	w.passes("pears", fruit("b.txt", "pears"))
+	w.settle()
+	const none = "No other agent has read it yet."
+	if p := w.offers("apples pears", true); strings.Contains(p.Body, none) {
+		t.Fatalf("nobody is asked to read it, and it says\n%s", p.Body)
+	}
+	w.desk.GetsRead = true
+	w.runs()
+	p := w.offers("apples pears", true)
+	if strings.Count(p.Body, none) != 2 {
+		t.Fatalf("before anyone has read them, it says\n%s", p.Body)
+	}
+	mark(p, "Make pears right", false)
+	w.settle()
+	runs := len(w.hub.Runs)
+
+	w.desk.Changes[0].Readings = []desk.Reading{{Handin: "apples-101", Task: "apples", Model: "gemini-3-pro", Objects: true, Says: "Green ones stay red."}}
+	w.runs()
+	p = w.offers("apples", true)
+	for text, n := range map[string]int{none: 1, "**An agent (gemini-3-pro) read it and objects:** Green ones stay red.": 1,
+		"**An agent that read it objects to “Make apples right”.** ": 1, "- [ ] **Make pears right**": 1} {
+		if strings.Count(p.Body, text) != n {
+			t.Fatalf("it doesn't say %q %d times, but\n%s", text, n, p.Body)
+		}
+	}
+	if n := len(w.hub.Runs); n != runs || w.again != 0 {
+		t.Fatalf("an objection had the CI run %d more times, and the job wants to run again in %s", n-runs, w.again)
+	}
+	w.has("apples pears", "")
+
+	// One about a change that isn't ticked is only beside that.
+	w.desk.Changes[1].Readings = []desk.Reading{{Handin: "pears-102", Task: "pears", Model: "gemini-3-pro", Objects: true, Says: "Too soft."}}
+	w.runs()
+	if p = w.offers("apples", true); !strings.Contains(p.Body, "objects to “Make apples right”.**") || !strings.Contains(p.Body, "read it and objects:** Too soft.") {
+		t.Fatalf("it says\n%s", p.Body)
+	}
+}
+
 // The request is a person's: the job opens none that they closed, goes on with one that
 // they opened, and leaves alone what they change meanwhile.
 func TestJobRequest(t *testing.T) {

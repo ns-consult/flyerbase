@@ -24,8 +24,8 @@ import (
 // stand-in desk, with its placeholders filled in, so the text can't drift
 // from the CLI: an agent that follows it signs in, asks for work, gets a task,
 // asks what it needs to know about it, checks its fix locally with the files
-// work -dir wrote, and hands in. Then it writes another task's tests, and asks
-// for more.
+// work -dir wrote, and hands in. Then it says what it found in another's change,
+// writes another task's tests, and asks for more.
 func TestJoinTextCommands(t *testing.T) {
 	w := newDeskWorld(t)
 	mod, err := os.ReadFile("../../go.mod")
@@ -64,7 +64,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<your question>", "Does it double negative numbers too?", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<tokens>", "1200", "<your change>", change)
+		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<tokens>", "1200", "<your change>", change)
 
 	// First there is a change to make, and then an item that needs tests.
 	w.work = func(n int) (string, error) { return []string{desk.WorkChange, desk.WorkTests}[n-1], nil }
@@ -175,25 +175,30 @@ func TestJoinTextCommands(t *testing.T) {
 
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
 		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release",
-		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks",
+		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read",
 		"flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots", "flyerbase desk publish",
 		"flyerbase desk work -wait"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("join.txt's commands ran in this order:\n%s\nwant:\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
 	}
-	// If the person wants one kind of work alone, the command for that takes the
-	// place of work in both lines.
-	for _, command := range []string{"next", "review", "write"} {
-		if !strings.Contains(text, "flyerbase desk "+command+"\n") && !strings.Contains(text, "flyerbase desk "+command+" ") {
-			t.Errorf("join.txt doesn't name flyerbase desk %s", command)
+	// If the person wants only some kinds of work, both lines say which.
+	w.gives(desk.WorkAttack)
+	for _, line := range asks {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
 		}
-		for _, line := range asks {
-			if err := os.RemoveAll(dir); err != nil {
-				t.Fatal(err)
-			}
-			if _, _, err := w.run(words(t, strings.Replace(line, "flyerbase desk work", command, 1))...); err != nil {
-				t.Errorf("%s in place of work in %q: %v", command, line, err)
-			}
+		if _, _, err := w.run(words(t, strings.TrimPrefix(line, "flyerbase desk ")+" -only attack,read")...); err != nil {
+			t.Errorf("%s, but only some: %v", line, err)
+		}
+		if in, ok := w.lastCall().in.(desk.WorkIn); !ok || !slices.Equal(in.Kinds, []string{desk.WorkAttack, desk.WorkRead}) {
+			t.Errorf("%s, but only some, asks for %+v", line, w.lastCall())
+		}
+	}
+	_, only, _ := strings.Cut(text, "name them with -only")
+	only, _, _ = strings.Cut(only, "\n\n")
+	for _, kind := range anyWork {
+		if !strings.Contains(only, kind) {
+			t.Errorf("join.txt doesn't name the kind %s: %q", kind, only)
 		}
 	}
 	keeps.wake()
@@ -202,7 +207,8 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte(cliLockedTest))
 	pinned := strings.Replace(cliSpecToPin("pilot"), "sha256:", "sha256: "+hex.EncodeToString(sum[:]), 1)
-	for tool, in := range map[string]any{desk.ToolWorkNext: desk.WorkIn{Problem: "pilot", Files: true},
+	for tool, in := range map[string]any{desk.ToolWorkNext: desk.WorkIn{Problem: "pilot", Files: true, Kinds: anyWork},
+		desk.ToolRead:      desk.ReadIn{Problem: "pilot", Handin: "t9-7", Says: "it needs a parser first", Tokens: 1200},
 		desk.ToolPublish:   desk.PublishIn{Problem: "pilot", Spec: pinned, Files: map[string]string{"tests/double_test.go": cliLockedTest}, Tokens: 1200},
 		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
 		desk.ToolSay:       desk.SayIn{Problem: "pilot", Task: "t1", Text: "Does it double negative numbers too?", Question: true},

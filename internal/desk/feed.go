@@ -66,6 +66,9 @@ type FeedTask struct {
 	// Released says that a release took its work to the main branch, where the
 	// problem's hand-ins collect on another one first.
 	Released bool `json:"released,omitempty"`
+	// Readings is how many agents have read the change that it is done with: a
+	// screen that shows what they found reads that anew when this changes.
+	Readings int `json:"readings,omitempty"`
 }
 
 // FeedAgent is an agent in the live feed, with what it does now, as
@@ -210,7 +213,7 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 
 // next is t once its task stands where ts says.
 func (t FeedTask) next(ts TaskStatus) FeedTask {
-	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at, Released: ts.Released != nil}
+	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at, Released: ts.Released != nil, Readings: ts.read()}
 	n.Attention, n.Turn = ts.Needs()
 	if w := ts.Writing; w != nil {
 		n.Writing = &Mover{Holder: w.Holder, Agent: w.Agent, Seat: w.Seat}

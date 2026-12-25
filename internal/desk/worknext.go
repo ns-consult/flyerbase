@@ -12,18 +12,25 @@ import (
 )
 
 // Any kind of work (#674). An agent that is there for a problem needn't be told
-// whether to attack tests, make a change or write tests: the desk gives it what
-// brings the problem on most, of what it may do. So a person starts their agents
-// with the same words, and each does what the others may not. Nobody attacks
-// tests that a model like theirs wrote, or makes the change for tests of their
-// own.
+// whether to attack tests, read a change, make one or write tests: the desk
+// gives it what brings the problem on most, of what it may do. So a person starts
+// their agents with the same words, and each does what the others may not.
+// Nobody attacks tests or reads a change that a model like theirs wrote, or makes
+// the change for tests of their own.
 
 // The kinds of work.
 const (
 	WorkAttack = "attack" // try to get wrong fixes past a task's tests
+	WorkRead   = "read"   // read a task's change that passed its tests
 	WorkChange = "change" // make a task's change
 	WorkTests  = "tests"  // write a task's tests
 )
+
+// workKinds are the kinds of work in the order in which the desk hands them out:
+// what is nearest to being done goes first, but for an attack and a reading.
+// Those are short, and few can do them. Everyone else waits for an attack, and a
+// person decides with what a reading found, or without it.
+var workKinds = []string{WorkAttack, WorkRead, WorkChange, WorkTests}
 
 // ErrNoWork means that the desk has no work of any kind for the caller.
 var ErrNoWork = errors.New("no work for you")
@@ -32,23 +39,62 @@ var ErrNoWork = errors.New("no work for you")
 type WorkIn struct {
 	Problem string   `json:"problem" jsonschema:"the problem's id, from desk_problems"`
 	Files   bool     `json:"files,omitempty" jsonschema:"also give the spec file, its tests and the wrong fixes to catch by path, byte for byte, to write them to disk"`
-	Skip    []string `json:"skip,omitempty" jsonschema:"ids of specs whose tests not to give you to attack, such as ones you tried and couldn't"`
+	Skip    []string `json:"skip,omitempty" jsonschema:"ids of specs whose tests not to give you to attack, or of hand-ins whose change not to give you to read, such as ones you tried and couldn't"`
+	// Kinds are what the caller knows how to do. One from before there were
+	// changes to read doesn't say, and doesn't get one.
+	Kinds []string `json:"kinds,omitempty" jsonschema:"the kinds of work that you take: attack, read, change and tests. Without it, you get any of them but read"`
 	// Until is for a caller that asks again while there is none.
 	Until time.Time `json:"until,omitzero" jsonschema:"if you keep asking while there is no work for you: until when, as in 2026-01-02T15:04:05Z, so that the board says that you wait"`
 }
 
 // WorkOut is some work, in the field for its kind.
 type WorkOut struct {
-	Kind   string     `json:"kind" jsonschema:"attack (try to get wrong fixes past a task's tests), change (make a task's change) or tests (write a task's tests)"`
+	Kind   string     `json:"kind" jsonschema:"attack (try to get wrong fixes past a task's tests), read (read a change that passed its tests), change (make a task's change) or tests (write a task's tests)"`
 	Attack *ReviewOut `json:"attack,omitempty" jsonschema:"the tests to attack, as from desk_review_next"`
+	Read   *ReadOut   `json:"read,omitempty" jsonschema:"the change to read, as from desk_read_next"`
 	Change *NextOut   `json:"change,omitempty" jsonschema:"the task whose change to make, as from desk_next"`
 	Tests  *WriteOut  `json:"tests,omitempty" jsonschema:"the task whose tests to write, as from desk_write_next"`
 }
 
+// takes are the kinds of work that a caller takes, the first to try in front:
+// what they have a lease for already, if they have one. People read tests and
+// changes, and decide about them, so they get neither.
+func (in WorkIn) takes(c Caller, mine *Lease) ([]string, error) {
+	kinds := in.Kinds
+	if len(kinds) == 0 {
+		kinds = []string{WorkAttack, WorkChange, WorkTests}
+	}
+	for _, k := range kinds {
+		if !slices.Contains(workKinds, k) {
+			return nil, fmt.Errorf("the desk has no work of kind %q: want any of %s", k, strings.Join(workKinds, ", "))
+		}
+	}
+	first := ""
+	switch {
+	case mine != nil && mine.For == ForTests:
+		first = WorkTests
+	case mine != nil:
+		first = WorkChange
+	}
+	var out []string
+	for _, k := range workKinds {
+		switch {
+		case !slices.Contains(kinds, k), c.Agent == "" && (k == WorkAttack || k == WorkRead):
+		case k == first:
+			out = slices.Insert(out, 0, k)
+		default:
+			out = append(out, k)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: attacking tests and reading changes is for agents", ErrNotAllowed)
+	}
+	return out, nil
+}
+
 // workNext gives the caller some work: the task that they have, or else tests to
-// attack, a task whose change to make or one that needs tests, in this order. So
-// what is nearest to being done goes first, but for an attack: that is short,
-// and few can do it while everyone else waits for it.
+// attack, a change to read, a task whose change to make or one that needs tests,
+// in this order.
 func (s *Server) workNext(ctx context.Context, req *mcp.CallToolRequest, in WorkIn) (WorkOut, error) {
 	c := s.viewer(ctx, req)
 	if c == (Caller{}) {
@@ -59,12 +105,9 @@ func (s *Server) workNext(ctx context.Context, req *mcp.CallToolRequest, in Work
 	if err != nil {
 		return WorkOut{}, err
 	}
-	kinds := []string{WorkAttack, WorkChange, WorkTests}
-	switch {
-	case mine != nil && mine.For == ForTests:
-		kinds = []string{WorkTests, WorkAttack, WorkChange}
-	case mine != nil:
-		kinds = []string{WorkChange, WorkAttack, WorkTests}
+	kinds, err := in.takes(c, mine)
+	if err != nil {
+		return WorkOut{}, err
 	}
 	var (
 		whys             []string
@@ -72,9 +115,6 @@ func (s *Server) workNext(ctx context.Context, req *mcp.CallToolRequest, in Work
 		none             bool
 	)
 	for _, kind := range kinds {
-		if kind == WorkAttack && c.Agent == "" {
-			continue // people read tests, and lock them
-		}
 		out, err := s.give(ctx, req, kind, in)
 		switch {
 		case err == nil:
@@ -112,6 +152,13 @@ func (s *Server) give(ctx context.Context, req *mcp.CallToolRequest, kind string
 		}
 		out, err := s.giveTests(ctx, req, a, in.Problem, in.Skip)
 		return WorkOut{Kind: kind, Attack: &out}, err
+	case WorkRead:
+		a, err := s.assistant(ctx, req)
+		if err != nil {
+			return WorkOut{}, err
+		}
+		out, err := s.giveChange(ctx, req, a, in.Problem, in.Files, in.Skip)
+		return WorkOut{Kind: kind, Read: &out}, err
 	case WorkChange:
 		c, _, err := s.worker(ctx, req)
 		if err != nil {
@@ -133,7 +180,7 @@ func (s *Server) give(ctx context.Context, req *mcp.CallToolRequest, kind string
 // name, for saying several of them in one sentence.
 func withoutProblem(err error, problemID string) string {
 	said := err.Error()
-	for _, none := range []error{ErrNoReview, ErrNoTask, ErrNoItem} {
+	for _, none := range []error{ErrNoReview, ErrNoChange, ErrNoTask, ErrNoItem} {
 		if rest, ok := strings.CutPrefix(said, none.Error()+" on problem "+problemID); ok {
 			return none.Error() + rest
 		}
