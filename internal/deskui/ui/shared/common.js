@@ -261,14 +261,24 @@ function coverageBar(c) {
   return bar;
 }
 
+// broughtText says what the checker made of the test that came with an
+// objection to a change.
+function broughtText(t) {
+  const names = (t.tests || []).flatMap((p) => p.tests || []), detail = t.detail ? " " + withoutIds(t.detail) : "";
+  if (t.result === "shown") return ["Its test shows it. ", (names.length ? `With this change, ${names.join(" and ")} ${names.length === 1 ? "fails" : "fail"} every time.` : "This change breaks something that worked before.") + detail];
+  if (t.result === "not-shown") return ["Its test shows nothing wrong. ", detail.trim()];
+  return ["It brought a test. ", "The checker hasn't tried it on this change yet."];
+}
+
 // readingRow is what an agent found when it read a change that passed: whether
-// it objects, and why. name is who that agent is.
-function readingRow(r, name) {
+// it objects, and why. name is who that agent is, and more what goes below.
+function readingRow(r, name, more) {
   return el("div", { class: "banner reading " + (r.objects ? "err" : "info") },
     el("div", {}, el("b", { text: r.objects ? `${begin(name)} objects to this change.` : `${begin(name)} read this change and has no objection.` }), " ",
       el("span", { class: "muted", text: [r.model, r.at ? ago(r.at) : ""].filter(Boolean).join(" · ") })),
     r.says ? el("div", { class: "words", text: r.says }) : null,
-    r.wroteTests ? el("div", { class: "muted", text: "It also wrote this change's tests, so it judges its own reading of the task." }) : null);
+    r.wroteTests ? el("div", { class: "muted", text: "It also wrote this change's tests, so it judges its own reading of the task." }) : null,
+    r.test ? el("div", { class: "words" }, el("b", { text: broughtText(r.test)[0] }), broughtText(r.test)[1]) : null, more);
 }
 
 // wantsNote shows what a person asked for, in their words.

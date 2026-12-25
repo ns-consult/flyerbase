@@ -7,6 +7,9 @@
 let problems = [], problem = "", got = null; // desk_changes' answer
 let live = false, stopFeed = null, following = "", heardFeed = "", lastRead = 0;
 const unfolded = new Set(); // tasks whose checks are open
+// The change that the reader is sending back: {card, view, opened, shown, busy,
+// error}, and what came of the last one.
+let sending = null, sent = null;
 
 const titleOf = (task) => { const c = got.changes.find((x) => x.task === task); return c ? c.title || task : task; };
 const mapHref = (task) => "../problems/?" + new URLSearchParams({ problem, task });
@@ -65,7 +68,55 @@ const objected = (c) => (c.readings || []).some((r) => r.objects);
 function readingsBox(c) {
   const all = c.readings || [];
   if (!all.length) return got.getsRead ? el("p", { class: "muted", text: "No other agent has read it yet." }) : null;
-  return [...all.filter((r) => r.objects), ...all.filter((r) => !r.objects)].map((r) => readingRow(r, maker(r)));
+  return [...all.filter((r) => r.objects), ...all.filter((r) => !r.objects)].map((r) => readingRow(r, maker(r), sendBackBox(c, r)));
+}
+
+// sendBackBox lets a person take over the test that shows what is wrong with a
+// change. That is a lock on it like any other, so the desk wants every test file
+// opened first, and it turns the change down.
+function sendBackBox(c, r) {
+  const t = r.test, p = problems.find((x) => x.id === problem);
+  if (!t || t.result !== "shown" || !t.card) return null;
+  if (!tools.has("desk_confirm") || !p || !p.works) return el("div", { class: "muted", text: "Whoever may lock this problem's tests can send the change back with it, once signed in." });
+  const s = sending;
+  if (!s || s.card !== t.card) return el("div", {}, el("button", { class: "btn", type: "button", text: "Send it back with this test…", disabled: !!(s && s.busy), onclick: async () => {
+    const now = sending = { card: t.card, view: null, opened: new Set(), shown: "", busy: false, error: "" };
+    sent = null; render();
+    try { now.view = await call("desk_card", { card: t.card }); } catch (e) { now.error = e.message; }
+    render();
+  } }));
+  const cancel = el("button", { class: "btn", type: "button", disabled: s.busy, text: "Cancel", onclick: () => { sending = null; render(); } });
+  const failed = s.error ? el("div", { class: "banner err", role: "alert", text: s.error }) : null;
+  if (!s.view) return el("div", { class: "refuse" }, failed || el("p", { class: "muted", text: "Reading the test…" }), el("div", { class: "chips" }, cancel));
+  const files = s.view.files || [], left = files.filter((f) => !s.opened.has(f.opened)).length, shown = files.find((f) => f.opened === s.shown);
+  // The files with the tests that fail come first.
+  const names = (t.tests || []).flatMap((x) => x.tests || []), has = (f) => names.some((n) => f.content.includes(`func ${n.split("/")[0]}(`));
+  const go = el("button", { class: "btn bad", type: "button", disabled: s.busy || left > 0 || s.view.yours, text: s.busy ? "Sending it back…" : left ? `Open ${left} more file${left === 1 ? "" : "s"} first` : "Lock the test and send it back", onclick: async () => {
+    s.busy = true; s.error = ""; render();
+    try {
+      const done = await call("desk_confirm", { problem, cards: [{ card: s.card, cardHash: s.view.hash, opened: [...s.opened] }] });
+      sent = { title: c.title || c.task, down: (done.turnedDown || [])[0], pull: c.pull }; sending = null;
+      await load();
+    } catch (e) { s.error = e.message; s.busy = false; }
+    render();
+  } });
+  return el("div", { class: "refuse" },
+    el("p", { text: "This makes the test one of the task's own and turns this change down, for the reason above. The task goes back to the agents, and the next change has to pass the test too. It can't be taken back." }),
+    s.view.yours ? el("p", { class: "muted", text: "You wrote this test, so someone else has to lock it." }) : null,
+    el("div", { class: "files", role: "group", "aria-label": "Test files" }, [...files.filter(has), ...files.filter((f) => !has(f))].map((f) => el("button", {
+      class: "file" + (s.opened.has(f.opened) ? " seen" : ""), type: "button", "aria-pressed": shown === f ? "true" : "false",
+      text: (s.opened.has(f.opened) ? "✓ " : "○ ") + f.path + (has(f) ? " (fails)" : ""),
+      onclick: () => { s.opened.add(f.opened); s.shown = shown === f ? "" : f.opened; render(); } }))),
+    shown ? el("pre", { class: "code", tabindex: "0", "aria-label": shown.path, text: shown.content }) : null,
+    failed, el("div", { class: "chips" }, go, cancel));
+}
+
+// sentNote says what became of the change that was sent back.
+function sentNote() {
+  if (!sent) return null;
+  return el("div", { class: "banner ok", role: "status" }, sent.down
+    ? [`"${sent.title}" is turned down, and its task is back with the agents. Its pull request is still open, so close it yourself: `, safeLink(sent.down.patch || sent.pull, sent.down.patch || sent.pull), "."]
+    : `The test is locked for "${sent.title}". The change had stopped counting already, so nothing else happened.`);
 }
 
 function changeCard(c) {
@@ -125,7 +176,7 @@ function render() {
   const q = problem ? "?problem=" + encodeURIComponent(problem) : "";
   document.getElementById("tomap").href = "../problems/" + q;
   document.getElementById("tolocks").href = "../locks/" + q;
-  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
+  const pick = problems.length > 1 ? el("select", { "aria-label": "Problem", onchange: (e) => { problem = e.target.value; history.replaceState(null, "", "?problem=" + encodeURIComponent(problem)); got = null; sending = sent = null; unfolded.clear(); load().then(() => { render(); followFeed(); }); } },
     problems.map((p) => el("option", { value: p.id, selected: p.id === problem, text: p.title || p.id }))) : null;
   const title = (problems.find((p) => p.id === problem) || {}).title || problem;
   document.getElementById("main").replaceChildren(...[
@@ -134,7 +185,7 @@ function render() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Finished work shows here") : null,
     problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
-    got ? [el("p", { class: "intro", text: standing() }), lastLine(), objections(), requestBox(), got.changes.map(changeCard)] : null,
+    got ? [el("p", { class: "intro", text: standing() }), lastLine(), sentNote(), objections(), requestBox(), got.changes.map(changeCard)] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 
@@ -177,7 +228,7 @@ function followFeed() {
 page.signedIn = () => "Signed in.";
 
 addEventListener("DOMContentLoaded", async () => {
-  page.start = async () => { problems = []; problem = ""; got = null; error = ""; await load(); render(); followFeed(); };
+  page.start = async () => { problems = []; problem = ""; got = null; sending = sent = null; error = ""; await load(); render(); followFeed(); };
   await loadConfig();
   await page.start();
   setInterval(() => { if (document.visibilityState === "visible" && Date.now() - lastRead > (live ? 60000 : 15000)) reread(); }, 5000);
