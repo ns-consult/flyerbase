@@ -26,6 +26,15 @@ type Approved struct {
 	At time.Time `json:"at"`
 }
 
+// TakenBack is how a change that had got to the main branch came off it again: a commit
+// there took a release back that had brought it along with others.
+type TakenBack struct {
+	Commit string    `json:"commit"`
+	At     time.Time `json:"at"`
+	// Reason is what that commit says about why, if it says anything.
+	Reason string `json:"reason,omitempty"`
+}
+
 // Seen is a change that the owner of a problem has looked at.
 type Seen struct {
 	Handin string `json:"handin" jsonschema:"the change's hand-in, from desk_changes"`
@@ -48,44 +57,54 @@ type Approval struct {
 	// Approved is the owner's yes, unless they took it back.
 	Approved *Approved `json:"approved,omitempty"`
 	// Waits are the tasks whose changes it doesn't merge without and that don't go
-	// out: they aren't approved, or wait for one that isn't.
+	// out: they aren't approved, or wait for one that isn't, or are held back.
 	Waits []string `json:"waits,omitempty"`
 }
 
 // maxApprove is how many changes a person says something about at once.
 const maxApprove = 100
 
-// approvals are the changes that a problem's owner has approved, by the hand-in's
-// id. What they said last of one counts, by the log.
-func (d *Desk) approvals(ctx context.Context, problemID string) (map[string]*Approved, error) {
+// approvals are the changes that a problem's owner has approved, and those that the
+// main branch took back, by the hand-in's id. What was said last of one counts, by the
+// log: a release that is taken back takes the yes to it along.
+func (d *Desk) approvals(ctx context.Context, problemID string) (map[string]*Approved, map[string]*TakenBack, error) {
 	docs, err := d.byProblem(ctx, "releaseApprovals", problemID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	last := map[string]dataapi.Doc{}
-	for _, doc := range docs {
+	said, took := map[string]dataapi.Doc{}, map[string]dataapi.Doc{}
+	keep := func(last map[string]dataapi.Doc, doc dataapi.Doc) {
 		id := str(doc.Data, "handin")
 		if was, ok := last[id]; !ok || newer(bornAt(doc), doc.Version, bornAt(was), was.Version) {
 			last[id] = doc
 		}
 	}
-	out := map[string]*Approved{}
-	for id, doc := range last {
-		if yes, _ := doc.Data["approved"].(bool); yes {
-			out[id] = &Approved{By: str(doc.Data, "by"), At: bornAt(doc)}
+	for _, doc := range docs {
+		if keep(said, doc); str(doc.Data, "commit") != "" {
+			keep(took, doc)
 		}
 	}
-	return out, nil
+	approved, back := map[string]*Approved{}, map[string]*TakenBack{}
+	for id, doc := range said {
+		if yes, _ := doc.Data["approved"].(bool); yes {
+			approved[id] = &Approved{By: str(doc.Data, "by"), At: bornAt(doc)}
+		}
+	}
+	for id, doc := range took {
+		back[id] = &TakenBack{Commit: str(doc.Data, "commit"), At: bornAt(doc), Reason: str(doc.Data, "reason")}
+	}
+	return approved, back, nil
 }
 
 // view names what a person can know of a change before they approve it: the
 // hand-in, which stays at the commit that passed, the changes that it doesn't merge
-// without, what its tests let through, and what agents say that read it. A yes is
-// for that, and not for what comes to light after they looked.
+// without, what its tests let through, what agents say that read it, and whether the
+// main branch had it and took it back. A yes is for that, and not for what comes to
+// light after they looked.
 func (c Change) view() string {
 	needs := slices.Clone(c.Needs)
 	slices.Sort(needs)
-	b, _ := json.Marshal([]any{c.Handin, needs, c.Gap, c.Readings}) // these always marshal
+	b, _ := json.Marshal([]any{c.Handin, needs, c.Gap, c.Readings, c.TakenBack}) // these always marshal
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
@@ -96,7 +115,7 @@ func (c Change) view() string {
 func waits(changes []Change) map[string][]string {
 	stays, out := map[string]bool{}, map[string][]string{}
 	for _, c := range changes {
-		stays[c.Task] = c.Approved == nil
+		stays[c.Task] = c.Approved == nil || c.Held != ""
 	}
 	for more := true; more; {
 		more = false

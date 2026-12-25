@@ -65,8 +65,9 @@ type FeedTask struct {
 	Writing *Mover `json:"writing,omitempty"`
 	// Approved says that the problem's owner approved a release with its work, and
 	// Released that one took it to the main branch, where the problem's hand-ins
-	// collect on another one first.
+	// collect on another one first. Held says that none can take an approved one yet.
 	Approved bool `json:"approved,omitempty"`
+	Held     bool `json:"held,omitempty"`
 	Released bool `json:"released,omitempty"`
 	// Readings is how many agents have read the change that it is done with, Tried
 	// how many of those brought tests that the checker has tried on it by now, and
@@ -219,7 +220,7 @@ func (ts TaskStatus) lastMove(p problem, task, spec, lock dataapi.Doc, rs []Rele
 
 // next is t once its task stands where ts says.
 func (t FeedTask) next(ts TaskStatus) FeedTask {
-	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at, Approved: ts.Approved != nil, Released: ts.Released != nil, Readings: len(ts.read())}
+	n := FeedTask{State: ts.State, From: t.From, By: ts.by, At: ts.at, Approved: ts.Approved != nil, Held: ts.Held != "", Released: ts.Released != nil, Readings: len(ts.read())}
 	for _, r := range ts.read() {
 		if r.Test != nil && r.Test.Result != "" {
 			n.Tried++

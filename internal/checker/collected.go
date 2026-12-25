@@ -217,7 +217,7 @@ func (b branches) note(ctx context.Context, d *desk.Desk, problem string, was *d
 	now := desk.Branch{Problem: problem, Branch: b.name, Commit: b.commit, Into: b.into, Changes: []desk.BranchChange{}, Releases: b.releases, At: b.at}
 	for _, c := range b.changes {
 		if !stuck[c.Task] {
-			now.Changes = append(now.Changes, desk.BranchChange{Task: c.Task, Handin: c.Handin, Head: c.Head, Needs: c.Needs})
+			now.Changes = append(now.Changes, desk.BranchChange{Task: c.Task, Handin: c.Handin, Head: c.Head, Needs: c.Needs, Held: c.Held})
 		}
 	}
 	if was != nil {
@@ -278,7 +278,7 @@ func (w *Worker) follow(ctx context.Context, b branches, was *desk.Branch, passe
 	// any more, wherever it is by now.
 	passed = slices.DeleteFunc(slices.Clone(passed), func(h desk.Passed) bool { return h.Outdated })
 
-	var writes []dataapi.BatchWrite
+	var writes, news []dataapi.BatchWrite
 	note := []any{"task", task.Path, "branch", b.name, "commit", b.commit}
 	for i := range passed {
 		h := &passed[i]
@@ -296,10 +296,20 @@ func (w *Worker) follow(ctx context.Context, b branches, was *desk.Branch, passe
 			return true, w.release(ctx, *h, l.Commit, at)
 		}
 		// A commit that took back several changes says of none that it was at
-		// fault. They wait for the next release, unless a person turns them down.
-		if l.Revert.Changes <= 1 && (h.Rejected == nil || h.Rejected.Unfit()) {
+		// fault. They wait for the next release, unless a person turns them down, and
+		// for a new approval.
+		switch {
+		case l.Revert.Changes <= 1 && (h.Rejected == nil || h.Rejected.Unfit()):
 			writes = append(writes, w.reject(h, "", "commit", l.Revert.Commit, firstOf(l.Revert.Why, noWhy)))
 			note = append(note, "revertedBy", l.Revert.Commit)
+		case l.Revert.Changes > 1 && h.Rejected == nil:
+			back, err := w.tookBack(ctx, *h, *l.Revert)
+			if err != nil {
+				return false, err
+			}
+			if news = append(news, back...); len(back) > 0 {
+				note = append(note, "takenBackBy", l.Revert.Commit)
+			}
 		}
 	}
 
@@ -336,7 +346,7 @@ func (w *Worker) follow(ctx context.Context, b branches, was *desk.Branch, passe
 		}
 		writes = append(writes, u)
 	}
-	if len(writes) == 0 {
+	if writes = append(writes, news...); len(writes) == 0 {
 		return false, nil
 	}
 	if _, err := w.Data.Commit(ctx, writes...); err != nil {
@@ -355,6 +365,27 @@ func (w *Worker) reject(h *desk.Passed, suffix, key string, what any, why string
 	return dataapi.BatchWrite{Op: "create", Path: "rejections/" + id + suffix, Data: map[string]any{
 		"problem": str(h.Handin.Data, "problem"), "task": path.Base(h.Task.Path), "handin": id, "specHash": str(h.Handin.Data, "specHash"),
 		key: what, "reason": reason(why), "createdAt": now.Format(time.RFC3339Nano)}}
+}
+
+// tookBack is the write that has a hand-in wait for a new approval, since a commit of
+// the main branch took back a release that had brought it with others: whoever did that
+// wouldn't want the job in the repository to put it there again. It is none once that is
+// on record.
+func (w *Worker) tookBack(ctx context.Context, h desk.Passed, by Revert) ([]dataapi.BatchWrite, error) {
+	id := path.Base(h.Handin.Path)
+	doc := "releaseApprovals/" + id + "-" + by.Commit
+	var e *desk.Error
+	if _, err := w.Data.Get(ctx, doc); err == nil {
+		return nil, nil
+	} else if !errors.As(err, &e) || e.Status != http.StatusNotFound {
+		return nil, err
+	}
+	data := map[string]any{"problem": str(h.Handin.Data, "problem"), "task": path.Base(h.Task.Path), "handin": id,
+		"approved": false, "commit": by.Commit, "createdAt": w.now().UTC().Format(time.RFC3339Nano)}
+	if by.Why != "" {
+		data["reason"] = by.Why
+	}
+	return []dataapi.BatchWrite{{Op: "create", Path: doc, Data: data}}, nil
 }
 
 // short is what broke, cut to what a rejection has room for.

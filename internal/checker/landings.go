@@ -482,10 +482,14 @@ var (
 )
 
 // settle works out which of the earlier landings this one took back or
-// brought back.
+// brought back. What a hand-in's change is called and says comes from agents, and
+// has no say in what became of others.
 func (l *landing) settle(earlier []*landing, repository string) {
 	var commits, pulls []string
 	for _, m := range l.messages {
+		if len(beta.Taken(m)) > 0 {
+			continue
+		}
 		m = quoted.ReplaceAllString(m, "")
 		for _, f := range revertsCommit.FindAllStringSubmatch(m, -1) {
 			commits = append(commits, f[1])
@@ -518,7 +522,7 @@ func (l *landing) settle(earlier []*landing, repository string) {
 	// message can be the one its commit had before a squash merge. It is
 	// about the newest one of that subject, then.
 	m := revertSubject.FindStringSubmatch(l.subject)
-	if m == nil || found {
+	if m == nil || found || len(l.takes) > 0 {
 		return
 	}
 	for _, x := range slices.Backward(earlier) {

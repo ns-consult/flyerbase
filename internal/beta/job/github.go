@@ -274,6 +274,18 @@ func (p pull) by() person {
 	return person{p.User.Login, fmt.Sprintf("%d+%s@users.noreply.github.com", p.User.ID, p.User.Login)}
 }
 
+// writes says whether someone may push to the repository.
+func (g github) writes(ctx context.Context, login string) (bool, error) {
+	var out struct {
+		Permission string `json:"permission"` // who maintains it has write here, and who sorts its issues read
+	}
+	err := g.call(ctx, http.MethodGet, g.repo("/collaborators/"+url.PathEscape(login)+"/permission"), nil, &out)
+	if isStatus(err, http.StatusNotFound) { // an app, or someone who has left GitHub
+		return false, nil
+	}
+	return out.Permission == "write" || out.Permission == "admin", err
+}
+
 func (g github) pull(ctx context.Context, n int) (pull, error) {
 	var p pull
 	err := g.call(ctx, http.MethodGet, g.repo(fmt.Sprintf("/pulls/%d", n)), nil, &p)

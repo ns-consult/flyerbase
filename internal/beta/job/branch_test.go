@@ -14,7 +14,7 @@ func TestSays(t *testing.T) {
 	into, head := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	b := builder{main: "main", branch: "beta"}
 	l := line{into: into}
-	got, err := b.says(l, l.state("roadmap"))
+	got, err := b.says(l, b.state("roadmap", l))
 	want := "What is on beta\n\n111111111111 of main, and nothing else yet.\n\nThis commit changes no file. Its last line is for the checker.\n\n" +
 		`Flyerbase-Beta: {"problem":"roadmap","into":"` + into + `","changes":[]}`
 	if err != nil || got != want {
@@ -24,7 +24,7 @@ func TestSays(t *testing.T) {
 	l.on = []entry{{task: "a", handin: "a-1", title: "Lists take null", Work: beta.Work{Head: head}}, {task: "b", handin: "b-2", Work: beta.Work{Head: head}}}
 	l.needs = [][]string{nil, {"a"}}
 	l.out = []left{{Out: beta.Out{Change: beta.Change{Task: "c", Handin: "c-3", Head: head}, Broke: []string{"Go tests: TestA"}, Why: "With it on beta\nthis fails."}}}
-	got, err = b.says(l, l.state("roadmap"))
+	got, err = b.says(l, b.state("roadmap", l))
 	want = "What is on beta\n\n111111111111 of main, and these changes on top:\n\n- Lists take null\n- b\n\nLeft out:\n\n- c: With it on beta this fails.\n\n" +
 		"This commit changes no file. Its last line is for the checker.\n\n" +
 		`Flyerbase-Beta: {"problem":"roadmap","into":"` + into + `","changes":[{"task":"a","handin":"a-1","head":"` + head +
@@ -38,7 +38,7 @@ func TestSays(t *testing.T) {
 	}
 
 	l.into = "main"
-	if _, err := b.says(l, l.state("roadmap")); err == nil {
+	if _, err := b.says(l, b.state("roadmap", l)); err == nil {
 		t.Error("it says something that the checker can't read")
 	}
 }

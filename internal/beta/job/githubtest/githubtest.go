@@ -44,6 +44,9 @@ type Hub struct {
 	Blind       bool
 	// Late is how many of the next lists of runs don't have the newest one yet.
 	Late int
+	// May is what people may do to the repository, by their names, such as "read", or ""
+	// for a name that nobody has. Whoever isn't here may write to it.
+	May map[string]string
 	// Refuse answers a call in the hub's place, unless it returns 0.
 	Refuse func(r *http.Request) (status int, says string)
 }
@@ -159,6 +162,9 @@ func (h *Hub) Finish() {
 // jobs, or a pull request.
 var path = regexp.MustCompile(`^/(?:actions/)?(runs|jobs|pulls|issues)/(\d+)(/\S+)?$`)
 
+// permission is the call that asks what someone may do to the repository.
+var permission = regexp.MustCompile(`^/collaborators/([^/]+)/permission$`)
+
 // ServeHTTP answers a call of GitHub's API.
 func (h *Hub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	answer := func(status int, v any) {
@@ -196,6 +202,10 @@ func (h *Hub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if m := path.FindStringSubmatch(about); m != nil {
 		id, _ = strconv.Atoi(m[2])
 		about = m[1] + "/N" + m[3]
+	}
+	who := ""
+	if m := permission.FindStringSubmatch(about); m != nil {
+		who, about = m[1], "/collaborators/WHO/permission"
 	}
 	switch r.Method + " " + about {
 	case "GET /actions/workflows/ci.yml/runs":
@@ -244,6 +254,16 @@ func (h *Hub) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			log += "2026-12-24T17:00:00.1234567Z --- FAIL: " + t + " (0.01s)\n2026-12-24T17:00:00.1234567Z     --- FAIL: " + t + "/part (0.00s)\n"
 		}
 		answer(http.StatusOK, log)
+	case "GET /collaborators/WHO/permission":
+		may, ok := h.May[who]
+		switch {
+		case !ok:
+			may = "write"
+		case may == "":
+			no(http.StatusNotFound, who+" is not a user")
+			return
+		}
+		answer(http.StatusOK, map[string]any{"permission": may, "user": User{Login: who}})
 	case "GET pulls/N":
 		answer(http.StatusOK, h.Pulls[id])
 	case "GET /pulls":

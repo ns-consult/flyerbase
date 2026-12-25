@@ -160,6 +160,31 @@ func TestProblemsBeta(t *testing.T) {
 	}
 }
 
+// With -releases, what the problem's owner approved goes to the main branch, and nobody
+// has to merge anything.
+func TestProblemsBetaReleases(t *testing.T) {
+	w := newBetaWorld(t)
+	w.git("config", "receive.denyCurrentBranch", "updateInstead") // it has the main branch checked out
+	w.kept.Changes[0].Approved = &desk.Approved{By: "olivia", At: w.clock()}
+	for _, want := range []string{
+		"beta has no change yet, on " + w.main[:12] + " of main.\nThe CI starts testing beta with c1 on it.\n",
+		"beta has c1, on " + w.main[:12] + " of main.\nReleased c1: main has it since ",
+	} {
+		if out, err := w.beta("-releases"); err != nil || !strings.HasPrefix(out, want) {
+			t.Fatalf("%v, it said\n%s\nwant\n%s", err, out, want)
+		}
+	}
+	if got := w.git("log", "--first-parent", "--format=%s", "main"); got != "Release c1 from beta\nstart" {
+		t.Errorf("main has %q", got)
+	}
+	if got := w.git("show", "main:one.txt"); got != "one" || w.hub.Pulls[900] != nil {
+		t.Errorf("main has %q in one.txt, and there is a release request: %v", got, w.hub.Pulls[900] != nil)
+	}
+	if got := w.git("log", "-1", "--format=%B", "beta"); !strings.Contains(got, `"releases":true`) {
+		t.Errorf("beta says\n%s", got)
+	}
+}
+
 // With -wait, one call goes all the way, and says each thing once.
 func TestProblemsBetaWaits(t *testing.T) {
 	w := newBetaWorld(t)

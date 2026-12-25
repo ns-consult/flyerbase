@@ -55,6 +55,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "held": {
+            "type": "string",
+            "description": "Why the job in the repository can't take it to the main branch yet, though the problem's owner approved it."
           }
         }
       }

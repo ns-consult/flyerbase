@@ -95,11 +95,11 @@ func (t tip) starts(into string, on []entry) bool {
 }
 
 // state is what the branch's newest commit says once it has a line.
-func (l line) state(problem string) beta.State {
-	s := beta.State{Problem: problem, Into: l.into, Changes: []beta.Change{}}
+func (b builder) state(problem string, l line) beta.State {
+	s := beta.State{Problem: problem, Into: l.into, Changes: []beta.Change{}, Releases: b.releases}
 	for i, e := range l.on {
 		c := e.change()
-		c.Needs = l.needs[i]
+		c.Needs, c.Held = l.needs[i], b.held[e.handin]
 		s.Changes = append(s.Changes, c)
 	}
 	for _, o := range l.out {
@@ -112,8 +112,9 @@ func (l line) state(problem string) beta.State {
 // They go on top of what the branch has if the line starts with that, and start it
 // anew if not. It is the same commit as before if there is nothing new to say.
 func (b builder) put(ctx context.Context, problem string, t tip, l line, now time.Time) (string, error) {
-	s := l.state(problem)
-	if t.has(l.into, l.on) && sameOut(t.state.Out, s.Out) {
+	s := b.state(problem, l)
+	if t.has(l.into, l.on) && sameOut(t.state.Out, s.Out) && t.state.Releases == s.Releases &&
+		slices.EqualFunc(t.state.Changes, s.Changes, func(was, now beta.Change) bool { return was.Held == now.Held }) {
 		return t.commit, nil
 	}
 	at, from := t.commit, 0
@@ -173,6 +174,12 @@ func (b builder) says(l line, s beta.State) (string, error) {
 		m.WriteString("\nLeft out:\n\n")
 		for _, o := range l.out {
 			fmt.Fprintf(&m, "- %s: %s\n", o.Task, strings.Join(strings.Fields(o.Why), " "))
+		}
+	}
+	if held := slices.DeleteFunc(slices.Clone(s.Changes), func(c beta.Change) bool { return c.Held == "" }); len(held) > 0 {
+		m.WriteString("\nApproved, but not released yet:\n\n")
+		for _, c := range held {
+			fmt.Fprintf(&m, "- %s: %s\n", c.Task, strings.Join(strings.Fields(c.Held), " "))
 		}
 	}
 	m.WriteString("\nThis commit changes no file. Its last line is for the checker.\n\n" + last)

@@ -76,7 +76,7 @@ func (w *deskWorld) changesTool(srv *mcp.Server) {
 				read.Readings = append(read.Readings, desk.Reading{Agent: "client:antigravity:alice", Model: "gemini-3-pro", Seat: desk.SeatOwn, Objects: true, Says: "Wrong for -3.", Test: &brought})
 			}
 			out.Changes, out.GetsRead = []desk.Change{read}, true
-		case "approving", "moving", "manual":
+		case "approving", "back", "holding", "moving", "manual":
 			out = approving(in.Problem, who, at)
 		case "done":
 			out = approving(in.Problem, who, at)
@@ -208,7 +208,9 @@ func TestBranchLine(t *testing.T) {
 		"What passes collects on beta until a release. 0 of its 1 merged task is released.": {Branch: "beta", Tasks: []desk.TaskStatus{merged}},
 		"What passes collects on beta until a release. 1 more is approved for the main branch.": {Branch: "beta",
 			Tasks: []desk.TaskStatus{{State: desk.StateVerified, Approved: &desk.Approved{}}}},
-		"What passes collects on beta until a release. 1 of its 3 merged tasks are released. 2 more are approved for the main branch.": {Branch: "beta", Tasks: []desk.TaskStatus{
+		"What passes collects on beta until a release. 2 of its 2 merged tasks are released.": {Branch: "beta", Tasks: []desk.TaskStatus{
+			{State: desk.StateMerged, Released: &desk.Released{}}, {State: desk.StateMerged, Released: &desk.Released{}}}},
+		"What passes collects on beta until a release. 1 of its 3 merged tasks is released. 2 more are approved for the main branch.": {Branch: "beta", Tasks: []desk.TaskStatus{
 			{State: desk.StateMerged, Approved: &desk.Approved{}, Released: &desk.Released{}}, {State: desk.StateMerged, Approved: &desk.Approved{}}, {State: desk.StateMerged, Approved: &desk.Approved{}}}},
 	} {
 		if got := branchLine(st); got != want {

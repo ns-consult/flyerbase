@@ -95,12 +95,22 @@ func changeLines(c desk.Change, branch string, getsRead bool, now time.Time) []s
 	if len(c.Needs) > 0 {
 		add("Can't go without: %s.", printable(strings.Join(c.Needs, ", "), false))
 	}
-	if a := c.Approved; a != nil {
-		does := "so it goes to the main branch by itself"
-		if n := len(c.Waits); n > 0 {
-			does = fmt.Sprintf("but it waits for %s, which %s go out yet", printable(strings.Join(c.Waits, " and "), false), plural(n, "doesn't", "don't"))
+	if b := c.TakenBack; b != nil {
+		why := ", and doesn't say why."
+		if b.Reason != "" {
+			why = ": " + strings.ReplaceAll(printable(b.Reason, true), "\n", "\n  ")
 		}
-		add("Approved by %s %s ago, %s.", printable(a.By, false), held(now.Sub(a.At)), does)
+		add("The main branch had it with others, and commit %s took them back %s ago%s", printable(b.Commit[:min(len(b.Commit), 12)], false), held(now.Sub(b.At)), why)
+	}
+	if a := c.Approved; a != nil {
+		does := "so it goes to the main branch by itself."
+		switch n := len(c.Waits); {
+		case n > 0:
+			does = fmt.Sprintf("but it waits for %s, which %s go out yet.", printable(strings.Join(c.Waits, " and "), false), plural(n, "doesn't", "don't"))
+		case c.Held != "":
+			does = "but it doesn't go out yet. " + printable(c.Held, false)
+		}
+		add("Approved by %s %s ago, %s", printable(a.By, false), held(now.Sub(a.At)), does)
 	}
 	if says := cmpOr(c.Says, strings.TrimSpace(c.Objective)); says != "" {
 		add("%s", strings.ReplaceAll(printable(says, true), "\n", "\n  "))
@@ -219,7 +229,7 @@ func branchLine(st desk.Status) string {
 	}
 	line := fmt.Sprintf("What passes collects on %s until a release.", printable(st.Branch, false))
 	if merged > 0 {
-		line += fmt.Sprintf(" %d of its %d merged %s released.", released, merged, plural(merged, "task is", "tasks are"))
+		line += fmt.Sprintf(" %d of its %d merged %s released.", released, merged, plural(merged, "task is", "tasks "+plural(released, "is", "are")))
 	}
 	if approved > 0 {
 		line += fmt.Sprintf(" %d more %s approved for the main branch.", approved, plural(approved, "is", "are"))

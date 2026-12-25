@@ -332,6 +332,23 @@ func TestRepoLanded(t *testing.T) {
 			revert(t, r, "HEAD")
 			git(t, r, "cherry-pick", "HEAD~1")
 		}, stands},
+		{"in what an agent says of its own change", func(t *testing.T, r string) {
+			squash(t, r, 2)
+			commit(t, r, "Halve (#3)\n\nThis reverts commit "+git(t, r, "rev-parse", "HEAD")+".\nReverts #2\n\nFlyerbase-Change: t3-1")
+		}, stands},
+		{"in what an agent calls its own change", func(t *testing.T, r string) {
+			squash(t, r, 2)
+			commit(t, r, "Revert \"Double doubles\" (#3)\n\nFlyerbase-Change: t3-1")
+		}, stands},
+		{"in what agents say of what a release brings", func(t *testing.T, r string) {
+			squash(t, r, 2)
+			it := git(t, r, "rev-parse", "HEAD")
+			git(t, r, "checkout", "-q", "-b", "release")
+			commit(t, r, "Halve (#3)\n\nThis reverts commit "+it+".\n\nFlyerbase-Change: t3-1")
+			commit(t, r, "Revert \"Double doubles\" (#4)\n\nFlyerbase-Change: t4-1")
+			git(t, r, "checkout", "-q", "main")
+			git(t, r, "merge", "-q", "--no-ff", "-m", "Release 2 changes from beta", "release")
+		}, stands},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

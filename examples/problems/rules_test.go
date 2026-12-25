@@ -1522,9 +1522,18 @@ func pubVerdict(outcome string) rules.Ref {
 func approval(by string, props map[string]any) rules.Ref {
 	p := map[string]any{"problem": "beta", "task": "bt2", "handin": "bh2", "approved": true, "by": by}
 	for k, v := range props {
-		p[k] = v
+		if p[k] = v; v == nil {
+			delete(p, k)
+		}
 	}
 	return doc("ReleaseApproval", "ap", p)
+}
+
+// back is one that the checker writes when the main branch took a release back.
+func back(props map[string]any) rules.Ref {
+	p := map[string]any{"approved": false, "by": nil, "commit": "c0ffee"}
+	maps.Copy(p, props)
+	return approval("", p)
 }
 
 func TestApprovals(t *testing.T) {
@@ -1542,6 +1551,21 @@ func TestApprovals(t *testing.T) {
 		{"nor a house agent", houseAgent("house", 1), create(yes), false},
 		{"nor the desk", desk, create(yes), false},
 		{"nor the checker", checker, create(yes), false},
+		{"but the checker says when main took the release back", checker, create(back(nil)), true},
+		{"which approves nothing", checker, create(back(map[string]any{"approved": true})), false},
+		{"names the commit", checker, create(back(map[string]any{"commit": ""})), false},
+		{"which has to be there", checker, create(approval("olivia", map[string]any{"approved": false, "by": nil})), false},
+		{"and is nobody's word", checker, create(back(map[string]any{"by": "olivia"})), false},
+		{"the desk doesn't say so", desk, create(back(nil)), false},
+		{"nor another service", other, create(back(nil)), false},
+		{"nor the owner", olivia, create(back(nil)), false},
+		{"nor the owner about their own word", olivia, create(back(map[string]any{"by": "olivia"})), false},
+		{"nor their agent", agentFor("cc", "olivia", append(allScopes, "desk", "problems:review")...), create(back(nil)), false},
+		{"it is of a hand-in that passed", checker, create(back(map[string]any{"handin": "bh2x"})), false},
+		{"for the same task", checker, create(back(map[string]any{"task": "bt1"})), false},
+		{"of the same problem", checker, create(back(map[string]any{"problem": "ab"})), false},
+		{"which has a branch", checker, create(back(map[string]any{"problem": "pub", "task": "pt1", "handin": "phi1"})), false},
+		{"also of what a release had taken", checker, create(back(map[string]any{"task": "bt3", "handin": "bh3"})), true},
 		{"what hasn't passed waits for the checker", olivia, create(approval("olivia", map[string]any{"handin": "bh2x"})), false},
 		{"a made-up hand-in does not count", olivia, create(approval("olivia", map[string]any{"handin": "nope"})), false},
 		{"it names the hand-in's task", olivia, create(approval("olivia", map[string]any{"task": "bt1"})), false},

@@ -16,7 +16,7 @@ import (
 )
 
 // beta takes the next steps for the branch that a problem's finished work collects
-// on, and for the pull request that releases it.
+// on, and for its release: a pull request, or what the problem's owner approves.
 func (d *deskCLI) beta(args []string) error {
 	fs := flag.NewFlagSet("problems beta", flag.ContinueOnError)
 	fs.SetOutput(d.stderr)
@@ -34,6 +34,7 @@ func (d *deskCLI) beta(args []string) error {
 	fs.StringVar(&j.CI, "ci", "ci.yml", "the workflow that tests a commit")
 	fs.StringVar(&j.Page, "page", "", "the problem's release page")
 	fs.DurationVar(&j.Every, "every", 6*time.Hour, "how old the branch may get")
+	fs.BoolVar(&j.Releases, "releases", false, "take what the problem's owner approves to the main branch")
 	fs.BoolVar(&j.Dry, "dry-run", false, "push nothing and change nothing")
 	if err := parseNoArgs(fs, args); err != nil {
 		return err

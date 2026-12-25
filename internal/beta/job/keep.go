@@ -357,52 +357,84 @@ func (k *keeper) underway(l line, runs []run) bool {
 	return false
 }
 
+// trial is where the CI tests lines for the job: a branch of its own.
+type trial struct {
+	branch string
+	// runs are the CI's there so far, newest first, and also those that tell of the
+	// same commits.
+	runs, also []run
+	// what is the first changes of a line in a sentence, as the CI tests them there.
+	what func(on []entry) string
+}
+
+// of is what the CI says of a commit, and the run that says it.
+func (t trial) of(commit string) (run, result) { return of(slices.Concat(t.runs, t.also), commit) }
+
+// passed is how many of a line's first changes the CI passed on, and at how many more
+// it failed first, or 0.
+func (t trial) passed(l line) (good, bad int) {
+	for i := len(l.on); i > 0 && good == 0; i-- {
+		switch _, res := t.of(l.at(i)); res {
+		case green:
+			good = i
+		case red:
+			bad = i
+		}
+	}
+	return good, bad
+}
+
+// probe has the CI find out more about a line that it doesn't pass on as a whole, or
+// waits for that. It returns false when there is nothing left to find out: the CI passes
+// on the first good changes, and fails with the one after them.
+func (k *keeper) probe(ctx context.Context, t trial, l line, good, bad int) (bool, error) {
+	n := len(l.on)
+	for _, is := range []result{busy, again} {
+		for i := n; i >= good; i-- {
+			r, res := t.of(l.at(i))
+			if res != is {
+				continue
+			}
+			if is == busy {
+				k.wake = true
+				k.say("The CI is testing %s: %s", t.what(l.on[:i]), r.URL)
+				return true, nil
+			}
+			return true, k.retry(ctx, t, l, i, r)
+		}
+	}
+	switch {
+	case bad == 0:
+		return true, k.test(ctx, t, l, n)
+	case bad > good+1:
+		return true, k.test(ctx, t, l, good+(bad-good)/2)
+	}
+	return false, nil
+}
+
 // sift finds out how many of a line's changes the CI passes, puts those on the branch
 // and has it test more. If it fails, a change breaks it. The job looks for that one
 // between the last commit that passed and the first that didn't, by testing the one
 // halfway, and goes on without it.
 func (k *keeper) sift(ctx context.Context, l line, w want, runs []run) error {
+	t := trial{branch: nextOf(k.branch), runs: runs, what: k.with}
 	for {
-		good, bad, n := 0, 0, len(l.on)
-		for i := n; i > 0 && good == 0; i-- {
-			switch _, res := of(runs, l.at(i)); res {
-			case green:
-				good = i
-			case red:
-				bad = i
-			}
-		}
-		if err := k.advance(ctx, l, good); err != nil || good == n {
+		good, bad := t.passed(l)
+		if err := k.advance(ctx, l, good); err != nil || good == len(l.on) {
 			return err
 		}
-		for _, is := range []result{busy, again} {
-			for i := n; i >= good; i-- {
-				r, res := of(runs, l.at(i))
-				if res != is {
-					continue
-				}
-				if is == busy {
-					k.wake = true
-					k.say("The CI is testing %s: %s", k.with(l.on[:i]), r.URL)
-					return nil
-				}
-				return k.retry(ctx, nextOf(k.branch), l.at(i), runs, r, k.with(l.on[:i]))
-			}
+		if more, err := k.probe(ctx, t, l, good, bad); err != nil || more {
+			return err
 		}
-		switch {
-		case bad == 0:
-			return k.test(ctx, l, n, runs)
-		case bad > good+1:
-			return k.test(ctx, l, good+(bad-good)/2, runs)
-		case good == 0:
+		if good == 0 {
 			// The main branch's commit has passed its own run of the CI, but that may
 			// have tested less, or been lucky.
-			if _, res := of(runs, l.into); res != green {
-				return k.test(ctx, l, 0, runs)
+			if _, res := t.of(l.into); res != green {
+				return k.test(ctx, t, l, 0)
 			}
 		}
 		e := l.on[bad-1]
-		r, _ := of(runs, l.at(bad))
+		r, _ := t.of(l.at(bad))
 		broke, err := k.gh.failed(ctx, r)
 		if err != nil {
 			return err
@@ -441,7 +473,8 @@ func (k *keeper) advance(ctx context.Context, l line, n int) error {
 	return k.promote(ctx, l.first(n))
 }
 
-// promote gives the branch a line that the CI passed.
+// promote gives the branch a line that the CI passed, or has it say what is new about
+// the one that it has.
 func (k *keeper) promote(ctx context.Context, l line) error {
 	was := k.tip
 	commit, err := k.put(ctx, k.Problem, was, l, k.now())
@@ -454,22 +487,26 @@ func (k *keeper) promote(ctx context.Context, l line) error {
 	if k.tip, err = k.builder.tip(ctx, k.Problem, commit); err != nil {
 		return err
 	}
-	k.wake = true // what waited for this may go on now
-	k.say("%s has %s, on %s of %s.", k.branch, firstOf(names(l.on), "no change yet"), short(l.into), k.main)
+	if !was.has(l.into, l.on) {
+		k.wake = true // what waited for this may go on now
+		k.say("%s has %s, on %s of %s.", k.branch, firstOf(names(l.on), "no change yet"), short(l.into), k.main)
+	}
 	for _, o := range l.out {
 		if was.state == nil || !sameOut(was.state.Out, []beta.Out{o.Out}) {
+			k.wake = true
 			k.say("Left out %s: %s", o.Task, o.Why)
 		}
 	}
 	return nil
 }
 
-// retry has the CI try a run on a commit again that failed once, or start a new one if
-// GitHub doesn't let it.
-func (k *keeper) retry(ctx context.Context, branch, commit string, runs []run, r run, what string) error {
+// retry has the CI try again on a line's first n changes, on which a run failed once, or
+// start a new one if GitHub doesn't let it.
+func (k *keeper) retry(ctx context.Context, t trial, l line, n int, r run) error {
+	what := t.what(l.on[:n])
 	if err := k.gh.retry(ctx, r); err != nil {
 		k.say("The CI failed once on %s, and GitHub doesn't run that again: %v", what, err)
-		return k.ask(ctx, branch, commit, runs, what)
+		return k.test(ctx, t, l, n)
 	}
 	k.wake = true
 	k.say("The CI failed once on %s, and tries again: %s", what, r.URL)
@@ -480,16 +517,11 @@ func (k *keeper) retry(ctx context.Context, branch, commit string, runs []run, r
 // someone cancels it, before a person has to look.
 const tries = 3
 
-// test has the CI test the first changes of a line.
-func (k *keeper) test(ctx context.Context, l line, n int, runs []run) error {
-	return k.ask(ctx, nextOf(k.branch), l.at(n), runs, k.with(l.on[:n]))
-}
-
-// ask has the CI test a commit on one of the job's branches, whose runs so far are
-// these. what is that commit in a sentence.
-func (k *keeper) ask(ctx context.Context, branch, commit string, runs []run, what string) error {
+// test has the CI test the first n changes of a line.
+func (k *keeper) test(ctx context.Context, t trial, l line, n int) error {
+	branch, commit, what := t.branch, l.at(n), t.what(l.on[:n])
 	had, cut := 0, 0
-	for _, r := range runs {
+	for _, r := range t.runs {
 		switch {
 		case r.Head == commit:
 			had++

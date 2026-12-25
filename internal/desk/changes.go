@@ -59,6 +59,9 @@ type BranchChange struct {
 	// the tasks whose changes it doesn't merge without.
 	Head  string   `json:"head"`
 	Needs []string `json:"needs,omitempty"`
+	// Held says why the job in the repository can't take it to the main branch yet,
+	// though the problem's owner approved it.
+	Held string `json:"held,omitempty"`
 }
 
 // of is the hand-in of a task that is on the branch.
@@ -235,9 +238,15 @@ type Change struct {
 	View string `json:"view"`
 	// Approved is the yes of the problem's owner to a release with it, and Waits
 	// the tasks whose changes it doesn't merge without and that don't go out: they
-	// aren't approved, or wait for one that isn't.
+	// aren't approved, or wait for one that isn't. Held says why an approved one
+	// doesn't go out though it waits for none of these, such as that the
+	// repository's checks fail on what is approved without the rest.
 	Approved *Approved `json:"approved,omitempty"`
 	Waits    []string  `json:"waits,omitempty"`
+	Held     string    `json:"held,omitempty"`
+	// TakenBack is how the main branch took a release back that had brought it along
+	// with others. It takes a new approval to get there again.
+	TakenBack *TakenBack `json:"takenBack,omitempty"`
 }
 
 // Demo is what a locked test that shows a change printed without it and with it.
@@ -322,7 +331,8 @@ func passedCommits(verdict string) (base, head string) {
 // change is what a person needs to decide about a task's hand-in that passed.
 func (b *board) change(ts TaskStatus) Change {
 	id, pull := lastSegment(ts.passing.Path), str(ts.passing.Data, "patch")
-	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id], Approved: b.approved[id]}
+	c := Change{Task: ts.Task, Title: ts.Title, Wants: ts.Wants, Area: ts.Area, Handin: id, Pull: pull, PassedAt: ts.verdict.at, Gap: ts.Gap, Readings: b.readings[id],
+		Approved: b.approved[id], TakenBack: b.takenBack[id]}
 	var body problems.Verdict
 	if json.Unmarshal([]byte(ts.verdict.body), &body) == nil {
 		c.Base, c.Head = body.Base, body.Head
@@ -350,8 +360,17 @@ func (b *board) change(ts TaskStatus) Change {
 	if on, ok := b.branch.of(ts.Task); ok && on.Handin == id {
 		c.OnBranch, c.Needs = true, on.Needs
 	}
-	c.View = c.view()
+	c.View, c.Held = c.view(), b.held(ts.Task, id)
 	return c
+}
+
+// held is why no release takes a hand-in yet that the problem's owner approved. What
+// the job in the repository said of an approval that they took back doesn't count.
+func (b *board) held(task, handin string) string {
+	if on, ok := b.branch.of(task); ok && on.Handin == handin && b.approved[handin] != nil {
+		return on.Held
+	}
+	return ""
 }
 
 // lastRelease is the newest release that brought any of the tasks' work. The
@@ -389,7 +408,7 @@ func (b *board) branchAttention(p problem, tasks []TaskStatus, now time.Time) []
 		wait := now.Sub(ts.at)
 		switch counts := ts.passing != nil; {
 		case counts && is && c.Handin == lastSegment(ts.passing.Path):
-			there = append(there, Change{Task: ts.Task, Needs: c.Needs, Approved: ts.Approved})
+			there = append(there, Change{Task: ts.Task, Needs: c.Needs, Approved: ts.Approved, Held: ts.Held})
 			if !releases || ts.Approved == nil {
 				on = append(on, ts.Task)
 			}
@@ -400,10 +419,16 @@ func (b *board) branchAttention(p problem, tasks []TaskStatus, now time.Time) []
 			late = append(late, fmt.Sprintf("the change on it for %s stopped counting more than %s ago", ts.Task, words(wait.Truncate(time.Hour))))
 		}
 	}
+	var held []Attention
 	if releases {
 		stay := waits(there)
 		for _, c := range there {
-			if c.Approved != nil && len(stay[c.Task]) == 0 && now.Sub(c.Approved.At) > BranchWithin {
+			switch {
+			case c.Approved == nil || len(stay[c.Task]) > 0:
+			case c.Held != "":
+				held = append(held, Attention{Reason: NeedsRelease, Detail: fmt.Sprintf("%s is approved, but doesn't go to the main branch yet. %s", c.Task, c.Held),
+					Fix: fmt.Sprintf("If it needs another change, approve that too. Or take your approval of it back: flyerbase desk approve -problem %s -take-back %s", p.id, c.Task)})
+			case now.Sub(c.Approved.At) > BranchWithin:
 				late = append(late, fmt.Sprintf("%s was approved %s ago and isn't on the main branch", c.Task, words(now.Sub(c.Approved.At).Truncate(time.Hour))))
 			}
 		}
@@ -420,6 +445,7 @@ func (b *board) branchAttention(p problem, tasks []TaskStatus, now time.Time) []
 		}
 		out = append(out, a)
 	}
+	out = append(out, held...)
 	if len(late) > 0 {
 		out = append(out, Attention{Reason: NeedsBranch,
 			Detail: fmt.Sprintf("The branch %s doesn't keep up: %s.", p.branch, strings.Join(late, ", and ")),
