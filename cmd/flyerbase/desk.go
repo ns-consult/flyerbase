@@ -70,7 +70,8 @@ Working tasks, through the desk's MCP tools:
   release    -task T -why REASON [-note TEXT] [-tokens N]: give the task back;
              REASON is spec_seems_wrong, needs_other_task, too_big,
              out_of_time or other, and unclear in place of spec_seems_wrong
-             if you had it to write its tests
+             if you had it to write its tests: TEXT then asks on the
+             problem's board what a person has to decide
   tasks      -problem P [-follow]: list a problem's tasks: each one's
              state, who holds it and what they're doing, its attempts and
              tokens, what waits for an agent that writes tests, what needs a
@@ -947,7 +948,11 @@ func (d *deskCLI) tool(name string, args []string) error {
 	case "release":
 		var o desk.ReleaseOut
 		if err = call(desk.ToolRelease, desk.ReleaseIn{Task: *task, Why: *why, Note: *note, Tokens: *tokens}, &o); err == nil && !*asJSON {
-			_, err = fmt.Fprintf(d.stdout, "Gave task %s back.\n", *task)
+			var asked string
+			if o.Question != "" {
+				asked = fmt.Sprintf(" Question %s on its problem's board asks what it means. The answer comes to you with a later command, and to whoever writes its tests.", printable(o.Question, false))
+			}
+			_, err = fmt.Fprintf(d.stdout, "Gave task %s back.%s\n", *task, asked)
 			return err
 		}
 		out = o

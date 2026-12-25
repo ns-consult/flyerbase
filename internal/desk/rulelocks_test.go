@@ -799,7 +799,7 @@ func TestTrackerLocks(t *testing.T) {
 	w.draft("a1", "two")
 	w.tries(codex, "two", "d", "e", "f")
 	w.checked("a1", "two", nil)
-	if err := w.desk.Release(t.Context(), alice, "a1", WhySpecSeemsWrong, "it contradicts itself", 0); err != nil {
+	if _, err := w.desk.Release(t.Context(), alice, "a1", WhySpecSeemsWrong, "it contradicts itself", 0); err != nil {
 		t.Fatal(err)
 	}
 	open("two")

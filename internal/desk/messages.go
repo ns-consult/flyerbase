@@ -112,13 +112,9 @@ func (d *Desk) handOver(ctx context.Context, c Caller, problemID string, docs []
 	)
 	for _, doc := range docs {
 		n := noteOf(doc)
-		m := Message{ID: n.ID, Problem: p.id, From: p.author(n, c.holder()), At: n.At, Task: n.Task, Text: n.Text, Question: n.Question, Answers: n.Answers}
-		if n.Answers != "" {
-			q, err := d.Data.Get(ctx, "notes/"+n.Answers)
-			if err != nil && status(err) != 404 {
-				return nil, err
-			}
-			m.Asked = str(q.Data, "text")
+		m, err := d.message(ctx, p, n, c.holder())
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, m)
 		at := d.now()
@@ -141,8 +137,22 @@ func (d *Desk) handOver(ctx context.Context, c Caller, problemID string, docs []
 	return out, nil
 }
 
-// author says in words who wrote a note, to the agent of holder's that it is
-// for.
+// message is a note as somebody who works for holder reads it, with the question
+// that it answers.
+func (d *Desk) message(ctx context.Context, p problem, n Note, holder string) (Message, error) {
+	m := Message{ID: n.ID, Problem: p.id, From: p.author(n, holder), At: n.At, Task: n.Task, Text: n.Text, Question: n.Question, Answers: n.Answers}
+	if n.Answers == "" {
+		return m, nil
+	}
+	q, err := d.Data.Get(ctx, "notes/"+n.Answers)
+	if err != nil && status(err) != 404 {
+		return Message{}, err
+	}
+	m.Asked = str(q.Data, "text")
+	return m, nil
+}
+
+// author says in words who wrote a note, to an agent of holder's.
 func (p problem) author(n Note, holder string) string {
 	name := clientOf(n.Agent)
 	switch {

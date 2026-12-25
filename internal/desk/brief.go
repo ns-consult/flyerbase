@@ -41,6 +41,9 @@ type Brief struct {
 	// Wants is what the task is for, in the words of whoever asked for it, if
 	// it was asked for before it had tests.
 	Wants string `json:"wants,omitempty"`
+	// Said is what was said about the task on the problem's board, the oldest
+	// first: the answers to questions about it, and what people wrote.
+	Said []Message `json:"said,omitempty"`
 	// Spec is the locked spec's document id, SpecHash its hash and
 	// LockedBy the person who locked it. Where the problem's rules did, that
 	// is empty, and LockedAfterAttacks says after how many attacks.
@@ -134,10 +137,11 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 		return Brief{}, fmt.Errorf("task %s is not part of problem %s", task, problemID)
 	}
 	b := Brief{Problem: problemID, Task: task, Title: str(t.Data, "title"), Wants: str(t.Data, "wants")}
-	if p, err := as.Get(ctx, "problems/"+problemID); err == nil {
-		b.ProblemTitle, b.Repository = str(p.Data, "title"), repositoryOf(p.Data)
+	p := problem{id: problemID}
+	if doc, err := as.Get(ctx, "problems/"+problemID); err == nil {
+		p, b.ProblemTitle, b.Repository = problemOf(problemID, doc.Data), str(doc.Data, "title"), repositoryOf(doc.Data)
 		// Until something is on it, the branch needn't exist.
-		on, err := d.onBranch(ctx, problemOf(problemID, p.Data))
+		on, err := d.onBranch(ctx, p)
 		if err != nil {
 			return Brief{}, err
 		}
@@ -198,7 +202,8 @@ func (d *Desk) Brief(ctx context.Context, as Client, problemID, task string) (Br
 	if b.rejected, err = d.rejections(ctx, task, b.SpecHash); err != nil {
 		return Brief{}, err
 	}
-	return b, nil
+	b.Said, err = d.saidOf(ctx, p, task)
+	return b, err
 }
 
 // knownFakes reads the fakes that a lock accepted from the card it names,
@@ -267,6 +272,7 @@ func (b Brief) text() string {
 	}
 	s := b.spec.Spec
 	line("Asked for", indent(b.Wants))
+	w.WriteString(saidText(b.Said))
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
 		w.WriteString("Done when:\n")

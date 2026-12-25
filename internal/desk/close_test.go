@@ -54,7 +54,7 @@ func TestClose(t *testing.T) {
 	}{
 		{"a heartbeat", func() error { _, err := w.desk.Heartbeat(ctx, theirs, "t1", "still at it", 900); return err }()},
 		{"a hand-in", func() error { _, err := w.desk.Held(ctx, theirs, "t1"); return err }()},
-		{"giving it back", w.desk.Release(ctx, theirs, "t1", WhyOther, "", 0)},
+		{"giving it back", func() error { _, err := w.desk.Release(ctx, theirs, "t1", WhyOther, "", 0); return err }()},
 	} {
 		if !errors.Is(do.err, ErrNotHolder) || !strings.HasSuffix(do.err.Error(), ": the owner of its problem closed task t1, so stop working on it") {
 			t.Errorf("%s after that: %v", do.what, do.err)

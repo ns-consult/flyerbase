@@ -212,20 +212,26 @@ func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (S
 	return d.say(ctx, p, n, asked)
 }
 
+// write is what puts a note on a problem's board. It gives the note its id.
+func (n *Note) write(problemID string) dataapi.BatchWrite {
+	n.ID = problemID + "-" + strconv.FormatInt(n.At.UnixNano(), 10)
+	data := map[string]any{"problem": problemID, "holder": n.Holder, "text": n.Text, "createdAt": stamp(n.At)}
+	for k, v := range map[string]string{"agent": n.Agent, "model": n.Model, "task": n.Task, "answers": n.Answers, "to": n.To} {
+		if v != "" {
+			data[k] = v
+		}
+	}
+	if n.Question {
+		data["question"], data["open"] = true, true
+	}
+	return dataapi.BatchWrite{Op: "create", Path: "notes/" + n.ID, Data: data}
+}
+
 // say writes a note, and with it that it answers a question that was open.
 func (d *Desk) say(ctx context.Context, p problem, n Note, asked *dataapi.Doc) (Said, error) {
 	for range tries {
-		n.ID = p.id + "-" + strconv.FormatInt(n.At.UnixNano(), 10)
-		path, data := "notes/"+n.ID, map[string]any{"problem": p.id, "holder": n.Holder, "text": n.Text, "createdAt": stamp(n.At)}
-		for k, v := range map[string]string{"agent": n.Agent, "model": n.Model, "task": n.Task, "answers": n.Answers, "to": n.To} {
-			if v != "" {
-				data[k] = v
-			}
-		}
-		if n.Question {
-			data["question"], data["open"] = true, true
-		}
-		writes := []dataapi.BatchWrite{{Op: "create", Path: path, Data: data}}
+		w := n.write(p.id)
+		path, writes := w.Path, []dataapi.BatchWrite{w}
 		if asked != nil {
 			w := answered(*asked, n.At, "")
 			if n.Agent != "" && noteOf(*asked).To == presenceID(p.id, n.Holder, n.Agent) && noteOf(*asked).Read.IsZero() {
@@ -452,10 +458,25 @@ func (b *board) asked(problemID, task string) []Attention {
 		if n.Task != task || !n.open() || n.Agent == "" || n.To != "" {
 			continue
 		}
-		out = append(out, Attention{Reason: NeedsReply, Detail: "An agent asks: " + inShort(n.Text), Note: n.ID,
-			Fix: fmt.Sprintf("Answer it on the problem's page, or with flyerbase desk say -problem %s -answers %s -text TEXT.", problemID, n.ID)})
+		out = append(out, Attention{Reason: NeedsReply, Detail: "An agent asks: " + inShort(n.Text), Note: n.ID, Fix: answerIt(problemID, n.ID)})
 	}
 	return out
+}
+
+// answerIt says how a person answers a question.
+func answerIt(problemID, question string) string {
+	return fmt.Sprintf("Answer it on the problem's page, or with flyerbase desk say -problem %s -answers %s -text TEXT.", problemID, question)
+}
+
+// note is one of the notes on the board, or an empty one if it isn't there any
+// more. Every question that is open is.
+func (b *board) note(id string) Note {
+	for _, n := range b.notes {
+		if n.ID == id {
+			return n
+		}
+	}
+	return Note{}
 }
 
 // inShort is a note's text on one line, cut to about what a line takes.

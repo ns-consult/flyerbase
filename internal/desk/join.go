@@ -236,7 +236,9 @@ from you:
 For a change, the reason is {whys}. Never fake a result to get out of a task:
 if the tests seem wrong, say so with spec_seems_wrong, and why. For tests that
 you were to write, it is {writer-whys}:
-with unclear, ask in the note what a person has to decide.
+with unclear, ask in the note what a person has to decide. That is a question
+on the board, and the task goes out to be written again, with the answer, once
+somebody has answered.
 
 6. Make a task's change
 

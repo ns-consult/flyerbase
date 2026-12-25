@@ -22,7 +22,7 @@ func (w *world) giveBack(c Caller, task, why, note string) {
 	if l.Task != task {
 		w.t.Fatalf("%s got %s, want %s", c, l.Task, task)
 	}
-	if err := w.desk.Release(context.Background(), c, task, why, note, 0); err != nil {
+	if _, err := w.desk.Release(context.Background(), c, task, why, note, 0); err != nil {
 		w.t.Fatal(err)
 	}
 	w.written("releases/" + l.attemptID())
@@ -95,7 +95,7 @@ func TestNextAfterGivingBack(t *testing.T) {
 	}
 	w.advance(4 * time.Minute)
 	w.done("t2")
-	if err := w.desk.Release(context.Background(), bob, "t3", WhyNeedsOtherTask, "it needs t2", 0); err != nil {
+	if _, err := w.desk.Release(context.Background(), bob, "t3", WhyNeedsOtherTask, "it needs t2", 0); err != nil {
 		t.Fatal(err)
 	}
 	w.written("releases/" + l.attemptID())
@@ -149,7 +149,7 @@ func TestNothingReady(t *testing.T) {
 		case "t3":
 			ended = "leases/t3"
 		default:
-			if err := w.desk.Release(context.Background(), alice, want, whys[want], "", 0); err != nil {
+			if _, err := w.desk.Release(context.Background(), alice, want, whys[want], "", 0); err != nil {
 				t.Fatal(err)
 			}
 		}

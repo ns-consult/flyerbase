@@ -368,7 +368,7 @@ func TestStatusTokens(t *testing.T) {
 		if _, err := w.desk.Heartbeat(ctx, cc, "t1", "", bad); err == nil || !strings.Contains(err.Error(), "tokens "+strconv.FormatInt(bad, 10)+": want 0 to") {
 			t.Errorf("heartbeat with %d: %v", bad, err)
 		}
-		if err := w.desk.Release(ctx, cc, "t1", WhyOther, "", bad); err == nil || !strings.Contains(err.Error(), "want 0 to") {
+		if _, err := w.desk.Release(ctx, cc, "t1", WhyOther, "", bad); err == nil || !strings.Contains(err.Error(), "want 0 to") {
 			t.Errorf("release with %d: %v", bad, err)
 		}
 		if err := w.desk.Finish(ctx, cc, "t1", "", bad); err == nil || !strings.Contains(err.Error(), "want 0 to") {
@@ -377,7 +377,7 @@ func TestStatusTokens(t *testing.T) {
 	}
 	// It gives the task back saying it spent less than its heartbeat did:
 	// the heartbeat's count stands.
-	if err := w.desk.Release(ctx, cc, "t1", WhyTooBig, "", 80); err != nil {
+	if _, err := w.desk.Release(ctx, cc, "t1", WhyTooBig, "", 80); err != nil {
 		t.Fatal(err)
 	}
 	spent := map[string][]int64{"t1": {100}} // task -> each attempt's tokens, oldest first
@@ -671,7 +671,7 @@ func TestStatusAttention(t *testing.T) {
 	w.write(olivia, update("problems/p1", map[string]any{"maxAttempts": 1}))
 	w.next(alice)
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail", 0); err != nil {
+	if _, err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail", 0); err != nil {
 		t.Fatal(err)
 	}
 	t1 := get("t1", func(ts TaskStatus) bool { return len(ts.Attention) == 2 })
@@ -716,7 +716,7 @@ func TestStatusAttention(t *testing.T) {
 		t.Fatalf("house got %s", l3.Task)
 	}
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if err := w.desk.Release(ctx, hc, "t3", WhySpecSeemsWrong, "", 0); err != nil {
+	if _, err := w.desk.Release(ctx, hc, "t3", WhySpecSeemsWrong, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	// t3's newer spec has a card that blocks locking, so it is no fix.

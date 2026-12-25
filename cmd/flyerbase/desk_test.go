@@ -162,7 +162,11 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolRelease}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ReleaseIn) (*mcp.CallToolResult, desk.ReleaseOut, error) {
 		w.record(req, desk.ToolRelease, in)
-		return nil, desk.ReleaseOut{Released: true}, nil
+		out := desk.ReleaseOut{Released: true}
+		if in.Why == desk.WhyUnclear {
+			out.Question = "pilot-1"
+		}
+		return nil, out, nil
 	})
 	// As the desk does, only a person signed in as themselves is offered
 	// desk_confirm, desk_reject, desk_close and desk_open.
@@ -571,8 +575,12 @@ func TestDeskTools(t *testing.T) {
 		w.lastCall().in != (desk.HandinIn{Task: "t1", PullRequest: pr, Tokens: 9000}) {
 		t.Fatalf("handin %q, %+v", out, w.lastCall())
 	}
-	if out := w.must("release", "-task", "t1", "-why", "too_big", "-note", "split it", "-tokens", "77"); !strings.Contains(out, "Gave task t1 back.") ||
+	if out := w.must("release", "-task", "t1", "-why", "too_big", "-note", "split it", "-tokens", "77"); out != "Gave task t1 back.\n" ||
 		w.lastCall().in != (desk.ReleaseIn{Task: "t1", Why: "too_big", Note: "split it", Tokens: 77}) {
+		t.Fatalf("release %q, %+v", out, w.lastCall())
+	}
+	if out := w.must("release", "-task", "t1", "-why", "unclear", "-note", "Which?"); w.lastCall().in != (desk.ReleaseIn{Task: "t1", Why: "unclear", Note: "Which?"}) ||
+		out != "Gave task t1 back. Question pilot-1 on its problem's board asks what it means. The answer comes to you with a later command, and to whoever writes its tests.\n" {
 		t.Fatalf("release %q, %+v", out, w.lastCall())
 	}
 

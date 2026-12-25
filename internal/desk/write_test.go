@@ -70,7 +70,7 @@ func (w *world) newVersion(o own, task, id string, tokens int64) (Published, err
 // returns has c give a task back. A second later, somebody else can have it.
 func (w *world) returns(c Caller, task, why, note string) {
 	w.t.Helper()
-	if err := w.desk.Release(context.Background(), c, task, why, note, 0); err != nil {
+	if _, err := w.desk.Release(context.Background(), c, task, why, note, 0); err != nil {
 		w.t.Fatalf("%s gives %s back: %v", c, task, err)
 	}
 	w.advance(time.Second)
@@ -245,8 +245,9 @@ func (w *world) ruled(task, spec string) {
 
 // Whoever writes a task's tests gives it back with reasons of their own. What
 // they say about the task holds for everyone until there is another version of
-// its tests: a person has to say what is meant, or to split it, and one that
-// needs another task first comes back once some task has merged.
+// its tests: a person has to split it, and one that needs another task first
+// comes back once some task has merged. For one that is unclear, see
+// TestWriterAsks.
 func TestWriterGivesBack(t *testing.T) {
 	w := itemWorld(t)
 	ctx := context.Background()
@@ -264,22 +265,16 @@ func TestWriterGivesBack(t *testing.T) {
 		}
 	}
 	w.toWrite(claude, "a0")
-	if err := w.desk.Release(ctx, claude, "a0", WhySpecSeemsWrong, "", 0); err == nil ||
+	if _, err := w.desk.Release(ctx, claude, "a0", WhySpecSeemsWrong, "", 0); err == nil ||
 		err.Error() != `why "spec_seems_wrong": want one of unclear, needs_other_task, too_big, out_of_time, other` {
 		t.Fatalf("they give it back since its tests are wrong: %v", err)
 	}
 	w.returns(claude, "a0", WhyOther, "")
 	w.toWrite(claude, "a0") // who gave it back may go on
 
-	w.returns(claude, "a0", WhyUnclear, "Is 0 a number?")
-	needs("unclear", "a0", NeedsAnswer, "Whoever was to write its tests can't tell what it asks for: Is 0 a number?",
-		"Take it off the board with flyerbase desk close -problem auto -task a0, and add it again in clearer words.")
-	w.noItem(helper, "of its open tasks, 1 needs a person")
-
-	// A version answers that. Somebody publishes one who doesn't have the task.
-	p, err := w.newVersion(oliviasGemini, "a0", "one", 0)
-	if err != nil || p.Released {
-		t.Fatalf("published %+v, %v", p, err)
+	p, err := w.newVersion(oliviasGemini, "a0", "one", 0) // who doesn't have the task
+	if err != nil {
+		t.Fatal(err)
 	}
 	needs("with a version", "a0", "", "", "")
 	w.ruled("a0", p.Spec)
@@ -308,7 +303,7 @@ func TestWriterGivesBack(t *testing.T) {
 	if l, err := w.desk.Next(ctx, alice, "p1"); err != nil || l.Task != "t1" {
 		t.Fatalf("alice gets %+v, %v", l, err)
 	}
-	if err := w.desk.Release(ctx, alice, "t1", WhyUnclear, "", 0); err == nil ||
+	if _, err := w.desk.Release(ctx, alice, "t1", WhyUnclear, "", 0); err == nil ||
 		err.Error() != `why "unclear": want one of spec_seems_wrong, needs_other_task, too_big, out_of_time, other` {
 		t.Fatalf("alice gives t1 back as unclear: %v", err)
 	}
@@ -316,12 +311,12 @@ func TestWriterGivesBack(t *testing.T) {
 
 // Tests for a task that had no title and words of a person's are changed by
 // another version, and not by adding the task again.
-func TestWriterCantTell(t *testing.T) {
+func TestWriterSplits(t *testing.T) {
 	w := itemWorld(t)
 	w.closed("a0", "a2")
 	w.toWrite(oliviasClaude.caller(), "a1")
-	w.returns(oliviasClaude.caller(), "a1", WhyUnclear, "")
-	if ts, _ := w.auto("a1"); reasons(ts) != NeedsAnswer || ts.Attention[0].Fix != "Publish a version of its tests that says what it should." {
+	w.returns(oliviasClaude.caller(), "a1", WhyTooBig, "")
+	if ts, _ := w.auto("a1"); reasons(ts) != NeedsSplit || ts.Attention[0].Fix != "Publish a version of its tests that says what it should." {
 		t.Fatalf("a1 needs %s", mustJSON(t, ts.Attention))
 	}
 }

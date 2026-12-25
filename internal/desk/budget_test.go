@@ -62,7 +62,7 @@ func TestBudget(t *testing.T) {
 
 	// Alice's agent gives its task back, and Bob's heartbeat takes the
 	// rest. The desk hands out nothing more, to anyone.
-	if err := w.desk.Release(ctx, cc, la.Task, WhyTooBig, "", 700); err != nil {
+	if _, err := w.desk.Release(ctx, cc, la.Task, WhyTooBig, "", 700); err != nil {
 		t.Fatal(err)
 	}
 	heartbeat(bob, lb.Task, 300)
