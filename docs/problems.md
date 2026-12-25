@@ -2833,7 +2833,9 @@ included on a public one:
 - A forecast strip: tokens spent so far, tasks left, and once three tasks
   are done, when the rest are likely done and the tokens they'd likely take,
   each as a range from the feed's `forecast`. With too few tasks for one ever
-  to come, it says so. With a token budget, a bar
+  to come, it says so. Work that ended without a word on what it took
+  (`untold`) is named beside the tokens, which are then "at least" that many,
+  or "None counted". With a token budget, a bar
   shows what is spent, the forecast's range on top of it and the budget's
   end, and **Needs a person** opens with the problem's own `budget-low` or
   `budget-spent` item and its fix.

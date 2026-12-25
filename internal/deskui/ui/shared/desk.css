@@ -32,7 +32,7 @@ select { font: inherit; padding: 6px 9px; border-radius: 7px; border: 1px solid 
 .card.done { border-color: var(--ok); background: #f6fef9; }
 .cardhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
 .stats { display: flex; gap: 10px; flex-wrap: wrap; }
-.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; display: flex; gap: 8px; align-items: center; }
+.stat { text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; display: flex; gap: 8px; align-items: center; }
 .stat b { font-size: 18px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .d-ready { background: var(--ok); } .d-read-first { background: var(--bad); } .d-gap { background: var(--accent); } .d-blocked { background: #f79009; } .d-unchecked { background: #98a2b3; }
