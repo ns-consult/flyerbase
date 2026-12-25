@@ -200,7 +200,7 @@ func TestWorkNextOverBudget(t *testing.T) {
 	w.write(olivia, update("problems/auto", map[string]any{"budget": 1000}))
 	c := bobsHelper.caller()
 	w.toWrite(c, "a2")
-	if err := w.desk.Release(context.Background(), c, "a2", WhyOutOfTime, "", 1000); err != nil {
+	if _, err := w.desk.Release(context.Background(), c, "a2", WhyOutOfTime, "", 1000); err != nil {
 		t.Fatal(err)
 	}
 	w.advance(time.Second)

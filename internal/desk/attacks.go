@@ -49,9 +49,12 @@ type Review struct {
 	TaskTitle string `json:"taskTitle,omitempty"`
 	// Wants is what the task is for, in the words of whoever asked for it, if
 	// it was asked for before it had tests.
-	Wants    string `json:"wants,omitempty"`
-	Spec     string `json:"spec"`
-	SpecHash string `json:"specHash"`
+	Wants string `json:"wants,omitempty"`
+	// Said is what was said about the task on the problem's board, as in the
+	// brief of whoever makes its change.
+	Said     []Message `json:"said,omitempty"`
+	Spec     string    `json:"spec"`
+	SpecHash string    `json:"specHash"`
 	// Writer and Agent are the person who wrote the spec, or whose agent
 	// did, and the agent that drafted it; WriterModel is that agent's
 	// model. WriterFamily and Family are the model families of the
@@ -207,6 +210,9 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 		r.Files[f.Source] = content
 	}
 	if r.Earlier, err = b.toCatch(b.before(listed), readingAs(ctx, as)); err != nil {
+		return Review{}, err
+	}
+	if r.Said, err = d.saidOf(ctx, problem{id: r.Problem, owner: b.owner}, task); err != nil {
 		return Review{}, err
 	}
 	if b.branch != nil {
@@ -467,6 +473,7 @@ func (r Review) Render() string {
 	}
 	s := r.spec.Spec
 	line("Asked for", indent(r.Wants))
+	w.WriteString(saidText(r.Said))
 	line("Objective", s.Brief.Objective)
 	if len(s.Brief.DoneWhen) > 0 {
 		w.WriteString("Done when:\n")

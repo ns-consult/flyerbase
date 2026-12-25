@@ -72,7 +72,7 @@ const (
 	// could still merge.
 	NeedsOtherTask = "needs-other-task"
 	// NeedsAnswer: whoever was to write its tests can't tell what the task asks
-	// for.
+	// for. They asked, and nobody has answered yet.
 	NeedsAnswer = "unclear"
 	// NeedsMerge: a hand-in on its locked spec passed the checker, and its
 	// pull request hasn't merged yet.
@@ -290,6 +290,9 @@ type Attempt struct {
 	Outcome string `json:"outcome"`
 	Why     string `json:"why,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// Question is the note on the board that asks what the task means, if the
+	// holder gave it back as unclear.
+	Question string `json:"question,omitempty"`
 	// Tokens is what the attempt spent, by its holder's own count.
 	Tokens int64 `json:"tokens,omitempty"`
 	// Handin is the hand-in's document id and Patch its pull request.
@@ -436,14 +439,15 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		return nil, nil, err
 	}
 	b.attackers, b.writers = attackers(there, now), p.awaiting(there, now)
-	if b.notes, err = d.notes(ctx, p.id); err != nil {
-		return nil, nil, err
-	}
 	var docs [2][]dataapi.Doc
 	for i, collection := range []string{"leases", "releases"} {
 		if docs[i], err = d.byProblem(ctx, collection, p.id); err != nil {
 			return nil, nil, err
 		}
+	}
+	// After the releases, so that every question that one of those asks is there.
+	if b.notes, err = d.notes(ctx, p.id); err != nil {
+		return nil, nil, err
 	}
 	handins, verdicts, err := d.handins(ctx, p.id)
 	if err != nil {
@@ -525,7 +529,11 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 			}
 		}
 		if ts.State != StateClosed { // what an agent wants to know about that can wait
-			ts.Attention = append(ts.Attention, b.asked(p.id, id)...)
+			for _, q := range b.asked(p.id, id) {
+				if !slices.ContainsFunc(ts.Attention, func(a Attention) bool { return a.Note == q.Note }) {
+					ts.Attention = append(ts.Attention, q)
+				}
+			}
 		}
 		ts.by, ts.at = ts.lastMove(p, t, spec, lock, releases[id], handins[id], verdicts)
 		out = append(out, ts)
@@ -913,7 +921,7 @@ func attempts(rs []Release, hs []dataapi.Doc, verdicts map[string]verdict, c Cal
 	var out []Attempt
 	for _, r := range rs {
 		a := Attempt{Holder: r.Holder, Agent: r.Agent, Model: r.Model, Seat: seatOf(r.Holder, r.Agent), SpecHash: r.SpecHash,
-			Started: r.StartedAt, Ended: r.At, Outcome: r.Reason, Why: r.Why, Note: r.Note, Tokens: r.Tokens}
+			Started: r.StartedAt, Ended: r.At, Outcome: r.Reason, Why: r.Why, Note: r.Note, Question: r.Question, Tokens: r.Tokens}
 		if h, ok := byID[r.id]; ok {
 			delete(byID, r.id)
 			a.handIn(r.id, h, verdicts[r.id], c)

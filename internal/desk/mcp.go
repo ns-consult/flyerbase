@@ -201,8 +201,8 @@ type HandinIn struct {
 // ReleaseIn gives a task back.
 type ReleaseIn struct {
 	Task   string `json:"task"`
-	Why    string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it), out_of_time or other (your other agents may take over). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one: a person reads your note) in place of spec_seems_wrong, and what you say holds for everyone"`
-	Note   string `json:"note,omitempty" jsonschema:"what the next one to take the task should know, or the person who has to decide something"`
+	Why    string `json:"why" jsonschema:"spec_seems_wrong (the tests are wrong or contradict each other: nobody gets the task until a new spec is locked), needs_other_task (you get it again once another task has merged), too_big (a person is asked to split it), out_of_time or other (your other agents may take over). If you had it to write its tests: unclear (it doesn't say enough to tell a right change from a wrong one) in place of spec_seems_wrong, and what you say holds for everyone"`
+	Note   string `json:"note,omitempty" jsonschema:"what the next one to take the task should know, or the person who has to decide something. With unclear it is your question, of at most 1000 characters: whoever reads the problem reads it, a person answers it on the board, and the task goes out again with the answer. If you asked with desk_say already and nobody has answered, leave it out, and that question stands"`
 	Tokens int64  `json:"tokens,omitempty" jsonschema:"the tokens you spent on this task, by your own count"`
 }
 
@@ -361,6 +361,8 @@ type HandinOut struct {
 // ReleaseOut is a task given back.
 type ReleaseOut struct {
 	Released bool `json:"released"`
+	// Question is what the caller asked with it, if the task was unclear.
+	Question string `json:"question,omitempty" jsonschema:"the id of your question on the problem's board, with unclear"`
 }
 
 func (s *Server) instructions(people bool) string {
@@ -463,10 +465,8 @@ func (s *Server) mcpServer(people bool) *mcp.Server {
 			if err != nil {
 				return nil, ReleaseOut{}, err
 			}
-			if err := s.Desk.Release(ctx, c, in.Task, in.Why, in.Note, in.Tokens); err != nil {
-				return nil, ReleaseOut{}, err
-			}
-			return nil, ReleaseOut{Released: true}, nil
+			question, err := s.Desk.Release(ctx, c, in.Task, in.Why, in.Note, in.Tokens)
+			return nil, ReleaseOut{Released: err == nil, Question: question}, err
 		})
 	addTool(s, srv, &mcp.Tool{Name: ToolLocks, Annotations: ro,
 		Description: "List a problem's lock queue: each open task whose newest spec waits for a person to lock it, with the checker's card on it. ready cards can be confirmed together, read-first ones after opening each test file, blocked ones need a new spec, unless wrong fixes that got past the tests are all that blocks them: acceptable lists those, and a person can lock by accepting each. Unchecked ones wait for a lock assistant's attack while attacks is left out, and then for the checker: checking says what it is on right now, and which run of how many. Where lockAfterAttacks is set, the problem's rules lock specs by themselves, after that many attacks at the latest, and rules says what they make of a card: lock, attack-again or rewrite, or is left out while somebody works on the task. yourLocks counts the specs your person has locked here, and those of them that let a wrong hand-in through."},
@@ -900,7 +900,7 @@ func (s *Server) giveItem(ctx context.Context, req *mcp.CallToolRequest, c Calle
 // takeBack gives a task back at once whose brief the desk couldn't give out,
 // rather than let it sit until the lease lapses, and says so.
 func (s *Server) takeBack(ctx context.Context, c Caller, l Lease, why string, err error) error {
-	if rerr := s.Desk.Release(ctx, c, l.Task, why, "the desk couldn't give out the brief: "+err.Error(), 0); rerr != nil {
+	if _, rerr := s.Desk.Release(ctx, c, l.Task, why, "the desk couldn't give out the brief: "+err.Error(), 0); rerr != nil {
 		return fmt.Errorf("task %s: %w; giving it back failed too: %w", l.Task, err, rerr)
 	}
 	return fmt.Errorf("task %s: %w; it is back on the desk, so ask again", l.Task, err)

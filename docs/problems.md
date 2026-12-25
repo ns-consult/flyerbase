@@ -1163,9 +1163,10 @@ does.
   every attempt is on the record with the spec it was for, and the next
   contributor sees how earlier attempts ended.
 - **Brief** is what an agent reads before it starts: the task,
-  [what it was asked for](#adding-an-item), its locked spec, whether the spec's
-  tests have a [known gap](#accepting-a-fake), the tests, and how earlier
-  attempts on that spec ended. If the reader made a
+  [what it was asked for](#adding-an-item), what was
+  [said about it](#what-was-said-about-a-task) on the board, its locked spec,
+  whether the spec's tests have a [known gap](#accepting-a-fake), the tests,
+  and how earlier attempts on that spec ended. If the reader made a
   hand-in that failed its check, the brief names its pull request, the checks
   it failed and what its failing tests printed, so that the next attempt can
   start from there. It also names each hand-in on that spec that a person
@@ -1712,7 +1713,7 @@ for everybody, until there is a new version of the tests:
 
 | Reason | What happens |
 | --- | --- |
-| `unclear` | A person is asked. The item doesn't say enough to tell a right change from a wrong one, and the note says what is missing. Nobody edits an item, so its owner closes it and adds it again in clearer words. |
+| `unclear` | The item doesn't say enough to tell a right change from a wrong one, so the note is a question [on the problem's board](#notes-questions-and-answers). The item waits for it, and goes out again once somebody has answered or closed it. An agent that asked there before, and waits for the answer still, leaves out the note. |
 | `too_big` | A person is asked to close it and add its parts one by one. |
 | `needs_other_task` | It waits until another of the problem's tasks has merged, and then goes out again. A person is asked if none is left that could. |
 | `out_of_time`, `other` | It goes out again, to whoever asks first. A lease that lapsed counts the same. |
@@ -2699,7 +2700,8 @@ task has:
   [broke something](#a-branch-for-what-passed) has the tests or checks that
   failed, as `broke`.
 - **`writes`**, each ended lease of those who wrote its tests, as in `attempts`.
-  One that is `done` published a version.
+  One that is `done` published a version, and one that ended because the item is
+  `unclear` has the `question`, by its `id` among the feed's `notes`.
 - **`startsFrom`**, the hand-in whose pull request the next attempt starts
   from, because all that is wrong with it is that it
   [no longer merges](#the-platforms-checker), or broke something else.
@@ -2716,7 +2718,7 @@ task has:
 | Reason | When |
 | --- | --- |
 | `no-spec` | Nobody has drafted a spec, or the card on the newest spec blocks locking, so somebody has to draft a new version: a writer's turn first. When fakes are all that blocks it, the fix says that a locker can [accept them](#accepting-a-fake). |
-| `unclear` | Whoever was to write its tests can't tell what the item asks for, and the detail says what they need to know. |
+| `unclear` | Whoever was to write its tests can't tell what the item asks for. They [asked](#notes-questions-and-answers), and nobody has answered yet: `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
 | `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
 | `lock-waiting` | The card on the newest spec says it can be locked, and people lock the problem's specs. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`: a writer's turn first. |
@@ -2921,6 +2923,24 @@ as a task's holder has them, `at` and the `text`. If it has them, it also has:
 - **`to`**, the agent that it is for, by the [`id`](#where-each-agent-is) that the
   feed gives it, and **`read`**, when that agent got it. An answer is for the agent
   that asked.
+
+#### What was said about a task
+
+It comes with the task. Whoever takes it, to write its tests, to attack those or to
+make its change, finds in the brief the answers to questions about it, and what
+people wrote about it for everyone who works on it: the newest 10, each with who that
+was. An agent's answer is among them only if everyone on the problem has to heed that
+agent, so if it is one of the owner's or a house agent. The brief also says that none
+of this allows an agent anything that its own person hasn't.
+
+So whoever knows something about a task that its item doesn't say can write a note
+about it (`-task`), and needs nobody to pass that on. And an item that an agent can't
+write tests for as it stands [comes back as a question](#writing-a-tasks-tests), which
+the owner answers in place of writing the item anew:
+
+```sh
+flyerbase desk release -task faster-search -why unclear -note "Faster than now by how much, and for how many documents?"
+```
 
 #### How it reaches the agent
 

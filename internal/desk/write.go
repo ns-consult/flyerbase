@@ -26,7 +26,8 @@ import (
 const ForTests = "tests"
 
 // WhyUnclear is why a writer gives a task back that doesn't say what it asks
-// for. A person has to, so nobody else gets it.
+// for. They ask on the board what a person has to decide, and nobody gets the
+// task until somebody has answered.
 const WhyUnclear = "unclear"
 
 // WriterWhys are the reasons Release takes from someone who writes a task's
@@ -324,7 +325,7 @@ func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []R
 		since = latest(since, a.since)
 	}
 	if n := len(writes); n > 0 {
-		since = latest(since, writes[n-1].logged)
+		since = latest(since, latest(writes[n-1].logged, b.note(writes[n-1].Question).Answered))
 	}
 	for _, r := range tries {
 		if r.SpecHash == ts.SpecHash && r.Why == WhySpecSeemsWrong {
@@ -350,20 +351,17 @@ func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem) ([]Att
 	// What the last writer said holds until there is another version.
 	if n := len(writes); n > 0 && (!drafted || writes[n-1].logged.After(bornAt(newest))) {
 		last := writes[n-1]
-		// Nobody changes what an item asks for, since somebody may work by it.
-		again := func(as string) string {
-			if ts.Wants == "" {
-				return "Publish a version of its tests that says what it should."
-			}
-			return fmt.Sprintf("Take it off the board with flyerbase desk close -problem %s -task %s, and add %s.", p.id, ts.Task, as)
-		}
-		switch {
-		case last.Why == WhyUnclear:
-			return []Attention{{Reason: NeedsAnswer, Detail: "Whoever was to write its tests can't tell what it asks for" + last.note(),
-				Fix: again("it again in clearer words")}}, true
+		switch asked := b.note(last.Question); {
+		case asked.open():
+			return []Attention{{Reason: NeedsAnswer, Detail: "Whoever was to write its tests asks: " + inShort(asked.Text), Note: asked.ID,
+				Fix: answerIt(p.id, asked.ID) + " Its tests go out to be written again then, with the answer."}}, true
 		case last.Why == WhyTooBig:
-			return []Attention{{Reason: NeedsSplit, Detail: "Whoever was to write its tests finds it too big for one task" + last.note(),
-				Fix: again("its parts one by one")}}, true
+			// Nobody changes what an item asks for, since somebody may work by it.
+			fix := "Publish a version of its tests that says what it should."
+			if ts.Wants != "" {
+				fix = fmt.Sprintf("Take it off the board with flyerbase desk close -problem %s -task %s, and add its parts one by one.", p.id, ts.Task)
+			}
+			return []Attention{{Reason: NeedsSplit, Detail: "Whoever was to write its tests finds it too big for one task" + last.note(), Fix: fix}}, true
 		case last.Why == WhyNeedsOtherTask && last.withheld(lastMerged(maps.Values(b.tasks))):
 			if b.othersLeft(ts.Task) { // the next merge brings this one back
 				return nil, true

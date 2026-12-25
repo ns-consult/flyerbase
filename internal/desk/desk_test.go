@@ -273,13 +273,13 @@ func TestNextHeartbeatRelease(t *testing.T) {
 	if _, err := w.desk.Heartbeat(ctx, bob, "t1", "", 0); !errors.Is(err, ErrNotHolder) {
 		t.Fatalf("bob's heartbeat on alice's task: %v", err)
 	}
-	if err := w.desk.Release(ctx, bob, "t1", WhyTooBig, "", 0); !errors.Is(err, ErrNotHolder) {
+	if _, err := w.desk.Release(ctx, bob, "t1", WhyTooBig, "", 0); !errors.Is(err, ErrNotHolder) {
 		t.Fatalf("bob released alice's task: %v", err)
 	}
-	if err := w.desk.Release(ctx, alice, "t1", "bored", "", 0); err == nil || !strings.Contains(err.Error(), "spec_seems_wrong") {
+	if _, err := w.desk.Release(ctx, alice, "t1", "bored", "", 0); err == nil || !strings.Contains(err.Error(), "spec_seems_wrong") {
 		t.Fatalf("a made-up reason: %v", err)
 	}
-	if err := w.desk.Release(ctx, alice, "t1", WhyOutOfTime, "ran out of plan", 0); err != nil {
+	if _, err := w.desk.Release(ctx, alice, "t1", WhyOutOfTime, "ran out of plan", 0); err != nil {
 		t.Fatal(err)
 	}
 	rs := w.waitFor(w.desk.Data, "releases", "task", "t1", 1)
@@ -427,7 +427,7 @@ func TestFewestAttemptsFirst(t *testing.T) {
 	w.lock("p1", "t2", "s-t2", specBody("p1", "t2"), 0)
 	w.next(alice) // t1, the oldest
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if err := w.desk.Release(ctx, alice, "t1", WhyTooBig, "", 0); err != nil {
+	if _, err := w.desk.Release(ctx, alice, "t1", WhyTooBig, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	w.waitFor(w.desk.Data, "releases", "task", "t1", 1)
@@ -444,7 +444,7 @@ func TestSpecSeemsWrong(t *testing.T) {
 	ctx := context.Background()
 	w.next(alice) // t1
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
-	if err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail", 0); err != nil {
+	if _, err := w.desk.Release(ctx, alice, "t1", WhySpecSeemsWrong, "TestDouble can't fail", 0); err != nil {
 		t.Fatal(err)
 	}
 	w.waitFor(w.desk.Data, "releases", "task", "t1", 1)
@@ -808,7 +808,7 @@ func TestNextAfterRelease(t *testing.T) {
 
 	l := w.next(alice)
 	given := w.snapshot("leases/"+l.Task, l.version)
-	if err := w.desk.Release(ctx, alice, l.Task, WhyOther, "", 0); err != nil {
+	if _, err := w.desk.Release(ctx, alice, l.Task, WhyOther, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	lag.ghosts["leases"] = given
@@ -878,7 +878,7 @@ func TestNextCountsAttemptsPerTask(t *testing.T) {
 	if l.Task != "t1" || l.SpecHash != sum(copied) {
 		t.Fatalf("alice got %+v", l)
 	}
-	if err := w.desk.Release(context.Background(), alice, "t1", WhyTooBig, "", 0); err != nil {
+	if _, err := w.desk.Release(context.Background(), alice, "t1", WhyTooBig, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	w.waitFor(w.desk.Data, "releases", "problem", "p1", 1)

@@ -26,6 +26,9 @@ type WriterBrief struct {
 	// Wants is what the task is for, in the words of whoever asked for it. One
 	// that was published with its tests has none.
 	Wants string `json:"wants,omitempty"`
+	// Said is what was said about the task on the problem's board, as in the
+	// brief of whoever makes its change.
+	Said []Message `json:"said,omitempty"`
 	// Needs says why it needs tests, or another version of them.
 	Needs []string `json:"needs,omitempty"`
 	// LockAfterAttacks is set where the problem's rules lock its tests: after
@@ -91,6 +94,9 @@ func (d *Desk) WriterBrief(ctx context.Context, as Client, problemID, task strin
 	}
 	all, err := d.graveyard(ctx, task)
 	if err != nil {
+		return WriterBrief{}, err
+	}
+	if out.Said, err = d.saidOf(ctx, p, task); err != nil {
 		return WriterBrief{}, err
 	}
 	locked := b.lastLock(task)
@@ -164,6 +170,7 @@ func (b WriterBrief) Render() string {
 		line("Branch", b.Branch+". Write the tests against its newest commit: it has what passed on this problem so far, ahead of the main branch")
 	}
 	line("Asked for", indent(b.Wants))
+	w.WriteString(saidText(b.Said))
 	why := "Why it needs tests"
 	if b.Spec != "" {
 		why = "Why it needs another version of its tests"
@@ -251,4 +258,4 @@ const WriteThen = `You write the tests that decide when this task is done. An ag
 4. Put the tests' hashes into the spec file with flyerbase problems pin -spec DIR/task.yaml, and again whenever you change one. flyerbase problems spec-check -spec DIR/task.yaml, with -fake WRONG.diff for each wrong fix in the brief, has to say that the spec can be locked. Then make a right change yourself in a checkout of its own, to try the tests with, and keep it to yourself: don't push it, publish it or describe it to anyone. flyerbase problems check -spec DIR/task.yaml -patch RIGHT.diff has to pass, and flyerbase problems weak-spots -spec DIR/task.yaml -fix RIGHT.diff -mistakes lists what your tests leave open.
 5. While you work, call desk_heartbeat every minute or two with a few words on what you are doing and the tokens you have spent so far.
 6. Publish with desk_publish: the spec file, its test files and the tokens you spent. That ends your lease. If an attack gets something past the tests, the task comes back for another version.
-7. If you can't write them, call desk_release with why, and a note. unclear: the task doesn't say enough to tell a right change from a wrong one, so ask in the note what a person has to decide. needs_other_task: another task has to be merged first. too_big: it is several tasks, so name them in the note. out_of_time or other: somebody else can go on from your note.`
+7. If you can't write them, call desk_release with why, and a note. unclear: the task doesn't say enough to tell a right change from a wrong one, so ask in the note what a person has to decide. They answer that on the problem's board, and the task goes out again with the answer. needs_other_task: another task has to be merged first. too_big: it is several tasks, so name them in the note. out_of_time or other: somebody else can go on from your note.`

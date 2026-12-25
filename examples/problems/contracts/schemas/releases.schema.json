@@ -56,6 +56,10 @@
     "note": {
       "type": "string"
     },
+    "question": {
+      "description": "The note that asks what the task means, if the holder gave it back as unclear.",
+      "type": "string"
+    },
     "tokens": {
       "type": "integer",
       "minimum": 0,

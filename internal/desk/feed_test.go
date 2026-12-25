@@ -130,7 +130,7 @@ func TestTrack(t *testing.T) {
 		t.Fatal(err)
 	}
 	stays("a heartbeat")
-	if err := w.desk.Release(ctx, cc, "t1", WhyOutOfTime, "", 0); err != nil {
+	if _, err := w.desk.Release(ctx, cc, "t1", WhyOutOfTime, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	moved("it gives t1 back", "t1", FeedTask{State: StateOpen, From: StateLeased, By: byAlices, At: w.logged("releases/" + l.attemptID())})
@@ -336,7 +336,7 @@ func TestTrackTwoAtOnce(t *testing.T) {
 	}
 
 	// t1 goes back on the desk, and meanwhile bob takes t3.
-	if err := w.desk.Release(ctx, alice, "t1", WhyTooBig, "", 0); err != nil {
+	if _, err := w.desk.Release(ctx, alice, "t1", WhyTooBig, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	w.advance(time.Minute)
@@ -501,7 +501,7 @@ func TestMoved(t *testing.T) {
 	w.waitFor(w.desk.Data, "leases", "problem", "p1", 1)
 	did("the same one again", "", next(alice, "p1"))
 	did("a heartbeat", "", func() error { _, err := w.desk.Heartbeat(ctx, alice, "t1", "at it", 0); return err })
-	did("one given back", "p1", func() error { return w.desk.Release(ctx, alice, "t1", WhyTooBig, "", 0) })
+	did("one given back", "p1", func() error { _, err := w.desk.Release(ctx, alice, "t1", WhyTooBig, "", 0); return err })
 	did("another problem's", "pub", next(Caller{Person: "olivia"}, "pub"))
 	did("nothing left to hand out", "", func() error {
 		if _, err := w.desk.Next(ctx, houseCaller, "pub"); !errors.Is(err, ErrNoTask) {
@@ -638,10 +638,10 @@ func TestTracker(t *testing.T) {
 	shows("pub", "pt1", StateLeased, "olivia")
 
 	down.Store(`"path":"feeds/p1"`, true)
-	if err := d.Release(ctx, alice, "t1", WhyTooBig, "", 0); err != nil {
+	if _, err := d.Release(ctx, alice, "t1", WhyTooBig, "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Release(ctx, Caller{Person: "olivia"}, "pt1", WhyTooBig, "", 0); err != nil {
+	if _, err := d.Release(ctx, Caller{Person: "olivia"}, "pt1", WhyTooBig, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	shows("pub", "pt1", StateOpen, "olivia") // it carries on

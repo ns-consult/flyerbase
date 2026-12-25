@@ -241,6 +241,9 @@ type Release struct {
 	Reason   string `json:"reason"`
 	Why      string `json:"why,omitempty"`
 	Note     string `json:"note,omitempty"`
+	// Question is the note that asks what the task means, if its holder gave
+	// it back as unclear.
+	Question string `json:"question,omitempty"`
 	// Tokens is what the attempt spent, by its holder's own count: what it
 	// said when it ended, or at its last heartbeat if that was more.
 	Tokens int64 `json:"tokens,omitempty"`
@@ -257,7 +260,7 @@ func releaseOf(doc dataapi.Doc) Release {
 	m := doc.Data
 	r := Release{Task: str(m, "task"), Holder: str(m, "holder"), Agent: str(m, "agent"), Model: str(m, "model"),
 		For: str(m, "for"), SpecHash: str(m, "specHash"), Reason: str(m, "reason"), Why: str(m, "why"), Note: str(m, "note"),
-		Tokens: tokensOf(m, "tokens"), StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path),
+		Question: str(m, "question"), Tokens: tokensOf(m, "tokens"), StartedAt: timeOf(m, "startedAt"), At: timeOf(m, "createdAt"), id: lastSegment(doc.Path),
 		logged: bornAt(doc)}
 	if r.StartedAt.IsZero() {
 		r.StartedAt = claimedAt(r.id) // released before releases said when they began
@@ -931,30 +934,40 @@ func (d *Desk) onHeld(ctx context.Context, c Caller, task string, fn func(Lease)
 // release they watch for. Someone who writes the task's tests has reasons of
 // their own (WriterWhys).
 //
+// Someone who can't tell what the task asks for (unclear) says in the note what
+// a person has to decide. That is a question on the problem's board, and the
+// task waits for the answer. Release returns the question's id.
+//
 // tokens is what the attempt spent, by the caller's own count; the release
 // records it, or the count from the lease's last heartbeat if that was
 // more.
-func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string, tokens int64) error {
+func (d *Desk) Release(ctx context.Context, c Caller, task, why, note string, tokens int64) (question string, err error) {
 	if !slices.Contains(Whys, why) && !slices.Contains(WriterWhys, why) {
-		return wantWhy(why, Whys)
+		return "", wantWhy(why, Whys)
 	}
 	if err := checkTokens(tokens); err != nil {
-		return err
+		return "", err
 	}
-	return d.onHeld(ctx, c, task, func(l Lease) error {
+	err = d.onHeld(ctx, c, task, func(l Lease) (err error) {
 		whys := Whys
 		if l.For == ForTests {
 			whys = WriterWhys
 		}
-		if !slices.Contains(whys, why) {
+		switch {
+		case !slices.Contains(whys, why):
 			return wantWhy(why, whys)
+		case why == WhyUnclear:
+			question, err = d.endAsking(ctx, c, l, note, tokens)
+		default:
+			err = d.end(ctx, l, ReasonGaveUp, why, clip(note), tokens, d.now())
 		}
-		if err := d.end(ctx, l, ReasonGaveUp, why, clip(note), tokens, d.now()); err != nil {
+		if err != nil {
 			return err
 		}
 		d.Visited(ctx, c, l.Problem, Visit{Did: DidGiveBack, Task: l.Task})
 		return nil
 	})
+	return question, err
 }
 
 func wantWhy(why string, whys []string) error {
@@ -1058,25 +1071,30 @@ func (d *Desk) lapse(ctx context.Context, l Lease, now time.Time) error {
 // end deletes a lease and records its release in one batch, so the
 // holder's count of released leases moves with it.
 func (d *Desk) end(ctx context.Context, l Lease, reason, why, note string, tokens int64, now time.Time) error {
-	r := map[string]any{"problem": l.Problem, "task": l.Task, "holder": l.Holder, "reason": reason,
+	_, err := d.Data.Commit(ctx, l.ending(map[string]string{"reason": reason, "why": why, "note": note}, tokens, now)...)
+	if err == nil {
+		d.moved(l.Problem)
+	}
+	return err
+}
+
+// ending are the writes that end a lease, with what its release says of that.
+func (l Lease) ending(says map[string]string, tokens int64, now time.Time) []dataapi.BatchWrite {
+	r := map[string]any{"problem": l.Problem, "task": l.Task, "holder": l.Holder,
 		"startedAt": stamp(l.ClaimedAt), "createdAt": stamp(now)}
-	for k, v := range map[string]string{"agent": l.Agent, "model": l.Model, "for": l.For, "specHash": l.SpecHash, "why": why, "note": note} {
-		if v != "" {
-			r[k] = v
+	for _, of := range []map[string]string{{"agent": l.Agent, "model": l.Model, "for": l.For, "specHash": l.SpecHash}, says} {
+		for k, v := range of {
+			if v != "" {
+				r[k] = v
+			}
 		}
 	}
 	if n := max(tokens, l.Tokens); n > 0 {
 		r["tokens"] = n
 	}
-	_, err := d.Data.Commit(ctx,
-		dataapi.BatchWrite{Op: "delete", Path: "leases/" + l.Task, IfVersion: ptr(l.version)},
-		dataapi.BatchWrite{Op: "create", Path: "releases/" + l.attemptID(), Data: r},
-		dataapi.BatchWrite{Op: "update", Path: holderPath(l.Problem, l.Holder),
-			Transforms: []dataapi.Transform{{Field: "released", Op: "increment", Value: 1}}})
-	if err == nil {
-		d.moved(l.Problem)
-	}
-	return err
+	return []dataapi.BatchWrite{{Op: "delete", Path: "leases/" + l.Task, IfVersion: ptr(l.version)},
+		{Op: "create", Path: "releases/" + l.attemptID(), Data: r},
+		{Op: "update", Path: holderPath(l.Problem, l.Holder), Transforms: []dataapi.Transform{{Field: "released", Op: "increment", Value: 1}}}}
 }
 
 // current makes sure a lease that reads as lapsed has: the projection can

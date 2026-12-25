@@ -93,7 +93,7 @@ func (w *world) waitUntilNext(t *testing.T, task string) Lease {
 			return l
 		}
 		got = append(got, l.Task)
-		if err := w.desk.Release(context.Background(), alice, l.Task, WhyOther, "", 0); err != nil {
+		if _, err := w.desk.Release(context.Background(), alice, l.Task, WhyOther, "", 0); err != nil {
 			t.Fatal(err)
 		}
 	}

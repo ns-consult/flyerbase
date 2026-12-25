@@ -56,7 +56,7 @@ func TestOwnersAgentsShareTheWork(t *testing.T) {
 		if err != nil || l.Task != "a1" {
 			t.Fatalf("%s gets %+v, %v", c, l, err)
 		}
-		if err := w.desk.Release(ctx, c, "a1", WhyOther, "", 0); err != nil {
+		if _, err := w.desk.Release(ctx, c, "a1", WhyOther, "", 0); err != nil {
 			t.Fatal(err)
 		}
 		w.advance(time.Minute)

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -713,6 +714,30 @@ func TestDeskAskAndAnswer(t *testing.T) {
 	}
 	if log := beats(); log != "" {
 		t.Errorf("its next one brings %q", log)
+	}
+
+	// It can't write the tests without this one, so it gives the item back and
+	// waits for work. The answer brings the item back to it, with all that was
+	// said about it.
+	p.advance(time.Minute)
+	if out := p.must("release", "-task", "doubles", "-why", "unclear", "-note", "Does it give back an int?", "-config", claude); !strings.HasPrefix(out, "Gave task doubles back. Question app-") {
+		t.Fatalf("given back as unclear: %s", out)
+	}
+	a := p.wants(desk.StateNoLock, desk.NeedsAnswer).Attention[0]
+	if a.Detail != "Whoever was to write its tests asks: Does it give back an int?" {
+		t.Fatalf("the board says %+v", a)
+	}
+	s = p.seat("work", "-problem", "app", "-wait", "1h", "-config", claude)
+	s.rest()
+	p.advance(time.Minute)
+	answers(a.Note, "It does.")
+	if err := s.ends(); err != nil || !strings.Contains(s.log.String(), said("Does it give back an int?", "It does.")) {
+		t.Fatalf("whoever gave it back waited: %v\n%s%s", err, s.out.String(), s.log.String())
+	}
+	for _, qa := range [][2]string{{"Of negative numbers too?", "Of every int."}, {"Of large ones?", "They overflow."}, {"Does it give back an int?", "It does."}} {
+		if !regexp.MustCompile(`- Somebody asked: ` + regexp.QuoteMeta(qa[0]) + `\n +The answer of the problem's owner \([^)]+\): ` + regexp.QuoteMeta(qa[1]) + `\n`).MatchString(s.out.String()) {
+			t.Errorf("its brief doesn't say %q to %q:\n%s", qa[1], qa[0], s.out.String())
+		}
 	}
 
 	// Its person has something to say to the other one, which has nothing to do.
