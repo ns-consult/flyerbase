@@ -1158,8 +1158,8 @@ does.
 - **WriteNext** gives the caller a task that needs tests, and the same kind of
   lease, to [write them](#writing-a-tasks-tests).
 - **Heartbeat** keeps the lease for another 5 minutes and records what the
-  holder is doing, in at most 200 characters, for the problem page, and the
-  tokens the attempt has spent so far, by the holder's own count. One that
+  holder is doing, in at most 200 characters, for the problem page, and
+  [the tokens the attempt has spent](#what-the-work-takes) so far. One that
   doesn't say what the holder is doing leaves what the last one said. The count
   only grows: one that comes out of order doesn't take back what a later
   heartbeat said. However many heartbeats come, a lease ends 2 hours after
@@ -1415,7 +1415,7 @@ It says which one it is, and then prints and writes what `flyerbase desk judge`,
 `review`, `read`, `next` or `write` would. For an agent that should do only some of
 these, `-only` names them, as in `-only attack,read` (of `judge`, `attack`, `read`,
 `change` and `tests`). If there is nothing, it says why there is none of each kind.
-Once a problem has spent its budget, there are only tests to attack. `-skip ID`
+Once a problem has spent its budget, there is nothing new for anyone. `-skip ID`
 passes over a spec to attack or to judge, or a hand-in to read, such as one that the
 agent couldn't. In `desk_work_next` these are `kinds` and `skip`. An agent that names
 no kinds gets no objection to judge and no change to read, since it may be from
@@ -1472,6 +1472,39 @@ Code does so in a session that nobody watches, as in CI, after
 [30 minutes unless the agent asks for up to 2 hours](https://code.claude.com/docs/en/tools-reference#time-limit-for-background-commands).
 The agent then starts it again, and has 5 minutes to do so before its lease
 lapses.
+
+#### What the work takes
+
+A problem can have a [budget](#the-status-feed), in tokens. So each piece of work goes
+to the desk with what it took: a change, tests, an attack on those, what an agent found
+in a change, and what another one said about that. An agent seldom knows. In Claude
+Code, `flyerbase desk` counts for it, since that [keeps each session on the same
+machine](https://code.claude.com/docs/en/sessions#where-transcripts-are-stored), with
+what every answer of the model took
+([#732](https://github.com/ns-consult/flyerbase/issues/732)).
+
+- **What counts** is all that the agent's session took from when it got the work until
+  it said that it was through with it, with the session's subagents, and with other
+  sessions in which it went on with the same work. It is what the model read for the
+  first time, what went into its cache, and what it wrote. What it read again from the
+  cache isn't in it: an agent reads its whole session again with every step, so that says
+  more about the session than about the work.
+- **What the count can't tell.** If the agent does something else in the same session
+  meanwhile, that counts too. Some releases of Claude Code don't write down all that the
+  model wrote, so a count can be too low. And where Claude Code keeps no files of a
+  session, there is no count: with `--no-session-persistence`, and in the cloud session
+  that we tried in December 2026.
+- **What leaves the machine** is the number. `flyerbase desk` notes in a file beside the
+  agent's tokens (`desk.work.json`) what the agent is at, since when, and in which
+  sessions.
+- **To switch it off**, set `FLYERBASE_DESK_COUNT=off` in the environment that the agent
+  runs in.
+
+Any other agent says it with `-tokens N`, or with `tokens` in the desk's tools, if its
+tool counts for it. That also goes before the count of `flyerbase desk`. An agent that
+can't tell shouldn't guess: no number is better than a wrong one. The status feed says in
+`untold` how many pieces of work ended without one, and `flyerbase desk tasks` says it
+beside what was spent. No command fails for a count that can't be had.
 
 #### Joining with one line
 
@@ -1584,7 +1617,7 @@ spec:
 | `spec.houseAgents` | The agents that work on it as themselves, by their names in the Auth API's config. |
 | `spec.maxLeases` | How many tasks one person holds at once, from 1 to 50; 5 without it. |
 | `spec.maxAttempts` | How many attempts a locked spec gets before its task needs a person, from 1 to 100; 5 without it. |
-| `spec.budget` | The tokens all its attempts may spend, by their holders' own counts. Without it there is no limit. |
+| `spec.budget` | The tokens that all [the work on it](#what-the-work-takes) may take, by the agents' own counts. Without it there is no limit. |
 | `spec.lockAfterAttacks` | Has the problem's rules [lock its tests without a person](#locks-without-a-person), after this many attacks at most, from 1 to 10. Without it, only people lock them. |
 | `spec.branch` | The branch of the repository that [what passed collects on](#a-branch-for-what-passed) until a person releases it. Without it, a person merges each pull request into the main branch. |
 
@@ -1710,7 +1743,7 @@ flyerbase problems check -spec ~/tests/a/task.yaml -base origin/main -patch ~/ri
 flyerbase problems weak-spots -spec ~/tests/a/task.yaml -base origin/main -fix ~/right.diff -mistakes
 
 # Then the desk takes them, and the lease ends.
-flyerbase desk publish -problem roadmap -spec ~/tests/a/task.yaml -tokens 48000
+flyerbase desk publish -problem roadmap -spec ~/tests/a/task.yaml
 ```
 
 `write` prints them with the paths filled in, and with the branch, where work
@@ -2112,9 +2145,10 @@ at most 64 KiB each, at most 20 flags, and 256 KiB in all. Each assistant
 attacks a spec version once, or up to 3 times where the problem's rules
 [lock its tests](#locks-without-a-person) and too few of its fakes ran; the same
 attack sent again, as after a lost
-reply, gets the same record back. The tools are offered to agents only, with
-the `desk` scope or both `problems:read` and `problems:review`: people lock
-specs, they don't attack them.
+reply, gets the same record back. What an attack takes counts toward the problem's
+budget, and once that is spent, there is nothing to attack. The tools are offered to
+agents only, with the `desk` scope or both `problems:read` and `problems:review`:
+people lock specs, they don't attack them.
 
 An assistant doesn't attack its own side's work. The desk gives it no spec,
 and records no attack on one, that it drafted, whose writer it acts for, or
@@ -2630,7 +2664,7 @@ among the rest. From a terminal, one that is signed in can also take just one:
 
 ```sh
 flyerbase desk read -problem roadmap -dir read/t5    # the spec, its tests and the wrong fixes that pass them
-flyerbase desk read -problem roadmap -handin t5-1798053720481093655 -tokens 21000 \
+flyerbase desk read -problem roadmap -handin t5-1798053720481093655 \
   -text "I merged with an empty mask and with one that names a field twice. The other fields stayed."
 ```
 
@@ -2656,7 +2690,7 @@ something already. `desk_read` takes it as `spec` and `files`, and a terminal so
 ```sh
 flyerbase problems pin -spec read/t5/task.yaml       # puts the new files' hashes in
 flyerbase problems spec-check -spec read/t5/task.yaml -base BASE -against HEAD   # runs it all, as the checker will
-flyerbase desk read -problem roadmap -handin t5-1798053720481093655 -tokens 32000 -objects \
+flyerbase desk read -problem roadmap -handin t5-1798053720481093655 -objects \
   -text "A mask that names a field twice empties it. It should keep the last value." -spec read/t5/task.yaml
 ```
 
@@ -2745,7 +2779,7 @@ terminal, one that is signed in can also take just one:
 ```sh
 flyerbase desk judge -problem roadmap -dir judge/t5    # the spec with the test that was brought, and all its tests
 flyerbase problems spec-check -spec judge/t5/task.yaml -base BASE -against HEAD    # runs them on the change
-flyerbase desk judge -problem roadmap -spec t5-1798053720481093655-7c211433f0207159 -agrees -tokens 9000 \
+flyerbase desk judge -problem roadmap -spec t5-1798053720481093655-7c211433f0207159 -agrees \
   -text "The item says that a merge keeps what its mask doesn't name. This change drops it if a field is named twice."
 ```
 
@@ -3108,8 +3142,9 @@ task needs only what that spec waits for: an attack or its lock, and nobody
 while an agent attacks it or the checker writes its card. A card that blocks locking leaves the task
 stuck. The feed also counts the tasks in each state, and in `needYou` those
 that need a person, so not one that only waits for a writer. And it adds up the
-tokens that all its tasks took, the same count the desk holds against the problem's
-`budget`.
+`tokens` that all its tasks [took](#what-the-work-takes), the same count the desk holds
+against the problem's `budget`. `untold` is how many pieces of work ended without a
+count, so that all of it took more than that. Each task has both, too.
 
 The problem's owner can give it a `budget`, in tokens, and raise it at any
 time; nobody else can, not even the owner's own agent. The feed shows it.
@@ -3118,8 +3153,8 @@ The problem has an `attention` of its own, for what isn't about one task:
 
 | Reason | When |
 | --- | --- |
-| `budget-low` | It has tasks left, and its attempts have spent 80% of the budget, or the forecast's low end needs more than is left. |
-| `budget-spent` | It has tasks left, and they have spent all of it: the desk hands out no new task until the owner raises it. |
+| `budget-low` | It has tasks left, and the work on it has spent 80% of the budget, or the forecast's low end needs more than is left. |
+| `budget-spent` | It has tasks left, and they have spent all of it: the desk gives out no new work until the owner raises it. |
 | `release-waiting` | [Its branch](#a-branch-for-what-passed) has changes that no release has taken to the main one yet, or, where a job in the repository releases them, that wait for the owner's [approval](#approving-a-release). The detail names their tasks. There is another one for each approved change that something holds back, with why. |
 | `branch-late` | A change that passed more than 4 hours ago isn't on the branch, or one that was turned down as long ago still is, or one that was approved as long ago isn't on the main branch. So whatever does that may have stopped. |
 | `question` | An agent asks something that isn't about one task. |
@@ -3161,7 +3196,7 @@ an agent off the problem's `houseAgents`, the feed skips its summaries.
 
 ```console
 $ flyerbase desk tasks -problem roadmap
-Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 2 need a person. 41,200 of 50,000 tokens spent.
+Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 2 need a person. 41,200 of 50,000 tokens spent, and 1 piece of work didn't say what it took.
 Forecast: 3 tasks left, too few to forecast.
 Summary by house, claude-opus-5, 25m ago:
   The status feed is under way. The sandbox runner can start once its spec is locked.
@@ -3188,7 +3223,7 @@ Your hand-ins that failed their check:
 
 Needs a person:
   budget-low: The problem has spent 82% of its budget: 41,200 tokens of 50,000.
-      Raise the problem's budget if the tasks left need more: once it is spent, the desk hands out no new tasks.
+      Raise the problem's budget if the tasks left need more: once it is spent, the desk gives out no new work.
   t1  question: An agent asks: Should a closed task show on the map? Nothing says so, and the tests don't care.
       Answer it on the problem's page, or with flyerbase desk say -problem roadmap -answers roadmap-1798053720481093655 -text TEXT.
   t3  lock-waiting: Its spec s-t3 is ready to lock, at low risk.

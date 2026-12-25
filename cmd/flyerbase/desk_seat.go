@@ -217,7 +217,9 @@ func (d *deskCLI) keep(path, guest string, in desk.HeartbeatIn) error {
 	ctx, stop := d.interrupted()
 	defer stop()
 	var kept desk.Lease
+	says := in.Tokens
 	for {
+		in.Tokens = d.took(path, onTask(in.Task), says)
 		l, err := d.beat(ctx, path, guest, in)
 		switch now := d.now(); {
 		case ctx.Err() != nil:

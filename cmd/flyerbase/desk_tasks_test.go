@@ -24,7 +24,7 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		switch in.Problem {
 		case "pilot":
 		case "budgeted":
-			st.Budget, st.Counts[desk.StateOpen], st.NeedYou = 50000, 1, 1
+			st.Budget, st.Untold, st.Counts[desk.StateOpen], st.NeedYou = 50000, 1, 1, 1
 			st.Tasks = []desk.TaskStatus{{Task: "b1", Title: "First", Status: "open", State: desk.StateOpen,
 				Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
 			return nil, st, nil
@@ -108,7 +108,7 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 				st.NeedYou++
 			}
 		}
-		st.Tokens, st.Budget, st.Forecast = 12345, 15000, desk.Forecast{Left: 3, Done: 1, Need: 2}
+		st.Tokens, st.Untold, st.Budget, st.Forecast = 12345, 2, 15000, desk.Forecast{Left: 3, Done: 1, Need: 2}
 		st.Summary = &desk.Summary{Text: "Squares are in.\nDoubles \x1b[2Jcome next.", Agent: "house", Model: "gpt-\x1b5.1", At: at.Add(-85 * time.Minute)}
 		st.Attention = []desk.Attention{{Reason: desk.NeedsBudgetLow, Detail: "The problem has spent 82% of its \x1b[0mbudget.",
 			Fix: "Raise the problem's budget."}}
@@ -128,7 +128,7 @@ func TestDeskTasks(t *testing.T) {
 		t.Fatalf("call %+v", c)
 	}
 	for _, re := range []string{
-		`(?m)^Problem pilot \(Flyerbase \x{FFFD}\[2Jroadmap\): 1 waiting for a lock, 2 leased, 1 merged\. 1 needs a person\. 12,345 of 15,000 tokens spent\.\n` +
+		`(?m)^Problem pilot \(Flyerbase \x{FFFD}\[2Jroadmap\): 1 waiting for a lock, 2 leased, 1 merged\. 1 needs a person\. 12,345 of 15,000 tokens spent, and 2 pieces of work didn't say what they took\.\n` +
 			`Forecast: 3 tasks left; a forecast comes once 2 more are done\.\n` +
 			`Summary by house, gpt-\x{FFFD}5\.1, 1h25m ago:\n  Squares are in\.\n  Doubles \x{FFFD}\[2Jcome next\.\n\nSTATE `,
 		`(?m)^STATE +TASK +AREA +HOLDER +ATTEMPTS +TOKENS +TITLE$`,
@@ -155,7 +155,7 @@ func TestDeskTasks(t *testing.T) {
 	if out := w.must("tasks", "-problem", "pilot", "-guest", w.desk.URL); !strings.Contains(out, "Halve") || w.lastCall().who != "" {
 		t.Fatalf("a guest's tasks (by %q):\n%s", w.lastCall().who, out)
 	}
-	if out := w.must("tasks", "-problem", "budgeted"); !strings.HasPrefix(out, "Problem budgeted (Flyerbase \uFFFD[2Jroadmap): 1 open. 1 needs a person. 0 of 50,000 tokens spent.\n\n") ||
+	if out := w.must("tasks", "-problem", "budgeted"); !strings.HasPrefix(out, "Problem budgeted (Flyerbase \uFFFD[2Jroadmap): 1 open. 1 needs a person. 0 of 50,000 tokens spent, and 1 piece of work didn't say what it took.\n\n") ||
 		!strings.HasSuffix(out, "\n\nNeeds a person:\n  b1  lock-waiting: Its spec is ready to lock.\n") {
 		t.Fatalf("a budget with nothing spent, and a need with no fix:\n%s", out)
 	}

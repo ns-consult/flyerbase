@@ -128,8 +128,9 @@ type Assistant struct {
 
 // state is what the assistant remembers of a spec.
 type state struct {
-	// tokens is what the spec has cost so far.
-	tokens int
+	// tokens is what the spec has cost so far, and told how much of that its
+	// attacks have said.
+	tokens, told int
 	// failures counts the tries that came to nothing. next is when to try
 	// again, and never that there is no point.
 	failures int
@@ -172,7 +173,7 @@ func (a *Assistant) Once(ctx context.Context) (int, error) {
 		skip := a.waiting()
 		for ctx.Err() == nil {
 			out, err := a.Desk.ReviewNext(ctx, p, skip)
-			if errors.Is(err, desk.ErrNoReview) {
+			if errors.Is(err, desk.ErrNoReview) || errors.Is(err, desk.ErrOverBudget) {
 				a.idle(p, err)
 				break
 			}
@@ -262,6 +263,7 @@ func (a *Assistant) attack(ctx context.Context, out desk.ReviewOut, st *state) e
 		if err != nil {
 			return err
 		}
+		in.Tokens = int64(st.tokens - st.told)
 		st.unsent = in
 	}
 	var rec problems.AttackRecord
@@ -275,7 +277,7 @@ func (a *Assistant) attack(ctx context.Context, out desk.ReviewOut, st *state) e
 		}
 		return err
 	}
-	st.unsent = nil
+	st.unsent, st.told = nil, st.tokens
 	log.Info("recorded an attack", "attack", rec.ID, "tokens", st.tokens)
 	return nil
 }

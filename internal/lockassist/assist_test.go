@@ -366,8 +366,8 @@ func TestAttack(t *testing.T) {
 	if want := (&problems.AttackRisk{Level: "high", Why: "It bills people."}); !reflect.DeepEqual(got.Risk, want) {
 		t.Errorf("risk %+v", got.Risk)
 	}
-	if want := "gemini-3.8-flash wrote 5 fakes in 2 answers, for 2000 tokens in and 1000 out. Mind the zero."; got.Note != want || got.Problem != "p1" || got.Spec != "spec-t1" {
-		t.Errorf("note %q on %s %s", got.Note, got.Problem, got.Spec)
+	if want := "gemini-3.8-flash wrote 5 fakes in 2 answers, for 2000 tokens in and 1000 out. Mind the zero."; got.Note != want || got.Problem != "p1" || got.Spec != "spec-t1" || got.Tokens != 3000 {
+		t.Errorf("note %q on %s %s, for %d tokens", got.Note, got.Problem, got.Spec, got.Tokens)
 	}
 	if err := w.once(t, 0); err != nil || len(w.model.asked) != 2 {
 		t.Errorf("with nothing left: %v, %d calls", err, len(w.model.asked))
@@ -493,9 +493,44 @@ func TestAttackWithinItsTokens(t *testing.T) {
 		t.Error("no fake, and no error")
 	}
 	w.clock = w.clock.Add(time.Hour)
-	if err := w.once(t, 1); err != nil || w.model.asked[2].MaxTokens >= 20_000 {
-		t.Errorf("the next try: %v, with %d tokens", err, w.model.asked[2].MaxTokens)
+	if err := w.once(t, 1); err != nil || w.model.asked[2].MaxTokens >= 20_000 || w.desk.attacks[0].Tokens != 80_002 {
+		t.Errorf("the next try: %v, with %d tokens; the desk got %+v", err, w.model.asked[2].MaxTokens, w.desk.attacks)
 	}
+}
+
+// The desk hears once what each answer took: an attack that it refused goes with the next
+// one on the spec, and one that it has does not.
+func TestAttackTellsItsTokens(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, waiting("t1"), answersAll+fine)
+	told := func(want int64) {
+		t.Helper()
+		if n := len(w.desk.attacks); n != 1 || w.desk.attacks[0].Tokens != want {
+			t.Errorf("the desk got %+v; want one attack that took %d tokens", w.desk.attacks, want)
+		}
+		w.desk.attacks, w.model.answers = nil, []any{answersAll + fine}
+		w.clock = w.clock.Add(time.Hour)
+	}
+	refuses := true
+	w.desk.fail = func(in desk.AttackIn) error {
+		if refuses && in.Tokens == 1500 {
+			return fmt.Errorf("%w: spec spec-t1 isn't the newest version of task t1", ErrRefused)
+		}
+		return nil
+	}
+	if err := w.once(t, 0); !errors.Is(err, ErrRefused) {
+		t.Fatal(err)
+	}
+	refuses, w.model.answers = false, []any{answersAll + fine}
+	w.clock = w.clock.Add(time.Hour)
+	if err := w.once(t, 1); err != nil {
+		t.Fatal(err)
+	}
+	told(3000)
+	if err := w.once(t, 1); err != nil {
+		t.Fatal(err)
+	}
+	told(1500)
 }
 
 // The attack is recorded as the work of the model the assistant's token
@@ -1089,6 +1124,15 @@ func TestLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	logged(`why="no spec waits for a lock assistant on problem p1 that you may attack: 1 wait"`)
+	w.desk.next = func(string) error {
+		return fmt.Errorf("%w: problem p1 has spent 10 of its 10 tokens", desk.ErrOverBudget)
+	}
+	for range 2 {
+		if err := w.once(t, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logged(`msg="nothing to attack" problem=p1 why="over budget: problem p1 has spent 10 of its 10 tokens"`)
 
 	// After an attack, there is nothing to attack once more.
 	w.desk.next, w.desk.attacks, w.model.answers = nil, nil, []any{noZero + fine, answersAll + fine}

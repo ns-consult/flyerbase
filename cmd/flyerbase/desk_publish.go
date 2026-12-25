@@ -109,7 +109,7 @@ func (d *deskCLI) publish(args []string) error {
 	problem := set.String("problem", "", "the problem")
 	repo := set.String("repo", "", "the repository that has the problem's tasks (default .)")
 	specFile := set.String("spec", "", "publish this spec file and its tests, wherever they are, instead of what the repository has")
-	tokens := set.Int64("tokens", 0, "with -spec, the tokens you have spent on writing it, by your own count")
+	tokens := set.Int64("tokens", 0, "with -spec, the tokens you have spent on writing it, by your own count, unless this can count them itself")
 	as := actingFlags(set, "publish")
 	ifOpen := set.Bool("if-open", false, "say so and change nothing, instead of failing, while the problem isn't open on the desk")
 	if err := set.Parse(args); err != nil {
@@ -144,9 +144,12 @@ func (d *deskCLI) publish(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	p := publishing{named: set.NArg() > 0 || *specFile != "", tokens: *tokens, out: publishedTasks{Problem: *problem, Published: []desk.Published{}}}
+	p := publishing{named: set.NArg() > 0 || *specFile != "", out: publishedTasks{Problem: *problem, Published: []desk.Published{}}}
 	if p.call, err = d.caller(ctx, as, config); err != nil {
 		return err
+	}
+	if *specFile != "" {
+		p.tokens = d.tookInAll(config, onTask(versions[0].task), *tokens)
 	}
 
 	for _, v := range versions {
@@ -155,6 +158,11 @@ func (d *deskCLI) publish(args []string) error {
 		}
 	}
 	out := p.out
+	for _, v := range out.Published {
+		if v.Released {
+			d.through(config, onTask(v.Task))
+		}
+	}
 	if p.failed != nil && len(out.Items)+len(out.Published)+len(out.Newer)+len(out.Refused) == 0 {
 		return p.failed
 	}
@@ -171,7 +179,7 @@ func (d *deskCLI) publish(args []string) error {
 	if *asJSON {
 		err = d.printJSON(out)
 	} else {
-		err = d.printPublished(out)
+		err = d.printPublished(out, counted(p.tokens, *tokens))
 	}
 	switch {
 	case p.failed != nil:
@@ -270,7 +278,7 @@ func (d *deskCLI) workloadToken(ctx context.Context, authURL, file string) (stri
 	return t.AccessToken, nil
 }
 
-func (d *deskCLI) printPublished(out publishedTasks) error {
+func (d *deskCLI) printPublished(out publishedTasks, took string) error {
 	problem := printable(out.Problem, false)
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "TASK\tNOW\tSPEC\tTITLE")
@@ -328,7 +336,7 @@ func (d *deskCLI) printPublished(out publishedTasks) error {
 	}
 	for _, p := range out.Published {
 		if p.Released {
-			if _, err := fmt.Fprintf(d.stdout, "\nThat was your lease on task %s, to write its tests: it has ended.\n", printable(p.Task, false)); err != nil {
+			if _, err := fmt.Fprintf(d.stdout, "\nThat was your lease on task %s, to write its tests: it has ended.%s\n", printable(p.Task, false), took); err != nil {
 				return err
 			}
 		}

@@ -270,11 +270,7 @@ func (d *Desk) ReadNext(ctx context.Context, as Client, a Assistant, problemID s
 	if err != nil {
 		return ToRead{}, err
 	}
-	var n int64
-	for _, ts := range tasks {
-		n += ts.Tokens
-	}
-	if err := p.within(n); err != nil {
+	if err := p.within(tokensOn(tasks)); err != nil {
 		return ToRead{}, err
 	}
 	me := seat{a.caller().holder(), a.Agent}

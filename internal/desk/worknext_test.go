@@ -198,8 +198,8 @@ func TestWorkNextOnlyWhatOneMay(t *testing.T) {
 	}
 }
 
-// Once a problem's tokens are spent, there are only tests to attack. After those
-// the desk says so, and that is no reason to wait.
+// Once a problem's tokens are spent, there is nothing new of any kind. The desk says
+// so, and that is no reason to wait.
 func TestWorkNextOverBudget(t *testing.T) {
 	w := itemWorld(t)
 	w.draft("a1", "one")
@@ -212,17 +212,13 @@ func TestWorkNextOverBudget(t *testing.T) {
 	w.advance(time.Second)
 	claims := oliviasGemini.claims()
 	cs := connect(t, w.mcpURL(), &claims)
-	var out WorkOut
-	must(t, cs, ToolWorkNext, WorkIn{Problem: "auto"}, &out)
-	if got := out.about(t); out.Kind != WorkAttack || got != "a1" {
-		t.Fatalf("it gets %s of %s", out.Kind, got)
-	}
-	noWork(t, cs, WorkIn{Problem: "auto", Skip: []string{"one"}}, "over budget: problem auto has spent 1000 of its 1000 tokens; its owner can raise its budget")
+	noWork(t, cs, WorkIn{Problem: "auto"}, "over budget: problem auto has spent 1000 of its 1000 tokens; its owner can raise its budget")
 	for _, c := range []struct {
 		tool string
 		in   any
 		did  string
-	}{{ToolWorkNext, nil, DidFindNoWork}, {ToolNext, NextIn{Problem: "auto"}, DidFindNoTask}, {ToolWriteNext, WriteIn{Problem: "auto"}, DidFindNoItem}} {
+	}{{ToolWorkNext, nil, DidFindNoWork}, {ToolNext, NextIn{Problem: "auto"}, DidFindNoTask}, {ToolWriteNext, WriteIn{Problem: "auto"}, DidFindNoItem},
+		{ToolReviewNext, ReviewIn{Problem: "auto"}, DidFindNoTests}} {
 		if c.in != nil {
 			refused(t, cs, c.tool, c.in, ErrOverBudget.Error())
 		}

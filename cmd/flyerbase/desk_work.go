@@ -53,6 +53,7 @@ func (d *deskCLI) work(args []string) error {
 	if err != nil {
 		return err
 	}
+	d.gotWork(path, o)
 	config := configArg(path, def)
 	switch {
 	case o.Judge != nil:

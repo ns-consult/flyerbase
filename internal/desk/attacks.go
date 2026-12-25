@@ -99,6 +99,7 @@ type Review struct {
 // Specs named in skip are passed over, so that one the assistant can't
 // attack doesn't hold up the ones behind it, and so is one that another agent
 // took a while ago to attack: a second attack on the same tests helps less.
+// Once the problem has spent its budget, there is none.
 func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID string, skip ...string) (Review, error) {
 	if a.Agent == "" {
 		return Review{}, fmt.Errorf("%w: the lock assistant is an agent; people lock specs with desk_confirm", ErrNotAllowed)
@@ -107,16 +108,15 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 	if err != nil {
 		return Review{}, err
 	}
-	b, err := d.board(ctx, p)
-	if err != nil {
-		return Review{}, err
-	}
-	there, err := d.presences(ctx, p)
-	if err != nil {
-		return Review{}, err
-	}
 	now := d.now()
-	on, me := having(there, now, DoingAttack), seat{a.caller().holder(), a.Agent}
+	b, tasks, err := d.standing(ctx, p, now)
+	if err != nil {
+		return Review{}, err
+	}
+	if err := p.within(tokensOn(tasks)); err != nil {
+		return Review{}, err
+	}
+	on, me := b.attackers, seat{a.caller().holder(), a.Agent}
 	var waiting []dataapi.Doc
 	mine, skipped, taken, whyNot, barred := 0, 0, 0, "", ""
 	for task, spec := range b.newest {
@@ -321,12 +321,16 @@ func (p problem) notIndependent(a Assistant, spec, task map[string]any) string {
 // the newest of its open task and has no lock, the assistant may attack it
 // and the attack is valid. Each assistant attacks a spec version once, or
 // again while the problem's rules want another attack on it; an attack sent
-// again, as when a reply was lost, gets the same record back.
-func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, specID string, atk problems.Attack) (problems.AttackRecord, error) {
+// again, as when a reply was lost, gets the same record back. Tokens is what it
+// took, by the assistant's own count.
+func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, specID string, atk problems.Attack, tokens int64) (problems.AttackRecord, error) {
 	if a.Agent == "" {
 		return problems.AttackRecord{}, fmt.Errorf("%w: the lock assistant is an agent; people lock specs with desk_confirm", ErrNotAllowed)
 	}
 	if err := atk.Validate(); err != nil {
+		return problems.AttackRecord{}, err
+	}
+	if err := checkTokens(tokens); err != nil {
 		return problems.AttackRecord{}, err
 	}
 	p, err := d.member(ctx, a.caller(), problemID)
@@ -383,7 +387,7 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 	}
 	rec := problems.AttackRecord{ID: id, Problem: problemID, Task: task, Spec: specID,
 		SpecHash: str(m, "hash"), Assistant: a.Agent, Person: a.Person, Model: a.Model, Family: problems.ModelFamily(a.Model),
-		WriterModel: str(m, "model"), WriterFamily: problems.ModelFamily(str(m, "model")), Body: body, Hash: hash,
+		WriterModel: str(m, "model"), WriterFamily: problems.ModelFamily(str(m, "model")), Tokens: tokens, Body: body, Hash: hash,
 		CreatedAt: d.now()}
 	data := map[string]any{"problem": rec.Problem, "task": rec.Task, "spec": rec.Spec, "specHash": rec.SpecHash,
 		"assistant": rec.Assistant, "model": rec.Model, "fakes": len(atk.Fakes), "flags": len(atk.Flags),
@@ -392,6 +396,9 @@ func (d *Desk) Attack(ctx context.Context, as Client, a Assistant, problemID, sp
 		if v != "" {
 			data[k] = v
 		}
+	}
+	if tokens > 0 {
+		data["tokens"] = tokens
 	}
 	path := "attacks/" + rec.ID
 	res, err := d.Data.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
@@ -424,7 +431,7 @@ func attackOf(doc dataapi.Doc) problems.AttackRecord {
 	return problems.AttackRecord{ID: lastSegment(doc.Path), Problem: str(m, "problem"), Task: str(m, "task"), Spec: str(m, "spec"),
 		SpecHash: str(m, "specHash"), Assistant: str(m, "assistant"), Person: str(m, "person"), Model: str(m, "model"),
 		Family: str(m, "family"), WriterModel: str(m, "writerModel"), WriterFamily: str(m, "writerFamily"),
-		Body: str(m, "body"), Hash: str(m, "hash"), CreatedAt: timeOf(m, "createdAt")}
+		Tokens: tokensOf(m, "tokens"), Body: str(m, "body"), Hash: str(m, "hash"), CreatedAt: timeOf(m, "createdAt")}
 }
 
 // maxFakes is how many bytes of fakes a brief shows.

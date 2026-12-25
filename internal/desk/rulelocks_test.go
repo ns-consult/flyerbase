@@ -72,7 +72,7 @@ func bringing(spec, path string) string {
 // name, or for again=stub with stub's patch under the name again.
 func (w *world) tries(a Assistant, spec string, names ...string) problems.AttackRecord {
 	w.t.Helper()
-	rec, err := w.desk.Attack(context.Background(), as(w.url, bobsClaude), a, "auto", spec, attackWith(names...))
+	rec, err := w.desk.Attack(context.Background(), as(w.url, bobsClaude), a, "auto", spec, attackWith(names...), 0)
 	if err != nil {
 		w.t.Fatalf("%s attacks %s: %v", a.Agent, spec, err)
 	}
@@ -441,7 +441,7 @@ func TestAttackAgain(t *testing.T) {
 	w := autoWorld(t)
 	ctx := context.Background()
 	attack := func(a Assistant, names ...string) (problems.AttackRecord, error) {
-		return w.desk.Attack(ctx, as(w.url, bobsClaude), a, "auto", "one", attackWith(names...))
+		return w.desk.Attack(ctx, as(w.url, bobsClaude), a, "auto", "one", attackWith(names...), 0)
 	}
 	w.draft("a1", "one")
 	first := w.tries(codex, "one", "a", "b", "c")
@@ -545,7 +545,7 @@ func TestRulesKnowTheModels(t *testing.T) {
 	if _, err := w.reviewOf(mystery); !errors.Is(err, ErrNoReview) || !strings.HasSuffix(err.Error(), yours) {
 		t.Errorf("its review: %v", err)
 	}
-	if _, err := w.desk.Attack(context.Background(), as(w.url, bobsClaude), mystery, "auto", "one", attackWith("a", "b", "c")); !errors.Is(err, ErrNotAllowed) || !strings.HasSuffix(err.Error(), yours) {
+	if _, err := w.desk.Attack(context.Background(), as(w.url, bobsClaude), mystery, "auto", "one", attackWith("a", "b", "c"), 0); !errors.Is(err, ErrNotAllowed) || !strings.HasSuffix(err.Error(), yours) {
 		t.Errorf("its attack: %v", err)
 	}
 	// Where people lock, it is as good as any.

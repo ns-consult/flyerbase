@@ -41,6 +41,9 @@ func (w *deskWorld) reviewTools(srv *mcp.Server) {
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolAttack}, func(_ context.Context, req *mcp.CallToolRequest, in desk.AttackIn) (*mcp.CallToolResult, problems.AttackRecord, error) {
 		who := w.record(req, desk.ToolAttack, in)
+		if in.Spec == "s-t9" {
+			return nil, problems.AttackRecord{}, errors.New("spec s-t9 isn't the newest version of task t2")
+		}
 		atk := problems.Attack{Fakes: in.Fakes, Flags: in.Flags, Risk: in.Risk, Note: in.Note}
 		if err := atk.Validate(); err != nil {
 			return nil, problems.AttackRecord{}, err
@@ -283,6 +286,45 @@ func TestDeskAttack(t *testing.T) {
 	}
 	if w.callCount() != calls {
 		t.Fatal("a bad attack reached the desk")
+	}
+}
+
+// A desk that is older still doesn't take what an attack took, and gets the attack all
+// the same.
+func TestDeskAttackAtAnOlderDesk(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	type olderIn struct {
+		Problem string                `json:"problem"`
+		Spec    string                `json:"spec"`
+		Fakes   []problems.AttackFake `json:"fakes"`
+	}
+	stub := w.file("stub.diff", diffFor("4"))
+	refused := func(name string) {
+		t.Helper()
+		if _, _, err := w.run("attack", "-problem", "pilot", "-spec", "s-t9", "-fake", "stub:stub="+stub, "-tokens", "7"); !errors.Is(err, errDeskRefused) || !strings.HasSuffix(err.Error(), "isn't the newest version of task t2") {
+			t.Errorf("what %s refuses for another reason: %v", name, err)
+		}
+	}
+	if refused("today's desk"); w.count(desk.ToolAttack) != 1 {
+		t.Errorf("today's desk got it %d times", w.count(desk.ToolAttack))
+	}
+	mcp.AddTool(w.agents, &mcp.Tool{Name: desk.ToolAttack}, func(_ context.Context, req *mcp.CallToolRequest, in olderIn) (*mcp.CallToolResult, problems.AttackRecord, error) {
+		w.record(req, desk.ToolAttack, in)
+		if in.Spec == "s-t9" {
+			return nil, problems.AttackRecord{}, errors.New("spec s-t9 isn't the newest version of task t2")
+		}
+		return nil, problems.AttackRecord{ID: in.Spec + "-00ab", Problem: in.Problem, Task: "t2", Spec: in.Spec}, nil
+	})
+	w.inSession(oneSession)
+	w.must("review", "-problem", "pilot")
+	w.answers(250)
+	out := w.must("attack", "-problem", "pilot", "-spec", "s-t2", "-fake", "stub:stub="+stub)
+	if !strings.HasPrefix(out, "Recorded your attack on spec s-t2 of task t2 (problem pilot): 1 fake and 0 flags, as s-t2-00ab.\n") || strings.Contains(out, "It took") {
+		t.Errorf("it printed %q", out)
+	}
+	if refused("an older desk"); w.count(desk.ToolAttack) != 3 {
+		t.Errorf("both got %d attacks: %+v", w.count(desk.ToolAttack), w.calls)
 	}
 }
 

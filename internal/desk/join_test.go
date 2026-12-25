@@ -24,7 +24,7 @@ func TestJoinText(t *testing.T) {
 		"to judge its tests: go on with step 9;\n", "to write its tests: go on with step 10.\n",
 		"\n6. Make a task's change\n", "\n7. Attack a task's tests\n", "\n8. Read a change\n", "\n9. Judge an objection\n", "\n10. Write a task's tests\n", "\n11. Keep going\n",
 		"For tests that\nyou were to write, it is unclear, needs_other_task, too_big, out_of_time or other:\nwith unclear, ask in the note what a person has to decide. That is a question\n",
-		"\n- the problem's page shows what you do there, or did last, and when you were\n  last there, to everyone who can see the problem;\n" +
+		"\n- the problem's page shows what you do there, or did last, when you were last\n  there and how many tokens your work took, to everyone who can see the\n  problem;\n" +
 			"- it shows them what you write on the problem's board too, such as a question,\n  and nobody can take that back;\n",
 		"\n  flyerbase desk say -problem <problem> -task <task> -question -text \"<your question>\"\n\nEveryone who can see the problem can read it, so leave out passwords, keys,\nand names and paths",
 		"It comes by itself, on the standard error of a later\nflyerbase desk command of yours",

@@ -734,7 +734,7 @@ func (p *realDesk) objection() (clone, show string, beside func(want string) str
 	p.advance(time.Minute)
 	dir, clone := filepath.Join(p.t.TempDir(), "change"), filepath.Join(p.t.TempDir(), "clone")
 	p.git(p.t.TempDir(), "clone", "-q", p.forge, clone)
-	commands := p.told(clone, dir, reader, "WHAT YOU FOUND", saysLate, "TOKENS", "7000")
+	commands := p.told(clone, dir, reader, "WHAT YOU FOUND", saysLate)
 	if len(commands) != 4 || !slices.Contains(commands[3], "-objects") { // the first one has no objection
 		p.t.Fatalf("whoever reads the change is told to run %q", commands)
 	}
@@ -829,7 +829,7 @@ func TestDeskTwoAgentsSendAChangeBack(t *testing.T) {
 	clone, _, beside := p.objection()
 	p.advance(time.Minute)
 	dir := filepath.Join(t.TempDir(), "objection")
-	commands := p.told(clone, dir, p.agent, "'WHY'", "'The task says that Double doubles.'", "TOKENS", "3000")
+	commands := p.told(clone, dir, p.agent, "'WHY'", "'The task says that Double doubles.'")
 	if len(commands) != 2 || !slices.Contains(commands[0], "spec-check") || !slices.Contains(commands[1], "judge") {
 		t.Fatalf("whoever judges the objection is told to run %q", commands)
 	}
@@ -1086,5 +1086,51 @@ func TestDeskApproveARelease(t *testing.T) {
 	if _, _, err := p.run("approve", "-problem", "app", "-token-file", p.owner(), "-desk", p.desk.URL, "-take-back", "-yes", "doubles"); err == nil ||
 		err.Error() != "no change for task doubles waits for a release on problem app" {
 		t.Fatalf("taking back what is released: %v", err)
+	}
+}
+
+// An agent in Claude Code that never says a word about tokens has its work counted all
+// the same. The board tells that from work that nobody counted, and once the budget is
+// spent, nobody gets any more.
+func TestDeskBudgetByItself(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.open("  lockAfterAttacks: 1\n  budget: 50000\n")
+	p.publish()
+	reviewer := p.signIn("antigravity", "gemini-3.8-pro")
+	p.must("review", "-problem", "app", "-config", reviewer)
+	p.attack(reviewer, "0", "3 * n", "n + 4")
+	if n, err := p.rules.LockAll(t.Context()); n != 1 || err != nil {
+		t.Fatalf("the rules lock %d specs, %v; want 1", n, err)
+	}
+
+	p.inSession(oneSession)
+	p.agent = p.signIn("claude-code", "claude-opus-5")
+	p.answers(700000) // before it had the task
+	_, spec := p.next()
+	p.answers(40000)
+	p.must("heartbeat", "-task", "doubles", "-config", p.agent)
+	if ts := p.status(); ts.Tokens != 40000 || ts.Holder == nil || ts.Holder.Tokens != 40000 {
+		t.Fatalf("while it works, the task has %d tokens, by %+v", ts.Tokens, ts.Holder)
+	}
+	p.answers(5000)
+	p.handIn(p.pull(1, spec, "2 * n"))
+	ts := p.wants(desk.StateVerified, desk.NeedsMerge)
+	if ts.Tokens != 45000 || ts.Untold != 1 || ts.Attempts[0].Tokens != 45000 {
+		t.Fatalf("the task took %d tokens, %d pieces of work on it didn't say, and the try says %d", ts.Tokens, ts.Untold, ts.Attempts[0].Tokens)
+	}
+	const spent = " 45,000 of 50,000 tokens spent, and 1 piece of work didn't say what it took.\n"
+	if out := p.must("tasks", "-problem", "app", "-guest", p.desk.URL); !strings.Contains(out, spent) {
+		t.Fatalf("the board doesn't say %q:\n%s", spent, out)
+	}
+
+	// The other agent counts for itself.
+	delete(p.env, "CLAUDE_CODE_SESSION_ID")
+	p.must("read", "-problem", "app", "-handin", ts.Attempts[0].Handin, "-text", "It holds.", "-tokens", "6000", "-config", reviewer)
+	for _, asks := range []string{"next", "review", "work"} {
+		if _, _, err := p.run(asks, "-problem", "app", "-config", reviewer); err == nil ||
+			err.Error() != "the desk refused: over budget: problem app has spent 51000 of its 50000 tokens; its owner can raise its budget" {
+			t.Errorf("%s: %v", asks, err)
+		}
 	}
 }

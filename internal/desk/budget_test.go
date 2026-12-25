@@ -6,10 +6,12 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/ns-consult/flyerbase/internal/dataapi"
 )
 
 // A problem's budget caps what its attempts spend. The feed says when it
-// runs low and when it is spent; then the desk hands out no new task,
+// runs low and when it is spent; then the desk gives out no new work,
 // though a lease already held runs on, until the owner raises it. A lapsed
 // lease's tokens count before the sweep records them, and after.
 func TestBudget(t *testing.T) {
@@ -55,7 +57,7 @@ func TestBudget(t *testing.T) {
 	heartbeat(bob, lb.Task, 100)
 	st := owner(spentIs(800))
 	low := []Attention{{Reason: NeedsBudgetLow, Detail: "The problem has spent 80% of its budget: 800 tokens of 1,000.",
-		Fix: "Raise the problem's budget if the tasks left need more: once it is spent, the desk hands out no new tasks."}}
+		Fix: "Raise the problem's budget if the tasks left need more: once it is spent, the desk gives out no new work."}}
 	if !reflect.DeepEqual(st.Attention, low) || st.NeedYou != 0 {
 		t.Fatalf("at 80%%: %+v, %d tasks need a person", st.Attention, st.NeedYou)
 	}
@@ -68,7 +70,7 @@ func TestBudget(t *testing.T) {
 	heartbeat(bob, lb.Task, 300)
 	st = owner(func(st Status) bool { return st.Tokens == 1000 && len(taskIn(t, st, la.Task).Attempts) == 1 })
 	spentAll := []Attention{{Reason: NeedsBudgetSpent,
-		Detail: "The problem has spent its budget: 1,000 tokens of 1,000. The desk hands out no new tasks; leases already held run on.",
+		Detail: "The problem has spent its budget: 1,000 tokens of 1,000. The desk gives out no new work; leases already held run on.",
 		Fix:    "Raise the problem's budget to hand out tasks again."}}
 	if !reflect.DeepEqual(st.Attention, spentAll) {
 		t.Fatalf("spent: %+v", st.Attention)
@@ -115,7 +117,7 @@ func TestBudget(t *testing.T) {
 // once it is spent. A forecast's range goes in the detail, and the fix says
 // what budget covers its high end when the budget doesn't.
 func TestBudgetAttention(t *testing.T) {
-	look := "Raise the problem's budget if the tasks left need more: once it is spent, the desk hands out no new tasks."
+	look := "Raise the problem's budget if the tasks left need more: once it is spent, the desk gives out no new work."
 	raise := "Raise the problem's budget to hand out tasks again."
 	left := Forecast{Left: 2, Done: 1, Need: 2}
 	ranged := Forecast{Left: 2, Done: 3, TokensLow: 3000, TokensHigh: 5000}
@@ -142,9 +144,9 @@ func TestBudgetAttention(t *testing.T) {
 			Detail: "The problem has spent 70% of its budget: 7,001 tokens of 10,000. The forecast says the 2 tasks left take 3,000 to 5,000 more.",
 			Fix:    look + " A budget of 12,001 tokens covers the forecast's high end."}}},
 		{"spent", 10000, 10000, left, []Attention{{Reason: NeedsBudgetSpent,
-			Detail: "The problem has spent its budget: 10,000 tokens of 10,000. The desk hands out no new tasks; leases already held run on.", Fix: raise}}},
+			Detail: "The problem has spent its budget: 10,000 tokens of 10,000. The desk gives out no new work; leases already held run on.", Fix: raise}}},
 		{"over, with a forecast", 1234567, 1000000, ranged, []Attention{{Reason: NeedsBudgetSpent,
-			Detail: "The problem has spent its budget: 1,234,567 tokens of 1,000,000. The desk hands out no new tasks; leases already held run on. " +
+			Detail: "The problem has spent its budget: 1,234,567 tokens of 1,000,000. The desk gives out no new work; leases already held run on. " +
 				"The forecast says the 2 tasks left take 3,000 to 5,000 more.",
 			Fix: raise + " A budget of 1,239,567 tokens covers the forecast's high end."}}},
 	} {
@@ -180,6 +182,84 @@ func TestSpent(t *testing.T) {
 	}
 	if id := l2.attemptID(); id != "t2-1798027201000000000" {
 		t.Errorf("attempt id %s", id)
+	}
+}
+
+// What attacking tests takes counts against the budget as the rest does. Once that is
+// spent, there is nothing more to attack either.
+func TestAttacksCostTokens(t *testing.T) {
+	w := autoWorld(t)
+	ctx := context.Background()
+	w.draft("a1", "one")
+	w.draft("a2", "two")
+	w.write(olivia, update("problems/auto", map[string]any{"budget": 1000}))
+	attack := func(spec string, tokens int64) error {
+		t.Helper()
+		rec, err := w.desk.Attack(ctx, as(w.url, bobsClaude), codex, "auto", spec, attackWith("a", "b", "c"), tokens)
+		if err != nil {
+			return err
+		}
+		data := w.written("attacks/" + rec.ID).Data
+		checkSchema(t, "attacks", data)
+		if rec.Tokens != tokens || attackOf(dataapi.Doc{Data: data}).Tokens != tokens {
+			t.Errorf("an attack that took %d is recorded as %+v, %v", tokens, rec, data)
+		}
+		return nil
+	}
+	for _, bad := range []int64{-1, MaxAttemptTokens + 1} {
+		if err := attack("one", bad); err == nil || err.Error() != checkTokens(bad).Error() {
+			t.Errorf("an attack that took %d: %v", bad, err)
+		}
+	}
+	if err := attack("one", 999); err != nil {
+		t.Fatal(err)
+	}
+	st := w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", nil)
+	if a1, a2 := taskIn(t, st, "a1"), taskIn(t, st, "a2"); st.Tokens != 999 || a1.Tokens != 999 || a2.Tokens != 0 || st.Untold != 0 {
+		t.Fatalf("it has spent %d, %d of it on a1 and %d on a2, and %d didn't say", st.Tokens, a1.Tokens, a2.Tokens, st.Untold)
+	}
+	if r, err := w.desk.ReviewNext(ctx, as(w.url, bobsClaude), codex, "auto"); err != nil || r.Spec != "two" {
+		t.Fatalf("with one token left, to attack: %s, %v", r.Spec, err)
+	}
+
+	if err := attack("two", 1); err != nil {
+		t.Fatal(err)
+	}
+	const spent = "over budget: problem auto has spent 1000 of its 1000 tokens; its owner can raise its budget"
+	if _, err := w.desk.ReviewNext(ctx, as(w.url, asOlivia), oliviasGemini.assistant(), "auto"); !errors.Is(err, ErrOverBudget) || err.Error() != spent {
+		t.Errorf("tests to attack: %v", err)
+	}
+	if _, err := w.desk.Next(ctx, bob, "auto"); !errors.Is(err, ErrOverBudget) || err.Error() != spent {
+		t.Errorf("a change to make: %v", err)
+	}
+	if _, err := w.desk.WriteNext(ctx, bobsHelper.caller(), "auto"); !errors.Is(err, ErrOverBudget) || err.Error() != spent {
+		t.Errorf("tests to write: %v", err)
+	}
+}
+
+// An agent's work that ended without a count isn't work that took nothing: the feed
+// says how much of it there is. What people do themselves takes no tokens.
+func TestUntold(t *testing.T) {
+	attack := func(tokens any) dataapi.Doc { return dataapi.Doc{Data: map[string]any{"tokens": tokens}} }
+	judged := func(tokens int64) *Brought { return &Brought{Opinion: &Opinion{Tokens: tokens}} }
+	for _, c := range []struct {
+		name     string
+		releases []Release
+		attacks  []dataapi.Doc
+		readings map[string][]Reading
+		want     int
+	}{
+		{name: "nothing"},
+		{name: "tries", releases: []Release{{Agent: "cc"}, {Agent: "cc", Tokens: 5}, {Agent: "cc", For: ForTests, Reason: ReasonExpired}}, want: 2},
+		{name: "a person's own", releases: []Release{{Holder: "bob"}}},
+		{name: "attacks", attacks: []dataapi.Doc{attack(nil), attack(5.0), attack(0.0)}, want: 2},
+		{name: "readings", readings: map[string][]Reading{"t1-1": {{Task: "t1"}, {Task: "t1", Tokens: 5}}, "t2-1": {{Task: "t2"}}}, want: 1},
+		{name: "judgments", readings: map[string][]Reading{"t1-1": {{Task: "t1", Tokens: 5, Test: judged(0)}, {Task: "t1", Tokens: 5, Test: judged(5)}, {Task: "t1", Tokens: 5, Test: &Brought{}}}}, want: 1},
+		{name: "all of it", releases: []Release{{Agent: "cc"}}, attacks: []dataapi.Doc{attack(nil)}, readings: map[string][]Reading{"t1-1": {{Task: "t1", Test: judged(0)}}}, want: 4},
+	} {
+		if got := untold(c.releases, c.attacks, c.readings, "t1"); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 }
 

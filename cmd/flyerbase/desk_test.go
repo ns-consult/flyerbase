@@ -52,6 +52,8 @@ type deskWorld struct {
 	tooMany  func() (retryAfter string, refuse bool)
 	slept    []time.Duration // the waits the commands made
 	sleepErr error           // what a wait ends with
+	// meanwhile, when set, happens while a command waits.
+	meanwhile func()
 	// live, when set, answers the desk's live feed.
 	live http.HandlerFunc
 	// next, review, write and beat, when set, say what the desk answers to the
@@ -59,6 +61,8 @@ type deskWorld struct {
 	// desk_heartbeat.
 	next, review, write func(n int) error
 	beat                func(n int) (desk.Lease, error)
+	// claimed is when the lease began on the task that desk_next gives.
+	claimed time.Time
 	// work says of which kind the n-th call of desk_work_next gets some.
 	work func(n int) (kind string, err error)
 	// kept is what desk_changes says of the problem kept.
@@ -148,7 +152,9 @@ func newDeskWorld(t *testing.T) *deskWorld {
 				return nil, desk.NextOut{}, err
 			}
 		}
-		return nil, nextOut(in.Problem, in.Files), nil
+		out := nextOut(in.Problem, in.Files)
+		out.Lease.ClaimedAt = w.claimed
+		return nil, out, nil
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolHeartbeat}, func(_ context.Context, req *mcp.CallToolRequest, in desk.HeartbeatIn) (*mcp.CallToolResult, desk.Lease, error) {
 		w.record(req, desk.ToolHeartbeat, in)
@@ -283,6 +289,9 @@ func (w *deskWorld) busy() (string, bool) {
 
 // sleep stands in for a wait.
 func (w *deskWorld) sleep(_ context.Context, d time.Duration) error {
+	if w.meanwhile != nil {
+		w.meanwhile()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.slept = append(w.slept, d)

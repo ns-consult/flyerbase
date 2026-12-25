@@ -65,7 +65,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<your question>", "Does it double negative numbers too?", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<why>", "The task says so.", "<tokens>", "1200", "<your change>", change)
+		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<why>", "The task says so.", "<your change>", change)
 
 	// First there is a change to make, and then an item that needs tests.
 	w.work = func(n int) (string, error) { return []string{desk.WorkChange, desk.WorkTests}[n-1], nil }
@@ -209,12 +209,12 @@ func TestJoinTextCommands(t *testing.T) {
 	sum := sha256.Sum256([]byte(cliLockedTest))
 	pinned := strings.Replace(cliSpecToPin("pilot"), "sha256:", "sha256: "+hex.EncodeToString(sum[:]), 1)
 	for tool, in := range map[string]any{desk.ToolWorkNext: desk.WorkIn{Problem: "pilot", Files: true, Kinds: anyWork},
-		desk.ToolRead:      desk.ReadIn{Problem: "pilot", Handin: "t9-7", Says: "it needs a parser first", Tokens: 1200},
-		desk.ToolPublish:   desk.PublishIn{Problem: "pilot", Spec: pinned, Files: map[string]string{"tests/double_test.go": cliLockedTest}, Tokens: 1200},
-		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
+		desk.ToolRead:      desk.ReadIn{Problem: "pilot", Handin: "t9-7", Says: "it needs a parser first"},
+		desk.ToolPublish:   desk.PublishIn{Problem: "pilot", Spec: pinned, Files: map[string]string{"tests/double_test.go": cliLockedTest}},
+		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it"},
 		desk.ToolSay:       desk.SayIn{Problem: "pilot", Task: "t1", Text: "Does it double negative numbers too?", Question: true},
-		desk.ToolHandin:    desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
-		desk.ToolRelease:   desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
+		desk.ToolHandin:    desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7"},
+		desk.ToolRelease:   desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first"}} {
 		if w.asked(tool, in) == 0 {
 			t.Errorf("the desk got no %s call with %+v", tool, in)
 		}

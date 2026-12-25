@@ -78,8 +78,8 @@ var (
 	ErrBusy = errors.New("finish what you hold first")
 	// ErrAtLimit means the caller holds as many leases as the problem allows.
 	ErrAtLimit = errors.New("at the lease limit")
-	// ErrOverBudget means the problem's attempts have spent its token
-	// budget, so the desk hands out no new tasks until its owner raises it.
+	// ErrOverBudget means the work on the problem has spent its token budget,
+	// so the desk hands out nothing new until its owner raises it.
 	ErrOverBudget = errors.New("over budget")
 )
 
@@ -328,6 +328,46 @@ func spent(leases []Lease, releases []Release) int64 {
 	return n
 }
 
+// attackTokens is what attacks on tests took, by the assistants' own counts.
+func attackTokens(attacks []dataapi.Doc) int64 {
+	var n int64
+	for _, a := range attacks {
+		n += tokensOf(a.Data, "tokens")
+	}
+	return n
+}
+
+// untold is how many pieces of agents' work on a task ended without a word on what they
+// took: tries at its change or its tests, attacks on those, readings of its changes and
+// judgments of what was found. A person's own work takes no tokens.
+func untold(releases []Release, attacks []dataapi.Doc, readings map[string][]Reading, task string) int {
+	n := 0
+	for _, r := range releases {
+		if r.Agent != "" && r.Tokens == 0 {
+			n++
+		}
+	}
+	for _, a := range attacks {
+		if tokensOf(a.Data, "tokens") == 0 {
+			n++
+		}
+	}
+	for _, rs := range readings {
+		for _, r := range rs {
+			if r.Task != task {
+				continue
+			}
+			if r.Tokens == 0 {
+				n++
+			}
+			if r.Test != nil && r.Test.Opinion != nil && r.Test.Opinion.Tokens == 0 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // claimedAt is when the lease began whose release or hand-in has the
 // document id task-nanos, or the zero time.
 func claimedAt(id string) time.Time {
@@ -487,9 +527,8 @@ func (d *Desk) byProblem(ctx context.Context, collection, problemID string) ([]d
 // problem's maxAttempts, which needs a person, and one whose work was turned
 // down but is still on the problem's branch, where the next try would start
 // from it. When none is left it says what keeps each of them. A lapsed lease is
-// released first, and the attempt is kept. Once the problem's attempts have
-// spent its budget, it hands out no new task, though a lease already held runs
-// on.
+// released first, and the attempt is kept. Once the work on the problem has
+// spent its budget, there is no new task, though a lease already held runs on.
 func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, error) {
 	p, err := d.member(ctx, c, problemID)
 	if err != nil {
@@ -604,16 +643,21 @@ func (d *Desk) releases(ctx context.Context, problemID string) ([]Release, error
 }
 
 // affords refuses new work once the problem has spent its budget: with those
-// who have or had its tasks, and with those who read its changes.
+// who have or had its tasks, with those who attacked its tests, and with those
+// who read its changes.
 func (d *Desk) affords(ctx context.Context, p problem, held map[string]Lease, releases []Release) error {
 	if p.budget <= 0 {
 		return nil
+	}
+	attacks, err := d.byProblem(ctx, "attacks", p.id)
+	if err != nil {
+		return err
 	}
 	readings, err := d.readings(ctx, &board{}, p.id) // only what they took counts here
 	if err != nil {
 		return err
 	}
-	return p.within(spent(slices.Collect(maps.Values(held)), releases) + readingTokens(readings, ""))
+	return p.within(spent(slices.Collect(maps.Values(held)), releases) + attackTokens(attacks) + readingTokens(readings, ""))
 }
 
 // within refuses new work once n tokens are all that the problem's budget has.

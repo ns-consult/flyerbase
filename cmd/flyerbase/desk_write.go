@@ -40,6 +40,7 @@ func (d *deskCLI) write(args []string) error {
 	if err != nil {
 		return err
 	}
+	d.got(path, onTask(o.Lease.Task), o.Lease.ClaimedAt)
 	if err := d.tookItem(o, *dir, configArg(path, def), !*asJSON); err != nil || !*asJSON {
 		return err
 	}
@@ -87,7 +88,7 @@ Check them in the repository, as it is and with your right change:
   flyerbase problems check -spec %[1]s -base origin/%[2]s -patch RIGHT.diff
   flyerbase problems weak-spots -spec %[1]s -base origin/%[2]s -fix RIGHT.diff -mistakes
 Then publish them:
-  flyerbase desk publish -problem %[4]s -spec %[1]s -tokens TOKENS%[5]s
+  flyerbase desk publish -problem %[4]s -spec %[1]s%[5]s
 `, spec, cmp.Or(printable(o.Branch, false), "main"), catch, printable(o.Lease.Problem, false), config)
 	return err
 }
