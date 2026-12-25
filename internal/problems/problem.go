@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -77,9 +78,12 @@ type ProblemSpec struct {
 	// MaxAttempts is how many attempts a locked spec gets before its task
 	// needs a person, 5 if unset.
 	MaxAttempts *int64 `json:"maxAttempts,omitempty"`
-	// Budget is the tokens the problem's attempts may spend, by their
-	// holders' own counts. Unset, there is no limit, so 0 is refused.
+	// Budget is the tokens that the work on the problem may take, by the agents'
+	// own counts. Unset, there is no limit, so 0 is refused.
 	Budget *int64 `json:"budget,omitempty"`
+	// BudgetPer makes the budget renew: it is for each day, week or month then, always
+	// up to now. Unset, it is for all the work there ever is.
+	BudgetPer string `json:"budgetPer,omitempty"`
 	// LockAfterAttacks lets the problem's rules lock its tests without a
 	// person: once an attack finds nothing that gets past them, or after this
 	// many attacks, whatever they find. Unset, a person locks.
@@ -149,6 +153,14 @@ func (p Problem) validate() error {
 	case !slices.Contains([]string{"", VisibilityMembers, VisibilityPublic}, s.Visibility):
 		return fmt.Errorf("spec.visibility %q must be %s or %s", s.Visibility, VisibilityMembers, VisibilityPublic)
 	}
+	if s.BudgetPer != "" {
+		if span, _ := BudgetSpan(s.BudgetPer); span == 0 {
+			return fmt.Errorf("spec.budgetPer %q must be day, week or month, or leave it out for a budget that is for all the work there ever is", s.BudgetPer)
+		}
+		if s.Budget == nil {
+			return errors.New("spec.budgetPer says how often spec.budget renews, and there is none")
+		}
+	}
 	for _, l := range []struct {
 		field string
 		n     *int64
@@ -179,6 +191,22 @@ func (p Problem) validate() error {
 		}
 	}
 	return nil
+}
+
+// BudgetSpan is how far back a budget counts that is for each day, week or month, by
+// spec.budgetPer, and how to say that after "in the last" or "in any". It is 0 for
+// anything else.
+func BudgetSpan(per string) (span time.Duration, words string) {
+	const day = 24 * time.Hour
+	switch per {
+	case "day":
+		return day, "24 hours"
+	case "week":
+		return 7 * day, "7 days"
+	case "month":
+		return 30 * day, "30 days"
+	}
+	return 0, ""
 }
 
 // The job that keeps such a branch has two more next to it (issue #669): what it is

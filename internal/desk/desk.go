@@ -330,35 +330,6 @@ func lastMerged(tasks iter.Seq[dataapi.Doc]) time.Time {
 	return last
 }
 
-// spent is what a problem's attempts have spent, by their holders' own
-// counts: each release's tokens, and the tokens of each lease, lapsed or
-// not, that hasn't ended in one of the releases. The projection can show
-// a release before it drops the lease the same write deleted, so a lease
-// counts only until its release shows.
-func spent(leases []Lease, releases []Release) int64 {
-	var n int64
-	ended := map[string]bool{}
-	for _, r := range releases {
-		n += r.Tokens
-		ended[r.id] = true
-	}
-	for _, l := range leases {
-		if !ended[l.attemptID()] {
-			n += l.Tokens
-		}
-	}
-	return n
-}
-
-// attackTokens is what attacks on tests took, by the assistants' own counts.
-func attackTokens(attacks []dataapi.Doc) int64 {
-	var n int64
-	for _, a := range attacks {
-		n += tokensOf(a.Data, "tokens")
-	}
-	return n
-}
-
 // untold is how many pieces of agents' work on a task ended without a word on what they
 // took: tries at its change or its tests, attacks on those, readings of its changes and
 // judgments of what was found. A person's own work takes no tokens.
@@ -409,9 +380,10 @@ type problem struct {
 	members, lockers       []string
 	houseAgents            []string
 	maxLeases, maxAttempts int
-	// budget is the tokens the problem's attempts may spend, or 0 for no
-	// limit.
-	budget int64
+	// budget is the tokens that the work on the problem may take, or 0 for no
+	// limit, and budgetPer how often that renews: "" if it doesn't.
+	budget    int64
+	budgetPer string
 	// lockAfter is the most attacks on a task's tests before the problem's
 	// rules lock them, or 0 where only people do.
 	lockAfter int
@@ -455,6 +427,9 @@ func problemOf(id string, m map[string]any) problem {
 	}
 	if n, ok := m["budget"].(float64); ok && n >= 1 {
 		p.budget = int64(n)
+		if per := str(m, "budgetPer"); spanOf(per) > 0 {
+			p.budgetPer = per
+		}
 	}
 	if n, ok := m["lockAfterAttacks"].(float64); ok && n >= 1 {
 		p.lockAfter = int(n)
@@ -575,7 +550,7 @@ func (d *Desk) Next(ctx context.Context, c Caller, problemID string) (Lease, err
 	if err != nil {
 		return Lease{}, err
 	}
-	if err := d.affords(ctx, p, held, releases); err != nil {
+	if err := d.affords(ctx, p, held, releases, now); err != nil {
 		return Lease{}, err
 	}
 	cands, kept, err := d.candidates(ctx, c, p, held, releases, now)
@@ -666,40 +641,6 @@ func (d *Desk) releases(ctx context.Context, problemID string) ([]Release, error
 		out[i] = releaseOf(doc)
 	}
 	return out, nil
-}
-
-// affords refuses new work once the problem has spent its budget: with those
-// who have or had its tasks, with those who attacked its tests, with those who read
-// its changes, and with those who judged what others found or named.
-func (d *Desk) affords(ctx context.Context, p problem, held map[string]Lease, releases []Release) error {
-	if p.budget <= 0 {
-		return nil
-	}
-	attacks, err := d.byProblem(ctx, "attacks", p.id)
-	if err != nil {
-		return err
-	}
-	readings, err := d.readings(ctx, &board{}, p.id) // only what they took counts here
-	if err != nil {
-		return err
-	}
-	var judging int64
-	if slices.ContainsFunc(releases, func(r Release) bool { return len(r.Parts) > 0 }) {
-		decided, err := d.decisions(ctx, p.id)
-		if err != nil {
-			return err
-		}
-		judging, _ = decisionTokens(decided, "")
-	}
-	return p.within(spent(slices.Collect(maps.Values(held)), releases) + attackTokens(attacks) + readingTokens(readings, "") + judging)
-}
-
-// within refuses new work once n tokens are all that the problem's budget has.
-func (p problem) within(n int64) error {
-	if p.budget > 0 && n >= p.budget {
-		return fmt.Errorf("%w: problem %s has spent %d of its %d tokens; its owner can raise its budget", ErrOverBudget, p.id, n, p.budget)
-	}
-	return nil
 }
 
 // take claims a task for the caller, once the lease on it that lapsed is

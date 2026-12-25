@@ -36,6 +36,7 @@ spec:
   maxLeases: 3
   maxAttempts: 4
   budget: 2000000
+  budgetPer: week
 `
 }
 
@@ -59,7 +60,7 @@ func TestOpen(t *testing.T) {
 	}
 	want := map[string]any{"owner": "nora", "title": "Better maps", "description": "Draw the map people want.",
 		"repository": "https://github.com/acme/maps", "visibility": "public", "members": []any{}, "lockers": []any{"nora"},
-		"houseAgents": []any{"planner", "lock-assistant"}, "maxLeases": 3.0, "maxAttempts": 4.0, "budget": 2e6, "createdAt": stamp(w.clock)}
+		"houseAgents": []any{"planner", "lock-assistant"}, "maxLeases": 3.0, "maxAttempts": 4.0, "budget": 2e6, "budgetPer": "week", "createdAt": stamp(w.clock)}
 	doc := w.get("problems/maps")
 	if !reflect.DeepEqual(doc, want) {
 		t.Fatalf("the problem is %v, want %v", doc, want)
@@ -74,7 +75,7 @@ func TestOpen(t *testing.T) {
 	}
 	file = `{apiVersion: flyerbase.dev/v1alpha1, kind: Problem, metadata: {name: maps}, spec: {
   title: The best maps, repository: "https://github.com/acme/maps", maxAttempts: 4}}`
-	changed := []string{"title", "description", "visibility", "houseAgents", "maxLeases", "budget"}
+	changed := []string{"title", "description", "visibility", "houseAgents", "maxLeases", "budget", "budgetPer"}
 	if o, err := w.open(opener, file, true); err != nil || !reflect.DeepEqual(o, Opened{Problem: "maps", Title: "The best maps", Changed: changed, Checked: true}) {
 		t.Fatalf("a check of a changed file: %+v, %v", o, err)
 	}
@@ -84,7 +85,7 @@ func TestOpen(t *testing.T) {
 	if o, err := w.open(opener, file, false); err != nil || !reflect.DeepEqual(o, Opened{Problem: "maps", Title: "The best maps", Changed: changed}) {
 		t.Fatalf("a changed file: %+v, %v", o, err)
 	}
-	for _, f := range []string{"description", "maxLeases", "budget"} {
+	for _, f := range []string{"description", "maxLeases", "budget", "budgetPer"} {
 		delete(want, f)
 	}
 	want["title"], want["visibility"], want["houseAgents"] = "The best maps", "members", []any{}

@@ -236,6 +236,7 @@ func TestWriteNextRefuses(t *testing.T) {
 	}
 	w.write(olivia, update("problems/auto", map[string]any{"budget": 1200}))
 	refuse(bobsHelper.caller(), "auto", ErrOverBudget, "problem auto has spent 1200 of its 1200 tokens")
+	w.renews("auto", func() error { _, err := w.desk.WriteNext(ctx, bobsHelper.caller(), "auto"); return err })
 	if _, err := w.desk.Next(ctx, alice, "auto"); !errors.Is(err, ErrOverBudget) {
 		t.Errorf("a change past the budget: %v", err)
 	}

@@ -1151,7 +1151,8 @@ does.
   ([who does what](#locks-without-a-person)). When no task is
   ready, the desk says what keeps the open ones. Once the problem's
   attempts have spent its `budget`, if its owner set one, no task is
-  offered to anyone, and the desk says how much was spent of how much; a
+  offered to anyone, and the desk says how much was spent of how much, and
+  from when on there is more if [the budget renews](#a-token-budget); a
   lease already held runs on, so its holder can finish. The lease and the
   caller's holder count are written in one transaction, so the rules' cap
   on leases per person holds, and at the cap the desk says so.
@@ -1628,7 +1629,7 @@ step](https://antigravity.google/docs/cli/headless#streaming-json).
 
 #### What the work takes
 
-A problem can have a [budget](#the-status-feed), in tokens. So each piece of work goes
+A problem can have a [budget](#a-token-budget), in tokens. So each piece of work goes
 to the desk with what it took: a change, tests, an attack on those, what an agent found
 in a change, and what another one said about that. An agent seldom knows. In Claude
 Code, `flyerbase desk` counts for it, since that [keeps each session on the same
@@ -1772,7 +1773,8 @@ spec:
 | `spec.houseAgents` | The agents that work on it as themselves, by their names in the Auth API's config. |
 | `spec.maxLeases` | How many tasks one person holds at once, from 1 to 50; 5 without it. |
 | `spec.maxAttempts` | How many attempts a locked spec gets before its task needs a person, from 1 to 100; 5 without it. |
-| `spec.budget` | The tokens that all [the work on it](#what-the-work-takes) may take, by the agents' own counts. Without it there is no limit. |
+| `spec.budget` | The tokens that all [the work on it](#what-the-work-takes) may take, by the agents' own counts. Without it there is [no limit](#a-token-budget). |
+| `spec.budgetPer` | `day`, `week` or `month`: how often [the budget renews](#a-token-budget). Without it, the budget is for all the work there ever is. |
 | `spec.lockAfterAttacks` | Has the problem's rules [lock its tests without a person](#locks-without-a-person), after this many attacks at most, from 1 to 10. Without it, only people lock them. |
 | `spec.branch` | The branch of the repository that [what passed collects on](#a-branch-for-what-passed) until a person releases it. Without it, a person merges each pull request into the main branch. |
 
@@ -1790,6 +1792,33 @@ the `problem-owner` role, which whoever runs the desk grants
 After a change to the file, the owner runs it again. It shows the fields that
 differ and changes those, and a limit the file no longer has is lifted. The
 problem's members and lockers, which only its owner names, stay as they are.
+
+### A token budget
+
+`spec.budget` is how many tokens agents may take for a problem, whoever pays for
+them. All [the work on it](#what-the-work-takes) counts: writing tests, attacking
+them, making changes, reading those, and judging what others found. Once that has
+taken the budget, the desk gives out no new work of any kind, and whoever holds some
+can finish it, so it can end up somewhat above that.
+
+A number alone is for all the work there ever is. Once it is spent, the problem needs
+its owner, who raises it or leaves it at that. `spec.budgetPer` makes it renew, so that
+agents can go on for good within a limit that its owner decides on once:
+
+```yaml
+spec:
+  budget: 2000000
+  budgetPer: week
+```
+
+That is 2,000,000 tokens in any 7 days (24 hours with `day`, 30 days with `month`),
+always up to now. So there is no moment at which all of it renews at once, but each
+piece of work stops counting 7 days after it ended. Work that goes on counts as far as
+it has got. While the budget is spent, the desk says from when on there is more, and [a
+machine at work](#keeping-a-machine-at-work) goes on then by itself.
+
+It is a limit for the whole problem, over everybody who works on it. What one machine
+takes has a limit of its own, in `flyerbase desk run -tokens N -every 24h`.
 
 ### Adding an item
 
@@ -3125,7 +3154,9 @@ included on a public one:
   or "None counted". With a token budget, a bar
   shows what is spent, the forecast's range on top of it and the budget's
   end, and **Needs a person** opens with the problem's own `budget-low` or
-  `budget-spent` item and its fix.
+  `budget-spent` item and its fix. For a budget that renews (`budgetPer`), the bar shows
+  only what counts against it now, and once that is all of it, from when on there is
+  more. That is nobody's turn, so it isn't listed as one.
 - **Where it stands** is the newest summary from one of the problem's house
   agents, in its own words, with who wrote it and when.
 - **Agents** says where each agent is: what it works on or waits for and since
@@ -3426,15 +3457,19 @@ that need a person, so not one that only waits for a writer. And it adds up the
 against the problem's `budget`. `untold` is how many pieces of work ended without a
 count, so that all of it took more than that. Each task has both, too.
 
-The problem's owner can give it a `budget`, in tokens, and raise it at any
-time; nobody else can, not even the owner's own agent. The feed shows it.
+The problem's owner can give it [a `budget`](#a-token-budget), in tokens, and
+raise it at any time; nobody else can, not even the owner's own agent. The feed
+shows it. Where that renews, `budgetPer` says how often, and `budgetSpent`, not
+`tokens`, is what counts against it now. Once that has reached the budget,
+`budgetFreeAt` is when there is more, if nobody takes any meanwhile. It is missing
+while work that goes on has taken all of it, since nobody knows when that ends.
 
 The problem has an `attention` of its own, for what isn't about one task:
 
 | Reason | When |
 | --- | --- |
-| `budget-low` | It has tasks left, and the work on it has spent 80% of the budget, or the forecast's low end needs more than is left. |
-| `budget-spent` | It has tasks left, and they have spent all of it: the desk gives out no new work until the owner raises it. |
+| `budget-low` | It has tasks left, and the work on it has spent 80% of the budget, or the forecast's low end needs more than is left. Not where the budget renews, since that needs nobody. |
+| `budget-spent` | It has tasks left, and they have spent all of it: the desk gives out no new work until the owner raises it. Not where the budget renews, either. |
 | `release-waiting` | [Its branch](#a-branch-for-what-passed) has changes that no release has taken to the main one yet, or, where a job in the repository releases them, that wait for the owner's [approval](#approving-a-release). The detail names their tasks. There is another one for each approved change that something holds back, with why. |
 | `branch-late` | A change that passed more than 4 hours ago isn't on the branch, or one that was turned down as long ago still is, or one that was approved as long ago isn't on the main branch. So whatever does that may have stopped. |
 | `question` | An agent asks something that isn't about one task. |
