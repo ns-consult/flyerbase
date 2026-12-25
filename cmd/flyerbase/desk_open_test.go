@@ -19,7 +19,8 @@ import (
 
 // openTool gives a stand-in desk server desk_open. A problem named taken is
 // someone else's, the ones named changed are open with another title and
-// budget, and the ones named same are up to date.
+// budget, the ones named renews with a budget that renews another way, and the
+// ones named same are up to date.
 func (w *deskWorld) openTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolOpen}, func(_ context.Context, req *mcp.CallToolRequest, in desk.OpenIn) (*mcp.CallToolResult, desk.Opened, error) {
 		w.record(req, desk.ToolOpen, in)
@@ -33,6 +34,8 @@ func (w *deskWorld) openTool(srv *mcp.Server) {
 			return nil, desk.Opened{}, fmt.Errorf("%w: the name taken is taken by a problem that someone else owns", desk.ErrNotAllowed)
 		case "changed":
 			out.Changed = []string{"title", "budget"}
+		case "renews":
+			out.Changed = []string{"budgetPer"}
 		case "same":
 		default:
 			out.New = true
@@ -101,7 +104,7 @@ func TestDeskOpen(t *testing.T) {
 			"  house agents   planner, lock-assistant\n" +
 			"  tasks at once  3 for each person\n" +
 			"  attempts       4 on each locked spec\n" +
-			"  budget         2,000,000 tokens for all its attempts\n" +
+			"  budget         2,000,000 tokens for all the work on it\n" +
 			"  locks          no person has to lock a task's tests: the problem's rules do, once an attack finds nothing that gets past them, or after 2 attacks at the latest\n" +
 			"You will own it, and you will be the only person who can lock its specs. Its repository never changes.\nGo ahead? [y/N] "
 		if shown != want {
@@ -128,7 +131,7 @@ func TestDeskOpen(t *testing.T) {
 	}
 	for _, line := range []string{"  description    none\n", "  repository     none\n",
 		"  branch         none: a person merges each pull request that passes into the main branch\n", "  visibility     its members read it\n", "  house agents   none\n",
-		"  tasks at once  5 for each person\n", "  attempts       5 on each locked spec\n", "  budget         no limit on the tokens its attempts spend\n",
+		"  tasks at once  5 for each person\n", "  attempts       5 on each locked spec\n", "  budget         no limit on the tokens that the work on it takes\n",
 		"  locks          a person locks each task's tests\n"} {
 		if !strings.Contains(shown, line) {
 			t.Errorf("it showed\n%s\nwithout %q", shown, line)
@@ -150,7 +153,7 @@ func TestDeskOpenAgain(t *testing.T) {
 	if err != nil || out != "Changed problem changed: title, budget.\n" {
 		t.Fatalf("changed: %q, %v", out, err)
 	}
-	if want := "Change problem changed as bob, on " + w.desk.URL + "/mcp:\n  title   The roadmap\n  budget  5 tokens for all its attempts\n" +
+	if want := "Change problem changed as bob, on " + w.desk.URL + "/mcp:\n  title   The roadmap\n  budget  5 tokens for all the work on it\n" +
 		"The rest stays as it is, its members and lockers too.\nGo ahead? [y/N] "; shown != want {
 		t.Fatalf("it showed\n%s\nwant\n%s", shown, want)
 	}
@@ -167,6 +170,10 @@ func TestDeskOpenAgain(t *testing.T) {
 	var o desk.Opened
 	if err := json.Unmarshal([]byte(w.must(args("changed", "-json", "-yes")...)), &o); err != nil || !reflect.DeepEqual(o, desk.Opened{Problem: "changed", Title: "The roadmap", Changed: []string{"title", "budget"}}) {
 		t.Fatalf("as JSON %+v, %v", o, err)
+	}
+	out, shown, err = w.run("open", "-problem", "renews", "-repo", problemRepo(t, "renews", problemYAML("renews", "  budget: 5000\n  budgetPer: week\n")), "-token-file", token, "-desk", w.desk.URL, "-yes")
+	if err != nil || out != "Changed problem renews: budgetPer.\n" || !strings.Contains(shown, "/mcp:\n  budget  5,000 tokens for the work on it in any 7 days\nThe rest stays") {
+		t.Fatalf("a budget that renews now: %q, %v, and it showed\n%s", out, err, shown)
 	}
 	if _, _, err := w.run(args("taken", "-yes")...); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "someone else owns") {
 		t.Fatalf("someone else's: %v", err)

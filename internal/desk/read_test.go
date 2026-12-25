@@ -483,6 +483,7 @@ func TestReadingsCostTokens(t *testing.T) {
 	if st := w.feed(&asOlivia, Caller{Person: "olivia"}, "auto", nil); st.Tokens != 999 || st.Untold != 4 { // each change, and the attack on its tests
 		t.Fatalf("it has spent %d, and %d didn't say", st.Tokens, st.Untold)
 	}
+	w.renews("auto", func() error { _, err := w.desk.ReadNext(ctx, as(w.url, asOlivia), gemini, "auto"); return err })
 
 	w.founds(codex, first, Found{Says: "Fine.", Tokens: 1})
 	const spent = "over budget: problem auto has spent 1000 of its 1000 tokens; its owner can raise its budget"

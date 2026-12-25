@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
 
@@ -26,7 +27,7 @@ func validProblem() Problem {
 			Branch:      "team_a/beta-2.x",
 			Visibility:  VisibilityPublic,
 			HouseAgents: []string{"planner", "lock-assistant", "client:claude-code:bob"},
-			MaxLeases:   &leases, MaxAttempts: &attempts, Budget: &budget,
+			MaxLeases:   &leases, MaxAttempts: &attempts, Budget: &budget, BudgetPer: "month",
 		},
 	}
 }
@@ -97,6 +98,8 @@ func TestParseProblem(t *testing.T) {
 		{"a budget of nothing", "spec.budget is 0: want 1 to 1000000000000, or leave it out", func(p *Problem) { p.Spec.Budget = &zero }},
 		{"a budget below nothing", "spec.budget is -1", func(p *Problem) { p.Spec.Budget = &less }},
 		{"too large a budget", "spec.budget is 1000000000001", func(p *Problem) { p.Spec.Budget = over(MaxBudget) }},
+		{"a budget for each year", `spec.budgetPer "year" must be day, week or month, or leave it out`, func(p *Problem) { p.Spec.BudgetPer = "year" }},
+		{"what renews isn't there", "spec.budgetPer says how often spec.budget renews, and there is none", func(p *Problem) { p.Spec.Budget = nil }},
 		{"a house agent with a space", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{"the planner"} }},
 		{"a house agent with a long name", "is not an agent's name", func(p *Problem) { p.Spec.HouseAgents = []string{strings.Repeat("a", 129)} }},
 		{"a house agent twice", "spec.houseAgents names planner twice", func(p *Problem) { p.Spec.HouseAgents = []string{"planner", "lead", "planner"} }},
@@ -120,6 +123,17 @@ func TestParseProblem(t *testing.T) {
 	}
 	if _, err := ParseProblem("problem.yaml", []byte(good+"#"+strings.Repeat("x", MaxProblemBytes-len(good)-1))); err != nil {
 		t.Errorf("the largest file: %v", err)
+	}
+}
+
+func TestBudgetSpan(t *testing.T) {
+	for per, want := range map[string]struct {
+		hours int
+		words string
+	}{"day": {24, "24 hours"}, "week": {168, "7 days"}, "month": {720, "30 days"}, "year": {}, "": {}} {
+		if span, words := BudgetSpan(per); span != time.Duration(want.hours)*time.Hour || words != want.words {
+			t.Errorf("%q: %s, %q", per, span, words)
+		}
 	}
 }
 

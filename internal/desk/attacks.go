@@ -115,7 +115,7 @@ func (d *Desk) ReviewNext(ctx context.Context, as Client, a Assistant, problemID
 	if err != nil {
 		return Review{}, err
 	}
-	if err := p.within(tokensOn(tasks)); err != nil {
+	if err := p.within(costsOn(tasks), now); err != nil {
 		return Review{}, err
 	}
 	on, me := b.attackers, seat{a.caller().holder(), a.Agent}

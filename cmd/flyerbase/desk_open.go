@@ -110,6 +110,10 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 	if s.LockAfterAttacks != nil {
 		locks = "no person has to lock a task's tests: the problem's rules do, " + rulesWhen(int(*s.LockAfterAttacks))
 	}
+	budget := limit(s.Budget, "no limit on the tokens that the work on it takes", " tokens for all the work on it")
+	if _, span := problems.BudgetSpan(s.BudgetPer); span != "" {
+		budget = limit(s.Budget, "", " tokens for the work on it in any "+span)
+	}
 	branch := "none: a person merges each pull request that passes into the main branch"
 	if s.Branch != "" {
 		branch = s.Branch + ": what passes collects there by itself, and goes to the main branch only when a person releases it"
@@ -124,10 +128,10 @@ func (d *deskCLI) showOpening(o desk.Opened, s problems.ProblemSpec, person, end
 		{"houseAgents", "house agents", cmpOr(strings.Join(s.HouseAgents, ", "), "none")},
 		{"maxLeases", "tasks at once", limit(s.MaxLeases, fmt.Sprint(desk.DefaultMaxLeases), "") + " for each person"},
 		{"maxAttempts", "attempts", limit(s.MaxAttempts, fmt.Sprint(desk.DefaultMaxAttempts), "") + " on each locked spec"},
-		{"budget", "budget", limit(s.Budget, "no limit on the tokens its attempts spend", " tokens for all its attempts")},
+		{"budget", "budget", budget},
 		{"lockAfterAttacks", "locks", locks},
 	} {
-		if o.New || slices.Contains(o.Changed, f.field) {
+		if o.New || slices.Contains(o.Changed, f.field) || f.field == "budget" && slices.Contains(o.Changed, "budgetPer") {
 			_, _ = fmt.Fprintf(tw, "  %s\t%s\n", f.say, printable(f.value, false))
 		}
 	}

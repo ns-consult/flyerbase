@@ -100,7 +100,7 @@ func (d *Desk) SplitNext(ctx context.Context, as Client, a Assistant, problemID 
 	if err != nil {
 		return ToSplit{}, err
 	}
-	if err := p.within(tokensOn(tasks)); err != nil {
+	if err := p.within(costsOn(tasks), now); err != nil {
 		return ToSplit{}, err
 	}
 	me := seat{a.caller().holder(), a.Agent}

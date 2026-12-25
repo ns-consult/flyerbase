@@ -189,24 +189,6 @@ func (d *Desk) readings(ctx context.Context, b *board, problemID string) (map[st
 // objection.
 func (r Reading) shown() bool { return r.Test != nil && r.Test.Result == TestsShow }
 
-// readingTokens is what reading the changes of a task took, and judging the
-// objections to them, by the agents' own counts, or those of all of the problem's
-// tasks if it names none.
-func readingTokens(readings map[string][]Reading, task string) int64 {
-	var n int64
-	for _, rs := range readings {
-		for _, r := range rs {
-			if task == "" || r.Task == task {
-				n += r.Tokens
-				if r.Test != nil && r.Test.Opinion != nil {
-					n += r.Test.Opinion.Tokens
-				}
-			}
-		}
-	}
-	return n
-}
-
 // read is what agents found that read the change that a task is done with.
 func (ts TaskStatus) read() []Reading {
 	for _, a := range ts.Attempts {
@@ -270,7 +252,7 @@ func (d *Desk) ReadNext(ctx context.Context, as Client, a Assistant, problemID s
 	if err != nil {
 		return ToRead{}, err
 	}
-	if err := p.within(tokensOn(tasks)); err != nil {
+	if err := p.within(costsOn(tasks), now); err != nil {
 		return ToRead{}, err
 	}
 	me := seat{a.caller().holder(), a.Agent}

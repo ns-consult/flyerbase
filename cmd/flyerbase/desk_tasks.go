@@ -104,13 +104,15 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		untold = fmt.Sprintf(", and %d %s", n, plural(n, "piece of work didn't say what it took", "pieces of work didn't say what they took"))
 	}
 	switch {
+	case st.BudgetPer != "":
+		spent = fmt.Sprintf(" %s of %s tokens spent in the last %s, %s in all%s.", count(st.BudgetSpent), count(st.Budget), budgetSpan(st), count(st.Tokens), untold)
 	case st.Budget > 0:
 		spent = fmt.Sprintf(" %s of %s tokens spent%s.", count(st.Tokens), count(st.Budget), untold)
 	case st.Tokens > 0:
 		spent = fmt.Sprintf(" %s tokens spent%s.", count(st.Tokens), untold)
 	}
 	_, _ = fmt.Fprintf(d.stdout, "Problem %s (%s): %s.%s%s\n", problem, printable(st.Title, false), strings.Join(counts, ", "), need, spent)
-	for _, line := range nonEmpty(branchLine(st), forecastLine(st.Forecast)) {
+	for _, line := range nonEmpty(budgetLine(st), branchLine(st), forecastLine(st.Forecast)) {
 		_, _ = fmt.Fprintln(d.stdout, line)
 	}
 	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
@@ -331,6 +333,24 @@ func needLines(task string, a desk.Attention) []string {
 // maxToRead is how many places in a pull request the list of tasks shows. The
 // pull request's diff and the verdict have the rest.
 const maxToRead = 5
+
+// budgetSpan is how far back a budget counts that renews.
+func budgetSpan(st desk.Status) string {
+	_, span := problems.BudgetSpan(st.BudgetPer)
+	return cmpOr(span, printable(st.BudgetPer, false))
+}
+
+// budgetLine says that a budget that renews is spent for now, and until when.
+func budgetLine(st desk.Status) string {
+	if st.BudgetPer == "" || st.BudgetSpent < st.Budget {
+		return ""
+	}
+	until := ""
+	if !st.BudgetFreeAt.IsZero() {
+		until = " until " + clockTime(st.BudgetFreeAt)
+	}
+	return "The budget is spent for now, so the desk gives out no new work" + until + "."
+}
 
 // forecastLine says what the forecast says, if there are tasks left.
 func forecastLine(f desk.Forecast) string {

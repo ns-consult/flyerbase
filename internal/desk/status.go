@@ -148,6 +148,14 @@ type Status struct {
 	Tokens int64 `json:"tokens"`
 	Untold int   `json:"untold,omitempty"`
 	Budget int64 `json:"budget,omitempty"`
+	// BudgetPer is "day", "week" or "month" where the budget renews. BudgetSpent
+	// counts against it then, and not Tokens: what goes on, and what ended in the 24
+	// hours, 7 days or 30 days before At. BudgetFreeAt is when there is room again, if
+	// that has reached the budget and nobody takes any more. It is missing while what
+	// goes on has taken all of it.
+	BudgetPer    string    `json:"budgetPer,omitempty"`
+	BudgetSpent  int64     `json:"budgetSpent,omitempty"`
+	BudgetFreeAt time.Time `json:"budgetFreeAt,omitzero"`
 	// Attention says why the problem as a whole needs a person, when it
 	// does: its budget, while it has tasks left, a release, or a question that
 	// isn't about one task. NeedYou counts tasks only.
@@ -258,6 +266,8 @@ type TaskStatus struct {
 	toWrite     []Attention
 	calledWrong []seat
 	later       bool
+	// costs are what Tokens adds up.
+	costs []cost
 
 	created time.Time
 	// madeBy is who said yes to its item's parts, if it is one.
@@ -461,7 +471,14 @@ func (d *Desk) Status(ctx context.Context, as Client, c Caller, problemID string
 		}
 	}
 	st.Forecast = forecast(st.Tasks, now)
-	st.Attention = slices.Concat(budgetAttention(st.Tokens, p.budget, st.Forecast), b.branchAttention(p, tasks, now), b.asked(p.id, ""))
+	var budget []Attention
+	if p.budgetPer == "" {
+		budget = budgetAttention(st.Tokens, p.budget, st.Forecast)
+	} else { // which renews without a person
+		costs := costsOn(tasks)
+		st.BudgetPer, st.BudgetSpent, st.BudgetFreeAt = p.budgetPer, inAll(p.counting(costs, now)), p.freeAt(costs, now)
+	}
+	st.Attention = slices.Concat(budget, b.branchAttention(p, tasks, now), b.asked(p.id, ""))
 	if st.Summary, err = d.summary(ctx, p); err != nil {
 		return Status{}, err
 	}
@@ -579,8 +596,9 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		// when the desk does: a lapsed lease's tokens count until its
 		// release shows, and then only the release's.
 		ended := slices.Concat(releases[id], writes[id])
-		judging, silent := decisionTokens(b.decided, id)
-		ts.Tokens = spent(leases[id], ended) + attackTokens(attacks[id]) + readingTokens(b.readings, id) + judging
+		judging, silent := deciding(b.decided, id)
+		ts.costs = slices.Concat(spent(leases[id], ended), attacking(attacks[id]), reading(b.readings, id), judging)
+		ts.Tokens = inAll(ts.costs)
 		ts.Untold = untold(ended, attacks[id], b.readings, id) + silent
 		ts.State = ts.state(handins[id], verdicts)
 		if ts.PartOf, ts.After = str(t.Data, "partOf"), strs(t.Data, "after"); ts.PartOf != "" {
@@ -817,15 +835,6 @@ func (d *Desk) passed(ctx context.Context, problemID string, wanted func(task da
 		return cmp.Or(bornAt(x.Handin).Compare(bornAt(y.Handin)), strings.Compare(x.Handin.Path, y.Handin.Path))
 	})
 	return out, nil
-}
-
-// tokensOn is what these tasks took so far, by the agents' own counts.
-func tokensOn(tasks []TaskStatus) int64 {
-	var n int64
-	for _, ts := range tasks {
-		n += ts.Tokens
-	}
-	return n
 }
 
 // budgetAttention is what a problem's budget needs, if it has one and
