@@ -71,13 +71,27 @@ func await[T any](d *deskCLI, path, guest string, wait time.Duration, a awaited)
 	}
 	// A call ends in its own time, not with a wait or a Ctrl-C: the desk may
 	// have given a lease by then, and nobody would know.
-	ask := func() (out T, err error) {
+	look := func() (out T, err error) {
 		ctx, cancel := context.WithTimeout(context.Background(), callTime)
 		defer cancel()
 		err = d.callDesk(ctx, path, guest, a.tool, a.in(until), &out)
 		if !until.IsZero() && strings.Contains(refusal(err), `additional properties ["until"]`) {
 			until = time.Time{} // an older desk, which doesn't say who waits
 			err = d.callDesk(ctx, path, guest, a.tool, a.in(until), &out)
+		}
+		return out, err
+	}
+	// What somebody says to the agent can be what brings it work, such as the
+	// answer that an item waited for. The desk looks for work first, and for what
+	// was said after that, so it can miss work that such an answer has just
+	// brought. Then it is asked once more.
+	ask := func() (T, error) {
+		heard := len(d.heard)
+		out, err := look()
+		if len(d.heard) > heard && saysOneOf(err, a.noneYet) {
+			if again, now := look(); !unanswered(now) {
+				return again, now
+			}
 		}
 		return out, err
 	}

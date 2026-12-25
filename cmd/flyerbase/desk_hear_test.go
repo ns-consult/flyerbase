@@ -203,6 +203,64 @@ func TestDeskWaitEndsWithAMessage(t *testing.T) {
 	}
 }
 
+// What somebody says to an agent can bring it work, as the answer does that an
+// item waited for. When it comes after the desk has looked for work, and before it
+// has looked for messages, the agent has both all the same.
+func TestDeskMessageThatBringsWork(t *testing.T) {
+	w := newDeskWorld(t)
+	w.login()
+	const none, task = "no task is ready", "You hold task t1 of problem followed."
+	noneAt := func(first int) {
+		n := w.count(desk.ToolNext) + first
+		w.next = func(call int) error {
+			if call == n {
+				return errNoneReady
+			}
+			return nil
+		}
+	}
+	for _, args := range [][]string{{"-wait", "1h"}, nil} {
+		noneAt(1)
+		w.tell(goOn)
+		out, heard, err := w.run(append([]string{"next", "-problem", "followed"}, args...)...)
+		if err != nil || !strings.HasPrefix(out, task) || heard != goOnInWords {
+			t.Errorf("%q: %v, printed %q, says %q", args, err, out, heard)
+		}
+	}
+	// Nor does it miss it while it waits.
+	feed := w.liveFeed()
+	w.next = func(int) error { return errNoneReady }
+	s := w.seat("next", "-problem", "followed", "-wait", "1h")
+	feed.connection()
+	s.rest()
+	noneAt(1)
+	w.tell(goOn)
+	feed.notes = &desk.FeedNotes{Newest: "n-1", At: noonAnd(2)}
+	feed.says("change", nil)
+	if err := s.ends(); err != nil || !strings.HasPrefix(s.out.String(), task) || !strings.HasSuffix(s.log.String(), goOnInWords) {
+		t.Errorf("while it waits: %v, printed %q, says %q", err, s.out.String(), s.log.String())
+	}
+
+	// It asks once more, not again and again. Without an answer to that, what the
+	// desk said first stands.
+	for _, down := range []bool{false, true} {
+		before := w.count(desk.ToolNext)
+		w.next = func(int) error { w.down(down); return errNoneReady }
+		w.tell(goOn)
+		_, heard, err := w.run("next", "-problem", "followed")
+		w.down(false)
+		if want := map[bool]int{false: 2, true: 1}[down]; !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), none) || heard != goOnInWords || w.count(desk.ToolNext)-before != want {
+			t.Errorf("without any (the desk is down then: %v): %v, says %q, after %d calls", down, err, heard, w.count(desk.ToolNext)-before)
+		}
+	}
+	// Without a message there is nothing to look for again.
+	before := w.count(desk.ToolNext)
+	w.next = func(int) error { return errNoneReady }
+	if _, _, err := w.run("next", "-problem", "followed"); !errors.Is(err, errDeskRefused) || w.count(desk.ToolNext)-before != 1 {
+		t.Errorf("without a message: %v, after %d calls", err, w.count(desk.ToolNext)-before)
+	}
+}
+
 // board has the stand-in desk's status of problem followed say these notes.
 func (w *deskWorld) board(notes ...desk.Note) {
 	w.mu.Lock()
