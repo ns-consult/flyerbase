@@ -386,6 +386,9 @@ type board struct {
 	// feed fills them in.
 	attackers map[string][]presence
 	writers   []seat
+	// notes are what stands on the problem's board, newest first, with every
+	// question that is open. Only the status feed fills them in.
+	notes []Note
 }
 
 // board lists a problem's tasks, specs, cards, locks and attacks with the

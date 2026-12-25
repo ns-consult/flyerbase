@@ -162,6 +162,25 @@
         }
       }
     },
+    "notes": {
+      "type": "object",
+      "description": "Where what people and agents wrote on the problem's board stands: a screen that shows it reads it anew when this changes.",
+      "required": [
+        "newest",
+        "at"
+      ],
+      "properties": {
+        "newest": {
+          "type": "string",
+          "description": "The id of the newest note."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When a note was last written, answered, closed or read."
+        }
+      }
+    },
     "checking": {
       "type": "object",
       "description": "What the checker is on right now, for one of the tasks. Left out while it is on none of them.",

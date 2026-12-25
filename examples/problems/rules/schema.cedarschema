@@ -137,8 +137,9 @@ entity Summary in [Collection] = {
 };
 
 // feeds/{problem}: where each of a problem's tasks stands and its last
-// move, and what each of its agents does, for screens to listen to (issue
-// #364). The desk and the checker write it after what they do.
+// move, what each of its agents does and when somebody last wrote on its
+// board, for screens to listen to (issue #364). The desk and the checker write
+// it after what they do.
 entity Feed in [Collection] = {
   problem: Problem,
 };
@@ -159,6 +160,16 @@ entity Presence in [Collection] = {
   problem: Problem,
   holder: User,
   agent: Agent,
+};
+
+// notes/{problem}-{nanos}: something that a person or an agent wrote on the
+// problem's board (issue #661): a note to all, a question, an answer or a
+// message to one agent. holder and agent are who wrote it, as on a lease. Only
+// the desk writes it, and nobody changes what it says.
+entity Note in [Collection] = {
+  problem: Problem,
+  holder: User,
+  agent?: Agent,
 };
 
 // holders/{problem}-{uid}: how many leases a person has taken and given
@@ -263,6 +274,6 @@ type RequestContext = {
 
 action get, list, create, update, delete appliesTo {
   principal: [User, Agent, Workload, Guest],
-  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
+  resource: [Problem, Task, Spec, Lock, Card, Attack, Summary, Feed, Branch, Presence, Note, Holder, Lease, Release, Handin, Verdict, Rejection, Holdout, HoldoutRun],
   context: RequestContext,
 };

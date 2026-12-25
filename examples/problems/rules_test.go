@@ -226,7 +226,7 @@ func doc(typ, id string, props map[string]any) rules.Ref {
 	c := map[string]string{
 		"Problem": "problems", "Task": "tasks", "Spec": "specs", "Lock": "locks", "Card": "cards", "Attack": "attacks", "Holder": "holders",
 		"Lease": "leases", "Release": "releases", "Handin": "handins", "Verdict": "verdicts", "Rejection": "rejections", "Holdout": "holdouts",
-		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence",
+		"HoldoutRun": "holdoutRuns", "Summary": "summaries", "Feed": "feeds", "Branch": "branches", "Presence": "presence", "Note": "notes",
 	}[typ]
 	return rules.Ref{Type: typ, ID: id, Properties: props, Parents: []rules.Ref{{Type: "Collection", ID: c}}}
 }
@@ -741,6 +741,7 @@ func TestFeeds(t *testing.T) {
 		{"nobody else says so", olivia, update(feed("p1"), "checking"), false},
 		{"the desk says what the agents do", desk, update(feed("p1"), "tasks", "agents"), true},
 		{"and how far the problem's branch is", desk, update(feed("p1"), "tasks", "agents", "branch"), true},
+		{"and when somebody wrote on its board", desk, update(feed("p1"), "tasks", "agents", "notes"), true},
 		{"no agent says so itself", agentFor("cc", "bob", "desk"), update(feed("p1"), "agents"), false},
 		{"no other service does", other, update(feed("p1"), "tasks"), false},
 		{"a feed stays its problem's", desk, update(feed("p1"), "problem", "tasks"), false},
@@ -858,6 +859,48 @@ func TestPresence(t *testing.T) {
 		{"a visitor sees a public problem's", guest, get(presence("pub")), true},
 		{"a visitor cannot see a members-only problem's", guest, get(presence("p1")), false},
 		{"the desk reads it", desk, get(presence("p1")), true},
+	})
+}
+
+func note(problem string) rules.Ref {
+	return doc("Note", problem+"-1", map[string]any{"problem": problem, "holder": "bob", "agent": "cc", "text": "Which one?", "question": true, "open": true})
+}
+
+func TestNotes(t *testing.T) {
+	run(t, []check{
+		{"the desk writes what somebody says", desk, create(note("p1")), true},
+		{"and that a question was answered", desk, update(note("p1"), "open", "answeredAt"), true},
+		{"or closed", desk, update(note("p1"), "open", "answeredAt", "closedBy"), true},
+		{"and that an agent got what was for it", desk, update(note("p1"), "readAt"), true},
+		{"what it says stays as it is", desk, update(note("p1"), "text"), false},
+		{"and whose it is", desk, update(note("p1"), "holder", "readAt"), false},
+		{"and which agent's", desk, update(note("p1"), "agent", "readAt"), false},
+		{"and what it is about", desk, update(note("p1"), "task", "readAt"), false},
+		{"and whom it is for", desk, update(note("p1"), "to", "readAt"), false},
+		{"and what it answers", desk, update(note("p1"), "answers", "readAt"), false},
+		{"and that it is a question", desk, update(note("p1"), "question", "open"), false},
+		{"nobody writes one past the desk: not an agent", agentFor("cc", "bob", "desk"), create(note("p1")), false},
+		{"nor its person", bob, create(note("p1")), false},
+		{"nor a house agent", houseAgent("house", 1), create(note("p1")), false},
+		{"nor the owner", olivia, create(note("p1")), false},
+		{"nor the checker", checker, create(note("p1")), false},
+		{"nor says that a question was answered", olivia, update(note("p1"), "open", "answeredAt"), false},
+		{"nobody deletes one", desk, del(note("p1")), false},
+		{"not even the owner", olivia, del(note("p1")), false},
+		{"the owner reads it", olivia, get(note("p1")), true},
+		{"a member reads it", alice, get(note("p1")), true},
+		{"a locker who isn't a member reads it", lena, get(note("p1")), true},
+		{"an outsider cannot", eve, get(note("p1")), false},
+		{"a member's agent reads it", agentFor("cc", "bob", "desk"), get(note("p1")), true},
+		{"a house agent reads it", houseAgent("house", 1), get(note("p1")), true},
+		{"an agent not on the problem cannot", houseAgent("stranger", 1), get(note("p1")), false},
+		{"nor one of an outsider's", agentFor("cc", "eve", "desk"), get(note("p1")), false},
+		{"nor one without a read scope", agentFor("cc", "bob", "problems:handin"), get(note("p1")), false},
+		{"a visitor reads a public problem's", guest, get(note("pub")), true},
+		{"a visitor cannot read a problem's that doesn't say who sees it", guest, get(note("p1")), false},
+		{"nor a members-only one's", guest, get(note("p2")), false},
+		{"the desk reads it", desk, get(note("p1")), true},
+		{"so does the checker, for the live feed", checker, get(note("p1")), true},
 	})
 }
 

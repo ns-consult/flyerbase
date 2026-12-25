@@ -1,0 +1,16 @@
+apiVersion: flyerbase.dev/v1alpha1
+kind: Contract
+metadata: { name: notes }
+spec:
+  owner: problems
+  schema: { ref: schemas/notes.schema.json, compatibility: backward }
+  storage:
+    collection: notes
+    entityType: Note
+    indexes:
+      - [problem, createdAt desc]
+      - [problem, holder, createdAt desc]
+      - [problem, open]
+  serving: { api: true, realtime: true }
+  governance: { rules: ../rules/notes.cedar }
+  metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

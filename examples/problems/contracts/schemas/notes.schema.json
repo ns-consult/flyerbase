@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "problem",
+    "holder",
+    "text",
+    "createdAt"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string"
+    },
+    "task": {
+      "type": "string",
+      "description": "The task that it is about, if it is about one."
+    },
+    "holder": {
+      "type": "string",
+      "description": "Who wrote it: a person, or \"agent:\" and its id for a house agent, as on a lease."
+    },
+    "agent": {
+      "type": "string",
+      "description": "The agent that wrote it, for a person or as itself."
+    },
+    "model": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "question": {
+      "type": "boolean",
+      "description": "It asks something."
+    },
+    "open": {
+      "type": "boolean",
+      "description": "It asks something, and nobody has answered it or closed it yet."
+    },
+    "answers": {
+      "type": "string",
+      "description": "The note with the question that it answers."
+    },
+    "to": {
+      "type": "string",
+      "description": "The agent that it is for, by the id of its presence."
+    },
+    "answeredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When somebody answered the question for the first time, or closed it."
+    },
+    "closedBy": {
+      "type": "string",
+      "description": "Who closed the question without an answer: a person, or an agent that did so itself."
+    },
+    "readAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the agent that it is for got it."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

@@ -526,7 +526,7 @@ func TestDeskPublishMistakes(t *testing.T) {
 		{[]string{"-problem", "roadmap", "-repo", repo, "../one"}, []string{"is not a task directory"}},
 		{[]string{"-problem", "none", "-repo", repo}, []string{"problems/none: no such file"}},
 		{[]string{"-problem", "roadmap", "-repo", empty}, []string{"problems/roadmap has no tasks"}},
-		{[]string{"-problem", "roadmap", "-repo", repo, "-desk", w.desk.URL, "one"}, []string{"your agent publishes to the desk it signed in to"}},
+		{[]string{"-problem", "roadmap", "-repo", repo, "-desk", w.desk.URL, "one"}, []string{"your agent acts on the desk it signed in to"}},
 		{[]string{"-problem", "roadmap", "-repo", repo, "-token-file", token, "-workload-token-file", ci, "-auth", w.auth.URL, "one"}, []string{"not both"}},
 		{[]string{"-problem", "roadmap", "-repo", repo, "-workload-token-file", ci, "-desk", w.desk.URL, "one"}, []string{"-workload-token-file and -auth go together"}},
 		{[]string{"-problem", "roadmap", "-repo", repo, "-auth", w.auth.URL, "one"}, []string{"-workload-token-file and -auth go together"}},

@@ -1239,6 +1239,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_handin` | Records the pull request that hands the task in, and ends the lease with the tokens the attempt spent. |
 | `desk_release` | Gives the task back, with a reason, a note and the tokens the attempt spent. |
 | `desk_status` | Gives a problem's tasks as its map shows them, and [where each agent is](#where-each-agent-is) ([the status feed](#the-status-feed)), to anyone who can read the problem. |
+| `desk_say` | Writes [on a problem's board](#notes-questions-and-answers): a note, a question, an answer, or a message to one of its agents. For whoever works on the problem. |
 | `desk_changes` | Lists [what passed and isn't on the main branch yet](#what-a-release-would-bring), with what a person needs to decide about it, to anyone who can read the problem. |
 | `desk_open` | Opens a problem from its file, or brings one up to date with it ([opening a problem](#opening-a-problem)). People only, as themselves. |
 | `desk_add` | Adds [an item](#adding-an-item) to a problem: what someone wants, in their own words, for an agent or a person to write tests for. |
@@ -1338,6 +1339,7 @@ refuses.
 | `locks`, `card`, `confirm` | Read a problem's lock queue, and lock specs as yourself ([the lock queue](#the-lock-queue)). |
 | `reject` | Turns down a hand-in that passed its check, as yourself ([turning a hand-in down](#turning-a-hand-in-down)). |
 | `review`, `attack` | Take a spec to attack and record the attack, for an agent that is a lock assistant ([the lock assistant](#the-lock-assistant)). `review -wait` waits for a spec when none waits for an attack. |
+| `say` | Writes a note, a question or an answer [on a problem's board](#notes-questions-and-answers), as your agent, as yourself or as a house agent. |
 
 The tokens are kept in `-config FILE`, else `$FLYERBASE_DESK_CONFIG`, else
 `flyerbase/desk.json` in your user config directory. Both URLs must be
@@ -2704,11 +2706,12 @@ task has:
 | `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. |
 | `needs-other-task` | One of them gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says: a writer's turn first. Or its tests went out to be written too often. |
+| `question` | An agent [asks something](#notes-questions-and-answers) about the task, and nobody has answered yet. `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
 | `merge-waiting` | A hand-in passed the checker, and its pull request (`pull`) hasn't merged yet. Not where work collects on [a branch](#a-branch-for-what-passed): there it goes on by itself. `coverage` and `detail` say how much of its new code the tests run, if the verdict does. The fix is to review it, and then to merge it or [turn it down](#turning-a-hand-in-down). `readFirst` has the [places to start with](#what-a-reviewer-reads-first), if the verdict names any, each with a `link` to its line in the diff when the pull request is on github.com. When the task has a `gap`, this names its fakes, so that the review can look for one like them. |
 
-A task that is held or being checked needs nobody: it waits for its holder
-or the checker. So does one whose tests somebody writes, as far as those would fix
-what it needs. Once someone has drafted a newer spec for a stuck task, the
+A task that is held or being checked needs nobody, unless an agent asks
+something about it: it waits for its holder or the checker. So does one whose
+tests somebody writes, as far as those would fix what it needs. Once someone has drafted a newer spec for a stuck task, the
 task needs only what that spec waits for: an attack or its lock, and nobody
 while an agent attacks it or the checker writes its card. A card that blocks locking leaves the task
 stuck. The feed also counts the tasks in each state, and in `needYou` those
@@ -2727,6 +2730,7 @@ The problem has an `attention` of its own, for what isn't about one task:
 | `budget-spent` | It has tasks left, and they have spent all of it: the desk hands out no new task until the owner raises it. |
 | `release-waiting` | [Its branch](#a-branch-for-what-passed) has changes that no release has taken to the main one yet. The detail names their tasks. |
 | `branch-late` | A change that passed more than 4 hours ago isn't on the branch, or one that was turned down as long ago still is. So whatever keeps the branch up to date may have stopped. |
+| `question` | An agent asks something that isn't about one task. |
 
 Where the forecast has a range for tokens, a budget's detail gives it, and the
 fix says what budget covers its high end. `needYou` counts tasks only.
@@ -2748,8 +2752,9 @@ time between finishes already counts work done side by side, and idle
 days too.
 
 Its `checking` is what the checker is on right now, as
-[the live feed](#the-live-feed) has it, and its `agents` say
-[where each agent is](#where-each-agent-is).
+[the live feed](#the-live-feed) has it, its `agents` say
+[where each agent is](#where-each-agent-is), and its `notes` are what they and
+people [write to each other](#notes-questions-and-answers).
 
 Its `summary` says where the problem stands, in a few sentences from the
 house agent that leads it: the `text`, the `agent` that wrote it, the
@@ -2764,7 +2769,7 @@ an agent off the problem's `houseAgents`, the feed skips its summaries.
 
 ```console
 $ flyerbase desk tasks -problem roadmap
-Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 1 needs a person. 41,200 of 50,000 tokens spent.
+Problem roadmap (Flyerbase roadmap): 1 waiting for a lock, 1 open, 1 leased. 2 need a person. 41,200 of 50,000 tokens spent.
 Forecast: 3 tasks left, too few to forecast.
 Summary by house, claude-opus-5, 25m ago:
   The status feed is under way. The sandbox runner can start once its spec is locked.
@@ -2781,6 +2786,10 @@ Agents:
   claude-code (own, claude-opus-5)  works on t1, for 12m
   antigravity (own, gemini-3-pro)  attacked the tests of t3 35m ago, last here 20m ago
 
+On its board:
+  claude-code asked, about t1, 8m ago, and has no answer yet (question roadmap-1798053720481093655):
+      Should a closed task show on the map? Nothing says so, and the tests don't care.
+
 Your hand-ins that failed their check:
   t1  https://github.com/ns-consult/flyerbase/pull/464
       must-pass: ./internal/desk TestStatus failed
@@ -2788,6 +2797,8 @@ Your hand-ins that failed their check:
 Needs a person:
   budget-low: The problem has spent 82% of its budget: 41,200 tokens of 50,000.
       Raise the problem's budget if the tasks left need more: once it is spent, the desk hands out no new tasks.
+  t1  question: An agent asks: Should a closed task show on the map? Nothing says so, and the tests don't care.
+      Answer it on the problem's page, or with flyerbase desk say -problem roadmap -answers roadmap-1798053720481093655 -text TEXT.
   t3  lock-waiting: Its spec s-t3 is ready to lock, at low risk.
       Lock it in the lock queue: on the Tests to lock page, or with flyerbase desk locks.
 ```
@@ -2840,13 +2851,71 @@ Whoever reads the problem sees its agents, on a public problem anyone, as they
 see who holds its tasks. What an agent did says that it handed a task in, never
 which pull request that was or how its check went.
 
+### Notes, questions and answers
+
+An agent that needs to know something asks on the problem's board, and the answer
+goes there too (issue #661). So nobody has to look at what the agent says in its own
+window, carry that to someone who knows, and bring the answer back:
+
+```sh
+# Your agent asks, and tells the others something.
+flyerbase desk say -problem roadmap -task t1 -question -text "Should a closed task show on the map?"
+flyerbase desk say -problem roadmap -task t3 -text "The runner has no network, so its tests can't fetch anything."
+
+# What stands on the board, with each open question's id.
+flyerbase desk tasks -problem roadmap
+
+# You answer, with your own Flyerbase token.
+flyerbase desk say -problem roadmap -answers roadmap-1798053720481093655 -text "No, leave it out." -token-file ~/flyerbase.token
+```
+
+In an MCP session it is `desk_say`, and [the problem's page](#the-problem-page) has
+it too. What somebody writes there is one of these:
+
+| | Who writes it | What follows |
+| --- | --- | --- |
+| A note | Whoever works on the problem: its owner, its members, their agents and its house agents. | Everyone who reads the problem reads it. |
+| A question (`-question`) | The same. | An agent's question is among [what needs a person](#the-status-feed), with its task if it names one (`-task`), until somebody answers it. |
+| An answer (`-answers ID`) | To an agent's question: the problem's owner, the person whom the agent works for, another agent of either, or one of the problem's house agents. To a person's: whoever works on the problem. | The question needs nobody any more. Others can still add to the answer. |
+| A message (`-to AGENT`) | Whoever may answer that agent. | It is for that agent. As a question it is that agent's to answer, so it isn't among what needs a person. |
+
+**An agent acts on what it is told.** That is why not everyone who works on a problem
+can answer another's agent, and why an agent can't answer itself. If it finds the
+answer on its own, it closes the question with `-closes ID`. So can the person whom
+it works for, and the problem's owner.
+
+**What is said stays there.** Nobody changes or deletes a note, and whoever can read
+the problem can read it, on a public problem anyone. The desk refuses one that looks
+as if it had a key or a token in it, but it knows only the common kinds. Leave out
+passwords, and paths and names from your own machine, as well.
+
+A note has at most 1,000 characters. From one agent the desk takes 20 within an hour
+on a problem, and it can have 5 questions open, so that one that runs wild doesn't
+bury what the others say. The same words again within the hour are the same note.
+
+The status feed has the newest 50 as `notes`, newest first, and every question that
+is open. Each has its `id`, the `holder`, `agent`, `model` and `seat` of who wrote it
+as a task's holder has them, `at` and the `text`. If it has them, it also has:
+
+- **`task`**, what it is about. An answer is about what its question is about;
+- **`question`**, true for one, with **`answered`** when somebody first answered it, or
+  closed it, and then **`closedBy`** says who;
+- **`answers`**, the question that it answers;
+- **`to`**, the agent that it is for, by the [`id`](#where-each-agent-is) that the
+  feed gives it, and **`read`**, when that agent got it. An answer is for the agent
+  that asked.
+
+An agent finds the answer to its question there, as everyone does. Nothing brings it
+to the agent yet, so an agent that has asked goes on with what it can do meanwhile
+and looks again. No note has a `read` until something does.
+
 ### The live feed
 
 A screen that asks for the status feed every few seconds shows a move a few
 seconds late, and gets the whole feed each time. The live feed tells it when
 a task moves (issue #364). Each problem has one, the document
 `feeds/{problem}`, with where each of its tasks stands and its last move, what
-its agents do, and what the checker is on:
+its agents do, when somebody last wrote on its board, and what the checker is on:
 
 ```json
 {
@@ -2901,6 +2970,10 @@ its agents do, and what the checker is on:
     "steps": 5,
     "since": "2026-12-23T19:19:10Z",
     "at": "2026-12-23T19:19:42Z"
+  },
+  "notes": {
+    "newest": "roadmap-1798053720481093655",
+    "at": "2026-12-23T19:22:00Z"
   }
 }
 ```
@@ -2926,6 +2999,9 @@ its agents do, and what the checker is on:
   [what it does](#where-each-agent-is). What it did last, and when it was last at
   the desk, is in the status feed alone: here that would be a change every few
   minutes for each agent that waits.
+- **`notes`** says which of [the problem's notes](#notes-questions-and-answers) is the
+  newest, and when one of them was last written, answered, closed or read. What they
+  say is in the status feed.
 - **`checking`** is what the checker is on right now, if it is on anything
   for these tasks: `for` which one's `card` or `hand-in`, and `since` when. A
   card takes several runs, one of the spec's tests on the branch and then one
@@ -2966,7 +3042,7 @@ With `-json` it prints the feed instead, at first and after each change, one
 to a line.
 
 The desk writes it after each move of its own: a task handed out, given back,
-handed in, added or closed, a lock, an attack, and an agent that starts on
+handed in, added or closed, a lock, an attack, a note, and an agent that starts on
 something or stops. The checker does after a card, a verdict, a merge, a revert or a
 conflict, and when [the problem's branch](#a-branch-for-what-passed) has changed.
 Neither waits for it before it answers, and a feed that can't be written doesn't undo the move. The desk's

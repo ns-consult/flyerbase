@@ -110,10 +110,7 @@ func (d *deskCLI) publish(args []string) error {
 	repo := set.String("repo", "", "the repository that has the problem's tasks (default .)")
 	specFile := set.String("spec", "", "publish this spec file and its tests, wherever they are, instead of what the repository has")
 	tokens := set.Int64("tokens", 0, "with -spec, the tokens you have spent on writing it, by your own count")
-	tokenFile := set.String("token-file", "", "publish as yourself, with your own Flyerbase token from this file, - for stdin")
-	workloadFile := set.String("workload-token-file", "", "publish as a house agent, with its workload token from this file, - for stdin")
-	authURL := set.String("auth", "", "the Auth API that takes the workload token")
-	deskURL := set.String("desk", "", "the desk (default: the one your agent signed in to)")
+	as := actingFlags(set, "publish")
 	ifOpen := set.Bool("if-open", false, "say so and change nothing, instead of failing, while the problem isn't open on the desk")
 	if err := set.Parse(args); err != nil {
 		return err
@@ -121,16 +118,13 @@ func (d *deskCLI) publish(args []string) error {
 	switch {
 	case *problem == "":
 		return errors.New("-problem is required")
-	case *tokenFile != "" && *workloadFile != "":
-		return errors.New("publish as yourself with -token-file, or as a house agent with -workload-token-file, not both")
-	case (*workloadFile == "") != (*authURL == ""):
-		return errors.New("-workload-token-file and -auth go together")
-	case *deskURL != "" && *tokenFile == "" && *workloadFile == "":
-		return errors.New("your agent publishes to the desk it signed in to: leave out -desk, or give a token with -token-file or -workload-token-file")
 	case *specFile != "" && (*repo != "" || set.NArg() > 0):
 		return errors.New("-spec names the one version to publish: leave out -repo and the tasks")
 	case *tokens != 0 && *specFile == "":
 		return errors.New("-tokens is what one version took you: name its spec file with -spec")
+	}
+	if err := as.check(); err != nil {
+		return err
 	}
 	var (
 		versions []taskVersion
@@ -151,29 +145,8 @@ func (d *deskCLI) publish(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	p := publishing{named: set.NArg() > 0 || *specFile != "", tokens: *tokens, out: publishedTasks{Problem: *problem, Published: []desk.Published{}}}
-	switch {
-	case *tokenFile != "":
-		token, err := d.secret(*tokenFile, "", "Flyerbase token")
-		if err != nil {
-			return err
-		}
-		endpoint, err := d.lockingDesk(config, *deskURL)
-		if err != nil {
-			return err
-		}
-		p.call = func(tool string, in, out any) error { return d.callAs(ctx, endpoint, token, tool, in, out) }
-	case *workloadFile != "":
-		endpoint, err := deskEndpoint(*deskURL)
-		if err != nil {
-			return err
-		}
-		token, err := d.workloadToken(ctx, *authURL, *workloadFile)
-		if err != nil {
-			return err
-		}
-		p.call = func(tool string, in, out any) error { return d.callAs(ctx, endpoint, token, tool, in, out) }
-	default:
-		p.call = func(tool string, in, out any) error { return d.callDesk(ctx, config, "", tool, in, out) }
+	if p.call, err = d.caller(ctx, as, config); err != nil {
+		return err
 	}
 
 	for _, v := range versions {

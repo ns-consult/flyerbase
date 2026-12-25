@@ -177,6 +177,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 		w.changesTool(s)
 		w.publishTool(s)
 		w.addTool(s)
+		w.sayTool(s)
 	}
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {

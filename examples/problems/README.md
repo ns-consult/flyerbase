@@ -24,9 +24,10 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | `leases` | `Lease` | Who has a task now, to make its change by its locked spec or to write its tests, and what they're doing (id = the task's id) | The desk only |
 | `releases` | `Release` | A lease that ended: what it was for and on which spec, how it ended and why | The desk only. Create-only |
 | `summaries` | `Summary` | Where a problem stands, in a few sentences from one of its house agents, with which agent and when | The desk only, for an agent the problem names as a house agent. Create-only |
-| `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, who writes its tests, and what each of its agents does, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task, and the desk when an agent starts or stops something |
+| `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, who writes its tests, what each of its agents does, and when somebody last wrote on its board, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task, and the desk when an agent starts or stops something or somebody writes |
 | `branches` | `Branch` | What the branch holds that a problem's hand-ins collect on: its newest commit, the main branch's commit that it is built on, and the hand-ins on it, in order (id = the problem's id) | The checker only, which reads it from the repository, and deletes it once the branch is gone |
 | `presence` | `Presence` | What one of a problem's agents last did at the desk, until when it says that it will wait, and when it was last there | The desk only |
+| `notes` | `Note` | What a person or an agent wrote on a problem's board: a note to everyone who works on it, a question, an answer or a message to one of its agents, with who wrote it and when | The desk only, for whoever says it. Later it adds that a question was answered or closed, and that an agent got what was for it |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
 | `verdicts` | `Verdict` | The checker's decision on one hand-in: the base and head it checked, each gate and its detail, whether hidden tests ran and passed, and the verdict's JSON | The checker only. Create-only |
 | `rejections` | `Rejection` | Why a hand-in that passed doesn't count any more (id = the hand-in's id): a person's no after a review of its pull request, or the commit that reverted it once it had merged. The one that it conflicts with instead of merging has the id `{hand-in}-conflict`, and the checks of the problem's branch that fail with it `{hand-in}-broke` | The problem's owner or a locker, while the task is open or its work on the problem's branch, or the checker for the rest. Create-only |
@@ -43,7 +44,7 @@ cannot be edited, because a changed spec is a new spec with no lock.
 
 - **Anyone reads a public problem; the same people write it.** A problem
   with `visibility: public` can be read by anyone, signed in or not: the
-  problem, its tasks, specs, locks, leases, releases, summaries, live
+  problem, its tasks, specs, locks, leases, releases, summaries, notes, live
   feed and branch, its verified hand-ins, their passing verdicts and why one doesn't count
   any more (issue #375). Unverified hand-ins, failing verdicts and holder
   counts stay where they were. Visibility never widens who writes: tasks
@@ -141,12 +142,20 @@ cannot be edited, because a changed spec is a new spec with no lock.
   document is one document that everyone who reads the problem can listen to,
   so the desk and the checker put in it only what all of them may see: no
   hand-in, pull request or verdict. Only those two write it, and an update
-  changes nothing but its tasks, its agents, its branch's newest commit and what
-  the checker is on.
+  changes nothing but its tasks, its agents, which of its notes is the newest,
+  its branch's newest commit and what the checker is on.
 - **No agent says where it is itself** (issue #661). The desk notes in
   `presence` what each agent last asked it for, and nobody else writes there,
   so the board can't be told that an agent is at work when it isn't. Whoever
   reads the problem reads it, on a public problem anyone.
+- **What somebody said stays, and stays theirs** (issue #661). Only the desk
+  writes `notes`, each in the name of whoever says it, and nobody changes or
+  deletes one afterwards. An agent acts on what it is told, so the desk takes an
+  answer to an agent, or a message for one, only from the problem's owner, from
+  the person whom the agent works for, from another agent of either and from the
+  problem's house agents. Cedar can't tell from an agent's id whose it is, so
+  that part is the desk's. Whoever reads the problem reads its notes, on a public
+  problem anyone.
 - **Hidden tests stay hidden** (issue #345). Only the problem's owner and
   lockers read a holdout or its runs, and the checker. Contributors don't,
   even the author of the hand-in a run judged, and neither do agents, the

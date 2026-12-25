@@ -60,6 +60,19 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 		case "reviewed":
 			st.Tasks = reviewedTasks()
 			return nil, st, nil
+		case "talked", "talked\x1b":
+			looked := desk.LastVisit{Did: desk.DidLook, At: at}
+			st.Counts[desk.StateOpen] = 1
+			st.Tasks = []desk.TaskStatus{{Task: "t1", Title: "One", State: desk.StateOpen}}
+			st.Agents = []desk.AgentStatus{{ID: "a1", Holder: "alice", Agent: "client:antigravity:alice", Seat: desk.SeatOwn, Last: looked, Seen: at},
+				{ID: "a2", Holder: "alice", Agent: "client:claude-code:alice", Seat: desk.SeatOwn, Last: looked, Seen: at}}
+			st.Notes = []desk.Note{{ID: "q1", Holder: "alice", Agent: "client:antigravity:alice", Text: "Which error?", Question: true, At: at.Add(-5 * time.Minute)}}
+			st.Attention = []desk.Attention{{Reason: desk.NeedsReply, Detail: "An agent asks: Which error?", Fix: "Answer it.", Note: "q1"}}
+			return nil, st, nil
+		case "chatted":
+			st.Notes = []desk.Note{{ID: "n1", Holder: "olivia", Text: "Hello.", At: at.Add(-5 * time.Minute)}}
+			st.Attention = []desk.Attention{{Reason: desk.NeedsReply, Detail: "An agent asks: Hello?", Fix: "Answer it."}}
+			return nil, st, nil
 		case "closing":
 			st.Branch, st.Tasks = "beta\x1b", closingTasks()
 			return nil, st, nil

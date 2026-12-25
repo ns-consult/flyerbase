@@ -41,12 +41,8 @@ func agentLines(as []desk.AgentStatus, now time.Time) []string {
 func agentNames(as map[string]desk.FeedAgent) map[string]string {
 	names, called := map[string]string{}, map[string]int{}
 	for id, a := range as {
-		name := a.Agent
-		if client, ok := strings.CutPrefix(name, auth.ClientPrefix); ok {
-			name, _, _ = strings.Cut(client, ":")
-		}
-		names[id] = name
-		called[name]++
+		names[id] = clientOf(a.Agent)
+		called[names[id]]++
 	}
 	for id, name := range names {
 		if called[name] > 1 && as[id].Seat != desk.SeatHouse {
@@ -55,6 +51,17 @@ func agentNames(as map[string]desk.FeedAgent) map[string]string {
 		names[id] = printable(name, false)
 	}
 	return names
+}
+
+// clientOf is the client that a person runs as this agent, such as
+// claude-code, or a house agent's own name.
+func clientOf(agent string) string {
+	client, ok := strings.CutPrefix(agent, auth.ClientPrefix)
+	if !ok {
+		return agent
+	}
+	client, _, _ = strings.Cut(client, ":")
+	return client
 }
 
 // doingWords say what an agent does.
