@@ -2744,6 +2744,7 @@ anyone. The pages link to it where the desk has that tool.
   Where it came with a test, the card says what the checker made of that. If the test
   shows the fault, whoever may lock the problem's tests can read it there and send
   the change back with it (`desk_confirm`).
+  What a second agent makes of that objection (`opinion`) stands below it.
 - **How it was checked** opens its locked tests, how much of its new code they
   run, the wrong fixes that they don't notice and where to look first.
 - Links open its pull request, and its task on the map, where a person can turn

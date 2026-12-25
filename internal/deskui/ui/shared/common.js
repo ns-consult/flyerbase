@@ -271,14 +271,18 @@ function broughtText(t) {
 }
 
 // readingRow is what an agent found when it read a change that passed: whether
-// it objects, and why. name is who that agent is, and more what goes below.
-function readingRow(r, name, more) {
+// it objects, and why, and what a second agent makes of that. nameOf names an
+// agent, and more is what goes below.
+function readingRow(r, nameOf, more) {
+  const name = nameOf(r), o = r.test && r.test.opinion;
   return el("div", { class: "banner reading " + (r.objects ? "err" : "info") },
     el("div", {}, el("b", { text: r.objects ? `${begin(name)} objects to this change.` : `${begin(name)} read this change and has no objection.` }), " ",
       el("span", { class: "muted", text: [r.model, r.at ? ago(r.at) : ""].filter(Boolean).join(" · ") })),
     r.says ? el("div", { class: "words", text: r.says }) : null,
     r.wroteTests ? el("div", { class: "muted", text: "It also wrote this change's tests, so it judges its own reading of the task." }) : null,
-    r.test ? el("div", { class: "words" }, el("b", { text: broughtText(r.test)[0] }), broughtText(r.test)[1]) : null, more);
+    r.test ? el("div", { class: "words" }, el("b", { text: broughtText(r.test)[0] }), broughtText(r.test)[1]) : null,
+    o ? el("div", { class: "words opinion" }, el("div", {}, el("b", { text: `${begin(nameOf(o))} ${o.agrees ? "agrees with the objection." : "doesn't agree with the objection."}` }), " ",
+      el("span", { class: "muted", text: [o.maker ? "made this change" : "", o.model, o.at ? ago(o.at) : ""].filter(Boolean).join(" · ") })), o.says) : null, more);
 }
 
 // wantsNote shows what a person asked for, in their words.

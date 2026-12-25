@@ -45,7 +45,7 @@ function taskTitle(s, id) { const t = s.tasks.find((x) => x.task === id); return
 const didText = {
   "took-task": "took", "handed-in": "handed in", "gave-back": "gave back", "took-tests": "took the tests of", attacked: "attacked the tests of",
   lapsed: "ran out of time on", "found-no-task": "found no task to do", "found-no-tests": "found no tests to attack", "found-no-work": "found nothing to do", "found-no-item": "found no item to write tests for", looked: "read the board",
-  "took-change": "started to read the change for", read: "read the change for",
+  "took-change": "started to read the change for", read: "read the change for", "took-objection": "started to judge an objection to the change for", judged: "judged an objection to the change for",
   "took-item": "started on the tests of", published: "wrote the tests of",
 };
 
@@ -55,6 +55,7 @@ function whereItIs(s, a) {
   const now = {
     working: `is working on ${on || "a task"}${since}`, attacking: `is attacking the tests of ${on || "a task"}${since}`,
     "writing-tests": `is writing the tests of ${on || "an item"}${since}`,
+    judging: `is judging an objection to the change for ${on || "a task"}${since}`,
     reading: `is reading the change for ${on || "a task"}${since}`,
     "waiting-for-task": `is waiting for a task${since}`, "waiting-for-work": `is waiting for work${since}`, "waiting-for-item": `is waiting for an item to write tests for${since}`, "waiting-for-tests": `is waiting for tests to attack${since}`,
   }[a.doing];
