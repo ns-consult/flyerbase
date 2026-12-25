@@ -24,9 +24,10 @@ const (
 
 // CheckVersion checks one version of a task's spec before the desk keeps
 // it: the spec file and the locked tests it names, each under the source
-// the spec gives it. The spec has to load and say what the task is for,
-// each locked test has to match its pin, nothing the spec doesn't name may
-// come along, and all of it has to be text the desk can store as it is.
+// the spec gives it. The spec has to load and say what the task is for in
+// its writer's own words, each locked test has to match its pin, nothing the
+// spec doesn't name may come along, and all of it has to be text the desk can
+// store as it is.
 func CheckVersion(body string, files map[string]string) (Loaded, error) {
 	if err := storable(body, MaxSpecBytes); err != nil {
 		return Loaded{}, fmt.Errorf("%w %s: %w", ErrSpec, SpecFile, err)
@@ -37,6 +38,9 @@ func CheckVersion(body string, files map[string]string) (Loaded, error) {
 	}
 	if strings.TrimSpace(l.Spec.Brief.Objective) == "" {
 		return Loaded{}, fmt.Errorf("%w %s: spec.brief.objective is empty: say what the task is for", ErrSpec, SpecFile)
+	}
+	if s := l.unfilled(); s != "" {
+		return Loaded{}, fmt.Errorf("%w %s: it says %q, which is still to fill in", ErrSpec, SpecFile, s)
 	}
 	named := map[string]bool{}
 	for _, f := range l.Spec.Tests.Files {

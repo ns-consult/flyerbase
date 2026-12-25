@@ -2,6 +2,7 @@ package problems
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -64,4 +65,25 @@ func SpecToFill(problem, task, title string) string {
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(title)
 	return strings.NewReplacer("{{task}}", task, "{{problem}}", problem, "{{title}}", strings.TrimSpace(quoted.String())).Replace(specToFill)
+}
+
+// toFill are the sentences of specToFill that its writer has to replace, and
+// that would hold together as they are.
+var toFill = []string{"WHAT PEOPLE NOTICE", "WHAT IS TRUE THEN", "WHAT THE TESTS SHOW", "WHAT TO LOOK AT"}
+
+// unfilled is the first of those that a spec still has, or "".
+func (l Loaded) unfilled() string {
+	said := []string{l.Spec.Says, l.Spec.Brief.Objective}
+	for _, c := range l.Spec.Brief.DoneWhen {
+		said = append(said, c.Text)
+	}
+	if d := l.Spec.Demo; d != nil {
+		said = append(said, d.Watch)
+	}
+	for _, s := range said {
+		if slices.Contains(toFill, s) {
+			return s
+		}
+	}
+	return ""
 }

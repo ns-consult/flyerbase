@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -54,10 +56,13 @@ func TestJoinTextCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(t.TempDir(), "t1")
+	dir, change := filepath.Join(t.TempDir(), "t1"), filepath.Join(t.TempDir(), "right.diff")
+	if err := os.WriteFile(change, []byte(diffFor("2 * n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<tokens>", "1200")
+		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<tokens>", "1200", "<your change>", change)
 
 	// The lease is there until the agent hands the task in.
 	w.beat = func(int) (desk.Lease, error) {
@@ -122,19 +127,28 @@ func TestJoinTextCommands(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v\n%s", line, err, errOut.String())
 			}
+			if args[2] == "write" {
+				// The agent writes the tests, beside a spec file without their hashes.
+				for name, body := range map[string]string{desk.SpecFile: cliSpecToPin("pilot"), "tests/double_test.go": cliLockedTest} {
+					if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755), os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 		case "problems":
 			if err := problemsCmd(args[2:], nil, &out, &errOut); err != nil {
 				t.Fatalf("%s: %v\n%s", line, err, errOut.String())
 			}
-			if args[2] == "add-tests" {
+			switch args[2] {
+			case "add-tests":
 				// The agent commits its fix with the tests, as the text says.
 				git("add", "-A")
 				git("commit", "-q", "-m", "Double doubles")
-				break
-			}
-			var v problems.Verdict
-			if err := json.Unmarshal(out.Bytes(), &v); err != nil || !v.Passed {
-				t.Fatalf("%s: the fix didn't pass: %+v, %v\n%s", line, v, err, errOut.String())
+			case "check":
+				var v problems.Verdict
+				if err := json.Unmarshal(out.Bytes(), &v); err != nil || !v.Passed {
+					t.Fatalf("%s: the fix didn't pass: %+v, %v\n%s", line, v, err, errOut.String())
+				}
 			}
 		default:
 			t.Fatalf("join.txt names %q, which the test doesn't run", line)
@@ -151,7 +165,9 @@ func TestJoinTextCommands(t *testing.T) {
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
 		"flyerbase desk next", "flyerbase problems add-tests", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase problems check",
 		"flyerbase desk handin", "flyerbase desk release", "flyerbase desk next -wait", "flyerbase desk tasks",
-		"flyerbase desk review", "flyerbase desk review -wait"}
+		"flyerbase desk review", "flyerbase desk review -wait",
+		"flyerbase desk write", "flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots",
+		"flyerbase desk publish", "flyerbase desk write -wait"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("join.txt's commands ran in this order:\n%s\nwant:\n%s", strings.Join(ran, "\n"), strings.Join(want, "\n"))
 	}
@@ -159,8 +175,12 @@ func TestJoinTextCommands(t *testing.T) {
 	if err := keeps.ends(); err != nil || !strings.Contains(keeps.out.String(), "You no longer hold task t1") {
 		t.Errorf("after the hand-in, the heartbeats ended with %v\n%s", err, keeps.out.String())
 	}
+	sum := sha256.Sum256([]byte(cliLockedTest))
+	pinned := strings.Replace(cliSpecToPin("pilot"), "sha256:", "sha256: "+hex.EncodeToString(sum[:]), 1)
 	for tool, in := range map[string]any{desk.ToolNext: desk.NextIn{Problem: "pilot", Files: true},
 		desk.ToolReviewNext: desk.ReviewIn{Problem: "pilot"},
+		desk.ToolWriteNext:  desk.WriteIn{Problem: "pilot", Files: true},
+		desk.ToolPublish:    desk.PublishIn{Problem: "pilot", Spec: pinned, Files: map[string]string{"tests/double_test.go": cliLockedTest}, Tokens: 1200},
 		desk.ToolHeartbeat:  desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
 		desk.ToolHandin:     desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
 		desk.ToolRelease:    desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
