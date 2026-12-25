@@ -109,15 +109,23 @@ Answer yes to have it made in these, or say what should be different.`}); !sameJ
 		t.Fatalf("they asked %s, want %s", mustJSON(t, q), mustJSON(t, want))
 	}
 
-	// Until somebody has answered, nobody has the item, and a person is asked for one word.
+	// Until somebody has answered, nobody has the item. If no other agent judges the parts
+	// for some minutes, a person is asked for one word.
 	ts, st := w.on("a0")
-	end := ts.Writes[0]
-	if wait := (Attention{Reason: NeedsSplit, Note: q.ID,
-		Detail: "Whoever was to write its tests finds it too big for one change, and would make it in 3 parts: 1. Double whole numbers, 2. Double fractions (after 1), 3. Double on the page (after 1): Each has tests of its own.\nThe page is the most work.",
-		Fix: "Say yes on the problem's page, or with flyerbase desk say -problem auto -answers " + q.ID + " -text yes, and each part is a task of its own. " +
-			"Or answer what should be different: its tests go out to be written again then, with what you said."}); st.NeedYou != 1 || !sameJSON(ts.Attention, []Attention{wait}) {
+	wait := Attention{Reason: NeedsSplit, Turn: TurnJudge, Note: q.ID,
+		Detail: "Whoever was to write its tests finds it too big for one change, and would make it in 3 parts: 1. Double whole numbers, 2. Double fractions (after 1), 3. Double on the page (after 1): Each has tests of its own.\nThe page is the most work."}
+	if st.NeedYou != 0 || !sameJSON(ts.Attention, []Attention{wait}) {
 		t.Fatalf("%d tasks need a person, and the item %s; want %s", st.NeedYou, mustJSON(t, ts.Attention), mustJSON(t, wait))
 	}
+	w.noItem(helper, "of its open tasks, 1 waits for another agent to judge its parts")
+	w.advance(WriteWithin)
+	ts, st = w.on("a0")
+	wait.Turn, wait.Fix = "", "Say yes on the problem's page, or with flyerbase desk say -problem auto -answers "+q.ID+" -text yes, and each part is a task of its own. "+
+		"Or answer what should be different: its tests go out to be written again then, with what you said."
+	if st.NeedYou != 1 || !sameJSON(ts.Attention, []Attention{wait}) {
+		t.Fatalf("%d tasks need a person, and the item %s; want %s", st.NeedYou, mustJSON(t, ts.Attention), mustJSON(t, wait))
+	}
+	end := ts.Writes[0]
 	asked := Split{ID: ts.Split.ID, Holder: "olivia", Agent: claude.Agent, Model: claude.Model, Seat: SeatOwn, Parts: three, Question: q.ID, At: q.At, MayAgree: true}
 	if ts.State != StateNoLock || end.Why != WhyTooBig || end.Question != q.ID || ts.Parts != nil || !sameJSON(ts.Split, asked) || str(w.get("releases/"+asked.ID), "question") != q.ID {
 		t.Fatalf("the board has the item as %s", mustJSON(t, ts))
@@ -157,8 +165,8 @@ Answer yes to have it made in these, or say what should be different.`}); !sameJ
 
 	// The board has the item with its parts, and who agreed to them.
 	ts, st = w.on("a0")
-	asked.MayAgree, asked.Agreed = false, &Agreed{Holder: "olivia", Seat: SeatPerson, At: w.now()}
-	if ts.State != StateInParts || len(ts.Attention) != 0 || !slices.Equal(ts.Parts, yes.Parts) || !sameJSON(ts.Split, asked) {
+	asked.MayAgree, asked.Agreed = false, &Decision{Holder: "olivia", Seat: SeatPerson, At: w.now()}
+	if ts.State != StateInParts || len(ts.Attention) != 0 || !slices.Equal(ts.Parts, yes.Parts) || !sameJSON(ts.Split, asked) || ts.Untold != 1 { // whoever named them, and no person
 		t.Fatalf("the board has the item as %s", mustJSON(t, ts))
 	}
 	if got := states(st); got != "a1=closed a2=closed a0=in-parts "+whole+"=waiting-for-lock "+fractions+"=waiting-for-lock "+page+"=waiting-for-lock" || st.NeedYou != 0 {
@@ -284,7 +292,7 @@ func TestSplitDifferently(t *testing.T) {
 func TestWhoSaysYes(t *testing.T) {
 	const (
 		outside = "not allowed: lena doesn't work on problem auto; its owner adds members"
-		whoever = "not allowed: the owner of problem auto says yes to that, or one of its lockers, as themselves. What should be different, whoever may answer an agent can say in words: whoever writes the item's tests next reads it"
+		whoever = "not allowed: the owner of problem auto says yes to that, or one of its lockers, as themselves, or an agent that got these parts to judge. What should be different, whoever may answer an agent can say in words: whoever writes the item's tests next reads it"
 		theirs  = "not allowed: you named these parts, or your agent did, so the owner of problem auto or another of its lockers says yes to them"
 	)
 	for name, c := range map[string]struct {
@@ -1094,8 +1102,12 @@ func TestTrackParts(t *testing.T) {
 	track()
 	w.toWrite(claude, "a0")
 	q := w.names(claude, "a0", "", three...)
-	if ft := track().Tasks["a0"]; ft.State != StateNoLock || !slices.Equal(ft.Attention, []string{NeedsSplit}) {
-		t.Fatalf("while it waits for a yes: %s", mustJSON(t, ft))
+	if ft := track().Tasks["a0"]; ft.State != StateNoLock || ft.Attention != nil || ft.Turn != TurnJudge {
+		t.Fatalf("while an agent may still judge them: %s", mustJSON(t, ft))
+	}
+	w.advance(WriteWithin)
+	if ft := track().Tasks["a0"]; ft.State != StateNoLock || !slices.Equal(ft.Attention, []string{NeedsSplit}) || ft.Turn != "" {
+		t.Fatalf("while it waits for a person: %s", mustJSON(t, ft))
 	}
 	yes := w.says(person, "auto", Saying{Answers: q.ID, Text: "yes"})
 	f := track()
@@ -1139,7 +1151,7 @@ func TestMCPSplit(t *testing.T) {
 		t.Fatalf("the board has the item as %s, and the notes %s", mustJSON(t, ts), mustJSON(t, st.Notes))
 	}
 	w.advance(time.Second)
-	refused(t, agent, ToolSay, SayIn{Problem: "auto", Answers: back.Question, Text: "yes"}, "not allowed: the owner of problem auto says yes to that, or one of its lockers, as themselves.")
+	refused(t, agent, ToolSay, SayIn{Problem: "auto", Answers: back.Question, Text: "yes"}, "not allowed: the owner of problem auto says yes to that, or one of its lockers, as themselves, or an agent that got these parts to judge.")
 	var said Said
 	must(t, person, ToolSay, SayIn{Problem: "auto", Answers: back.Question, Text: "yes"}, &said)
 	if !said.New || !slices.Equal(said.Parts, []string{whole, fractions, page}) {

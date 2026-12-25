@@ -65,7 +65,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
 		"<what you are doing now>", "doubling it", "<your question>", "Does it double negative numbers too?", "<pull request URL>", "https://github.com/acme/app/pull/7",
-		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<why>", "The task says so.", "<your change>", change,
+		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<hand-in>", "t9-7", "<spec>", "t8-7-a", "<parts>", "s0-7", "<why>", "The task says so.", "<your change>", change,
 		"<file>", w.file("parts.yaml", "- {title: One, wants: first}\n- {title: Two, wants: second, after: [1]}\n"))
 
 	// First there is a change to make, and then an item that needs tests.
@@ -181,6 +181,7 @@ func TestJoinTextCommands(t *testing.T) {
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
 		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release", "flyerbase desk release",
 		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks", "flyerbase desk read", "flyerbase desk judge",
+		"flyerbase desk split",
 		"flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots", "flyerbase desk publish",
 		"flyerbase desk work -wait"}
 	if strings.Join(ran, "\n") != strings.Join(want, "\n") {
@@ -214,6 +215,7 @@ func TestJoinTextCommands(t *testing.T) {
 	pinned := strings.Replace(cliSpecToPin("pilot"), "sha256:", "sha256: "+hex.EncodeToString(sum[:]), 1)
 	for tool, in := range map[string]any{desk.ToolWorkNext: desk.WorkIn{Problem: "pilot", Files: true, Kinds: anyWork},
 		desk.ToolRead:      desk.ReadIn{Problem: "pilot", Handin: "t9-7", Says: "it needs a parser first"},
+		desk.ToolSplit:     desk.SplitIn{Problem: "pilot", Split: "s0-7", Agrees: true, Says: "The task says so."},
 		desk.ToolPublish:   desk.PublishIn{Problem: "pilot", Spec: pinned, Files: map[string]string{"tests/double_test.go": cliLockedTest}},
 		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it"},
 		desk.ToolSay:       desk.SayIn{Problem: "pilot", Task: "t1", Text: "Does it double negative numbers too?", Question: true},

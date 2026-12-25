@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,9 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 		case desk.WorkAttack:
 			a := reviewOut(in.Problem)
 			out.Attack = &a
+		case desk.WorkSplit:
+			s := splitOut(in.Problem)
+			out.Split = &s
 		case desk.WorkRead:
 			r := readOut(in.Problem, in.Files)
 			out.Read = &r
@@ -53,7 +57,7 @@ func (w *deskWorld) workTool(srv *mcp.Server) {
 }
 
 // anyWork are the kinds of work that this flyerbase can say how to go about.
-var anyWork = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}
+var anyWork = []string{desk.WorkJudge, desk.WorkAttack, desk.WorkSplit, desk.WorkRead, desk.WorkChange, desk.WorkTests}
 
 // gives has desk_work_next give work of one kind.
 func (w *deskWorld) gives(kind string) {
@@ -126,33 +130,51 @@ func TestDeskWork(t *testing.T) {
 	}
 }
 
-// A desk that is a little older than the command has nobody judge an objection. It
-// gives the rest all the same.
+// A desk that is a little older than the command has nobody judge the parts of an item, and
+// one before that nobody judge an objection either. They give the rest all the same.
 func TestDeskWorkAtADeskWithoutJudges(t *testing.T) {
-	w := newDeskWorld(t)
-	w.login()
-	w.work = func(int) (string, error) {
-		if in := w.lastCall().in.(desk.WorkIn); slices.Contains(in.Kinds, desk.WorkJudge) {
-			return "", fmt.Errorf("the desk has no work of kind %q: want any of attack, read, change, tests", desk.WorkJudge)
-		}
-		return desk.WorkRead, nil
-	}
-	const read = "Read the change for task t1 of problem pilot"
-	for _, wait := range [][]string{nil, {"-wait", "1h"}} {
-		if out := w.must(append([]string{"work", "-problem", "pilot"}, wait...)...); !strings.HasPrefix(out, read) {
-			t.Fatalf("it printed %q", out)
-		}
-		in := w.lastCall().in.(desk.WorkIn)
-		if !slices.Equal(in.Kinds, anyWork[1:]) {
-			t.Errorf("it asked for %q", in.Kinds)
-		}
-	}
-	if n := w.count(desk.ToolWorkNext); n != 4 {
-		t.Errorf("it answered %d calls: %+v", n, w.calls)
-	}
-	// Whoever wants only that kind doesn't get another.
-	if out, _, err := w.run("work", "-problem", "pilot", "-only", "judge"); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), `no work of kind "judge"`) || out != "" {
-		t.Errorf("only objections to judge: %v, and printed %q", err, out)
+	for lacks, c := range map[string]struct {
+		has   []string
+		calls int
+	}{
+		desk.WorkSplit: {[]string{desk.WorkJudge, desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}, 2},
+		desk.WorkJudge: {[]string{desk.WorkAttack, desk.WorkRead, desk.WorkChange, desk.WorkTests}, 3},
+	} {
+		t.Run(lacks, func(t *testing.T) {
+			w := newDeskWorld(t)
+			w.login()
+			w.work = func(int) (string, error) {
+				for _, kind := range w.lastCall().in.(desk.WorkIn).Kinds {
+					if !slices.Contains(c.has, kind) {
+						return "", fmt.Errorf("the desk has no work of kind %q: want any of %s", kind, strings.Join(c.has, ", "))
+					}
+				}
+				return desk.WorkRead, nil
+			}
+			const read = "Read the change for task t1 of problem pilot"
+			for _, wait := range [][]string{nil, {"-wait", "1h"}} {
+				if out := w.must(append([]string{"work", "-problem", "pilot"}, wait...)...); !strings.HasPrefix(out, read) {
+					t.Fatalf("it printed %q", out)
+				}
+				if in := w.lastCall().in.(desk.WorkIn); !slices.Equal(in.Kinds, c.has) {
+					t.Errorf("it asked for %q", in.Kinds)
+				}
+			}
+			if n := w.count(desk.ToolWorkNext); n != 2*c.calls {
+				t.Errorf("it answered %d calls: %+v", n, w.calls)
+			}
+			// Whoever wants only that kind doesn't get another.
+			if out, _, err := w.run("work", "-problem", "pilot", "-only", lacks); !errors.Is(err, errDeskRefused) || !strings.Contains(err.Error(), "no work of kind "+strconv.Quote(lacks)) || out != "" {
+				t.Errorf("only that: %v, and printed %q", err, out)
+			}
+			// Nothing that the desk says instead has it ask forever.
+			w.work = func(int) (string, error) {
+				return "", errors.New(`the desk has no work of kind "judge", and none of any other`)
+			}
+			if out, _, err := w.run("work", "-problem", "pilot"); !errors.Is(err, errDeskRefused) || out != "" || w.count(desk.ToolWorkNext) != 2*c.calls+3 {
+				t.Errorf("from a desk that knows nothing: %v, printed %q, after %d calls", err, out, w.count(desk.ToolWorkNext))
+			}
+		})
 	}
 }
 

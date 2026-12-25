@@ -27,6 +27,7 @@ const (
 	DoingAttack    = "attacking"         // it has a task's tests, to attack them
 	DoingRead      = "reading"           // it has a task's change that passed, to read it
 	DoingJudge     = "judging"           // it has another agent's objection to one, to judge it
+	DoingSplit     = "judging-split"     // it has the parts that another agent would make an item in, to judge them
 	DoingWaitTask  = "waiting-for-task"  // it keeps asking for a task
 	DoingWaitItem  = "waiting-for-item"  // it keeps asking for a task that needs tests
 	DoingWaitTests = "waiting-for-tests" // it keeps asking for tests to attack
@@ -47,6 +48,8 @@ const (
 	DidRead        = "read"
 	DidTakeProof   = "took-objection" // to a change, with tests that it fails, to judge them
 	DidJudge       = "judged"
+	DidTakeSplit   = "took-split" // the parts that an agent would make an item in, to judge them
+	DidSplit       = "judged-split"
 	DidFindNoTask  = "found-no-task"
 	DidFindNoItem  = "found-no-item"
 	DidFindNoTests = "found-no-tests"
@@ -60,12 +63,12 @@ const (
 	// minutes.
 	QuietWait = 7 * time.Minute
 	// QuietAttack is how long an agent counts as attacking the tests it took,
-	// or as reading the change or judging the objection that it took. It works on
-	// its own machine meanwhile, and says nothing until it has recorded its
-	// attack, or what it found.
+	// or as reading the change, or judging the objection or the item's parts, that it
+	// took. It works on its own machine meanwhile, and says nothing until it has
+	// recorded its attack, or what it found.
 	QuietAttack = time.Hour
 	// attackTurn is how long the desk gives nobody else the tests that an agent
-	// took to attack, or the change or objection that it took.
+	// took to attack, or the change, the objection or the item's parts that it took.
 	attackTurn = 30 * time.Minute
 	// AgentGone is how long the status feed names an agent that hasn't been
 	// back.
@@ -259,7 +262,7 @@ func (d *Desk) note(ctx context.Context, c Caller, problemID string, was *presen
 // being on it, when it hasn't been back for it.
 func quiet(did string) time.Duration {
 	switch did {
-	case DidTakeTests, DidTakeChange, DidTakeProof:
+	case DidTakeTests, DidTakeChange, DidTakeProof, DidTakeSplit:
 		return QuietAttack
 	}
 	return QuietWait
@@ -280,6 +283,8 @@ func (p presence) doing(now time.Time) string {
 		return DoingRead
 	case p.Did == DidTakeProof:
 		return DoingJudge
+	case p.Did == DidTakeSplit:
+		return DoingSplit
 	case p.Did == DidFindNoTask && waits:
 		return DoingWaitTask
 	case p.Did == DidFindNoItem && waits:
@@ -293,8 +298,8 @@ func (p presence) doing(now time.Time) string {
 }
 
 // having are the agents that have something from the desk at now, by what they do
-// with it and the id of what it is: a change's hand-in for one that reads it, and
-// else a version of a task's tests.
+// with it and the id of what it is: a change's hand-in for one that reads it, an item
+// for one that judges its parts, and else a version of a task's tests.
 func having(ps []presence, now time.Time, doing string) map[string][]presence {
 	out := map[string][]presence{}
 	for _, p := range ps {
@@ -302,8 +307,11 @@ func having(ps []presence, now time.Time, doing string) map[string][]presence {
 			continue
 		}
 		of := p.Spec
-		if doing == DoingRead {
+		switch doing {
+		case DoingRead:
 			of = p.Handin
+		case DoingSplit:
+			of = p.Task
 		}
 		out[of] = append(out[of], p)
 	}

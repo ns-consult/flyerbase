@@ -73,9 +73,11 @@ problem's owner may run all of them, each with an agent of its own.
 
 An item can ask for more than one change should bring, which a person who adds it can't
 know. The agent that was to write its tests then names the parts that it would make it
-in, and one yes from a person makes each of those a task of its own. They go out in
-their order, and everyone who works on one reads all of the item, so its words still say
-what it is for. The item is done once its parts are (#674).
+in, and an agent on a model of another family says whether those ask for all of the item
+and nothing more. With its yes, each is a task of its own. They go out in their order,
+and everyone who works on one reads all of the item, so its words still say what it is
+for. The item is done once its parts are. A person can say yes or no before the agent
+does, and has to where agents have said no twice (#674).
 
 ## Alternatives considered
 
@@ -91,6 +93,10 @@ what it is for. The item is done once its parts are (#674).
 - **Let the agent that finds an item too big split it alone.** Everything after that
   goes by the words of the parts. What they leave out would be missing, and no test or
   review of a part would show it. So somebody else compares them with the item first.
+- **Have a person say yes to the parts.** They know best what they meant. But an item that
+  is too big would wait for them right at its start, and what they check is whether two
+  texts ask for the same, which another agent can do as well. It stays the way for a
+  problem whose tests people lock.
 - **Lock only what no attack gets past.** An attacker that tries for long enough
   can probably always write one more fake, so some tests would never be locked.
 - **Have an AI judge whether the wrong fixes left matter.** The judge would share
@@ -115,6 +121,9 @@ what it is for. The item is done once its parts are (#674).
   and not only that tests passed.
 - Whoever may draft a problem's specs decides what is built, up to the release.
   The owner chooses them, as members and house agents.
+- Two agents can agree on parts that leave something out. The item stays beside them in
+  its person's words, whoever approves a release reads it there, and closing the parts
+  puts the item back as it was.
 - A wrong fix can reach beta where the tests are known to be weak. The agent that
   takes the task reads the known ones first, the checker fails a hand-in that
   makes the same change, and the person sees them at the release.

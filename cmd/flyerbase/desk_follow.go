@@ -162,8 +162,11 @@ func moveLine(id string, was, now desk.FeedTask, seen time.Time) string {
 		}
 		line += ", by " + who
 	}
-	if now.Turn == desk.TurnWriter {
+	switch now.Turn {
+	case desk.TurnWriter:
 		line += "; waits for an agent to write its tests"
+	case desk.TurnJudge:
+		line += "; waits for an agent to judge its parts"
 	}
 	if len(now.Attention) > 0 {
 		line += "; needs a person: " + printable(strings.Join(now.Attention, ", "), false)

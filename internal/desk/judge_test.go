@@ -1016,5 +1016,5 @@ func TestWorkNextJudges(t *testing.T) {
 	gets(claude, WorkIn{}, WorkChange, "a2") // one from before there was any to judge
 	// People decide about objections, and nobody asks them for a second opinion.
 	refused(t, connect(t, url, &asOlivia), ToolWorkNext, WorkIn{Problem: "auto", Kinds: []string{WorkJudge}},
-		"not allowed: attacking tests, reading changes and judging objections is for agents")
+		"not allowed: attacking tests, reading changes, and judging objections and parts is for agents")
 }

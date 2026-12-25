@@ -199,6 +199,8 @@ func TestDeskFollow(t *testing.T) {
 		clock(w.clock())+"  f6  waiting for a lock; waits for an agent to write its tests")
 	moves("f6", desk.FeedTask{State: desk.StateNoLock, By: bob, At: at(35), Attention: []string{desk.NeedsSpec}},
 		clock(w.clock())+"  f6  waiting for a lock; needs a person: no-spec")
+	moves("f6", desk.FeedTask{State: desk.StateNoLock, By: bob, At: at(35), Turn: desk.TurnJudge},
+		clock(w.clock())+"  f6  waiting for a lock; waits for an agent to judge its parts")
 	// It says what the checker starts on, and not each run of it.
 	on := func(minute int, c desk.Checking) {
 		t.Helper()

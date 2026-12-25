@@ -52,6 +52,7 @@ func onTask(task string) string      { return "task " + task }
 func onAttack(spec string) string    { return "attack " + spec }
 func onChange(handin string) string  { return "read " + handin }
 func onObjection(spec string) string { return "judge " + spec }
+func onSplit(split string) string    { return "split " + split }
 
 func atWorkPath(config string) string {
 	return strings.TrimSuffix(config, filepath.Ext(config)) + ".work.json"
@@ -116,6 +117,8 @@ func (d *deskCLI) gotWork(config string, o desk.WorkOut) {
 		d.got(config, onObjection(o.Judge.Objection.Spec), time.Time{})
 	case o.Attack != nil:
 		d.got(config, onAttack(o.Attack.Review.Spec), time.Time{})
+	case o.Split != nil:
+		d.got(config, onSplit(o.Split.Item.Split), time.Time{})
 	case o.Read != nil:
 		d.got(config, onChange(o.Read.Change.Handin), time.Time{})
 	case o.Change != nil:

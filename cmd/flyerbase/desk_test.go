@@ -192,6 +192,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	w.reviewTools(srv) // as the desk does, for agents only
 	w.readTools(srv)
 	w.judgeTools(srv)
+	w.splitTool(srv)
 	w.writeTool(srv)
 	w.workTool(srv)
 	w.summaryTool(srv)

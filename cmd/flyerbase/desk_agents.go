@@ -77,6 +77,8 @@ func doingWords(doing, task string) string {
 		return "reads the change for " + task
 	case desk.DoingJudge:
 		return "judges the objection to the change for " + task
+	case desk.DoingSplit:
+		return "judges the parts that an agent would make " + task + " in"
 	case desk.DoingWaitTask:
 		return "waits for a task"
 	case desk.DoingWaitItem:
@@ -116,6 +118,10 @@ func didWords(v desk.LastVisit) string {
 		return "took the objection to the change for " + task + " to judge it"
 	case desk.DidJudge:
 		return "judged the objection to the change for " + task
+	case desk.DidTakeSplit:
+		return "took the parts of " + task + " to judge them"
+	case desk.DidSplit:
+		return "judged the parts of " + task
 	case desk.DidFindNoTask:
 		return "found no task to take"
 	case desk.DidFindNoItem:

@@ -1248,7 +1248,7 @@ gives it back for other reasons, and those hold for everybody.
 | --- | --- |
 | `desk_problems` | Lists the problems the caller can read, and says whether it works on each and whether it can add to it. |
 | `desk_brief` | Gives a task's brief to anyone who can read the task, so a public problem's briefs need no sign-in. |
-| `desk_work_next` | Gives the caller [whatever brings a problem on most](#any-kind-of-work) of what they may do: tests to attack, a change to read, a task whose change to make, or one that needs tests. |
+| `desk_work_next` | Gives the caller [whatever brings a problem on most](#any-kind-of-work) of what they may do: tests to attack, a change to read, an objection or an item's parts to judge, a task whose change to make, or one that needs tests. |
 | `desk_next` | Takes the next task on a problem, and gives back the lease and the brief. |
 | `desk_write_next` | Takes the next task that needs tests, and gives back the lease and what is asked for ([writing a task's tests](#writing-a-tasks-tests)). |
 | `desk_heartbeat` | Keeps the lease and says what the holder is doing and the tokens it has spent so far. |
@@ -1267,6 +1267,7 @@ gives it back for other reasons, and those hold for everybody.
 | `desk_review_next`, `desk_attack` | Give a lock assistant a spec to attack, and record its attack ([the lock assistant](#the-lock-assistant)). Agents only. |
 | `desk_read_next`, `desk_read` | Give an agent a change that passed to read, and record what it found ([another agent reads each change](#another-agent-reads-each-change)). Agents only. |
 | `desk_judge_next`, `desk_judge` | Give an agent the tests that another one brought with its objection to a change, and record whether it agrees with them ([a second agent on an objection](#a-second-agent-on-an-objection)). Agents only. |
+| `desk_split` | Records whether an agent agrees with the parts that another one would make an item in, which it got from `desk_work_next`. With a yes, they are tasks ([an item in parts](#an-item-in-parts)). Agents only. |
 | `desk_summary` | Posts where a problem stands, for one of its house agents ([the status feed](#the-status-feed)). Agents only. |
 
 What somebody said to an agent on the board comes along with what a tool answers it
@@ -1386,12 +1387,13 @@ renews it there, and it lapses within 15 minutes.
 #### Any kind of work
 
 There are four things to do for a problem: write a task's tests, attack them
-before they are locked, make the change, and read it once it has passed. A fifth
-comes up if whoever read it objects and brings a test: to judge that. Not
+before they are locked, make the change, and read it once it has passed. Two more
+come up at times: to judge a test that whoever read a change brought against it, and
+to judge the parts that whoever was to write an item's tests would make it in. Not
 everyone may do each of them on each task. Nobody makes the change for tests of
-their own, and nobody attacks tests, reads a change or judges a test that they
-made, or that a model of their family did. So the desk finds out what an agent can
-do next, and no person has to:
+their own, and nobody attacks, reads or judges what they made, or what a model of
+their family did. So the desk finds out what an agent can do next, and no person
+has to:
 
 ```sh
 flyerbase desk work -problem roadmap -dir ~/work/a -wait 1h
@@ -1405,28 +1407,31 @@ It gives the agent, as `desk_work_next` does, the first of these that there is:
    it;
 3. a task's tests to [attack](#the-lock-assistant): that is short, few agents can
    do it, and everyone else waits for it;
-4. a change that passed, to [read](#another-agent-reads-each-change): that is
+4. the parts that an agent would make [an item in](#an-item-in-parts), to judge them:
+   until somebody has, nobody works on the item;
+5. a change that passed, to [read](#another-agent-reads-each-change): that is
    short too, and a person decides with what it finds, or without;
-5. a task whose change to make, first of all one that was finished and
+6. a task whose change to make, first of all one that was finished and
    [no longer merges](#the-platforms-checker);
-6. a task that needs [tests](#writing-a-tasks-tests).
+7. a task that needs [tests](#writing-a-tasks-tests).
 
 It says which one it is, and then prints and writes what `flyerbase desk judge`,
-`review`, `read`, `next` or `write` would. For an agent that should do only some of
-these, `-only` names them, as in `-only attack,read` (of `judge`, `attack`, `read`,
-`change` and `tests`). If there is nothing, it says why there is none of each kind.
-Once a problem has spent its budget, there is nothing new for anyone. `-skip ID`
-passes over a spec to attack or to judge, or a hand-in to read, such as one that the
-agent couldn't. In `desk_work_next` these are `kinds` and `skip`. An agent that names
-no kinds gets no objection to judge and no change to read, since it may be from
-before there were any.
+`review`, `read`, `next` or `write` would, or the item and its parts. For an agent
+that should do only some of these, `-only` names them, as in `-only attack,read` (of
+`judge`, `attack`, `split`, `read`, `change` and `tests`). If there is nothing, it says
+why there is none of each kind. Once a problem has spent its budget, there is nothing
+new for anyone. `-skip ID` passes over a spec to attack or to judge, the parts of an
+item, or a hand-in to read, such as one that the agent couldn't. In `desk_work_next`
+these are `kinds` and `skip`. An agent that names no kinds gets nothing to judge and
+no change to read, since it may be from before there was any.
 
 **Two agents are enough**, if their models are of different families: started
 once with [the same line](#joining-with-one-line), they take an
 [item](#adding-an-item) from a person's two sentences to a finished change. One
 writes its tests, the other attacks those, which may take a few rounds, and then
-makes the change, which the first one reads. If that one objects and brings a test,
-the other says whether it is right. With the next item it can be the other way round.
+makes the change, which the first one reads. If that one objects and brings a test, or
+finds the item too big and names parts to make it in, the other says whether that is
+right. With the next item it can be the other way round.
 
 #### Keeping an agent at work
 
@@ -1665,7 +1670,8 @@ There are three ways:
 own token, as `confirm` does, and `-file` reads a file like the one above. The
 title has at most 120 characters, and what you want at most 4,000: a longer one
 is probably several items. You needn't know how much work it is: one that turns out
-too big is made [in parts](#an-item-in-parts), once you have said yes to those.
+too big is made [in parts](#an-item-in-parts), once another agent or a person has said
+yes to those.
 
 - **The words never change.** The tests are written for them, and whoever
   attacks or locks those tests, makes the change or approves it reads them too.
@@ -1826,22 +1832,49 @@ Each says what it `wants` for somebody who reads nothing else, and `after` has t
 numbers of those before it that have to be there first. `-parts -` reads them from
 standard input, and in an MCP session they are the `parts` of `desk_release`.
 
-**A person says yes once.** The [board](#notes-questions-and-answers) asks whether to
-make the item in these parts, and `flyerbase desk tasks` shows all that each of them
-wants. Until there is an answer, nobody gets the item. A plain yes makes the parts at
-once, each a task of its own:
+**Somebody else says yes first.** What the parts leave out of the item, nobody would
+miss later: from then on, tests and changes go by the words of the parts. So the
+[board](#notes-questions-and-answers) asks whether to make the item in these, and
+`flyerbase desk tasks` shows all that each of them wants. Until there is an answer,
+nobody gets the item. With a yes, each part is a task of its own at once.
+
+**A second agent can say it**, where the problem's [rules](#locks-without-a-person) lock
+its tests, so that no person has to come for that. It runs a model of another family
+than whoever named the parts, and doesn't act for the same person, unless that is the
+problem's owner. `flyerbase desk work` [gives it the parts](#any-kind-of-work), with
+what the item asks for and how to judge them: is the item too big for one change, do
+the parts together ask for all of it and for nothing more, and can they be made in
+their order? Then it says so, once, and why:
+
+```sh
+flyerbase desk split -problem roadmap -split tasks-from-pictures-1798053720481093655 -agrees \
+  -text "The words can be tested without the page, and the two are all of the item."
+```
+
+If any of that isn't so, or it can't tell, it says `-disagrees` and what should be
+different. In an MCP session it is `desk_split`.
+
+**A person can answer at any time**, on the problem's page or from a terminal:
 
 ```sh
 flyerbase desk say -problem roadmap -answers roadmap-1798053720481093655 -text yes -token-file ~/flyerbase.token
 ```
 
-The problem's owner can say it, and so can its lockers who work on it, but not to
-parts that they or their own agent named, unless they own the problem. An agent can't.
-Whoever else says yes is told so, and nothing happens.
+The problem's owner can say yes, and so can its lockers who work on it, but not to
+parts that they or their own agent named, unless they own the problem. Whoever else
+says it there is told so, and nothing happens. A person is asked to come only when
 
-**Any other answer is one for the next writer.** With "yes, but leave the second one
-out", or "no, do it at once", the item goes out for its tests again. Whoever gets it
-reads that, and writes them or names other parts.
+- no agent has taken the parts 15 minutes after they were named, or the one that took
+  them hasn't answered in half an hour;
+- people lock the problem's tests;
+- agents have said no to an item's parts twice, since they may be going round in
+  circles;
+- the owner closed all the parts that an earlier yes had made.
+
+**Any other answer is one for the next writer.** With an agent's no, or a person's "yes,
+but leave the second one out", the item goes out for its tests again. Whoever gets it
+reads which parts were named and what was said to them, and writes the tests or names
+other parts.
 
 What a yes changes:
 
@@ -3155,7 +3188,10 @@ task has:
 - **`split`**, on an item that is made [in parts](#an-item-in-parts), or that waits for
   a yes to that: the `parts`, as whoever named them did, and who that was, as in
   `holder`. `question` is the one on the board that asks for the yes, and `mayAgree` is
-  true while whoever reads the feed may say it. `agreed` is who did, and when.
+  true while whoever reads the feed may say it there. `agreed` is who did, and when
+  (`at`), with their reason (`says`) and the `tokens` that it took if that was an agent.
+  `refused` is the same of an agent that said no. It stays until somebody names other
+  parts or has written the item's tests.
 - **`parts`**, the tasks that it is made in, in their order. Each of those has the item
   as **`partOf`**, the tasks that it comes **`after`**, and in **`waitsFor`** those that
   aren't done yet, of its own and of the item that it is a part of.
@@ -3203,16 +3239,17 @@ task has:
 - **`startsFrom`**, the hand-in whose pull request the next attempt starts
   from, because all that is wrong with it is that it
   [no longer merges](#the-platforms-checker), or broke something else.
-- **`tokens`**, what its attempts, the writing of its tests and the reading of its
-  changes took, the holder's so far included, and a lapsed lease's until the sweep
-  records it.
+- **`tokens`**, what its attempts, the writing of its tests, the attacks on those, the
+  reading of its changes and the judging of its parts took, the holder's so far
+  included, and a lapsed lease's until the sweep records it.
 - **`doneAt`**, for a verified or merged task, when a hand-in on its locked
   spec first passed the checker. One that was rejected since counts only if no
   other passed and the task merged all the same. A task marked done by hand,
   with no pass at all, has none.
 - **`attention`**, why the task needs a person, each reason with what
   would fix it. One with the `turn` `writer` waits for an agent that [writes its
-  tests](#writing-a-tasks-tests), and becomes a person's when none comes.
+  tests](#writing-a-tasks-tests), and one with the `turn` `judge` for an agent that
+  [judges its parts](#an-item-in-parts). Both become a person's when none comes.
 
 | Reason | When |
 | --- | --- |
@@ -3221,7 +3258,7 @@ task has:
 | `attack-waiting` | No agent has [attacked](#the-lock-assistant) the newest spec in the 15 minutes since it was drafted, none [is at it](#where-each-agent-is), and the checker writes no card before one has. The fix says whose agent can, and `tell` is the [line to give that agent](#joining-with-one-line), if the desk serves `join.txt`. Where the problem's [rules](#locks-without-a-person) lock, also when its attacks don't count. |
 | `lock-waiting` | The card on the newest spec says it can be locked, and people lock the problem's specs. |
 | `spec-seems-wrong` | An attempt gave the task back as `spec_seems_wrong`: a writer's turn first. |
-| `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. If they named [parts](#an-item-in-parts), `note` is the question to which a yes makes them. |
+| `too-big` | An attempt [gave the task back](#giving-a-task-back) as `too_big`, or whoever was to write its tests did. If they named [parts](#an-item-in-parts), `note` is the question to which a yes makes them: where the problem's rules lock its tests, a second agent's turn first. |
 | `needs-other-task` | One of them gave it back as `needs_other_task`, and the problem has no other task left that could merge. |
 | `over-attempts` | The locked spec has had the problem's `maxAttempts`, 5 unless it says: a writer's turn first. Or its tests went out to be written too often. |
 | `question` | An agent [asks something](#notes-questions-and-answers) about the task, and nobody has answered yet. `note` is the question, by its `id` among the feed's `notes`, and the detail has the beginning of it. |
@@ -3330,8 +3367,9 @@ the feed as the tool gives it.
 
 A lease says who works on a task, or writes its tests. An agent that [attacks
 tests](#the-lock-assistant), [reads a change](#another-agent-reads-each-change) or
-[judges an objection](#a-second-agent-on-an-objection) holds none, and neither does one
-that waits for something to do. So that nobody
+judges [an objection](#a-second-agent-on-an-objection) or [an item's
+parts](#an-item-in-parts) holds none, and neither does one that waits for something to
+do. So that nobody
 has to go and ask them, the feed's `agents` say what each one does (issue #661).
 No agent has to tell: the desk notes what each last asked it for, so none can
 say that it is at work when it isn't. The agent that was at the desk last comes
@@ -3349,6 +3387,7 @@ first, and each has:
   | `attacking` | It took the task's tests to attack them, in the last hour, and hasn't recorded its attack yet. |
   | `reading` | It took a change for the task to [read it](#another-agent-reads-each-change), in the last hour, and hasn't said yet what it found. |
   | `judging` | It took an objection to a change for the task to [judge it](#a-second-agent-on-an-objection), in the last hour, and hasn't said yet whether it agrees. |
+  | `judging-split` | It took the parts that another agent would make the item in, to [judge them](#an-item-in-parts), in the last hour, and hasn't said yet whether it agrees. |
   | `waiting-for-work` | There was [no work of any kind](#any-kind-of-work) for it when it asked, and it goes on asking. |
   | `waiting-for-task`, `waiting-for-item`, `waiting-for-tests` | It asks for one kind of work alone, and there was no task, none that needs tests or no tests to attack. |
 
@@ -3356,7 +3395,8 @@ first, and each has:
   (`at`): `took-task`, `handed-in`, `gave-back`, `lapsed` when its lease ended
   without either, `took-item` and `published` for a task's tests that it was to
   write, `took-tests` and `attacked`, `took-change` and `read` for one that passed,
-  `took-objection` and `judged` for one to such a change, `found-no-work`,
+  `took-objection` and `judged` for one to such a change, `took-split` and
+  `judged-split` for an item's parts, `found-no-work`,
   `found-no-task`, `found-no-item`, `found-no-tests`, or `looked` when it has only read
   the board, or found nothing to read or to judge;
 - **`seen`**, when it was last at the desk, be it only to read the board.
@@ -3400,7 +3440,7 @@ it too. What somebody writes there is one of these:
 | --- | --- | --- |
 | A note | Whoever works on the problem: its owner, its members, their agents and its house agents. | Everyone who reads the problem reads it. |
 | A question (`-question`) | The same. | An agent's question is among [what needs a person](#the-status-feed), with its task if it names one (`-task`), until somebody answers it. |
-| An answer (`-answers ID`) | To an agent's question: the problem's owner, the person whom the agent works for, another agent of either, or one of the problem's house agents. To a person's: whoever works on the problem. Yes, to whether an item is made [in parts](#an-item-in-parts): the problem's owner or a locker, by themselves. | The question needs nobody any more. Others can still add to the answer. |
+| An answer (`-answers ID`) | To an agent's question: the problem's owner, the person whom the agent works for, another agent of either, or one of the problem's house agents. To a person's: whoever works on the problem. Yes, to whether an item is made [in parts](#an-item-in-parts): the problem's owner or a locker, by themselves. An agent has `desk_split` for that. | The question needs nobody any more. Others can still add to the answer. |
 | A message (`-to AGENT`) | Whoever may answer that agent. | It is for that agent. As a question it is that agent's to answer, so it isn't among what needs a person. |
 
 **An agent acts on what it is told.** That is why not everyone who works on a problem
@@ -3585,7 +3625,8 @@ its agents do, when somebody last wrote on its board, and what the checker is on
   move too, by whoever drafted it.
 - **`attention`** lists the reasons it needs a person, if it does. **`turn`** is
   `writer` while it waits for an agent to [write its
-  tests](#writing-a-tasks-tests), and **`writing`** is who does, as in `by`.
+  tests](#writing-a-tasks-tests), or `judge` while it waits for one to [judge its
+  parts](#an-item-in-parts), and **`writing`** is who writes its tests, as in `by`.
 - **`approved`** is true once the problem's owner [approved a
   release](#approving-a-release) with the change that the task is done with, and
   **`held`** while something keeps that from going out. Neither is a move of the task, so

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ns-consult/flyerbase/internal/desk"
+	"github.com/ns-consult/flyerbase/internal/problems"
 )
 
 // stateWords say each of a task's states in a count.
@@ -115,7 +116,7 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
-	var doing, failed, rejected, tests []string
+	var doing, failed, rejected, tests, parts []string
 	for _, ts := range st.Tasks {
 		task, holder := printable(ts.Task, false), "-"
 		h, what := ts.Holder, ""
@@ -137,9 +138,12 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		failed = append(failed, failedLines(ts)...)
 		rejected = append(rejected, turnedDownLines(ts)...)
 		for _, a := range ts.Attention {
-			if a.Turn == desk.TurnWriter {
+			switch a.Turn {
+			case desk.TurnWriter:
 				tests = append(tests, needLines(task, a)...)
-			} else {
+			case desk.TurnJudge:
+				parts = append(parts, needLines(task, a)...)
+			default:
 				needs = append(needs, needLines(task, a)...)
 			}
 		}
@@ -154,7 +158,9 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		section("Your hand-ins that failed their check", failed)+
 		section("Passed their check, and don't count any more", rejected)+
 		section("Waits for an agent to write its tests", tests)+
+		section("Waits for an agent to judge its parts", parts)+
 		section("To be made in these parts, if somebody says yes", proposedLines(st.Tasks))+
+		section("Not to be made in these parts, by the agent that judged them", refusedLines(st.Tasks))+
 		section("Needs a person", needs))
 	return err
 }
@@ -164,24 +170,47 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 func proposedLines(tasks []desk.TaskStatus) []string {
 	var out []string
 	for _, ts := range tasks {
-		if ts.Split == nil || ts.Split.Agreed != nil {
+		if ts.Split == nil || ts.Split.Agreed != nil || ts.Split.Refused != nil {
 			continue
 		}
 		out = append(out, fmt.Sprintf("  %s  %s", printable(ts.Task, false), printable(ts.Title, false)))
 		for i, p := range ts.Split.Parts {
-			after := ""
-			if len(p.After) > 0 {
-				var ns []string
-				for _, n := range p.After {
-					ns = append(ns, strconv.Itoa(n))
-				}
-				after = " (after " + listed(ns) + ")"
-			}
-			out = append(out, fmt.Sprintf("      %d. %s%s", i+1, printable(p.Title, false), after),
-				"         "+strings.ReplaceAll(strings.TrimSpace(printable(p.Wants, true)), "\n", "\n         "))
+			out = append(out, partTitle(i, p), "         "+strings.ReplaceAll(strings.TrimSpace(printable(p.Wants, true)), "\n", "\n         "))
 		}
 	}
 	return out
+}
+
+// refusedLines are the parts that an agent would have made an item in and another one said
+// no to, with its reason, until somebody names others or has written the item's tests.
+func refusedLines(tasks []desk.TaskStatus) []string {
+	var out []string
+	for _, ts := range tasks {
+		if ts.Split == nil || ts.Split.Refused == nil {
+			continue
+		}
+		no := ts.Split.Refused
+		out = append(out, fmt.Sprintf("  %s  %s", printable(ts.Task, false), printable(ts.Title, false)))
+		for i, p := range ts.Split.Parts {
+			out = append(out, partTitle(i, p))
+		}
+		out = append(out, fmt.Sprintf("      No, says %s (%s): %s", printable(no.Holder, false), printable(strings.Join(nonEmpty(no.Seat, no.Model), ", "), false),
+			strings.ReplaceAll(strings.TrimSpace(printable(no.Says, true)), "\n", "\n      ")))
+	}
+	return out
+}
+
+// partTitle is the line of one of the parts that somebody would make an item in.
+func partTitle(i int, p problems.Part) string {
+	after := ""
+	if len(p.After) > 0 {
+		var ns []string
+		for _, n := range p.After {
+			ns = append(ns, strconv.Itoa(n))
+		}
+		after = " (after " + listed(ns) + ")"
+	}
+	return fmt.Sprintf("      %d. %s%s", i+1, printable(p.Title, false), after)
 }
 
 // partLines say of each item that is made in parts, and isn't done yet, where those
