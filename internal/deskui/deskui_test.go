@@ -22,7 +22,7 @@ func get(t *testing.T, h http.Handler, path string) (*http.Response, string) {
 func TestPage(t *testing.T) {
 	h := Handler(Config{AuthURL: "https://auth.example.com/", GoogleClientID: "g-123"})
 	for path, want := range map[string]string{"/locks/": `src="locks.js"`, "/locks/locks.js": "accepted: gaps.map", "/shared/desk.css": ".card",
-		"/shared/common.js": "agentName", "/problems/": `src="problem.js"`, "/problems/problem.js": "desk_reject", "/problems/agents.js": "desk_say", "/problems/file.js": "desk_open", "/problems/add.js": "desk_add", "/problems/close.js": "desk_close", "/shared/live.js": "text/event-stream",
+		"/shared/common.js": "agentName", "/problems/": `src="problem.js"`, "/problems/problem.js": "desk_reject", "/problems/agents.js": "desk_say", "/problems/file.js": "desk_open", "/problems/add.js": "desk_add", "/problems/close.js": "desk_close", "/problems/writers.js": "writersBox", "/shared/live.js": "text/event-stream",
 		"/release/": `src="release.js"`, "/release/release.js": "desk_changes",
 		"/join/": `src="join.js"`, "/join/join.js": "flyerbase desk open"} {
 		res, body := get(t, h, path)

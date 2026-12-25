@@ -76,9 +76,9 @@ function problemLines(p, o) {
   if (w.check) out.push(`${w.check === waiting ? (waiting === 1 ? "Its" : "Their") : `For ${w.check}, the`} tests are being checked first.`);
   // The rules send a card back, wait for another attack or lock it at once.
   const back = w.rules ? p.cards.filter((x) => x.rules === "rewrite").length : 0;
-  if (back) out.push(`${back === 1 ? "One goes" : back + " go"} back to the planner for stronger tests.`);
+  if (back) out.push(`${back === 1 ? "One goes" : back + " go"} back to an agent for stronger tests.`);
   if (w.rules) out.push("The problem's rules lock tests that hold up, so no person has to.");
-  else if (w.fix) out.push(`${w.fix} need${w.fix === 1 ? "s" : ""} better tests before anyone can lock ${w.fix === 1 ? "it" : "them"}. That is the planner's turn, not a person's.`);
+  else if (w.fix) out.push(`${w.fix} need${w.fix === 1 ? "s" : ""} better tests before anyone can lock ${w.fix === 1 ? "it" : "them"}. That is an agent's turn, not a person's.`);
   return out;
 }
 
@@ -109,8 +109,8 @@ function withoutIds(s) {
 }
 
 // problemNeeds lists what a problem needs from a person, for the inbox.
-// Drafting a spec, or a better one than its card blocked, is the
-// planner's: the problem's card says so instead.
+// An entry that is an agent's turn, such as writing an item's tests, isn't
+// among them.
 function problemNeeds(p, o) {
   if (p.error) return [];
   const w = waitingOn(p, o), title = p.title || p.id, out = [];
@@ -132,7 +132,7 @@ function problemNeeds(p, o) {
   // Items that need the same thing share one entry.
   const same = new Map();
   for (const t of p.status.tasks || []) {
-    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.reason !== "no-spec" && (x.reason !== "question" || !asks.some((q) => q.id === x.note)));
+    const a = (t.attention || []).find((x) => x.reason !== "lock-waiting" && x.turn !== "writer" && (x.reason !== "question" || !asks.some((q) => q.id === x.note)));
     if (!a || (a.reason === "attack-waiting" && w.assistantDown)) continue;
     const key = a.reason + "\n" + (a.fix || "");
     same.set(key, [...(same.get(key) || []), { t, a }]);

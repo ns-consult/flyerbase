@@ -32,7 +32,7 @@ const reasonText = {
   "spec-seems-wrong": "The spec seems wrong", "too-big": "Too big for one task", "needs-other-task": "Needs another task first",
   "over-attempts": "Out of tries", "merge-waiting": "Waits for its merge",
   "budget-low": "The token budget runs low", "budget-spent": "The token budget is spent",
-  question: "An agent asks",
+  question: "An agent asks", unclear: "It isn't clear what is meant",
   "release-waiting": "Finished work waits for a release", "branch-late": "The branch for finished work isn't keeping up",
 };
 
@@ -45,18 +45,18 @@ const checkText = {
 
 page.signedIn = () => "Signed in.";
 
-// Drafting a task's spec, or a better one than its card blocked, is the
-// planner's turn. Everything else in a task's attention is a person's.
-function forPerson(t) { return (t.attention || []).filter((a) => a.reason !== "no-spec"); }
-function forPlanner(t) { return (t.attention || []).filter((a) => a.reason === "no-spec"); }
+// An entry in a task's attention is an agent's turn while one may still come
+// and write its tests, as the desk says. Every other entry is a person's.
+function forPerson(t) { return (t.attention || []).filter((a) => a.turn !== "writer"); }
+function forWriter(t) { return (t.attention || []).filter((a) => a.turn === "writer"); }
 // toMerge says that a task's work passed and only its merge is left: good news
 // that waits for a person, not something that went wrong.
 function toMerge(t) { const l = forPerson(t); return t.state === "verified" && l.length > 0 && l.every((a) => a.reason === "merge-waiting"); }
-function stateOf(t) { return toMerge(t) ? "to-merge" : forPerson(t).length ? "attention" : forPlanner(t).length ? "to-draft" : waitsToGoOut(t) ? "on-branch" : t.released ? "released" : t.state; }
+function stateOf(t) { return toMerge(t) ? "to-merge" : forPerson(t).length ? "attention" : t.writing ? "writing" : forWriter(t).length ? "to-write" : waitsToGoOut(t) ? "on-branch" : t.released ? "released" : t.state; }
 // waitsToGoOut says that a task's work is on the problem's branch for finished
 // work, and no release has taken it to the main one yet.
 function waitsToGoOut(t) { return t.state === "merged" && !!(status && status.branch) && !t.released; }
-const drawnName = { ...stateName, attention: "Needs a person", "to-draft": "Needs better tests", "to-merge": "Passed, waits for its merge", "on-branch": "Waits for a release", released: "Released" };
+const drawnName = { ...stateName, attention: "Needs a person", writing: "Tests being written", "to-write": "Waits for its tests", "to-merge": "Passed, waits for its merge", "on-branch": "Waits for a release", released: "Released" };
 // who names a holder. A house agent holds a task itself, as agent:{name}.
 function who(h) {
   if (!h.agent) return h.holder.startsWith("agent:") ? h.holder.slice(6) : personName(h.holder);
@@ -93,7 +93,7 @@ function idleBox(s) {
   const c = s.counts || {};
   if (!c.open || c.leased || c.checking || (s.attention || []).some((a) => a.reason === "budget-spent")) return null;
   if (agentsNow(s).some((a) => a.doing === "working" || a.doing === "waiting-for-task")) return null;
-  const free = s.tasks.filter((t) => t.state === "open" && !forPerson(t).length && !forPlanner(t).length);
+  const free = s.tasks.filter((t) => t.state === "open" && !forPerson(t).length && !forWriter(t).length);
   if (!free.length) return null;
   // Whoever went quiet last may only need its connection back.
   const last = free.flatMap((t) => (t.attempts || []).slice(-1).filter(silent).map((a) => ({ ...a, title: t.title || t.task })))
@@ -116,11 +116,13 @@ function summary(s) {
   if (out) parts.push(`${out} on ${s.branch}, waiting for a release.`);
   if (c["waiting-for-lock"]) parts.push(`${c["waiting-for-lock"]} waiting for ${s.lockAfterAttacks ? "attacks on their tests" : "their tests to be locked"}.`);
   if ((s.attention || []).some((a) => a.reason === "budget-spent")) parts.push("The token budget is spent, so no new task is handed out.");
-  const draft = s.tasks.filter((t) => stateOf(t) === "to-draft").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
+  const draft = s.tasks.filter((t) => stateOf(t) === "to-write").length, need = s.tasks.filter((t) => stateOf(t) === "attention").length;
   if (off) parts.push(`${off} taken off the board.`);
   const merge = s.tasks.filter(toMerge).length;
   if (merge) parts.push(`${merge} passed and wait${merge === 1 ? "s" : ""} for a person to merge ${merge === 1 ? "it" : "them"}.`);
-  if (draft) parts.push(`For ${draft === total ? "all of them" : draft + " of them"}, the planner writes better tests first.`);
+  const writing = s.tasks.filter((t) => stateOf(t) === "writing").length;
+  if (writing) parts.push(`An agent is writing the tests of ${writing === 1 ? "one" : writing}.`);
+  if (draft) parts.push(`${draft} wait${draft === 1 ? "s" : ""} for an agent to write ${draft === 1 ? "its" : "their"} tests.`);
   if (need) parts.push(`${need} need${need === 1 ? "s" : ""} a person.`);
   return parts.join(" ");
 }
@@ -201,7 +203,7 @@ function budgetBar(s) {
 
 function bar(s) {
   const total = Math.max(1, s.tasks.length);
-  const segs = [...states.map(([k]) => k), "to-merge", "on-branch", "released", "to-draft", "attention"].map((k) => [k, s.tasks.filter((t) => stateOf(t) === k).length]);
+  const segs = [...states.map(([k]) => k), "to-merge", "on-branch", "released", "to-write", "writing", "attention"].map((k) => [k, s.tasks.filter((t) => stateOf(t) === k).length]);
   return el("div", {},
     el("div", { class: "bar", role: "img", "aria-label": summary(s) }, segs.filter(([, n]) => n > 0).map(([k, n]) => {
       const x = el("span", { class: "s-" + k }); x.style.width = (100 * n) / total + "%"; return x;
@@ -260,7 +262,7 @@ function mapBox(s) {
         el("span", { text: t.title || t.task }),
         gapMatters(t) ? el("span", { class: "gapmark", text: "known gap" }) : null,
         el("span", { class: "who2", text: s.checking && s.checking.task === t.task ? "being checked" + (s.checking.steps ? `, run ${s.checking.step} of ${s.checking.steps}` : " now")
-          : t.holder ? who(t.holder) : (st === "to-draft" && t.wants && !t.spec ? "waits for its tests" : (drawnName[st] || st).toLowerCase()) }));
+          : t.holder ? who(t.holder) : t.writing && st === "writing" ? `${who(t.writing)} writes its tests` : (drawnName[st] || st).toLowerCase() }));
     })))));
 }
 
@@ -520,11 +522,13 @@ function panel(s) {
         p.tries++; if (a.verified && (!a.rejected || a.rejected.conflictsWith || a.rejected.broke)) p.verified++; people.set(k, p);
       }
       if (x.holder) { const k = who(x.holder); const p = people.get(k) || { seat: x.holder.seat, tries: 0, verified: 0, now: "" }; p.now = x.title || x.task; people.set(k, p); }
+      for (const a of x.writes || []) { const k = who(a); if (!people.has(k)) people.set(k, { seat: a.seat, tries: 0, verified: 0, now: "" }); }
+      if (x.writing) { const k = who(x.writing); const p = people.get(k) || { seat: x.writing.seat, tries: 0, verified: 0, now: "" }; p.now = "the tests of " + (x.title || x.task); people.set(k, p); }
     }
     return el("aside", { class: "card panel" }, el("h2", { text: "Who's helping" }),
       people.size ? el("div", { class: "helpers" }, [...people.entries()].map(([k, p]) => el("div", {},
         el("span", {}, el("b", { text: k }), " ", el("span", { class: "seat " + p.seat, text: seatName[p.seat] || p.seat })),
-        el("span", { class: "muted", text: p.now ? "on " + p.now : `${p.verified} of ${p.tries} verified` }))))
+        el("span", { class: "muted", text: p.now ? "on " + p.now : !p.tries ? "wrote tests" : `${p.verified} of ${p.tries} verified` }))))
         : el("p", { class: "muted", text: "Nobody has taken a task yet." }),
       el("p", { class: "muted", text: "Pick a task on the map to see who holds it and every try so far." }));
   }
@@ -534,11 +538,11 @@ function panel(s) {
   const tries = (t.attempts || []).filter((a) => a.specHash === t.specHash && !(a.rejected && (a.rejected.conflictsWith || a.rejected.broke))).length;
   return el("aside", { class: "card panel" },
     el("div", { class: "cardhead" }, el("h2", { text: t.title || t.task }), el("button", { class: "btn", type: "button", text: "Close", onclick: () => { picked = ""; render(); } })),
-    el("div", { class: "chips" }, el("span", { class: "chip", text: t.wants && !t.spec ? "Waits for its tests" : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
+    el("div", { class: "chips" }, el("span", { class: "chip", text: t.writing || (t.wants && !t.spec && t.state === "waiting-for-lock") ? drawnName[t.writing ? "writing" : "to-write"] : waitsToGoOut(t) || t.released ? drawnName[stateOf(t)] : stateName[t.state] || t.state }), t.area ? el("span", { class: "chip", text: t.area }) : null,
       tries ? el("span", { class: "chip", text: `${tries} of ${s.maxAttempts || "?"} tries` }) : null,
       t.tokens ? el("span", { class: "chip", text: tok(t.tokens) + " tokens" }) : null,
       t.doneAt ? el("span", { class: "chip ok", text: "done " + ago(t.doneAt) }) : null),
-    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.reason === "no-spec" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null)),
+    (t.attention || []).map((a) => a.pull ? reviewBox(t, a) : el("div", { class: "banner " + (a.turn === "writer" ? "info" : "err") }, el("b", { text: (reasonText[a.reason] || a.reason) + ". " }), withoutIds(a.detail), a.fix ? el("div", {}, el("b", { text: "Fix: " }), fixText(a)) : null)),
     refused && refused.task === t.task ? el("div", { class: "banner ok", role: "status" }, "Turned down. Its pull request is still open, so close it yourself", refused.patch ? [": ", safeLink(refused.patch, refused.patch)] : null, ".") : null,
     wantsNote(t),
     gapNote(t),
@@ -547,6 +551,7 @@ function panel(s) {
       el("div", {}, who(h), " ", el("span", { class: "seat " + h.seat, text: seatName[h.seat] || h.seat }), h.model ? ` · ${h.model}` : "", h.tokens ? ` · ${tok(h.tokens)} tokens so far` : ""),
       h.doing ? el("div", { text: `"${h.doing}"` }) : null,
       el("div", { class: "muted", text: `since ${ago(h.since)} · lease ends ${until(h.expiresAt)} unless it checks in · must finish ${until(h.holdEndsAt)}` })) : null,
+    writersBox(t),
     el("h3", { text: "Tries" }),
     (t.attempts || []).length ? (t.attempts || []).map((a, i) => attemptRow(a, i + 1, t)) : el("p", { class: "muted", text: "No tries yet." }),
     closeBox(t),

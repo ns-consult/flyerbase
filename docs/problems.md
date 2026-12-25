@@ -2362,9 +2362,11 @@ included on a public one:
 - **Needs a person** lists each task's attention entry with its fix, tasks
   that need the same thing in one row, and
   sends lock waits to the lock queue page. Where the fix is to tell an agent
-  something, a button copies that line. A `no-spec` entry isn't listed
-  there, since drafting tests is the planner's turn: its tile says "needs
-  better tests", and picking it shows what the card found.
+  something, a button copies that line. An entry that is an
+  agent's turn (`turn: "writer"`) isn't listed there: its tile says "waits for its
+  tests", and picking it shows what the card found, if there is one.
+- While an agent writes a task's tests, the tile names it, and the panel shows
+  since when. Below that is who wrote them before, and how it went.
 - **Just happened** tells the latest moves in words, who made them and when,
   from the [live feed](#the-live-feed). Each new one sends a dot to its tile.
   Above them stands what the checker is on: the task, and for a card the run
