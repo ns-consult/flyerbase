@@ -720,16 +720,23 @@ func TestStatusAttention(t *testing.T) {
 		t.Fatal(err)
 	}
 	// t3's newer spec has a card that blocks locking, so it is no fix.
-	t3 := get("t3", func(ts TaskStatus) bool { return len(ts.Attention) == 2 })
-	if reasons(t3) != NeedsSpecFix+" "+NeedsOverAttempts || t3.Attention[0].Detail != "An attempt gave it back saying its spec seems wrong." {
+	t3 := get("t3", func(ts TaskStatus) bool { return len(ts.Attention) == 3 })
+	if reasons(t3) != NeedsSpecFix+" "+NeedsOverAttempts+" "+NeedsSpec || t3.Attention[0].Detail != "An attempt gave it back saying its spec seems wrong." ||
+		!strings.Contains(t3.Attention[2].Detail, "s-t3-2, blocks locking") {
 		t.Fatalf("t3 %+v", t3.Attention)
 	}
 	if _, err := w.desk.Next(ctx, bob, "p1"); !errors.Is(err, ErrNoTask) {
 		t.Fatalf("bob was handed a task: %v", err)
 	}
+	// All of that is for agents that write tests, until none has come for a
+	// while.
 	st := w.feed(&olivia, Caller{Person: "olivia"}, "p1", nil)
-	if st.MaxAttempts != 1 || st.NeedYou != 4 || states(st) != "t1=open t4=waiting-for-lock t2=waiting-for-lock t3=open" {
+	if st.MaxAttempts != 1 || st.NeedYou != 0 || states(st) != "t1=open t4=waiting-for-lock t2=waiting-for-lock t3=open" {
 		t.Fatalf("status %s, %d need you, max %d", states(st), st.NeedYou, st.MaxAttempts)
+	}
+	w.clock = time.Now().Add(WriteWithin)
+	if st = w.feed(&olivia, Caller{Person: "olivia"}, "p1", nil); st.NeedYou != 4 {
+		t.Fatalf("with no writer for long, %d need you", st.NeedYou)
 	}
 }
 
@@ -828,7 +835,7 @@ func TestStatusNeedsAnAttack(t *testing.T) {
 	rec = attack(bobsAssistant, "s-t1-2")
 	needs("t1", "")
 	w.card(covering(testCard("p1", "t1", fixed, false, problems.RiskLow), rec), "s-t1-2", w.now())
-	needs("t1", NeedsSpecFix) // the new spec can't be locked either
+	needs("t1", NeedsSpecFix+" "+NeedsSpec) // the new spec can't be locked either
 	w.card(covering(testCard("p1", "t1", fixed, true, problems.RiskHigh), rec), "s-t1-2", w.now().Add(time.Second))
 	needs("t1", NeedsLock)
 }
@@ -1167,7 +1174,7 @@ func TestAttentionNewerSpecLocked(t *testing.T) {
 	b := &board{newest: map[string]dataapi.Doc{"t1": {Path: "specs/s2"}}, locked: map[string][]string{"s1": {"olivia"}, "s2": {"olivia"}},
 		cards: map[string][]card{"s2": {{lockable: true, risk: problems.RiskLow}}}}
 	ts := TaskStatus{Task: "t1", Spec: "s1", SpecHash: "h1"}
-	got := b.attention(ts, []Release{{Holder: "bob", SpecHash: "h1", Why: WhySpecSeemsWrong}}, nil, 5, time.Now())
+	got := b.attention(ts, []Release{{Holder: "bob", SpecHash: "h1", Why: WhySpecSeemsWrong}}, 5, time.Now())
 	if reasons(TaskStatus{Attention: got}) != NeedsSpecFix {
 		t.Fatalf("%+v", got)
 	}

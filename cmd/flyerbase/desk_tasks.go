@@ -27,9 +27,10 @@ var stateWords = map[string]string{
 // holds it and what they're doing, what the checker is on, where each agent
 // is, how many attempts each task has had, the reader's own hand-ins that
 // failed their check, the ones that people turned down after they had passed,
-// what needs a person, and the problem's newest summary. With -follow it goes
-// on with each task's moves as they happen, and with what the agents do. It
-// works with the agent's token or as a guest.
+// what waits for an agent that writes tests, what needs a person, and the
+// problem's newest summary. With -follow it goes on with each task's moves as
+// they happen, and with what the agents do. It works with the agent's token or
+// as a guest.
 func (d *deskCLI) tasks(args []string) error {
 	set, cfgFlag := d.flags("tasks")
 	guest := set.String("guest", "", "read the desk at this URL as a guest, sending no token")
@@ -108,16 +109,20 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	_, _ = fmt.Fprintln(d.stdout, summaryLines(st.Summary, st.At))
 	tw := tabwriter.NewWriter(d.stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "STATE\tTASK\tAREA\tHOLDER\tATTEMPTS\tTOKENS\tTITLE")
-	var doing, failed, rejected, needs []string
+	var doing, failed, rejected, tests, needs []string
 	for _, a := range st.Attention {
 		needs = append(needs, needLines("", a)...)
 	}
 	for _, ts := range st.Tasks {
 		task, holder := printable(ts.Task, false), "-"
-		if h := ts.Holder; h != nil {
+		h, what := ts.Holder, ""
+		if h == nil {
+			h, what = ts.Writing, "writes its tests, "
+		}
+		if h != nil {
 			holder = printable(h.Holder, false) + " (" + printable(h.Seat, false) + ")"
 			who := printable(h.Holder, false) + " (" + printable(strings.Join(nonEmpty(h.Seat, h.Model), ", "), false) + ")"
-			doing = append(doing, fmt.Sprintf("  %s  %s, for %s: %s", task, who, held(st.At.Sub(h.Since)),
+			doing = append(doing, fmt.Sprintf("  %s  %s, for %s: %s%s", task, who, held(st.At.Sub(h.Since)), what,
 				cmpOr(printable(h.Doing, false), "no word yet")))
 		}
 		tokens := "-"
@@ -129,7 +134,11 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 		failed = append(failed, failedLines(ts)...)
 		rejected = append(rejected, turnedDownLines(ts)...)
 		for _, a := range ts.Attention {
-			needs = append(needs, needLines(task, a)...)
+			if a.Turn == desk.TurnWriter {
+				tests = append(tests, needLines(task, a)...)
+			} else {
+				needs = append(needs, needLines(task, a)...)
+			}
 		}
 	}
 	if err := tw.Flush(); err != nil {
@@ -147,6 +156,9 @@ func (d *deskCLI) printStatus(st desk.Status) error {
 	}
 	if len(rejected) > 0 {
 		_, _ = fmt.Fprintf(d.stdout, "\nPassed their check, and don't count any more:\n%s\n", strings.Join(rejected, "\n"))
+	}
+	if len(tests) > 0 {
+		_, _ = fmt.Fprintf(d.stdout, "\nWaits for an agent to write its tests:\n%s\n", strings.Join(tests, "\n"))
 	}
 	if len(needs) == 0 {
 		return nil
@@ -207,9 +219,8 @@ func failedLines(ts desk.TaskStatus) []string {
 	return out
 }
 
-// needLines say why a task needs a person, or the whole problem when task
-// is empty, what would fix it, and where to start reading what waits for a
-// merge.
+// needLines say why a task needs somebody, or the whole problem when task is
+// empty, what would fix it, and where to start reading what waits for a merge.
 func needLines(task string, a desk.Attention) []string {
 	why := printable(a.Reason, false) + ": " + printable(a.Detail, false)
 	if task != "" {

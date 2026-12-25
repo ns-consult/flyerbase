@@ -32,13 +32,21 @@
       "type": "string",
       "maxLength": 200
     },
+    "for": {
+      "description": "What the holder did for the task, as on the lease.",
+      "enum": [
+        "tests"
+      ]
+    },
     "specHash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
     "why": {
+      "description": "Why the holder gave it back. \"unclear\" is for one that was to write its tests.",
       "enum": [
         "spec_seems_wrong",
+        "unclear",
         "needs_other_task",
         "too_big",
         "out_of_time",

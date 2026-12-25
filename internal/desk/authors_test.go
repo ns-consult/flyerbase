@@ -29,7 +29,7 @@ func TestOwnersAgentsShareTheWork(t *testing.T) {
 	ctx := context.Background()
 	claude, second, gemini := own{"claude", "olivia", "claude-opus-5-5"}, own{"claude-2", "olivia", "claude-opus-5-5"}, own{"antigravity", "olivia", "gemini-3-pro"}
 
-	p, err := w.desk.Publish(ctx, as(w.url, claude.claims()), claude.caller(), "auto", specBody("auto", "a1"), map[string]string{"tests/double_test.go": lockedTest})
+	p, err := w.desk.Publish(ctx, as(w.url, claude.claims()), claude.caller(), "auto", specBody("auto", "a1"), map[string]string{"tests/double_test.go": lockedTest}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestOwnersAgentsShareTheWork(t *testing.T) {
 		t.Fatalf("the rules locked %d specs", n)
 	}
 
-	const none = "of its open tasks, 1 waits for a person to lock its tests, 1 has tests that you or your person wrote, so somebody else makes its change"
+	const none = "of its open tasks, 1 has no locked tests yet, 1 has tests that you or your person wrote, so somebody else makes its change"
 	if l, err := w.desk.Next(ctx, claude.caller(), "auto"); !errors.Is(err, ErrNoTask) || !strings.HasSuffix(err.Error(), none) {
 		t.Fatalf("who wrote the tests gets %+v, %v; want %q", l, err, none)
 	}
@@ -106,7 +106,7 @@ func TestMembersLeaveTheirTestsToOthers(t *testing.T) {
 func TestHouseAgentsLeaveTheirTestsToOthers(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	const none = "of its open tasks, 1 waits for a person to lock its tests, 2 have tests that you or your person wrote, so somebody else makes their changes"
+	const none = "of its open tasks, 1 has no locked tests yet, 2 have tests that you or your person wrote, so somebody else makes their changes"
 	if l, err := w.desk.Next(ctx, Caller{Agent: "drafter", Model: drafter.AgentRev}, "p1"); !errors.Is(err, ErrNoTask) || !strings.HasSuffix(err.Error(), none) {
 		t.Fatalf("who drafted p1's specs gets %+v, %v; want %q", l, err, none)
 	}

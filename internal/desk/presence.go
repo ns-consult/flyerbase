@@ -13,17 +13,20 @@ import (
 	"github.com/ns-consult/flyerbase/internal/dataapi"
 )
 
-// Where each agent is (#661). A lease says who works on a task. An agent that
-// attacks tests, or that waits for something to do, holds none, so the desk
-// notes what each agent last asked it for, in one document per agent and
-// problem, and the status feed and the live feed say from that where it is.
-// No agent has to tell, and none can say that it is at work when it isn't.
+// Where each agent is (#661). A lease says who works on a task, or writes its
+// tests. An agent that attacks tests, or that waits for something to do, holds
+// none, so the desk notes what each agent last asked it for, in one document
+// per agent and problem, and the status feed and the live feed say from that
+// where it is. No agent has to tell, and none can say that it is at work when
+// it isn't.
 
 // What an agent does now, as far as the desk knows.
 const (
-	DoingTask      = "working"           // it holds a task's live lease
+	DoingTask      = "working"           // it holds a task's live lease, to make its change
+	DoingWrite     = "writing-tests"     // it holds a task's live lease, to write its tests
 	DoingAttack    = "attacking"         // it has a task's tests, to attack them
 	DoingWaitTask  = "waiting-for-task"  // it keeps asking for a task
+	DoingWaitItem  = "waiting-for-item"  // it keeps asking for a task that needs tests
 	DoingWaitTests = "waiting-for-tests" // it keeps asking for tests to attack
 )
 
@@ -32,17 +35,20 @@ const (
 	DidTakeTask    = "took-task"
 	DidHandIn      = "handed-in"
 	DidGiveBack    = "gave-back"
-	DidLapse       = "lapsed" // its lease ended, for want of a heartbeat or at its longest
+	DidLapse       = "lapsed"    // its lease ended, for want of a heartbeat or at its longest
+	DidTakeItem    = "took-item" // a task whose tests it writes
+	DidPublish     = "published" // a version of a task's tests
 	DidTakeTests   = "took-tests"
 	DidAttack      = "attacked"
 	DidFindNoTask  = "found-no-task"
+	DidFindNoItem  = "found-no-item"
 	DidFindNoTests = "found-no-tests"
 	DidLook        = "looked" // it read the board
 )
 
 const (
 	// QuietWait is how long after it last asked an agent still counts as
-	// waiting: flyerbase desk next and review ask again within 5 minutes.
+	// waiting: flyerbase desk next, write and review ask again within 5 minutes.
 	QuietWait = 7 * time.Minute
 	// QuietAttack is how long an agent counts as attacking the tests it took.
 	// It works on its own machine meanwhile, and says nothing until it has
@@ -94,7 +100,8 @@ type Visit struct {
 	// what it did before.
 	Did  string
 	Task string
-	// Spec is the version of the task's tests that it took or attacked.
+	// Spec is the version of the task's tests that it published, took or
+	// attacked.
 	Spec string
 	// Until is until when it goes on asking for what there was none of.
 	Until time.Time
@@ -168,8 +175,12 @@ func (d *Desk) lapsed(ctx context.Context, l Lease) error {
 	if !strings.HasPrefix(l.Holder, "agent:") {
 		c.Person = l.Holder
 	}
+	did := DidTakeTask
+	if l.For == ForTests {
+		did = DidTakeItem
+	}
 	was, err := d.presence(ctx, c, l.Problem)
-	if err != nil || was == nil || was.Did != DidTakeTask || was.Task != l.Task {
+	if err != nil || was == nil || was.Did != did || was.Task != l.Task {
 		return err
 	}
 	is := presence{model: c.Model, Visit: Visit{Did: DidLapse, Task: l.Task}, since: l.ExpiresAt, at: l.ExpiresAt, seen: was.seen}
@@ -247,6 +258,8 @@ func (p presence) doing(now time.Time) string {
 		return DoingAttack
 	case p.Did == DidFindNoTask && waits:
 		return DoingWaitTask
+	case p.Did == DidFindNoItem && waits:
+		return DoingWaitItem
 	case p.Did == DidFindNoTests && waits:
 		return DoingWaitTests
 	}
@@ -260,6 +273,17 @@ func attackers(ps []presence, now time.Time) map[string][]presence {
 	for _, p := range ps {
 		if p.doing(now) == DoingAttack {
 			out[p.Spec] = append(out[p.Spec], p)
+		}
+	}
+	return out
+}
+
+// awaiting are the agents that wait at now for a task that needs tests.
+func awaiting(ps []presence, now time.Time) []seat {
+	var out []seat
+	for _, p := range ps {
+		if p.doing(now) == DoingWaitItem {
+			out = append(out, seat{p.holder, p.agent})
 		}
 	}
 	return out
@@ -300,16 +324,19 @@ func agents(problemID string, ps []presence, tasks []TaskStatus, now time.Time) 
 	}
 	// A lease says more than a visit: its holder keeps it with heartbeats.
 	for _, ts := range tasks {
-		h := ts.Holder
+		h, doing, did := ts.Holder, DoingTask, DidTakeTask
+		if h == nil {
+			h, doing, did = ts.Writing, DoingWrite, DidTakeItem
+		}
 		if h == nil || h.Agent == "" {
 			continue
 		}
 		id := presenceID(problemID, h.Holder, h.Agent)
 		a, ok := byID[id]
 		if !ok {
-			a = AgentStatus{ID: id, Holder: h.Holder, Agent: h.Agent, Seat: h.Seat, Last: LastVisit{Did: DidTakeTask, Task: ts.Task, At: h.Since}}
+			a = AgentStatus{ID: id, Holder: h.Holder, Agent: h.Agent, Seat: h.Seat, Last: LastVisit{Did: did, Task: ts.Task, At: h.Since}}
 		}
-		a.Model, a.Doing, a.Task, a.Since, a.Until = h.Model, DoingTask, ts.Task, h.Since, time.Time{}
+		a.Model, a.Doing, a.Task, a.Since, a.Until = h.Model, doing, ts.Task, h.Since, time.Time{}
 		if ts.beat.After(a.Seen) {
 			a.Seen = ts.beat
 		}

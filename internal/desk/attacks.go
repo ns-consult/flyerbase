@@ -189,7 +189,7 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 		}
 		r.Files[f.Source] = content
 	}
-	if r.Earlier, err = b.toCatch(listed, readingAs(ctx, as)); err != nil {
+	if r.Earlier, err = b.toCatch(b.before(listed), readingAs(ctx, as)); err != nil {
 		return Review{}, err
 	}
 	if b.branch != nil {
@@ -212,18 +212,17 @@ func (d *Desk) review(ctx context.Context, as Client, a Assistant, b *board, lis
 // and its card runs, those of the newest version first.
 const maxEarlier = 2 * problems.MaxAttackFakes
 
-// past lists the fakes that the versions of a spec before it let through, the
-// newest version's first: those that got past its must-pass tests, as its
-// newest card says, and those of attacks that no card has run. The same patch
-// comes once.
-func (b *board) past(spec dataapi.Doc) []problems.FakeCheck {
+// past lists the fakes that some versions of a spec let through, the first
+// version's first: those that got past its must-pass tests, as its newest card
+// says, and those of attacks that no card has run. The same patch comes once.
+func (b *board) past(versions []dataapi.Doc) []problems.FakeCheck {
 	var out []problems.FakeCheck
 	add := func(f problems.FakeCheck) {
 		if !slices.ContainsFunc(out, func(o problems.FakeCheck) bool { return o.Patch == f.Patch }) {
 			out = append(out, f)
 		}
 	}
-	for _, s := range b.before(spec) {
+	for _, s := range versions {
 		id := lastSegment(s.Path)
 		var newest *card
 		if cs := b.cards[id]; len(cs) > 0 {
@@ -244,12 +243,12 @@ func (b *board) past(spec dataapi.Doc) []problems.FakeCheck {
 	return out
 }
 
-// toCatch reads the fakes that a spec has to catch because a version before
-// it didn't. An attack that doesn't hold together gives none, so that it
-// can't hold up every later version of its spec.
-func (b *board) toCatch(spec dataapi.Doc, read readAttack) ([]FakePatch, error) {
+// toCatch reads the fakes that the version of a spec after these has to catch,
+// because they didn't. An attack that doesn't hold together gives none, so that
+// it can't hold up every later version of its spec.
+func (b *board) toCatch(versions []dataapi.Doc, read readAttack) ([]FakePatch, error) {
 	var out []FakePatch
-	for _, f := range b.past(spec) {
+	for _, f := range b.past(versions) {
 		got, err := fakePatches([]problems.FakeCheck{f}, read)
 		if err != nil && !errors.Is(err, problems.ErrAttack) {
 			return nil, err
@@ -265,7 +264,7 @@ func (b *board) toCatch(spec dataapi.Doc, read readAttack) ([]FakePatch, error) 
 // attacks on it: the ones it has to catch. An attacker needn't send them
 // again, and one that leaves them out can't hide that they still get past.
 func (b *board) toRun(spec dataapi.Doc) []FakePatch {
-	out, _ := b.toCatch(spec, b.fakesOf) // which fails only for an attack that doesn't hold together
+	out, _ := b.toCatch(b.before(spec), b.fakesOf) // which fails only for an attack that doesn't hold together
 	return out
 }
 
@@ -476,12 +475,7 @@ func (r Review) Render() string {
 	writeFakes(&w, r.Earlier, func(f FakePatch) string {
 		return fmt.Sprintf("Fake %s (%s), written for an earlier version of this spec, which this one has to catch", f.Name, f.Kind)
 	})
-	text := w.String()
-	nonce := newNonce()
-	for strings.Contains(text, nonce) {
-		nonce = newNonce()
-	}
-	return fmt.Sprintf("<spec-review nonce=%q>\n%s</spec-review nonce=%q>\n", nonce, text, nonce)
+	return fenced("spec-review", w.String())
 }
 
 // ReviewThen is what a lock assistant does with a review.

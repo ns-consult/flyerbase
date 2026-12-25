@@ -141,7 +141,8 @@ func TestDeskFollow(t *testing.T) {
 		t.Fatalf("listens as %+v, %v", c, err)
 	}
 
-	// The table was read at 12:30, and says that f3's spec can be locked.
+	// The table was read at 12:30, and says that f3's spec can be locked and
+	// that f0 waits for its tests.
 	at := func(minute int) time.Time { return time.Date(2026, 12, 23, 12, minute, 0, 0, time.UTC) }
 	clock := func(at time.Time) string { return at.Local().Format(time.TimeOnly) }
 	alice := &desk.Mover{Holder: "alice", Agent: "cc", Seat: desk.SeatOwn}
@@ -149,6 +150,7 @@ func TestDeskFollow(t *testing.T) {
 		"f1": {State: desk.StateOpen, At: at(1)},
 		"f2": {State: desk.StateOpen, At: at(2)}, // as it was before the table
 		"f3": {State: desk.StateNoLock, At: at(0), Attention: []string{desk.NeedsLock}},
+		"f0": {State: desk.StateNoLock, At: at(0), Turn: desk.TurnWriter},
 	}
 	feed.checking = &desk.Checking{Task: "f2", For: desk.ForHandin, Since: at(25), At: at(25)} // as the table has it
 	feed.says("snapshot", is)
@@ -185,6 +187,16 @@ func TestDeskFollow(t *testing.T) {
 	moves("f1", desk.FeedTask{State: desk.StateLeased, From: desk.StateOpen, By: bob, At: at(34), Attention: []string{desk.NeedsSpecFix}},
 		clock(w.clock())+"  f1  leased; needs a person: spec-seems-wrong")
 	moves("f3", desk.FeedTask{State: desk.StateNoLock, At: at(0)}, clock(w.clock())+"  f3  waiting for a lock")
+	// An item waits for its tests, somebody writes them, which their agent's
+	// line says, and gives it back.
+	moves("f6", desk.FeedTask{State: desk.StateNoLock, By: bob, At: at(35), Turn: desk.TurnWriter},
+		clock(at(35))+"  f6  waiting for a lock, by bob (person); waits for an agent to write its tests")
+	is["f6"] = desk.FeedTask{State: desk.StateNoLock, By: bob, At: at(35), Writing: alice}
+	feed.says("change", is)
+	moves("f6", desk.FeedTask{State: desk.StateNoLock, By: bob, At: at(35), Turn: desk.TurnWriter},
+		clock(w.clock())+"  f6  waiting for a lock; waits for an agent to write its tests")
+	moves("f6", desk.FeedTask{State: desk.StateNoLock, By: bob, At: at(35), Attention: []string{desk.NeedsSpec}},
+		clock(w.clock())+"  f6  waiting for a lock; needs a person: no-spec")
 	// It says what the checker starts on, and not each run of it.
 	on := func(minute int, c desk.Checking) {
 		t.Helper()

@@ -62,10 +62,14 @@ func doingWords(doing, task string) string {
 	switch task = printable(task, false); doing {
 	case desk.DoingTask:
 		return "works on " + task
+	case desk.DoingWrite:
+		return "writes the tests of " + task
 	case desk.DoingAttack:
 		return "attacks the tests of " + task
 	case desk.DoingWaitTask:
 		return "waits for a task"
+	case desk.DoingWaitItem:
+		return "waits for a task that needs tests"
 	case desk.DoingWaitTests:
 		return "waits for tests to attack"
 	}
@@ -83,12 +87,18 @@ func didWords(v desk.LastVisit) string {
 		return "gave " + task + " back"
 	case desk.DidLapse:
 		return "lost its lease on " + task
+	case desk.DidTakeItem:
+		return "took " + task + " to write its tests"
+	case desk.DidPublish:
+		return "published tests for " + task
 	case desk.DidTakeTests:
 		return "took the tests of " + task + " to attack them"
 	case desk.DidAttack:
 		return "attacked the tests of " + task
 	case desk.DidFindNoTask:
 		return "found no task to take"
+	case desk.DidFindNoItem:
+		return "found no task that needs tests"
 	case desk.DidFindNoTests:
 		return "found no tests to attack"
 	case desk.DidLook:

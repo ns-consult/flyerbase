@@ -35,8 +35,11 @@
         "lapsed",
         "took-tests",
         "attacked",
+        "took-item",
+        "published",
         "found-no-task",
         "found-no-tests",
+        "found-no-item",
         "looked"
       ]
     },
@@ -45,7 +48,7 @@
     },
     "spec": {
       "type": "string",
-      "description": "The version of the task's tests that it took to attack, or attacked."
+      "description": "The version of the task's tests that it took to attack, attacked or published."
     },
     "since": {
       "type": "string",
@@ -60,7 +63,7 @@
     "until": {
       "type": "string",
       "format": "date-time",
-      "description": "Until when it goes on asking for a task or for tests, if it said so."
+      "description": "Until when it goes on asking for a task, for tests to attack or for an item to write tests for, if it said so."
     },
     "seen": {
       "type": "string",

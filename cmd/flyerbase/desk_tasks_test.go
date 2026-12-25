@@ -29,11 +29,12 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			return nil, st, nil
 		case "followed":
 			st.Live = "v1/listen?doc=feeds%2Ffollowed"
-			st.Counts[desk.StateOpen], st.Counts[desk.StateLeased], st.Counts[desk.StateNoLock] = 1, 1, 1
+			st.Counts[desk.StateOpen], st.Counts[desk.StateLeased], st.Counts[desk.StateNoLock] = 1, 1, 2
 			st.Checking = &desk.Checking{Task: "f2", For: desk.ForHandin, Since: at.Add(-5 * time.Minute), At: at.Add(-5 * time.Minute)}
 			st.Tasks = []desk.TaskStatus{{Task: "f1", Title: "One", State: desk.StateOpen},
 				{Task: "f2", Title: "Two", State: desk.StateLeased, Holder: &desk.Holder{Holder: "alice", Seat: desk.SeatOwn, Since: at}},
-				{Task: "f3", Title: "Three", State: desk.StateNoLock, Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}}}
+				{Task: "f3", Title: "Three", State: desk.StateNoLock, Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}},
+				{Task: "f0", Title: "Zero", State: desk.StateNoLock, Attention: []desk.Attention{{Reason: desk.NeedsSpec, Turn: desk.TurnWriter, Detail: "It has none."}}}}
 			return nil, st, nil
 		case "planning":
 			st.Summary = &desk.Summary{Text: "Planning the first tasks.", Agent: "house", At: at.Add(-10 * time.Second)}
@@ -277,7 +278,18 @@ func TestPrintStatus(t *testing.T) {
 		t.Fatalf("while the checker is on t1:\n%s", out)
 	}
 	st.NeedYou, st.Tasks[0].Attention, st.Tasks[1].Attention = 0, nil, nil
-	if out := printed(st); !strings.HasPrefix(out, "Problem p (P): 2 open.\n") || strings.Contains(out, "Needs a person") {
+	if out := printed(st); !strings.HasPrefix(out, "Problem p (P): 2 open.\n") || strings.Contains(out, "Needs a person") || strings.Contains(out, "Waits for an agent") {
 		t.Fatalf("nothing needs a person:\n%s", out)
+	}
+
+	// What waits for an agent that writes tests has a list of its own, and
+	// who writes some is at work.
+	st.Checking = nil
+	st.Tasks[0].Attention = []desk.Attention{{Reason: desk.NeedsSpec, Turn: desk.TurnWriter, Detail: "It has none.", Fix: "Draft them."}, {Reason: desk.NeedsLock, Detail: "Lock it."}}
+	st.Tasks[1].Writing = &desk.Holder{Holder: "olivia", Seat: desk.SeatOwn, Model: "claude-opus-5-6", Since: st.At.Add(-3 * time.Minute)}
+	if out, want := printed(st), "\nDoing now:\n  t2  olivia (own, claude-opus-5-6), for 3m: writes its tests, no word yet\n\n"+
+		"Waits for an agent to write its tests:\n  t1  no-spec: It has none.\n      Draft them.\n\nNeeds a person:\n  t1  lock-waiting: Lock it.\n"; !strings.HasSuffix(out, want) ||
+		!strings.Contains(out, "\nopen   t2    -     olivia (own)  0 ") {
+		t.Fatalf("got\n%s\nwant it to end %q", out, want)
 	}
 }

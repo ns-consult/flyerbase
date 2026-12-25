@@ -37,6 +37,10 @@ func (d *deskCLI) follow(ctx context.Context, path, guest, problem string, st de
 	for _, ts := range st.Tasks {
 		t := desk.FeedTask{State: ts.State, Released: ts.Released != nil}
 		for _, a := range ts.Attention {
+			if a.Turn != "" {
+				t.Turn = a.Turn
+				continue
+			}
 			t.Attention = append(t.Attention, a.Reason)
 		}
 		shown[ts.Task] = t
@@ -103,7 +107,10 @@ func (d *deskCLI) printMoves(shown map[string]desk.FeedTask, f desk.Feed, since 
 	})
 	for _, id := range moved {
 		now, was := f.Tasks[id], shown[id]
-		if now.State == was.State && now.Released == was.Released && slices.Equal(now.Attention, was.Attention) && stoodSince(was, now) {
+		// One that waits no longer for somebody to write its tests has somebody
+		// who does, which the agents' lines say, or a version that moved it.
+		same := now.State == was.State && now.Released == was.Released && slices.Equal(now.Attention, was.Attention) && (now.Turn == "" || now.Turn == was.Turn)
+		if same && stoodSince(was, now) {
 			shown[id] = now
 			continue
 		}
@@ -125,9 +132,9 @@ func stoodSince(was, now desk.FeedTask) bool {
 }
 
 // moveLine says one task's move: when, where it stands now, where it stood
-// before, who moved it, and why it needs a person if it does. A task that
-// only started or stopped needing one didn't move: that happened by seen,
-// when the feed said it.
+// before, who moved it, and whether it waits for an agent to write its tests or
+// needs a person, and why. A task that only started or stopped needing one
+// didn't move: that happened by seen, when the feed said it.
 func moveLine(id string, was, now desk.FeedTask, seen time.Time) string {
 	stands := func(t desk.FeedTask) string {
 		if t.Released {
@@ -154,6 +161,9 @@ func moveLine(id string, was, now desk.FeedTask, seen time.Time) string {
 			who += " (" + printable(by.Seat, false) + ")"
 		}
 		line += ", by " + who
+	}
+	if now.Turn == desk.TurnWriter {
+		line += "; waits for an agent to write its tests"
 	}
 	if len(now.Attention) > 0 {
 		line += "; needs a person: " + printable(strings.Join(now.Attention, ", "), false)

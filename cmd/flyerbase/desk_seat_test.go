@@ -96,7 +96,7 @@ func (s *seat) ends() error {
 }
 
 var (
-	errNoneReady = errors.New("no task is ready on problem followed: 1 waits for a person to lock its tests")
+	errNoneReady = errors.New("no task is ready on problem followed: 1 has no locked tests yet")
 	errFullHands = errors.New("at the lease limit: bob holds 5 leases on problem followed, its limit; finish or give one back")
 )
 

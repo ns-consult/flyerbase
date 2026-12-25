@@ -61,12 +61,14 @@ Working tasks, through the desk's MCP tools:
   handin     -task T -pr URL [-note TEXT] [-tokens N]: hand the task in
   release    -task T -why REASON [-note TEXT] [-tokens N]: give the task back;
              REASON is spec_seems_wrong, needs_other_task, too_big,
-             out_of_time or other
+             out_of_time or other, and unclear in place of spec_seems_wrong
+             if you had it to write its tests
   tasks      -problem P [-follow]: list a problem's tasks: each one's
              state, who holds it and what they're doing, its attempts and
-             tokens, what needs a person, a forecast for the rest, and where
-             the problem stands, in its newest summary; -follow then prints
-             each task's moves as they happen, until you stop it
+             tokens, what waits for an agent that writes tests, what needs a
+             person, a forecast for the rest, and where the problem stands, in
+             its newest summary; -follow then prints each task's moves as they
+             happen, until you stop it
   changes    -problem P: list what passed its check and isn't on the main
              branch yet: what each change does, who made it, the tests that
              show it, what to look at, and whether the next release can

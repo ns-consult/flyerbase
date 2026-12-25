@@ -381,9 +381,11 @@ type board struct {
 	lockAfter int
 	// branch is what the problem's branch holds, if it has one.
 	branch *Branch
-	// attackers are the agents on a spec's tests right now, by its id. Only
-	// the status feed fills them in.
+	// attackers are the agents on a spec's tests right now, by its id, and
+	// writers those that write tests or wait for some to write. Only the status
+	// feed fills them in.
 	attackers map[string][]presence
+	writers   []seat
 }
 
 // board lists a problem's tasks, specs, cards, locks and attacks with the

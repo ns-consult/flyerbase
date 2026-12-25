@@ -1,0 +1,416 @@
+package desk
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ns-consult/flyerbase/internal/dataapi"
+	"github.com/ns-consult/flyerbase/internal/problems"
+)
+
+// Writing tests (#674). An item that a person added needs tests before anyone
+// can make its change. Tests that an attack got past, or that whoever made the
+// change calls wrong, need another version. The desk hands those out as it does
+// tasks, with the same lease: one agent at a time has a task, for one of the
+// two. What the board says that a task needs decides, so that an agent gets what
+// people see there, and so that a person hears of it when no agent can help or
+// none comes.
+
+// ForTests is what a lease is for whose holder writes the task's tests.
+const ForTests = "tests"
+
+// WhyUnclear is why a writer gives a task back that doesn't say what it asks
+// for. A person has to, so nobody else gets it.
+const WhyUnclear = "unclear"
+
+// WriterWhys are the reasons Release takes from someone who writes a task's
+// tests. There is none for tests that are right as they are: whoever finds
+// those publishes a version that says what the others missed.
+var WriterWhys = []string{WhyUnclear, WhyNeedsOtherTask, WhyTooBig, WhyOutOfTime, WhyOther}
+
+const (
+	// WriteWithin is how long a task waits for an agent to write its tests
+	// before it needs a person who sends one.
+	WriteWithin = 15 * time.Minute
+	// maxReturns is how many locked versions of a task's tests a writer gets
+	// back from those who tried them. After another, a person has a look: new
+	// tests alone don't seem to help.
+	maxReturns = 2
+	// publishTime is how long the call that published a version has to end the
+	// lease that it was written on. After that the desk ends it by itself.
+	publishTime = time.Minute
+)
+
+var (
+	// ErrNoItem means that no task needs tests from the caller.
+	ErrNoItem = errors.New("no task needs tests")
+	// ErrSameTests means that a writer published the version that needs another
+	// one.
+	ErrSameTests = errors.New("the same tests again")
+)
+
+// seat is who has or had a task: a person or a house agent, and with which
+// agent.
+type seat struct{ holder, agent string }
+
+// WriteNext gives the caller a task whose tests they write, and a lease on it.
+// A caller that already has one gets that one back. Otherwise the desk picks,
+// from the tasks that need tests by the board, one whose tests need another
+// version, or else the one that has waited longest. It skips a task whose tests
+// the caller called wrong: somebody else decides what they should say. The lease
+// counts against the caller's limit, and its tokens against the problem's
+// budget, as those for a task's change do. Publishing a version ends it.
+func (d *Desk) WriteNext(ctx context.Context, c Caller, problemID string) (Lease, error) {
+	p, err := d.member(ctx, c, problemID)
+	if err != nil {
+		return Lease{}, err
+	}
+	if err := p.drafts(c); err != nil {
+		return Lease{}, err
+	}
+	if p.lockAfter > 0 && c.Agent != "" && problems.ModelFamily(c.Model) == "" {
+		return Lease{}, fmt.Errorf("%w: problem %s's rules lock tests once a model of another family than their writer's has attacked them, and yours (%s) names no family that they know, so they would lock none of yours", ErrNotAllowed, p.id, c.Model)
+	}
+	now := d.now()
+	held, mine, err := d.leased(ctx, c, p.id, now)
+	if err != nil {
+		return Lease{}, err
+	}
+	if mine != nil && mine.For != ForTests {
+		return Lease{}, mine.first()
+	}
+	b, tasks, err := d.standing(ctx, p, now)
+	if err != nil {
+		return Lease{}, err
+	}
+	if mine != nil {
+		if needTests(tasks, mine.Task) {
+			return *mine, nil
+		}
+		// The version that ends it is there, and ending it failed then.
+		err := d.onHeld(ctx, c, mine.Task, func(l Lease) error { return d.takeBack(ctx, b, l, now) })
+		if err != nil && !errors.Is(err, ErrNotHolder) {
+			return Lease{}, err
+		}
+		if held, _, err = d.leased(ctx, c, p.id, now); err != nil {
+			return Lease{}, err
+		}
+	}
+	releases, err := d.releases(ctx, p.id)
+	if err != nil {
+		return Lease{}, err
+	}
+	if err := p.affords(held, releases); err != nil {
+		return Lease{}, err
+	}
+	cands, kept := b.forWriter(c, tasks)
+	for i, cd := range cands {
+		if i == maxClaims {
+			break
+		}
+		if l, ok, err := d.take(ctx, p, c, cd, held, now); err != nil || ok {
+			return l, err
+		}
+	}
+	if len(cands) == 0 {
+		return Lease{}, fmt.Errorf("%w on problem %s: %s", ErrNoItem, p.id, kept)
+	}
+	return Lease{}, fmt.Errorf("%w on problem %s: others took the ones that did; ask again", ErrNoItem, p.id)
+}
+
+// standing is a problem's board, and where its tasks stand at now.
+func (d *Desk) standing(ctx context.Context, p problem, now time.Time) (*board, []TaskStatus, error) {
+	b, err := d.board(ctx, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	tasks, _, err := d.taskStatuses(ctx, Caller{}, p, b, now)
+	return b, tasks, err
+}
+
+// needTests says that a task needs tests, or another version of them, which
+// somebody may write already.
+func needTests(tasks []TaskStatus, task string) bool {
+	return slices.ContainsFunc(tasks, func(ts TaskStatus) bool { return ts.Task == task && len(ts.toWrite) > 0 })
+}
+
+// forWriter lists the tasks whose tests the caller may write, the first to take
+// in front, and says what keeps the other open ones from them.
+func (b *board) forWriter(c Caller, tasks []TaskStatus) ([]candidate, tally) {
+	var cands []candidate
+	var writing, yours, later, person, waiting, ready int
+	for _, ts := range tasks {
+		switch {
+		case ts.Status != "open":
+		case len(ts.toWrite) > 0 && ts.Writing != nil:
+			writing++
+		case len(ts.toWrite) > 0 && slices.Contains(ts.calledWrong, seat{c.holder(), c.Agent}):
+			yours++
+		case len(ts.toWrite) > 0:
+			cands = append(cands, candidate{task: ts.Task, what: ForTests, created: ts.created})
+		case ts.later:
+			later++
+		case ts.forPerson(NeedsSpec, NeedsSpecFix, NeedsOverAttempts, NeedsAnswer, NeedsSplit, NeedsOtherTask):
+			person++
+		case ts.State == StateNoLock:
+			waiting++
+		default:
+			ready++
+		}
+	}
+	slices.SortFunc(cands, func(x, y candidate) int {
+		_, xAgain := b.newest[x.task]
+		_, yAgain := b.newest[y.task]
+		switch {
+		case xAgain && !yAgain:
+			return -1
+		case yAgain && !xAgain:
+			return 1
+		}
+		return cmp.Or(x.created.Compare(y.created), strings.Compare(x.task, y.task))
+	})
+	var kept tally
+	kept.count(writing, "has somebody on its tests", "have somebody on their tests")
+	kept.count(yours, "has tests that you called wrong, so somebody else writes the next version", "have tests that you called wrong, so somebody else writes the next versions")
+	kept.count(later, "needs another task to merge first", "need another task to merge first")
+	kept.count(person, "needs a person", "need a person")
+	kept.count(waiting, "has tests that wait to be attacked, checked or locked", "have tests that wait to be attacked, checked or locked")
+	kept.count(ready, "has its tests", "have their tests")
+	return cands, kept
+}
+
+// settle ends a problem's leases for writing tests that the board doesn't ask
+// for any more, and says how many that were: somebody else published a version
+// meanwhile, the tests were locked, or their holder published them and ending
+// the lease failed then.
+func (d *Desk) settle(ctx context.Context, problemID string) (int, error) {
+	docs, err := d.byProblem(ctx, "leases", problemID)
+	if err != nil {
+		return 0, err
+	}
+	now := d.now()
+	var writing []Lease
+	for _, doc := range docs {
+		l := d.leaseOf(doc)
+		if lapsed, _ := l.lapsed(now, d.lease()); l.For == ForTests && !lapsed {
+			writing = append(writing, l)
+		}
+	}
+	if len(writing) == 0 {
+		return 0, nil
+	}
+	p, err := d.problem(ctx, problemID)
+	if err != nil {
+		return 0, err
+	}
+	b, tasks, err := d.standing(ctx, p, now)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, l := range writing {
+		if needTests(tasks, l.Task) || b.wrote(l) && now.Sub(bornAt(b.newest[l.Task])) < publishTime {
+			continue
+		}
+		switch err := d.takeBack(ctx, b, l, now); {
+		case err == nil:
+			n++
+		case status(err) == 404, status(err) == 409:
+			// Released or renewed meanwhile.
+		default:
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+// wrote says that a lease's holder published the newest version of its task's
+// tests, since they have it.
+func (b *board) wrote(l Lease) bool {
+	spec, ok := b.newest[l.Task]
+	if !ok || !bornAt(spec).After(l.logged) {
+		return false
+	}
+	writer, agent := draftedBy(spec)
+	return writer == l.Holder && agent == l.Agent
+}
+
+// takeBack ends a lease for writing tests that the board doesn't ask for any
+// more: as done, if its holder published them.
+func (d *Desk) takeBack(ctx context.Context, b *board, l Lease, now time.Time) error {
+	if b.wrote(l) {
+		return d.end(ctx, l, ReasonDone, "", "", 0, now)
+	}
+	note := "It no longer waits for an agent to write its tests."
+	switch spec, ok := b.newest[l.Task]; {
+	case ok && bornAt(spec).After(l.logged):
+		note = "Somebody else published a version of its tests."
+	case ok && len(b.locked[lastSegment(spec.Path)]) > 0:
+		note = "Its tests are locked."
+	}
+	return d.end(ctx, l, ReasonRevoked, "", note, 0, now)
+}
+
+// written ends the lease of a caller who had the task to write its tests, once
+// they have published a version. The one that sent the task to them doesn't
+// count: that needs another.
+func (d *Desk) written(ctx context.Context, c Caller, p Published, tokens int64) (Published, error) {
+	l, err := d.leaseOn(ctx, p.Task, 0)
+	if errors.Is(err, ErrNotHolder) || err == nil && (l.For != ForTests || !l.heldBy(c)) {
+		return p, nil
+	}
+	if err == nil && !p.New {
+		// The answer to an earlier call may have been lost: then the version is
+		// younger than the lease.
+		var spec dataapi.Doc
+		if spec, err = d.Data.Get(ctx, "specs/"+p.Spec); err == nil && !bornAt(spec).After(l.logged) {
+			return p, fmt.Errorf("%w: task %s has this version already, and needs another: change what its brief says is wrong with it, or give the task back with desk_release", ErrSameTests, p.Task)
+		}
+	}
+	if err == nil {
+		err = d.Finish(ctx, c, p.Task, "", tokens)
+	}
+	if err != nil && !errors.Is(err, ErrNotHolder) { // or the desk ended it a moment ago
+		return p, fmt.Errorf("spec %s is on the desk, but ending your lease on its task failed, so publish it again: %w", p.Spec, err)
+	}
+	p.Released = true
+	return p, nil
+}
+
+// writersTurn sorts what a task needs into what an agent does that writes its
+// tests, and what a person has to do. The first is tests, and another version
+// of them once an attack, a check or those who tried them found something wrong
+// with them. It becomes a person's when a writer says that nobody could write
+// tests for it as it is, when it had many writers already, and when none comes.
+// While somebody writes them, the task needs nobody else for that.
+func (b *board) writersTurn(ts *TaskStatus, needs []Attention, tries, writes []Release, p problem, now time.Time) []Attention {
+	var rest []Attention
+	for _, a := range needs {
+		switch a.Reason {
+		case NeedsSpec, NeedsSpecFix, NeedsOverAttempts:
+			ts.toWrite = append(ts.toWrite, a)
+		default:
+			rest = append(rest, a)
+		}
+	}
+	if len(ts.toWrite) == 0 {
+		return needs
+	}
+	if ask, stuck := b.stuck(ts, tries, writes, p); stuck {
+		ts.toWrite, ts.later = nil, len(ask) == 0
+		return append(rest, ask...)
+	}
+	if ts.Writing != nil {
+		return rest
+	}
+	var since time.Time
+	for _, a := range ts.toWrite {
+		since = latest(since, a.since)
+	}
+	if n := len(writes); n > 0 {
+		since = latest(since, writes[n-1].logged)
+	}
+	for _, r := range tries {
+		if r.SpecHash == ts.SpecHash && r.Why == WhySpecSeemsWrong {
+			ts.calledWrong = append(ts.calledWrong, seat{r.Holder, r.Agent})
+		}
+	}
+	comes := now.Sub(since) < WriteWithin || slices.ContainsFunc(b.writers, func(s seat) bool { return !slices.Contains(ts.calledWrong, s) })
+	for _, a := range ts.toWrite {
+		if a.Turn = TurnWriter; !comes {
+			a.Turn, a.Fix = "", b.whoWrites(ts)
+		}
+		rest = append(rest, a)
+	}
+	return rest
+}
+
+// stuck says that another writer can't help a task, and what a person has to do
+// then: nothing while it only waits for another task to merge.
+func (b *board) stuck(ts *TaskStatus, tries, writes []Release, p problem) ([]Attention, bool) {
+	newest, drafted := b.newest[ts.Task]
+	// What the last writer said holds until there is another version.
+	if n := len(writes); n > 0 && (!drafted || writes[n-1].logged.After(bornAt(newest))) {
+		last := writes[n-1]
+		// Nobody changes what an item asks for, since somebody may work by it.
+		again := func(as string) string {
+			if ts.Wants == "" {
+				return "Publish a version of its tests that says what it should."
+			}
+			return fmt.Sprintf("Take it off the board with flyerbase desk close -problem %s -task %s, and add %s.", p.id, ts.Task, as)
+		}
+		switch {
+		case last.Why == WhyUnclear:
+			return []Attention{{Reason: NeedsAnswer, Detail: "Whoever was to write its tests can't tell what it asks for" + last.note(),
+				Fix: again("it again in clearer words")}}, true
+		case last.Why == WhyTooBig:
+			return []Attention{{Reason: NeedsSplit, Detail: "Whoever was to write its tests finds it too big for one task" + last.note(),
+				Fix: again("its parts one by one")}}, true
+		case last.Why == WhyNeedsOtherTask && last.withheld(lastMerged(maps.Values(b.tasks))):
+			if b.othersLeft(ts.Task) { // the next merge brings this one back
+				return nil, true
+			}
+			return []Attention{{Reason: NeedsOtherTask, Detail: "Whoever was to write its tests says that it needs another task first, and no other is left to merge" + last.note(),
+				Fix: "Add the task that it needs."}}, true
+		}
+	}
+	locked := b.lastLock(ts.Task)
+	n, most := 0, p.lockAfter+p.maxAttempts
+	for _, r := range writes {
+		if r.Reason != ReasonRevoked && r.logged.After(locked) {
+			n++
+		}
+	}
+	if n >= most {
+		so := ", and no version of them is locked"
+		if !locked.IsZero() {
+			so = " since a version of them was last locked"
+		}
+		return []Attention{{Reason: NeedsOverAttempts, Detail: fmt.Sprintf("Its tests went out to be written %d times%s.", n, so),
+			Fix: "Read what they and the cards on their versions say, then publish a version yourself, or take the task off the board and add it again in clearer words or in parts."}}, true
+	}
+	had, back := map[string]int{}, map[string]bool{}
+	for _, r := range tries {
+		if had[r.SpecHash]++; r.Why == WhySpecSeemsWrong || had[r.SpecHash] >= p.maxAttempts {
+			back[r.SpecHash] = true
+		}
+	}
+	return ts.toWrite, len(back) > maxReturns
+}
+
+// lastLock is when a version of a task's tests was last locked, by the log, or
+// the zero time.
+func (b *board) lastLock(task string) time.Time {
+	var at time.Time
+	for _, l := range b.locks {
+		if str(l.Data, "task") == task {
+			at = latest(at, bornAt(l))
+		}
+	}
+	return at
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// whoWrites says how to get an agent to write a task's tests.
+func (b *board) whoWrites(ts *TaskStatus) string {
+	who, what := "Have one of your agents write", "its tests"
+	if len(ts.calledWrong) > 0 {
+		who = "Have an agent write, other than the one that called them wrong,"
+	}
+	if _, again := b.newest[ts.Task]; again {
+		what = "another version of its tests"
+	}
+	return fmt.Sprintf("%s %s: desk_write_next hands it out.", who, what)
+}

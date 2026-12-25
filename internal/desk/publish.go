@@ -44,14 +44,21 @@ type Published struct {
 	// version was. Neither is set when it was the task's newest already.
 	NewTask bool `json:"newTask,omitempty"`
 	New     bool `json:"new,omitempty"`
+	// Released says that the caller had the task to write its tests, and that
+	// this ended their lease.
+	Released bool `json:"released,omitempty"`
 }
 
 // Publish puts one version of a task's spec on its problem, as c, whose
 // credentials as carries: the spec file, and the locked tests it names,
 // each under the source the spec gives it. The task is named as the spec
 // is, and is added if it is new. Publishing a task's newest version again
-// changes nothing, whoever published it.
-func (d *Desk) Publish(ctx context.Context, as Client, c Caller, problemID, body string, files map[string]string) (Published, error) {
+// changes nothing, whoever published it. A caller who had the task to write its
+// tests is through with it, and tokens is what those took, by their own count.
+func (d *Desk) Publish(ctx context.Context, as Client, c Caller, problemID, body string, files map[string]string, tokens int64) (Published, error) {
+	if err := checkTokens(tokens); err != nil {
+		return Published{}, err
+	}
 	l, err := problems.CheckVersion(body, files)
 	if err != nil {
 		return Published{}, err
@@ -64,20 +71,20 @@ func (d *Desk) Publish(ctx context.Context, as Client, c Caller, problemID, body
 		return Published{}, err
 	}
 	task := "tasks/" + l.Metadata.Name
-	out, err := d.publish(ctx, as, c, p, l, body, files)
+	out, err := d.publish(ctx, as, c, p, l, body, files, tokens)
 	if at, v := conflict(err); at == task {
 		// The task was added a moment ago, by someone else or by a call
 		// whose answer was lost, and the projection hadn't shown it yet.
 		if _, err := d.Data.GetAt(ctx, task, v); err != nil {
 			return Published{}, err
 		}
-		out, err = d.publish(ctx, as, c, p, l, body, files)
+		out, err = d.publish(ctx, as, c, p, l, body, files, tokens)
 	}
 	return out, err
 }
 
 // publish is Publish once the version holds together and c works on p.
-func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l problems.Loaded, body string, files map[string]string) (Published, error) {
+func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l problems.Loaded, body string, files map[string]string, tokens int64) (Published, error) {
 	name, problemID := l.Metadata.Name, p.id
 	out := Published{Problem: problemID, Task: name, Title: l.TaskTitle(), Spec: name + "-" + l.SHA256[:16], SpecHash: l.SHA256}
 	t, err := d.Data.Get(ctx, "tasks/"+name)
@@ -97,7 +104,7 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 		switch {
 		case newest != "":
 			out.Spec = newest
-			return out, nil
+			return d.written(ctx, c, out, tokens)
 		case before != "":
 			return Published{}, fmt.Errorf("%w: task %s had this very version before (%s), and a newer one took its place; change something in the spec, such as a comment, to publish it again", ErrReplaced, name, before)
 		case str(t.Data, "status") != "open":
@@ -109,11 +116,8 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 	if extra := l.NotTests(); p.lockAfter > 0 && len(extra) > 0 {
 		return Published{}, fmt.Errorf("%w: problem %s's rules lock Go tests and what is in a testdata directory, and nothing else, and this version also brings %s; put what its tests need in a _test.go file or under testdata/", ErrRulesDont, problemID, clip(strings.Join(extra, ", ")))
 	}
-	if p.lockAfter == 0 && len(p.lockers) > 0 && !slices.ContainsFunc(p.lockers, func(who string) bool { return who != c.Person }) {
-		return Published{}, fmt.Errorf("%w: you would be the spec's writer, and you are problem %s's only locker, and nobody locks a spec they wrote; publish it as one of the problem's house agents, or have its owner add a locker", ErrNobodyLocks, problemID)
-	}
-	if c.Agent != "" && c.Model == "" {
-		return Published{}, fmt.Errorf("%w: agent %s's token names no revision, so its spec couldn't say which model drafted it", ErrNotAllowed, c.Agent)
+	if err := p.drafts(c); err != nil {
+		return Published{}, err
 	}
 	if !known {
 		if err := d.addTask(ctx, as, c, out, l); err != nil {
@@ -121,9 +125,25 @@ func (d *Desk) publish(ctx context.Context, as Client, c Caller, p problem, l pr
 		}
 		out.NewTask = true
 	}
-	// After the version, or without it: the task is there by then.
+	// After the version and the end of the lease that it was written on, or
+	// without them: the task is there by then.
 	defer d.moved(problemID)
-	return d.addVersion(ctx, as, c, out, body, files)
+	if out, err = d.addVersion(ctx, as, c, out, body, files); err != nil {
+		return out, err
+	}
+	return d.written(ctx, c, out, tokens)
+}
+
+// drafts says why the problem has no use for tests from c, whatever is in them,
+// if it has none.
+func (p problem) drafts(c Caller) error {
+	if p.lockAfter == 0 && len(p.lockers) > 0 && !slices.ContainsFunc(p.lockers, func(who string) bool { return who != c.Person }) {
+		return fmt.Errorf("%w: you would be the spec's writer, and you are problem %s's only locker, and nobody locks a spec they wrote; publish it as one of the problem's house agents, or have its owner add a locker", ErrNobodyLocks, p.id)
+	}
+	if c.Agent != "" && c.Model == "" {
+		return fmt.Errorf("%w: agent %s's token names no revision, so its spec couldn't say which model drafted it", ErrNotAllowed, c.Agent)
+	}
+	return nil
 }
 
 // versions finds a task's spec version with the hash: newest is its id if
@@ -183,9 +203,10 @@ func (d *Desk) addVersion(ctx context.Context, as Client, c Caller, p Published,
 	}
 	path := "specs/" + p.Spec
 	res, err := as.Commit(ctx, dataapi.BatchWrite{Op: "create", Path: path, Data: data})
-	if at, _ := conflict(err); at == path {
+	if at, v := conflict(err); at == path {
 		// The same version, by someone else or by a call whose answer was lost.
-		return p, nil
+		_, err := d.Data.GetAt(ctx, path, v)
+		return p, err
 	}
 	if status(err) == 403 {
 		return Published{}, fmt.Errorf("%w: %s can't draft a spec for task %s: its problem's owner and members do, and their agents and the problem's house agents with the desk or problems:spec scope", ErrNotAllowed, c, p.Task)

@@ -21,10 +21,10 @@ instead of a person ([docs/problems.md](../../docs/problems.md#locks-without-a-p
 | `cards` | `Card` | The checker's lock card for one spec version: what the spec check found, the risk, the locked test files and the fakes a locker may accept, with the card's JSON and its hash | The checker only. Create-only |
 | `locks` | `Lock` | The yes to one exact spec version, by a person or by the problem's rules, naming the card it goes by and any fakes it accepts, with why | A locker who did not write the spec, or the desk where the owner set `lockAfterAttacks`. Create-only |
 | `holders` | `Holder` | Leases a person has claimed and released on a problem | The desk only |
-| `leases` | `Lease` | Who works a task now, on which spec, and what they're doing (id = the task's id) | The desk only |
-| `releases` | `Release` | A lease given back or expired, why, and for which spec | The desk only. Create-only |
+| `leases` | `Lease` | Who has a task now, to make its change by its locked spec or to write its tests, and what they're doing (id = the task's id) | The desk only |
+| `releases` | `Release` | A lease that ended: what it was for and on which spec, how it ended and why | The desk only. Create-only |
 | `summaries` | `Summary` | Where a problem stands, in a few sentences from one of its house agents, with which agent and when | The desk only, for an agent the problem names as a house agent. Create-only |
-| `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, and what each of its agents does, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task, and the desk when an agent starts or stops something |
+| `feeds` | `Feed` | Where each of a problem's tasks stands, who moved it there and when, who writes its tests, and what each of its agents does, in one document that screens listen to (id = the problem's id) | The desk and the checker, after they move a task, and the desk when an agent starts or stops something |
 | `branches` | `Branch` | What the branch holds that a problem's hand-ins collect on: its newest commit, the main branch's commit that it is built on, and the hand-ins on it, in order (id = the problem's id) | The checker only, which reads it from the repository, and deletes it once the branch is gone |
 | `presence` | `Presence` | What one of a problem's agents last did at the desk, until when it says that it will wait, and when it was last there | The desk only |
 | `handins` | `Handin` | An attempt: a patch checked against a spec hash | A member or an agent; the checker sets `verified` |
@@ -127,8 +127,8 @@ cannot be edited, because a changed spec is a new spec with no lock.
   lease's expiry and note: the holder, task and spec it holds stay.
 - **At most N attempts per locked spec** (the problem's `maxAttempts`, or
   5). The desk stops handing out a task whose locked spec has had that many
-  attempts, and the status feed says the task needs a person. Cedar can't
-  count releases either, so this limit is the desk's alone.
+  attempts, and gives it to an agent that writes another version of its tests
+  instead. Cedar can't count releases either, so this limit is the desk's alone.
 - **Only the owner sets the token budget.** A problem's `budget` is in the
   owner's hands alone, like its limits: no member, agent or house agent
   changes it, the owner's own agent included. Once the problem's attempts
