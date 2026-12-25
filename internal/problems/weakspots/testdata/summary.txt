@@ -11,9 +11,9 @@ passes them:
     items: always 2 entries (other tests: 0 to 1 entries)
     pieces: only ever 3 or 701 (other tests: 1)
     sum: only ever 5 or 1401 (other tests: 3)
-    i.Price, items[].Price: only ever 2 or 1 (other tests: 3)
+    i.Price, items[].Price: only ever 1 or 2 (other tests: 3)
     i.Name, items[].Name: always 8 characters long and only made of a-z (other tests: 3 long, also A-Z)
-    i.Count, items[].Count: only ever 2, 1 or 700
+    i.Count, items[].Count: only ever 1, 2 or 700
     i.Gift, items[].Gift: never set
 
 Of 19 small mistakes in and around the fix, no test notices when the code does one of these 6 instead:
