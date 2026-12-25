@@ -432,7 +432,8 @@ func TestCloseQuestion(t *testing.T) {
 }
 
 // Said again, because the answer of the first call was lost, it is the same
-// note, for as long as that is likely to be why.
+// note, for as long as that is likely to be why, and a question for as long as
+// it is open.
 func TestSayAgain(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
@@ -464,8 +465,7 @@ func TestSayAgain(t *testing.T) {
 				t.Errorf("%s, %s, once more: %v", c, what, err)
 			}
 		}
-		// An answer counts as said before, and a question that was answered is
-		// a new one.
+		// An answer counts as said before.
 		answer := Saying{Text: "Yes.", Answers: first.ID}
 		yes := w.says(Caller{Person: "olivia"}, "p1", answer)
 		if got, err := w.desk.Say(ctx, Caller{Person: "olivia"}, "p1", answer); err != nil || got.New || !sameJSON(got.Note, yes.Note) {
@@ -484,14 +484,32 @@ func TestSayAgain(t *testing.T) {
 				t.Errorf("the same words to %s: %+v, %v", to, got, err)
 			}
 		}
+		// Whoever asks once more gets what became of the question.
 		w.advance(time.Millisecond)
-		second, err := w.desk.Say(ctx, c, "p1", s)
-		if err != nil || !second.New {
-			t.Fatalf("%s asks again after the answer: %+v, %v", c, second, err)
+		if got, err := w.desk.Say(ctx, c, "p1", s); err != nil || got.New || got.ID != first.ID || !got.Answered.Equal(yes.At) {
+			t.Errorf("%s asks once more after the answer: %+v, %v", c, got, err)
 		}
 		w.advance(time.Hour)
-		if got, err := w.desk.Say(ctx, c, "p1", s); err != nil || !got.New {
-			t.Errorf("%s asks again an hour later: %+v, %v", c, got, err)
+		second, err := w.desk.Say(ctx, c, "p1", s)
+		if err != nil || !second.New {
+			t.Fatalf("%s asks again an hour later: %+v, %v", c, second, err)
+		}
+		w.advance(5 * time.Hour)
+		if got, err := w.desk.Say(ctx, c, "p1", s); err != nil || got.New || !sameJSON(got.Note, second.Note) {
+			t.Errorf("%s still waits for the answer: %+v, %v", c, got, err)
+		}
+		if _, err := w.desk.CloseQuestion(ctx, c, "p1", second.ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, closed := range []string{"hours after they asked it", "at once"} {
+			got, err := w.desk.Say(ctx, c, "p1", s)
+			if err != nil || !got.New {
+				t.Fatalf("%s asks what they had closed %s: %+v, %v", c, closed, got, err)
+			}
+			if _, err := w.desk.CloseQuestion(ctx, c, "p1", got.ID); err != nil {
+				t.Fatal(err)
+			}
+			w.advance(time.Millisecond)
 		}
 		w.advance(2 * time.Hour)
 		for _, n := range w.board().Notes {

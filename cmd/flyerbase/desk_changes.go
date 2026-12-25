@@ -32,7 +32,7 @@ func (d *deskCLI) changes(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTime)
 	defer cancel()
 	var out desk.Changes
-	if err := d.callDesk(ctx, path, *guest, desk.ToolChanges, desk.ProblemIn{Problem: *problem}, &out); err != nil {
+	if err := d.look(ctx, path, *guest, desk.ToolChanges, desk.ProblemIn{Problem: *problem}, &out); err != nil {
 		return err
 	}
 	if *asJSON {

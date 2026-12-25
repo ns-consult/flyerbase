@@ -97,13 +97,19 @@ func (s *Server) Tools(ctx context.Context) (map[string]*mcp.Tool, error) {
 // server restarted, or forgot the session). A tool that failed is a result
 // with IsError set, not an error.
 func (s *Server) Call(ctx context.Context, name string, args any) (*mcp.CallToolResult, error) {
+	return s.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+}
+
+// CallTool is Call, for a call that carries more than the tool's name and its
+// arguments, such as a _meta.
+func (s *Server) CallTool(ctx context.Context, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
 	var last error
 	for range 2 {
 		sess, err := s.session(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("mcp server %s: %w", s.Endpoint, err)
 		}
-		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		res, err := sess.CallTool(ctx, params)
 		if err == nil {
 			return res, nil
 		}

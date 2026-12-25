@@ -44,6 +44,9 @@ func (w *deskWorld) seat(args ...string) *seat {
 }
 
 func (s *seat) sleep(ctx context.Context, d time.Duration) error {
+	if ctx.Err() != nil {
+		return ctx.Err() // it was over before it began, so it is no rest
+	}
 	select {
 	case s.rests <- d:
 	case <-ctx.Done():

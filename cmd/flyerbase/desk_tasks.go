@@ -68,7 +68,7 @@ func (d *deskCLI) tasks(args []string) error {
 func (d *deskCLI) problemStatus(ctx context.Context, path, guest, problem string) (st desk.Status, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	err = d.callDesk(ctx, path, guest, desk.ToolStatus, desk.ProblemIn{Problem: problem}, &st)
+	err = d.look(ctx, path, guest, desk.ToolStatus, desk.ProblemIn{Problem: problem}, &st)
 	return st, err
 }
 

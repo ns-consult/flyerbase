@@ -59,7 +59,7 @@ func (d *deskCLI) beta(args []string) error {
 	}
 	j.Changes = func(ctx context.Context) (desk.Changes, error) {
 		var out desk.Changes
-		return out, d.callDesk(ctx, path, *guest, desk.ToolChanges, desk.ProblemIn{Problem: j.Problem}, &out)
+		return out, d.look(ctx, path, *guest, desk.ToolChanges, desk.ProblemIn{Problem: j.Problem}, &out)
 	}
 
 	did := []string{"### Problem " + j.Problem}

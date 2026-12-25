@@ -158,9 +158,21 @@ func TestFromRepositoryToLock(t *testing.T) {
 		t.Fatalf("Confirm: %+v, %v", c, err)
 	}
 
-	// Nothing else waits for the assistant, and the desk's no is a no.
+	// Nothing else waits for the assistant, and the desk's no is a no. What
+	// the owner writes to it, nobody has read then: its model never sees it.
+	owner := desk.Caller{Person: "olivia"}
+	st, err := d.Status(ctx, as(url, olivia), owner, "p1")
+	if err != nil || len(st.Agents) != 1 || st.Agents[0].Agent != assistant.Sub {
+		t.Fatalf("the problem's agents: %+v, %v", st.Agents, err)
+	}
+	if _, err := d.Say(ctx, owner, "p1", desk.Saying{Text: "Try a stub first.", To: st.Agents[0].ID}); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := a.Once(ctx); n != 0 || err != nil || len(model.asked) != 2 {
 		t.Errorf("Once with nothing left: %d, %v after %d calls", n, err, len(model.asked))
+	}
+	if st, err = d.Status(ctx, as(url, olivia), owner, "p1"); err != nil || len(st.Notes) != 1 || !st.Notes[0].Read.IsZero() {
+		t.Errorf("what the owner wrote to the assistant: %+v, %v", st.Notes, err)
 	}
 	if _, err := mcp.ReviewNext(ctx, "p1", nil); !errors.Is(err, desk.ErrNoReview) || err.Error() != "no spec waits for a lock assistant on problem p1" {
 		t.Errorf("ReviewNext: %v", err)

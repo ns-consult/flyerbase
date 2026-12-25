@@ -24,6 +24,7 @@ type liveFeed struct {
 	events   chan string
 	id       int
 	checking *desk.Checking // what it says the checker is on
+	notes    *desk.FeedNotes
 }
 
 func (w *deskWorld) liveFeed() *liveFeed {
@@ -64,7 +65,7 @@ func (f *liveFeed) connection() *http.Request {
 // says sends the feed as an event of kind snapshot or change.
 func (f *liveFeed) says(kind string, tasks map[string]desk.FeedTask) {
 	f.t.Helper()
-	doc := map[string]any{"path": "feeds/followed", "version": f.id + 1, "data": desk.Feed{Problem: "followed", Tasks: tasks, Checking: f.checking}}
+	doc := map[string]any{"path": "feeds/followed", "version": f.id + 1, "data": desk.Feed{Problem: "followed", Tasks: tasks, Checking: f.checking, Notes: f.notes}}
 	if kind == "snapshot" {
 		doc = map[string]any{"documents": []any{doc}}
 	} else {

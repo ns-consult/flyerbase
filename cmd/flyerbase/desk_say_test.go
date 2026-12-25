@@ -53,7 +53,7 @@ func TestDeskSay(t *testing.T) {
 		out   string
 	}{
 		{"a question", []string{"-text", "Which error?", "-task", "t1", "-question"}, agent, false, desk.SayIn{Text: "Which error?", Task: "t1", Question: true},
-			"Asked on the board of problem talked\uFFFD, as note n-7\uFFFD. Once somebody has answered it, this shows the answer:\n  flyerbase desk tasks -problem talked\uFFFD -config '" + w.config + "'\n"},
+			"Asked on the board of problem talked\uFFFD, as note n-7\uFFFD. The answer comes by itself with something that you ask the desk about this problem later on. Until then, go on with what doesn't depend on it.\n"},
 		{"a note", []string{"-text", "I start with t1."}, agent, false, desk.SayIn{Text: "I start with t1."},
 			"It is on the board of problem talked\uFFFD now, as note n-7\uFFFD.\n"},
 		{"the same again", []string{"-text", "again", "-question"}, agent, false, desk.SayIn{Text: "again", Question: true},

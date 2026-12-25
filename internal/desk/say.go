@@ -150,7 +150,7 @@ func CheckNote(text string) (string, error) {
 // the person whom it works for, another agent of either, and the problem's
 // house agents. An agent doesn't answer itself. The same words again within an
 // hour, about the same, are the same note, so a call whose answer was lost can
-// be repeated.
+// be repeated, and a question stays the same one for as long as it is open.
 func (d *Desk) Say(ctx context.Context, c Caller, problemID string, s Saying) (Said, error) {
 	text, err := CheckNote(s.Text)
 	if err != nil {
@@ -227,7 +227,12 @@ func (d *Desk) say(ctx context.Context, p problem, n Note, asked *dataapi.Doc) (
 		}
 		writes := []dataapi.BatchWrite{{Op: "create", Path: path, Data: data}}
 		if asked != nil {
-			writes = append(writes, answered(*asked, n.At, ""))
+			w := answered(*asked, n.At, "")
+			if n.Agent != "" && noteOf(*asked).To == presenceID(p.id, n.Holder, n.Agent) && noteOf(*asked).Read.IsZero() {
+				// Whoever was asked has read it, wherever that was.
+				w.Data["readAt"], w.UpdateMask = stamp(n.At), append(w.UpdateMask, "readAt")
+			}
+			writes = append(writes, w)
 		}
 		res, err := d.Data.Commit(ctx, writes...)
 		of, v := conflict(err)
@@ -350,9 +355,9 @@ func (d *Desk) mayWriteTo(ctx context.Context, p problem, c Caller, id string) e
 	return nil
 }
 
-// saidBefore is the note that says what n does, if c wrote that a moment ago,
-// and otherwise why the desk takes no more from c for now, if it doesn't. Only
-// an agent has a limit.
+// saidBefore is the note that says what n does, if c wrote that a moment ago or
+// asked it and waits for the answer, and otherwise why the desk takes no more
+// from c for now, if it doesn't. Only an agent has a limit.
 func (d *Desk) saidBefore(ctx context.Context, p problem, c Caller, n Note) (*Note, error) {
 	docs, err := d.Data.Query(ctx, query.Query{Collection: "notes", Where: []query.Filter{{Field: "problem", Op: query.OpEq, Value: p.id},
 		{Field: "holder", Op: query.OpEq, Value: c.holder()}, {Field: "createdAt", Op: query.OpGt, Value: stamp(n.At.Add(-time.Hour))}},
@@ -360,40 +365,37 @@ func (d *Desk) saidBefore(ctx context.Context, p problem, c Caller, n Note) (*No
 	if err != nil {
 		return nil, err
 	}
-	var mine []Note
+	var mine, open []Note
 	for _, doc := range docs {
 		if m := noteOf(doc); m.by(c) {
 			mine = append(mine, m)
 		}
 	}
-	for _, m := range mine {
-		if m.Text == n.Text && m.Task == n.Task && m.Question == n.Question && m.Answers == n.Answers && m.To == n.To && (m.open() || !m.Question) {
+	if n.Question {
+		all, err := d.openQuestions(ctx, p.id)
+		if err != nil {
+			return nil, err
+		}
+		for _, q := range all {
+			if q.by(c) {
+				open = append(open, q)
+			}
+		}
+	}
+	for _, m := range slices.Concat(mine, open) {
+		if m.Text == n.Text && m.Task == n.Task && m.Question == n.Question && m.Answers == n.Answers && m.To == n.To && m.ClosedBy == "" {
 			return &m, nil
 		}
 	}
-	if c.Agent == "" {
+	switch {
+	case c.Agent == "":
 		return nil, nil
-	}
-	if len(mine) >= maxSaid {
+	case len(mine) >= maxSaid:
 		first := mine[len(mine)-1].At
 		return nil, fmt.Errorf("%w: you have written %d on problem %s within an hour, and the desk takes no more from one agent. It takes another at %s: put into that one what you have to say",
 			ErrTooMany, len(mine), p.id, stamp(first.Add(time.Hour).Truncate(time.Second).Add(time.Second)))
-	}
-	if !n.Question {
-		return nil, nil
-	}
-	open, err := d.openQuestions(ctx, p.id)
-	if err != nil {
-		return nil, err
-	}
-	asked := 0
-	for _, q := range open {
-		if q.by(c) {
-			asked++
-		}
-	}
-	if asked >= maxAsked {
-		return nil, fmt.Errorf("%w: %d of your questions on problem %s are open, and the desk takes no more from one agent. Close one that you need no answer to any more", ErrTooMany, asked, p.id)
+	case len(open) >= maxAsked:
+		return nil, fmt.Errorf("%w: %d of your questions on problem %s are open, and the desk takes no more from one agent. Close one that you need no answer to any more", ErrTooMany, len(open), p.id)
 	}
 	return nil, nil
 }

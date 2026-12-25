@@ -68,7 +68,7 @@ func (d *deskCLI) locks(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var q desk.Queue
-	if err := d.callDesk(ctx, path, *guest, desk.ToolLocks, desk.ProblemIn{Problem: *problem}, &q); err != nil {
+	if err := d.look(ctx, path, *guest, desk.ToolLocks, desk.ProblemIn{Problem: *problem}, &q); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -251,7 +251,7 @@ func (d *deskCLI) card(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	var v desk.CardView
-	if err := d.callDesk(ctx, path, *guest, desk.ToolCard, desk.CardIn{Card: *id}, &v); err != nil {
+	if err := d.look(ctx, path, *guest, desk.ToolCard, desk.CardIn{Card: *id}, &v); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -706,10 +706,12 @@ func personOf(token string) (string, error) {
 	return cl.Sub, nil
 }
 
-// callAs calls a desk tool with a person's own token, for this call alone.
+// callAs calls a desk tool with a person's own token, or a house agent's, for
+// this call alone. People read what was said on the board itself, and a house
+// agent's call comes from a job that nobody watches.
 func (d *deskCLI) callAs(ctx context.Context, endpoint, token, tool string, in, out any) error {
 	bt := &bearerTransport{token: token, base: d.transport}
-	err := d.callOnce(ctx, endpoint, bt, tool, in, out)
+	err := d.callOnce(ctx, endpoint, bt, &toolCall{tool: tool, in: in, out: out, unattended: true})
 	switch {
 	case bt.unauthorized.Load():
 		return fmt.Errorf("the desk refused your token, which may have lapsed: get a fresh one and try again (%w)", err)
