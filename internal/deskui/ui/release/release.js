@@ -126,6 +126,7 @@ function changeCard(c) {
       el("span", { class: "muted", text: [`by ${maker(c.by)}`, c.by.model, c.passedAt ? "passed " + ago(c.passedAt) : ""].filter(Boolean).join(" · ") })),
       el("div", { class: "chips" }, c.area ? el("span", { class: "chip", text: c.area }) : null,
         !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
+    takenBackBox(c),
     approvedBox(c),
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
     wantsNote(c),

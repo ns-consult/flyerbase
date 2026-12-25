@@ -2860,7 +2860,9 @@ anyone. The pages link to it where the desk has that tool.
   pick one picks those it can't go without. What came in on a change since it was
   picked, such as an objection, drops it from the pick, and the page says so. An
   approved change says who approved it, what it still waits for and why it can't go out
-  (`held`), and has a button to take the approval back.
+  (`held`), and has a button to take the approval back. One that the main branch had in
+  a release that was taken back says so first (`takenBack`), with the reason if there
+  is one, and waits for a new approval.
 - **A card for each change** says what it does and what it makes true, in the words
   of its spec, who made it, whether it is on the problem's branch, and which
   other changes it can't go out without.
