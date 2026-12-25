@@ -98,7 +98,8 @@ main.wide { max-width: 1240px; }
 .s-waiting-for-lock { background: #eaecf0; }
 .s-closed { background: #98a2b3; }
 .s-attention { background: var(--bad); }
-.s-to-draft { background: #fef0c7; }
+.s-to-write { background: #fef0c7; }
+.s-writing { background: #0e9384; }
 .split2 { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
 @media (max-width: 980px) { .split2 { grid-template-columns: 1fr; } }
 .areas { display: flex; flex-direction: column; gap: 16px; }
@@ -106,7 +107,7 @@ main.wide { max-width: 1240px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .tile { font: inherit; font-size: 12px; font-weight: 600; line-height: 1.25; text-align: left; border-radius: 8px; padding: 8px 10px; min-height: 58px; cursor: pointer; border: 1px solid transparent; color: #fff; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; transition: background-color .6s, color .6s, box-shadow .2s; }
 .tile .who2 { font-weight: 500; font-size: 11px; opacity: .9; overflow-wrap: anywhere; }
-.tile.s-open, .tile.s-waiting-for-lock, .tile.s-to-draft { color: var(--ink); }
+.tile.s-open, .tile.s-waiting-for-lock, .tile.s-to-write { color: var(--ink); }
 .tile.s-closed { color: #fff; }
 .tile.on { box-shadow: 0 0 0 3px #1d2330; }
 .tile.s-leased { animation: glow 1.4s ease-out infinite; }
