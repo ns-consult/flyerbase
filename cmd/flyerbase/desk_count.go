@@ -91,41 +91,29 @@ func (d *deskCLI) session() (claudecode.Session, bool) {
 }
 
 // got notes that the agent has a piece of work from now on, and when its lease on that
-// began, if there is one. If it goes on with the same, as after a restart, nothing starts
-// anew.
+// began, if there is one.
 func (d *deskCLI) got(config, work string, lease time.Time) {
-	s, ok := d.session()
-	if !ok {
-		return
+	if s, ok := d.session(); ok {
+		d.note(config, work, lease, s.ID)
 	}
+}
+
+// note puts a piece of work on the list of this machine, with the sessions that the agent
+// is at it in, as far as they are known. If it goes on with the same, as after a restart,
+// nothing starts anew.
+func (d *deskCLI) note(config, work string, lease time.Time, sessions ...string) {
 	w := loadAtWork(config)
 	p, had := w.Work[work]
 	if !had || !p.Lease.Equal(lease) || lease.IsZero() && d.now().Sub(p.Since) > sameWork {
 		p = piece{Since: d.now(), Lease: lease}
 	}
-	if !slices.Contains(p.Sessions, s.ID) {
-		p.Sessions = append(p.Sessions, s.ID)
+	for _, s := range sessions {
+		if !slices.Contains(p.Sessions, s) {
+			p.Sessions = append(p.Sessions, s)
+		}
 	}
 	w.Work[work] = p
 	w.save(config)
-}
-
-// gotWork notes whichever kind of work the desk gave.
-func (d *deskCLI) gotWork(config string, o desk.WorkOut) {
-	switch {
-	case o.Judge != nil:
-		d.got(config, onObjection(o.Judge.Objection.Spec), time.Time{})
-	case o.Attack != nil:
-		d.got(config, onAttack(o.Attack.Review.Spec), time.Time{})
-	case o.Split != nil:
-		d.got(config, onSplit(o.Split.Item.Split), time.Time{})
-	case o.Read != nil:
-		d.got(config, onChange(o.Read.Change.Handin), time.Time{})
-	case o.Change != nil:
-		d.got(config, onTask(o.Change.Lease.Task), o.Change.Lease.ClaimedAt)
-	case o.Tests != nil:
-		d.got(config, onTask(o.Tests.Lease.Task), o.Tests.Lease.ClaimedAt)
-	}
 }
 
 // took is how many tokens a piece of work has taken the agent so far: what it says, or else

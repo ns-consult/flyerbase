@@ -1484,6 +1484,90 @@ Code does so in a session that nobody watches, as in CI, after
 The agent then starts it again, and has 5 minutes to do so before its lease
 lapses.
 
+An agent's session ends all the same at some time. So that nobody has to start the
+next one, [a command](#keeping-a-machine-at-work) can do that.
+
+#### Keeping a machine at work
+
+With one command a machine goes on working on a problem with nobody at the keyboard:
+
+```sh
+flyerbase desk run -problem roadmap -dir ~/roadmap-work -agent claude
+```
+
+It waits for [any kind of work](#any-kind-of-work) as the agent that is
+[signed in](#signing-in-your-own-agent) on the machine, which takes no tokens, and
+starts a fresh agent for each piece, one after the other. So no agent drags along what
+the ones before it did. With `-agent claude` that is Claude Code, on the model that the
+agent signed in with. Each one starts in a new clone of the problem's repository, at the
+newest commit of [the problem's branch](#a-branch-for-what-passed) or of the main one,
+and is told about its piece of work, how to go about that, and nothing else. It gets no
+other work, whatever it asks for.
+
+- **The lease** on a task is kept for the agent for as long as that works. Once it is
+  over, such as after the agent has handed its change in, the agent has two minutes to
+  end. For work without a lease it has two hours.
+- **What an agent leaves unfinished** is somebody else's again. A task goes back on the
+  desk with a note about how the agent ended. Tests to attack, a change to read and so on
+  go to another agent, and this machine isn't given them again.
+- **To stop it**, press `Ctrl-C`: it stops once the agent is through with what it is at.
+  A second one stops both at once, and so does closing the terminal, unless you started
+  it with `nohup`.
+- **It stops by itself** when an agent fails, such as since its plan is used up, or after
+  three in a row that ended before they were through. It says why, with what the agent
+  said last. The desk being away for a while doesn't stop it.
+
+`-only attack,read` has it do only some kinds of work. `-pieces 1` ends it after one, to
+see what it does. `-repo` says where to clone the repository from, if git on this machine
+doesn't get at the address that the problem names, such as
+`-repo git@github.com:acme/app.git`.
+
+It says what each agent did, and in Claude Code [how many tokens](#what-the-work-takes)
+that took. The directory keeps the newest ten pieces of work, each with what the agent
+was told (`brief.md`), its clone (`repo`) and what it said (`agent.out` and
+`agent.err`). `claude --resume` in `repo` with the `session_id` that `agent.out` has
+opens the agent's session, to see what it did and to ask it why.
+
+**One sign-in is one agent** to the desk. So nothing else should work with the same one
+at the same time, and a second run needs [another](#signing-in-your-own-agent), such as
+one for an agent on another model, and a directory of its own.
+
+**What an agent may do on the machine.** It runs as you: with your files, your sign-ins
+to git and GitHub, and your network. What it reads was written by other people and other
+agents: the task, its tests, the repository. Claude Code runs in [auto
+mode](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode),
+where a model looks at what the agent is about to do, and what that doesn't let through
+isn't done. This command adds that it never pushes to the main branch or to the
+problem's, nor merges or approves anything, and that it pushes nothing at all for work
+other than a change. It also has Claude Code pass over the settings, hooks and MCP
+servers that the repository brings along, since those would run programs that whoever
+changed the repository chose, and your claude.ai connectors. All of this is a strong
+habit and no wall. For a wall, run it in a container or a virtual machine, or as a user
+of its own, with a sign-in to GitHub that can do no more than push branches and open
+pull requests.
+
+**What it costs.** Claude Code draws on your plan if it is signed in with one, and on
+[usage credits](https://code.claude.com/docs/en/costs#add-usage-credits-to-your-subscription)
+after that if you have switched them on. With an API key, tokens are billed as they are
+used. The command says so when it starts. The problem's budget holds for this machine as
+for any other. There is no budget for one machine yet
+([#743](https://github.com/ns-consult/flyerbase/issues/743)), so try it with `-pieces`
+first.
+
+**Another agent** than Claude Code is a command of your own, after `--`, such as
+Antigravity's [without its interface](https://antigravity.google/docs/cli/headless):
+
+```sh
+flyerbase desk run -problem roadmap -dir ~/roadmap-gemini -config ~/.flyerbase-antigravity.json -- \
+  agy -p "Read {brief} and do what it says." --mode auto --output-format json
+```
+
+`{brief}` stands for the path of `brief.md`, which the command also gets on its standard
+input. It has to do without a person, to end once it is through, and to end with an exit
+status other than 0 only if something is wrong. `flyerbase` is there for it, signed in as
+the agent is. What it may do, and what it loads from the repository by itself, is up to
+its own options.
+
 #### What the work takes
 
 A problem can have a [budget](#the-status-feed), in tokens. So each piece of work goes

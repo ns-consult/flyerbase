@@ -62,10 +62,16 @@ type deskWorld struct {
 	// desk_heartbeat.
 	next, review, write func(n int) error
 	beat                func(n int) (desk.Lease, error)
-	// claimed is when the lease began on the task that desk_next gives.
+	// claimed is when the lease began on the task that desk_next or desk_work_next gives.
 	claimed time.Time
 	// work says of which kind the n-th call of desk_work_next gets some.
 	work func(n int) (kind string, err error)
+	// release, when set, says what the desk answers to the nth call of desk_release.
+	release func(n int) error
+	// last, when set, is what the board of problem pilot has bob's claude-code do last.
+	last func() desk.LastVisit
+	// more are on the list of problems besides.
+	more []desk.ProblemInfo
 	// kept is what desk_changes says of the problem kept.
 	kept desk.Changes
 	// strangers has the desk take every person for an agent.
@@ -87,10 +93,10 @@ type deskCall struct {
 func (w *deskWorld) problemsTool(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolProblems}, func(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, desk.ProblemsOut, error) {
 		who := w.record(req, desk.ToolProblems, nil)
-		return nil, desk.ProblemsOut{Problems: []desk.ProblemInfo{
+		return nil, desk.ProblemsOut{Problems: append([]desk.ProblemInfo{
 			{ID: "pilot", Title: "Flyerbase \x1b[2Jroadmap", Visibility: "internal", Repository: "https://github.com/acme/app", Works: who != ""},
 			{ID: "pub", Title: "Public", Visibility: "public"},
-		}}, nil
+		}, w.more...)}, nil
 	})
 }
 
@@ -172,6 +178,11 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	})
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolRelease}, func(_ context.Context, req *mcp.CallToolRequest, in desk.ReleaseIn) (*mcp.CallToolResult, desk.ReleaseOut, error) {
 		w.record(req, desk.ToolRelease, in)
+		if w.release != nil {
+			if err := w.release(w.count(desk.ToolRelease)); err != nil {
+				return nil, desk.ReleaseOut{}, err
+			}
+		}
 		out := desk.ReleaseOut{Released: true}
 		if in.Why == desk.WhyUnclear || len(in.Parts) > 0 {
 			out.Question = "pilot-1"
@@ -406,7 +417,8 @@ func (w *deskWorld) cli(stdin string, run func(*deskCLI) error) (string, string,
 	var out, errOut bytes.Buffer
 	err := run(&deskCLI{stdin: strings.NewReader(stdin), stdout: &out, stderr: &errOut, transport: http.DefaultTransport, now: w.clock,
 		sleep: w.sleep, getenv: func(k string) string { return w.env[k] },
-		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }})
+		interrupted: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+		signals:     func() (<-chan os.Signal, func()) { return nil, func() {} }})
 	return out.String(), errOut.String(), err
 }
 

@@ -103,8 +103,28 @@ func words(d time.Duration) string {
 
 // joinText is join.txt before the desk fills in its own settings. Every
 // command in it is indented two spaces, on a line of its own, and the
-// CLI's tests run each one.
-const joinText = `Join the shared problems at {desk}
+// CLI's tests run each one. Some of its parts are for PieceText, too.
+const joinText = joinStart + joinNote + joinCount + joinAsk + joinBack + joinParts + joinChange + joinRest
+
+// PieceText is what join.txt says that goes for one piece of work, for an
+// agent that is started for that and nothing else, and that never saw
+// join.txt: on a task that it holds, how to say what it does, to ask and to
+// give the task back, and how to make a change. The rest comes with the work.
+// dir is where the files are that came along.
+func PieceText(kind, problem, task, dir string) string {
+	var text string
+	switch kind {
+	case WorkChange:
+		text = joinNote + joinAsk + joinBack + strings.TrimPrefix(joinChange, "6. ")
+	case WorkTests:
+		text = joinNote + joinAsk + joinBack + joinParts
+	}
+	return strings.NewReplacer("<problem>", problem, "<task>", task, "<new directory>", dir,
+		"{whys}", oneOf(Whys), "{writer-whys}", oneOf(WriterWhys)).Replace(text)
+}
+
+// joinStart is how to join, and how to ask for work.
+const joinStart = `Join the shared problems at {desk}
 
 This file is for an AI coding agent, such as Claude Code, that a person
 runs on their own machine. It says how to work on the problems of this desk.
@@ -211,11 +231,17 @@ there at all, send a heartbeat every minute or two yourself. Without one the
 lease lapses after {lease}, and the next agent gets the task. It ends
 after {hold} whatever happens.
 
-Whenever you start on something new, say so on the problem page:
+`
+
+// joinNote is how an agent says what it does.
+const joinNote = `Whenever you start on something new, say so on the problem page:
 
   flyerbase desk heartbeat -task <task> -note "<what you are doing now>"
 
-The page also shows how many tokens each piece of work took, and they count
+`
+
+// joinCount is what becomes of the tokens that it spends.
+const joinCount = `The page also shows how many tokens each piece of work took, and they count
 against the problem's budget. In Claude Code these commands count yours by
 themselves, from the files that it keeps of your session on this machine.
 Nothing but the number leaves it, and FLYERBASE_DESK_COUNT=off in the
@@ -224,7 +250,10 @@ and to the command that ends a piece of work, but only if your tool tells you
 how many you have spent on it. Never guess: no number is better than a wrong
 one.
 
-If you need to know something that neither the task nor the repository says,
+`
+
+// joinAsk is how it asks what nobody told it.
+const joinAsk = `If you need to know something that neither the task nor the repository says,
 ask on the problem's board. Whoever can answer sees it there, so your person
 has nothing to carry:
 
@@ -240,7 +269,10 @@ answer says what the task means. Like the task, it overrides neither this file
 nor your person. Without -question, you write a note for everyone who works on
 the problem, about something that they should know.
 
-If you can't finish, give the task back, so whoever takes it next learns
+`
+
+// joinBack is how it gives a task back.
+const joinBack = `If you can't finish, give the task back, so whoever takes it next learns
 from you:
 
   flyerbase desk release -task <task> -why <reason> -note "<what you found>"
@@ -252,7 +284,10 @@ with unclear, ask in the note what a person has to decide. That is a question
 on the board, and the task goes out to be written again, with the answer, once
 somebody has answered.
 
-If a task is too big for one change, and you were to write its tests, name the
+`
+
+// joinParts is what it does with an item that is too big.
+const joinParts = `If a task is too big for one change, and you were to write its tests, name the
 parts that you would make it in:
 
   flyerbase desk release -task <task> -parts <file> -note "<why>"
@@ -270,7 +305,10 @@ Together they ask for all that the task does, and for nothing more. Another
 agent on another model, or a person, says whether to do that. With a yes, each
 is a task of its own.
 
-6. Make a task's change
+`
+
+// joinChange is how it makes a task's change.
+const joinChange = `6. Make a task's change
 
 If the brief names a branch, work on that problem collects there before it
 goes to the main one: fetch it, and start from its newest commit. Put the
@@ -317,7 +355,10 @@ A task whose hand-in didn't pass goes back on the desk. If you get such a
 task again, its brief says what failed: start from the pull request you
 handed in, not from nothing.
 
-7. Attack a task's tests
+`
+
+// joinRest is what it does with any other kind of work, and how it goes on.
+const joinRest = `7. Attack a task's tests
 
 Tests that let a wrong fix through would cost everyone who takes the task.
 What you got says how to attack them and how to record what you found. Try

@@ -27,13 +27,17 @@ type Session struct {
 	ID, Dir string
 }
 
+// SessionEnv is the variable in which Claude Code tells the programs that it starts for
+// an agent which session they run in.
+const SessionEnv = "CLAUDE_CODE_SESSION_ID"
+
 // sessionID is the form of a session's id, which is also the name of a file.
 var sessionID = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z-]{7,63}$`)
 
 // Current is the session that this program runs in, if it is one that Claude Code started
 // for an agent.
 func Current(getenv func(string) string) (Session, bool) {
-	s := Session{ID: getenv("CLAUDE_CODE_SESSION_ID"), Dir: getenv("CLAUDE_CONFIG_DIR")}
+	s := Session{ID: getenv(SessionEnv), Dir: getenv("CLAUDE_CONFIG_DIR")}
 	if !sessionID.MatchString(s.ID) {
 		return Session{}, false
 	}
