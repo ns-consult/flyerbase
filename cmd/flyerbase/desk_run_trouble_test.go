@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -189,7 +190,7 @@ func TestDeskRunTrialHangs(t *testing.T) {
 	// Somebody may wait to see whether it works at all when they start it. Then an agent may
 	// need its time.
 	w.last = func() desk.LastVisit { return desk.LastVisit{Did: desk.DidHandIn, Task: "t1"} }
-	m = w.runs("-pieces", "1", "--", w.script("case $PWD in *-trial*/repo) "+untilItGoes+"flyerbase desk run-ready; exit ;; esac"))
+	m = w.runs("-pieces", "1", "--", w.script("trap 'exit 130' INT\ncase $PWD in *-trial*/repo) "+untilItGoes+"flyerbase desk run-ready; exit ;; esac"))
 	for range 3 { // that it clones, what it is at work on, and that it tries an agent
 		m.says()
 	}
@@ -694,7 +695,7 @@ func TestStopsOrphan(t *testing.T) {
 	}
 	const works = "(while :; do echo >> alive; sleep 0.02; done) &\nwhile [ ! -e alive ]; do sleep 0.02; done\ntouch began\nwhile :; do sleep 0.02; done"
 	has := func(at, name string) bool { _, err := os.Stat(filepath.Join(at, name)); return err == nil }
-	grows := func(at string) bool {
+	grows := func(at string, within time.Duration) bool {
 		size := func() int {
 			b, err := os.ReadFile(filepath.Join(at, "alive"))
 			if err != nil {
@@ -703,19 +704,38 @@ func TestStopsOrphan(t *testing.T) {
 			return len(b)
 		}
 		was := size()
-		time.Sleep(150 * time.Millisecond)
-		return size() != was
+		for since := time.Now(); time.Since(since) < within; time.Sleep(20 * time.Millisecond) {
+			if size() != was {
+				return true
+			}
+		}
+		return false
 	}
 	for name, c := range map[string]struct {
 		traps string
-		asked []string // which files it leaves then
+		late  []string // which file it left when its time is over, once and again
+		asked []string // which ones it leaves in all
 	}{
-		"at once":         {"trap 'touch int; exit' INT\ntrap 'touch term; exit' TERM\n", []string{"int"}},
-		"asked twice":     {"trap 'touch int' INT\ntrap 'touch term; exit' TERM\n", []string{"int", "term"}},
-		"never by itself": {"trap 'touch int' INT\ntrap 'touch term' TERM\n", []string{"int", "term"}},
+		"at once":         {"trap 'touch int; exit' INT\ntrap 'touch term; exit' TERM\n", nil, []string{"int"}},
+		"asked twice":     {"trap 'touch int' INT\ntrap 'touch term; exit' TERM\n", []string{"int"}, []string{"int", "term"}},
+		"never by itself": {"trap 'touch int' INT\ntrap 'touch term' TERM\n", []string{"int", "term"}, []string{"int", "term"}},
 	} {
 		at, id, ended := starts(c.traps + works)
-		if err := stopsOrphan(strings.NewReader("12345678\n0\n"+strconv.Itoa(id)+"\n"), time.Second); err != nil {
+		late := c.late
+		if err := stopsOrphan(strings.NewReader("12345678\n0\n"+strconv.Itoa(id)+"\n"), func(ctx context.Context, d time.Duration) error {
+			if d != 10*time.Second {
+				t.Errorf("%s: it has %s to end", name, d)
+			}
+			if len(late) == 0 { // it does end
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			for since := time.Now(); !has(at, late[0]) && time.Since(since) < 20*time.Second; {
+				time.Sleep(time.Millisecond)
+			}
+			late = late[1:]
+			return nil
+		}); err != nil {
 			t.Error(err)
 		}
 		select {
@@ -726,19 +746,19 @@ func TestStopsOrphan(t *testing.T) {
 		if has(at, "int") != slices.Contains(c.asked, "int") || has(at, "term") != slices.Contains(c.asked, "term") {
 			t.Errorf("%s: it was asked int %t, term %t, want %q", name, has(at, "int"), has(at, "term"), c.asked)
 		}
-		if grows(at) {
+		if grows(at, 150*time.Millisecond) {
 			t.Errorf("%s: what it started goes on", name)
 		}
 	}
 
 	at, id, _ := starts(works)
-	if err := stopsOrphan(strings.NewReader(strconv.Itoa(id)+"\n0\n"), time.Second); err != nil {
+	if err := stopsOrphan(strings.NewReader(strconv.Itoa(id)+"\n0\n"), sleepFor); err != nil {
 		t.Error(err)
 	}
-	if !grows(at) {
+	if !grows(at, 20*time.Second) {
 		t.Error("it stopped one that had ended already")
 	}
-	if err := stopsOrphan(strings.NewReader("x\n"), time.Second); err == nil {
+	if err := stopsOrphan(strings.NewReader("x\n"), sleepFor); err == nil {
 		t.Error("it takes x for an agent")
 	}
 }

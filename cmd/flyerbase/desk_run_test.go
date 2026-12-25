@@ -216,6 +216,10 @@ func (w *deskWorld) machine(dir string) *machine {
 // starts starts flyerbase desk run in the machine's directory, unless the arguments name
 // another one, and has it wait like this.
 func (m *machine) starts(sleep func(context.Context, time.Duration) error, args ...string) {
+	m.t.Helper()
+	if _, err := program(); err != nil { // now, since on a busy machine it can take a minute to build
+		m.t.Fatal(err)
+	}
 	d := &deskCLI{stdin: strings.NewReader(""), stdout: &lineWriter{to: m.lines}, stderr: &m.log, transport: http.DefaultTransport, now: m.w.clock, sleep: sleep,
 		getenv:  func(k string) string { return m.w.env[k] },
 		signals: func() (<-chan os.Signal, func()) { return m.signals, func() {} }, awake: m.w.awake, self: program}

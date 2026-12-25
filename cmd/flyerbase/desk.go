@@ -505,7 +505,7 @@ func (d *deskCLI) run(args []string) error {
 	case "run":
 		return d.keepWorking(rest)
 	case guardCommand: // which only run itself starts
-		return stopsOrphan(d.stdin, stopWait)
+		return stopsOrphan(d.stdin, d.sleep)
 	case readyCommand: // which only an agent of run's runs
 		return d.isReady()
 	case "summary":
