@@ -12,7 +12,7 @@ const titleOf = (task) => { const c = got.changes.find((x) => x.task === task); 
 const mapHref = (task) => "../problems/?" + new URLSearchParams({ problem, task });
 
 function maker(by) {
-  const kin = got.changes.some((c) => c.by.agent && c.by.agent !== by.agent && agentName(c.by.agent) === agentName(by.agent));
+  const kin = got.changes.flatMap((c) => [c.by, ...(c.readings || [])]).some((o) => o.agent && o.agent !== by.agent && agentName(o.agent) === agentName(by.agent));
   return by.agent ? agentName(by.agent, kin) : by.holder.startsWith("agent:") ? by.holder.slice(6) : personName(by.holder);
 }
 
@@ -59,6 +59,15 @@ function demoBox(c) {
   return n ? el("p", { class: "muted", text: `It has no before and after to look at. ${n === 1 ? "Its locked test" : `Its ${n} locked tests`} failed before the change and ${n === 1 ? "passes" : "pass"} with it.` }) : null;
 }
 
+// readingsBox is what other agents said when they read a change, objections
+// first. Nothing waits for one, so a change can be here before anybody read it.
+const objected = (c) => (c.readings || []).some((r) => r.objects);
+function readingsBox(c) {
+  const all = c.readings || [];
+  if (!all.length) return got.getsRead ? el("p", { class: "muted", text: "No other agent has read it yet." }) : null;
+  return [...all.filter((r) => r.objects), ...all.filter((r) => !r.objects)].map((r) => readingRow(r, maker(r)));
+}
+
 function changeCard(c) {
   const needs = c.needs || [], open = unfolded.has(c.task), look = (c.readFirst || []).length + (c.gap ? 1 : 0);
   return el("section", { class: "card change" },
@@ -68,6 +77,7 @@ function changeCard(c) {
         !got.branch ? null : c.onBranch ? el("span", { class: "chip ok", text: "on " + got.branch }) : el("span", { class: "chip warn", text: `on its way to ${got.branch}` }))),
     c.says || c.objective ? el("p", { text: c.says || c.objective }) : null,
     wantsNote(c),
+    readingsBox(c),
     demoBox(c),
     (c.doneWhen || []).length ? el("div", {}, el("b", { text: "What it makes true" }), el("ul", {}, c.doneWhen.map((d) => el("li", { text: d })))) : null,
     needs.length ? el("div", { class: "banner info", text: `It can only go out together with ${needs.map((t) => `"${titleOf(t)}"`).join(" and ")}.` }) : null,
@@ -94,6 +104,14 @@ function requestBox() {
     el("span", { class: "muted", text: `One pull request brings ${n === 1 ? "the change" : `all ${n} changes`} on ${got.branch} to the main branch. Merging it is the release, and only someone with write access to the repository can do that.` }));
 }
 
+// objections names the changes that an agent objects to, at the top, so that
+// nobody releases them without knowing.
+function objections() {
+  const list = got.changes.filter(objected);
+  return list.length ? el("div", { class: "banner err" }, el("b", { text: "Look at " + (list.length === 1 ? "this one" : "these") + " first. " }),
+    `An agent that read ${list.length === 1 ? "it" : "them"} objects to ${list.map((c) => `"${titleOf(c.task)}"`).join(" and ")}. ${list.length === 1 ? "Its card says" : "Their cards say"} why. That doesn't stop a release: a person decides.`) : null;
+}
+
 function lastLine() {
   const l = got.last;
   if (!l) return null;
@@ -116,7 +134,7 @@ function render() {
     error ? el("div", { class: "banner err", role: "alert", text: error }) : null,
     !problem && !error ? noProblem("Finished work shows here") : null,
     problem && !got && !error && !tools.has("desk_changes") ? el("div", { class: "banner info", text: "This desk doesn't list finished work yet." }) : null,
-    got ? [el("p", { class: "intro", text: standing() }), lastLine(), requestBox(), got.changes.map(changeCard)] : null,
+    got ? [el("p", { class: "intro", text: standing() }), lastLine(), objections(), requestBox(), got.changes.map(changeCard)] : null,
   ].flat(3).filter((x) => x != null && x !== false));
 }
 

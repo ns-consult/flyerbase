@@ -261,6 +261,16 @@ function coverageBar(c) {
   return bar;
 }
 
+// readingRow is what an agent found when it read a change that passed: whether
+// it objects, and why. name is who that agent is.
+function readingRow(r, name) {
+  return el("div", { class: "banner reading " + (r.objects ? "err" : "info") },
+    el("div", {}, el("b", { text: r.objects ? `${begin(name)} objects to this change.` : `${begin(name)} read this change and has no objection.` }), " ",
+      el("span", { class: "muted", text: [r.model, r.at ? ago(r.at) : ""].filter(Boolean).join(" · ") })),
+    r.says ? el("div", { class: "words", text: r.says }) : null,
+    r.wroteTests ? el("div", { class: "muted", text: "It also wrote this change's tests, so it judges its own reading of the task." }) : null);
+}
+
 // wantsNote shows what a person asked for, in their words.
 function wantsNote(t) {
   return t.wants ? el("div", { class: "fact" }, el("b", { text: "What was asked for" }), el("div", { class: "words", text: t.wants })) : null;
