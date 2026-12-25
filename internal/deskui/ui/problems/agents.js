@@ -1,7 +1,7 @@
 // The agents strip on the problem page: where each agent is, what it asks,
 // and a box to answer or write to it. The desk notes by itself what an agent
-// does (agents); what agents and people write are its notes. An answer
-// reaches the agent while it works or waits, so nobody has to carry messages.
+// does (agents); what agents and people write are its notes. An agent finds
+// its answer there, so nobody has to carry messages.
 // Uses ../shared/common.js, and status, problem and render from problem.js.
 "use strict";
 
@@ -111,20 +111,25 @@ function sayBox(s, key, label, button, args, extra) {
 const openQuestions = (s) => (s.notes || []).filter((n) => n.question && !n.answered);
 const writer = (n) => who({ holder: n.holder, agent: n.agent });
 
-// questionBox is an agent's open question, with a box to answer it.
+// mayAnswer says whether the reader may answer a question. A person's question
+// is for everyone who works on the problem, an agent's for those it heeds.
+const mayAnswer = (n) => n.agent ? mayTell(n.holder) : canSay();
+
+// questionBox is an open question, with a box to answer it.
 function questionBox(s, n) {
+  const to = n.to && agentsNow(s).find((a) => agentId(a) === n.to);
   return el("div", { class: "question", id: "q-" + n.id },
-    el("div", {}, el("b", { text: `${begin(writer(n))} asks` }), el("span", { class: "muted", text: `${n.task ? " about " + taskTitle(s, n.task) : ""} · ${ago(n.at)}` })),
+    el("div", {}, el("b", { text: `${begin(writer(n))} asks${to ? " " + who(to) : ""}` }), el("span", { class: "muted", text: `${n.task ? " about " + taskTitle(s, n.task) : ""} · ${ago(n.at)}` })),
     el("div", { class: "said", text: n.text }),
-    mayTell(n.holder) ? sayBox(s, "answer-" + n.id, "Your answer", "Send answer", { answers: n.id, ...(n.task ? { task: n.task } : {}) },
-      el("button", { class: "btn", type: "button", disabled: draftOf("answer-" + n.id).busy, text: "Close without an answer", onclick: () => closeAsk(s, n) }))
-      : el("span", { class: "muted", text: "The problem's owner can answer it here, and so can the person whom the agent works for." }));
+    mayAnswer(n) ? sayBox(s, "answer-" + n.id, "Your answer", "Send answer", { answers: n.id, ...(n.task ? { task: n.task } : {}) },
+      mayTell(n.holder) ? el("button", { class: "btn", type: "button", disabled: draftOf("answer-" + n.id).busy, text: "Close without an answer", onclick: () => closeAsk(s, n) }) : null)
+      : el("span", { class: "muted", text: n.agent ? "The problem's owner can answer it here, and so can the person whom the agent works for." : "Whoever works on the problem can answer it here." }));
 }
 
 // noteRow is one note of a conversation. What someone wrote to an agent (to) says
-// whether it got there.
+// whether it got there, on a desk that brings notes to agents.
 function noteRow(s, n) {
-  const got = !n.to ? "" : n.read ? ` · read ${ago(n.read)}` : " · not read yet";
+  const got = !n.to ? "" : n.read ? ` · read ${ago(n.read)}` : (s.notes || []).some((x) => x.read) ? " · not read yet" : "";
   return el("div", { class: "note" },
     el("span", { class: "muted", text: `${begin(writer(n))}${n.question ? " asked" : ""}${n.task ? ` · ${taskTitle(s, n.task)}` : ""} · ${ago(n.at)}${got}` }),
     el("div", { class: "said", text: n.text }));

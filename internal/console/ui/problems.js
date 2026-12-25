@@ -124,7 +124,7 @@ function problemNeeds(p, o) {
       meta: "flyerbase-lock-assistant is down", href: "#/services", action: "See the services" });
   }
   // An agent's question opens its answer box on the map.
-  const asks = (p.status.notes || []).filter((x) => x.question && !x.answered);
+  const asks = (p.status.notes || []).filter((x) => x.question && !x.answered && x.agent && !x.to);
   for (const x of asks) {
     const t = (p.status.tasks || []).find((k) => k.task === x.task);
     out.push({ kind: "task", rank: 0, title: `An agent asks${t ? " about " + (t.title || t.task) : ""}`, body: x.text, meta: title, href: problemHref(p) + "#q-" + encodeURIComponent(x.id), action: "Answer it" });
