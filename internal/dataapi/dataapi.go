@@ -323,17 +323,18 @@ func (a *API) write(ctx context.Context, p Principal, docPath string, op writeOp
 		default:
 			seq, err = l.Append(ctx, docPath, w.version, w.ev)
 		}
-		// Without ifVersion the caller asked for no precondition; the
-		// append's is the version prepare read, which a concurrent write
-		// can move. Read again and rebuild the event.
-		if errors.Is(err, ErrConflict) && op.expect == commitlog.Any {
-			if ctx.Err() != nil {
+		// The append's precondition is the version prepare read, which a
+		// concurrent write can move. Read again and rebuild the event. If
+		// the caller asked for the version that is gone, prepare says so,
+		// and names the one that the document is at now.
+		if errors.Is(err, ErrConflict) {
+			if ctx.Err() != nil && op.expect == commitlog.Any {
 				// Out of time to rebuild: the caller set no precondition,
 				// so this is a timeout, not a conflict. The conflicted
 				// append wrote nothing.
 				return WriteResult{}, fmt.Errorf("%w: %s kept changing under concurrent writes: %w", ErrNotCommitted, docPath, ctx.Err())
 			}
-			if attempt < unconditionalRetries {
+			if ctx.Err() == nil && attempt < rebuilds {
 				op.latest = true
 				continue
 			}

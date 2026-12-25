@@ -64,20 +64,19 @@ type CommitResult struct {
 //
 // Reads make it a transaction: the commit fails with ErrConflict if any of
 // them has changed. Reads of documents that are also written become those
-// writes' version preconditions. Any other read is protected by requiring
-// that the database's log has not moved at all since the reads were
-// checked; that is strict, so under concurrent writes such transactions
-// fail more often, and clients retry them, as with Firestore. Reads with no
-// writes are only checked; see check.
+// writes' version preconditions. The log checks every other read inside the
+// batch, against its document's last sequence. Reads with no writes are only
+// checked; see check.
+//
+// A document that is written without a precondition makes no conflict: if it
+// moves before the batch commits, the batch is built again; see commitOnce.
 func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ CommitResult, err error) {
 	ctx, span := tracer.Start(ctx, "dataapi.commit")
 	defer func() { endSpan(span, err) }()
 	if len(req.Writes) == 0 && len(req.Reads) > 0 {
 		return a.check(ctx, p, req.Reads)
 	}
-	// A batch with no reads and no ifVersion asked for no precondition. The
-	// versions it is appended against are the ones it read to build the
-	// events, so a concurrent writer can make it conflict: build it again.
+	// A batch with no reads and no ifVersion asked for no precondition.
 	unconditional := len(req.Reads) == 0
 	for _, w := range req.Writes {
 		unconditional = unconditional && w.IfVersion == nil
@@ -104,23 +103,36 @@ func (a *API) Commit(ctx context.Context, p Principal, req CommitRequest) (_ Com
 	return a.commitOnce(ctx, p, req, unconditional)
 }
 
+// commitOnce commits a batch, and builds it again when a concurrent write moved
+// one of its documents meanwhile. The versions that it is appended against are
+// the ones that it read to build the events. So a document that the client set
+// no precondition on makes no conflict, and one that it did set one on is named.
 func (a *API) commitOnce(ctx context.Context, p Principal, req CommitRequest, unconditional bool) (CommitResult, error) {
 	for attempt := 0; ; attempt++ {
 		res, err := a.commit(ctx, p, req, attempt > 0)
-		if unconditional && errors.Is(err, ErrConflict) && ctx.Err() != nil {
+		if !errors.As(err, new(movedMeanwhile)) {
+			return res, err
+		}
+		if unconditional && ctx.Err() != nil {
 			// Out of time to rebuild: a timeout, not a conflict. The
 			// conflicted batch wrote nothing.
 			return res, fmt.Errorf("%w: the batch's documents kept changing under concurrent writes: %w", ErrNotCommitted, ctx.Err())
 		}
-		if !unconditional || !errors.Is(err, ErrConflict) || attempt >= unconditionalRetries {
+		if ctx.Err() != nil || attempt >= rebuilds {
 			return res, err
 		}
 	}
 }
 
-// unconditionalRetries bounds how often a write with no precondition is
-// rebuilt after a concurrent write moved its document.
-const unconditionalRetries = 20
+// rebuilds bounds how often a write is built again after a concurrent write
+// moved its document.
+const rebuilds = 20
+
+// movedMeanwhile is an ErrConflict from the log: a document moved after the
+// batch had read it, and before it committed. The log doesn't say which.
+type movedMeanwhile struct{ error }
+
+func (m movedMeanwhile) Unwrap() error { return m.error }
 
 // commit is one attempt at Commit; latest makes a retry read the written
 // documents from the log's leader.
@@ -242,12 +254,13 @@ func (a *API) commit(ctx context.Context, p Principal, req CommitRequest, latest
 	if errors.Is(err, commitlog.ErrBatch) || errors.Is(err, commitlog.ErrCrossShard) {
 		return CommitResult{}, fmt.Errorf("%w: %w", ErrBadInput, err)
 	}
-	if errors.Is(err, ErrConflict) && len(req.Reads) > 0 {
+	if errors.Is(err, ErrConflict) {
 		// The log says only that a precondition failed: name the read that
 		// moved and its version now, for the client's retry.
 		if vc := a.movedRead(ctx, req.Reads); vc != nil {
 			return CommitResult{}, vc
 		}
+		return CommitResult{}, movedMeanwhile{err}
 	}
 	if err != nil {
 		return CommitResult{}, err

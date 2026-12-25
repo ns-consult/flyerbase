@@ -218,6 +218,18 @@ Data API tests print what each worker was doing and its last errors.
   stale one. The runners now follow it, and keep going after the faults
   stop, for up to 30 seconds, until enough has committed; stopping the
   projection for the whole run makes the earlier tests fail the same way.
+- **A conflict that named no document.** When another write landed between
+  the Data API's own check of a version and the log's, the 409 didn't say
+  which document had moved. Runners read that document again at the version
+  they lost to; with nothing to go by, one could read the same old version
+  from a projection that was behind and lose again. A caller that tries again
+  only when it knows what moved, such as the shared problems desk, gave up.
+  And a batch got a 409 over a document that it had set no precondition on.
+  Now the Data API reads the documents again from the leader and builds the
+  write anew: it commits if its preconditions still hold, or the 409 names the
+  document and its version. The fault tests count conflicts and don't look at
+  what they say, so they missed it; a test of the desk with two callers at the
+  same moment found it.
 
 ## Limits
 
