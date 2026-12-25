@@ -280,6 +280,20 @@ data:
           ]
         },
         {
+          "collectionGroup": "notes",
+          "queryScope": "COLLECTION",
+          "fields": [
+            {
+              "fieldPath": "to",
+              "order": "ASCENDING"
+            },
+            {
+              "fieldPath": "createdAt",
+              "order": "DESCENDING"
+            }
+          ]
+        },
+        {
           "collectionGroup": "rejections",
           "queryScope": "COLLECTION",
           "fields": [

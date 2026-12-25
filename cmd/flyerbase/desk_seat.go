@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -59,9 +60,10 @@ func (d *deskCLI) nextReview(path string, in desk.ReviewIn, wait time.Duration) 
 
 // await asks the desk for something. While there is none, it stays for up to
 // wait, and asks again each time the problem's live feed has a task move and
-// one may have it, and now and then besides. The agent spends no tokens
-// meanwhile, and has it seconds after it is there. The board says that it
-// waits, and until when.
+// one may have it, or a note that is new, and now and then besides. The agent
+// spends no tokens meanwhile, and has it seconds after it is there. The board
+// says that it waits, and until when. What somebody says to the agent ends the
+// wait: an agent sees what a command prints once that has ended.
 func await[T any](d *deskCLI, path, guest string, wait time.Duration, a awaited) (T, error) {
 	var until time.Time
 	if wait > 0 {
@@ -83,6 +85,9 @@ func await[T any](d *deskCLI, path, guest string, wait time.Duration, a awaited)
 	if wait <= 0 || !saysOneOf(err, a.noneYet) {
 		return out, err
 	}
+	if len(d.heard) > 0 {
+		return out, d.waitEnds(err)
+	}
 	ctx, stop := d.interrupted()
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -90,21 +95,43 @@ func await[T any](d *deskCLI, path, guest string, wait time.Duration, a awaited)
 	_, _ = fmt.Fprintf(d.stderr, "Waiting for %s until %s: %s.\n", a.what, localTime(d.now().Add(wait)), refusal(err))
 	moved := d.moves(ctx, path, guest, a.problem, a.mayBe)
 	for {
-		rest := askAgain
-		if moved == nil || unanswered(err) {
-			rest = blindly
-		}
-		blind := d.restOr(ctx, rest, moved)
-		if ctx.Err() != nil {
+		if d.restUntil(ctx, &moved, err) {
 			return out, err
-		}
-		if blind {
-			moved = nil
-			continue
 		}
 		if out, err = ask(); err == nil || !saysOneOf(err, a.noneYet) && !unanswered(err) {
 			return out, err
 		}
+		if len(d.heard) > 0 {
+			return out, d.waitEnds(err)
+		}
+	}
+}
+
+// waitEnds says that a wait is over because of what somebody said to the agent,
+// and gives back why the desk had nothing else for it.
+func (d *deskCLI) waitEnds(err error) error {
+	_, _ = fmt.Fprintln(d.stderr, "That ends the wait. Once you have dealt with it, run the same command again to go on waiting.")
+	return err
+}
+
+// restUntil rests until it is time to ask the desk again: as soon as moved says
+// so, and besides after a while, which is shorter when the last call got no
+// answer, or when there is no feed to follow. moved is nil from then on. It
+// says whether ctx has ended.
+func (d *deskCLI) restUntil(ctx context.Context, moved *<-chan struct{}, last error) (over bool) {
+	for {
+		rest := askAgain
+		if *moved == nil || unanswered(last) {
+			rest = blindly
+		}
+		blind := d.restOr(ctx, rest, *moved)
+		if ctx.Err() != nil {
+			return true
+		}
+		if !blind {
+			return false
+		}
+		*moved = nil
 	}
 }
 
@@ -127,8 +154,8 @@ func (d *deskCLI) restOr(ctx context.Context, rest time.Duration, moved <-chan s
 }
 
 // moves says each time a task of a problem has moved, or the feed is first
-// read, while mayBe holds for one of them. Its channel closes when the desk
-// has no live feed to follow.
+// read, while mayBe holds for one of them, and each time somebody has written a
+// note. Its channel closes when the desk has no live feed to follow.
 func (d *deskCLI) moves(ctx context.Context, path, guest, problem string, mayBe func(desk.FeedTask) bool) <-chan struct{} {
 	moved := make(chan struct{}, 1)
 	go func() {
@@ -139,24 +166,29 @@ func (d *deskCLI) moves(ctx context.Context, path, guest, problem string, mayBe 
 		}
 		l := client.Collection("feeds").Doc(problem).Listen(ctx)
 		defer l.Close()
-		var stood map[string]desk.FeedTask
+		var (
+			stood map[string]desk.FeedTask
+			notes desk.FeedNotes
+		)
 		for {
 			v, err := l.Next(ctx)
 			if err != nil {
 				return
 			}
 			var f desk.Feed
-			if len(v.Docs) == 0 || v.Docs[0].DataTo(&f) != nil || reflect.DeepEqual(f.Tasks, stood) {
-				continue // the checker moved on, not a task
+			if len(v.Docs) == 0 || v.Docs[0].DataTo(&f) != nil {
+				continue
 			}
-			stood = f.Tasks
-			for _, t := range f.Tasks {
-				if mayBe(t) {
-					select {
-					case moved <- struct{}{}:
-					default: // it hasn't asked since the last one
-					}
-					break
+			// Not when only the checker moved on, or an agent read a note.
+			said := f.Notes != nil && f.Notes.Newest != notes.Newest
+			may := !reflect.DeepEqual(f.Tasks, stood) && slices.ContainsFunc(slices.Collect(maps.Values(f.Tasks)), mayBe)
+			if stood = f.Tasks; said {
+				notes = *f.Notes
+			}
+			if said || may {
+				select {
+				case moved <- struct{}{}:
+				default: // it hasn't asked since the last one
 				}
 			}
 		}
@@ -201,12 +233,12 @@ func (d *deskCLI) keep(path, guest string, in desk.HeartbeatIn) error {
 	}
 }
 
-// beat sends one heartbeat.
+// beat sends one heartbeat of a program that keeps a lease in the background.
 func (d *deskCLI) beat(ctx context.Context, path, guest string, in desk.HeartbeatIn) (desk.Lease, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTime)
 	defer cancel()
 	var l desk.Lease
-	err := d.callDesk(ctx, path, guest, desk.ToolHeartbeat, in, &l)
+	err := d.look(ctx, path, guest, desk.ToolHeartbeat, in, &l)
 	return l, err
 }
 

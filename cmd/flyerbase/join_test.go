@@ -23,8 +23,9 @@ import (
 // Every command join.txt names runs, in its order, against the CLI and a
 // stand-in desk, with its placeholders filled in, so the text can't drift
 // from the CLI: an agent that follows it signs in, asks for work, gets a task,
-// checks its fix locally with the files work -dir wrote, and hands in. Then it
-// writes another task's tests, and asks for more.
+// asks what it needs to know about it, checks its fix locally with the files
+// work -dir wrote, and hands in. Then it writes another task's tests, and asks
+// for more.
 func TestJoinTextCommands(t *testing.T) {
 	w := newDeskWorld(t)
 	mod, err := os.ReadFile("../../go.mod")
@@ -62,7 +63,7 @@ func TestJoinTextCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	fill := strings.NewReplacer("<your model>", "claude-opus-5-5", "<problem>", "pilot", "<task>", "t1", "<new directory>", dir,
-		"<what you are doing now>", "doubling it", "<pull request URL>", "https://github.com/acme/app/pull/7",
+		"<what you are doing now>", "doubling it", "<your question>", "Does it double negative numbers too?", "<pull request URL>", "https://github.com/acme/app/pull/7",
 		"<reason>", desk.WhyTooBig, "<what you found>", "it needs a parser first", "<tokens>", "1200", "<your change>", change)
 
 	// First there is a change to make, and then an item that needs tests.
@@ -173,7 +174,7 @@ func TestJoinTextCommands(t *testing.T) {
 	}
 
 	want := []string{"flyerbase desk help", "flyerbase desk login", "flyerbase desk status", "flyerbase desk problems",
-		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk release",
+		"flyerbase desk work", "flyerbase desk heartbeat -keep", "flyerbase desk heartbeat", "flyerbase desk say", "flyerbase desk release",
 		"flyerbase problems add-tests", "flyerbase problems check", "flyerbase desk handin", "flyerbase desk tasks",
 		"flyerbase problems pin", "flyerbase problems spec-check", "flyerbase problems check", "flyerbase problems weak-spots", "flyerbase desk publish",
 		"flyerbase desk work -wait"}
@@ -204,6 +205,7 @@ func TestJoinTextCommands(t *testing.T) {
 	for tool, in := range map[string]any{desk.ToolWorkNext: desk.WorkIn{Problem: "pilot", Files: true},
 		desk.ToolPublish:   desk.PublishIn{Problem: "pilot", Spec: pinned, Files: map[string]string{"tests/double_test.go": cliLockedTest}, Tokens: 1200},
 		desk.ToolHeartbeat: desk.HeartbeatIn{Task: "t1", Note: "doubling it", Tokens: 1200},
+		desk.ToolSay:       desk.SayIn{Problem: "pilot", Task: "t1", Text: "Does it double negative numbers too?", Question: true},
 		desk.ToolHandin:    desk.HandinIn{Task: "t1", PullRequest: "https://github.com/acme/app/pull/7", Tokens: 1200},
 		desk.ToolRelease:   desk.ReleaseIn{Task: "t1", Why: desk.WhyTooBig, Note: "it needs a parser first", Tokens: 1200}} {
 		if w.asked(tool, in) == 0 {

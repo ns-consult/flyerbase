@@ -34,9 +34,11 @@ func (d MCPDesk) Attack(ctx context.Context, in desk.AttackIn) (problems.AttackR
 }
 
 // call runs a tool. A tool's own error is the desk's answer, so asking
-// again wouldn't change it: ErrRefused, or desk.ErrNoReview.
+// again wouldn't change it: ErrRefused, or desk.ErrNoReview. The model reads
+// the spec to attack and nothing else that the desk says, so what somebody
+// wrote to the assistant stays unread on the board.
 func (d MCPDesk) call(ctx context.Context, tool string, in, out any) error {
-	res, err := d.Server.Call(ctx, tool, in)
+	res, err := d.Server.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: in, Meta: mcp.Meta{desk.MetaUnattended: true}})
 	if err != nil {
 		return err
 	}

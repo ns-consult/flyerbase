@@ -11,6 +11,7 @@ spec:
       - [problem, createdAt desc]
       - [problem, holder, createdAt desc]
       - [problem, open]
+      - [to, createdAt desc]
   serving: { api: true, realtime: true }
   governance: { rules: ../rules/notes.cedar }
   metadata: { sensitivity: internal, purpose: [shared-problems], context: problems }

@@ -85,17 +85,21 @@ Working tasks, through the desk's MCP tools:
 
 Talking on a problem's board, for whoever works on it:
   say        -problem P -text TEXT | -file FILE [-task T] [-question]
-             [-answers ID] [-to AGENT]: write a note, for everyone who works
-             on the problem or for one of its agents, by the name that tasks
-             shows. -question asks for an answer, and -answers gives one.
-             Whoever can see the problem reads it, so leave out passwords,
-             keys, and paths and names of your own machine. -file - reads
-             the text from standard input
+             [-wait 1h] [-answers ID] [-to AGENT]: write a note, for everyone
+             who works on the problem or for one of its agents, by the name
+             that tasks shows. -question asks for an answer, for which -wait
+             stays for up to that long, and -answers gives one. Whoever can
+             see the problem reads it, so leave out passwords, keys, and
+             paths and names of your own machine. -file - reads the text from
+             standard input
   say        -problem P -closes ID: a question of yours needs no answer any
              more. Your signed-in agent says it; -token-file FILE [-desk URL]
              says it as yourself, with your own token, and
              -workload-token-file FILE -auth URL -desk URL as one of the
              problem's house agents, as for publish
+What somebody says there to your signed-in agent comes by itself, on standard
+error, with the next command that it runs about the problem, but for problems,
+brief, tasks, changes, locks, card and heartbeat -keep. It ends a -wait.
 
 Locking specs, for a problem's lockers:
   locks      -problem P: list the specs that wait for a person to lock them,
@@ -214,7 +218,8 @@ themselves. headers gives the token to no server but the desk the agent
 signed in to.
 
 Exit status 0 means done, 3 that the desk refused (no task is ready, say,
-or the lease lapsed), and 1 anything else.`
+or the lease lapsed) or that nobody has answered a question while say -wait
+waited, and 1 anything else.`
 
 // errDeskRefused is returned when a desk tool refuses; main exits 3.
 var errDeskRefused = errors.New("the desk refused")
@@ -319,6 +324,9 @@ type deskCLI struct {
 	// interrupted is a context that ends when the person stops a command
 	// that otherwise runs on.
 	interrupted func() (context.Context, context.CancelFunc)
+	// heard is what somebody said to the agent, which came with what this
+	// command asked the desk so far.
+	heard []desk.Message
 }
 
 func deskCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -889,6 +897,9 @@ func (d *deskCLI) tool(name string, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTime)
 	defer cancel()
 	call := func(tool string, in, out any) error { return d.callDesk(ctx, path, *guest, tool, in, out) }
+	if name == "problems" || name == "brief" {
+		call = func(tool string, in, out any) error { return d.look(ctx, path, *guest, tool, in, out) }
+	}
 	var out any
 	switch name {
 	case "problems":
@@ -1120,11 +1131,54 @@ func (t *bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// callDesk calls a desk tool as the signed-in agent, or as a guest of the
+// toolCall is one call of a tool of the desk, and what came back.
+type toolCall struct {
+	tool    string
+	in, out any
+	// unattended says that no agent reads what comes back, so what somebody
+	// said to the agent waits for another call.
+	unattended bool
+	// said is what somebody said to the agent, which came along.
+	said []desk.Message
+}
+
+// callDesk calls a tool of the desk as the agent signed in at path, which reads
+// what this command prints, or as a guest. What somebody said to the agent on
+// the problem's board comes along and goes to stderr, so that stdout has what
+// the command is there for.
+func (d *deskCLI) callDesk(ctx context.Context, path, guest, tool string, in, out any) error {
+	c := &toolCall{tool: tool, in: in, out: out}
+	err := d.call(ctx, path, guest, c)
+	d.hear(c.said, path)
+	return err
+}
+
+// look is callDesk for a command that lists or shows something, which people
+// run as well, with their agent's sign-in, and for one that nobody watches. What
+// was said to the agent stays for a command that only an agent has a use for.
+func (d *deskCLI) look(ctx context.Context, path, guest, tool string, in, out any) error {
+	return d.call(ctx, path, guest, &toolCall{tool: tool, in: in, out: out, unattended: true})
+}
+
+// hear prints what somebody said to the agent that is signed in at path.
+func (d *deskCLI) hear(said []desk.Message, path string) {
+	if len(said) == 0 {
+		return
+	}
+	d.heard = append(d.heard, said...)
+	place, usual, _ := d.configPath("")
+	config := configArg(path, usual && path == place)
+	text := desk.RenderMessages(said, func(m desk.Message) string {
+		return "Answer it with:\n  flyerbase desk say -problem " + m.Problem + " -answers " + m.ID + " -text TEXT" + config
+	})
+	_, _ = fmt.Fprintln(d.stderr, printable(text, true)+"\n")
+}
+
+// call calls a tool of the desk as the signed-in agent, or as a guest of the
 // desk at guest. When the desk answers 401 to a token that hadn't lapsed
 // here, the token is renewed and the call made once more: the desk checks
 // the token before any tool runs, so nothing ran the first time.
-func (d *deskCLI) callDesk(ctx context.Context, path, guest, tool string, in, out any) error {
+func (d *deskCLI) call(ctx context.Context, path, guest string, call *toolCall) error {
 	var (
 		c        *deskConfig
 		endpoint string
@@ -1148,7 +1202,7 @@ func (d *deskCLI) callDesk(ctx context.Context, path, guest, tool string, in, ou
 		if c != nil {
 			bt.token = c.AccessToken
 		}
-		err := d.callOnce(ctx, endpoint, bt, tool, in, out)
+		err := d.callOnce(ctx, endpoint, bt, call)
 		if !bt.unauthorized.Load() {
 			return err
 		}
@@ -1161,7 +1215,7 @@ func (d *deskCLI) callDesk(ctx context.Context, path, guest, tool string, in, ou
 	}
 }
 
-func (d *deskCLI) callOnce(ctx context.Context, endpoint string, rt http.RoundTripper, tool string, in, out any) error {
+func (d *deskCLI) callOnce(ctx context.Context, endpoint string, rt http.RoundTripper, call *toolCall) error {
 	rt = &patientTransport{base: rt, sleep: d.sleep, left: maxSlowDown}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "flyerbase-desk-cli", Version: version.String()}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: &http.Client{Transport: rt}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
@@ -1169,10 +1223,16 @@ func (d *deskCLI) callOnce(ctx context.Context, endpoint string, rt http.RoundTr
 		return fmt.Errorf("connect to the desk at %s: %w", endpoint, err)
 	}
 	defer func() { _ = cs.Close() }()
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: in})
-	if err != nil {
-		return fmt.Errorf("%s: %w", tool, err)
+	params := &mcp.CallToolParams{Name: call.tool, Arguments: call.in}
+	if call.unattended {
+		params.Meta = mcp.Meta{desk.MetaUnattended: true}
 	}
+	res, err := cs.CallTool(ctx, params)
+	if err != nil {
+		return fmt.Errorf("%s: %w", call.tool, err)
+	}
+	// The answer counts whatever comes along with it.
+	_ = decode(res.Meta[desk.MetaMessages], &call.said)
 	if res.IsError {
 		var text []string
 		for _, c := range res.Content {
@@ -1180,9 +1240,18 @@ func (d *deskCLI) callOnce(ctx context.Context, endpoint string, rt http.RoundTr
 				text = append(text, tc.Text)
 			}
 		}
+		if len(call.said) > 0 {
+			text = text[:min(len(text), 1)] // the rest says in words what was said
+		}
 		return fmt.Errorf("%w: %s", errDeskRefused, printable(strings.Join(text, " "), false))
 	}
-	b, err := json.Marshal(res.StructuredContent)
+	return decode(res.StructuredContent, call.out)
+}
+
+// decode reads what came as JSON, and was decoded without knowing what it is,
+// into out.
+func decode(came, out any) error {
+	b, err := json.Marshal(came)
 	if err != nil {
 		return err
 	}

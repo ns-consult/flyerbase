@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -29,6 +30,9 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			return nil, st, nil
 		case "followed":
 			st.Live = "v1/listen?doc=feeds%2Ffollowed"
+			w.mu.Lock()
+			st.Notes = w.notes
+			w.mu.Unlock()
 			st.Counts[desk.StateOpen], st.Counts[desk.StateLeased], st.Counts[desk.StateNoLock] = 1, 1, 2
 			st.Checking = &desk.Checking{Task: "f2", For: desk.ForHandin, Since: at.Add(-5 * time.Minute), At: at.Add(-5 * time.Minute)}
 			st.Tasks = []desk.TaskStatus{{Task: "f1", Title: "One", State: desk.StateOpen},
@@ -81,6 +85,8 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 			st.Counts[desk.StateOpen], st.Counts[desk.StateVerified], st.Counts[desk.StateMerged] = 1, 1, 2
 			st.Attention = []desk.Attention{{Reason: desk.NeedsRelease, Detail: "1 change is on beta: c2.", Fix: "Release it."}}
 			return nil, st, nil
+		case "hidden":
+			return nil, desk.Status{}, errors.New("no problem hidden")
 		default:
 			return nil, st, nil
 		}

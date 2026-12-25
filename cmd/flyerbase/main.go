@@ -137,7 +137,7 @@ func main() {
 	case "desk":
 		if err := deskCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "flyerbase desk:", err)
-			if errors.Is(err, errDeskRefused) {
+			if errors.Is(err, errDeskRefused) || errors.Is(err, errNoAnswer) {
 				os.Exit(3)
 			}
 			os.Exit(1)

@@ -535,8 +535,9 @@ func TestDeskLocksByRules(t *testing.T) {
 }
 
 // An item that a person adds in two sentences becomes a change that passed its
-// check, and they do nothing else on the way. Two of their agents, on models of
-// different families, only ever ask for work, and nobody tells them what kind.
+// check, and all that they do on the way is to answer a question. Two of their
+// agents, on models of different families, only ever ask for work, and nobody
+// tells them what kind.
 // One gets the item to write its tests, and the other one those to attack. The
 // first tests let a wrong fix through, so their writer gets them back with it,
 // and writes others that catch it. The rules lock those. Then the agent that
@@ -571,9 +572,10 @@ func TestDeskFromItemToChange(t *testing.T) {
 		}
 	}
 	// writes has the author finish the tests in dir, whose spec file is filled in:
-	// it tries them as the desk told it to, and publishes them.
+	// it tries them as the desk told it to, and publishes them. It returns what
+	// somebody said to the author, which came with that.
 	right := p.file("right.diff", p.diff("2 * n"))
-	writes := func(dir, body string, catch ...string) {
+	writes := func(dir, body string, catch ...string) (said string) {
 		t.Helper()
 		p.sees("claude-code", "writes the tests of doubles")
 		p.wants(desk.StateNoLock) // and nobody else
@@ -584,10 +586,12 @@ func TestDeskFromItemToChange(t *testing.T) {
 				t.Fatalf("problems %s: %v\n%s", args[0], err, out)
 			}
 		}
-		if out, _, err := p.run("publish", "-problem", "app", "-spec", spec, "-tokens", "40000", "-config", claude); err != nil || !strings.Contains(out, "\nThat was your lease on task doubles, to write its tests: it has ended.\n") {
+		out, said, err := p.run("publish", "-problem", "app", "-spec", spec, "-tokens", "40000", "-config", claude)
+		if err != nil || !strings.Contains(out, "\nThat was your lease on task doubles, to write its tests: it has ended.\n") {
 			t.Fatalf("publish: %v\n%s", err, out)
 		}
 		p.sees("claude-code", "published tests for doubles")
+		return said
 	}
 	const (
 		toWrite  = "You hold task doubles of problem app, to write its tests."
@@ -598,6 +602,11 @@ func TestDeskFromItemToChange(t *testing.T) {
 	claudeGets := waits(claude)
 	p.must("add", "-problem", "app", "-task", "doubles", "-title", "Double doubles", "-wants", wants, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
 	first := claudeGets(toWrite, "\nAsked for: "+wants+"\n")
+	// It asks what the item leaves open, and goes on. The answer is there by the
+	// time that it has written its tests.
+	p.must("say", "-problem", "app", "-task", "doubles", "-question", "-text", "Of negative numbers too?", "-config", claude)
+	asked := p.wants(desk.StateNoLock, desk.NeedsReply).Attention[0].Note
+	p.must("say", "-problem", "app", "-answers", asked, "-text", "Of every int.", "-token-file", p.owner(), "-desk", p.desk.URL)
 	geminiGets := waits(gemini)
 	b, err := os.ReadFile(filepath.Join(first, "task.yaml"))
 	if err != nil {
@@ -606,7 +615,10 @@ func TestDeskFromItemToChange(t *testing.T) {
 	p.write(first, "task.yaml", strings.NewReplacer("AREA", "calc", "WHAT PEOPLE NOTICE", "Double doubles.", "WHAT IS TRUE THEN", "Double returns twice its argument.",
 		"id: ID", "id: twice", "WHAT THE TESTS SHOW", "Double(n) is n+n.", "TestNAME", "TestDouble", "COMMIT", p.git(p.clone, "rev-parse", "origin/main"),
 		"DIRECTORY", "calc", "NAME_test.go", "double_test.go").Replace(string(b)))
-	writes(first, strings.Replace(doubles, "rand.IntN(1000) - 500", "rand.IntN(1) + 2", 1)) // only ever doubles 2
+	said := writes(first, strings.Replace(doubles, "rand.IntN(1000) - 500", "rand.IntN(1) + 2", 1)) // only ever doubles 2
+	if !strings.Contains(said, "You asked:\n    Of negative numbers too?\nThe answer:\n    Of every int.\n") {
+		t.Fatalf("the author publishes its tests without the answer:\n%s", said)
+	}
 
 	claudeGets = waits(claude) // for something other than its own tests to attack
 	geminiGets(toAttack)
@@ -614,7 +626,9 @@ func TestDeskFromItemToChange(t *testing.T) {
 	p.attack(gemini, "4", "0", "n + 1")
 	second := claudeGets(toWrite, "returns-1", "\nWrote the last spec file and its test to ", ", and the wrong fix to catch to ")
 	geminiGets = waits(gemini)
-	writes(second, doubles, "-fake", filepath.Join(second, "fakes", "returns-1.diff"))
+	if said := writes(second, doubles, "-fake", filepath.Join(second, "fakes", "returns-1.diff")); said != "" {
+		t.Errorf("the author hears it again:\n%s", said)
+	}
 
 	waits(claude) // to the end, since all that there is to do now is about its own tests
 	geminiGets(toAttack)
@@ -636,6 +650,80 @@ func TestDeskFromItemToChange(t *testing.T) {
 	p.handIn(p.pull(1, filepath.Join(change, "task.yaml"), "2 * n"))
 	p.wants(desk.StateVerified, desk.NeedsMerge)
 	p.sees("claude-code", "waits for work")
+}
+
+// An agent that needs to know something asks on the board and goes on, or waits.
+// Its person sees there that somebody has to answer, and does. The answer
+// reaches the agent by itself, and so does what its person tells it while it
+// waits for work: nobody carries anything from one to the other.
+func TestDeskAskAndAnswer(t *testing.T) {
+	t.Parallel()
+	p := newRealDesk(t)
+	p.repository("  lockAfterAttacks: 2\n")
+	p.commit("An app")
+	p.must("open", "-problem", "app", "-repo", p.clone, "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+	p.must("add", "-problem", "app", "-task", "doubles", "-title", "Double doubles", "-wants", "Double gives back twice what it gets.", "-yes", "-token-file", p.owner(), "-desk", p.desk.URL)
+	claude, gemini := p.signIn("claude-code", "claude-opus-5"), p.signIn("antigravity", "gemini-3.8-pro")
+	p.must("work", "-problem", "app", "-config", claude)
+
+	// question is the one that the board says a person has to answer, which has
+	// this text, and answers has the owner answer it.
+	question := func(text string) (id string) {
+		t.Helper()
+		ts := p.wants(desk.StateNoLock, desk.NeedsReply)
+		if a := ts.Attention[0]; a.Detail != "An agent asks: "+text {
+			t.Fatalf("the board says %+v", a)
+		}
+		return ts.Attention[0].Note
+	}
+	answers := func(id, text string) {
+		t.Helper()
+		p.must("say", "-problem", "app", "-answers", id, "-text", text, "-token-file", p.owner(), "-desk", p.desk.URL)
+	}
+	said := func(asked, text string) string {
+		return "from your person, who owns the problem, at " + p.clock().UTC().Format(time.RFC3339) + ", about task doubles. You asked:\n    " + asked + "\nThe answer:\n    " + text + "\n"
+	}
+
+	// It waits for this one.
+	s := p.seat("say", "-problem", "app", "-task", "doubles", "-text", "Of negative numbers too?", "-question", "-wait", "1h", "-config", claude)
+	s.rest()
+	p.advance(time.Minute)
+	id := question("Of negative numbers too?")
+	answers(id, "Of every int.")
+	if err := s.ends(); err != nil || !strings.Contains(s.log.String(), said("Of negative numbers too?", "Of every int.")) || !strings.HasSuffix(s.log.String(), "\nThat answers your question "+id+".\n") {
+		t.Fatalf("whoever waited for the answer: %v\n%s%s", err, s.out.String(), s.log.String())
+	}
+
+	// It goes on after this one, and the answer comes with what it does next.
+	p.advance(time.Minute)
+	p.must("say", "-problem", "app", "-task", "doubles", "-text", "Of large ones?", "-question", "-config", claude)
+	id = question("Of large ones?")
+	answers(id, "They overflow.")
+	p.wants(desk.StateNoLock)
+	beats := func() string {
+		t.Helper()
+		_, log, err := p.run("heartbeat", "-task", "doubles", "-config", claude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return log
+	}
+	if log := beats(); !strings.Contains(log, said("Of large ones?", "They overflow.")) {
+		t.Fatalf("its heartbeat brings %q", log)
+	}
+	if log := beats(); log != "" {
+		t.Errorf("its next one brings %q", log)
+	}
+
+	// Its person has something to say to the other one, which has nothing to do.
+	p.advance(time.Minute)
+	s = p.seat("work", "-problem", "app", "-wait", "1h", "-config", gemini)
+	s.rest()
+	p.sees("antigravity", "waits for work")
+	p.must("say", "-problem", "app", "-to", "antigravity", "-text", "Stop for today.", "-token-file", p.owner(), "-desk", p.desk.URL)
+	if err := s.ends(); !errors.Is(err, errDeskRefused) || !strings.Contains(s.log.String(), "from your person, who owns the problem, at "+p.clock().UTC().Format(time.RFC3339)+":\n    Stop for today.\n") {
+		t.Fatalf("whoever waited for work: %v\n%s%s", err, s.out.String(), s.log.String())
+	}
 }
 
 // A pull request that passed comes back to the agents when it no longer

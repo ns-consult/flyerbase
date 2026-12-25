@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,8 +13,8 @@ import (
 
 // say writes on a problem's board: a note, a question, an answer or a message
 // to one of the problem's agents, as the signed-in agent, or as the person or
-// the house agent whose token it takes. With -closes it says instead that a
-// question needs no answer any more.
+// the house agent whose token it takes. With -wait it stays until a question has
+// its answer. With -closes it says instead that a question needs none any more.
 func (d *deskCLI) say(args []string) error {
 	set, cfgFlag := d.flags("say")
 	asJSON := set.Bool("json", false, "print the desk's answer as JSON")
@@ -25,6 +26,7 @@ func (d *deskCLI) say(args []string) error {
 	answers := set.String("answers", "", "the id of the question that it answers")
 	to := set.String("to", "", "the one of the problem's agents that it is for, by the name that tasks shows, or by its id")
 	closes := set.String("closes", "", "the id of a question that needs no answer any more, without a text")
+	wait := set.Duration("wait", 0, "with -question, wait up to this long for the answer")
 	as := actingFlags(set, "say it")
 	if err := parseNoArgs(set, args); err != nil {
 		return err
@@ -38,6 +40,10 @@ func (d *deskCLI) say(args []string) error {
 		return errors.New("say it with -text or -file, one of them")
 	case *file == "-" && as.stdin():
 		return errors.New("the text and your token can't both come from stdin: give one of them in a file")
+	case *wait != 0 && !*question:
+		return errors.New("-wait waits for the answer to a question: give -question as well")
+	case *wait != 0 && !as.agent():
+		return errors.New("-wait is for your signed-in agent: without it, tasks shows the answer")
 	}
 	if err := as.check(); err != nil {
 		return err
@@ -56,7 +62,7 @@ func (d *deskCLI) say(args []string) error {
 			return err
 		}
 	}
-	path, def, err := d.configPath(*cfgFlag)
+	path, _, err := d.configPath(*cfgFlag)
 	if err != nil {
 		return err
 	}
@@ -84,27 +90,111 @@ func (d *deskCLI) say(args []string) error {
 		return err
 	}
 	if *asJSON {
-		return d.printJSON(s)
+		err = d.printJSON(s)
+	} else {
+		err = d.printSaid(s, *problem, *closes != "", *wait > 0)
 	}
-	id, board := printable(s.ID, false), "the board of problem "+printable(*problem, false)
+	if err != nil || *wait <= 0 {
+		return err
+	}
+	return d.awaitAnswer(path, *problem, s, *wait)
+}
+
+// printSaid says what became of what somebody had to say on a problem's board.
+func (d *deskCLI) printSaid(s desk.Said, problem string, closed, waits bool) error {
+	id, board := printable(s.ID, false), "the board of problem "+printable(problem, false)
+	var err error
 	switch {
-	case *closes != "" && s.New:
+	case closed && s.New:
 		_, err = fmt.Fprintf(d.stdout, "Closed question %s.\n", id)
-	case *closes != "" && s.ClosedBy != "":
+	case closed && s.ClosedBy != "":
 		_, err = fmt.Fprintf(d.stdout, "Question %s is closed already.\n", id)
-	case *closes != "":
+	case closed:
 		_, err = fmt.Fprintf(d.stdout, "Question %s has an answer already.\n", id)
 	case !s.New:
 		_, err = fmt.Fprintf(d.stdout, "It is on %s already, as note %s.\n", board, id)
+	case s.Question && waits:
+		_, err = fmt.Fprintf(d.stdout, "Asked on %s, as note %s.\n", board, id)
 	case s.Question:
-		_, err = fmt.Fprintf(d.stdout, "Asked on %s, as note %s. Once somebody has answered it, this shows the answer:\n  flyerbase desk tasks -problem %s%s\n",
-			board, id, printable(*problem, false), configArg(path, def))
+		_, err = fmt.Fprintf(d.stdout, "Asked on %s, as note %s. The answer comes by itself with something that you ask the desk about this problem later on. Until then, go on with what doesn't depend on it.\n", board, id)
 	case s.Answers != "":
 		_, err = fmt.Fprintf(d.stdout, "Answered question %s, as note %s.\n", printable(s.Answers, false), id)
 	default:
 		_, err = fmt.Fprintf(d.stdout, "It is on %s now, as note %s.\n", board, id)
 	}
 	return err
+}
+
+// errNoAnswer means that nobody has answered a question yet.
+var errNoAnswer = errors.New("no answer yet")
+
+// awaitAnswer stays until somebody has answered a question of the agent's, or
+// closed it, for up to wait. The answer comes as whatever somebody says to the
+// agent does, and anything else that comes ends the wait as well.
+func (d *deskCLI) awaitAnswer(path, problem string, q desk.Said, wait time.Duration) error {
+	ctx, stop := d.interrupted()
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	id := printable(q.ID, false)
+	none := fmt.Errorf("%w to question %s, which stays on the board", errNoAnswer, id)
+	moved := d.moves(ctx, path, "", problem, func(desk.FeedTask) bool { return false })
+	for first := true; ; first = false {
+		st, err := d.board(path, problem)
+		if err != nil && !unanswered(err) {
+			return err
+		}
+		// One that was there already may have its answer at once.
+		if said := d.becameOf(q.ID, st); err == nil && said != "" {
+			_, err := fmt.Fprint(d.stderr, said)
+			return err
+		}
+		if len(d.heard) > 0 {
+			return d.waitEnds(none)
+		}
+		if first {
+			_, _ = fmt.Fprintf(d.stderr, "Waiting for the answer until %s.\n", localTime(d.now().Add(wait)))
+		}
+		if d.restUntil(ctx, &moved, err) {
+			return none
+		}
+	}
+}
+
+// board reads a problem's status for an agent that waits, with what somebody
+// said to it. It takes its own time, not the wait's: what comes with an answer
+// that is lost doesn't come again.
+func (d *deskCLI) board(path, problem string) (st desk.Status, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTime)
+	defer cancel()
+	err = d.callDesk(ctx, path, "", desk.ToolStatus, desk.ProblemIn{Problem: problem}, &st)
+	return st, err
+}
+
+// becameOf says what became of a question of the agent's that needs no answer
+// any more, going by the problem's status and by what somebody said to the
+// agent, or "" while it does.
+func (d *deskCLI) becameOf(id string, st desk.Status) string {
+	named := printable(id, false)
+	if slices.ContainsFunc(d.heard, func(m desk.Message) bool { return m.Answers == id }) {
+		return "That answers your question " + named + ".\n"
+	}
+	var about []desk.Note
+	for _, n := range st.Notes {
+		switch {
+		case n.ID == id && n.Question && n.Answered.IsZero():
+			return ""
+		case n.ID == id && n.ClosedBy != "":
+			return "Somebody closed your question " + named + " without an answer.\n"
+		case n.ID == id, n.Answers == id:
+			about = append(about, n)
+		}
+	}
+	if len(about) == 0 {
+		return "Your question " + named + " isn't open any more, and has made way for newer notes on the board.\n"
+	}
+	return "Your question " + named + " has an answer, which came with something else that you asked the desk:\n" +
+		strings.Join(noteLines(about, st.Agents, st.At), "\n") + "\n"
 }
 
 // agentCalled is the id of the one of a problem's agents that has this id, or

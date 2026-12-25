@@ -65,6 +65,11 @@ type deskWorld struct {
 	kept desk.Changes
 	// strangers has the desk take every person for an agent.
 	strangers bool
+	// told is what somebody said to the agent, which comes with its next call,
+	// unless that is one whose answer it says that no agent reads.
+	told []desk.Message
+	// notes stand on the board of problem followed.
+	notes []desk.Note
 }
 
 type deskCall struct {
@@ -117,6 +122,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	t.Cleanup(w.auth.Close)
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
+	srv.AddReceivingMiddleware(w.tells)
 	w.agents = srv
 	mcp.AddTool(srv, &mcp.Tool{Name: desk.ToolBrief}, func(_ context.Context, req *mcp.CallToolRequest, in desk.TaskIn) (*mcp.CallToolResult, desk.BriefOut, error) {
 		w.record(req, desk.ToolBrief, in)
@@ -161,6 +167,7 @@ func newDeskWorld(t *testing.T) *deskWorld {
 	// As the desk does, only a person signed in as themselves is offered
 	// desk_confirm, desk_reject, desk_close and desk_open.
 	people := mcp.NewServer(&mcp.Implementation{Name: "desk"}, nil)
+	people.AddReceivingMiddleware(w.tells)
 	w.lockTools(srv)
 	w.lockTools(people)
 	w.confirmTool(people)

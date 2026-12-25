@@ -110,8 +110,18 @@ func (c Client) query(ctx context.Context, q query.Query, consistency string) ([
 // q.Limit documents, or the Data API's page size. Query reads on, and
 // with a small limit would read every match a few at a time.
 func (c Client) Page(ctx context.Context, q query.Query) ([]dataapi.Doc, error) {
+	return c.page(ctx, q, dataapi.ConsistencyEventual)
+}
+
+// PageLatest is Page once the projection has applied every write committed so
+// far, as QueryLatest is Query.
+func (c Client) PageLatest(ctx context.Context, q query.Query) ([]dataapi.Doc, error) {
+	return c.page(ctx, q, dataapi.ConsistencyStrong)
+}
+
+func (c Client) page(ctx context.Context, q query.Query, consistency string) ([]dataapi.Doc, error) {
 	var res dataapi.QueryResult
-	if err := c.do(ctx, http.MethodPost, "/v1/query", dataapi.QueryRequest{Query: q}, &res); err != nil {
+	if err := c.do(ctx, http.MethodPost, "/v1/query", dataapi.QueryRequest{Query: q, Consistency: consistency}, &res); err != nil {
 		return nil, err
 	}
 	return res.Documents, nil

@@ -227,10 +227,9 @@ func (t FeedTask) next(ts TaskStatus) FeedTask {
 
 // Track brings a problem's live feed up to date with where its tasks stand,
 // what its agents do now and what was said, and writes nothing if none of that
-// changed.
-// Whoever moves a task calls it afterwards: the desk through a Tracker, and the
-// checker. Two at once can't undo each other: each write names the version it
-// read, and the one that loses works the feed out again.
+// changed. Whoever moves a task calls it afterwards: the desk through a Tracker,
+// and the checker. Two at once can't undo each other: each write names the
+// version it read, and the one that loses works the feed out again.
 func (d *Desk) Track(ctx context.Context, problemID string) error {
 	return d.trackAnd(ctx, problemID, false)
 }
