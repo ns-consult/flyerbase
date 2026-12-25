@@ -1245,16 +1245,19 @@ func TestJobWhateverHappens(t *testing.T) {
 	}
 	from := atoi(os.Getenv("FLYERBASE_JOB_SEED"))
 	for seed := from; seed < from+seeds; seed++ {
-		t.Run(strconv.Itoa(seed), func(t *testing.T) {
-			t.Parallel()
-			w := newWorld(t)
-			w.random(rand.New(rand.NewPCG(uint64(seed), 7)), 24)
-		})
+		for way, releases := range map[string]bool{"": false, "-approved": true} {
+			t.Run(strconv.Itoa(seed)+way, func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t)
+				w.job.Releases = releases
+				w.random(rand.New(rand.NewPCG(uint64(seed), 7)), 24)
+			})
+		}
 	}
 }
 
 func (w *world) random(r *rand.Rand, steps int) {
-	t := w.t
+	t, releases := w.t, w.job.Releases
 	var log []string
 	did := func(format string, args ...any) { log = append(log, fmt.Sprintf(format, args...)) }
 	defer func() {
@@ -1270,6 +1273,7 @@ func (w *world) random(r *rand.Rand, steps int) {
 		did("%s: line %d of c.txt, on %.7s", by, i+1, on)
 		return strings.Join(lines, "")
 	}
+	cuts := 0
 	fine := map[string]bool{} // the tasks whose changes go with anything
 	mains := []string{w.head("main")}
 	was := ""
@@ -1356,11 +1360,31 @@ func (w *world) random(r *rand.Rand, steps int) {
 			did("a flake")
 			w.hub.Flakes = 1
 		case x < 16:
-			did("the CI is cut off")
-			w.hub.Cut = 1
+			if cuts++; cuts < tries { // after more, a person has to look
+				did("the CI is cut off")
+				w.hub.Cut = 1
+			}
 		case x < 17:
 			w.now = w.now.Add(time.Duration(r.IntN(8)) * time.Hour)
 			did("time passes")
+		case x < 20 && releases:
+			var some []desk.Change
+			for _, c := range w.desk.Changes {
+				if x < 18 || r.IntN(2) == 0 { // one of them, or some
+					some = append(some, c)
+				}
+			}
+			if x < 18 && len(some) > 0 {
+				some = []desk.Change{some[r.IntN(len(some))]}
+			}
+			for _, c := range some {
+				if c.Approved != nil && x < 18 {
+					did("took back %s", c.Task)
+					w.takeBack(c.Task)
+				} else {
+					did("approved %v", w.approveAll(c.Task))
+				}
+			}
 		case x < 18:
 			if p := w.request(); p != nil {
 				ids := slices.Sorted(maps.Keys(boxes(p.Body)))
@@ -1402,11 +1426,17 @@ func (w *world) random(r *rand.Rand, steps int) {
 				broke = true
 				did("a push fails")
 			}
+			main := w.head("main")
 			err := w.run()
 			_ = os.Remove(filepath.Join(w.remote, ".git", "refuse"))
 			did("   run: %s, %v", strings.Join(w.said, " | "), err)
 			if err != nil && !broke {
 				t.Fatalf("the job: %v", err)
+			}
+			for _, id := range beta.Taken(w.git("log", "--format=%B", main+"..main")) {
+				if !slices.ContainsFunc(w.desk.Changes, func(c desk.Change) bool { return c.Handin == id && c.Approved != nil }) {
+					t.Fatalf("nobody approved %s, and it put that on main", id)
+				}
 			}
 			look()
 		}
@@ -1418,6 +1448,23 @@ func (w *world) random(r *rand.Rand, steps int) {
 	w.settles(func(err error) { t.Fatalf("the job: %v", err) })
 	did("   run: %s", strings.Join(w.said, " | "))
 	look()
+	if releases {
+		for _, c := range w.desk.Changes {
+			w.approveAll(c.Task)
+		}
+		w.settles(func(err error) { t.Fatalf("the job: %v", err) })
+		did("   run: %s", strings.Join(w.said, " | "))
+		w.has("", "")
+		if f := w.fails(w.head("main")); len(f) > 0 {
+			t.Errorf("on main %v fail", f)
+		}
+		has := strings.Fields(w.git("ls-tree", "--name-only", "main"))
+		for task, is := range fine {
+			if is && !slices.Contains(has, task+".txt") {
+				t.Errorf("main doesn't have %s, but %v", task, has)
+			}
+		}
+	}
 	s := w.onBeta()
 	var on []string
 	for _, c := range s.Changes {

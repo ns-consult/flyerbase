@@ -745,8 +745,11 @@ branch still has it then, so `branches/{problem}` lists it until the branch is b
 on the revert, and the desk hands its task out after that. If a commit takes back
 several, it says of none of them that it was at fault: they lose their
 `released` mark and wait on the branch for the next release, unless someone
-[turns them down](#turning-a-hand-in-down). What was merged before the problem had a
-branch counts as released when its task was done.
+[turns them down](#turning-a-hand-in-down). A yes that they [had on the
+desk](#approving-a-release) is used up then, which the checker writes to
+`releaseApprovals/{hand-in}-{commit}`, with the commit that took them back and its
+reason. What was merged before the problem had a branch counts as released when its
+task was done.
 
 **Holdouts on the platform.** A holdout lives in the `holdouts` collection
 ([the documents](../examples/problems/README.md)), which only the problem's
@@ -2293,10 +2296,12 @@ release has taken: those would be left there.
 #### Keeping the branch
 
 `flyerbase problems beta` builds the branch, and keeps a pull request open that
-releases what is on it. A workflow of the repository runs it over and over: each
-run takes the steps that the last one's results allow, and says what it did. With
-`-wait`, one call goes on by itself for as long as the CI is testing something for
-it. `-dry-run` says what it would do now.
+releases what is on it. With `-releases`, it takes what the problem's owner
+[approves on the desk](#approving-a-release) to the main branch instead. A workflow
+of the repository runs it over and over: each run takes the steps that the last
+one's results allow, and says what it did. With `-wait`, one call goes on by itself
+for as long as the CI is testing something for it. `-dry-run` says what it would do
+now.
 
 ```console
 $ flyerbase problems beta -problem roadmap -guest https://console.example.com/desk/
@@ -2317,7 +2322,8 @@ The release request is ready: https://github.com/acme/app/pull/712
    and what was left out, and why. The checker
    [goes by that](#the-platforms-checker). The branch is never forced: each build
    has the last one in its history.
-4. **The release request has the same changes**, on `beta-release`.
+4. **The release request has the same changes**, on `beta-release`. With `-releases`
+   there is no request, and that branch is where the CI tests what is approved.
 
 The branch follows the main one when it has something new to take, after a
 release or a revert there, when the two conflict, and when nothing is on it,
@@ -2342,21 +2348,23 @@ is something else to release.
 
 **What it does on its own, and what it doesn't.** It pushes to the problem's
 branch and the two next to it, starts the CI there and runs it again or stops it,
-and writes the release request. It never pushes to the main branch, and merges and
-approves nothing. It puts together what agents wrote, but checks none of that out
-and runs none of it, and leaves out a change after which any file under `.github/`
-would differ from the main branch's. The CI does run it, on `beta-next` and
-`beta-release`, with whatever its workflow gives a job there. So the workflow that
-tests a commit needs a read-only token and no secrets.
+and writes the release request. It approves nothing, and never pushes to the main
+branch unless it runs with `-releases`. It puts together what agents wrote, but checks
+none of that out and runs none of it, and leaves out a change after which any file
+under `.github/` would differ from the main branch's. The CI does run it, on
+`beta-next` and `beta-release`, with whatever its workflow gives a job there. So the
+workflow that tests a commit needs a read-only token and no secrets.
 
 **What it needs:**
 
 - Git 2.40 or newer, and a clone with the whole history whose remote it may
   push to.
 - In `$GITHUB_TOKEN`, a token that may write contents, actions and pull requests.
-- Someone to open each release request. The job says where, and so does the desk
-  ([`request`](#what-a-release-would-bring)). That takes a person one click, and the job
-  writes the rest. It opens them itself if the repository lets GitHub Actions
+- With `-releases`, a remote that lets it [push to the main
+  branch](#approving-a-release).
+- Without it, someone to open each release request. The job says where, and so does the
+  desk ([`request`](#what-a-release-would-bring)). That takes a person one click, and the
+  job writes the rest. It opens them itself if the repository lets GitHub Actions
   [create and approve pull requests](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests),
   in its settings under Actions, General. Mind the second half of that: where the main
   branch asks for an approval, one from a person is what keeps workflows from getting
@@ -2381,6 +2389,7 @@ tests a commit needs a read-only token and no secrets.
 | `-repo`, `-remote` | The clone (default `.`) and what it calls GitHub (default `origin`). |
 | `-main`, `-ci` | The main branch (default `main`) and the file of the workflow that tests a commit (default `ci.yml`). |
 | `-every` | How old the branch may get while the main one moves on and nothing else is new (default 6h). |
+| `-releases` | Take what the problem's owner approves on the desk to the main branch, in place of the release request. The desk takes approvals once the branch says that the job does so. |
 | `-wait` | How long to go on, at most, while the CI is testing something for it (default 0: take the next steps once). It looks again every two minutes, or less often if a look takes many calls of GitHub's API. |
 | `-page` | The problem's [release page](#the-release-page), which the request links to (default: the one of the desk at `-guest`). |
 | `-dry-run` | Say what it would do, push nothing and change nothing on GitHub. |
@@ -2392,7 +2401,8 @@ to start from the problem's branch.
 
 This repository runs the job from
 [`beta.yml`](https://github.com/ns-consult/flyerbase/blob/main/.github/workflows/beta.yml),
-for its own roadmap. That workflow always runs the code of `main`, also when someone
+for its own roadmap, without `-releases` so far. That workflow always runs the code of
+`main`, also when someone
 sets it off by editing the release request. It can't bring anything to `main`: the
 rules of that branch ask for a pull request that somebody else approved, and don't
 count a workflow among those who may go around them. If something doesn't work, its run
@@ -2456,8 +2466,11 @@ Each change has:
   desk has the problem's changes read at all, so that one without a reading waits for
   its first;
 - who [approved it](#approving-a-release) for the main branch and when (`approved`),
-  which other tasks' changes it then still waits for (`waits`), and a `view` that an
-  approval names.
+  which other tasks' changes it then still waits for (`waits`), why it can't go out yet
+  (`held`), and a `view` that an approval names;
+- when the main branch had it in a release that was [taken
+  back](#taking-a-release-back) there (`takenBack`): the `commit` that did, when (`at`)
+  and the `reason` that its message gives.
 
 `request` is where a person opens [the release request](#keeping-the-branch), or finds
 it if it is open. It is there once something is on the branch, if the repository is on
@@ -2468,12 +2481,12 @@ brought. `commit` and `readAt` say what the checker last read of the branch.
 
 Merging the release request is one way to say yes to a release. The other needs
 nothing on GitHub: the problem's owner approves changes on the desk, one or many at
-once, and the job that keeps the branch takes those to the main one by itself
+once, and [the job that keeps the branch](#keeping-the-branch) takes those to the main
+one by itself, if it runs with `-releases`
 ([#672](https://github.com/ns-consult/flyerbase/issues/672)). `desk_changes` says in
 `releases` whether the repository has a job that does so, which the checker reads on
-the branch, and in `canApprove` whether whoever asks may approve. `flyerbase problems
-beta` doesn't release by itself yet. Until it does, the desk takes no approvals, and
-says to merge the release request.
+the branch, and in `canApprove` whether whoever asks may approve. Where it has none, the
+desk takes no approvals, and says to merge the release request.
 
 ```console
 $ flyerbase desk approve -problem roadmap t5 t7
@@ -2513,6 +2526,62 @@ pass `-yes`. `-all` is every change that waits for a yes. It takes your own toke
   that it doesn't merge without. If you take one of those back later, it stays on the
   problem's branch as well, and says in `waits` for which.
 - **You can take it back** with `-take-back`, until a release has the change.
+- **It brings a change to the main branch once.** If a release is [taken
+  back](#taking-a-release-back) there, what it brought needs a new yes.
+
+**How it gets to the main branch.** With its next run, the job
+
+1. puts what is approved, and nothing else, on the commit of the main branch that the
+   problem's branch is built on, and has the CI test that. What the CI has passed on
+   already, such as all that is on the branch, it doesn't test again;
+2. asks the desk once more whether each of the changes is still approved, and merges
+   them into the main branch in one commit, whose message names them and links the CI's
+   run. Each change keeps a commit of its own in there;
+3. closes the pull requests that they came from, once the checker has found them on the
+   main branch.
+
+It never forces a push. If the main branch has moved on, the merge goes on top of that.
+If the two conflict, the release waits until the problem's branch is built on the newer
+one. And while the CI fails on the main branch itself, nothing goes there, since nobody
+could tell what a release breaks.
+
+**What holds an approved change back.** The others go without it. `held` says why, the
+board asks the owner for what would help, and each run of the job tries again:
+
+- **It needs another change** that isn't approved. With only what is approved, it fails
+  the CI or doesn't merge. A change's `needs` name the ones that it doesn't merge
+  without. The others, only such a test shows, and `held` then names the changes that it
+  was made on top of. Approve the one that it needs as well.
+- **Whoever opened its pull request may not push to the repository**, or that no longer
+  has the commit that passed. The desk alone doesn't decide what goes to the main branch,
+  or whoever got into it could release anything. So a person has to bring that one there,
+  such as in a pull request of their own.
+
+**What the job needs for that** is a remote that lets it push to the main branch. On
+GitHub, a workflow's own token isn't enough where that branch asks for pull requests, and
+[no workflow starts](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
+for what is pushed with it: neither the CI nor what rolls the release out. Give the
+workflow a [deploy
+key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys#deploy-keys)
+that may write, as the `ssh-key` of `actions/checkout`, and let deploy keys go around the
+[ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository#granting-bypass-permissions-for-your-branch-or-tag-ruleset)
+of the main branch. Whoever can change that workflow on the main branch can then push
+there. No step next to that key should check out, build or run anything but the main
+branch's own code.
+
+#### Taking a release back
+
+Revert it on the main branch, as you would any commit there: the whole release with
+`git revert -m 1` and the id of its merge, or one change with `git revert` and the id of
+its own commit, which its task has as `released`. Say in the message what went wrong. The
+[checker](#the-platforms-checker) finds that within 10 minutes:
+
+- **One change alone** goes back to the agents with that reason, as if you had [turned it
+  down](#turning-a-hand-in-down). So does the only one of a release.
+- **Several at once** all wait on the problem's branch again, since nobody can tell
+  which of them was at fault. None goes out again on the yes that it had: each needs a
+  new one, and `takenBack` tells whoever looks at it that the main branch had it before.
+  Turn down the one that broke something, and approve the others again.
 
 ### Another agent reads each change
 
@@ -2956,7 +3025,8 @@ task has:
   has the problem's `branch`.
 - **`approved`**, once the problem's owner [approved a
   release](#approving-a-release) with the change that the task is done with: who that
-  was (`by`) and when (`at`). It stays there once the change is released.
+  was (`by`) and when (`at`). It stays there once the change is released. Until then,
+  **`held`** says why it can't go out yet, if something holds it back.
 - **`area`**, the label its spec groups it under, for the map: the locked
   spec's, or the newest spec's while none is locked.
 - **`wants`**, what it [was asked for](#adding-an-item), in the words of whoever
@@ -3048,7 +3118,7 @@ The problem has an `attention` of its own, for what isn't about one task:
 | --- | --- |
 | `budget-low` | It has tasks left, and its attempts have spent 80% of the budget, or the forecast's low end needs more than is left. |
 | `budget-spent` | It has tasks left, and they have spent all of it: the desk hands out no new task until the owner raises it. |
-| `release-waiting` | [Its branch](#a-branch-for-what-passed) has changes that no release has taken to the main one yet, or, where a job in the repository releases them, that wait for the owner's [approval](#approving-a-release). The detail names their tasks. |
+| `release-waiting` | [Its branch](#a-branch-for-what-passed) has changes that no release has taken to the main one yet, or, where a job in the repository releases them, that wait for the owner's [approval](#approving-a-release). The detail names their tasks. There is another one for each approved change that something holds back, with why. |
 | `branch-late` | A change that passed more than 4 hours ago isn't on the branch, or one that was turned down as long ago still is, or one that was approved as long ago isn't on the main branch. So whatever does that may have stopped. |
 | `question` | An agent asks something that isn't about one task. |
 
@@ -3388,8 +3458,9 @@ its agents do, when somebody last wrote on its board, and what the checker is on
   `writer` while it waits for an agent to [write its
   tests](#writing-a-tasks-tests), and **`writing`** is who does, as in `by`.
 - **`approved`** is true once the problem's owner [approved a
-  release](#approving-a-release) with the change that the task is done with. That is no
-  move of the task either, so its `at` stays as it is.
+  release](#approving-a-release) with the change that the task is done with, and
+  **`held`** while something keeps that from going out. Neither is a move of the task, so
+  its `at` stays as it is.
 - **`released`** is true once a release took a merged task's work to the main
   branch, where work collects on [another one](#a-branch-for-what-passed) first.
   The feed's `branch` is that branch's newest commit that the checker has read,

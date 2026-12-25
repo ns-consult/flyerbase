@@ -23,6 +23,9 @@ type entry struct {
 	by           person // who opened the pull request
 	at           time.Time
 	beta.Work
+	// from is what GitHub calls whoever opened the pull request, and now the newest
+	// commit that it has.
+	from, now string
 }
 
 func (e entry) change() beta.Change {
@@ -152,6 +155,10 @@ type builder struct {
 	repo
 	// main and branch are what the reasons call the two branches.
 	main, branch string
+	// releases says that the job takes what is approved to the main branch, and held
+	// why it can't yet take an approved change, by the hand-in.
+	releases bool
+	held     map[string]string
 }
 
 // line puts changes on a commit of the main branch, one after the other. One that

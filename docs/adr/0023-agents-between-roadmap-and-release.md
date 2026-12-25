@@ -52,6 +52,11 @@ What lies between them runs without one.
   and names the wrong fixes that its tests are known to let through and the
   lines to look at first. The person approves all of it or picks what goes to
   main, and what they turn down goes back to the agents (#669, #670, #672).
+- **What they approve goes to main by itself**, where a repository lets the job that
+  builds beta push there. The person approves on the problem's page, and the yes is for
+  what that showed them. The job takes exactly those changes, once the CI passes on them
+  without the rest, and holds back one that needs more. A yes is good for one time: what
+  someone takes off main again needs a new one (#672).
 
 Two more steps make up for the person who is gone from the middle. An agent on
 another model family than its writer's reads each finished change. What it finds
@@ -89,6 +94,10 @@ problem's owner may run all of them, each with an agent of its own.
 - **Merge into a beta branch that lives on.** To drop a change then takes a
   revert, and the branch drifts away from main. Beta that is built from main each
   time drops a change by leaving it out.
+- **Release only by merging a pull request.** That needs no job that may push to main,
+  and stays the way for a repository that doesn't want one. But it is a second place to
+  go to, and a merge there says nothing about what the person had seen: an objection
+  that came in a minute before goes out with the rest.
 
 ## Consequences
 
@@ -107,6 +116,10 @@ problem's owner may run all of them, each with an agent of its own.
   change they approve.
 - Work from outside the organization needs its own answer before a problem's
   owner lets anyone in: whether a person looks at it before it goes to beta.
+- A job that releases has a key to main. So it runs none of the code that it puts
+  together, and takes only changes from pull requests by people who may push to the
+  repository anyway. Whoever got into the desk could then release nothing but those, and
+  only what passes the CI.
 - New pieces to build and run: the job that builds beta and keeps the release
   request, the before and after of each change, and the page to approve a release
   on.

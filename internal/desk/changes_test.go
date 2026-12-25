@@ -503,6 +503,10 @@ func TestBranchAttention(t *testing.T) {
 		ts.Approved = &Approved{By: "olivia", At: now.Add(-ago)}
 		return ts
 	}
+	held := func(ts TaskStatus) TaskStatus {
+		ts.Held = "It fails without t9."
+		return ts
+	}
 	releases := func(b *Branch, lastNeeds ...string) *Branch {
 		b.Releases, b.Changes[len(b.Changes)-1].Needs = true, lastNeeds
 		return b
@@ -532,6 +536,15 @@ func TestBranchAttention(t *testing.T) {
 			[]string{"branch-late: The branch beta doesn't keep up: t1 was approved 5 hours ago and isn't on the main branch."}},
 		{"approved, and waits for another", releases(on("t1", "t2"), "t1"), []TaskStatus{passed("t1", StateMerged, late), approved("t2", late)},
 			[]string{"release-waiting: 1 change passed every check and is on beta: t1. It goes"}},
+		{"approved, and held back", releases(on("t1", "t2")), []TaskStatus{held(approved("t1", late)), approved("t2", late)},
+			[]string{"release-waiting: t1 is approved, but doesn't go to the main branch yet. It fails without t9.",
+				"branch-late: The branch beta doesn't keep up: t2 was approved 5 hours ago and isn't on the main branch."}},
+		{"approved, and waits for one that is held back", releases(on("t1", "t2"), "t1"), []TaskStatus{held(approved("t1", time.Minute)), approved("t2", late)},
+			[]string{"release-waiting: t1 is approved, but doesn't go to the main branch yet. It fails without t9."}},
+		{"held back, and waits for another", releases(on("t1", "t2"), "t1"), []TaskStatus{passed("t1", StateMerged, late), held(approved("t2", late))},
+			[]string{"release-waiting: 1 change passed every check and is on beta: t1. It goes"}},
+		{"held back, and nothing releases it any more", on("t1"), []TaskStatus{held(approved("t1", late))},
+			[]string{"release-waiting: 1 change passed every check and is on beta: t1. No release has taken it to the main branch yet."}},
 		{"approved, and nothing releases it any more", on("t1"), []TaskStatus{approved("t1", late)},
 			[]string{"release-waiting: 1 change passed every check and is on beta: t1. No release has taken it to the main branch yet."}},
 	} {

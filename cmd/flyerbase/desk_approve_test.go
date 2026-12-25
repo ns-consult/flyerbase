@@ -29,8 +29,15 @@ func approving(problem, who string, at time.Time) desk.Changes {
 	out := desk.Changes{Problem: problem, Title: "Approving", Branch: "beta", Releases: true, CanApprove: who == "olivia", At: at, Request: "https://github.com/o/r/compare/beta-release",
 		Changes: []desk.Change{change("1", "One \x1b[2J", nil, nil, nil), change("2", "Two", nil, []string{"a1"}, nil),
 			change("3", "Three", yes, nil, nil), change("4", "Four", yes, []string{"a2", "a3"}, []string{"a2\x1b"})}}
-	if problem == "manual" {
+	switch problem {
+	case "manual":
 		out.Releases, out.CanApprove = false, false
+	case "holding":
+		out.Changes[2].Held, out.Changes[3].Held = "Without the rest\x1b this fails: Go tests.", "It doesn't merge without the rest."
+	case "back":
+		out.Changes = out.Changes[1:3]
+		out.Changes[0].TakenBack = &desk.TakenBack{Commit: "5762dea0c1b2c3d4", At: at.Add(-2 * time.Hour), Reason: "The total\x1b\nwas wrong."}
+		out.Changes[1].TakenBack = &desk.TakenBack{Commit: "c0de", At: at.Add(-3 * time.Hour)}
 	}
 	return out
 }
@@ -199,12 +206,29 @@ func TestDeskChangesApproved(t *testing.T) {
 	w := newDeskWorld(t)
 	w.login()
 	_, out, _ := strings.Cut(w.must("changes", "-problem", "approving"), "\n\na3  ")
-	if want := "Three\n  https://github.com/o/r/pull/3, by alice (own), passed 1h0m ago\n" +
+	want := "Three\n  https://github.com/o/r/pull/3, by alice (own), passed 1h0m ago\n" +
 		"  Approved by olivia\uFFFD 5m ago, so it goes to the main branch by itself.\n" +
 		"\na4  Four\n  https://github.com/o/r/pull/4, by alice (own), passed 1h0m ago\n  Can't go without: a2, a3.\n" +
 		"  Approved by olivia\uFFFD 5m ago, but it waits for a2\uFFFD, which doesn't go out yet.\n" +
-		"\nWhat the problem's owner approves goes to the main branch by itself:\nflyerbase desk approve -problem approving -all\n"; out != want {
+		"\nWhat the problem's owner approves goes to the main branch by itself:\nflyerbase desk approve -problem approving -all\n"
+	if out != want {
 		t.Errorf("printed\n%s\nwant\n%s", out, want)
+	}
+	// The job can't release a3 yet, and a4 waits for another anyway.
+	held := strings.Replace(want, "so it goes to the main branch by itself.\n", "but it doesn't go out yet. Without the rest\uFFFD this fails: Go tests.\n", 1)
+	held = strings.Replace(held, "-problem approving", "-problem holding", 1)
+	if _, out, _ := strings.Cut(w.must("changes", "-problem", "holding"), "\n\na3  "); out != held {
+		t.Errorf("with one held back it prints\n%s\nwant\n%s", out, held)
+	}
+	// The main branch had both, and took them back. One is approved again.
+	_, back, _ := strings.Cut(w.must("changes", "-problem", "back"), "\n\na2  ")
+	if want := "Two\n  https://github.com/o/r/pull/2, by alice (own), passed 1h0m ago\n  Can't go without: a1.\n" +
+		"  The main branch had it with others, and commit 5762dea0c1b2 took them back 2h0m ago: The total\uFFFD\n  was wrong.\n" +
+		"\na3  Three\n  https://github.com/o/r/pull/3, by alice (own), passed 1h0m ago\n" +
+		"  The main branch had it with others, and commit c0de took them back 3h0m ago, and doesn't say why.\n" +
+		"  Approved by olivia\uFFFD 5m ago, so it goes to the main branch by itself.\n" +
+		"\nWhat the problem's owner approves goes to the main branch by itself:\nflyerbase desk approve -problem back -all\n"; back != want {
+		t.Errorf("with two that were taken back it prints\n%s\nwant\n%s", back, want)
 	}
 	if out := w.must("changes", "-problem", "done"); strings.Contains(out, "To release") || strings.Contains(out, "desk approve") {
 		t.Errorf("with all of them approved it prints\n%s", out)

@@ -39,7 +39,7 @@ func (w *deskWorld) statusTool(srv *mcp.Server) {
 				{Task: "f2", Title: "Two", State: desk.StateLeased, Holder: &desk.Holder{Holder: "alice", Seat: desk.SeatOwn, Since: at}},
 				{Task: "f3", Title: "Three", State: desk.StateNoLock, Attention: []desk.Attention{{Reason: desk.NeedsLock, Detail: "Its spec is ready to lock."}}},
 				{Task: "f0", Title: "Zero", State: desk.StateNoLock, Attention: []desk.Attention{{Reason: desk.NeedsSpec, Turn: desk.TurnWriter, Detail: "It has none."}}},
-				{Task: "f7", Title: "Seven", State: desk.StateMerged, Approved: &desk.Approved{By: "olivia", At: at}}}
+				{Task: "f7", Title: "Seven", State: desk.StateMerged, Approved: &desk.Approved{By: "olivia", At: at}, Held: "It fails."}}
 			return nil, st, nil
 		case "planning":
 			st.Summary = &desk.Summary{Text: "Planning the first tasks.", Agent: "house", At: at.Add(-10 * time.Second)}
@@ -183,7 +183,7 @@ func TestDeskTasks(t *testing.T) {
 	}
 	out = w.must("tasks", "-problem", "collected")
 	if want := "Problem collected (Flyerbase \uFFFD[2Jroadmap): 1 open, 1 verified, 2 merged.\n" +
-		"What passes collects on beta\uFFFD until a release. 1 of its 2 merged tasks are released.\n\n"; !strings.HasPrefix(out, want) ||
+		"What passes collects on beta\uFFFD until a release. 1 of its 2 merged tasks is released.\n\n"; !strings.HasPrefix(out, want) ||
 		!strings.HasSuffix(out, "  Four\n\nPassed their check, and don't count any more:\n"+
 			"  c4  https://github.com/o/r/pull/4\n      broke TestSignIn, e2e\uFFFD: With it on beta,\n        two checks fail.\n"+
 			"\nNeeds a person:\n  release-waiting: 1 change is on beta: c2.\n      Release it.\n") {

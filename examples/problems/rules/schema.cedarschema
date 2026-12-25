@@ -247,13 +247,16 @@ entity Rejection in [Collection] = {
 };
 
 // releaseApprovals/{handin}-{nanos}: the word of a problem's owner on whether a release may
-// take a change (issue #672). The newest one of a hand-in counts.
+// take a change (issue #672). The newest one of a hand-in counts. When the main branch
+// takes back a release that brought several, a yes has had its turn, and the checker
+// writes one that says so, releaseApprovals/{handin}-{commit}.
 entity ReleaseApproval in [Collection] = {
   problem: Problem,
   task: Task,
   handin: Handin,
   approved: Bool,              // false takes an earlier yes back
-  by: User,
+  by?: User,                   // the owner, or
+  commit?: String,             // the main branch's commit that took the release back
 };
 
 // readings/{handin}-{key}: what an agent found when it read a change that had

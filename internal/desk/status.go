@@ -222,8 +222,10 @@ type TaskStatus struct {
 	DoneAt time.Time `json:"doneAt,omitzero"`
 	// Approved is the yes of the problem's owner to a release with the change that
 	// it is done with, and Released where a release took that to the main branch,
-	// where the problem's hand-ins collect on another one first.
+	// where the problem's hand-ins collect on another one first. Held says why none
+	// takes an approved one yet.
 	Approved *Approved `json:"approved,omitempty"`
+	Held     string    `json:"held,omitempty"`
 	Released *Released `json:"released,omitempty"`
 	// Attention says why the task needs somebody, when it does: an agent
 	// whose turn it is, or a person. Its state stays what it is: a task can be
@@ -469,7 +471,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		return nil, nil, err
 	}
 	if p.branch != "" {
-		if b.approved, err = d.approvals(ctx, p.id); err != nil {
+		if b.approved, b.takenBack, err = d.approvals(ctx, p.id); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -562,6 +564,7 @@ func (d *Desk) taskStatuses(ctx context.Context, c Caller, p problem, b *board, 
 		}
 		if ts.passing != nil {
 			ts.Approved = b.approved[lastSegment(ts.passing.Path)]
+			ts.Held = b.held(id, lastSegment(ts.passing.Path))
 		}
 		if ts.State != StateClosed { // what an agent wants to know about that can wait
 			for _, q := range b.asked(p.id, id) {

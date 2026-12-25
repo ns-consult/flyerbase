@@ -438,6 +438,7 @@ func TestView(t *testing.T) {
 		"in another order":   func(c *Change) { c.Needs = []string{"a", "b"} },
 		"on the branch":      func(c *Change) { c.OnBranch = true },
 		"approved":           func(c *Change) { c.Approved = &Approved{By: "olivia"} },
+		"held back":          func(c *Change) { c.Held = "It doesn't merge." },
 		"NEW another commit": func(c *Change) { c.Handin = "h2" },
 		"NEW needs less":     func(c *Change) { c.Needs = []string{"b"} },
 		"NEW a reading": func(c *Change) {
@@ -445,6 +446,8 @@ func TestView(t *testing.T) {
 		},
 		"NEW an objection": func(c *Change) { c.Readings = []Reading{{Agent: "codex", Objects: true, Says: "Fine."}} },
 		"NEW a gap":        func(c *Change) { c.Gap = &Gap{Why: "fine", Fakes: []PassingFake{{Name: "f1"}, {Name: "f2"}}} },
+		"NEW taken back":   func(c *Change) { c.TakenBack = &TakenBack{Commit: "a"} },
+		"NEW and again":    func(c *Change) { c.TakenBack = &TakenBack{Commit: "b"} },
 	} {
 		changed := c
 		change(&changed)
@@ -479,11 +482,130 @@ func TestWaits(t *testing.T) {
 		"in the other order": {[]Change{{Task: "c", Needs: []string{"b"}, Approved: yes}, {Task: "b", Needs: []string{"a"}, Approved: yes}, {Task: "a"}}, map[string][]string{"b": {"a"}, "c": {"b"}}},
 		"through both": {[]Change{{Task: "c", Needs: []string{"b", "a"}, Approved: yes}, {Task: "b", Needs: []string{"a"}, Approved: yes}, {Task: "a"}},
 			map[string][]string{"b": {"a"}, "c": {"b", "a"}}},
+		"one is held back": {[]Change{{Task: "a", Approved: yes, Held: "It fails."}, {Task: "b", Needs: []string{"a"}, Approved: yes}, {Task: "c", Needs: []string{"b"}, Approved: yes}, {Task: "d", Approved: yes}},
+			map[string][]string{"b": {"a"}, "c": {"b"}}},
 	} {
 		if got := waits(c.changes); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
+}
+
+// Why the job in the repository can't take an approved change to the main branch yet
+// stands beside that change wherever it shows, as long as the owner's yes to it does.
+func TestHeldBack(t *testing.T) {
+	const why = "With only what is approved, this fails: Go tests."
+	yes := &Approved{By: "olivia"}
+	b := &board{branch: &Branch{Changes: []BranchChange{{Task: "t1", Handin: "t1-1", Held: why}, {Task: "t2", Handin: "t2-1"}}},
+		approved: map[string]*Approved{"t1-1": yes, "t1-2": yes, "t2-1": yes}}
+	for name, c := range map[string]struct{ task, handin, want string }{
+		"held back": {"t1", "t1-1", why}, "another hand-in for its task": {"t1", "t1-2", ""}, "another task": {"t2", "t2-1", ""}, "not on the branch": {"t3", "t1-1", ""},
+	} {
+		if got := b.held(c.task, c.handin); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	if got := (&board{}).held("t1", "t1-1"); got != "" {
+		t.Errorf("without a branch: %q", got)
+	}
+
+	w := newWorld(t)
+	w.collects()
+	w.releases = true
+	on := []BranchChange{{Task: "t1", Handin: w.passed(w.next(alice), seventh), Head: passedHead}}
+	w.onBeta(commitOf("b1"), on, merged("t1"))
+	shows := func(when, want string) {
+		t.Helper()
+		is, st := w.changes(asBob, "bob"), w.feed(&asBob, Caller{Person: "bob"}, "p1", nil)
+		f, _ := w.track()
+		checkSchema(t, "feeds", w.written("feeds/p1").Data)
+		if len(is.Changes) != 1 || is.Changes[0].Held != want || st.Tasks[0].Task != "t1" || st.Tasks[0].Held != want || f.Tasks["t1"].Held != (want != "") {
+			t.Fatalf("%s, held back for %q:\n%s\n%s\n%s", when, want, mustJSON(t, is), mustJSON(t, st.Tasks[0]), mustJSON(t, f.Tasks["t1"]))
+		}
+	}
+	says := func(takeBack bool) {
+		t.Helper()
+		w.advance(time.Second)
+		if _, err := w.approve(saw(t, w.changes(asOlivia, "olivia"), "t1"), takeBack); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shows("not approved", "")
+	says(false)
+	shows("approved", "")
+	on[0].Held = why
+	w.onBeta(commitOf("b2"), on)
+	shows("the job can't release it", why)
+	says(true)
+	shows("no longer approved", "")
+	says(false)
+	shows("approved again, before the job had a look", why)
+	on[0].Held = ""
+	w.onBeta(commitOf("b3"), on)
+	shows("the job can release it now", "")
+}
+
+// The main branch takes back a release that brought two changes. The yes to them has had
+// its turn, so both wait for a new one, and whoever gives that reads what happened.
+func TestTakenBack(t *testing.T) {
+	w := newWorld(t)
+	w.collects()
+	w.releases = true
+	w.lock("p1", "t2", "s-t2", specBody("p1", "t2"), 1)
+	var on []BranchChange
+	for n, task := range []string{"t1", "t2"} {
+		on = append(on, BranchChange{Task: task, Handin: w.passed(w.next(alice), fmt.Sprintf("https://github.com/o/r/pull/%d", 7+n)), Head: passedHead})
+	}
+	w.onBeta(commitOf("b1"), on, merged("t1"), merged("t2"))
+	first := saw(t, w.changes(asOlivia, "olivia"), "t1", "t2")
+	if _, err := w.approve(first, false); err != nil {
+		t.Fatal(err)
+	}
+	takes := func(commit, reason string, ids ...string) {
+		t.Helper()
+		var writes []dataapi.BatchWrite
+		for i, id := range ids {
+			data := map[string]any{"problem": "p1", "task": fmt.Sprintf("t%d", i+1), "handin": id, "approved": false, "commit": commit, "createdAt": stamp(w.now())}
+			if reason != "" {
+				data["reason"] = reason
+			}
+			checkSchema(t, "release-approvals", data)
+			writes = append(writes, dataapi.BatchWrite{Op: "create", Path: "releaseApprovals/" + id + "-" + commit, Data: data})
+		}
+		w.write(checkerClaims, writes...)
+	}
+	// is fails the test unless each change is approved or not, and says that a commit
+	// took it back, for a reason.
+	is := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, c := range w.changes(asBob, "bob").Changes {
+			s := c.Task + map[bool]string{true: " approved", false: ""}[c.Approved != nil]
+			if b := c.TakenBack; b != nil {
+				if doc := w.logged("releaseApprovals/" + c.Handin + "-" + b.Commit); !b.At.Equal(doc) {
+					t.Errorf("%s was taken back at %s, not at %s", c.Task, b.At, doc)
+				}
+				s += " back by " + b.Commit[:4] + " " + b.Reason
+			}
+			got = append(got, strings.TrimSpace(s))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("the changes are %q, want %q", got, want)
+		}
+	}
+	is("t1 approved", "t2 approved")
+	takes(commitOf("a1"), "The total was wrong.", on[0].Handin, on[1].Handin)
+	is("t1 back by a1a1 The total was wrong.", "t2 back by a1a1 The total was wrong.")
+	if _, err := w.approve(first, false); err == nil || !strings.HasPrefix(err.Error(), "there is something new to see on the change for task t1 since you looked") {
+		t.Fatalf("approved again by who hasn't seen that it was taken back: %v", err)
+	}
+	w.advance(time.Second)
+	if _, err := w.approve(saw(t, w.changes(asOlivia, "olivia"), "t1"), false); err != nil {
+		t.Fatal(err)
+	}
+	is("t1 approved back by a1a1 The total was wrong.", "t2 back by a1a1 The total was wrong.")
+	takes(commitOf("a2"), "", on[0].Handin)
+	is("t1 back by a2a2", "t2 back by a1a1 The total was wrong.")
 }
 
 // People are offered the tool, and nobody else is.

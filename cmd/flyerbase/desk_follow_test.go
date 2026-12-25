@@ -143,7 +143,7 @@ func TestDeskFollow(t *testing.T) {
 	}
 
 	// The table was read at 12:30, and says that f3's spec can be locked, that
-	// f0 waits for its tests and that f7 is approved.
+	// f0 waits for its tests and that f7 is approved and held back.
 	at := func(minute int) time.Time { return time.Date(2026, 12, 23, 12, minute, 0, 0, time.UTC) }
 	clock := func(at time.Time) string { return at.Local().Format(time.TimeOnly) }
 	alice := &desk.Mover{Holder: "alice", Agent: "cc", Seat: desk.SeatOwn}
@@ -152,7 +152,7 @@ func TestDeskFollow(t *testing.T) {
 		"f2": {State: desk.StateOpen, At: at(2)}, // as it was before the table
 		"f3": {State: desk.StateNoLock, At: at(0), Attention: []string{desk.NeedsLock}},
 		"f0": {State: desk.StateNoLock, At: at(0), Turn: desk.TurnWriter},
-		"f7": {State: desk.StateMerged, At: at(0), Approved: true},
+		"f7": {State: desk.StateMerged, At: at(0), Approved: true, Held: true},
 	}
 	feed.checking = &desk.Checking{Task: "f2", For: desk.ForHandin, Since: at(25), At: at(25)} // as the table has it
 	feed.says("snapshot", is)
@@ -247,6 +247,11 @@ func TestDeskFollow(t *testing.T) {
 	for _, yes := range []string{"  f2  approved for the main branch (was merged)", "  f2  merged (was approved for the main branch)", "  f2  approved for the main branch (was merged)"} {
 		moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41), Approved: strings.Contains(yes, "(was merged)")}, clock(w.clock())+yes)
 	}
+	// The job in the repository can't release it at first.
+	moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41), Approved: true, Held: true},
+		clock(w.clock())+"  f2  approved, but it doesn't go out yet (was approved for the main branch)")
+	moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41), Approved: true},
+		clock(w.clock())+"  f2  approved for the main branch (was approved, but it doesn't go out yet)")
 	moves("f2", desk.FeedTask{State: desk.StateMerged, From: desk.StateVerified, At: at(41), Approved: true, Released: true}, clock(w.clock())+"  f2  released (was approved for the main branch)")
 	if err := stop(true); err != nil {
 		t.Errorf("stopped with %v", err)

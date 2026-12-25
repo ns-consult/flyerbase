@@ -6,7 +6,6 @@
     "task",
     "handin",
     "approved",
-    "by",
     "createdAt"
   ],
   "properties": {
@@ -26,7 +25,15 @@
     },
     "by": {
       "type": "string",
-      "description": "The person who owns the problem."
+      "description": "The person who owns the problem, if it is their word."
+    },
+    "commit": {
+      "type": "string",
+      "description": "The commit of the main branch that took a release with the change back, along with others, if that is why it needs a new yes."
+    },
+    "reason": {
+      "type": "string",
+      "description": "What that commit says about why."
     },
     "createdAt": {
       "type": "string",

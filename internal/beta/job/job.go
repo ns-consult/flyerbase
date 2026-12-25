@@ -10,7 +10,9 @@
 //   - What passed goes on the problem's branch. Its newest commit says what is on it,
 //     and what was left out and why. The checker reads that and tells the board.
 //   - A pull request into the main branch has what the CI passed on. A person merges
-//     it, all of it or without some of its changes.
+//     it, all of it or without some of its changes. Or, if it is told to (Job.Releases),
+//     the job itself takes to the main branch what the problem's owner approves on the
+//     desk (issue #672).
 //
 // It keeps nothing between two runs: the branch says what is on it, and the CI what
 // it found of each commit, which has the same id whenever it is made again.
@@ -64,6 +66,10 @@ type Job struct {
 	Now func() time.Time
 	// Settle is how long to wait for GitHub to list a run that was just started.
 	Settle time.Duration
+	// Releases has the job take what the problem's owner approves on the desk to the
+	// main branch, in place of a request that a person merges. Remote has to let it push
+	// there.
+	Releases bool
 	// Dry has a run say what it would do. It pushes nothing and changes nothing on
 	// GitHub.
 	Dry bool
@@ -105,15 +111,19 @@ func (j Job) Run(ctx context.Context) (again time.Duration, err error) {
 	if err := problems.CheckBranch(ch.Branch); err != nil {
 		return 0, err
 	}
-	k := keeper{Job: j, ch: ch, builder: builder{main: j.Main, branch: ch.Branch, repo: repo{run: j.exec, remote: j.Remote}},
+	k := keeper{Job: j, ch: ch, builder: builder{main: j.Main, branch: ch.Branch, releases: j.Releases, held: map[string]string{}, repo: repo{run: j.exec, remote: j.Remote}},
 		gh:    github{api: j.API, token: j.Token, name: j.Repository, ci: j.CI, dry: j.Dry, http: &http.Client{Timeout: time.Minute}, calls: new(int)},
-		heads: map[string]string{}, listed: map[string]entry{}, about: map[string]desk.Change{}}
+		heads: map[string]string{}, listed: map[string]entry{}, about: map[string]desk.Change{}, writers: map[string]bool{}}
 	errs, err := k.look(ctx)
 	if err != nil {
 		return 0, err
 	}
+	out := k.offer
+	if j.Releases {
+		out = k.release
+	}
 	// What failed in one of these doesn't stop the next one.
-	err = errors.Join(append(errs, k.finish(ctx), k.keep(ctx), k.offer(ctx))...)
+	err = errors.Join(append(errs, k.finish(ctx), k.keep(ctx), out(ctx), k.mark(ctx))...)
 	if k.wake && !k.Dry {
 		again = max(soon, time.Duration(*k.gh.calls)*perCall)
 	}
@@ -172,6 +182,9 @@ type keeper struct {
 	listed map[string]entry
 	order  []string
 	about  map[string]desk.Change
+	// writers are the people that GitHub was asked about, and whether each may push to
+	// the repository.
+	writers map[string]bool
 	// wake says that another run has to follow soon: the CI is at something that the next
 	// steps wait for, or this one changed what they go by.
 	wake bool
@@ -209,6 +222,11 @@ func (k *keeper) look(ctx context.Context) ([]error, error) {
 	if k.tip, err = k.builder.tip(ctx, k.Problem, k.heads[k.branch]); err != nil {
 		return nil, err
 	}
+	if s := k.tip.state; s != nil && k.Releases {
+		for _, c := range s.Changes { // until this run knows better
+			k.held[c.Handin] = c.Held
+		}
+	}
 	var commits []string
 	for _, c := range k.ch.Changes {
 		if (beta.Work{Base: c.Base, Head: c.Head}).Check() == nil {
@@ -240,6 +258,9 @@ func (k *keeper) look(ctx context.Context) ([]error, error) {
 		case err == nil:
 			k.listed[c.Handin], k.about[c.Handin] = e, c
 			k.order = append(k.order, c.Handin)
+			if c.Approved == nil {
+				delete(k.held, c.Handin)
+			}
 		case ctx.Err() != nil || k.tip.state != nil && slices.ContainsFunc(k.tip.state.Changes, func(on beta.Change) bool { return on.Handin == c.Handin }):
 			// It would come off the branch as if it didn't count any more.
 			return nil, fmt.Errorf("the change for %s: %w", c.Task, err)
@@ -318,13 +339,13 @@ func (k *keeper) entry(ctx context.Context, c desk.Change, gone map[string]error
 	if err != nil {
 		return entry{}, err
 	}
-	e.by = p.by()
+	e.by, e.from, e.now = p.by(), p.User.Login, p.Head.SHA
 	return e, nil
 }
 
-// push moves the problem's branch, or one of the job's own. Agents start from the
-// first, so it only ever moves on to something on top of what it has. The others can
-// go anywhere from where this run found them.
+// push moves the problem's branch, one of the job's own, or the main one. Agents start
+// from the first, and everyone from the last, so these only ever move on to something on
+// top of what they have. The others can go anywhere from where this run found them.
 func (k *keeper) push(ctx context.Context, branch, commit string) error {
 	into, err := k.git(ctx, "merge-base", ref(k.main), commit)
 	if err != nil {
@@ -336,7 +357,7 @@ func (k *keeper) push(ctx context.Context, branch, commit string) error {
 		return fmt.Errorf("%s would have another %s than %s", branch, some(own), k.main)
 	}
 	args := []string{"push", "--quiet", k.remote, commit + ":refs/heads/" + branch}
-	if branch != k.branch {
+	if branch != k.branch && branch != k.main {
 		args = slices.Insert(args, 2, fmt.Sprintf("--force-with-lease=refs/heads/%s:%s", branch, k.heads[branch]))
 	}
 	if !k.Dry {

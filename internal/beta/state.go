@@ -37,6 +37,8 @@ type Change struct {
 	Head string `json:"head"`
 	// Needs are the tasks whose changes it doesn't merge without.
 	Needs []string `json:"needs,omitempty"`
+	// Held says why no release takes it yet, though the problem's owner approved it.
+	Held string `json:"held,omitempty"`
 }
 
 // Out is a change that was left out of the branch.

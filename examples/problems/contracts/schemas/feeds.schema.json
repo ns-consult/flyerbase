@@ -117,6 +117,10 @@
             "type": "boolean",
             "description": "The problem's owner approved a release with its work."
           },
+          "held": {
+            "type": "boolean",
+            "description": "No release can take its approved work yet. The status says why."
+          },
           "released": {
             "type": "boolean",
             "description": "A release took its work to the main branch, where the problem's hand-ins collect on another one first."

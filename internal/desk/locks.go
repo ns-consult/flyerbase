@@ -411,8 +411,10 @@ type board struct {
 	// question that is open. Only the status feed fills them in.
 	notes []Note
 	// approved are the changes that the problem's owner has approved for a
-	// release, by their hand-ins. Only the status feed fills them in.
-	approved map[string]*Approved
+	// release, and takenBack those that the main branch had and took back, by their
+	// hand-ins. Only the status feed fills them in.
+	approved  map[string]*Approved
+	takenBack map[string]*TakenBack
 }
 
 // board lists a problem's tasks, specs, cards, locks and attacks with the

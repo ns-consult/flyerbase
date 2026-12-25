@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/ns-consult/flyerbase/internal/problems"
@@ -90,40 +89,47 @@ func (k *keeper) ready(ctx context.Context, l line, items []item) (standing, err
 	if len(r.out) > 0 {
 		return standing{broke: []string{r.out[0].Why}}, nil
 	}
-	branch, what := releaseOf(k.branch), "a release with "+names(goes)
-	if len(goes) < len(l.on) {
-		what = "a release with only " + names(goes)
-	}
-	// The CI passed on all of them before they went on the problem's branch, and may have
-	// on just these.
-	before, err := k.tested(ctx, nextOf(k.branch))
+	t, err := k.onRelease(ctx)
 	if err != nil {
 		return standing{}, err
 	}
-	runs, err := k.tested(ctx, branch)
-	if err != nil {
-		return standing{}, err
-	}
-	last, res := of(slices.Concat(runs, before), r.head())
+	last, res := t.of(r.head())
 	st := standing{ready: res == green, url: last.URL}
 	switch res {
 	case busy:
 		k.wake = true
-		k.say("The CI is testing %s: %s", what, last.URL)
+		k.say("The CI is testing %s: %s", t.what(goes), last.URL)
 	case red:
 		st.broke, err = k.gh.failed(ctx, last)
 	case again:
-		err = k.retry(ctx, branch, r.head(), runs, last, what)
+		err = k.retry(ctx, t, r, len(goes), last)
 	case untold:
-		err = k.ask(ctx, branch, r.head(), runs, what)
+		err = k.test(ctx, t, r, len(goes))
 	}
 	if err != nil {
 		return standing{}, err
 	}
-	if k.heads[branch] != r.head() {
-		return st, k.push(ctx, branch, r.head())
+	if k.heads[t.branch] != r.head() {
+		return st, k.push(ctx, t.branch, r.head())
 	}
 	return st, nil
+}
+
+// onRelease is where the CI tests what a release brings. It has passed on all that the
+// problem's branch has, before that went there, and may have on just this.
+func (k *keeper) onRelease(ctx context.Context) (trial, error) {
+	t := trial{branch: releaseOf(k.branch), what: func(on []entry) string {
+		if k.tip.state != nil && len(on) < len(k.tip.state.Changes) {
+			return "a release with only " + names(on)
+		}
+		return "a release with " + names(on)
+	}}
+	var err error
+	if t.also, err = k.tested(ctx, nextOf(k.branch)); err != nil {
+		return trial{}, err
+	}
+	t.runs, err = k.tested(ctx, t.branch)
+	return t, err
 }
 
 // publish writes the release request, or opens it.

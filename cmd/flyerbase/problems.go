@@ -142,10 +142,12 @@ what passed on top of the main branch, leaves out what doesn't merge or breaks
 something, with the reason, and has the repository's CI test the rest. A
 workflow runs it over and over: each run takes the steps that the last one's
 results allow. With -wait, it goes on by itself while the CI is testing
-something for it. It never pushes to the main branch and merges nothing. Of the
-code that it puts together it runs none. It needs git 2.40 or newer, a clone
-with the whole history whose remote it may push to, and a token for GitHub's
-API in $GITHUB_TOKEN.
+something for it. A person merges the pull request, and nothing here pushes to
+the main branch. With -releases there is none: what the problem's owner
+approves on the desk goes to the main branch by itself, once the CI has passed
+on exactly that. Of the code that it puts together it runs none. It needs git
+2.40 or newer, a clone with the whole history whose remote it may push to, and
+a token for GitHub's API in $GITHUB_TOKEN.
 
 Flags:
   -problem NAME      the problem (required)
@@ -162,6 +164,8 @@ Flags:
                      nothing else is new (default 6h)
   -page URL          the problem's release page, for the pull request to link to
                      (default: the one of the desk at -guest)
+  -releases          take what the problem's owner approves on the desk to the
+                     main branch, where the clone's remote lets it push
   -wait DURATION     how long to go on, at most, while the CI is testing (default
                      0: take the next steps once)
   -dry-run           look and say what it would do, but push nothing and change

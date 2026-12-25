@@ -204,10 +204,26 @@ func TestTextFits(t *testing.T) {
 	if got := text(40, desk.Change{Readings: []desk.Reading{read}}, page); strings.Count(got, "has no objection: ") != 40 {
 		t.Errorf("of 40 changes, only %d have what an agent found", strings.Count(got, "has no objection: "))
 	}
+	demo.TakenBack = &desk.TakenBack{Commit: strings.Repeat("c0de", 10), Reason: strings.Repeat("<", 1000)}
 	for _, n := range []int{3, 20, 60, 150} {
 		demo.Readings = slices.Repeat([]desk.Reading{read}, 20)
 		if got := text(n, demo, page); n < 60 && !strings.Contains(got, "has no objection: ") {
 			t.Errorf("%d changes: nothing says what agents found", n)
+		}
+	}
+}
+
+// Whoever releases a change again reads that the main branch had it before.
+func TestTextTakenBack(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[string]string{
+		"":                           "  **`main` had this with others, and c0dec0dec0de took them back.** That doesn't say why.\n",
+		"It is *slow*.\nSo not yet.": "  **`main` had this with others, and c0dec0dec0de took them back:** It is \\*slow\\*. So not yet.\n",
+	} {
+		l := line{on: []entry{{task: "t", handin: "t-1", title: "T", pull: 1}}, needs: [][]string{nil}}
+		about := map[string]desk.Change{"t-1": {TakenBack: &desk.TakenBack{Commit: strings.Repeat("c0de", 10), Reason: reason}}}
+		if got := (builder{main: "main"}).text(choose(l, nil, about, true), standing{ready: true}, ""); !strings.Contains(got, want) {
+			t.Errorf("for %q it says\n%s\nwithout %q", reason, got, want)
 		}
 	}
 }

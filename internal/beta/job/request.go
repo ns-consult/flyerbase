@@ -219,6 +219,17 @@ func (b builder) write(items []item, st standing, page string, room int) string 
 			in("Its tests are known to miss %d wrong %s%s, so look whether this is one like %s.", len(g.Fakes), plural(len(g.Fakes), "fix", "fixes"),
 				known, plural(len(g.Fakes), "it", "them"))
 		}
+		if back := it.TakenBack; back != nil {
+			says := fmt.Sprintf("**`%s` had this with others, and %s took them back", b.main, short(back.Commit))
+			if back.Reason == "" {
+				says += ".** That doesn't say why."
+			} else {
+				says += ":** " + md(cut(back.Reason, min(500, 10_000/n)))
+			}
+			if fits(says) {
+				in("%s", says)
+			}
+		}
 		for _, r := range it.Readings {
 			if says := found(r, min(desk.MaxNoteText, 10_000/n)); fits(says) {
 				in("%s", says)

@@ -759,42 +759,49 @@ func TestCheckerSaysWhoReleases(t *testing.T) {
 	w := newWorld(t, nil)
 	w.collects()
 	w.work(2, "calc/double.go", rightDouble)
-	says := func(releases bool, moved int) {
+	says := func(releases bool, held string, moved int) {
 		t.Helper()
 		did := w.did("ht2")
 		line, err := beta.State{Problem: "p1", Into: git(t, w.remote, "rev-parse", "main"), Releases: releases,
-			Changes: []beta.Change{{Task: "t2", Handin: "ht2", Head: did.Head}}}.Line()
+			Changes: []beta.Change{{Task: "t2", Handin: "ht2", Head: did.Head, Held: held}}}.Line()
 		if err != nil {
 			t.Fatal(err)
 		}
 		w.says("ht2", line)
 		w.merged(moved)
 	}
-	known := func(want bool) {
+	known := func(want bool, held any) {
 		t.Helper()
-		if got := w.latest("branches")["p1"]["releases"]; got != want {
+		b := w.latest("branches")["p1"]
+		if got := b["releases"]; got != want {
 			t.Fatalf("what is approved gets released: %v, want %v", got, want)
+		}
+		if got := b["changes"].([]any)[0].(map[string]any)["held"]; got != held {
+			t.Fatalf("the change is held back for %v, want %v", got, held)
 		}
 		w.branchHas("ht2")
 	}
-	says(false, 1)
-	known(false)
-	says(true, 0)
-	known(true)
+	const why = "It doesn't merge with only what is approved."
+	says(false, "", 1)
+	known(false, nil)
+	says(true, "", 0)
+	known(true, nil)
 	// A checker from before that wrote down the same commit without it.
 	w.write(checkerToken, update("branches/p1", map[string]any{"releases": false}))
 	w.merged(0)
-	known(true)
-	says(false, 0)
-	known(false)
+	known(true, nil)
+	says(true, why, 0)
+	known(true, why)
+	says(false, "", 0)
+	known(false, nil)
 
 	// The branch goes while the task can't be looked at. What it wrote down stays, this
 	// too.
-	says(true, 0)
+	says(true, why, 0)
 	git(t, w.remote, "update-ref", "-d", "refs/heads/beta")
 	w.worker.failed("tasks/t2")
 	w.merged(0)
-	if b := w.latest("branches")["p1"]; b["releases"] != true || len(b["changes"].([]any)) != 1 {
+	if b := w.latest("branches")["p1"]; b["releases"] != true || len(b["changes"].([]any)) != 1 || b["changes"].([]any)[0].(map[string]any)["held"] != why {
 		t.Fatalf("what it wrote down is now %v", b)
 	}
 }
@@ -871,6 +878,81 @@ func TestCheckerFollowsOnce(t *testing.T) {
 	onMain(t, w.remote, "calc/other.go", "package calc\n")
 	w.merged(0)
 	looked(true)
+}
+
+// When one commit of the main branch takes back a release of several changes, each of them
+// waits for a new approval. That goes on record once, with what the commit says about why,
+// also if nobody could look in between. One that is taken back alone is back with its
+// agent, and one that a person turned down before stays that.
+func TestCheckerTakesApprovalsBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, nil)
+	w.collects()
+	for n, name := range []string{"double", "half", "third", "fourth", "fifth", "sixth"} {
+		w.work(n+2, "calc/"+name+".go", fmt.Sprintf("package calc\n\n// Number %d.\n", n))
+	}
+	back := func(want map[string]map[string]any) {
+		t.Helper()
+		if got := w.latest("releaseApprovals"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("on record is\n%v\nwant\n%v", got, want)
+		}
+	}
+	says := map[string]map[string]any{}
+	takes := func(n int, commit, why string) {
+		says[fmt.Sprintf("ht%d-%s", n, commit)] = map[string]any{"problem": "p1", "task": fmt.Sprintf("t%d", n), "handin": fmt.Sprintf("ht%d", n),
+			"approved": false, "commit": commit, "createdAt": w.stamp(0)}
+		if why != "" {
+			says[fmt.Sprintf("ht%d-%s", n, commit)]["reason"] = why
+		}
+	}
+	w.build("ht2 ht3 ht4 ht5 ht6 ht7")
+	w.merged(6)
+	w.release("merge", "ht2 ht3")
+	w.merged(2)
+	w.tasksAre("released released done done done done")
+	back(says)
+	w.advance(time.Hour)
+	revert(t, w.remote, "-m", "1", "main")
+	at := git(t, w.remote, "rev-parse", "main")
+	takes(2, at, "")
+	takes(3, at, "")
+	w.merged(2)
+	w.tasksAre("done done done done done done") // the branch still has them
+	back(says)
+	w.advance(time.Hour)
+	w.merged(0)
+	back(says)
+
+	// The next release is taken back before anybody could look. A person turned one of its
+	// changes down, and marked the task of another done, which wasn't on the branch.
+	w.work(8, "calc/seventh.go", "package calc\n\n// Number 7.\n")
+	w.write(olivia, update("tasks/t8", map[string]any{"status": "done"}))
+	d := &desk.Desk{Data: as(w.url, deskToken), Now: w.now}
+	if _, err := d.Reject(context.Background(), as(w.url, olivia), "olivia", "p1", "ht6", "Not like this."); err != nil {
+		t.Fatal(err)
+	}
+	w.release("rebase", "ht4 ht5 ht6 ht8")
+	ids := strings.Fields(git(t, w.remote, "log", "-4", "--format=%H"))
+	git(t, w.remote, append([]string{"revert", "--no-commit"}, ids...)...)
+	commit(t, w.remote, "Take them out\n\nThey slow the page down.\n\nThis reverts commits:\nThis reverts commit "+strings.Join(ids, ".\nThis reverts commit ")+".")
+	at = git(t, w.remote, "rev-parse", "main")
+	takes(4, at, "Take them out\n\nThey slow the page down.\n\nThis reverts commits:")
+	takes(5, at, "Take them out\n\nThey slow the page down.\n\nThis reverts commits:")
+	takes(8, at, "Take them out\n\nThey slow the page down.\n\nThis reverts commits:")
+	w.merged(3)
+	w.tasksAre("done done done done open done done")
+	back(says)
+	w.advance(time.Hour)
+	w.merged(0)
+	back(says)
+
+	// One alone is back with its agent.
+	w.release("squash", "ht7")
+	w.merged(1)
+	revert(t, w.remote, "main")
+	w.merged(1)
+	w.tasksAre("done done done done open open done")
+	back(says)
 }
 
 // The looks at what the main branch took back and at what conflicts with it are for

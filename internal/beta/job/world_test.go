@@ -50,8 +50,19 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w.git("init", "-q", "-b", "main")
-	// While .git/refuse is there, the next push fails, and takes it away.
-	hook := "#!/bin/sh\nif [ -e refuse ]; then rm refuse; echo no >&2; exit 1; fi\n"
+	w.git("config", "receive.denyCurrentBranch", "updateInstead") // main is checked out, and the job may push there
+	// While .git/refuse is there, the next push fails, and takes it away. If that names
+	// a commit, someone else has just pushed it to the main branch.
+	const hook = `#!/bin/sh
+if [ -e refuse ]; then
+	at=$(cat refuse)
+	rm refuse
+	unset GIT_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+	if [ -n "$at" ]; then git -C .. reset -q --hard "$at" >&2; fi
+	echo no >&2
+	exit 1
+fi
+`
 	if err := os.WriteFile(filepath.Join(w.remote, ".git", "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +202,10 @@ func (w *world) check() {
 	back := map[string]bool{} // commits that a later one took back
 	for c := range strings.SplitSeq(w.git("log", "--format=%x01%H%n%B", at["main"]), "\x01") {
 		id, message, _ := strings.Cut(c, "\n")
-		if m := reverts.FindStringSubmatch(message); m != nil {
-			back[m[1]] = true
+		if m := reverts.FindStringSubmatch(message); m != nil { // with all that a merge brought
+			for _, x := range strings.Fields(w.git("rev-list", m[1], "^"+m[1]+"^1")) {
+				back[x] = true
+			}
 		}
 		for _, h := range beta.Taken(message) {
 			if i := slices.IndexFunc(w.desk.Changes, func(c desk.Change) bool { return c.Handin == h }); i >= 0 && !back[id] {
@@ -209,9 +222,12 @@ func (w *world) check() {
 var reverts = regexp.MustCompile(`This reverts commit ([0-9a-f]+)`)
 
 // refusePush has the job's next push fail.
-func (w *world) refusePush() {
+func (w *world) refusePush() { w.beatPush("") }
+
+// beatPush has it fail because someone has just pushed this commit to the main branch.
+func (w *world) beatPush(commit string) {
 	w.t.Helper()
-	if err := os.WriteFile(filepath.Join(w.remote, ".git", "refuse"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(w.remote, ".git", "refuse"), []byte(commit), 0o644); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -233,6 +249,12 @@ func (w *world) run() error {
 		w.t.Fatalf("a run that is dry: %v wants to run again in %s, and said:\n%s", w.job.Dry, w.again, strings.Join(w.said, "\n"))
 	}
 	now := w.heads()
+	if at := now["main"]; at != was["main"] {
+		w.hub.Test("push", "main", at)
+		if f := w.fails(at); !w.job.Releases || len(f) > 0 && len(w.fails(was["main"])) == 0 {
+			w.t.Fatalf("it put on main what fails %v, and said:\n%s", f, strings.Join(w.said, "\n"))
+		}
+	}
 	if at := now["beta"]; at != was["beta"] && len(w.onBeta().Changes) > 0 {
 		if f := w.fails(at); len(f) > 0 {
 			w.t.Fatalf("it put on beta what fails %v, and said:\n%s", f, strings.Join(w.said, "\n"))
